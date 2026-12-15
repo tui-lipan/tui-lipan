@@ -278,7 +278,13 @@ fn ascii_diffs_keep_exact_damage_at_chunk_edges_and_graphics() {
 
     let area = Rect::new(3, 7, 49, 1);
     let mut previous = Buffer::empty(area);
-    previous.set_stringn(3, 7, "a".repeat(49), 49, Style::default());
+    Frame::fresh(&mut previous).buffer_mut().set_stringn(
+        3,
+        7,
+        "a".repeat(49),
+        49,
+        Style::default(),
+    );
     let mut next = previous.clone();
     let changed = |old: &Buffer, new: &Buffer| {
         changes(Some(old), new)
@@ -300,9 +306,21 @@ fn ascii_diffs_keep_exact_damage_at_chunk_edges_and_graphics() {
     );
 
     let mut dense = Buffer::empty(area);
-    dense.set_stringn(3, 7, "c".repeat(49), 49, Style::default());
-    assert_eq!(
-        changed(&Buffer::empty(area), &dense),
-        (3..52).collect::<Vec<_>>()
-    );
+    Frame::fresh(&mut dense)
+        .buffer_mut()
+        .set_stringn(3, 7, "c".repeat(49), 49, Style::default());
+    let mut old = Buffer::empty(area);
+    Frame::fresh(&mut old).buffer_mut();
+    assert_eq!(changed(&old, &dense), (3..52).collect::<Vec<_>>());
+    for (before, after) in [
+        (Some(&old), &dense),
+        (None, &next),
+        (Some(&previous), &next),
+    ] {
+        let mut reference = Vec::new();
+        let mut actual = Vec::new();
+        draw_cells(&mut reference, changes(before, after), None).unwrap();
+        draw_changes(&mut actual, changes(before, after), None).unwrap();
+        assert_eq!(actual, reference);
+    }
 }

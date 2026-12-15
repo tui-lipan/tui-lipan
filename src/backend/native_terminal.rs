@@ -11,7 +11,7 @@ use super::terminal_transition::{
     modifier_key_reporting_plan,
 };
 use crate::app::context::SurfaceMode;
-use crate::backend::terminal::{Backend, draw_cells};
+use crate::backend::terminal::{Backend, Changes, draw_cells, draw_changes};
 use crate::host::PresentOutcome;
 use crate::render::image_target::ImageTarget;
 use crate::style::{
@@ -760,10 +760,12 @@ impl<W: io::Write> io::Write for HostBackend<W> {
     }
 }
 
-/// Cursor queries go through the runner's input reader to avoid racing it
-/// for replies and to handle hangups while waiting for an inline anchor.
-impl<W: io::Write> Backend for HostBackend<W> {
-    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+impl<W: io::Write> HostBackend<W> {
+    fn draw_with<'a, I>(
+        &mut self,
+        content: I,
+        encode: impl FnOnce(&mut W, I, Option<crate::render::style::Color>) -> io::Result<()>,
+    ) -> io::Result<()>
     where
         I: Iterator<Item = (u16, u16, &'a crate::render::buffer::Cell)>,
     {
@@ -808,7 +810,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
                 self.uploads
                     .extend(prepared.uploads.into_iter().map(|upload| (upload, epoch)));
             } else {
-                draw_cells(&mut self.writer, content, self.default_background)?;
+                encode(&mut self.writer, content, self.default_background)?;
             }
             if let Some((_, _, ready)) = self.pending_scene.as_mut() {
                 *ready = true;
@@ -817,8 +819,23 @@ impl<W: io::Write> Backend for HostBackend<W> {
         }
         #[cfg(not(feature = "terminal-core-images"))]
         {
-            draw_cells(&mut self.writer, content, self.default_background)
+            encode(&mut self.writer, content, self.default_background)
         }
+    }
+}
+
+/// Cursor queries go through the runner's input reader to avoid racing it
+/// for replies and to handle hangups while waiting for an inline anchor.
+impl<W: io::Write> Backend for HostBackend<W> {
+    fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+    where
+        I: Iterator<Item = (u16, u16, &'a crate::render::buffer::Cell)>,
+    {
+        self.draw_with(content, draw_cells)
+    }
+
+    fn draw_changes(&mut self, changes: Changes<'_>) -> io::Result<()> {
+        self.draw_with(changes, draw_changes)
     }
 
     #[cfg(feature = "terminal-core-images")]

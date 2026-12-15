@@ -9,7 +9,7 @@ use crate::render::layout::{Position, Rect, Size};
 
 pub(crate) mod control;
 mod output;
-pub(crate) use output::{draw_cells, reset_style, write_exit_cell};
+pub(crate) use output::{draw_cells, draw_changes, reset_style, write_exit_cell};
 #[cfg(test)]
 mod test;
 #[cfg(test)]
@@ -22,6 +22,9 @@ pub(crate) trait Backend {
     fn draw<'a, I>(&mut self, cells: I) -> io::Result<()>
     where
         I: Iterator<Item = (u16, u16, &'a Cell)>;
+    fn draw_changes(&mut self, changes: Changes<'_>) -> io::Result<()> {
+        self.draw(changes)
+    }
     fn has_pending_graphics(&self) -> bool {
         false
     }
@@ -211,7 +214,7 @@ impl<B: Backend> Terminal<B> {
         // A draw with no changed text can still carry graphics transactions.
         let result = self
             .backend
-            .draw(changes(self.valid.then_some(&self.previous), &self.scratch));
+            .draw_changes(changes(self.valid.then_some(&self.previous), &self.scratch));
         if let Err(error) = result {
             // A native image may need an immediate retry through cell composition.
             self.invalidate();
@@ -314,18 +317,11 @@ impl<B: Backend> Terminal<B> {
 
 /// Compare only the channels the terminal will receive. When graphics release a covered
 /// column its text has to be emitted even if the underlying logical cell did not change.
-pub(crate) fn changes<'a>(
-    previous: Option<&'a Buffer>,
-    next: &'a Buffer,
-) -> impl Iterator<Item = (u16, u16, &'a Cell)> {
+pub(crate) fn changes<'a>(previous: Option<&'a Buffer>, next: &'a Buffer) -> Changes<'a> {
     changes_in(previous, next, next.area)
 }
 
-fn changes_in<'a>(
-    previous: Option<&'a Buffer>,
-    next: &'a Buffer,
-    area: Rect,
-) -> impl Iterator<Item = (u16, u16, &'a Cell)> {
+fn changes_in<'a>(previous: Option<&'a Buffer>, next: &'a Buffer, area: Rect) -> Changes<'a> {
     let area = area.intersection(next.area);
     let previous = previous.filter(|buf| buf.area.intersection(area) == area);
 
@@ -344,7 +340,7 @@ fn changes_in<'a>(
 
 /// Resolve the two strides and the graphics instructions once per row.
 /// Keep row setup out of the encoder loop, which consumes one change at a time.
-struct Changes<'a> {
+pub(crate) struct Changes<'a> {
     previous: Option<&'a Buffer>,
     next: &'a Buffer,
     area: Rect,
@@ -357,6 +353,23 @@ struct Changes<'a> {
 }
 
 impl<'a> Changes<'a> {
+    /// An absent old row means every cell must be sent. Only consume
+    /// cached bytes if no graphics instructions override individual cells.
+    #[inline]
+    fn take_ascii_row(&mut self) -> Option<&'a [u8]> {
+        if self.column != 1
+            || self.old.is_some()
+            || !self.before.is_empty()
+            || !self.after.is_empty()
+            || self.area.width != self.next.area.width
+        {
+            return None;
+        }
+        let bytes = self.next.ascii_row(self.y)?;
+        self.column = self.cells.len();
+        Some(bytes)
+    }
+
     #[inline(never)]
     fn advance_row(&mut self) -> Option<()> {
         if !self.cells.is_empty() {

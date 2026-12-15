@@ -474,6 +474,17 @@ pub(crate) enum AsciiDamage {
 }
 
 impl Buffer {
+    /// One printable byte per column, with the first cell's attributes throughout.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn ascii_row(&self, y: u16) -> Option<&[u8]> {
+        let row = usize::from(y - self.area.y);
+        let width = usize::from(self.area.width);
+        if *self.uniform.get(row)? != (0..self.area.width) {
+            return None;
+        }
+        Some(&self.ascii[row * width..(row + 1) * width])
+    }
+
     /// Compare the styles and exact bytes of the uniform ASCII suffix.
     /// The prefix may contain arbitrary glyphs, so always inspect it.
     #[cfg(not(target_arch = "wasm32"))]
