@@ -3,6 +3,12 @@ use std::io::{self, Write};
 
 pub(crate) use platform::*;
 
+/// Keep the opener in the frame buffer. Flushing it alone wakes the
+/// terminal before there are any cells to process.
+pub(crate) fn queue_sync_start(out: &mut impl Write) -> io::Result<()> {
+    out.write_all(b"\x1b[?2026h")
+}
+
 /// A literal VT sequence, including on hosts where the console has no equivalent.
 pub(crate) fn send(out: &mut impl Write, sequence: &str) -> io::Result<()> {
     out.write_all(sequence.as_bytes())?;
