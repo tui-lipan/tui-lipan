@@ -4,6 +4,9 @@ This experiment compares Native at `80f5737` with the [previous candidate](reatt
 at `72b364f`. Both versions use the same Rozi code at `30ab1c03`. Native remains
 opt-in. There are no configuration or API changes.
 
+The [next experiment](history-search-and-resize.md) measures search, selection,
+resize and replay on this baseline.
+
 For a changing synchronized redraw, ingesting a frame and taking a snapshot
 together took 46% less time. Making 100 scroll jumps through a 50,000-line
 styled history took 66% less time. On 100,000 changing log lines, ingestion improved just 2%.
