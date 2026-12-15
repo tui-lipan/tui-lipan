@@ -2083,7 +2083,11 @@ fn a_cursorless_incremental_scroll_parks_the_hidden_cursor() {
         "the scroll repainted its exposed row: {sent:?}"
     );
     assert!(
-        output.ends_with(b"\x1b[?25l\x1b[1;1H"),
+        output.ends_with(if cfg!(unix) {
+            b"\x1b[?25l\x1b[H"
+        } else {
+            b"\x1b[?25l\x1b[1;1H"
+        }),
         "the hidden cursor parks on the origin: {sent:?}"
     );
 }
