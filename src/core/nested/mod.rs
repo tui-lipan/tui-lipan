@@ -769,6 +769,10 @@ impl ComponentRegistry {
         std::mem::take(&mut self.mount_requests_full)
     }
 
+    pub(crate) fn has_nested_components(&self) -> bool {
+        !self.scope_to_id.is_empty()
+    }
+
     /// Whether `scope` names a mounted component: the root, or a nested instance that survived the
     /// latest sweep.
     pub(crate) fn is_mounted_scope(&self, scope: ScopeId) -> bool {

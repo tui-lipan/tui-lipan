@@ -911,8 +911,6 @@ impl NodeChainState {
         let mut keys = Vec::new();
 
         if let Some(mut cur) = node {
-            Self::push_scope_if_missing(&mut scopes, ScopeId(1));
-
             loop {
                 if !tree.is_valid(cur) {
                     break;
@@ -933,6 +931,8 @@ impl NodeChainState {
                 };
                 cur = parent;
             }
+            // Nearest scope first, with the root owning any ungrouped target.
+            Self::push_scope_if_missing(&mut scopes, ScopeId(1));
         }
 
         (scopes, keys)
@@ -985,6 +985,10 @@ impl FocusContext {
         }
 
         self.inner.update_chain(tree, cur);
+    }
+
+    pub(crate) fn focused_scope(&self) -> Option<ScopeId> {
+        self.inner.chain_scopes.borrow().first().copied()
     }
 
     pub(crate) fn focused_node_id(&self) -> Option<NodeId> {

@@ -10,7 +10,6 @@ use rustc_hash::FxHashMap;
 use crate::Result;
 use crate::app::context::SurfaceMode;
 use crate::app::input::command_registry::CommandRegistry;
-use crate::app::input::focus;
 use crate::callback::{CommandRx, CommandTx, Dispatcher, ScopeId};
 use crate::core::component::{
     Component, Context, FocusContext, HoverContext, KeyUpdate, ScrollContext, Update, UpdateLevel,
@@ -924,7 +923,13 @@ where
     ) -> BubbleKeyResult {
         self.focus
             .update_from_tree(&self.tree, focused, focused_key);
-        let scope = self.resolve_bubble_key_scope(focused, focused_key);
+        // A resolved target already identifies its owning scope, including the root.
+        // Only genuinely unresolved focus falls back to the deepest mounted group.
+        let scope = self
+            .focus
+            .focused_scope()
+            .or_else(|| self.deepest_mounted_group_scope())
+            .unwrap_or(ScopeId(1));
 
         let overlays = self.overlay_manager.borrow().generation();
         let mut result = BubbleKeyResult::default();
@@ -959,31 +964,10 @@ where
         result
     }
 
-    fn resolve_bubble_key_scope(
-        &self,
-        focused: Option<NodeId>,
-        focused_key: Option<&Key>,
-    ) -> ScopeId {
-        // A resolved focus target with no `Group` ancestor is owned by the root component, so
-        // bubbling must start at the root rather than at an unrelated nested component.
-        if let Some(id) = focused.filter(|id| self.tree.is_valid(*id)) {
-            return focus::scope_for_node(&self.tree, id).unwrap_or(ScopeId(1));
-        }
-
-        if let Some(id) = focused_key.and_then(|key| {
-            self.tree
-                .iter()
-                .find(|n| !n.inert && n.key.as_ref() == Some(key))
-                .map(|n| n.id)
-        }) {
-            return focus::scope_for_node(&self.tree, id).unwrap_or(ScopeId(1));
-        }
-
-        // Only genuinely unresolved focus starts at the deepest mounted component.
-        self.deepest_mounted_group_scope().unwrap_or(ScopeId(1))
-    }
-
     fn deepest_mounted_group_scope(&self) -> Option<ScopeId> {
+        if !self.components.has_nested_components() {
+            return None;
+        }
         let mut best: Option<(usize, ScopeId)> = None;
 
         for node in self.tree.iter() {
