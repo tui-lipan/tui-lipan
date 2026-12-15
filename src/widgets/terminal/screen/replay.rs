@@ -44,6 +44,7 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let modes = engine.replay_grapheme_modes();
     let mut clustered = None;
 
+    let mut template = StyledLine::default();
     let mut plain = String::new();
     for absolute in start..end {
         before_line(writer, absolute - start, pending_wrap)?;
@@ -61,6 +62,12 @@ pub(super) fn write_grid_repaint<E: TerminalEngine, W: Write>(
         // Every hard line break below restores default SGR. A preceding
         // hyperlink or pending wrap still needs the ordinary cell path.
         if absolute < history && !pending_wrap && hyperlink.is_none() {
+            if clustered != Some(true)
+                && let Some(patch) = engine.replay_patch(absolute)
+                && template.write(writer, patch, || engine.row(absolute))?
+            {
+                continue;
+            }
             plain.clear();
             // In cluster mode even an unmarked Unicode glyph can
             // require a mode switch after the preceding cell.
@@ -483,6 +490,78 @@ fn write_pending<W: Write>(
     Ok(true)
 }
 
+// A log often changes a few counters while repeating all its SGR. Encode
+// one base per repaint, recording the byte range of each printable scalar.
+// Keep the cache local so edits, reflow and eviction need no invalidation.
+#[derive(Default)]
+struct StyledLine<'a> {
+    base: Option<&'a str>,
+    bytes: Vec<u8>,
+    positions: Vec<std::ops::Range<usize>>,
+}
+
+impl<'a> StyledLine<'a> {
+    fn write<W: Write, R: RowRead>(
+        &mut self,
+        writer: &mut W,
+        patch: super::engine::ReplayPatch<'a>,
+        row: impl FnOnce() -> R,
+    ) -> io::Result<bool> {
+        if self.base.is_none_or(|base| !std::ptr::eq(base, patch.base)) {
+            self.base = Some(patch.base);
+            self.bytes.clear();
+            self.positions.clear();
+            self.encode(patch.base, &row())?;
+        }
+        // A trailing blank may change the length of the repaint. Anything
+        // requiring a mode switch, link or positioned tab stays on cells.
+        if self.bytes.is_empty() || patch.chars.iter().any(|c| !c.is_ascii_graphic()) {
+            return Ok(false);
+        }
+        let mut start = 0;
+        for (&col, &c) in patch.columns.iter().zip(patch.chars) {
+            let at = &self.positions[usize::from(col)];
+            writer.write_all(&self.bytes[start..at.start])?;
+            writer.write_all(&[c as u8])?;
+            start = at.end;
+        }
+        writer.write_all(&self.bytes[start..])?;
+        Ok(true)
+    }
+
+    fn encode(&mut self, base: &str, row: &impl RowRead) -> io::Result<()> {
+        if base.ends_with(' ') || base.bytes().any(|b| b < 32 || b == 127 || b >= 0xf0) {
+            return Ok(());
+        }
+        let mut style = ReplayStyle::default();
+        for (c, cell) in base.chars().zip(row.cells()) {
+            if !cell.zerowidth().is_empty()
+                || cell
+                    .attrs()
+                    .intersects(CellAttrs::SPACERS | CellAttrs::WIDE_CHAR)
+                || cell.hyperlink().is_some()
+            {
+                self.bytes.clear();
+                return Ok(());
+            }
+            let next = ReplayStyle::of_cell(cell);
+            if style != next {
+                next.write_sgr(&mut self.bytes)?;
+                style = next;
+            }
+            let start = self.bytes.len();
+            self.bytes
+                .extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+            self.positions.push(start..self.bytes.len());
+        }
+        if style != ReplayStyle::default() {
+            ReplayStyle::default().write_sgr(&mut self.bytes)?;
+        }
+        self.bytes.extend_from_slice(b"\r\n");
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ReplayStyle {
     fg: CellColor,
@@ -701,6 +780,21 @@ mod tests {
         for n in 0..50 {
             original.process_bytes(format!("log entry {n:03}\r\n").as_bytes());
         }
+        // A shared base may start with a multibyte character, and the
+        // edited column can replace a multibyte character with ASCII.
+        let mut expected = String::new();
+        for color in [31, 32] {
+            for number in ["é", "1", "2", " ", "3"] {
+                original
+                    .process_bytes(format!("\x1b[{color}m✓ {number}\x1b[m done\r\n").as_bytes());
+                expected.push_str(&format!("✓ {number} done\n"));
+            }
+        }
+        original.process_bytes(b"\x1b[8msecret\x1b[m\r\n\x1b[8msecRet\x1b[m\r\n");
+        assert_eq!(
+            original.export_text(50, 62),
+            format!("{expected}      \n      ")
+        );
         original
             .process_bytes(b"\x1b]8;;https://example.test/\x1b\\link\r\n\x1b]8;;\x1b\\plain\r\n");
         original.process_bytes(b"x\ty\r\n\r\n\x1b[34mblue\x1b[m\r\nend\r\n");

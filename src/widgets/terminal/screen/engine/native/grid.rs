@@ -170,6 +170,13 @@ struct Run {
     flags: u16,
 }
 
+impl Run {
+    fn changes_text(&self) -> bool {
+        self.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
+            || self.style.as_ref().is_some_and(|s| !s.combining.is_empty())
+    }
+}
+
 // Single-column grids cannot fit a wide glyph. Keep its two cell
 // positions as a replacement character and a blank, as on Alacritty.
 fn narrow(cell: &mut Cell) {
@@ -422,6 +429,22 @@ impl Grid {
         Cow::Borrowed(self.line(absolute - self.history.len()))
     }
 
+    pub(super) fn replay_patch(&self, i: usize) -> Option<super::ReplayPatch<'_>> {
+        let row = self.history.get(i)?;
+        let Content::Patch { base, edits } = &row.data else {
+            return None;
+        };
+        if row.wrapped || base.runs.is_empty() || base.text.is_empty() {
+            return None;
+        }
+        let count = edits.columns.partition_point(|&x| x != u16::MAX);
+        Some(super::ReplayPatch {
+            base: &base.text,
+            columns: &edits.columns[..count],
+            chars: &edits.chars[..count],
+        })
+    }
+
     pub(super) fn push_saved_text(&self, absolute: usize, out: &mut String, replay: bool) -> bool {
         let Some(row) = self.history.get(absolute) else {
             return false;
@@ -437,10 +460,32 @@ impl Grid {
         }
         let used = usize::from(row.used);
         if record.text.len() != used {
+            let text = &record.text;
+            if !replay
+                && (!record.runs.is_empty() || edits.columns[0] != u16::MAX)
+                && !text.contains(CONTINUATION)
+                && !record.runs.iter().any(Run::changes_text)
+            {
+                // Styling and links alone do not affect plain text. Patches
+                // address columns, so advance through the base in UTF-8.
+                let start = out.len();
+                reflow::append_edited(out, text, used, Some(edits));
+                if row.wrapped {
+                    out.extend(std::iter::repeat_n(' ', self.cols - used));
+                } else if out[start..].ends_with([' ', '\t']) {
+                    out.truncate(start);
+                    return false;
+                }
+                #[cfg(feature = "terminal-core-images")]
+                if out[start..].contains(super::super::super::PLACEHOLDER) {
+                    out.truncate(start);
+                    return false;
+                }
+                return true;
+            }
             // A full, unstyled row already contains the output UTF-8.
             // Remove only implicit wide spacers. Explicit spacers, marks,
             // redaction and edits in column coordinates still need cells.
-            let text = &record.text;
             if !record.runs.is_empty()
                 || edits.columns[0] != u16::MAX
                 || row.wrapped
@@ -460,10 +505,7 @@ impl Grid {
             return true;
         }
         // In ASCII records column offsets are byte offsets.
-        if record.runs.iter().any(|run| {
-            run.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
-                || run.style.as_ref().is_some_and(|s| !s.combining.is_empty())
-        }) {
+        if record.runs.iter().any(Run::changes_text) {
             return false;
         }
         let start = out.len();

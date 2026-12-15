@@ -675,6 +675,9 @@ impl TerminalEngine for NativeEngine {
             super::super::push_plain_line_text(&self.row(i), out);
         }
     }
+    fn replay_patch(&self, i: usize) -> Option<ReplayPatch<'_>> {
+        self.state.screen.grid.replay_patch(i)
+    }
     fn plain_replay_row(&self, i: usize, out: &mut String) -> bool {
         self.state.screen.grid.push_saved_text(i, out, true)
             // HT carries positioning semantics and vte can print DEL.
