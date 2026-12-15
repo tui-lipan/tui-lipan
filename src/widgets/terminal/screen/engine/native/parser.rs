@@ -409,8 +409,8 @@ mod tests {
     #[test]
     fn styled_streams_preserve_archive_colors_after_eviction_and_reflow() {
         let line = "\x1b[1;31mwarn\x1b[0m log \x1b[4:3;38;5;202m tail  \x1b[m\r\n";
-        // EL on an already empty row forces cell editing and ordinary
-        // archiving. Single-byte chunks also exercise the scalar parser.
+        // EL on an empty row bypasses the styled history batch.
+        // Single-byte chunks also exercise the scalar parser.
         let reference = format!("\x1b[K{line}").repeat(40);
         let stream = line.repeat(40);
         let run = |input: &str, size| {
@@ -875,7 +875,7 @@ mod tests {
                 let color = (frame * 37 + row * 19) % 256;
                 input.extend_from_slice(
                     format!(
-                        "\x1b[{};1H\x1b[38;5;{color}mf{frame}r{row}  \x1b[0m \x1b[1mb\x1b[0m  ",
+                        "\x1b[{};1H\x1b[38;5;{color}mf{frame}r{row}  long colored status line  \x1b[0m \x1b[1mb\x1b[0m  ",
                         row + 1
                     )
                     .as_bytes(),
@@ -888,7 +888,7 @@ mod tests {
             input.extend_from_slice(b"\x1b[?2026l");
         }
         let run = |chunk| {
-            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 24, 30);
+            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 40, 30);
             for part in input.chunks(chunk) {
                 s.process_bytes(part);
             }

@@ -27,7 +27,7 @@ impl State {
     fn repair_padding(&mut self, y: usize, left: usize) {
         let grid = &mut self.screen.grid;
         if left == 0
-            && !grid.line(y)[0].attrs().contains(CellAttrs::WIDE_CHAR)
+            && !grid.starts_wide(y)
             && grid.repair_wrap_padding(y)
             && let Some(previous) = (y + grid.offset).checked_sub(1)
         {
@@ -605,6 +605,11 @@ impl State {
         }
         let blank = self.blank();
         let grid = &mut self.screen.grid;
+        if !selective && start == 0 && end == grid.cols {
+            grid.erase_line(y, &blank);
+            self.damage_cells(y, start, end - 1);
+            return;
+        }
         let row = grid.line_mut(y);
         let start = if row[start].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
             start.saturating_sub(1)
@@ -664,7 +669,7 @@ impl State {
                     0
                 } else {
                     (0..rows)
-                        .rfind(|&i| grid.line(i).iter().any(|c| !c.is_empty()))
+                        .rfind(|&i| grid.line_has_content(i))
                         .map_or(0, |i| i + 1)
                 };
                 self.scroll(0, rows, count, true);

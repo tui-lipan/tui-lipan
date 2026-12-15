@@ -593,3 +593,56 @@ fn cached_line_erase_clears_mixed_style_and_flag_runs() {
     // Recycled live row is fully cleared across flags-only, styled and unstyled spans.
     assert!(grid.line(0).iter().all(|c| *c == Cell::default()));
 }
+
+#[test]
+fn colored_row_edits_and_reflow_agree_before_and_after_a_read() {
+    let pen = Cell {
+        flags: CellAttrs::BOLD.bits(),
+        style: Some(Rc::new(Style {
+            fg: super::super::CellColor::Indexed(42),
+            ..Style::default()
+        })),
+        ..Cell::default()
+    };
+    let text = b"CPU  [####################]  ";
+    for read_first in [false, true] {
+        let mut grid = Grid::new(2, 40, 4);
+        for y in 0..2 {
+            grid.erase_line(y, &Cell::default());
+            assert!(grid.print_cached(y, 0, text, &pen));
+            if read_first {
+                assert_eq!(grid.line(y)[6].c, '#');
+                assert_eq!(grid.line(y)[6].style, pen.style);
+            }
+            assert!(grid.print_cached(y, text.len(), b"99%", &Cell::default()));
+        }
+        // Overwrite one row before the next refresh and resize the other untouched.
+        grid.line_mut(0)[7].c = '-';
+        grid.y = 1;
+        resize(&mut grid, 20, &[]);
+        resize(&mut grid, 40, &[]);
+        for y in 0..2 {
+            let row = grid.row(y);
+            let mut expected = text.to_vec();
+            if y == 0 {
+                expected[7] = b'-';
+            }
+            for (cell, byte) in row.iter().zip(expected) {
+                assert_eq!(
+                    *cell,
+                    Cell {
+                        c: char::from(byte),
+                        ..pen.clone()
+                    }
+                );
+            }
+            assert_eq!(
+                row[text.len()],
+                Cell {
+                    c: '9',
+                    ..Cell::default()
+                }
+            );
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! Only the live rows are edited. Scrolling recycles their buffers while
 //! appending text and non-default style runs to a separate history ring.
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -47,6 +48,9 @@ struct Cached {
     text: String,
     runs: Vec<Run>,
     used: usize,
+    // A long styled run on a blank line can go straight to history. Until
+    // somebody reads or edits it, the backing cells remain blank.
+    deferred: Option<OnceCell<Vec<Cell>>>,
 }
 
 impl Line {
@@ -56,6 +60,27 @@ impl Line {
             cells: vec![Cell::default(); cols],
             wrapped: false,
         }
+    }
+
+    fn view(&self) -> &[Cell] {
+        if let Some(record) = &self.cached
+            && let Some(view) = &record.deferred
+        {
+            return view.get_or_init(|| ascii_cells(&record.text, &record.runs, self.cells.len()));
+        }
+        &self.cells
+    }
+
+    fn edit(&mut self) -> &mut Vec<Cell> {
+        if let Some(record) = &mut self.cached
+            && let Some(view) = record.deferred.take()
+        {
+            self.cells = view
+                .into_inner()
+                .unwrap_or_else(|| ascii_cells(&record.text, &record.runs, self.cells.len()));
+        }
+        self.cached = None;
+        &mut self.cells
     }
 
     fn detach_wrap(&mut self) {
@@ -80,6 +105,8 @@ impl Line {
                         cell.flags = 0;
                     }
                 }
+            } else if record.deferred.take().is_some() {
+                record.runs.clear();
             } else {
                 let mut pos = 0;
                 for run in record.runs.drain(..) {
@@ -116,7 +143,13 @@ impl Line {
     /// Only overwrite an unstyled ASCII row in place. On a multibyte
     /// row a column index need not be a byte offset.
     fn print_cached(&mut self, x: usize, bytes: &[u8], pen: &Cell) -> bool {
-        let Some(Cached { text, runs, used }) = &mut self.cached else {
+        let Some(Cached {
+            text,
+            runs,
+            used,
+            deferred,
+        }) = &mut self.cached
+        else {
             return false;
         };
         let styled = pen.flags != 0 || pen.style.is_some();
@@ -140,9 +173,12 @@ impl Line {
             }
             text.replace_range(x..end, new);
         }
-        *used = (*used).max(end);
-        let cells = &mut self.cells[x..end];
         if styled {
+            // Reserve deferred expansion for spans covering much of the
+            // line. Editing a short label should never allocate a full row.
+            if *used == 0 && pen.style.is_some() && bytes.len() >= (self.cells.len() / 2).max(24) {
+                *deferred = Some(OnceCell::new());
+            }
             if let Some(last) = runs.last_mut()
                 && usize::from(last.end) == x
                 && last.flags == pen.flags
@@ -157,6 +193,18 @@ impl Line {
                     style: pen.style.clone(),
                 });
             }
+        }
+        *used = (*used).max(end);
+        if let Some(view) = deferred {
+            let Some(cells) = view.take() else {
+                return true;
+            };
+            // A reader already expanded the prefix. Keep appending in place.
+            self.cells = cells;
+            *deferred = None;
+        }
+        let cells = &mut self.cells[x..end];
+        if styled {
             let flags = pen.flags;
             if let Some(style) = &pen.style {
                 for (cell, &b) in cells.iter_mut().zip(bytes) {
@@ -328,6 +376,33 @@ impl<'a> super::TextCache<'a> {
     }
 }
 
+// The same compact ASCII runs back both live redraws and archived rows.
+fn ascii_cells(text: &str, runs: &[Run], cols: usize) -> Vec<Cell> {
+    let bytes = text.as_bytes();
+    let mut cells = Vec::with_capacity(cols);
+    let mut pos = 0;
+    for run in runs {
+        let start = usize::from(run.start);
+        let end = usize::from(run.end);
+        cells.extend(bytes[pos..start].iter().map(|&c| Cell {
+            c: char::from(c),
+            ..Cell::default()
+        }));
+        cells.extend(bytes[start..end].iter().map(|&c| Cell {
+            c: char::from(c),
+            flags: run.flags,
+            style: run.style.clone(),
+        }));
+        pos = end;
+    }
+    cells.extend(bytes[pos..].iter().map(|&c| Cell {
+        c: char::from(c),
+        ..Cell::default()
+    }));
+    cells.resize(cols, Cell::default());
+    cells
+}
+
 fn decode_text(text: &str, cells: &mut [Cell]) {
     for (x, c) in text.chars().enumerate() {
         if c == CONTINUATION {
@@ -463,28 +538,7 @@ impl Record {
         // Build cells in one pass over the runs instead of filling the
         // whole line with blanks, overlaying styles and decoding text.
         if self.text.len() == usize::from(used) {
-            let bytes = self.text.as_bytes();
-            let mut cells = Vec::with_capacity(cols);
-            let mut pos = 0;
-            for run in &self.runs {
-                let start = usize::from(run.start);
-                let end = usize::from(run.end);
-                cells.extend(bytes[pos..start].iter().map(|&c| Cell {
-                    c: char::from(c),
-                    ..Cell::default()
-                }));
-                cells.extend(bytes[start..end].iter().map(|&c| Cell {
-                    c: char::from(c),
-                    flags: run.flags,
-                    style: run.style.clone(),
-                }));
-                pos = end;
-            }
-            cells.extend(bytes[pos..].iter().map(|&c| Cell {
-                c: char::from(c),
-                ..Cell::default()
-            }));
-            cells.resize(cols, Cell::default());
+            let cells = ascii_cells(&self.text, &self.runs, cols);
             return Line {
                 cells,
                 wrapped: false,
@@ -865,11 +919,31 @@ impl Grid {
     }
 
     pub(super) fn line_mut(&mut self, y: usize) -> &mut [Cell] {
-        self.live[y].cached = None;
-        &mut self.live[y].cells
+        self.live[y].edit()
     }
     pub(super) fn line(&self, y: usize) -> &[Cell] {
-        &self.live[y].cells
+        self.live[y].view()
+    }
+
+    pub(super) fn starts_wide(&self, y: usize) -> bool {
+        // Deferred ASCII cannot carry either half of a wide glyph.
+        self.live[y].cells[0].flags & CellAttrs::WIDE_CHAR.bits() != 0
+    }
+
+    pub(super) fn line_has_content(&self, y: usize) -> bool {
+        use super::CellRead;
+        let row = &self.live[y];
+        if let Some(record) = &row.cached
+            && record.deferred.is_some()
+            && record.text.as_bytes().iter().any(|&b| b != b' ')
+        {
+            return true;
+        }
+        row.view().iter().any(|cell| !cell.is_empty())
+    }
+
+    pub(super) fn erase_line(&mut self, y: usize, blank: &Cell) {
+        self.live[y].erase(blank);
     }
 
     pub(super) fn print_cached(&mut self, y: usize, x: usize, bytes: &[u8], pen: &Cell) -> bool {
@@ -1106,6 +1180,9 @@ impl Grid {
         self.hydration_cache = None;
         let mut relocated = None;
         if cols != self.cols {
+            for line in &mut self.live {
+                line.edit();
+            }
             let reflow = !alternate
                 && (prompt.map_or(self.x + usize::from(self.pending_wrap), |p| p.column) > cols
                     || self
@@ -1125,7 +1202,6 @@ impl Grid {
                         // while it is still at the original right margin.
                         row.detach_wrap();
                     }
-                    row.cached = None;
                     row.cells.resize(cols, Cell::default());
                     if alternate {
                         if cols == 1 {
@@ -1175,8 +1251,7 @@ impl Grid {
             } else {
                 0
             };
-            row.cached = None;
-            row.cells[col..].fill(Cell::default());
+            row.edit()[col..].fill(Cell::default());
             row.wrapped = false;
         }
     }

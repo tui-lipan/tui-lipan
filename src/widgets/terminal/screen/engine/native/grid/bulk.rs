@@ -248,7 +248,7 @@ impl State {
                     .take(height)
                     .map(|row| {
                         let mut saved = Saved::default();
-                        saved.write(&row.cells, row.wrapped);
+                        saved.write(row.view(), row.wrapped);
                         saved
                     })
                     .collect();
@@ -276,7 +276,7 @@ impl State {
         let (prefix, dest) = grid.live.make_contiguous().split_at_mut(grid.rows - n);
         let source = &prefix[prefix.len() - height..];
         for (row, src) in dest.iter_mut().zip(source.iter().cycle()) {
-            row.cells.clone_from_slice(&src.cells);
+            row.cells.clone_from_slice(src.view());
             row.wrapped = src.wrapped;
             row.cached = None;
         }
