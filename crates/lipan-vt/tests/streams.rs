@@ -1,0 +1,59 @@
+use lipan_vt::{CellAttrs, CellColor, Terminal, TerminalClipboardTarget, TerminalDamage};
+
+#[test]
+fn fragments_retain_graphemes_links_styles_and_replies() {
+    let bytes = "\x1b[?2027h\x1b]8;;https://example.org\x1b\\\x1b[1;38;5;42m界e\u{301}\x1b[6n\x1b]8;;\x1b\\\x1b[m!";
+    for chunk in [1, 2, 7, bytes.len()] {
+        let mut term = Terminal::new(2, 12, 16);
+        let mut replies = Vec::new();
+        for part in bytes.as_bytes().chunks(chunk) {
+            term.feed_with(part, |reply| replies.extend_from_slice(reply));
+        }
+        assert_eq!(replies, b"\x1b[1;4R");
+        assert_eq!(term.text(), "界e\u{301}!\n");
+        let row = term.row(0).unwrap();
+        let cells = row.cells();
+        assert_eq!(cells[0].foreground(), CellColor::Indexed(42));
+        assert!(cells[0].attributes().contains(CellAttrs::BOLD));
+        assert!(cells[1].attributes().contains(CellAttrs::WIDE_CHAR_SPACER));
+        assert_eq!(cells[2].combining(), &['\u{301}']);
+        assert_eq!(cells[2].link(), Some("https://example.org"));
+        assert_eq!(cells[3].link(), None);
+        assert!(term.row(term.total_lines()).is_none());
+    }
+}
+
+#[test]
+fn synchronized_output_and_alternate_screen_survive_host_timeout() {
+    let mut term = Terminal::new(2, 8, 2);
+    term.feed(b"one\r\ntwo\r\nthree");
+    assert_eq!(term.history_size(), 1);
+    term.feed(b"\x1b[?1049h\x1b[H\x1b[?2026hhello\x1b[6n");
+    assert!(term.is_alternate_screen());
+    assert!(term.sync_pending());
+    let mut replies = Vec::new();
+    term.flush_sync(|reply| replies.extend_from_slice(reply));
+    assert_eq!(replies, b"\x1b[1;6R");
+    assert_eq!(term.text(), "hello\n");
+    term.feed(b"\x1b[?1049l");
+    assert_eq!(term.text(), "one\ntwo\nthree");
+    term.resize(3, 10);
+    let mut size = Vec::new();
+    term.feed_with(b"\x1b[18t", |b| size.extend_from_slice(b));
+    assert_eq!(size, b"\x1b[8;3;10t");
+    term.take_damage();
+    term.reset();
+    assert_eq!(term.take_damage(), TerminalDamage::Full);
+    assert_eq!(term.text(), "\n\n");
+}
+
+#[test]
+fn clipboard_is_a_request_to_the_host() {
+    let mut term = Terminal::new(0, 0, 0);
+    term.feed(b"\x1b]52;c;aGVsbG8=\x07");
+    let requests = term.drain_clipboard_events();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].target, TerminalClipboardTarget::Clipboard);
+    assert_eq!(requests[0].text, "hello");
+    assert!(term.drain_clipboard_events().is_empty());
+}

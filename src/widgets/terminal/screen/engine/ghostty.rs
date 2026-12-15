@@ -28,99 +28,18 @@ use super::super::super::ghostty::{
     ClipboardLocation, ClipboardWriteReply, ClipboardWriteResult, Mode, Point, RenderState, Rgb,
     Screen, SizeReport, StyleColor, Terminal, TrackedRef, Underline,
 };
-use super::super::{
-    TerminalCellSize, TerminalClipboardEvent, TerminalClipboardTarget, TerminalColorPalette,
-};
+use super::super::{TerminalCellSize, TerminalClipboardEvent, TerminalClipboardTarget};
 use super::semantic::{self, CursorRequests, ProgramModes};
 use super::{
     AnchorKind, CellAttrs, Charsets, CursorAnchor, CursorTemplate, EngineAnchor, EngineConfig,
     EngineCursorShape, EngineCursorStyle, EngineObserver, GridPoint, GridStep, ModeFlags,
-    NamedColor, PromptAnchor, ReplayPosition, ResizeOutcome, ResizeRequest, TerminalEngine,
-    TrackedPoint,
+    NamedColor, Palette as TerminalColorPalette, PromptAnchor, ReplayPosition, ResizeOutcome,
+    ResizeRequest, TerminalEngine, TrackedPoint,
 };
 
 mod read;
 
 use read::{GhosttyLink, GhosttyRow, ReadScratch};
-
-/// libghostty's C API exposes neither the G sets nor the saved cursor.
-/// Track designations in the existing semantic parser. Capture the position
-/// and pen from libghostty itself at the byte boundary of the save.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct CharsetTracker {
-    alternate: bool,
-    horizontal_margins: bool,
-    alt_keeps_saved: bool,
-    current: [Charsets; 2],
-    saved: [Option<Charsets>; 2],
-    pub(super) saving: Option<bool>,
-}
-
-impl CharsetTracker {
-    pub(super) fn current_mut(&mut self) -> &mut Charsets {
-        &mut self.current[usize::from(self.alternate)]
-    }
-
-    fn save(&mut self) {
-        self.saved[usize::from(self.alternate)] = Some(*self.current_mut());
-        self.saving = Some(self.alternate);
-    }
-
-    fn restore(&mut self) {
-        *self.current_mut() = self.saved[usize::from(self.alternate)].unwrap_or_default();
-    }
-
-    pub(super) fn escape(&mut self, intermediates: &[u8], byte: u8) {
-        match (intermediates, byte) {
-            ([slot @ b'('..=b'+'], b'0' | b'B' | b'A') => {
-                self.current_mut().graphics[usize::from(slot - b'(')] = byte == b'0';
-            }
-            ([], b'n') => self.current_mut().active = 2,
-            ([], b'o') => self.current_mut().active = 3,
-            ([], b'7') => self.save(),
-            ([], b'8') => self.restore(),
-            _ => {}
-        }
-    }
-
-    pub(super) fn csi(&mut self, params: &vte::Params, intermediates: &[u8], action: char) {
-        match (intermediates, action) {
-            (b"", 's') if !self.horizontal_margins && params.iter().eq([[0]]) => self.save(),
-            (b"", 'u') => self.restore(),
-            (b"!", 'p') => {
-                *self.current_mut() = Charsets::default();
-                self.saved[usize::from(self.alternate)] = None;
-                self.horizontal_margins = false;
-            }
-            (b"?", 'h' | 'l') => {
-                let on = action == 'h';
-                for param in params.iter() {
-                    match param {
-                        [69] => self.horizontal_margins = on,
-                        [1048] if on => self.save(),
-                        [1048] => self.restore(),
-                        [47 | 1047 | 1049] => {
-                            if on && param == [1049] {
-                                self.save();
-                            }
-                            if on != self.alternate {
-                                let previous = *self.current_mut();
-                                self.alternate = on;
-                                self.alt_keeps_saved = on && param != [1049];
-                                *self.current_mut() = previous;
-                                if !on && param == [1049] {
-                                    self.restore();
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
 
 /// The most lines one piece of a write may push into history. Bounds how far one piece can
 /// prune past the hidden history margin, which the eviction count relies on.
@@ -405,10 +324,9 @@ impl GhosttyEngine {
                     if content.mime.starts_with(b"text/plain")
                         && let Ok(text) = std::str::from_utf8(content.data)
                     {
-                        sink.clipboard.borrow_mut().push(TerminalClipboardEvent {
-                            target,
-                            text: text.to_owned(),
-                        });
+                        sink.clipboard
+                            .borrow_mut()
+                            .push(TerminalClipboardEvent::new(target, text.to_owned()));
                     }
                 }
                 ClipboardWriteReply {
@@ -812,26 +730,10 @@ impl TerminalEngine for GhosttyEngine {
     }
 
     fn set_palette(&mut self, palette: &TerminalColorPalette) {
-        use crate::style::Color as UiColor;
-        let standard = |index: usize| UiColor::Indexed(index as u8).to_rgb().unwrap_or((0, 0, 0));
-        let rgb = |(r, g, b): (u8, u8, u8)| Rgb { r, g, b };
-        let colors: [Rgb; 256] = std::array::from_fn(|index| {
-            rgb(if index < 16 {
-                palette.ansi[index]
-                    .to_rgb()
-                    .unwrap_or_else(|| standard(index))
-            } else {
-                standard(index)
-            })
-        });
-        let foreground = palette
-            .foreground
-            .and_then(UiColor::to_rgb)
-            .unwrap_or((255, 255, 255));
-        let background = palette
-            .background
-            .and_then(UiColor::to_rgb)
-            .unwrap_or((0, 0, 0));
+        let rgb = |(r, g, b)| Rgb { r, g, b };
+        let colors: [Rgb; 256] = std::array::from_fn(|i| rgb(palette.color(i)));
+        let foreground = palette.foreground;
+        let background = palette.background;
         let _ = self.terminal.set_default_palette(Some(&colors));
         let _ =
             self.terminal

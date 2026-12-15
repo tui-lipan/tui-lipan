@@ -1,0 +1,402 @@
+//! Bound vte's growable OSC buffer even when a child never ends the string.
+//! Route only known printable runs around vte. Keep fragmented sequences in vte.
+use super::{Dispatch, EngineObserver};
+use vte::Parser;
+
+const MAX_OSC_BYTES: usize = 4 * 1024 * 1024;
+/// Longest escape sequence carried over to the next read.
+pub(super) const STASH: usize = 64;
+/// The shortest read for which the styled history batch pays its setup.
+/// Shorter reads print their few records directly.
+const MIN_BATCH_BYTES: usize = 256;
+
+#[derive(Default)]
+pub(super) struct BoundedParser {
+    vt: Parser,
+    // At initialization and after complete runs we know the parser is
+    // in Ground. Once vte consumes arbitrary bytes, require proof again.
+    needs_probe: bool,
+    escape: bool,
+    osc: Option<usize>,
+    // An escape sequence cut by the end of a read, never shown to vte.
+    pub(super) stash: Vec<u8>,
+}
+
+// vte stays in Escape across C0 controls (except CAN/SUB), DEL and high bytes.
+fn escaped(bytes: &[u8], previous: bool) -> bool {
+    bytes
+        .iter()
+        .rev()
+        .copied()
+        .find(|b| matches!(b, 0x18 | 0x1a | 0x1b | 0x20..=0x7e))
+        .map_or(previous, |b| b == 0x1b)
+}
+
+// Scan complete words of ASCII in long runs. For each low seven-bit
+// byte, adding 1 detects DEL, adding 96 detects the printable range.
+// The high bit of the original byte excludes non-ASCII and any carry
+// across lanes can only occur in a word we already have to reject.
+#[inline]
+fn ascii_prefix(bytes: &[u8]) -> usize {
+    let mut i = 0;
+    if bytes.len() >= 16 && (32..127).contains(&bytes[0]) {
+        for &chunk in bytes.as_chunks::<8>().0 {
+            let b = u64::from_ne_bytes(chunk);
+            let invalid =
+                b | b.wrapping_add(0x0101010101010101) | !b.wrapping_add(0x6060606060606060);
+            if invalid & 0x8080808080808080 != 0 {
+                break;
+            }
+            i += 8;
+        }
+    }
+    i + bytes[i..]
+        .iter()
+        .take_while(|&&b| (32..127).contains(&b))
+        .count()
+}
+
+/// A proper prefix of a sequence that `ground_step` accepts, other than OSC.
+pub(super) fn partial(bytes: &[u8]) -> bool {
+    match bytes {
+        [0x1b] => true,
+        [0x1b, b' '..=b'/'] => true,
+        [0x1b, b'[', rest @ ..] => {
+            let rest = match rest {
+                [b'<'..=b'?', tail @ ..] => tail,
+                _ => rest,
+            };
+            let params = rest
+                .iter()
+                .position(|b| !matches!(b, b'0'..=b'9' | b';' | b':'))
+                .unwrap_or(rest.len());
+            rest[params..].len() <= 2 && rest[params..].iter().all(|b| matches!(b, b' '..=b'/'))
+        }
+        _ => false,
+    }
+}
+
+/// Length of a prefix that vte consumes from Ground and leaves it in Ground:
+/// a C0 control other than CAN, SUB or ESC, RIS, or a complete CSI with an
+/// optional private marker, numeric parameters and a final byte, or a
+/// bounded OSC ending in BEL or ST. Use the streaming parser otherwise.
+/// Also flag plain SGR. A private marker counts as an intermediate
+/// in vte, even on sequences ending in `m` (modifyOtherKeys).
+#[inline]
+fn ground_step(bytes: &[u8]) -> Option<(usize, bool)> {
+    // DEL reaches vte's print callback, which can buffer it as ASCII.
+    // Keep that byte and the text after it together on the scalar path.
+    let &first = bytes.first()?;
+    if first != 0x1b {
+        return matches!(first, 0x00..=0x17 | 0x19 | 0x1c..=0x1f).then_some((1, false));
+    }
+    match *bytes.get(1)? {
+        b'[' => {
+            let rest = &bytes[2..];
+            let &b0 = rest.first()?;
+            let marker = (b'<'..=b'?').contains(&b0);
+            let mut n = usize::from(marker);
+            while n < rest.len() && (b'0'..=b';').contains(&rest[n]) {
+                n += 1;
+            }
+            let b = *rest.get(n)?;
+            if !marker && (0x40..=0x7e).contains(&b) {
+                return Some((n + 3, b == b'm'));
+            }
+            // Up to two intermediates (vte's limit), as in DECSCUSR `CSI 2 SP q`.
+            for _ in 0..2 {
+                if !(b' '..=b'/').contains(&rest[n]) {
+                    break;
+                }
+                n += 1;
+                rest.get(n)?;
+            }
+            (0x40..=0x7e).contains(&rest[n]).then_some((n + 3, false))
+        }
+        b']' => {
+            // Keep batching around hyperlinks. Only BEL and a complete ST
+            // may return us to Ground. Leave cancellations, partial strings
+            // and oversized commands to the bounded streaming path.
+            let body = &bytes[2..];
+            let n = body.iter().take(MAX_OSC_BYTES + 1).position(|&b| b < 32)?;
+            match &body[n..] {
+                [7, ..] => Some((n + 3, false)),
+                [0x1b, b'\\', ..] => Some((n + 4, false)),
+                _ => None,
+            }
+        }
+        // Complete two- or three-byte escapes (RIS, charset designation,
+        // DECSC, DECRC, keypad modes, IND, NEL, RI) end in Ground. Strings
+        // (DCS, SOS, PM, APC) and ST stay out.
+        b'0'..=b'O' | b'Q'..=b'W' | b'Y' | b'Z' | b'`'..=b'~' => Some((2, false)),
+        b' '..=b'/' => bytes
+            .get(2)
+            .is_some_and(|&b| (b'0'..=b'~').contains(&b))
+            .then_some((3, false)),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "image-placeholders")]
+impl super::NativeEngine {
+    pub fn in_osc(&self) -> bool {
+        self.parser.osc.is_some()
+    }
+}
+
+// The shared lifecycle tap closes a prompt at CAN/SUB. Forward only
+// OSC 133 so cancelled commands cannot publish other partial payloads.
+struct CancelledOsc<'a, O>(&'a mut O);
+
+impl<O: EngineObserver> vte::Perform for CancelledOsc<'_, O> {
+    fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+        if matches!(params, [b"133", ..]) {
+            self.0.osc(params);
+        }
+    }
+}
+
+impl BoundedParser {
+    pub(super) fn in_ground(&self) -> bool {
+        !self.needs_probe
+    }
+
+    pub(super) fn advance_until_terminated(
+        &mut self,
+        p: &mut Dispatch<'_, impl EngineObserver>,
+        input: &[u8],
+    ) -> usize {
+        self.feed(p, input, true)
+    }
+
+    pub(super) fn advance(&mut self, p: &mut Dispatch<'_, impl EngineObserver>, input: &[u8]) {
+        self.feed(p, input, false);
+    }
+
+    /// Complete an escape sequence that the previous read cut short and
+    /// return the rest of `bytes`. vte never saw the stash, so it is still
+    /// in Ground. Reuse its capacity across fragmented escape sequences.
+    pub(super) fn join_stash<'b, O: EngineObserver>(
+        &mut self,
+        d: &mut Dispatch<'_, O>,
+        bytes: &'b [u8],
+    ) -> &'b [u8] {
+        let mut joined = std::mem::take(&mut self.stash);
+        let old = joined.len();
+        joined.extend_from_slice(&bytes[..bytes.len().min(STASH)]);
+        let rest = if !d.state.sync
+            && let Some((len, sgr)) = ground_step(&joined)
+        {
+            if sgr {
+                d.state.apply_sgr(&joined[2..len - 1]);
+            } else {
+                let tail = self.ingest_runs(d, &joined[..len]);
+                debug_assert!(tail.is_empty());
+            }
+            &bytes[len - old..]
+        } else if !d.state.sync && joined.len() <= STASH && partial(&joined) {
+            self.stash = joined;
+            return &[];
+        } else {
+            // Hand the original bytes to vte in order, as before stashing.
+            let read = self.advance_until_terminated(d, &joined[..old]);
+            debug_assert_eq!(read, old);
+            bytes
+        };
+        joined.clear();
+        self.stash = joined;
+        rest
+    }
+
+    // Start and finish in Ground. Deliver printable runs directly instead
+    // of dispatching one callback per scalar. Only complete styles, edits
+    // and cursor visibility commands can bypass vte here.
+    pub(super) fn ingest_runs<'a>(
+        &mut self,
+        p: &mut Dispatch<'_, impl EngineObserver>,
+        mut bytes: &'a [u8],
+    ) -> &'a [u8] {
+        self.needs_probe = false;
+        // Bytes and logical row number at the start of a printable
+        // record on a freshly scrolled bottom row.
+        let mut line: Option<(&[u8], usize)> = None;
+        // Whether the record before the next CRLF printed Unicode. The
+        // next one most likely does too, so skip the styled batch then.
+        let mut unicode = false;
+        let batch = bytes.len() >= MIN_BATCH_BYTES;
+        loop {
+            if bytes.first() != Some(&0x1b) {
+                let count = ascii_prefix(bytes);
+                if bytes.get(count).is_some_and(|b| !b.is_ascii()) {
+                    let end = bytes[count..]
+                        .iter()
+                        .position(|&b| b < 32 || b == 127)
+                        .map_or(bytes.len(), |pos| count + pos);
+                    // Keep the printable prefix of a truncated read. Hand
+                    // the entire remaining tail to vte once, even on an
+                    // invalid byte followed by another long printable run.
+                    let text = match str::from_utf8(&bytes[..end]) {
+                        Ok(text) => text,
+                        Err(err) => {
+                            let Ok(prefix) = str::from_utf8(&bytes[..err.valid_up_to()]) else {
+                                return bytes;
+                            };
+                            prefix
+                        }
+                    };
+                    // C1 controls must reach vte's execute callback.
+                    if text.as_bytes().contains(&0xc2) && text.chars().any(char::is_control) {
+                        return bytes;
+                    }
+                    p.state.print_unicode(text);
+                    unicode = true;
+                    bytes = &bytes[text.len()..];
+                } else if count > 0 {
+                    p.state.print_ascii(&bytes[..count]);
+                    bytes = &bytes[count..];
+                }
+            }
+            if let Some(next) = bytes.strip_prefix(b"\r\n") {
+                let mut rest = next;
+                if let Some((start, row)) = line {
+                    let record = &start[..start.len() - next.len()];
+                    if record.len() >= 32 && next.starts_with(record) {
+                        rest = p.state.repeat_record(record, next, row);
+                    }
+                }
+                p.state.relative(0, -(p.state.screen.grid.x as isize));
+                let bottom = p.state.screen.grid.y + 1 == p.state.bottom;
+                p.state.index(true);
+                // Only a full scroll with the default pen guarantees a blank
+                // line and a known initial style for the next record.
+                line = (bottom && p.state.screen.pen == super::Cell::default()).then(|| {
+                    (
+                        rest,
+                        p.state.screen.grid.history_size() + p.state.step.evicted,
+                    )
+                });
+                bytes = rest;
+                if !std::mem::take(&mut unicode) && batch && bottom {
+                    let n = p.state.ingest_styled(rest);
+                    if n > 0 {
+                        bytes = &rest[n..];
+                        line = None;
+                    }
+                }
+            } else if let Some((len, plain_sgr)) = ground_step(bytes) {
+                if plain_sgr {
+                    p.print_pending();
+                    p.state.apply_sgr(&bytes[2..len - 1]);
+                    bytes = &bytes[len..];
+                    continue;
+                }
+                // Only print and SGR are side-effect free on repetition.
+                line = None;
+                // Synchronized output toggles have no program-mode side
+                // effects; preserve private CSI anchor ordering directly.
+                if len == 8 && &bytes[..7] == b"\x1b[?2026" && matches!(bytes[7], b'h' | b'l') {
+                    p.print_pending();
+                    p.state.dcs.cancel_pending();
+                    p.anchor();
+                    p.state.sync = bytes[7] == b'h';
+                    bytes = &bytes[8..];
+                    if p.state.sync {
+                        return bytes;
+                    }
+                    continue;
+                }
+                // vte consumes all other complete sequences and returns to
+                // Ground. Synchronized output must return to the hold buffer.
+                if !p.edit_csi(&bytes[..len]) {
+                    self.vt.advance(p, &bytes[..len]);
+                }
+                bytes = &bytes[len..];
+                if p.state.sync {
+                    return bytes;
+                }
+            } else {
+                return bytes;
+            }
+        }
+    }
+
+    fn feed(
+        &mut self,
+        p: &mut Dispatch<'_, impl EngineObserver>,
+        input: &[u8],
+        stop: bool,
+    ) -> usize {
+        self.needs_probe = true;
+        p.stop_at_sync = stop;
+        let mut bytes = input;
+        while !bytes.is_empty() {
+            // unhook() does not identify the byte that terminated DCS. A
+            // later APC or CSI can hide intervening bytes from Perform.
+            // Only a backslash immediately following ESC completes a query.
+            if p.state.dcs.has_pending() {
+                if bytes[0] == b'\\' {
+                    self.vt.advance(p, &bytes[..1]);
+                    self.escape = false;
+                    bytes = &bytes[1..];
+                    continue;
+                }
+                p.state.dcs.cancel_pending();
+            }
+            if let Some(len) = self.osc {
+                let body = bytes
+                    .iter()
+                    .position(|b| matches!(b, 7 | 0x18 | 0x1a | 0x1b))
+                    .unwrap_or(bytes.len());
+                let total = len.saturating_add(body);
+                if total <= MAX_OSC_BYTES {
+                    self.vt.advance(p, &bytes[..body]);
+                } else if len <= MAX_OSC_BYTES {
+                    // Drop the allocation and the entire command, including its prefix.
+                    self.vt = Parser::new();
+                }
+                bytes = &bytes[body..];
+                let Some((&end, rest)) = bytes.split_first() else {
+                    self.osc = Some(total);
+                    break;
+                };
+                self.osc = None;
+                if matches!(end, 0x18 | 0x1a) && total <= MAX_OSC_BYTES {
+                    p.print_pending();
+                    self.vt.advance(&mut CancelledOsc(p.observer), &bytes[..1]);
+                    p.anchor();
+                    bytes = rest;
+                    continue;
+                }
+                if end == 7 && total > MAX_OSC_BYTES {
+                    bytes = rest;
+                    continue;
+                }
+                self.vt.advance(p, &bytes[..1]);
+                self.escape = end == 0x1b;
+                bytes = rest;
+                continue;
+            }
+
+            // The common case needs only one vectorized search, including for SGR streams.
+            let opener =
+                memchr::memchr_iter(b']', bytes).find(|&at| escaped(&bytes[..at], self.escape));
+            let part = &bytes[..opener.map_or(bytes.len(), |at| at + 1)];
+            let n = self.vt.advance_until_terminated(p, part);
+            self.escape = escaped(&part[..n], self.escape);
+            bytes = &bytes[n..];
+            if p.state.dcs.has_pending() {
+                if part[..n].last() != Some(&0x1b) {
+                    p.state.dcs.cancel_pending();
+                }
+                continue;
+            }
+            if n < part.len() {
+                break;
+            }
+            if opener.is_some() {
+                self.osc = Some(0);
+            }
+        }
+        input.len() - bytes.len()
+    }
+}

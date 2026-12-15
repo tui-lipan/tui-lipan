@@ -273,7 +273,6 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use crate::{TerminalEngineKind, TerminalScreen};
     use unicode_segmentation::UnicodeSegmentation;
 
     #[test]
@@ -285,33 +284,6 @@ mod tests {
                     2,
                     "{base:?} {c:?}"
                 );
-            }
-        }
-    }
-
-    #[test]
-    fn variation_sequences_match_scalar_input_at_wrap_and_overwrite_boundaries() {
-        let input = concat!(
-            "\x1b[?2027h",
-            "👩🏿‍🦯 👩🏿‍🦯 👩🏿‍🚀 👩🏿‍🚀\u{301} 👩🏿‍🦯 ",
-            "\x1b[34m👩🏿‍🦯\x1b[m 👩🏿‍🦯 👨‍👨‍👧‍👦 👨‍👨‍👧‍👦 ",
-            "x❤️‍🔥 🏳️‍🌈 👩‍⚕️ ❤︎ ➡️ 🏳️ ",
-            "a♥️\u{200d}⚕️ 🇲🇽 漢字 ",
-            "\r\x1b[31m ↔️ a️\u{200d} 🎨\x1b[m\r\n"
-        )
-        .repeat(6);
-        for cols in [1, 2, 3, 5, 13, 30, 80] {
-            let run = |read| {
-                let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 5, cols, 100);
-                for chunk in input.as_bytes().chunks(read) {
-                    s.process_bytes(chunk);
-                }
-                s.process_bytes(b"\x1b[2bX");
-                (s.capture_frame(), s.export_replay_bytes())
-            };
-            let expected = run(1);
-            for size in [128, 149, 257, input.len()] {
-                assert_eq!(run(size), expected, "width {cols}, read {size}");
             }
         }
     }

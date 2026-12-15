@@ -39,7 +39,7 @@ exclude = [
 all-features = true
 
 [workspace]
-members = ["crates/tui-lipan-macro", "crates/ghostty-vt-sys"]
+members = ["crates/lipan-vt", "crates/tui-lipan-macro", "crates/ghostty-vt-sys"]
 # Generated and published on its own; see scripts/package-ghostty-src.sh.
 exclude = ["crates/ghostty-vt-src", "fuzz"]
 
@@ -73,6 +73,7 @@ codegen-units = 16
 # ─── Required ────────────────────────────────────────────────────────────────
 
 [dependencies]
+lipan-vt = { version = "=0.1.0", path = "crates/lipan-vt", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 tempfile = { version = "3.27.0", optional = true }
 
@@ -197,14 +198,14 @@ image-full-formats = ["image?/default-formats"]
 syntax-syntect = ["dep:syntect"]
 syntax-extra = ["syntax-syntect", "dep:two-face"]
 markdown       = ["dep:pulldown-cmark"]
-terminal-core = ["dep:portable-pty", "dep:vte", "dep:memchr", "dep:getrandom"]
-terminal      = ["terminal-core", "dep:alacritty_terminal"]
+terminal-core = ["dep:lipan-vt", "dep:portable-pty", "dep:vte", "dep:memchr", "dep:getrandom"]
+terminal      = ["terminal-core", "dep:alacritty_terminal", "lipan-vt/alacritty"]
 # Shared capabilities do not choose an engine. The original feature names
 # keep enabling Alacritty for applications that rely on its default.
 terminal-images = ["terminal", "terminal-core-images"]
 terminal-serde = ["terminal", "terminal-core-serde"]
-terminal-core-images = ["terminal-core", "image", "dep:flate2", "dep:simd-adler32", "dep:tempfile"]
-terminal-core-serde = ["terminal-core", "dep:serde", "serde/rc", "alacritty_terminal?/serde"]
+terminal-core-images = ["lipan-vt/image-placeholders", "terminal-core", "image", "dep:flate2", "dep:simd-adler32", "dep:tempfile"]
+terminal-core-serde = ["lipan-vt/serde", "terminal-core", "dep:serde", "serde/rc", "alacritty_terminal?/serde"]
 # An opt-in libghostty-vt engine for `TerminalScreen` (needs Zig 0.17). The default engine is
 # unchanged.
 terminal-ghostty = ["terminal", "dep:ghostty-vt-sys"]

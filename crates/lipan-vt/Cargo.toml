@@ -1,0 +1,28 @@
+[package]
+name = "lipan-vt"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MPL-2.0"
+description = "Rust VT terminal emulator with Unicode graphemes, styled cells and compact scrollback"
+repository = "https://github.com/tui-lipan/tui-lipan"
+readme = "README.md"
+keywords = ["terminal", "vt", "ansi", "emulator"]
+categories = ["command-line-interface", "parser-implementations"]
+
+[features]
+# Optional bridges used by tui-lipan. Standalone emulation requires none.
+alacritty = ["dep:alacritty_terminal"]
+image-placeholders = []
+serde = ["dep:serde"]
+
+[dependencies]
+alacritty_terminal = { version = "0.26.0", optional = true, default-features = false }
+base64 = "0.23.1"
+memchr = "2.8.3"
+rustc-hash = "2"
+serde = { version = "1.0.229", optional = true, features = ["derive"] }
+smallvec = "1"
+unicode-segmentation = "1.10"
+unicode-width = "0.2.3"
+vte = { version = "0.15.0", default-features = false, features = ["ansi", "std"] }

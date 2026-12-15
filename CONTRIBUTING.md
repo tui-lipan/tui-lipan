@@ -182,12 +182,19 @@ After implementation:
 
 ## Releasing (maintainers)
 
+`lipan-vt` has its own version. When the engine changes, update
+`crates/lipan-vt/Cargo.toml` and the exact dependency in the root manifest
+together. Verify the package with `cargo test -p lipan-vt` and
+`cargo publish -p lipan-vt --dry-run`. Publish it with
+`cargo publish -p lipan-vt` before tagging a dependent framework release.
+The framework release workflow only publishes the macro and framework.
+
 1. Keep `OPENAI_API_KEY` configured in the protected `release`
    environment. Rosie uses `openai/gpt-6-luna`; OpenCode receives no
    GitHub or crates.io publication token.
 2. From a clean, up-to-date `main`, run
-   `python3 scripts/bump_version.py X.Y.Z --commit`. It bumps `version` in both
-   `Cargo.toml` files and the root `tui-lipan-macro` dependency, rewrites the
+   `python3 scripts/bump_version.py X.Y.Z --commit`. It bumps the framework and
+   macro crate versions and the root `tui-lipan-macro` dependency, rewrites the
    documented install snippets when the release series changes, runs
    `cargo check --workspace`, and creates the signed-off `release: vX.Y.Z`
    commit and `vX.Y.Z` tag. Use `--dry-run` to preview, or omit `--commit` to

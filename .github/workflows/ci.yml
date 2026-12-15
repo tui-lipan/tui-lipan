@@ -64,6 +64,14 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch
 
+      - name: Test lipan-vt without the framework
+        run: |
+          cargo test -p lipan-vt
+          cargo tree -p lipan-vt --edges normal --prefix none > "$RUNNER_TEMP/lipan-vt.tree"
+          if grep -E '^(tui-lipan|portable-pty|alacritty_terminal|tui-lipan-ghostty-vt-sys) ' "$RUNNER_TEMP/lipan-vt.tree"; then
+            exit 1
+          fi
+
       - name: Check standalone Native terminal
         run: |
           cargo check --lib --features terminal-rust

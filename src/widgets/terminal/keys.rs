@@ -60,24 +60,7 @@ impl KittyKeyboardFlags {
     }
 }
 
-/// xterm's `modifyOtherKeys` level, set by a child with `CSI > 4 ; <level> m`.
-#[cfg_attr(
-    feature = "terminal-core-serde",
-    derive(serde::Serialize, serde::Deserialize)
-)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ModifyOtherKeys {
-    /// Keys are sent in the legacy encoding.
-    #[default]
-    Off,
-    /// Modified keys the legacy encoding cannot tell apart, such as `Ctrl+1` or `Ctrl+Shift+A`,
-    /// are sent as `CSI 27 ; <mod> ; <codepoint> ~`.
-    Level1,
-    /// Every key that types text with Ctrl or Alt, or with Shift where xterm sends it so (letters,
-    /// ``@[\\]^_`{|}~`` and Space), and `Enter`, `Tab`, `Backspace` and `Esc` with a modifier, is
-    /// sent as `CSI 27 ; <mod> ; <codepoint> ~`.
-    Level2,
-}
+pub use lipan_vt::ModifyOtherKeys;
 
 /// Input-affecting modes the child program has turned on.
 ///

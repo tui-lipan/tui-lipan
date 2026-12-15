@@ -435,7 +435,7 @@ fn decode_text(text: &str, cells: &mut [Cell]) {
 // Check for width overrides before removing the stored spacers.
 fn plain_snapshot_text(text: &str) -> bool {
     text.char_indices().all(|(i, c)| {
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "image-placeholders")]
         if c == super::super::super::PLACEHOLDER {
             return false;
         }
@@ -911,7 +911,7 @@ impl Grid {
                     out.truncate(start);
                     return false;
                 }
-                #[cfg(feature = "terminal-core-images")]
+                #[cfg(feature = "image-placeholders")]
                 if out[start..].contains(super::super::super::PLACEHOLDER) {
                     out.truncate(start);
                     return false;

@@ -1713,6 +1713,25 @@ export. The reader enforces traversal and restoration deadlines and bounds retai
 
 ## Experimental Rust engine
 
+The Native parser and grid live in [lipan-vt](https://crates.io/crates/lipan-vt).
+Use it directly when you already own the byte stream and need a headless
+emulator. A standalone application can depend on `lipan-vt = "0.1"` without
+tui-lipan, a PTY backend, Zig or another emulator.
+
+```rust
+use lipan_vt::Terminal;
+
+let mut vt = Terminal::new(24, 80, 50_000);
+vt.feed(b"building\r\n");
+assert_eq!(vt.row(0).unwrap().cells()[0].character(), 'b');
+```
+
+For interactive programs, `Terminal::feed_with` delivers device replies to
+the host. The host owns the PTY and chooses when to flush synchronized
+output. Use `TerminalScreen` for framework snapshots, semantic marks,
+graphics and session replay. Existing tui-lipan applications keep their
+imports, features and engine selection.
+
 To build only the Rust engine, use `features = ["terminal-rust"]` in place of
 `["terminal"]`. In this configuration `TerminalEngineKind::default()`,
 `TerminalScreen::new` and `ManagedTerminal` use Native. The Alacritty variant and
@@ -1747,7 +1766,7 @@ let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 24, 80,
 screen.process_bytes(b"building\r\n");
 ```
 
-The terminal feature selects `vte` directly for Native and shared semantic parsing.
+Native and the shared semantic parser use `vte`.
 One pass dispatches VT commands, replies and semantic marks in order. The
 engine owns both screens, cursor state, styles and scrollback. Rendering can
 borrow live rows directly. A snapshot still owns its output. Edits track

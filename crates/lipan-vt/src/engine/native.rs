@@ -1,4 +1,4 @@
-//! An opt-in Rust grid and VT handler. The byte parser is the same vte
+//! Rust grid and VT handler. The byte parser is the same vte
 //! state machine already used for semantic events. Both consumers see each
 //! dispatch before the next character, so cursor anchors need no scan ahead.
 use super::*;
@@ -28,8 +28,9 @@ impl Default for Style {
     }
 }
 
+/// One terminal column with its glyph, attributes and colors.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in super::super) struct Cell {
+pub struct Cell {
     c: char,
     flags: u16,
     style: Option<Rc<Style>>,
@@ -46,12 +47,19 @@ impl Default for Cell {
 }
 
 impl LinkRead for Rc<str> {
+    #[inline]
     fn uri(&self) -> &str {
         self
     }
 }
 
 impl Cell {
+    /// OSC 8 hyperlink target, if present.
+    #[inline]
+    pub fn link(&self) -> Option<&str> {
+        self.style.as_ref()?.link.as_deref()
+    }
+
     fn cursor_pen(&self) -> CursorTemplate<Rc<str>> {
         CursorTemplate {
             fg: self.fg(),
@@ -65,27 +73,35 @@ impl Cell {
 
 impl CellRead for Cell {
     type Link = Rc<str>;
+    #[inline]
     fn ch(&self) -> char {
         self.c
     }
+    #[inline]
     fn attrs(&self) -> CellAttrs {
         CellAttrs::from_bits_truncate(self.flags)
     }
+    #[inline]
     fn fg(&self) -> CellColor {
         self.style.as_ref().map_or(CellColor::FOREGROUND, |s| s.fg)
     }
+    #[inline]
     fn bg(&self) -> CellColor {
         self.style.as_ref().map_or(CellColor::BACKGROUND, |s| s.bg)
     }
+    #[inline]
     fn zerowidth(&self) -> &[char] {
         self.style.as_ref().map_or(&[], |s| &s.combining)
     }
+    #[inline]
     fn underline_color(&self) -> Option<CellColor> {
         self.style.as_ref().and_then(|s| s.underline)
     }
+    #[inline]
     fn hyperlink(&self) -> Option<Self::Link> {
         self.style.as_ref().and_then(|s| s.link.clone())
     }
+    #[inline]
     fn continues_run(&self, first: &Self) -> bool {
         self.flags == first.flags
             && match (&self.style, &first.style) {
@@ -96,6 +112,7 @@ impl CellRead for Cell {
                 _ => false,
             }
     }
+    #[inline]
     fn is_empty(&self) -> bool {
         matches!(self.c, ' ' | '\t')
             && self.bg() == CellColor::BACKGROUND
@@ -110,23 +127,26 @@ impl CellRead for Cell {
     }
 }
 
-pub(in super::super) struct Row<'a> {
+/// A physical terminal row, borrowed or decoded from compact history.
+pub struct Row<'a> {
     cells: Cow<'a, [Cell]>,
     wrapped: bool,
 }
 
 impl RowRead for Row<'_> {
     type Cell = Cell;
+    #[inline]
     fn cells(&self) -> &[Cell] {
         &self.cells
     }
+    #[inline]
     fn wrapped(&self) -> bool {
         self.wrapped
     }
 }
-use crate::widgets::terminal::{ModifyOtherKeys, damage::DamageAccumulator};
+use crate::ModifyOtherKeys;
 use grid::Grid;
-pub(in crate::widgets::terminal::screen) use grid::snapshot::DecodedHistorySnapshot;
+pub use grid::snapshot::DecodedHistorySnapshot;
 use parser::BoundedParser;
 use semantic::{ProgramModes, SemanticPerform};
 use vte::{Params, Perform};
@@ -236,7 +256,7 @@ struct State {
     shape: Option<EngineCursorShape>,
     blink: Option<bool>,
     cursor_color: Option<(u8, u8, u8)>,
-    palette: TerminalColorPalette,
+    palette: Palette,
     geometry: (u16, u16, TerminalCellSize),
     clipboard: Vec<TerminalClipboardEvent>,
     title: Option<String>,
@@ -283,7 +303,7 @@ impl State {
             shape: None,
             blink: None,
             cursor_color: None,
-            palette: TerminalColorPalette::default(),
+            palette: Palette::default(),
             geometry: (config.rows, config.cols, TerminalCellSize::default()),
             clipboard: Vec::new(),
             title: None,
@@ -326,6 +346,7 @@ impl State {
         }
     }
 
+    #[inline]
     fn modes(&self) -> ModeFlags {
         let mut flags = self.flags;
         flags.set(self.program.flags(), true);
@@ -381,7 +402,7 @@ impl<O: EngineObserver> Dispatch<'_, O> {
     }
 }
 
-pub(in super::super) struct NativeEngine {
+pub struct NativeEngine {
     parser: BoundedParser,
     state: State,
     held: Vec<u8>,
@@ -391,20 +412,20 @@ pub(in super::super) struct NativeEngine {
 }
 
 impl NativeEngine {
-    pub(in super::super) fn set_default_grapheme_clustering(&mut self, enabled: bool) {
+    pub fn set_default_grapheme_clustering(&mut self, enabled: bool) {
         self.state.default_grapheme_clustering = enabled;
         self.state.grapheme_clustering = enabled;
     }
 
-    #[cfg(test)]
-    pub(super) fn limit(&self) -> usize {
+    pub fn limit(&self) -> usize {
         self.state.config.scrollback
     }
 
     // With no ESC in the next read, only text and C0 actions can run.
     // A held synchronization, escape prefix or partial character instead
     // needs the complete mutation baseline.
-    pub(in crate::widgets::terminal::screen) fn in_ground(&self) -> bool {
+    #[inline]
+    pub fn in_ground(&self) -> bool {
         !self.state.sync && self.parser.stash.is_empty() && self.parser.in_ground()
     }
 
@@ -605,11 +626,11 @@ impl NativeEngine {
         }
     }
 
-    pub(in crate::widgets::terminal::screen) fn history_clear_epoch(&self) -> u64 {
+    pub fn history_clear_epoch(&self) -> u64 {
         self.state.history_clear_epoch
     }
 
-    pub(in crate::widgets::terminal::screen) fn write_history_snapshot<W: std::io::Write>(
+    pub fn write_history_snapshot<W: std::io::Write>(
         &self,
         writer: &mut W,
     ) -> std::io::Result<bool> {
@@ -632,7 +653,7 @@ impl NativeEngine {
         }
     }
 
-    pub(in crate::widgets::terminal::screen) fn prepend_history_snapshot_step(
+    pub fn prepend_history_snapshot_step(
         &mut self,
         snapshot: &mut DecodedHistorySnapshot,
         max_work: Option<usize>,
@@ -654,6 +675,7 @@ impl super::super::replay::HistoryReplaySource for PrimaryHistoryView<'_> {
     where
         Self: 'a;
 
+    #[inline]
     fn history_size(&self) -> usize {
         self.grid.history_size()
     }
@@ -708,12 +730,13 @@ impl TerminalEngine for NativeEngine {
         *self = Self::new(self.state.config);
         self.set_default_grapheme_clustering(default);
         self.state.geometry = geometry;
+        self.state.damage.mark_full();
         self.state.history_clear_epoch = history_clear_epoch;
     }
     fn set_default_cursor_style(&mut self, style: EngineCursorStyle) -> bool {
         std::mem::replace(&mut self.state.config.default_cursor_style, style) != style
     }
-    fn set_palette(&mut self, palette: &TerminalColorPalette) {
+    fn set_palette(&mut self, palette: &Palette) {
         self.state.palette = *palette;
     }
     fn set_report_geometry(&mut self, rows: u16, cols: u16, cell: TerminalCellSize) {
@@ -734,6 +757,7 @@ impl TerminalEngine for NativeEngine {
     fn feed<O: EngineObserver>(&mut self, bytes: &[u8], observer: &mut O) -> GridStep {
         self.drive(bytes, observer)
     }
+    #[inline]
     fn sync_pending(&self) -> bool {
         self.state.sync
     }
@@ -819,21 +843,26 @@ impl TerminalEngine for NativeEngine {
         s.damage.mark_full();
         out
     }
+    #[inline]
     fn screen_lines(&self) -> usize {
         self.state.screen.grid.rows
     }
+    #[inline]
     fn columns(&self) -> usize {
         self.state.screen.grid.cols
     }
+    #[inline]
     fn history_size(&self) -> usize {
         self.state.screen.grid.history_size()
     }
+    #[inline]
     fn display_offset(&self) -> usize {
         self.state.screen.grid.offset
     }
     fn scroll_display_to(&mut self, offset: usize) {
         self.state.screen.grid.offset = offset.min(self.history_size());
     }
+    #[inline]
     fn modes(&self) -> ModeFlags {
         self.state.modes()
     }
@@ -846,6 +875,7 @@ impl TerminalEngine for NativeEngine {
     fn modify_other_keys(&self) -> ModifyOtherKeys {
         self.state.program.modify_other_keys()
     }
+    #[inline]
     fn mode_fingerprint(&self) -> u64 {
         let s = &self.state;
         u64::from(s.modes().0)
@@ -856,6 +886,7 @@ impl TerminalEngine for NativeEngine {
             | (u64::from(s.origin) << 62)
             | (u64::from(s.alternate_scroll) << 63)
     }
+    #[inline]
     fn cursor(&self) -> GridPoint {
         let g = &self.state.screen.grid;
         GridPoint {
@@ -863,6 +894,7 @@ impl TerminalEngine for NativeEngine {
             column: g.x,
         }
     }
+    #[inline]
     fn display_cursor(&self) -> GridPoint {
         let g = &self.state.screen.grid;
         let mut p = self.cursor();
@@ -874,6 +906,7 @@ impl TerminalEngine for NativeEngine {
         }
         p
     }
+    #[inline]
     fn cursor_style(&self) -> EngineCursorStyle {
         self.state.effective_cursor_style()
     }
@@ -939,6 +972,7 @@ impl TerminalEngine for NativeEngine {
     fn bell_count(&self) -> u64 {
         self.state.bells
     }
+    #[inline]
     fn clipboard_event_count(&self) -> usize {
         self.state.clipboard.len()
     }
@@ -967,7 +1001,7 @@ impl TerminalEngine for NativeEngine {
     }
     fn push_line_text<'a>(&'a self, i: usize, out: &mut String, cache: &mut TextCache<'a>) {
         if !self.state.screen.grid.push_saved_text(i, out, false, cache) {
-            super::super::push_plain_line_text(&self.row(i), out);
+            push_plain_line_text(&self.row(i), out);
         }
     }
     fn visit_packed_row(&self, absolute: usize, visit: impl FnMut(&str, usize)) -> bool {

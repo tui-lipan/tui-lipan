@@ -1,0 +1,38 @@
+# lipan-vt
+
+A headless Rust terminal emulator. Feed it PTY output or recorded bytes and
+read the resulting screen, styled cells, cursor and scrollback. It needs no
+terminal window, renderer or PTY library.
+
+```rust
+use lipan_vt::{CellAttrs, Terminal};
+
+let mut vt = Terminal::new(2, 40, 1000);
+vt.feed(b"building\r\n\x1b[1;32mdone\x1b[m");
+assert_eq!(vt.text(), "building\ndone");
+let row = vt.row(1).unwrap();
+assert!(row.cells()[0].attributes().contains(CellAttrs::BOLD));
+
+let mut replies = Vec::new();
+vt.feed_with(b"\x1b[6n", |bytes| replies.extend_from_slice(bytes));
+assert_eq!(replies, b"\x1b[2;5R");
+```
+
+Rows and columns are zero-based. Row zero is the oldest retained row.
+Use `history_size()` for the first live row. `text()` separates physical
+rows with newlines, including soft wraps and trailing empty rows.
+`row()` exposes the wrap bit and all columns, including wide spacers.
+`set_grapheme_clustering(true)` enables DEC mode 2027 by default.
+
+Use `feed_with` for interactive programs and queue replies back to the
+child process. `feed` discards replies. Handle any pending OSC 52 writes
+with `drain_clipboard_events`. The library never touches the host clipboard.
+Hosts choose a deadline for synchronized updates and call `flush_sync` if
+the application leaves one open. Keyboard encoding, shell integration,
+image rendering and session transport belong to the host.
+
+The default build has no optional features. `serde` enables serialization
+of the modifyOtherKeys mode. `image-placeholders` reserves Kitty's image
+placeholder for a graphics-aware host. `alacritty` adds compatible cell
+readers for the tui-lipan adapter. It does not change the emulator used
+by `Terminal`.

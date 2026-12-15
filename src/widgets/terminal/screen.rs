@@ -52,24 +52,7 @@ pub enum SemanticMarkKind {
     OutputEnd,
 }
 
-/// Clipboard destination requested by a child through OSC 52.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TerminalClipboardTarget {
-    /// The regular clipboard (`OSC 52;c`).
-    Clipboard,
-    /// The primary selection (`OSC 52;p` or `OSC 52;s`).
-    Selection,
-}
-
-/// A decoded request from a child to store text in a clipboard through OSC 52.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct TerminalClipboardEvent {
-    /// Clipboard destination requested by the child.
-    pub target: TerminalClipboardTarget,
-    /// Decoded UTF-8 text supplied by the child.
-    pub text: String,
-}
+pub use lipan_vt::{TerminalCellSize, TerminalClipboardEvent, TerminalClipboardTarget};
 
 /// A semantic mark recorded against the absolute text-line space used by
 /// [`TerminalScreen::total_text_lines`] / [`TerminalScreen::export_text`].
@@ -118,13 +101,7 @@ impl std::fmt::Debug for LogicalColumns<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LogicalTextCell {
-    byte_start: usize,
-    byte_end: usize,
-    column_start: usize,
-    column_end: usize,
-}
+use lipan_vt::engine::LogicalTextCell;
 
 /// A borrowed logical line assembled from one or more soft-wrapped terminal grid rows.
 ///
@@ -311,41 +288,6 @@ pub struct TerminalViewport {
     pub rows: u16,
 }
 
-/// Cell size in pixels, as the host draws it.
-///
-/// A terminal's own contents are cells, but programs that draw pictures need pixels: they read the
-/// PTY's `TIOCGWINSZ` pixel fields or ask with `CSI 14 t`, then size their output against the
-/// answer. Both are reported from the value installed with
-/// [`TerminalScreen::set_cell_size`], so what a child computes and
-/// what this screen lays out agree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TerminalCellSize {
-    /// Cell width in pixels.
-    pub width: u16,
-    /// Cell height in pixels.
-    pub height: u16,
-}
-
-impl Default for TerminalCellSize {
-    /// 10x20, the same guess the image encoder falls back to when the host answers no size query.
-    ///
-    /// Apps that can measure the host should install
-    /// `host_cell_size` (with `terminal-images`) instead of relying on this.
-    fn default() -> Self {
-        Self::new(10, 20)
-    }
-}
-
-impl TerminalCellSize {
-    /// Clamp both axes to at least one pixel.
-    pub fn new(width: u16, height: u16) -> Self {
-        Self {
-            width: width.max(1),
-            height: height.max(1),
-        }
-    }
-}
-
 /// Terminal screen parser for PTY output, backed by a VT emulator engine.
 pub struct TerminalScreen {
     /// The VT emulator: parser, grids and modes. Everything else here is tui-lipan's own.
@@ -445,11 +387,10 @@ impl MutationBaseline {
                 != screen.engine.modes().contains(ModeFlags::SHOW_CURSOR)
     }
 
-    fn metadata(&self, screen: &TerminalScreen) -> TerminalMutation {
+    fn metadata(&self, screen: &TerminalScreen, mode_changed: bool) -> TerminalMutation {
         TerminalMutation {
             title_changed: self.title != screen.title(),
-            modes_changed: self.mode_fingerprint != screen.engine.mode_fingerprint()
-                || self.pointer_shape != screen.pointer_shape(),
+            modes_changed: mode_changed || self.pointer_shape != screen.pointer_shape(),
             semantic_changed: self.semantic != screen.semantic_state()
                 || self.status_revision != screen.program_status.revision,
             clipboard_events: self.clipboard_count != screen.engine.clipboard_event_count(),
@@ -1517,6 +1458,13 @@ impl TerminalScreen {
         }
         let before = self.mutation_baseline();
         let mut stops = self.chunk_stops(bytes);
+        // Native reports anchors in-band. When no host reply splits
+        // the input, skip constructing and sorting a second stop list.
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        if matches!(&self.engine, Engine::Native(_)) && stops.is_empty() {
+            let evicted = self.feed_grid(bytes);
+            return self.finish_feed(before, evicted);
+        }
         let anchors = self.observing(|engine, observer| engine.scan_ahead(bytes, observer));
         #[cfg(feature = "terminal-core-images")]
         if plain && anchors.is_empty() && stops.is_empty() {
@@ -1607,12 +1555,10 @@ impl TerminalScreen {
     }
 
     fn finish_mutation(&mut self, before: MutationBaseline) -> TerminalMutation {
-        let mut mutation = before.metadata(self);
+        let mode_changed = before.mode_fingerprint != self.engine.mode_fingerprint();
+        let mut mutation = before.metadata(self, mode_changed);
         mutation.cursor_changed = before.cursor_changed(self);
-        self.commit_mutation(
-            mutation,
-            before.mode_fingerprint != self.engine.mode_fingerprint(),
-        )
+        self.commit_mutation(mutation, mode_changed)
     }
 
     fn commit_mutation(
@@ -4637,33 +4583,6 @@ fn collect_underlines<'a, C: CellRead + 'a>(
     }
 }
 
-fn push_cell_text_str(out: &mut String, cell: &impl CellRead) {
-    push_cell_text(out, cell, cell.attrs());
-}
-
-/// [`push_cell_text_str`] with the cell's attributes already read. Inlined into the per-cell
-/// snapshot loop, like [`style_run_progress`].
-#[inline(always)]
-fn push_cell_text(out: &mut String, cell: &impl CellRead, attrs: CellAttrs) {
-    let ch = cell.ch();
-    // An image placeholder is not text: it names a picture the renderer paints over these cells.
-    // Passing it through would put a tofu box under every image, and would put the character into
-    // anything that reads the snapshot - a search, a copy, an exported log.
-    #[cfg(feature = "terminal-core-images")]
-    if ch == PLACEHOLDER {
-        out.push(' ');
-        return;
-    }
-    out.push(if attrs.contains(CellAttrs::HIDDEN) {
-        ' '
-    } else {
-        ch
-    });
-    for ch in cell.zerowidth() {
-        out.push(*ch);
-    }
-}
-
 /// A viewport cell as [`TerminalScreen::capture_frame`] reports it.
 fn capture_cell(cell: &impl CellRead) -> CapturedCell {
     let attrs = cell.attrs();
@@ -4799,10 +4718,6 @@ fn push_placeholder_cells<E: TerminalEngine>(
     }
 }
 
-fn push_plain_line_text(row: &impl RowRead, out: &mut String) {
-    push_plain_line_text_impl(row, out, |_| {});
-}
-
 fn push_plain_line_text_with_cells(
     row: &impl RowRead,
     out: &mut String,
@@ -4811,35 +4726,7 @@ fn push_plain_line_text_with_cells(
     push_plain_line_text_impl(row, out, |cell| cells.push(cell));
 }
 
-fn push_plain_line_text_impl(
-    row: &impl RowRead,
-    out: &mut String,
-    mut record_cell: impl FnMut(LogicalTextCell),
-) {
-    let cells = row.cells();
-    let end_col = if row.wrapped() {
-        cells.len()
-    } else {
-        cells
-            .iter()
-            .rposition(|cell| !cell.is_empty())
-            .map_or(0, |col| col + 1)
-    };
-    for (col, cell) in cells[..end_col].iter().enumerate() {
-        let attrs = cell.attrs();
-        if attrs.intersects(CellAttrs::SPACERS) {
-            continue;
-        }
-        let byte_start = out.len();
-        push_cell_text_str(out, cell);
-        record_cell(LogicalTextCell {
-            byte_start,
-            byte_end: out.len(),
-            column_start: col,
-            column_end: col + usize::from(attrs.contains(CellAttrs::WIDE_CHAR)) + 1,
-        });
-    }
-}
+use lipan_vt::engine::{push_cell_text, push_cell_text_str, push_plain_line_text_impl};
 
 fn key_modes_from_modes(
     mode: ModeFlags,
@@ -6470,14 +6357,14 @@ mod tests {
         assert_eq!(
             screen.drain_clipboard_events(),
             vec![
-                TerminalClipboardEvent {
-                    target: TerminalClipboardTarget::Clipboard,
-                    text: "hello".to_string(),
-                },
-                TerminalClipboardEvent {
-                    target: TerminalClipboardTarget::Selection,
-                    text: "world".to_string(),
-                },
+                TerminalClipboardEvent::new(
+                    TerminalClipboardTarget::Clipboard,
+                    "hello".to_string()
+                ),
+                TerminalClipboardEvent::new(
+                    TerminalClipboardTarget::Selection,
+                    "world".to_string()
+                ),
             ]
         );
         assert!(screen.drain_clipboard_events().is_empty());

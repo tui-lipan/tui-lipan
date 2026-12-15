@@ -58,6 +58,11 @@ does not have to be a fight.
 
 ---
 
+For headless terminal emulation, [lipan-vt](https://crates.io/crates/lipan-vt)
+exposes the Native parser, styled grid and scrollback as a standalone Rust
+crate. See [choosing a terminal engine](docs/widgets/terminal.md#experimental-rust-engine)
+for integration options.
+
 ## Rendering performance
 
 The native renderer and these speed improvements are planned for the upcoming

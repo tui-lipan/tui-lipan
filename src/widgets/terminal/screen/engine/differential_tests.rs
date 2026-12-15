@@ -51,7 +51,7 @@ fn native_compact_text_matches_cell_export_after_eviction_and_resize() {
             if i > 0 {
                 expected.push('\n');
             }
-            super::super::push_plain_line_text(&engine.row(i), &mut expected);
+            lipan_vt::engine::push_plain_line_text(&engine.row(i), &mut expected);
         }
         assert_eq!(screen.export_text(0, usize::MAX), expected);
     }

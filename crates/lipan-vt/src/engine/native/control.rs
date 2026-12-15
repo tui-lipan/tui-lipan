@@ -1,9 +1,6 @@
 //! VT control and semantic dispatch share one incremental parser.
 use super::*;
-use crate::widgets::terminal::screen::TerminalClipboardTarget;
-
-#[cfg(test)]
-mod tests;
+use crate::TerminalClipboardTarget;
 
 const MAX_TITLE_LEN: usize = 1024;
 
