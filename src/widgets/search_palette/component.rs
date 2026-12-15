@@ -12,10 +12,10 @@ use crate::core::element::{Element, IntoElement};
 use crate::core::event::KeyCode;
 use crate::style::Length;
 use crate::text::input::TextInput;
-use crate::utils::matcher::{CaseMatching, Normalization};
+use crate::utils::matcher::{MatchMode, Matcher};
 use crate::widgets::{Divider, HStack, Input, InputEvent, List, ListEvent, ListItem, VStack};
 
-use super::matching::{SearchResult, all_item_results, build_search_entries, match_items};
+use super::matching::{Search, SearchResult, Snapshot, all_item_results};
 use super::render::{
     ListItemsOutput, RenderStyles, ScoreRender, SearchListItemsCtx, build_list_items,
 };
@@ -49,6 +49,7 @@ pub(crate) struct SearchState {
     query_source: QuerySource,
     results: Vec<SearchResult>,
     results_query: Arc<str>,
+    cache: SearchCache,
     /// Index into `results`, or `NO_SELECTION` before explicit navigation.
     selected: usize,
     query_id: u64,
@@ -182,14 +183,16 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
             QuerySource::Uncontrolled(Box::new(input))
         };
 
-        let results = initial_results(props, query_source.query_str());
-        let results_query: Arc<str> = Arc::from(query_source.query_str().to_owned());
+        let mut cache = SearchCache::default();
+        let results_query: Arc<str> = Arc::from(query_source.query_str());
+        let results = cache.initial_results(props, &results_query, &[]);
         let selected = initial_selection(props, &results);
 
         Self::State {
             query_source,
             results,
             results_query,
+            cache,
             selected,
             query_id: 0,
             pending_selection_reset: None,
@@ -210,7 +213,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
         // Either (a) there's a non-empty query that needs real fuzzy matching,
         // or (b) the item count exceeds the cap and we need the full zero-query
         // result set. In both cases, spawn async search.
-        let query = Arc::from(ctx.state.query_source.query_str().to_owned());
+        let query = ctx.state.results_query.clone();
         let query_id = ctx.state.query_id + 1;
         ctx.state.query_id = query_id;
         ctx.state.pending_selection_reset = Some(query_id);
@@ -218,10 +221,8 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
             ctx.link().clone(),
             query_id,
             query,
-            &ctx.props.items,
-            ctx.props.match_mode,
-            ctx.props.case_matching,
-            ctx.props.normalization,
+            &ctx.props,
+            &mut ctx.state,
         ))
     }
 
@@ -267,17 +268,24 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
             }
         }
 
-        if old_props.items != ctx.props.items
-            || old_props.match_mode != ctx.props.match_mode
-            || old_props.case_matching != ctx.props.case_matching
+        let items_changed = old_props.items != ctx.props.items;
+        if items_changed || old_props.match_mode != ctx.props.match_mode {
+            ctx.state.cache = SearchCache::default();
+            should_refresh = true;
+        }
+        if old_props.case_matching != ctx.props.case_matching
             || old_props.normalization != ctx.props.normalization
-            || old_props.preserve_item_order != ctx.props.preserve_item_order
+            || (ctx.props.match_mode == SearchMatchMode::Fuzzy
+                && old_props.typo_tolerance != ctx.props.typo_tolerance)
         {
+            ctx.state.cache.complete_query = None;
+            should_refresh = true;
+        }
+        if old_props.preserve_item_order != ctx.props.preserve_item_order {
             should_refresh = true;
         }
 
         if should_refresh {
-            let items_changed = old_props.items != ctx.props.items;
             let seed_changed =
                 old_props.initial_selected_item_index != ctx.props.initial_selected_item_index;
             let reseed = seed_changed
@@ -703,7 +711,10 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
                 let selected_item_index = current_selected_item_index(&ctx.state);
                 sort_results_for_display(&ctx.props, &mut results);
                 ctx.state.results = results;
-                ctx.state.results_query = Arc::from(ctx.state.query_source.query_str().to_owned());
+                ctx.state.results_query = Arc::from(ctx.state.query_source.query_str());
+                ctx.state
+                    .cache
+                    .record(ctx.props.match_mode, &ctx.state.results_query);
                 if ctx.state.pending_selection_reset == Some(query_id) {
                     ctx.state.selected = initial_selection(&ctx.props, &ctx.state.results);
                 } else {
@@ -873,64 +884,111 @@ fn resolve_source_result_index(item_index: Option<usize>, results: &[SearchResul
     0
 }
 
-fn initial_results<T>(props: &SearchPaletteProps<T>, query: &str) -> Vec<SearchResult> {
-    if props.match_mode == SearchMatchMode::External {
-        return all_item_results(props.items.len());
-    }
-    if query.trim().is_empty() {
-        let cap = props.items.len().min(sync_match_limit(props));
-        let mut results = all_item_results(cap);
-        sort_results_for_display(props, &mut results);
-        return results;
+#[derive(Default)]
+struct SearchCache {
+    snapshot: Option<Arc<Snapshot>>,
+    // Only a completed fuzzy query can restrict a later scan. An empty
+    // initial page or an in-flight query may have no rows yet.
+    complete_query: Option<Arc<str>>,
+}
+
+impl SearchCache {
+    fn record(&mut self, mode: SearchMatchMode, query: &Arc<str>) {
+        self.complete_query =
+            (mode == SearchMatchMode::Fuzzy && !query.trim().is_empty()).then(|| query.clone());
     }
 
-    if matches_synchronously(props) {
-        let mut results = match_items(
-            &props.items,
-            query,
-            props.match_mode,
-            props.case_matching,
-            props.normalization,
-        );
-        sort_results_for_display(props, &mut results);
-        return results;
+    fn snapshot<T>(&mut self, props: &SearchPaletteProps<T>) -> Arc<Snapshot> {
+        self.snapshot
+            .get_or_insert_with(|| Arc::new(Snapshot::new(&props.items)))
+            .clone()
     }
 
-    Vec::new()
+    fn plan<T>(
+        &self,
+        props: &SearchPaletteProps<T>,
+        query: &Arc<str>,
+        previous: &[SearchResult],
+    ) -> Search {
+        if props.match_mode == SearchMatchMode::Hybrid {
+            return Search::Hybrid {
+                query: query.clone(),
+                case: props.case_matching,
+            };
+        }
+        let compile = |text: &str| {
+            Matcher::new(
+                text.trim(),
+                MatchMode::Fuzzy,
+                props.case_matching,
+                props.normalization,
+            )
+            .typo_tolerance(props.typo_tolerance)
+        };
+        let matcher = compile(query);
+        let candidates = self
+            .complete_query
+            .as_ref()
+            .filter(|old| previous.len() < props.items.len() && matcher.can_refine(&compile(old)))
+            .map(|_| previous.iter().map(|r| r.item_index).collect());
+        Search::Fuzzy {
+            matcher,
+            candidates,
+        }
+    }
+
+    fn initial_results<T>(
+        &mut self,
+        props: &SearchPaletteProps<T>,
+        query: &Arc<str>,
+        previous: &[SearchResult],
+    ) -> Vec<SearchResult> {
+        if props.match_mode == SearchMatchMode::External {
+            return all_item_results(props.items.len());
+        }
+        let mut results = if query.trim().is_empty() {
+            all_item_results(props.items.len().min(sync_match_limit(props)))
+        } else if matches_synchronously(props) {
+            let search = self.plan(props, query, previous);
+            if props.match_mode == SearchMatchMode::Fuzzy
+                && props.items.len() > super::DEFAULT_SYNC_MATCH_LIMIT
+            {
+                self.snapshot(props).search(search)
+            } else {
+                search.run(&props.items, None)
+            }
+        } else {
+            return Vec::new();
+        };
+        self.record(props.match_mode, query);
+        sort_results_for_display(props, &mut results);
+        results
+    }
 }
 
 fn refresh_results<T: Clone + PartialEq + 'static>(
     ctx: &mut Context<SearchPaletteComponent<T>>,
     selection: SelectionRefresh,
 ) -> Update {
-    let query: Arc<str> = Arc::from(ctx.state.query_source.query_str().to_owned());
+    let query: Arc<str> = Arc::from(ctx.state.query_source.query_str());
     let query_id = ctx.state.query_id + 1;
     ctx.state.query_id = query_id;
     ctx.state.pending_selection_reset = None;
     ctx.state.pending_preserved_selection = None;
 
-    if query.is_empty()
-        && (matches_synchronously(&ctx.props)
-            || !matches!(selection, SelectionRefresh::PreserveCurrent { .. }))
+    if matches_synchronously(&ctx.props)
+        || (query.is_empty() && !matches!(selection, SelectionRefresh::PreserveCurrent { .. }))
     {
-        ctx.state.results = initial_results(&ctx.props, query.as_ref());
+        ctx.state.results = ctx
+            .state
+            .cache
+            .initial_results(&ctx.props, &query, &ctx.state.results);
         ctx.state.results_query = query.clone();
-        ctx.state.selected = resolve_refreshed_selection(selection, &ctx.props, &ctx.state.results);
-        if matches_synchronously(&ctx.props) {
-            ctx.state.pending_selection_reset = None;
-            sync_current_selection(&ctx.props, &mut ctx.state);
-            return Update::render();
-        }
-    } else if matches_synchronously(&ctx.props) {
-        let results = initial_results(&ctx.props, query.as_ref());
-        ctx.state.results = results;
-        ctx.state.results_query = query.clone();
-        ctx.state.selected = resolve_refreshed_selection(selection, &ctx.props, &ctx.state.results);
-        ctx.state.pending_selection_reset = None;
+    }
+    ctx.state.selected = resolve_refreshed_selection(selection, &ctx.props, &ctx.state.results);
+    if matches_synchronously(&ctx.props) {
         sync_current_selection(&ctx.props, &mut ctx.state);
         return Update::render();
-    } else {
-        ctx.state.selected = resolve_refreshed_selection(selection, &ctx.props, &ctx.state.results);
     }
 
     ctx.state.pending_selection_reset =
@@ -947,10 +1005,8 @@ fn refresh_results<T: Clone + PartialEq + 'static>(
         ctx.link().clone(),
         query_id,
         query,
-        &ctx.props.items,
-        ctx.props.match_mode,
-        ctx.props.case_matching,
-        ctx.props.normalization,
+        &ctx.props,
+        &mut ctx.state,
     ))
 }
 
@@ -1059,18 +1115,16 @@ fn prioritize_results<T>(props: &SearchPaletteProps<T>, results: &mut [SearchRes
     if props.preserve_groups && !props.entries.is_empty() {
         return;
     }
-    if props.items.iter().all(|item| item.priority == 0) {
-        return;
+    // A refined query may have only a handful of matches in a large palette.
+    let priority = |result: &SearchResult| {
+        props
+            .items
+            .get(result.item_index)
+            .map_or(0, |item| item.priority)
+    };
+    if results.iter().any(|result| priority(result) != 0) {
+        results.sort_by_key(|result| Reverse(priority(result)));
     }
-
-    results.sort_by_key(|result| {
-        Reverse(
-            props
-                .items
-                .get(result.item_index)
-                .map_or(0, |item| item.priority),
-        )
-    });
 }
 
 fn current_selected_item_index(state: &SearchState) -> Option<usize> {
@@ -1203,25 +1257,23 @@ fn spawn_search<T>(
     link: crate::callback::Link<SearchPaletteMsg>,
     query_id: u64,
     query: Arc<str>,
-    items: &[SearchItem<T>],
-    match_mode: SearchMatchMode,
-    case_matching: CaseMatching,
-    normalization: Normalization,
+    props: &SearchPaletteProps<T>,
+    state: &mut SearchState,
 ) -> crate::core::component::Command {
-    let item_count = items.len();
-    let entries = if query.trim().is_empty() {
-        None
-    } else {
-        Some(build_search_entries(items))
-    };
+    let item_count = props.items.len();
+    let task = (!query.trim().is_empty()).then(|| {
+        let search = state.cache.plan(props, &query, &state.results);
+        let snapshot = state.cache.snapshot(props);
+        (snapshot, search)
+    });
     link.command_keyed("search", TaskPolicy::LatestOnly, move |link| {
         if link.is_cancelled() {
             return;
         }
-        let results = entries.as_ref().map_or_else(
-            || all_item_results(item_count),
-            |entries| match_items(entries, &query, match_mode, case_matching, normalization),
-        );
+        let results = match task {
+            Some((snapshot, search)) => snapshot.search(search),
+            None => all_item_results(item_count),
+        };
         let _ = link.send_if_not_cancelled(SearchPaletteMsg::ResultsReady { query_id, results });
     })
 }
@@ -1234,7 +1286,7 @@ mod tests {
 
     use super::super::matching::{all_item_results, build_search_entries, match_items};
     use super::{
-        QuerySource, SearchPaletteMsg, SearchState, initial_results, navigate_down, navigate_up,
+        QuerySource, SearchPaletteMsg, SearchState, navigate_down, navigate_up,
         resolve_initial_result_index, search_input_key_interceptor, sync_current_selection,
     };
     use crate::callback::{Callback, Dispatcher, KeyHandler, Link, ScopeId};
@@ -1248,6 +1300,13 @@ mod tests {
         ListConfig, SearchEntry, SearchEvent, SearchItem, SearchMatchMode, SearchPalette,
         ThemeProvider,
     };
+
+    fn initial_results<T>(
+        props: &super::SearchPaletteProps<T>,
+        query: &str,
+    ) -> Vec<super::SearchResult> {
+        super::SearchCache::default().initial_results(props, &Arc::from(query), &[])
+    }
 
     struct MutatingItemsRoot {
         query: &'static str,
@@ -2583,6 +2642,7 @@ mod tests {
             query_source: QuerySource::Controlled(Arc::from("")),
             results: initial_results(&palette.props, ""),
             results_query: Arc::from(""),
+            cache: super::SearchCache::default(),
             selected: 0,
             query_id: 0,
             pending_selection_reset: None,
@@ -2615,6 +2675,7 @@ mod tests {
             query_source: QuerySource::Controlled(Arc::from("")),
             results: initial_results(&palette.props, ""),
             results_query: Arc::from(""),
+            cache: super::SearchCache::default(),
             selected: resolve_initial_result_index(
                 palette.props.initial_selected_item_index,
                 &initial_results(&palette.props, ""),

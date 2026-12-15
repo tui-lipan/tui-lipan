@@ -458,3 +458,29 @@ fn explicit_palette_settings_preserve_case_and_accent_choices() {
     assert!(text.contains("Cafe Noir"), "{text}");
     assert!(!text.contains("Café") && !text.contains("cafe"), "{text}");
 }
+
+#[test]
+fn replacing_a_large_palette_invalidates_prepared_labels_and_prior_matches() {
+    let rows = |index| {
+        (0..120).map(move |i| {
+            let label = if i == index { "active" } else { "other" };
+            SearchItem::new(label, i)
+        })
+    };
+    let selected = Rc::new(RefCell::new(Vec::new()));
+    let seen = selected.clone();
+    let mut backend = backend(
+        SearchPalette::new()
+            .items(rows(7))
+            .query("act")
+            .sync_match_limit(120)
+            .on_activate(Callback::new(move |event: SearchEvent<usize>| {
+                seen.borrow_mut().push((event.item_index, event.item.value));
+            })),
+    );
+    backend.focus_next();
+    key(&mut backend, KeyCode::Enter);
+    backend.dispatch(rows(119).collect()).unwrap();
+    key(&mut backend, KeyCode::Enter);
+    assert_eq!(*selected.borrow(), [(7, 7), (119, 119)]);
+}

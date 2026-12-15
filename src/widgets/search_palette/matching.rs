@@ -1,7 +1,9 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::{SearchItem, SearchMatchMode};
-use crate::utils::matcher::{CaseMatching, MatchMode, Matcher, Normalization, contiguous};
+use crate::utils::matcher::{
+    CaseMatching, MatchMode, Matcher, Normalization, PreparedText, contiguous,
+};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct SearchResult {
@@ -62,7 +64,12 @@ pub(super) fn match_items(
 
     match mode {
         SearchMatchMode::External => all_item_results(items.len()),
-        SearchMatchMode::Fuzzy => match_items_fuzzy(items, query, case_matching, normalization),
+        SearchMatchMode::Fuzzy => match_items_fuzzy(
+            items,
+            Matcher::new(query, MatchMode::Fuzzy, case_matching, normalization),
+            None,
+            None,
+        ),
         SearchMatchMode::Hybrid => hybrid::match_items_hybrid(items, query, case_matching),
     }
 }
@@ -110,12 +117,16 @@ impl Fields<'_> {
     fn score<const HIGHLIGHT: bool>(
         &self,
         matcher: &mut Matcher,
+        prepared_label: Option<&PreparedText>,
         result: &mut SearchResult,
         alias_hits: &mut Vec<u32>,
     ) -> Option<u32> {
         let primary = |matcher: &mut Matcher, field: &str, hits: &mut Vec<u32>, visible: bool| {
             let (score, contiguous) = if HIGHLIGHT && visible {
-                let score = matcher.indices(field, hits)?;
+                let score = match prepared_label {
+                    Some(label) => matcher.indices_prepared(label, hits)?,
+                    None => matcher.indices(field, hits)?,
+                };
                 (score, contiguous(hits))
             } else {
                 matcher.score(field, hits)?
@@ -151,25 +162,96 @@ impl Fields<'_> {
     }
 }
 
+/// Send-safe fields shared by successive background jobs. Prepare a large
+/// palette's labels once, on the thread that performs the first fuzzy scan.
+pub(super) struct Snapshot {
+    entries: Vec<SearchEntry>,
+    labels: OnceLock<Vec<PreparedText>>,
+}
+
+impl Snapshot {
+    pub(super) fn new<T>(items: &[SearchItem<T>]) -> Self {
+        Self {
+            entries: build_search_entries(items),
+            labels: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn search(&self, search: Search) -> Vec<SearchResult> {
+        let labels = if matches!(search, Search::Fuzzy { .. })
+            && self.entries.len() > super::DEFAULT_SYNC_MATCH_LIMIT
+        {
+            Some(
+                self.labels
+                    .get_or_init(|| {
+                        self.entries
+                            .iter()
+                            .map(|item| PreparedText::new(item.label.clone()))
+                            .collect()
+                    })
+                    .as_slice(),
+            )
+        } else {
+            None
+        };
+        search.run(&self.entries, labels)
+    }
+}
+
+pub(super) enum Search {
+    Fuzzy {
+        matcher: Matcher,
+        candidates: Option<Vec<usize>>,
+    },
+    Hybrid {
+        query: Arc<str>,
+        case: CaseMatching,
+    },
+}
+
+impl Search {
+    pub(super) fn run(
+        self,
+        items: &[impl Searchable],
+        labels: Option<&[PreparedText]>,
+    ) -> Vec<SearchResult> {
+        match self {
+            Self::Fuzzy {
+                matcher,
+                candidates,
+            } => match_items_fuzzy(items, matcher, labels, candidates.as_deref()),
+            Self::Hybrid { query, case } => hybrid::match_items_hybrid(items, query.trim(), case),
+        }
+    }
+}
+
 fn match_items_fuzzy(
     items: &[impl Searchable],
-    query: &str,
-    case_matching: CaseMatching,
-    normalization: Normalization,
+    mut matcher: Matcher,
+    labels: Option<&[PreparedText]>,
+    candidates: Option<&[usize]>,
 ) -> Vec<SearchResult> {
-    let mut matcher = Matcher::new(query, MatchMode::Fuzzy, case_matching, normalization);
     let mut results = Vec::new();
     let mut alias_hits = Vec::new();
-    for (item_index, item) in items.iter().enumerate() {
-        let fields = item.fields();
+    let visit = |item_index: usize| {
+        let fields = items[item_index].fields();
         let mut result = SearchResult {
             item_index,
             ..SearchResult::default()
         };
-        if let Some(score) = fields.score::<true>(&mut matcher, &mut result, &mut alias_hits) {
+        if let Some(score) = fields.score::<true>(
+            &mut matcher,
+            labels.map(|labels| &labels[item_index]),
+            &mut result,
+            &mut alias_hits,
+        ) {
             result.score = score;
             results.push(result);
         }
+    };
+    match candidates {
+        Some(indices) => indices.iter().copied().for_each(visit),
+        None => (0..items.len()).for_each(visit),
     }
     results.sort_unstable_by_key(|r| (std::cmp::Reverse(r.score), r.item_index));
     results
@@ -189,7 +271,8 @@ pub(super) fn fuzzy_scores<T>(items: &[SearchItem<T>], query: &str) -> Vec<(usiz
     let mut scores = Vec::new();
     for (i, item) in items.iter().enumerate() {
         let fields = item.fields();
-        if let Some(score) = fields.score::<false>(&mut matcher, &mut result, &mut alias_hits) {
+        if let Some(score) = fields.score::<false>(&mut matcher, None, &mut result, &mut alias_hits)
+        {
             scores.push((i, score));
         }
     }

@@ -738,6 +738,7 @@ pub(crate) struct SearchPaletteProps<T> {
     navigation_wrap: bool,
     // Matching config
     match_mode: SearchMatchMode,
+    typo_tolerance: bool,
     case_matching: CaseMatching,
     normalization: Normalization,
     // Input key interceptor
@@ -838,6 +839,7 @@ impl<T: PartialEq> PartialEq for SearchPaletteProps<T> {
             && self.score_gradient == other.score_gradient
             && self.score_range == other.score_range
             && self.match_mode == other.match_mode
+            && self.typo_tolerance == other.typo_tolerance
             && self.case_matching == other.case_matching
             && self.normalization == other.normalization
             && self.input_key_interceptor.is_some() == other.input_key_interceptor.is_some()
@@ -1039,6 +1041,7 @@ impl<T: Clone + PartialEq> Default for SearchPalette<T> {
                 preserve_item_order: false,
                 navigation_wrap: true,
                 match_mode: SearchMatchMode::default(),
+                typo_tolerance: false,
                 case_matching: CaseMatching::Smart,
                 normalization: Normalization::Smart,
                 input_key_interceptor: None,
@@ -1942,6 +1945,16 @@ impl<T: Clone + PartialEq> SearchPalette<T> {
     /// for exact/prefix/word-prefix/substring/fuzzy tiered matching.
     pub fn match_mode(mut self, mode: SearchMatchMode) -> Self {
         self.props.match_mode = mode;
+        self
+    }
+
+    /// Allow one typo per fuzzy term of 4–64 folded characters. Disabled by default.
+    ///
+    /// When a subsequence misses, a contiguous span can still match after a
+    /// substitution, swapping two adjacent letters, or removing one extra query
+    /// letter. Applies only to [`SearchMatchMode::Fuzzy`].
+    pub fn typo_tolerance(mut self, enabled: bool) -> Self {
+        self.props.typo_tolerance = enabled;
         self
     }
 

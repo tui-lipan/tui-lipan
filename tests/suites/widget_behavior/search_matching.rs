@@ -24,7 +24,7 @@ impl Component for SearchView {
     }
 }
 
-// Both filters run on workers. Wait for their results before checking the rows.
+// Wait for any worker results before checking the rows.
 fn filtered(view: impl Into<Element>, steps: impl IntoIterator<Item = AutomationStep>) -> String {
     let mut session = AutomationSession::new(
         SearchView(view.into()),
@@ -32,6 +32,10 @@ fn filtered(view: impl Into<Element>, steps: impl IntoIterator<Item = Automation
     )
     .unwrap();
     session.execute_all(steps).unwrap();
+    settled_rows(&mut session)
+}
+
+fn settled_rows(session: &mut AutomationSession<SearchView>) -> String {
     session
         .wait_for_idle(Duration::from_secs(2), Duration::ZERO)
         .unwrap();
@@ -94,4 +98,46 @@ fn log_filter_treats_operators_literally_and_preserves_source_order() {
     assert_eq!(rows(Substring, false), ["prefix !er", "!ER", "!er"]);
     assert_eq!(rows(Exact, false), ["!ER", "!er"]);
     assert_eq!(rows(Exact, true), ["!ER"]);
+}
+
+#[test]
+fn palette_refinement_revisits_rows_when_a_query_broadens() {
+    // All interesting rows are beyond the first asynchronous page.
+    for limit in [1, 200] {
+        let items = (0..100)
+            .map(|i| SearchItem::new(format!("row {i}"), i))
+            .chain([
+                SearchItem::new("Café", 100),
+                SearchItem::new("Second", 101).alias("calendar"),
+                SearchItem::new("Third", 102).description("cab"),
+            ]);
+        let palette = SearchPalette::new()
+            .items(items)
+            .sync_match_limit(limit)
+            .typo_tolerance(true)
+            .preserve_item_order(true);
+        let mut session = AutomationSession::new(
+            SearchView(palette.into()),
+            AutomationOptions::default().viewport(44, 9),
+        )
+        .unwrap();
+        session
+            .execute(AutomationStep::focus(Selector::role(SemanticRole::TextBox)))
+            .unwrap();
+
+        let mut edit = |step| {
+            session.execute(step).unwrap();
+            let text = settled_rows(&mut session);
+            ["Café", "Second", "Third"].map(|name| text.contains(name))
+        };
+        let backspace = || AutomationStep::key(KeyEvent::new(KeyCode::Backspace, KeyMods::NONE));
+        assert_eq!(edit(AutomationStep::type_text("ca")), [true, true, true]);
+        assert_eq!(edit(AutomationStep::type_text("l")), [false, true, false]);
+        assert_eq!(edit(backspace()), [true, true, true]);
+        assert_eq!(edit(backspace()), [true, true, true]);
+        assert_eq!(edit(AutomationStep::type_text("xf")), [false; 3]);
+        // Four characters enable one typo. An empty "cxf" result cannot
+        // rule out "Café" for the longer query.
+        assert_eq!(edit(AutomationStep::type_text("e")), [true, false, false]);
+    }
 }
