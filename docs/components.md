@@ -94,7 +94,7 @@ update requests no frame. `update.has_command()` reports whether it starts backg
 | Return | Use when |
 |--------|----------|
 | `Update::none()` | State changed only to mirror widget-owned runtime state, or nothing visual changed |
-| `Update::terminal_paint()` | Repaint only the rows a live `Terminal` screen changed; nothing else on screen moved |
+| `Update::terminal_paint()` | Only live terminal rows or fixed-size `TextSource` labels changed (requires `terminal-core`) |
 | `Update::paint()` | Repaint the existing realized tree without rerunning component views or layout |
 | `Update::paint_with_command(cmd)` | Repaint the existing tree and start work without rebuilding view or layout |
 | `Update::render()` | Rerun the emitting component scope's `view()`, then reconcile and lay out that subtree |
