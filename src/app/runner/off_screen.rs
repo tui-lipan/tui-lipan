@@ -95,6 +95,7 @@ impl<C: Component> AppRunner<C> {
         self.take_up_copy_feedback(&mut dirty);
         Ok(dirty.is_dirty()
             | self.core.take_full_repaint_request()
+            | self.apply_pending_title_request()
             | self.core.ctx.env().focus_request.borrow().is_some()
             // A requested snapshot is taken of a frame.
             | !self.core.ctx.env().pending_ui_snapshot.borrow().is_empty())

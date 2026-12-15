@@ -10216,6 +10216,11 @@ mod tests {
                 Update::none()
             }
 
+            fn on_key(&mut self, _key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+                ctx.set_title("from key");
+                KeyUpdate::handled(Update::none())
+            }
+
             fn view(&self, _ctx: &Context<Self>) -> Element {
                 Text::new("titled").into()
             }
@@ -10251,5 +10256,7 @@ mod tests {
         backend.dispatch("later".to_string()).unwrap();
         backend.render();
         assert_eq!(backend.host_title(), Some("later"));
+        backend.send_key(char_key('x')).unwrap();
+        assert_eq!(backend.host_title(), Some("from key"));
     }
 }
