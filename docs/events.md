@@ -1065,6 +1065,17 @@ Quick lookup - which callbacks does each widget support?
 | `on_key` | `KeyHandler` | Focused key dispatch |
 | `on_focus`, `on_blur` | `()` | Focus enters or leaves |
 
+### Navigation and menus
+
+| Widget and callback | Payload | When |
+|---|---|---|
+| `Breadcrumb::on_select` | `usize` | Original segment index, including selections from the ancestor menu |
+| `PaginationBar::on_action` | `PaginationAction` | First, previous, next or last button activation |
+| `PaginationBar::on_jump` | `usize` | A submitted page changes the destination. Apply the zero-based index with `set_page` |
+| `ContextMenu::on_action` | `Arc<str>` | Structured leaf activation, followed by `on_close` |
+| `ContextMenu::on_select` | `usize` | Flat item activation. The owner chooses whether to close |
+| `CommandPalette::on_close` | `()` | Modal dismissal or successful command execution |
+
 ### Toast
 
 | Callback | Payload | When |

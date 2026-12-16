@@ -12,6 +12,8 @@ use crate::widgets::StatusBar;
 
 #[derive(Clone)]
 pub(crate) struct StatusBarLayout {
+    pub(crate) priorities: Option<Box<[Vec<u8>; 3]>>,
+    pub(crate) reserve_center_space: bool,
     pub(crate) left: Box<Element>,
     pub(crate) center: Box<Element>,
     pub(crate) right: Box<Element>,
@@ -49,18 +51,112 @@ pub(crate) fn measure_status_bar_layout(
     let (right_w, right_h) = min_size_constrained(&layout.right, inner_max_w, inner_max_h);
 
     let side_w = left_w.max(right_w);
-    let width = layout
-        .padding
-        .horizontal()
-        .saturating_add(center_w)
-        .saturating_add(layout.gap.saturating_mul(2))
-        .saturating_add(side_w.saturating_mul(2));
+    let content_width =
+        if layout.priorities.is_some() && center_w == 0 && !layout.reserve_center_space {
+            left_w
+                .saturating_add(right_w)
+                .saturating_add(if left_w > 0 && right_w > 0 {
+                    layout.gap
+                } else {
+                    0
+                })
+        } else {
+            center_w
+                .saturating_add(layout.gap.saturating_mul(2))
+                .saturating_add(side_w.saturating_mul(2))
+        };
+    let width = layout.padding.horizontal().saturating_add(content_width);
     let height = layout
         .padding
         .vertical()
         .saturating_add(left_h.max(center_h).max(right_h));
 
     (width, height)
+}
+
+// build_section creates one HStack, optionally wrapped in a text theme.
+// Work on expanded children so nested components have a real measured width.
+fn section_items(section: &Element) -> &[Element] {
+    match &section.kind {
+        ElementKind::ThemeProvider(provider) => section_items(&provider.child),
+        ElementKind::HStack(stack) => &stack.children,
+        _ => &[],
+    }
+}
+
+fn retained_section(section: &Element, keep: &[bool]) -> Element {
+    match &section.kind {
+        ElementKind::ThemeProvider(provider) => Element::new(ElementKind::ThemeProvider(Box::new(
+            crate::core::element::ThemeProviderElement {
+                theme: provider.theme.clone(),
+                child: retained_section(&provider.child, keep),
+            },
+        ))),
+        ElementKind::HStack(stack) => {
+            let children = stack
+                .children
+                .iter()
+                .zip(keep)
+                .filter(|(_, retain)| **retain)
+                .map(|(item, _)| item.clone())
+                .collect();
+            crate::widgets::HStack {
+                props: stack.props.clone(),
+                children,
+            }
+            .into()
+        }
+        _ => section.clone(),
+    }
+}
+
+impl StatusBarLayout {
+    fn fits(&self, [left, center, right]: [u16; 3], width: u16) -> bool {
+        if center == 0 && !self.reserve_center_space {
+            let gap = if left > 0 && right > 0 { self.gap } else { 0 };
+            return u32::from(left) + u32::from(right) + u32::from(gap) <= u32::from(width);
+        }
+        let (l, r) = StatusBar::side_widths(width, center, self.gap);
+        center <= width && left <= l && right <= r
+    }
+
+    fn retain_items(&self, priorities: &[Vec<u8>; 3], width: u16) -> ([Element; 3], [u16; 3]) {
+        let sections = [
+            self.left.as_ref(),
+            self.center.as_ref(),
+            self.right.as_ref(),
+        ];
+        let mut order = Vec::new();
+        let mut keep = sections.map(|section| vec![false; section_items(section).len()]);
+        for (lane, section) in sections.iter().enumerate() {
+            for (index, item) in section_items(section).iter().enumerate() {
+                let priority = priorities[lane].get(index).copied().unwrap_or_default();
+                order.push((priority, lane, index, item));
+            }
+        }
+        order.sort_by_key(|&(priority, ..)| std::cmp::Reverse(priority));
+        let mut widths = [0u16; 3];
+        for (_, lane, index, item) in order {
+            let item_width = min_size_constrained(item, None, None).0;
+            let gap = if widths[lane] > 0 { self.gap } else { 0 };
+            let Some(sum) = widths[lane]
+                .checked_add(gap)
+                .and_then(|w| w.checked_add(item_width))
+            else {
+                continue;
+            };
+            let mut candidate = widths;
+            candidate[lane] = sum;
+            if item_width > 0 && self.fits(candidate, width) {
+                keep[lane][index] = true;
+                widths = candidate;
+            }
+        }
+        (
+            std::array::from_fn(|i| retained_section(sections[i], &keep[i])),
+            widths,
+        )
+    }
 }
 
 pub(crate) struct StatusBarLayoutReconcile<'a> {
@@ -94,16 +190,29 @@ pub(crate) fn reconcile_status_bar_layout(
     };
 
     let inner = rect.inner(false, layout.padding);
-    let (center_w, _) = min_size_constrained(&layout.center, Some(inner.w), Some(inner.h));
-    let center_w = center_w.min(inner.w);
-    let center_x = inner
-        .x
-        .saturating_add((inner.w.saturating_sub(center_w) / 2) as i16);
-    let center_right = center_x.saturating_add(center_w as i16);
-    let inner_right = inner.x.saturating_add(inner.w as i16);
-    let gap = layout.gap.min(inner.w) as i16;
-    let (left_width, right_width) = StatusBar::side_widths(inner.w, center_w, layout.gap);
-    let right_start = center_right.saturating_add(gap).min(inner_right);
+    let retained = layout
+        .priorities
+        .as_ref()
+        .map(|priorities| layout.retain_items(priorities, inner.w));
+    let ([left, center, right], [left_width, center_w, right_width]) =
+        if let Some((sections, widths)) = &retained {
+            (sections.each_ref(), *widths)
+        } else {
+            let center_w = min_size_constrained(&layout.center, Some(inner.w), Some(inner.h))
+                .0
+                .min(inner.w);
+            let (left, right) = StatusBar::side_widths(inner.w, center_w, layout.gap);
+            (
+                [
+                    layout.left.as_ref(),
+                    layout.center.as_ref(),
+                    layout.right.as_ref(),
+                ],
+                [left, center_w, right],
+            )
+        };
+    let center_x = inner.x.saturating_add_unsigned((inner.w - center_w) / 2);
+    let right_start = inner.x.saturating_add_unsigned(inner.w - right_width);
 
     let left_rect = Rect {
         x: inner.x,
@@ -137,17 +246,17 @@ pub(crate) fn reconcile_status_bar_layout(
         reuse_id
     };
 
-    let reuse_left = find_reuse(&layout.left);
-    let reuse_center = find_reuse(&layout.center);
-    let reuse_right = find_reuse(&layout.right);
+    let reuse_left = find_reuse(left);
+    let reuse_center = find_reuse(center);
+    let reuse_right = find_reuse(right);
 
     let mut new_children = old_children;
     new_children.clear();
 
     for (element, reuse, child_rect) in [
-        (layout.left.as_ref(), reuse_left, left_rect),
-        (layout.center.as_ref(), reuse_center, center_rect),
-        (layout.right.as_ref(), reuse_right, right_rect),
+        (left, reuse_left, left_rect),
+        (center, reuse_center, center_rect),
+        (right, reuse_right, right_rect),
     ] {
         let child_id = reconcile_element(
             ctx,

@@ -104,6 +104,15 @@ fn context_menu_does_not_activate_on_keyboard_navigation() {
         .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
         .unwrap();
     assert_eq!(&*events.borrow(), &["activated 1"]);
+    assert!(
+        *backend.state(),
+        "a flat action leaves dismissal to its owner"
+    );
+    backend
+        .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+        .unwrap();
+    assert!(!*backend.state());
+    assert_eq!(&*events.borrow(), &["activated 1"]);
 }
 
 #[test]

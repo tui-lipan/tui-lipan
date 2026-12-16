@@ -83,7 +83,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
-| `Button` | Interactive button with icon/shortcut support |
+| `Button` | Interactive button with icons, hints and registry command binding |
 | `CustomWidget` | [Application-defined measurement, cell drawing and input](custom.md) |
 | `DragSource` | Wrapper that initiates generic drag-and-drop |
 | `DropTarget` | Wrapper that receives generic drag-and-drop payloads |
@@ -117,9 +117,9 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 |--------|-------------|
 | `ProgressBar` | Progress indicator with zones, gradients, drag and configurable percentage precision |
 | `Spinner` | Animated loading indicator |
-| `StatusBar` | Application status line (left/center/right slots) |
-| `PaginationBar` | Composed pagination controls with styled nav buttons |
-| `Breadcrumb` | Navigation trail |
+| `StatusBar` | Left, center and right slots with optional item priorities |
+| `PaginationBar` | Styled page controls with optional compact layout and page jump |
+| `Breadcrumb` | Navigation trail with a keyboard-accessible ancestor menu |
 | `Badge` | Status indicator overlaid on an element, with optional powerline caps |
 
 ## Overlays & Navigation → [overlays.md](overlays.md)
@@ -131,9 +131,9 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Popover` | Floating content panel |
 | `Tooltip` | Help text or a rich card on hover/focus |
 | `Accordion` | Collapsible sections |
-| `CommandPalette` | Modal command palette backed by the runtime command registry |
+| `CommandPalette` | Registry commands with configurable matching and search field |
 | `SearchPalette` | Search palette with fuzzy, hybrid and external matching, optional typo tolerance, grouped entries, hidden aliases, and a results header for tabs or controls; per-item styles, disabled rows, external filtering, multiline labels, optional single-click activation and result context menus |
-| `ContextMenu` | Right-click menu with optional trailing checkmarks |
+| `ContextMenu` | Structured actions, cascading submenus and flat indexed items |
 
 ## Tabs → [tabs.md](tabs.md)
 

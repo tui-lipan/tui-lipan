@@ -214,7 +214,18 @@ App::new()
     .chord_mismatch_policy(ChordMismatchPolicy::ForwardPrefixAndCurrent)
 ```
 
-Command palette entries distinguish **display hints** (`keybinding_hint`) from **executable shortcuts** (`shortcut` / `shortcuts`). Shortcut conflicts resolve with `CommandConflictPolicy::FirstRegistered` (default) or `HighestPriority`.
+Register executable shortcuts with `CommandEntry::builder(id).shortcut(binding)` or
+`.shortcuts(bindings)`. [CommandPalette](widgets/overlays.md#commandpalette) and
+[Button::command](widgets/input.md#button) display their keycap labels, omitting
+disabled or shadowed bindings. Single-key conflicts use
+`CommandConflictPolicy::FirstRegistered` (default) or `HighestPriority`.
+A chord prefix defers a competing single key. Identical chords use the first
+registered completion. These hints describe registry dispatch. A focused editor
+or an earlier dispatch layer can still consume the key.
+
+For entries with no executable shortcuts, `keybinding_hint` supplies display text
+only. This is useful for actions handled by the framework keymap. Rebuild the view
+after changing commands to refresh labels and availability.
 
 Holding a shortcut runs its command again on every key auto-repeat. `CommandBuilder::repeatable(false)` runs the command once per press and consumes the repeats, which suits commands that step through a list, such as moving focus. The repeats of a held key belong to the command its press ran, chords included, and never reach another widget, terminal, or command; after focus moves they run the command only where app commands still dispatch, so not in a `TerminalOnly` terminal. Terminals report repeats only through the Kitty keyboard protocol; elsewhere each repeat arrives as a new press. Tests send one with `TestBackend::send_key_repeat`.
 

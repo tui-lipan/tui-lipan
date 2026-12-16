@@ -49,7 +49,7 @@ impl Component for EditorPanel {
                 .label("Editor: Save")
                 .description("Save current file")
                 .category("Editor")
-                .keybinding_hint("ctrl-s")
+                .shortcut("ctrl-s".parse().unwrap())
                 .enabled(true)
                 .handler(Callback::new(move |_| on_save.emit(EditorMsg::Save)))
                 .build(),
@@ -61,7 +61,7 @@ impl Component for EditorPanel {
                 .label("Editor: Save all")
                 .description("Save all open files")
                 .category("Editor")
-                .keybinding_hint("ctrl-shift-s")
+                .shortcut("ctrl-shift-s".parse().unwrap())
                 .enabled(false)
                 .handler(Callback::new(move |_| on_save_all.emit(EditorMsg::SaveAll)))
                 .build(),
@@ -91,6 +91,7 @@ impl Component for EditorPanel {
                         }
                     )))
                     .child(Text::new("Commands: p opens command palette"))
+                    .child(Button::command(&ctx.command_registry(), "editor.save"))
                     .child(Text::new(
                         "Use palette entries to run app + editor commands",
                     )),
@@ -264,6 +265,9 @@ impl Component for CommandPaletteDemo {
             root = root.child(
                 CommandPalette::new()
                     .title("Commands")
+                    .match_mode(tui_lipan::SearchMatchMode::Hybrid)
+                    .input_prefix("> ")
+                    .placeholder("Find a command")
                     .show_disabled(true)
                     .on_close(ctx.link().callback(|_| Msg::ClosePalette)),
             );

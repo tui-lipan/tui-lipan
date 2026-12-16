@@ -2,7 +2,8 @@
 
 ## ProgressBar
 
-Visual progress indicator with multiple styles and optional drag interaction.
+Use a progress bar to report completion. Enable dragging for pointer scrubbing.
+For a value the user must also adjust with the keyboard, use a [Slider](input.md#slider).
 
 | Prop | Type | Description |
 |------|------|-------------|
@@ -30,12 +31,12 @@ Visual progress indicator with multiple styles and optional drag interaction.
 | `step` | `f64` | Drag step increment |
 | `inverted` | `bool` | Flip fill direction |
 | `focusable` | `bool` | Accept focus |
-| `target` | `f64` | Optional marker position |
+| `target` | `f64` | Marker position, removed with `clear_target()` |
 | `target_style` | `Style` | Marker style |
 | `target_symbol` | `char` | Marker character |
 | `zones` | `Vec<ProgressZone>` | Threshold zones with custom styles |
-| `on_change` | `Callback<ProgressEvent>` | Value changed (when draggable) |
-| `on_click` | `Callback<MouseEvent>` | Pointer click |
+| `on_change` | `Callback<ProgressEvent>` | Dragged value in `event.progress` |
+| `on_click` | `Callback<MouseEvent>` | Click coordinates, button and modifiers |
 
 **Progress styles**: `Block` (default), `Line`, `LineDotted`, `Dots`, `Arrow`, `Rect`, `Braille`, `Custom { filled: char, empty: char }`.
 
@@ -90,8 +91,8 @@ Spinner::new()
     .label("Loading...")
     .style(Style::new().fg(Color::Cyan))
 
-// Controlled mode (advance manually via .tick())
-Spinner::new().frame(Some(ctx.state.spinner_frame))
+// Controlled mode with an app-owned index
+Spinner::new().frame(ctx.state.spinner_frame)
 ```
 
 ---
@@ -105,6 +106,7 @@ Application status line with left/center/right slots.
 | `.left(Element)` | method | Left slot content |
 | `.center(Element)` | method | Center slot content |
 | `.right(Element)` | method | Right slot content |
+| `left_priority` / `center_priority` / `right_priority` | `(u8, impl IntoElement)` | Add an item and enable whole-item overflow across all three regions |
 | `StatusBar::allocate_items(&[StatusBarItemSize], available, gap)` | static method | Allocate widths in retention-priority order; zero-width items should be omitted |
 | `StatusBar::side_widths(width, center_width, gap)` | static method | Left/right budgets around the centered section, excluding horizontal padding |
 | `style` | `Style` | Bar container style (default for all slots) |
@@ -134,21 +136,38 @@ imply equal-third lanes.
 Setting only a background on the bar or a slot preserves the surrounding theme
 for child widgets.
 
-For priority-based overflow, measure each item with `StatusBarItemSize::measure(&element,
+For automatic overflow, give each optional or essential item a priority. The first
+priority call opts the whole bar in. Ordinary items and the loading indicator
+have priority zero. The bar measures natural cell widths after component expansion,
+tries higher priorities first, and skips items that cannot fit. Ties follow
+left, center, right and then insertion order within each region. Retained items
+stay in their original order. A retained center stays pinned. If it disappears,
+the sides share the row unless `reserve_center_space(true)` keeps the center free.
+Hidden controls leave the focus order and hit regions.
+
+```rust
+StatusBar::new()
+    .left_priority(80, Text::new("EDIT"))
+    .left_priority(10, Text::new("UTF-8"))
+    .center_priority(20, Text::new("notes.md"))
+    .right_priority(100, Text::new("Unsaved"))
+```
+
+For manual allocation with shrinkable items, measure each item with `StatusBarItemSize::measure(&element,
 priority)` and call `StatusBar::allocate_items`. Larger `priority` values are retained first;
 equal priorities keep source order. Each item fits at its `minimum` width or disappears
 entirely. Remaining space expands retained items toward `preferred` in priority order.
 For a scrolling tab strip, lower `minimum` to its smallest usable viewport. Minimums are
 clamped to the preferred width; a nonempty item needs at least one cell. Gaps count only
 between retained items. Omit zero allocations and render other items at their allocated
-widths, preserving source order. The StatusBar does not apply these priorities implicitly.
+widths, preserving source order. These helpers leave rendering to the caller.
 
 ```rust
 StatusBar::new()
     .style(Style::new().bg(Color::DarkGray))
     .left_style(Style::new().fg(Color::Green))
-    .left(Text::new("MODE: NORMAL").into())
-    .right(Text::new("ln 42, col 8").into())
+    .left(Text::new("MODE: NORMAL"))
+    .right(Text::new("ln 42, col 8"))
 
 // RSX
 rsx! {
@@ -169,6 +188,8 @@ Composable pagination controls for `PaginationState` with button-style personali
 | Prop / Method | Type | Description |
 |---------------|------|-------------|
 | `PaginationBar::new(state)` | constructor | Controlled state source |
+| `compact` | `bool` | One line with previous, page/total and next, without range or first/last buttons |
+| `on_jump` | `Callback<usize>` | Add a page field and receive a zero-based destination on submission |
 | `labels` | `PaginationLabels` | Set all nav labels (`first/prev/next/last`) |
 | `first_label` / `prev_label` / `next_label` / `last_label` | `String` | Override individual nav labels |
 | `show_first_last` | `bool` | Show/hide first/last buttons |
@@ -211,18 +232,52 @@ PaginationBar::new(self.pagination)
     .on_action(ctx.link().callback(Msg::Navigate))
 ```
 
+For a narrow row, use the built-in page field alongside the navigation buttons.
+
+```rust
+PaginationBar::new(ctx.state.pages)
+    .compact(true)
+    .on_action(ctx.link().callback(Msg::Navigate))
+    .on_jump(ctx.link().callback(Msg::Jump))
+```
+
+Tab to `#`, type a one-based number and press Enter. The field clamps the number
+to the available pages and clears after submission. Empty input, invalid numbers,
+values too large for `usize` and the current page emit nothing. Escape or leaving
+the field cancels editing. Handle `Msg::Jump(index)` with
+`ctx.state.pages.set_page(index)` and re-render. Navigation buttons still emit
+`PaginationAction`. Compact mode uses unpadded filled buttons and honors per-button
+overrides and custom info formatters. See `examples/compact_navigation.rs`.
+
 Use `PaginationState` for data windowing (`range()`, `next_page()`, `set_per_page()`, etc.) and pair it with `PaginationBar` for UI controls.
 
 ---
 
 ## Breadcrumb
 
-Navigation trail.
+Navigation trail. Pass the available row width, including breadcrumb padding,
+on each render to collapse a long path. For a nested trail use the space inside
+its parent. With enough room the complete path returns.
+
+```rust
+Breadcrumb::new()
+    .segments(["Home", "Projects", "Archives", "Research", "Notes"])
+    .overflow_menu(ctx.viewport().w)
+    .on_select(ctx.link().callback(Msg::Visit))
+```
+
+The leaf stays visible. The root and nearest ancestors stay inline when space
+allows. Tab to `…`, press Enter or Space, move with the arrow keys and press
+Enter to select. Escape closes the menu and restores focus. A click works on
+the trigger and on menu rows. Duplicate labels retain their original indices.
+At very small widths the separator drops, then the leaf truncates. A single
+cell is reserved for the leaf alone.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `segments` | `Vec<Arc<str>>` | Path segments |
-| `separator` | `char` | Separator character (default: `/`) |
+| `segments` | `impl IntoIterator<Item = impl Into<Arc<str>>>` | Path segments |
+| `overflow_menu` | `u16` | Available width in terminal cells, opt-in |
+| `separator` | `impl Into<Arc<str>>` | Separator text (default: `/`) |
 | `gap` | `u16` | Gap between segments |
 | `active` | `Option<usize>` | Currently active segment index |
 | `style` | `Style` | Base style |
@@ -251,7 +306,7 @@ Allow room for the corner inset as well.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `content` | `impl Into<String>` | **Constructor** - badge text |
+| `content` | `impl Into<Arc<str>>` | **Constructor** - badge text |
 | `child` | `Element` | Element to attach badge to |
 | `style` | `Style` | Badge background/text style |
 | `text_style` | `Style` | Badge text style |
@@ -298,6 +353,21 @@ compact chains, or account for cap cells explicitly when fixing the total width.
 
 `Padded` normally draws no cap cells. When `cap_same_color(true)` and the left
 side is enabled, it draws one thin separator and follows the same width rules.
+
+For a ten-cell overlay budget, reserve one cell on each side for offset
+padding, one for each cap and six for the inner frame.
+
+```rust
+use tui_lipan::CapStyle;
+
+Badge::new("Online")
+    .width(Length::Px(6))
+    .padding(0)
+    .offset((0, 1))
+    .cap(CapStyle::Half)
+    .style(Style::new().bg(Color::Green))
+    .child(Text::new("          "))
+```
 
 See `examples/powerline_bar.rs` for compact wrappers, all cap styles,
 equal-color seams, side selection, and Nerd Font fallback.

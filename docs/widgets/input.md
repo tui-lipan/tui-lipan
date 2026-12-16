@@ -38,11 +38,25 @@ active option). Arrows move within the control; see those widget sections.
 
 ## Button
 
-Interactive button.
+Interactive button. To run a registered command, build the button in `view`
+from the same registry used by [CommandPalette](overlays.md#commandpalette).
+
+```rust
+Button::command(&ctx.command_registry(), "editor.save")
+    .variant(ButtonVariant::Filled)
+    .shortcut_style(Style::new().bold())
+```
+
+`Button::command(&CommandRegistry, impl Into<CommandId>)` takes the current
+label, availability and [shortcut hints](../keybindings.md#layered-dispatch-rust-api).
+An unknown id appears disabled with the id as its label. Rebuild the button after
+changing a registration. Click, Enter and Space check the live registry before
+execution. Calling `on_click` yourself replaces the command handler. On any
+button, `shortcut` and `shortcut_bindings` only change the displayed text.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `label` | `impl Into<String>` | **Constructor** - button text |
+| `label` | `impl Into<Arc<str>>` | **Constructor** - button text |
 | `variant` | `ButtonVariant` | Visual variant |
 | `style` | `Style` | Idle style |
 | `hover_style` | `Style` | Hover style |
@@ -50,16 +64,16 @@ Interactive button.
 | `focus_style` | `Style` | Focus style |
 | `extend_focus_style` / `inherit_focus_style` | `Style` / `()` | Extend or inherit the focus theme role instead of replacing it |
 | `border_style` | `BorderStyle` | Idle border |
-| `hover_border_style` | `BorderStyle` | Hover border |
-| `focus_border_style` | `BorderStyle` | Focus border |
+| `hover_border_style` | `Option<BorderStyle>` | Hover border |
+| `focus_border_style` | `Option<BorderStyle>` | Focus border |
 | `align` | `Align` | Label alignment |
 | `padding` | `impl Into<Padding>` | Inner padding |
 | `cap` | `CapStyle` | Caps at both ends of a `Filled` button, in the fill it shows (`CapStyle::Round` for a pill). Padding shrinks before the label; a button with no opaque fill, or too narrow for its label beside the caps, keeps square ends |
 | `cap_behind` | `Color` | Color behind the caps, usually the surface the button sits on |
-| `icon` | `Span` | Icon span (prepended to label) |
+| `icon` | `impl Into<Arc<str>>` | Icon text before the label |
 | `icon_style` | `Style` | Icon style |
 | `icon_gap` | `u16` | Space between icon and label |
-| `shortcut` | `String` | Keyboard shortcut label |
+| `shortcut` | `impl Into<Arc<str>>` | Keyboard shortcut label |
 | `shortcut_bindings` | `KeyBindings` | Keyboard shortcut alternatives (displayed canonically) |
 | `shortcut_style` | `Style` | Shortcut style |
 | `shortcut_gap` | `u16` | Space between label and shortcut |

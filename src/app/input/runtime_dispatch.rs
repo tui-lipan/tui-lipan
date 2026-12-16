@@ -53,6 +53,7 @@ pub(crate) struct RuntimeKeyDispatchState {
 
 impl RuntimeKeyDispatchState {
     pub(crate) fn new(registry: &CommandRegistry, conflict_policy: CommandConflictPolicy) -> Self {
+        registry.set_conflict_policy(conflict_policy);
         Self {
             command_runtime: CommandShortcutRuntime::new(registry, conflict_policy),
             pending_command_prefix: None,

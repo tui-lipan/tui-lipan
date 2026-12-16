@@ -241,6 +241,8 @@ impl CommandBuilder {
     }
 }
 
+type ShortcutHints = HashMap<CommandId, Arc<str>>;
+
 /// Shared runtime command registry.
 #[derive(Clone, Default)]
 pub struct CommandRegistry {
@@ -248,12 +250,20 @@ pub struct CommandRegistry {
     order: Rc<RefCell<Vec<CommandId>>>,
     generation: Rc<Cell<u64>>,
     registrations: Rc<Cell<u64>>,
+    conflict_policy: Rc<Cell<CommandConflictPolicy>>,
+    hints: Rc<RefCell<Option<ShortcutHints>>>,
 }
 
 impl CommandRegistry {
     /// Create an empty registry.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn set_conflict_policy(&self, policy: CommandConflictPolicy) {
+        if self.conflict_policy.replace(policy) != policy {
+            self.hints.borrow_mut().take();
+        }
     }
 
     /// Register a command (replaces same id while preserving registration order).
@@ -393,22 +403,33 @@ impl CommandRegistry {
         resolve_shortcut_conflicts(matches, &entries, policy)
     }
 
-    pub(crate) fn shortcut_entries(&self) -> Vec<(KeyBinding, CommandId)> {
+    // Resolve competing single-key bindings once per generation, so presenting all
+    // shortcuts and dispatching a key use the same matcher without a scan per key.
+    // Complete chords retain ChordMatcher's first-registered precedence.
+    fn shortcut_matcher(&self, policy: CommandConflictPolicy) -> ChordMatcher<CommandId> {
         let entries = self.entries.borrow();
         let order = self.order.borrow();
-        let mut out = Vec::new();
-        for id in order.iter() {
-            let Some(entry) = entries.get(id) else {
-                continue;
-            };
-            if !entry.enabled {
-                continue;
-            }
-            for binding in entry.shortcuts.iter().cloned() {
-                out.push((binding, id.clone()));
+        let mut bindings = Vec::new();
+        let mut singles = HashMap::<&KeyBinding, Vec<CommandId>>::new();
+        for entry in order
+            .iter()
+            .filter_map(|id| entries.get(id))
+            .filter(|entry| entry.enabled)
+        {
+            for binding in entry.shortcuts.iter() {
+                if policy == CommandConflictPolicy::HighestPriority && !binding.is_chord() {
+                    singles.entry(binding).or_default().push(entry.id.clone());
+                } else {
+                    bindings.push((binding, entry.id.clone()));
+                }
             }
         }
-        out
+        for (binding, candidates) in singles {
+            if let Some(winner) = resolve_shortcut_conflicts(candidates, &entries, policy).pop() {
+                bindings.push((binding, winner));
+            }
+        }
+        ChordMatcher::from_bindings(bindings)
     }
 
     pub(crate) fn ordered_entries(&self) -> Vec<CommandEntry> {
@@ -418,6 +439,35 @@ impl CommandRegistry {
             .iter()
             .filter_map(|id| entries.get(id).cloned())
             .collect()
+    }
+
+    pub(crate) fn entry(&self, id: &CommandId) -> Option<CommandEntry> {
+        self.entries.borrow().get(id).cloned()
+    }
+
+    /// Keep hints in sync with the same conflicts and chord prefixes that dispatch resolves.
+    /// Presentation-only commands (including framework actions) keep their explicit hints.
+    pub(crate) fn display_hint(&self, command: &CommandEntry) -> Option<Arc<str>> {
+        if command.shortcuts.is_empty() {
+            return command.keybinding_hint.clone();
+        }
+        let mut hints = self.hints.borrow_mut();
+        let hints = hints.get_or_insert_with(|| {
+            let mut matcher = self.shortcut_matcher(self.conflict_policy.get());
+            let mut labels = HashMap::new();
+            for entry in self.entries.borrow().values().filter(|entry| entry.enabled) {
+                let active = entry
+                    .shortcuts
+                    .iter()
+                    .filter(|binding| matcher.resolve_binding(binding) == Some(&entry.id));
+                let bindings = KeyBindings::from_bindings(active.cloned());
+                if !bindings.is_empty() {
+                    labels.insert(entry.id.clone(), Arc::from(bindings.label()));
+                }
+            }
+            labels
+        });
+        hints.get(&command.id).cloned()
     }
 
     /// Snapshot all registered entries.
@@ -444,6 +494,7 @@ impl CommandRegistry {
     }
 
     fn bump_generation(&self) {
+        self.hints.borrow_mut().take();
         self.generation
             .set(self.generation.get().wrapping_add(1).max(1));
     }
@@ -522,7 +573,7 @@ pub(crate) struct CommandShortcutRuntime {
 impl CommandShortcutRuntime {
     pub(crate) fn new(registry: &CommandRegistry, conflict_policy: CommandConflictPolicy) -> Self {
         Self {
-            matcher: ChordMatcher::new(registry.shortcut_entries()),
+            matcher: registry.shortcut_matcher(conflict_policy),
             registry_generation: registry.generation(),
             conflict_policy,
             pending_keys: Vec::new(),
@@ -539,7 +590,7 @@ impl CommandShortcutRuntime {
         if self.registry_generation == generation {
             return;
         }
-        self.matcher = ChordMatcher::new(registry.shortcut_entries());
+        self.matcher = registry.shortcut_matcher(self.conflict_policy);
         self.registry_generation = generation;
         let keys = std::mem::take(&mut self.pending_keys);
         let Some((first, rest)) = keys.split_first() else {
@@ -567,7 +618,7 @@ impl CommandShortcutRuntime {
         registry: &CommandRegistry,
     ) -> CommandShortcutResult {
         self.sync_registry(registry);
-        let result = self.feed_matcher(key, registry);
+        let result = self.feed_matcher(key);
         match &result {
             CommandShortcutResult::Pending => self.pending_keys.push(key),
             _ => self.pending_keys.clear(),
@@ -575,7 +626,7 @@ impl CommandShortcutRuntime {
         result
     }
 
-    fn feed_matcher(&mut self, key: KeyEvent, registry: &CommandRegistry) -> CommandShortcutResult {
+    fn feed_matcher(&mut self, key: KeyEvent) -> CommandShortcutResult {
         let was_pending = self.matcher.is_pending();
         // A key that does not continue a pending chord is a mismatch, never the start of another
         // chord: the dispatcher applies the mismatch policy and offers it to widgets first.
@@ -596,26 +647,7 @@ impl CommandShortcutRuntime {
                 }
             }
             ChordResult::Pending => CommandShortcutResult::Pending,
-            ChordResult::Matched(id) => {
-                if !was_pending {
-                    let resolved = registry.matching_enabled_shortcuts(key, self.conflict_policy);
-                    return resolved
-                        .into_iter()
-                        .next()
-                        .map(CommandShortcutResult::Matched)
-                        .unwrap_or(CommandShortcutResult::None);
-                }
-                let resolved = resolve_shortcut_conflicts(
-                    vec![(*id).clone()],
-                    &registry.entries.borrow(),
-                    self.conflict_policy,
-                );
-                if let Some(winner) = resolved.into_iter().next() {
-                    CommandShortcutResult::Matched(winner)
-                } else {
-                    CommandShortcutResult::None
-                }
-            }
+            ChordResult::Matched(id) => CommandShortcutResult::Matched(id.clone()),
         }
     }
 

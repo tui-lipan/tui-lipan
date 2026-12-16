@@ -7,6 +7,9 @@ use crate::core::element::Element;
 use crate::style::{BorderStyle, Style, StyleSlot};
 use crate::widgets::button::ButtonVariant;
 use crate::widgets::{Button, HStack, Text};
+use crate::{
+    Component, Context, Input, InputEvent, KeyCode, KeyHandler, Length, SemanticRole, Update,
+};
 
 /// Controlled pagination state helper for composition-based UIs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -276,6 +279,8 @@ type PaginationInfoFormatter = Arc<dyn Fn(PaginationInfo) -> Arc<str>>;
 pub struct PaginationBar {
     state: PaginationState,
     labels: PaginationLabels,
+    compact: bool,
+    on_jump: Option<Callback<usize>>,
     show_first_last: bool,
     show_range_info: bool,
     gap: u16,
@@ -297,6 +302,8 @@ impl PaginationBar {
         Self {
             state,
             labels: PaginationLabels::default(),
+            compact: false,
+            on_jump: None,
             show_first_last: true,
             show_range_info: true,
             gap: 1,
@@ -311,6 +318,21 @@ impl PaginationBar {
             info_formatter: None,
             on_action: None,
         }
+    }
+
+    /// Use a one-line previous / current-total / next layout. Explicit
+    /// per-button overrides and the custom info formatter still apply.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    /// Show a page number input. Enter submits a one-based number clamped to
+    /// the current bounds. The callback receives a zero-based page index for
+    /// [`PaginationState::set_page`]. Escape or focus loss discards the draft.
+    pub fn on_jump(mut self, cb: Callback<usize>) -> Self {
+        self.on_jump = Some(cb);
+        self
     }
 
     /// Set all navigation labels at once.
@@ -488,9 +510,13 @@ impl PaginationBar {
         self
     }
 
-    fn nav_button(&self, label: Arc<str>, disabled: bool, action: PaginationAction) -> Button {
+    fn nav_button(&self, label: Arc<str>, disabled: bool, action: PaginationAction) -> Element {
         let overrides = self.button_overrides[action_index(action)];
-        let variant = overrides.variant.unwrap_or(self.button_variant);
+        let variant = overrides.variant.unwrap_or(if self.compact {
+            ButtonVariant::Filled
+        } else {
+            self.button_variant
+        });
         let border_style = overrides.border_style.unwrap_or(self.button_border_style);
         let style = overrides.style.unwrap_or(self.button_style);
         let hover_style = overrides.hover_style.unwrap_or(self.button_hover_style);
@@ -507,6 +533,9 @@ impl PaginationBar {
             .disabled_style(disabled_style)
             .disabled(disabled);
 
+        if self.compact {
+            button = button.padding(0);
+        }
         if matches!(variant, ButtonVariant::Outlined) {
             button = button.border_style(border_style);
         }
@@ -515,15 +544,25 @@ impl PaginationBar {
             button = button.on_click(Callback::new(move |_| cb.emit(action)));
         }
 
-        button
+        let button: Element = button.into();
+        let name = match action {
+            PaginationAction::First => "First page",
+            PaginationAction::Prev => "Previous page",
+            PaginationAction::Next => "Next page",
+            PaginationAction::Last => "Last page",
+        };
+        button.semantic_name(name)
     }
 }
 
 impl From<PaginationBar> for Element {
     fn from(bar: PaginationBar) -> Self {
         let mut row = HStack::new().gap(bar.gap);
+        if bar.compact {
+            row = row.height(Length::Auto);
+        }
 
-        if bar.show_first_last {
+        if bar.show_first_last && !bar.compact {
             row = row.child(bar.nav_button(
                 bar.labels.first.clone(),
                 bar.state.is_first_page(),
@@ -557,6 +596,8 @@ impl From<PaginationBar> for Element {
         };
         let info = if let Some(formatter) = bar.info_formatter.as_ref() {
             formatter(info_data)
+        } else if bar.compact {
+            Arc::from(format!("{page}/{total_pages}"))
         } else if bar.show_range_info {
             Arc::from(format!(
                 "Page {}/{}  (rows {}-{} of {})",
@@ -573,7 +614,7 @@ impl From<PaginationBar> for Element {
             PaginationAction::Next,
         ));
 
-        if bar.show_first_last {
+        if bar.show_first_last && !bar.compact {
             row = row.child(bar.nav_button(
                 bar.labels.last.clone(),
                 bar.state.is_last_page(),
@@ -581,7 +622,97 @@ impl From<PaginationBar> for Element {
             ));
         }
 
-        row.into()
+        if let Some(on_jump) = bar.on_jump {
+            row = row.child(crate::child(
+                || JumpField,
+                JumpProps {
+                    state: bar.state,
+                    on_jump,
+                },
+            ));
+        }
+        let row: Element = row.into();
+        row.semantic_role(SemanticRole::Group)
+            .semantic_name("Pagination")
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct JumpProps {
+    state: PaginationState,
+    on_jump: Callback<usize>,
+}
+
+struct JumpField;
+
+enum Jump {
+    Edit(Arc<str>),
+    Submit(Arc<str>),
+    Cancel,
+}
+
+impl Component for JumpField {
+    type Properties = JumpProps;
+    type Message = Jump;
+    type State = Arc<str>;
+
+    fn create_state(&self, _: &JumpProps) -> Self::State {
+        Arc::from("")
+    }
+
+    fn on_props_changed(&mut self, old: &JumpProps, ctx: &mut Context<Self>) -> Update {
+        if old.state != ctx.props.state {
+            ctx.state = Arc::from("");
+        }
+        Update::render()
+    }
+
+    fn update(&mut self, msg: Jump, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            Jump::Edit(value) => ctx.state = value,
+            Jump::Submit(value) => {
+                if let Ok(number) = value.trim().parse::<usize>() {
+                    let page = number.clamp(1, ctx.props.state.total_pages()) - 1;
+                    if page != ctx.props.state.page() {
+                        ctx.props.on_jump.emit(page);
+                    }
+                }
+                ctx.state = Arc::from("");
+            }
+            Jump::Cancel => ctx.state = Arc::from(""),
+        }
+        Update::render()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let pages = ctx.props.state.total_pages();
+        let cancel = ctx.link().callback(|_| Jump::Cancel);
+        let mut input = Input::new(ctx.state.clone())
+            .width(Length::Px(pages.ilog10() as u16 + 3))
+            .border(false)
+            .padding(0)
+            .prefix("#")
+            .placeholder("…")
+            .on_change(
+                ctx.link()
+                    .callback(|event: InputEvent| Jump::Edit(event.value)),
+            )
+            .on_submit(
+                ctx.link()
+                    .callback(|event: InputEvent| Jump::Submit(event.value)),
+            )
+            .on_blur(cancel.clone());
+        if !ctx.state.is_empty() {
+            input = input.key_interceptor(KeyHandler::new(move |key| {
+                if key.code == KeyCode::Esc && key.mods.is_empty() {
+                    cancel.emit(());
+                    return true;
+                }
+                false
+            }));
+        }
+        let input: Element = input.into();
+        input.semantic_name(format!("Jump to page (1–{pages})"))
     }
 }
 

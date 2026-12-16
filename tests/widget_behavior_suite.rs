@@ -206,3 +206,6 @@ mod terminal_corpus;
 mod terminal_graphics_blockers;
 #[path = "suites/widget_behavior/widget_first_chords.rs"]
 mod widget_first_chords;
+
+#[path = "suites/widget_behavior/compact_navigation.rs"]
+mod compact_navigation;

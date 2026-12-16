@@ -272,6 +272,16 @@ while the same source keeps compiling.
 
 To opt out of individual subsystems (logs, metrics) at app start time, see [DevTools runtime configuration](quick-start.md#devtools-runtime-configuration) in the Quick Start.
 
+### Registered actions
+
+Register component actions with `ctx.register_command(entry)` during `init`.
+The runtime removes them on unmount. Use `ctx.command_registry().register(entry)`
+for app-wide actions. The [command palette](widgets/overlays.md#commandpalette)
+and [command buttons](widgets/input.md#button) can both execute the same id.
+After replacing a command or calling `set_enabled`, request a render of the
+affected views. Include `ctx.command_registry().generation()` in a memo key
+when command presentation depends on a registry snapshot.
+
 ### Deferring chord chrome
 
 A panel that lists what a pending chord can do next — a which-key panel — should not flash on every

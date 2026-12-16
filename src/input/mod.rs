@@ -557,6 +557,22 @@ impl<T> ChordMatcher<T> {
         ChordResult::Pending
     }
 
+    /// Look up an entire binding from a fresh prefix, rejecting a shorter
+    /// command firing early or a final step that only starts a longer chord.
+    pub(crate) fn resolve_binding(&mut self, binding: &KeyBinding) -> Option<&T> {
+        self.reset();
+        let (last, prefix) = binding.steps.split_last()?;
+        for &step in prefix {
+            if !matches!(self.advance(step, false), ChordResult::Pending) {
+                return None;
+            }
+        }
+        match self.advance(*last, false) {
+            ChordResult::Matched(value) => Some(value),
+            _ => None,
+        }
+    }
+
     /// Returns true if the matcher is waiting for more keys to complete a chord.
     pub fn is_pending(&self) -> bool {
         self.prefix != 0
