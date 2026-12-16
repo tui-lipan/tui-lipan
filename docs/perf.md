@@ -685,7 +685,9 @@ Compare [repeat commands and literal output](terminal/experiments/split-reads-an
 when a benchmark spends most of its time filling rows.
 For [insertion and redraw benchmarks](terminal/experiments/insert-and-redraw.md),
 check the emitted bytes. Bash Readline can choose different commands for the same
-edit depending on `TERM`.
+edit depending on `TERM`. Compare [character shifts and backspaces](terminal/experiments/character-shifts.md)
+at the original editing boundaries as well as fixed read sizes. A single word motion
+can become a long string of backspaces that a one-byte read cannot batch.
 
 ### Terminal history and replay
 

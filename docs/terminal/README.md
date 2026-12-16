@@ -22,6 +22,8 @@ The follow-up measures standalone parsing, recording and live sessions separatel
 tiny variable reads and measures the same progress bar sent two ways.
 [Insert mode and line redraws](experiments/insert-and-redraw.md) follows the two
 small-read losses and compares Bash editing under VT102 and xterm.
+[Character shifts and backspaces](experiments/character-shifts.md) shows why the
+length of a word and the size of a read can change the cost of the same Bash edit.
 
 Why did an editor run slowly when a colorful build log was fast? In the original recordings,
 96–98% of Neovim's bytes went through the parser one byte at a time.
@@ -143,6 +145,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Fragmented reads and output recording](experiments/fragmented-reads-and-recording.md) | vt-boost | How much of a parser improvement reaches an attached Rozi client? |
 | [Split reads and repeat commands](experiments/split-reads-and-repeats.md) | vt-boost-next | Which streams benefit from batching, and where does Rio still lead? |
 | [Insert mode and line redraws](experiments/insert-and-redraw.md) | vt-boost-runs | When can moving text once per row speed up an attached client? |
+| [Character shifts and backspaces](experiments/character-shifts.md) | vt-boost-ich | How much does batching cursor moves help when editing a command line? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the
