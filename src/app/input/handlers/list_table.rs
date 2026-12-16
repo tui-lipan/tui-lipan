@@ -27,7 +27,7 @@ pub(crate) fn handle_list_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) ->
     if len == 0 {
         handled = node.on_key.as_ref().map(handle_key).unwrap_or(false);
     } else {
-        let selected_val = node.selected;
+        let selected = node.selected;
         let scroll_keys_val = node.scroll_keys;
         let navigation_wrap = node.navigation_wrap;
         let on_select = node.on_select.clone();
@@ -43,8 +43,6 @@ pub(crate) fn handle_list_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) ->
         let padding_val = node.padding;
         let offset_val = node.offset;
         let items = node.items.clone();
-
-        let selected = selected_val;
 
         if let Some(cb) = on_select.as_ref() {
             let node_ref = tree.node(id);

@@ -700,7 +700,11 @@ impl From<ComboBox> for Element {
         let viewport_rows = Rc::new(Cell::new(0usize));
         let mut input = Input::new(combo.query.clone())
             .width(combo.width)
-            .style(combo.input_style)
+            .style(if !open && matches!(committed, Some((_, true))) {
+                combo.input_style.dim()
+            } else {
+                combo.input_style
+            })
             .hover_style_slot(combo.input_hover_style)
             .focus_style_slot(combo.input_focus_style)
             .focus_content_style(combo.input_focus_content_style)
@@ -730,7 +734,14 @@ impl From<ComboBox> for Element {
             input = input.hover_border_style(hover_border_style);
         }
 
-        if let Some(placeholder) = combo.placeholder.clone() {
+        // Preserve the editable query (including an intentional empty string).
+        // A closed ID-controlled picker can still show its committed label.
+        let display = committed
+            .as_ref()
+            .filter(|_| !open && (controlled || selected.is_none()))
+            .map(|(label, _)| label.clone())
+            .or_else(|| combo.placeholder.clone());
+        if let Some(placeholder) = display {
             input = input.placeholder(placeholder);
         }
 
@@ -777,6 +788,8 @@ impl From<ComboBox> for Element {
                 let current =
                     effective_highlight.and_then(|index| enabled.iter().position(|&i| i == index));
                 let next_pos = match (current, forward) {
+                    (None, _) if key.code == KeyCode::Home => 0,
+                    (None, _) if key.code == KeyCode::End => enabled.len() - 1,
                     (None, true) => 0,
                     (None, false) => enabled.len() - 1,
                     (Some(pos), true) => pos.saturating_add(step).min(enabled.len() - 1),
@@ -914,7 +927,7 @@ impl From<ComboBox> for Element {
             .trigger(input)
             .capture_focus(false)
             .content(list)
-            .open(combo.open && !combo.disabled)
+            .open(open)
             .placement(combo.placement)
             .offset(combo.offset)
             .clamp(combo.clamp)

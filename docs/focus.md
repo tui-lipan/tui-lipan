@@ -70,6 +70,10 @@ never add stops or steal focus.
 
 ### Disabled Widgets
 
+For a disabled option inside a choice widget, the group can still receive
+focus. Radio uses the first enabled option as its tab stop when the checked
+one is disabled. Assign distinct `focus_key` values to repeated groups.
+
 `.disabled(true)` removes a widget from focus entirely: it is not a tab stop, click-to-focus
 skips it, and `ctx.request_focus(key)` will not land on it. A disabled widget refuses every key,
 so holding focus would strand keyboard users on a dead stop. Disabling the currently focused

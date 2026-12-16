@@ -121,7 +121,7 @@ pub use crate::widgets::{
     TextAreaLineNumberMode, ThemeProvider, TimePicker, Toast, Tooltip, TooltipConfig, Tree,
     TreeEvent, TreeExpansionMode, TreeNode, TreeToggleEvent, VStack, ZStack,
 };
-pub use crate::widgets::{RadioEvent, SelectEvent};
+pub use crate::widgets::{Choice, RadioEvent, SelectEvent};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Feature-gated widgets & high-frequency companion types

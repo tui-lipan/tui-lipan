@@ -462,3 +462,80 @@ fn late_search_response_cannot_commit_a_stale_row() {
     press(&mut app, KeyCode::Enter);
     assert_eq!(app.state().2[0].id, Some("two".into()));
 }
+
+struct OpenSelect;
+
+impl Component for OpenSelect {
+    type Message = Option<SelectEvent>;
+    type Properties = ();
+    type State = (bool, Vec<SelectEvent>);
+
+    fn create_state(&self, _: &()) -> Self::State {
+        Default::default()
+    }
+
+    fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        if let Some(pick) = msg {
+            ctx.state.1.push(pick);
+        } else {
+            ctx.state.0 = true;
+        }
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let mut options = choices();
+        if ctx.state.0 {
+            options.reverse();
+        }
+        Select::new()
+            .choices(options)
+            .selected_id(ItemId::from("one"))
+            .expanded(true)
+            .on_select(ctx.link().callback(Some))
+            .into()
+    }
+}
+
+#[test]
+fn popup_typeahead_skips_disabled_matches_and_keeps_identity_after_reorder() {
+    let mut app = TestBackend::new(OpenSelect);
+    app.render();
+    press(&mut app, KeyCode::Char('c'));
+    app.dispatch(None).unwrap();
+    app.render();
+    assert!(app.state().1.is_empty());
+    press(&mut app, KeyCode::Enter);
+    let picks = &app.state().1;
+    assert_eq!(picks.len(), 1);
+    assert_eq!(
+        (picks[0].id.clone(), picks[0].index),
+        (Some("two".into()), 1)
+    );
+}
+
+#[test]
+fn combo_home_end_and_arrows_skip_disabled_external_results_from_empty_cursor() {
+    let (cb, moves) = capture();
+    let mut app = screen(
+        ComboBox::new()
+            .choices(choices())
+            .open(true)
+            .external_results("", ["locked".into(), "two".into(), "one".into()])
+            .highlighted_id(None)
+            .highlighted(1)
+            .on_highlight_id(cb)
+            .key("input"),
+    );
+    for key in [KeyCode::Home, KeyCode::End, KeyCode::Down, KeyCode::Up] {
+        press(&mut app, key);
+    }
+    assert_eq!(
+        moves
+            .borrow()
+            .iter()
+            .map(|event| event.index)
+            .collect::<Vec<_>>(),
+        [2, 0, 2, 0]
+    );
+}

@@ -431,6 +431,11 @@ visit annotations.
 
 ## Dropdown navigation
 
+With rich options, pressing a letter or digit in Select moves to the next
+enabled label with that initial. An open popup only moves the highlight.
+Navigation bindings take precedence. In an open ComboBox, plain Home and End
+jump to the first and last enabled result. Modified keys stay with the editor.
+
 In a `ComboBox`, plain `Up` and `Down` move the result highlight and leave the
 query cursor in place. `Shift+Up` and `Shift+Down` still select text to the start
 and end of the query.

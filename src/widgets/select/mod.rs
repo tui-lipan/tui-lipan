@@ -663,11 +663,15 @@ impl From<Select> for Element {
                         return true;
                     }
 
-                    let Some(action) = closed_trigger_action(&key, page_size) else {
+                    let next = if let Some(action) = closed_trigger_action(&key, page_size) {
+                        next_closed_selection(selected, &items, action)
+                    } else if let Some(index) = typeahead(&items, selected, key) {
+                        Some(index)
+                    } else {
                         return false;
                     };
 
-                    if let Some(next) = next_closed_selection(selected, &items, action)
+                    if let Some(next) = next
                         && let Some(cb) = &on_select
                         && let Some(option) = options.get(next)
                     {
@@ -765,6 +769,7 @@ struct SelectListProps {
 impl PartialEq for SelectListProps {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.list, &other.list)
+            && self.identity == other.identity
             && self.selected == other.selected
             && self.expanded == other.expanded
     }
@@ -772,13 +777,19 @@ impl PartialEq for SelectListProps {
 
 struct SelectList;
 
+enum Highlight {
+    Initial,
+    Index(usize),
+    Id(ItemId),
+}
+
 impl crate::Component for SelectList {
     type Properties = SelectListProps;
-    type State = Option<usize>;
+    type State = Highlight;
     type Message = usize;
 
-    fn create_state(&self, props: &Self::Properties) -> Self::State {
-        props.selected.filter(|&i| i < props.list.items.len())
+    fn create_state(&self, _: &Self::Properties) -> Self::State {
+        Highlight::Initial
     }
 
     fn on_props_changed(
@@ -786,44 +797,74 @@ impl crate::Component for SelectList {
         old: &Self::Properties,
         ctx: &mut crate::Context<Self>,
     ) -> crate::Update {
-        let len = ctx.props.list.items.len();
-        if (!old.expanded && ctx.props.expanded) || old.identity != ctx.props.identity {
-            ctx.state = ctx.props.selected.filter(|&i| i < len);
-        } else if ctx.props.identity.is_some() {
-            if ctx.state == old.selected {
-                ctx.state = ctx.props.selected;
-            } else if let Some(id) = ctx
-                .state
-                .and_then(|index| old.list.items.get(index)?.id.as_ref())
-            {
-                let ids = IdIndex::new(
-                    "Select",
-                    ctx.props.list.items.iter().map(|item| item.id.as_ref()),
-                );
-                ctx.state = ids.get(id);
-            }
-        } else if old.selected != ctx.props.selected {
-            ctx.state = ctx.props.selected.filter(|&i| i < len);
-        } else if old.list.items.len() != len {
-            ctx.state = ctx.state.filter(|&i| i < len);
+        if (!old.expanded && ctx.props.expanded)
+            || old.identity != ctx.props.identity
+            || (ctx.props.identity.is_none() && old.selected != ctx.props.selected)
+        {
+            ctx.state = Highlight::Initial;
         }
         crate::Update::render()
     }
 
-    fn update(&mut self, highlighted: usize, ctx: &mut crate::Context<Self>) -> crate::Update {
-        ctx.state = Some(highlighted);
+    fn update(&mut self, index: usize, ctx: &mut crate::Context<Self>) -> crate::Update {
+        ctx.state = match &ctx.props.identity {
+            Some(_) => ctx
+                .props
+                .list
+                .items
+                .get(index)
+                .and_then(|item| item.id.clone())
+                .map_or(Highlight::Initial, Highlight::Id),
+            None => Highlight::Index(index),
+        };
         crate::Update::render()
     }
 
     fn view(&self, ctx: &crate::Context<Self>) -> Element {
+        let items = ctx.props.list.items.clone();
+        let cursor = match &ctx.state {
+            Highlight::Initial => ctx.props.selected,
+            Highlight::Index(index) => Some(*index),
+            Highlight::Id(id) => items
+                .iter()
+                .position(|item| item.id.as_ref() == Some(id) && item.is_selectable()),
+        }
+        .filter(|&i| i < items.len());
         ctx.props
             .list
             .as_ref()
             .clone()
-            .selected(ctx.state)
+            .selected(cursor)
             .on_select(ctx.link().callback(|ev: ListEvent| ev.index))
+            .on_key(
+                ctx.link()
+                    .key_handler(move |key| typeahead(&items, cursor, key)),
+            )
             .into()
     }
+}
+
+// Cycle by initial on rich options. Leave string-only selects and application
+// shortcuts alone. Existing list navigation keys take precedence.
+fn typeahead(items: &[ListItem], current: Option<usize>, key: KeyEvent) -> Option<usize> {
+    let KeyCode::Char(initial) = key.code else {
+        return None;
+    };
+    if has_command_modifier(&key) || !initial.is_alphanumeric() {
+        return None;
+    }
+    let start = current.map_or(0, |index| index.saturating_add(1).min(items.len()));
+    (start..items.len()).chain(0..start).find(|&index| {
+        let item = &items[index];
+        item.id.is_some()
+            && item.is_selectable()
+            && current != Some(index)
+            && item
+                .spans
+                .first()
+                .and_then(|span| span.content.chars().next())
+                .is_some_and(|c| c.to_lowercase().eq(initial.to_lowercase()))
+    })
 }
 
 fn closed_trigger_action(key: &KeyEvent, page_size: usize) -> Option<ScrollAction> {
