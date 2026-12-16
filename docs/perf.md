@@ -692,7 +692,9 @@ without a prompt.
 
 The `terminal_ingest_program` group feeds nine checked-in PTY recordings to fresh 80×24
 screens with 10,000 history lines. Only `process_bytes` is timed. Use the `terminal` feature
-for Alacritty alone or `terminal-ghostty` to compare both engines on the same recordings.
+to compare Native and Alacritty on the same recordings. Add `terminal-ghostty`
+to include Ghostty. The historical unprefixed benchmark IDs still refer to
+Alacritty. Native IDs use the `native/` prefix.
 
 The `program_status_ingest` group compares OSC 7501 enabled, disabled with an empty store,
 and disabled with a retained working record. It ingests 256 KiB of ordinary log output or
@@ -846,15 +848,15 @@ of each repeated record when estimating how a change will affect real logs.
 
 `terminal_lifecycle` runs each engine, workload and idle policy in a fresh process
 so one allocator's retained pages cannot affect another measurement. Use `terminal`
-for the default engine. Add `terminal-ghostty` for libghostty or `terminal-native`
-for the experimental Rust engine. The optional filter selects a substring of the case ID.
+for Native and Alacritty, `terminal-rust` for Native alone, or `terminal-ghostty`
+for all three engines. The optional filter selects a substring of the case ID.
 
 ```bash
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- build
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- ghostty/unicode/idle
-cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native
-cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native -- wide
-cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native -- cyrillic --chunk=64
+cargo bench --bench terminal_lifecycle --features terminal-ghostty
+cargo bench --bench terminal_lifecycle --features terminal-ghostty -- wide
+cargo bench --bench terminal_lifecycle --features terminal-ghostty -- cyrillic --chunk=64
 ```
 
 By default each batch is one read. Use `--chunk=N` to split each batch into

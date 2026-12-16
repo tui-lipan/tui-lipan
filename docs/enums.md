@@ -638,13 +638,13 @@ root and `tui_lipan::style`.
 
 ### `TerminalEngineKind`
 
-The emulator behind a `TerminalScreen` (feature `terminal`). `#[non_exhaustive]`. Pass it to
+The emulator behind a `TerminalScreen` (feature `terminal` or `terminal-rust`). `#[non_exhaustive]`. Pass it to
 `TerminalScreen::with_engine`; `TerminalScreen::new` always uses the default.
 
 | Variant | Description |
 |---------|-------------|
-| `TerminalEngineKind::Alacritty` | `alacritty_terminal` **(default)** |
-| `TerminalEngineKind::Native` | [Experimental Rust engine](widgets/terminal.md#experimental-rust-engine). Needs feature `terminal-native` |
+| `TerminalEngineKind::Alacritty` | `alacritty_terminal`. Needs feature `terminal` |
+| `TerminalEngineKind::Native` | [Native Rust engine](widgets/terminal.md#native-engine) **(default)** |
 | `TerminalEngineKind::Ghostty` | libghostty-vt, the VT core of Ghostty. Needs feature `terminal-ghostty` and Zig 0.17.x to build |
 
 See [Ghostty engine](widgets/terminal.md#ghostty-engine) for how the engines differ.

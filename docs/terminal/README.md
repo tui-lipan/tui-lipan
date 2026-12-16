@@ -5,9 +5,9 @@ widget. Rozi is the client and server we used to test live sessions. Start with 
 below or [read the logs in order](#experiment-logs).
 
 **Native passed the [extended qualification](experiments/extended-qualification.md)**
-on tui-lipan `849ffe5` and Rozi `02fdccf`. The current defaults remain
-unchanged. See the [release criteria](../native-terminal-readiness.md)
-for how to evaluate a candidate.
+on tui-lipan `849ffe5` and Rozi `02fdccf`. The framework now uses
+[Native by default](../widgets/terminal.md#native-engine). See the
+[release criteria](../native-terminal-readiness.md) for how to evaluate a candidate.
 
 The [independent Native audit](experiments/native-correctness-audit.md) shows where a restored
 screen diverged from a running session. The [repair results](experiments/native-replay-repairs.md)

@@ -186,6 +186,14 @@ jobs:
       - name: Run cargo tests
         run: cargo test --workspace --all-features
 
+      - name: Check Native and Alacritty with the terminal feature alone
+        run: cargo test --features terminal --test widget_behavior_suite terminal_corpus
+
+      - name: Exercise the Alacritty fallback
+        env:
+          TUI_LIPAN_TEST_ENGINE: alacritty
+        run: cargo test --all-features --lib widgets::terminal
+
       # `cargo test --workspace` builds no example test target, and `check`/`clippy
       # --all-targets` builds each example as a binary without its `#[cfg(test)]` code, so
       # a test inside an example compiled nowhere in this pipeline. One rotted silently

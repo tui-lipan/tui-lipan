@@ -1,11 +1,11 @@
 # When to make Native the default
 
 **Native passed the [extended qualification](terminal/experiments/extended-qualification.md)**
-on tui-lipan `849ffe5` and Rozi `02fdccf`. We recommend making Native the
-default in a separate change. Keep Alacritty and Ghostty selectable for
-rollback. The tested builds retain their existing defaults. Verify the
-actual feature combinations, `TerminalScreen::new`, managed PTYs and
-session restoration on the integration commit before release.
+on tui-lipan `849ffe5` and Rozi `02fdccf`. Native is now the
+framework default. Alacritty and Ghostty remain available for explicit
+selection. See the [migration guide](widgets/terminal.md#migrating-from-alacritty).
+Use these checks for future candidates, including the actual engine
+features, `TerminalScreen::new`, managed PTYs and session restoration.
 
 The [independent audit of Native](terminal/experiments/native-correctness-audit.md)
 records the original reconnect, resize and redraw failures. See the
@@ -166,7 +166,7 @@ differences. Run the release sweep separately from the short CI sample.
 
 ```sh
 cargo test --all-features --test widget_behavior_suite terminal_corpus
-TUI_LIPAN_TEST_ENGINE=native cargo test --all-features --lib
+TUI_LIPAN_TEST_ENGINE=alacritty cargo test --all-features --lib
 TUI_LIPAN_TEST_ENGINE=ghostty cargo test --all-features --lib
 TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --features terminal-native --lib malformed_native_streams
 TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --all-features --lib malformed_native_streams

@@ -409,21 +409,26 @@ fn check_golden(path: &Path, expected: &Value) -> Result<(), String> {
 }
 
 #[cfg(feature = "terminal")]
+fn alacritty(rows: u16, cols: u16, scrollback: usize) -> TerminalScreen {
+    TerminalScreen::with_engine(
+        tui_lipan::TerminalEngineKind::Alacritty,
+        rows,
+        cols,
+        scrollback,
+    )
+}
+
+#[cfg(feature = "terminal")]
 fn check_fixture(path: &Path, failures: &mut Vec<String>) {
     let fixture = load_fixture(path);
     let bytes = fs::read(path.with_extension("vt")).unwrap();
-    let expected = run(&fixture, &bytes, TerminalScreen::new, Delivery::Whole);
+    let expected = run(&fixture, &bytes, alacritty, Delivery::Whole);
     if let Err(failure) = check_golden(path, &expected) {
         failures.push(failure);
     }
     for seed in split_seeds(&fixture, "alacritty") {
         let defect = defect_for_seed(&fixture, "alacritty", seed);
-        let actual = run(
-            &fixture,
-            &bytes,
-            TerminalScreen::new,
-            Delivery::Seeded(seed),
-        );
+        let actual = run(&fixture, &bytes, alacritty, Delivery::Seeded(seed));
         if let Err(diff) = check_split(&expected, &actual, defect) {
             failures.push(format!("{} seed {seed}: {diff}", path.display()));
         }
@@ -542,16 +547,6 @@ fn terminal_corpus_ghostty() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-fn native(rows: u16, cols: u16, scrollback: usize) -> TerminalScreen {
-    TerminalScreen::with_engine(
-        tui_lipan::TerminalEngineKind::Native,
-        rows,
-        cols,
-        scrollback,
-    )
-}
-
 /// Keep intermediate dumps and host operations at their recorded offsets
 /// while varying the read boundary across the original PTY bytes.
 #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
@@ -562,9 +557,9 @@ fn terminal_corpus_native_byte_cuts() {
     for path in fixtures() {
         let fixture = load_fixture(&path);
         let bytes = fs::read(path.with_extension("vt")).unwrap();
-        let whole = run(&fixture, &bytes, native, Delivery::Whole);
+        let whole = run(&fixture, &bytes, TerminalScreen::new, Delivery::Whole);
         for at in 0..=bytes.len() {
-            let split = run(&fixture, &bytes, native, Delivery::Cut(at));
+            let split = run(&fixture, &bytes, TerminalScreen::new, Delivery::Cut(at));
             if split != whole {
                 let diff = first_difference(&whole, &split, "").unwrap();
                 panic!("{} cut at {at}: {diff}", path.display());
@@ -576,10 +571,12 @@ fn terminal_corpus_native_byte_cuts() {
 }
 
 /// Check every recorded state, including responses and styles, against
-/// the same goldens as the default engine. Splits exercise buffered text.
+/// the Alacritty goldens with Native replies. Splits exercise buffered text.
 #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn terminal_corpus_native() {
+    use tui_lipan::TerminalEngineKind;
+    assert_eq!(TerminalEngineKind::default(), TerminalEngineKind::Native);
     let mut failures = Vec::new();
     for path in fixtures() {
         let fixture = load_fixture(&path);
@@ -588,7 +585,7 @@ fn terminal_corpus_native() {
             serde_json::from_slice(&fs::read(path.with_extension("alacritty.json")).unwrap())
                 .unwrap();
         // Secondary device attributes identify the engine. Pin the
-        // prototype's reply explicitly in each accumulated response list.
+        // Native reply explicitly in each accumulated response list.
         if path.file_stem().unwrap() == "modes_queries" {
             for dump in golden["dumps"].as_array_mut().unwrap() {
                 dump["responses"][1] = json!(b"\x1b[>0;1;0c");
@@ -607,12 +604,17 @@ fn terminal_corpus_native() {
                 json!(b"\x1bP1+r4D73=5C455D35323B25703125733B25703225735C303037\x1b\\".as_slice()),
             );
         }
-        let actual = run(&fixture, &bytes, native, Delivery::Whole);
+        let actual = run(&fixture, &bytes, TerminalScreen::new, Delivery::Whole);
         if let Err(diff) = check_split(&golden, &actual, None) {
             failures.push(format!("{} vs alacritty: {diff}", path.display()));
         }
         for seed in split_seeds(&fixture, "native") {
-            let split = run(&fixture, &bytes, native, Delivery::Seeded(seed));
+            let split = run(
+                &fixture,
+                &bytes,
+                TerminalScreen::new,
+                Delivery::Seeded(seed),
+            );
             if let Err(diff) = check_split(&actual, &split, None) {
                 failures.push(format!("{} seed {seed}: {diff}", path.display()));
             }

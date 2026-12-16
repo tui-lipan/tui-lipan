@@ -236,13 +236,16 @@ const DEFAULT_CURSOR_STYLE: EngineCursorStyle = EngineCursorStyle {
 
 /// Only library tests can override the default via `TUI_LIPAN_TEST_ENGINE`.
 fn default_engine() -> TerminalEngineKind {
-    #[cfg(all(test, any(feature = "terminal-rust", not(feature = "terminal"))))]
-    if std::env::var_os("TUI_LIPAN_TEST_ENGINE").is_some_and(|engine| engine == "native") {
-        return TerminalEngineKind::Native;
-    }
-    #[cfg(all(test, feature = "terminal-ghostty"))]
-    if std::env::var_os("TUI_LIPAN_TEST_ENGINE").is_some_and(|engine| engine == "ghostty") {
-        return TerminalEngineKind::Ghostty;
+    #[cfg(test)]
+    if let Some(engine) = std::env::var_os("TUI_LIPAN_TEST_ENGINE") {
+        match engine.to_str() {
+            #[cfg(feature = "terminal")]
+            Some("alacritty") => return TerminalEngineKind::Alacritty,
+            #[cfg(feature = "terminal-ghostty")]
+            Some("ghostty") => return TerminalEngineKind::Ghostty,
+            Some("native") => return TerminalEngineKind::Native,
+            _ => {}
+        }
     }
     TerminalEngineKind::default()
 }
@@ -1233,7 +1236,7 @@ impl TerminalColorPalette {
 }
 
 impl TerminalScreen {
-    /// Create a screen with the default engine and bounded scrollback.
+    /// Create a screen with the Native engine and bounded scrollback.
     /// At one column, wide characters become `�`, including on resize.
     pub fn new(rows: u16, cols: u16, scrollback: usize) -> Self {
         Self::with_engine(default_engine(), rows, cols, scrollback)
@@ -1263,9 +1266,8 @@ impl TerminalScreen {
 
     /// Create a screen backed by the given emulator engine.
     ///
-    /// [`Self::new`] uses Alacritty with `terminal` and Native with `terminal-rust` alone. Enable `terminal-ghostty`
-    /// for `TerminalEngineKind::Ghostty` or `terminal-native` for the experimental
-    /// Rust engine, `TerminalEngineKind::Native`.
+    /// [`Self::new`] uses [`TerminalEngineKind::Native`]. Enable `terminal` for
+    /// `TerminalEngineKind::Alacritty` or `terminal-ghostty` for `TerminalEngineKind::Ghostty`.
     pub fn with_engine(kind: TerminalEngineKind, rows: u16, cols: u16, scrollback: usize) -> Self {
         let rows = rows.max(1);
         let cols = cols.max(1);
@@ -8650,7 +8652,6 @@ mod tests {
             assert!(!screen.snapshot().contains('\u{FDD0}'));
             #[cfg(feature = "terminal")]
             #[allow(irrefutable_let_patterns)]
-            // Alacritty may be the only compiled engine.
             if let Engine::Alacritty(engine) = &screen.engine {
                 use alacritty_terminal::grid::Dimensions;
                 let grid = engine.term.grid();
