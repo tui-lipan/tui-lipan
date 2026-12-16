@@ -88,6 +88,7 @@ struct Rules {
     step: f64,
     validator: Validator<f64>,
     message: Arc<str>,
+    required: bool,
 }
 
 impl Rules {
@@ -161,6 +162,7 @@ impl NumberInput {
                 step: 1.0,
                 validator: Validator::new(),
                 message: "Enter a number in range".into(),
+                required: false,
             },
             commit_on_blur: true,
             on_change: None,
@@ -204,7 +206,14 @@ impl NumberInput {
         self
     }
 
-    /// Localize the parse and bounds error.
+    /// Reject an empty field on commit with the invalid message. By default an empty
+    /// field commits no value.
+    pub fn required(mut self, required: bool) -> Self {
+        self.rules.required = required;
+        self
+    }
+
+    /// Localize the parse, bounds and required error.
     pub fn invalid_message(mut self, message: impl Into<Arc<str>>) -> Self {
         self.rules.message = message.into();
         self
@@ -303,9 +312,14 @@ impl Editor {
                         .step(parsed.or(self.value).unwrap_or_default(), direction),
                     None => parsed,
                 };
-                match self.rules.accept(candidate) {
-                    Ok(value) => event.value = Some(value),
-                    Err(error) => event.error = Some(error),
+                let cleared = delta.is_none() && event.draft.value.trim().is_empty();
+                if cleared && !self.rules.required {
+                    event.value = None;
+                } else {
+                    match self.rules.accept(candidate) {
+                        Ok(value) => event.value = Some(value),
+                        Err(error) => event.error = Some(error),
+                    }
                 }
             }
             if event.error.is_none() {
@@ -392,5 +406,33 @@ impl From<NumberInput> for Element {
                 before.as_ref().is_some_and(|cb| cb.handle(key)) || editor.handle(key)
             }))
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn an_empty_commit_clears_the_value_unless_required() {
+        for (required, value, failed) in [(false, None, false), (true, Some(3.0), true)] {
+            let seen = Rc::new(RefCell::new(None));
+            let sink = seen.clone();
+            let editor = Editor {
+                rules: NumberInput::new(None).required(required).rules,
+                value: Some(3.0),
+                current: InputEvent {
+                    value: " ".into(),
+                    cursor: 1,
+                    anchor: None,
+                },
+                callback: Callback::new(move |event| *sink.borrow_mut() = Some(event)),
+            };
+            editor.emit(NumberInputAction::Blur, editor.current.clone(), None);
+            let event = seen.borrow_mut().take().unwrap();
+            assert_eq!((event.value, event.error.is_some()), (value, failed));
+        }
     }
 }

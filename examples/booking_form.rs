@@ -198,6 +198,7 @@ impl Component for Booking {
                 .input(Input::new("").border(false))
                 .min(1.0)
                 .max(8.0)
+                .required(true)
                 .validator(Validator::new().rule(|number: &f64| {
                     if number.fract() == 0.0 {
                         Ok(())

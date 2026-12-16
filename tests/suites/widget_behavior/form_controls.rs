@@ -125,6 +125,10 @@ fn number_accepts_intermediate_paste_and_honors_cancel_bounds_and_blur() {
     let mut app = TestBackend::new(Editor);
     app.render();
     assert!(app.focus_key(&Key::from("rate")));
+    // Passing through an empty optional field commits no value and no error.
+    press(&mut app, KeyCode::Tab);
+    assert!(app.state().0.error().is_none());
+    app.focus_prev();
     press(&mut app, KeyCode::Char('-'));
     assert_eq!(app.state().0.draft().text(), "-");
     assert_eq!(app.state().0.value(), None);

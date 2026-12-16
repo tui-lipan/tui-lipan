@@ -1949,7 +1949,8 @@ text. A draft edit leaves `state.value()` unchanged. The control is read-only
 until you provide `on_change`.
 
 Enter and, by default, blur try to parse a finite `f64` with a decimal point,
-check inclusive bounds and run the supplied validator. On failure the draft
+check inclusive bounds and run the supplied validator. An empty draft commits
+no value unless the field is `required`. On failure the draft
 stays editable and `state.error()` holds the error. Escape restores the accepted
 value. Up/Down adjust by one step and PageUp/PageDown by ten. Stepping starts
 from a finite draft, falling back to the accepted value or zero, and clamps
@@ -1962,7 +1963,8 @@ to bounds before validation. An explicit commit outside the bounds fails.
 | `input` | `Input` | Customize the editor, including prefix, suffix, padding, colors and caret. Numeric binding owns the text, error, submit and change callbacks. |
 | `min` / `max` / `step` | `f64` | Limits and positive finite increment, default unbounded with step 1 |
 | `validator` | `Validator<f64>` | Application rules after parsing and limits |
-| `invalid_message` | `impl Into<Arc<str>>` | Parse and limits error |
+| `required` | `bool` | Reject an empty commit, default false |
+| `invalid_message` | `impl Into<Arc<str>>` | Parse, limits and required error |
 | `commit_on_blur` | `bool` | Attempt commit before the blur callback, default true |
 | `on_change` | `Callback<NumberInputEvent>` | Draft, action, accepted value and error |
 | `width` / `disabled_style` | `Length` / `Style` | Editor width and disabled style |
