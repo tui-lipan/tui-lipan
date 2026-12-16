@@ -459,7 +459,10 @@ Msg::Key(key) => {
 
 ## TerminalPty
 
-PTY spawner and I/O bridge. Used internally by `ManagedTerminal`.
+`ManagedTerminal` uses `TerminalPty` to launch a process and stream its output.
+Unix hosts use [lipan-pty](https://github.com/tui-lipan/lipan-pty) and Windows
+hosts use ConPTY through `portable-pty`. The same configuration and events
+work on both hosts.
 
 ```rust
 use tui_lipan::prelude::*;
