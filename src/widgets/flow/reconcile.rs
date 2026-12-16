@@ -1,7 +1,9 @@
+use crate::core::element::{Element, ElementKind};
 use crate::core::node::{NodeId, NodeKind};
 use crate::layout::reconcile::{ElementReconcile, ReconcileCtx, reconcile_element};
 use crate::style::Rect;
 use crate::widgets::containers::reconcile::stack_reuse_plan;
+use crate::widgets::{Overflow, Text};
 
 pub(crate) fn reconcile_flow(
     ctx: &mut ReconcileCtx<'_>,
@@ -24,8 +26,7 @@ pub(crate) fn reconcile_flow(
     let inner = rect.inner(flow.border, flow.padding);
 
     let (rows, overflow) = super::pack_rows(flow, rect);
-    let label =
-        overflow.map(|text| crate::core::element::Element::from(crate::widgets::Text::new(text)));
+    let label = overflow.map(|text| Element::from(Text::new(text).overflow(Overflow::Ellipsis)));
     let mut children = Vec::with_capacity(flow.children.len() + usize::from(label.is_some()));
 
     let mut child_rects = vec![None; flow.children.len() + usize::from(label.is_some())];
@@ -43,7 +44,7 @@ pub(crate) fn reconcile_flow(
         .chain(label.iter())
         .zip(&mut child_rects)
     {
-        if matches!(child.kind, crate::core::element::ElementKind::Portal(_)) {
+        if matches!(child.kind, ElementKind::Portal(_)) {
             *slot = Some(Rect {
                 x: inner.x,
                 y: inner.y,

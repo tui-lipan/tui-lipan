@@ -118,7 +118,7 @@ Wrapping layout container for chip/tag-like content. `Flow` packs children left-
 | `padding` | `Padding` | Inner padding around the content area |
 | `border` | `bool` | Draw a border around the container |
 | `border_style` | `BorderStyle` | Border style variant |
-| `children` | `Vec<Element>` | Child elements to place in flow order |
+| `children` | `impl IntoIterator<Item = Element>` | Child elements to place in flow order |
 | `style` | `Style` | Container style |
 | `width` | `Length` | Width override |
 | `height` | `Length` | Height override |
@@ -138,7 +138,8 @@ Flow::new()
 For a compact filter bar, use `Flow::new().gap(1).row_gap(0).max_rows(2)`.
 When another row would be needed, the last row gives up enough items for a
 `+N` label. The count includes those displaced items and excludes portals.
-If the count itself would be clipped, the marker becomes `…`. The limit counts
+If the count itself would be clipped, the marker shows `…` and keeps the full
+count as its accessible name. The limit counts
 rows of items, so a tall item can still occupy several terminal lines.
 Hidden items leave the focus and pointer routes. The marker is ordinary text.
 Provide a key or button to raise the limit for interactive filters.
@@ -326,7 +327,8 @@ over clickable labels.
 | `border_gradient` | `Option<ColorGradient>` | Horizontal RGB gradient for border glyphs in `BorderMergeMode::Replace`. Labels and merged borders retain their solid style. |
 | `join_frame` | `bool` | Draw junction caps when adjacent to another bordered Frame |
 | `active_tab` | `usize` | Active border tab index |
-| `tab_titles` | `Vec<String>` | Border-embedded tab titles |
+| `tab_titles` | `IntoIterator<Item = impl Into<RichText>>` | Border-embedded tab titles |
+| `on_tab_change` | `Callback<TabsEvent>` | Border tab click |
 | `tab_edge` | `TabEdge` | Which border draws the tabs: `Top` (default) or `Bottom` |
 | `active_tab_style` | `Style` | Active tab style |
 | `inactive_tab_style` | `Style` | Inactive tab style |
@@ -387,8 +389,8 @@ horizontal and vertical gaps, row-major auto-flow for `.child(…)`, and `.cell`
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `columns` | `[Length]` | Column track list (default one `Auto` column if omitted) |
-| `rows` | `[Length]` | Row track list (default one `Auto` row if omitted) |
+| `columns` | `impl IntoIterator<Item = Length>` | Column track list (default one `Auto` column if omitted) |
+| `rows` | `impl IntoIterator<Item = Length>` | Row track list (default one `Auto` row if omitted) |
 | `gap` | `u16` | Sets both `gap_x` and `gap_y` |
 | `gap_x` / `column_gap` | `u16` | Horizontal gap between columns |
 | `gap_y` / `row_gap` | `u16` | Vertical gap between rows |
@@ -405,9 +407,9 @@ Grid::new()
     .rows([Length::Auto, Length::Flex(1)])
     .gap_x(1)
     .gap_y(0)
-    .child(Text::new("auto-placed"))
-    .cell(1, 2, Text::new("explicit"))
     .cell_span(0, 0, 1, 3, Text::new("span"))
+    .cell(1, 2, Text::new("explicit"))
+    .child(Text::new("auto-placed"))
 
 // Builder order for span on the last auto-placed child:
 Grid::new()
@@ -440,13 +442,14 @@ Scrollable container with optional scrollbar.
 | Prop | Type | Description |
 |------|------|-------------|
 | `offset` | `usize` | Controlled scroll offset |
+| `scroll_state_key` | `impl Into<Key>` | Persist the scroll anchor across remounts |
 | `reveal_horizontal_range` | `(usize, usize)` | Minimally pan to reveal a half-open horizontal content range; reapplies when the range or viewport width changes |
 | `scroll_request` | `ScrollRequest` | One-shot relative scroll request (`lines`, page fractions, top, bottom) |
 | `scroll_to` | `ScrollTarget` | Semantic target (`Top`, `Bottom`, `Key`, or `KeyOffset`) resolved each layout |
-| `reveal_key` | `Key` | Reveal a keyed child with minimal scrolling; already visible children stay in place |
+| `reveal_key` | `impl Into<Key>` | Reveal a keyed child with minimal scrolling; already visible children stay in place |
 | `reveal_margin` | `usize` | Rows of context `reveal_key` keeps beside the child, at most, like a List cursor: none in viewports of two rows or fewer, one up to six (default `0`) |
 | `scroll_to_key` | `impl Into<Key>` | Convenience wrapper for `ScrollTarget::Key` |
-| `scroll_to_key_offset` | `(Key, usize)` | Convenience wrapper for `ScrollTarget::KeyOffset`, useful for landing inside large keyed rows |
+| `scroll_to_key_offset` | `(impl Into<Key>, usize)` | Convenience wrapper for `ScrollTarget::KeyOffset`, useful for landing inside large keyed rows |
 | `scroll_to_top` / `scroll_to_bottom` | - | Convenience wrappers for edge targets that do not need sentinel children |
 | `scroll_behavior` | `ScrollBehavior` | `Instant` by default; opt into smooth target movement |
 | `scroll_transition` | `TransitionConfig` | Shortcut for smooth target movement with a transition config |

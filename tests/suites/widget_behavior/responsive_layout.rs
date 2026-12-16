@@ -181,10 +181,15 @@ fn flow_accessibility_follows_the_visible_count_on_resize() {
         AutomationOptions::default().viewport(20, 2),
     )
     .unwrap();
-    for (width, visible, absent) in [(6, "+2", "three"), (20, "three", "+2")] {
+    for (width, visible, absent) in [(6, "+2", "three"), (1, "+3", "one"), (20, "three", "+2")] {
         session.execute(AutomationStep::resize(width, 2)).unwrap();
         let snapshot = session.snapshot();
-        assert!(snapshot.frame.plain_text().contains(visible));
+        assert!(
+            snapshot
+                .frame
+                .plain_text()
+                .contains(if width == 1 { "…" } else { visible })
+        );
         let names = snapshot
             .semantics
             .nodes()

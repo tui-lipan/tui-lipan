@@ -307,7 +307,7 @@ Allow room for the corner inset as well.
 | Prop | Type | Description |
 |------|------|-------------|
 | `content` | `impl Into<Arc<str>>` | **Constructor** - badge text |
-| `child` | `Element` | Element to attach badge to |
+| `child` | `impl IntoElement` | Element to attach badge to |
 | `style` | `Style` | Badge background/text style |
 | `text_style` | `Style` | Badge text style |
 | `border` | `bool` | Badge border |

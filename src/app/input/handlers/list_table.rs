@@ -299,13 +299,7 @@ fn table_scroll_target(
     }
 
     let total = table_node.rows.len();
-    let inner = rect.inner(table_node.border, table_node.padding);
-    let header_h = table_header_reserved_height(
-        table_node.header.as_ref(),
-        table_node.rows.len(),
-        table_node.row_gap,
-    );
-    let available_h = inner.h.saturating_sub(header_h);
+    let available_h = table_node.body_rect(rect).h;
     let visible_for_scroll = crate::widgets::table::bottom_window_rows(
         &table_node.rows,
         available_h,

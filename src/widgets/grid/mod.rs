@@ -260,7 +260,27 @@ impl From<Grid> for Element {
         let has_children = !value.items.is_empty();
         let is_flex_h = matches!(value.props.height, Length::Flex(_));
         let is_flex_w = matches!(value.props.width, Length::Flex(_));
-        let chrome_h = value.props.padding.vertical() + if value.props.border { 2 } else { 0 };
+        let chrome_h = value
+            .props
+            .padding
+            .vertical()
+            .saturating_add(if value.props.border { 2 } else { 0 });
+
+        // An unbounded one-column probe would reserve every wrapped row
+        // before the parent has assigned the real width.
+        if value.auto_fit.is_some() {
+            let chrome_w = value
+                .props
+                .padding
+                .horizontal()
+                .saturating_add(if value.props.border { 2 } else { 0 });
+            return Element::new(ElementKind::Grid(value)).with_layout(
+                LayoutConstraints::default()
+                    .reflows(true)
+                    .min_width(Length::Px(chrome_w))
+                    .min_height(Length::Px(chrome_h)),
+            );
+        }
 
         let (min_w, min_h) = match (is_flex_w, is_flex_h) {
             (true, true) => {
@@ -294,12 +314,10 @@ impl From<Grid> for Element {
             (false, false) => measure_grid(&value, None, None),
         };
 
-        let responsive = value.auto_fit.is_some();
-        let children_need_width = responsive
-            || value
-                .items
-                .iter()
-                .any(|i| crate::widgets::scroll_child_height_depends_on_width(&i.element));
+        let children_need_width = value
+            .items
+            .iter()
+            .any(|i| crate::widgets::scroll_child_height_depends_on_width(&i.element));
 
         let min_h = if matches!(value.props.height, Length::Auto) && children_need_width {
             chrome_h
@@ -309,8 +327,7 @@ impl From<Grid> for Element {
 
         Element::new(ElementKind::Grid(value)).with_layout(
             LayoutConstraints::default()
-                .reflows(responsive)
-                .min_width(Length::Px(if responsive { 0 } else { min_w }))
+                .min_width(Length::Px(min_w))
                 .min_height(Length::Px(min_h)),
         )
     }

@@ -189,7 +189,9 @@ DropTarget::new()
 
 ## MouseRegion
 
-Wrapper that adds pointer callbacks to an arbitrary child subtree.
+Wrapper that adds pointer callbacks to an arbitrary child subtree. See
+[nested MouseRegion routing](layout.md#mouseregion) for click capture,
+press observation and hover across child controls.
 
 | Prop | Type | Description |
 |------|------|-------------|

@@ -18,70 +18,80 @@ fn flow_chrome(flow: &super::Flow) -> (u16, u16) {
     (chrome_w, chrome_h)
 }
 
-// Append a synthetic last child only after we know there is overflow.
-// Recheck the label after each eviction (e.g. +9 becomes +10).
-fn limit_rows(
+// Keep the full label for accessibility even when there is only one
+// cell to paint it in. Recount each eviction as +9 may become +10.
+fn append_count(
     measured: &mut Vec<(usize, u16, u16)>,
     flow: &super::Flow,
     width: u16,
-) -> Option<String> {
-    let limit = flow.max_rows?;
-    if limit == 0 || width == 0 {
-        measured.clear();
-        return None;
-    }
-    let mut row = 1;
-    let mut start = 0;
-    let mut used = 0usize;
+    start: usize,
+    mut used: usize,
+    mut hidden: usize,
+) -> String {
     let gap = usize::from(flow.gap);
-    let total = measured.len();
-    for index in 0..total {
-        let w = usize::from(measured[index].1.min(width));
-        if index == start {
-            used = w;
-        } else if used + gap + w <= usize::from(width) {
-            used += gap + w;
-        } else if row < limit {
-            row += 1;
-            start = index;
-            used = w;
+    loop {
+        let count_width = hidden.ilog10() + 2;
+        let label_width = if count_width > u32::from(width) {
+            1
         } else {
-            measured.truncate(index);
-            loop {
-                let hidden = total - measured.len();
-                let count_width = hidden.ilog10() as usize + 2;
-                let compact = count_width > usize::from(width);
-                let label_width = if compact { 1 } else { count_width };
-                if measured.len() == start || used + gap + label_width <= usize::from(width) {
-                    measured.push((flow.children.len(), label_width as u16, 1));
-                    return Some(if compact {
-                        "…".into()
-                    } else {
-                        format!("+{hidden}")
-                    });
-                }
-                let (_, removed, _) = measured.pop()?;
-                used = used.saturating_sub(usize::from(removed) + gap);
-            }
+            count_width as u16
+        };
+        if measured.len() == start || used + gap + usize::from(label_width) <= usize::from(width) {
+            measured.push((flow.children.len(), label_width, 1));
+            return format!("+{hidden}");
+        }
+        if let Some((_, removed, _)) = measured.pop() {
+            used = used.saturating_sub(usize::from(removed) + gap);
+            hidden += 1;
         }
     }
-    None
 }
 
 pub(crate) fn pack_rows(flow: &super::Flow, bounds: Rect) -> (Vec<FlowRow>, Option<String>) {
     let inner = bounds.inner(flow.border, flow.padding);
-
+    if flow.max_rows == Some(0) || (inner.w == 0 && flow.max_rows.is_some()) {
+        return (Vec::new(), None);
+    }
     let mut measured = Vec::new();
-    for (idx, child) in flow.children.iter().enumerate() {
-        if matches!(child.kind, ElementKind::Portal(_)) {
-            continue;
-        }
+    let mut label = None;
+    let (mut row, mut start, mut used) = (1, 0, 0usize);
+    let mut children = flow
+        .children
+        .iter()
+        .enumerate()
+        .filter(|(_, child)| !matches!(child.kind, ElementKind::Portal(_)));
+    while let Some((idx, child)) = children.next() {
         let (cw, ch) = min_size_constrained(child, Some(inner.w), None);
+        if let Some(limit) = flow.max_rows {
+            let w = usize::from(cw.min(inner.w));
+            let next = if measured.len() == start {
+                w
+            } else {
+                used + usize::from(flow.gap) + w
+            };
+            if next <= usize::from(inner.w) {
+                used = next;
+            } else if row < limit {
+                row += 1;
+                start = measured.len();
+                used = w;
+            } else {
+                // Count the rest without measuring potentially expensive hidden subtrees.
+                label = Some(append_count(
+                    &mut measured,
+                    flow,
+                    inner.w,
+                    start,
+                    used,
+                    1 + children.count(),
+                ));
+                break;
+            }
+        }
         measured.push((idx, cw, ch));
     }
 
     let row_gap = flow.row_gap.unwrap_or(flow.gap);
-    let label = limit_rows(&mut measured, flow, inner.w);
     let rows = pack_rows_from_sizes(
         &measured,
         FlowPackParams {

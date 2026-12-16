@@ -229,9 +229,9 @@ fn span_main_axis(sizes: &[u16], gap: u16, start: usize, count: usize) -> u16 {
 fn track_start(sizes: &[u16], gap: u16, idx: usize) -> i16 {
     let mut p = 0i16;
     for i in 0..idx.min(sizes.len()) {
-        p = p.saturating_add(sizes[i] as i16);
+        p = p.saturating_add_unsigned(sizes[i]);
         if i + 1 < sizes.len() {
-            p = p.saturating_add(gap as i16);
+            p = p.saturating_add_unsigned(gap);
         }
     }
     p
@@ -430,15 +430,19 @@ fn fit_columns(grid: &Grid, minimum: u16, max_w: Option<u16>) -> Vec<Length> {
     let capacity = ((usize::from(width) + gap) / (usize::from(minimum) + gap)).max(1);
     // Keep room for explicit placements and spans even with few children.
     let mut demand = 0;
+    let mut explicit_end = 0;
     for item in &grid.items {
         let span = usize::from(item.span.1);
         let start = item.placement.map_or(0, |(_, col)| usize::from(col));
-        demand = (demand + span).max(start + span);
+        demand += span;
+        if start + span <= capacity {
+            explicit_end = explicit_end.max(start + span);
+        }
         if demand >= capacity {
             break;
         }
     }
-    let count = capacity.min(demand.max(1));
+    let count = capacity.min(demand.max(explicit_end).max(1));
     let cells = usize::from(width) - gap * (count - 1);
     (0..count)
         .map(|col| Length::Px((cells / count + usize::from(col < cells % count)) as u16))
