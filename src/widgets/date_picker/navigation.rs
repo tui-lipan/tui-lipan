@@ -20,7 +20,9 @@ impl Limits {
     }
 
     pub fn nearest(&self, date: DateEvent) -> Option<DateEvent> {
-        if self.allows(date) { return Some(date); }
+        if self.allows(date) {
+            return Some(date);
+        }
         (1..=days_in_month(date.year, date.month))
             .map(|day| DateEvent { day, ..date })
             .filter(|&day| self.allows(day))

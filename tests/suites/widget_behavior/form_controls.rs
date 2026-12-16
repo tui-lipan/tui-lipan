@@ -368,52 +368,81 @@ fn remote_rules_watch_only_declared_dependencies() {
     assert!(form.needs_validation("user"));
     let first = form.begin_validation("user").unwrap();
     assert!(!form.needs_validation("user"));
-    form.set_value("notes","Draft");
-    assert!(form.finish_validation(first,Ok(())) && form.is_valid());
+    form.set_value("notes", "Draft");
+    assert!(form.finish_validation(first, Ok(())) && form.is_valid());
     let outdated = form.begin_validation("user").unwrap();
-    form.set_value("team","two");
+    form.set_value("team", "two");
     assert!(form.needs_validation("user") && !form.is_valid());
-    assert!(!form.finish_validation(outdated,Ok(())));
+    assert!(!form.finish_validation(outdated, Ok(())));
     let last = form.begin_validation("user").unwrap();
-    assert!(form.finish_validation(last,Err(failure("Already taken"))));
+    assert!(form.finish_validation(last, Err(failure("Already taken"))));
     form.touch("user");
-    assert_eq!(form.visible_error("user"),Some(failure("Already taken")));
+    assert_eq!(form.visible_error("user"), Some(failure("Already taken")));
 }
 
 struct WideLabels;
 
 impl Component for WideLabels {
-    type State=DateEvent;
-    type Properties=();
-    type Message=DateEvent;
+    type State = DateEvent;
+    type Properties = ();
+    type Message = DateEvent;
 
-    fn create_state(&self,_:&()) -> DateEvent { date(2,29) }
-    fn update(&mut self,day:DateEvent,ctx:&mut Context<Self>) -> Update {
-        ctx.state=day;
+    fn create_state(&self, _: &()) -> DateEvent {
+        date(2, 29)
+    }
+    fn update(&mut self, day: DateEvent, ctx: &mut Context<Self>) -> Update {
+        ctx.state = day;
         Update::render()
     }
-    fn view(&self,ctx:&Context<Self>) -> Element {
-        DatePicker::new().date(ctx.state).width(Length::Px(29)).border(true)
-            .locale(CalendarLocale::new(["月の名前がとても長い";12],
-                ["日曜日","月曜日","火曜日","水曜日","木曜日","金曜日","土曜日"])
-                .week_start(Weekday::Monday))
-            .on_select(ctx.link().callback(|day|day)).into()
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        DatePicker::new()
+            .date(ctx.state)
+            .width(Length::Px(29))
+            .border(true)
+            .locale(
+                CalendarLocale::new(
+                    ["月の名前がとても長い"; 12],
+                    [
+                        "日曜日",
+                        "月曜日",
+                        "火曜日",
+                        "水曜日",
+                        "木曜日",
+                        "金曜日",
+                        "土曜日",
+                    ],
+                )
+                .week_start(Weekday::Monday),
+            )
+            .on_select(ctx.link().callback(|day| day))
+            .into()
     }
 }
 
 #[test]
 fn wide_labels_keep_days_aligned_and_visible_with_an_explicit_width() {
-    let app=AutomationSession::new(WideLabels,AutomationOptions::default().viewport(29,15)).unwrap();
-    let snap=app.snapshot();
-    let cells:Vec<_>=snap.semantics.nodes().filter(|n|n.selected.is_some()).collect();
-    assert_eq!(cells.len(),29);
+    let app =
+        AutomationSession::new(WideLabels, AutomationOptions::default().viewport(29, 15)).unwrap();
+    let snap = app.snapshot();
+    let cells: Vec<_> = snap
+        .semantics
+        .nodes()
+        .filter(|n| n.selected.is_some())
+        .collect();
+    assert_eq!(cells.len(), 29);
     for cell in &cells {
-        assert!(cell.in_view && cell.bounds == cell.clipped_bounds,"{cell:?}");
-        assert_eq!(cell.bounds.w,3);
+        assert!(
+            cell.in_view && cell.bounds == cell.clipped_bounds,
+            "{cell:?}"
+        );
+        assert_eq!(cell.bounds.w, 3);
     }
-    let first=cells.first().unwrap().bounds;
-    let leap=cells.last().unwrap().bounds;
-    assert_eq!(first.x,leap.x);
-    assert_eq!(leap.y-first.y,4);
-    assert_eq!(first.x,13,"February 2024 starts in the fourth column with a Monday week start");
+    let first = cells.first().unwrap().bounds;
+    let leap = cells.last().unwrap().bounds;
+    assert_eq!(first.x, leap.x);
+    assert_eq!(leap.y - first.y, 4);
+    assert_eq!(
+        first.x, 13,
+        "February 2024 starts in the fourth column with a Monday week start"
+    );
 }

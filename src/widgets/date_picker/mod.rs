@@ -150,7 +150,8 @@ impl DatePicker {
     /// Set a uniform weekday cell width of at least two columns.
     /// Defaults to the widest weekday label, limited by an explicit pixel width.
     pub fn weekday_width(mut self, cells: u16) -> Self {
-        self.weekday_width = Some(cells.max(2)); self
+        self.weekday_width = Some(cells.max(2));
+        self
     }
 
     /// Earliest selectable day, inclusive.
@@ -573,7 +574,10 @@ impl From<DatePicker> for Element {
             .clamp(2, u16::MAX as usize) as u16;
         let mut width = picker.weekday_width.unwrap_or(width);
         if let Length::Px(total) = picker.width {
-            let frame = picker.padding.horizontal().saturating_add(if picker.border { 2 } else { 0 });
+            let frame = picker
+                .padding
+                .horizontal()
+                .saturating_add(if picker.border { 2 } else { 0 });
             let available = total.saturating_sub(frame).saturating_sub(6);
             width = width.min((available / 7).max(2));
         }

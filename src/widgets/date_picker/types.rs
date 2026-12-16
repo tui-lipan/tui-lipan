@@ -60,7 +60,6 @@ impl Weekday {
     ];
 }
 
-
 /// Shared labels for a calendar. Supply weekday labels in Sunday-first order.
 /// Set the display order independently with the week_start builder.
 #[derive(Clone, Debug)]
@@ -74,23 +73,25 @@ pub struct CalendarLocale {
 
 impl Default for CalendarLocale {
     fn default() -> Self {
-        static ENGLISH: LazyLock<CalendarLocale> = LazyLock::new(|| CalendarLocale::new(
-            [
-                "January",
-                "February",
-                "March",
-                "April",
-                "May",
-                "June",
-                "July",
-                "August",
-                "September",
-                "October",
-                "November",
-                "December",
-            ],
-            ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
-        ));
+        static ENGLISH: LazyLock<CalendarLocale> = LazyLock::new(|| {
+            CalendarLocale::new(
+                [
+                    "January",
+                    "February",
+                    "March",
+                    "April",
+                    "May",
+                    "June",
+                    "July",
+                    "August",
+                    "September",
+                    "October",
+                    "November",
+                    "December",
+                ],
+                ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
+            )
+        });
         ENGLISH.clone()
     }
 }

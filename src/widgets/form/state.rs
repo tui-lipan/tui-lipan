@@ -155,16 +155,22 @@ impl FormState {
 
     /// Invalidate a background check when other values it depends on change.
     /// The field itself is always tracked. Start a new check after changing any dependency.
-    pub fn async_dependencies(mut self, name: impl Into<Arc<str>>, names: impl IntoIterator<Item=impl Into<Arc<str>>>) -> Self {
+    pub fn async_dependencies(
+        mut self,
+        name: impl Into<Arc<str>>,
+        names: impl IntoIterator<Item = impl Into<Arc<str>>>,
+    ) -> Self {
         let field = self.register(name.into());
         field.dependencies = names.into_iter().map(Into::into).collect();
         field.remote = Remote::Unchecked;
         self
     }
 
-    fn invalidate_dependents(&mut self, name:&str) {
+    fn invalidate_dependents(&mut self, name: &str) {
         for field in &mut self.fields {
-            if field.name.as_ref()==name || field.dependencies.iter().any(|dep|dep.as_ref()==name) {
+            if field.name.as_ref() == name
+                || field.dependencies.iter().any(|dep| dep.as_ref() == name)
+            {
                 field.remote = Remote::Unchecked;
             }
         }
@@ -264,8 +270,12 @@ impl FormState {
     }
 
     /// Whether a required check still needs to start for a locally valid field.
-    pub fn needs_validation(&self,name:&str) -> bool {
-        self.get(name).is_some_and(|field| field.remote_required && matches!(field.remote,Remote::Unchecked) && field.local_result(self).is_ok())
+    pub fn needs_validation(&self, name: &str) -> bool {
+        self.get(name).is_some_and(|field| {
+            field.remote_required
+                && matches!(field.remote, Remote::Unchecked)
+                && field.local_result(self).is_ok()
+        })
     }
 
     /// Start a field-local check if local rules pass. Supersedes any prior attempt.

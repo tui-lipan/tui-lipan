@@ -79,35 +79,86 @@ impl Component for Trip {
     fn view(&self, ctx: &Context<Self>) -> Element {
         let state = &ctx.state;
         let mut stops = STOPS;
-        if state.reverse { stops.reverse(); }
-        let choices = || stops.map(|(id, name, city)| Choice::new(id,name).description(city).disabled(id=="uk"));
+        if state.reverse {
+            stops.reverse();
+        }
+        let choices = || {
+            stops.map(|(id, name, city)| {
+                Choice::new(id, name).description(city).disabled(id == "uk")
+            })
+        };
         let pick = state.stop.clone();
         let link = ctx.link();
         let current = pick.as_ref().map(ToString::to_string).unwrap_or_default();
         let route = Tree::forest(stops.map(|(id, name, city)| {
-            TreeNode::new(format!("{name} · {city}")).id(id).disabled(id=="uk")
-        })).selected_id(pick.clone()).focus_key("route")
-            .on_select(link.callback(|e: TreeEvent| Msg::Pick(e.id)));
-        VStack::new().gap(1)
+            TreeNode::new(format!("{name} · {city}"))
+                .id(id)
+                .disabled(id == "uk")
+        }))
+        .selected_id(pick.clone())
+        .focus_key("route")
+        .on_select(link.callback(|e: TreeEvent| Msg::Pick(e.id)));
+        VStack::new()
+            .gap(1)
             .child(Text::new(format!("Trip planner   /   stop ID {current}")))
-            .child(HStack::new().gap(2).height(Length::Auto)
-                .child(Button::new("Reverse order").on_click(link.callback(|_| Msg::Reverse)).automation_id("reverse"))
-                .child(Select::new().choices(choices()).selected_id(pick.clone()).expanded(state.expanded)
-                    .list_width(Length::Px(24)).on_toggle(link.callback(Msg::Expand))
-                    .on_select(link.callback(|e: SelectEvent| Msg::Pick(e.id)))))
-            .child(ComboBox::new().choices(choices()).selected_id(pick.clone())
-                .query(state.query.clone()).placeholder("Find a stop · try cafe")
-                .open(state.open).highlighted_id(state.suggestion.clone())
-                .on_query_change(link.callback(Msg::Query)).on_open_change(link.callback(Msg::Open))
-                .on_highlight_id(link.callback(Msg::Suggest))
-                .on_commit(link.callback(|e: ComboBoxCommitEvent| Msg::Pick(e.id))).automation_id("search"))
-            .child(Radio::choices(choices()).selected_id(pick).focus_key("destination")
-                .on_select(link.callback(|e: RadioEvent| Msg::Pick(e.id))))
-            .child(Frame::new().title("Route").height(Length::Px(6)).child(route))
-            .child(Frame::new().title("Saved stops · Space to toggle").height(Length::Px(6))
-                .child(MultiSelect::new().choices(choices()).selected_ids(state.checks.iter().cloned())
-                    .highlighted_id(state.cursor.clone()).on_highlight_id(link.callback(Msg::Move))
-                    .on_change(link.callback(Msg::Check))))
+            .child(
+                HStack::new()
+                    .gap(2)
+                    .height(Length::Auto)
+                    .child(
+                        Button::new("Reverse order")
+                            .on_click(link.callback(|_| Msg::Reverse))
+                            .automation_id("reverse"),
+                    )
+                    .child(
+                        Select::new()
+                            .choices(choices())
+                            .selected_id(pick.clone())
+                            .expanded(state.expanded)
+                            .list_width(Length::Px(24))
+                            .on_toggle(link.callback(Msg::Expand))
+                            .on_select(link.callback(|e: SelectEvent| Msg::Pick(e.id))),
+                    ),
+            )
+            .child(
+                ComboBox::new()
+                    .choices(choices())
+                    .selected_id(pick.clone())
+                    .query(state.query.clone())
+                    .placeholder("Find a stop · try cafe")
+                    .open(state.open)
+                    .highlighted_id(state.suggestion.clone())
+                    .on_query_change(link.callback(Msg::Query))
+                    .on_open_change(link.callback(Msg::Open))
+                    .on_highlight_id(link.callback(Msg::Suggest))
+                    .on_commit(link.callback(|e: ComboBoxCommitEvent| Msg::Pick(e.id)))
+                    .automation_id("search"),
+            )
+            .child(
+                Radio::choices(choices())
+                    .selected_id(pick)
+                    .focus_key("destination")
+                    .on_select(link.callback(|e: RadioEvent| Msg::Pick(e.id))),
+            )
+            .child(
+                Frame::new()
+                    .title("Route")
+                    .height(Length::Px(6))
+                    .child(route),
+            )
+            .child(
+                Frame::new()
+                    .title("Saved stops · Space to toggle")
+                    .height(Length::Px(6))
+                    .child(
+                        MultiSelect::new()
+                            .choices(choices())
+                            .selected_ids(state.checks.iter().cloned())
+                            .highlighted_id(state.cursor.clone())
+                            .on_highlight_id(link.callback(Msg::Move))
+                            .on_change(link.callback(Msg::Check)),
+                    ),
+            )
             .child(Text::new("Tab to move · arrows to browse · Esc to exit"))
             .into()
     }
