@@ -1027,8 +1027,8 @@ let diff = DiffView::from_patch(patch)
 // patch hunk anchors unless built from a unified patch.
 
 // DiffDataConfig fields:
-// - word_diff: bool        - precompute word-level diff tokens
-// - context_lines: Option<usize> - collapse unchanged regions (same as the prop)
+// - word_diff: bool        - enable lazy word highlights
+// - context_lines: Option<usize> - omit hidden rows from the snapshot
 // - show_context_separator: bool   - insert separator placeholder (default: true)
 // - context_separator_text: Arc<str> - template for separator text
 
@@ -1101,6 +1101,44 @@ use tui_lipan::{DiffView, LipanSyntax};
 let diff = DiffView::with_content("count = 1", "count = 2")
     .base_color_strategy(LipanSyntax::from_path("settings.toml"));
 ```
+
+### Live diffs in an editor
+
+Keep a `DiffDocument` in component state for each open file. It remembers the
+baseline and working copy. Apply edits in the update handler, then build one
+`DiffData` snapshot for the new revision. Reuse that snapshot while scrolling
+or changing the layout.
+
+```rust
+use tui_lipan::{DiffData, DiffDataConfig, DiffDocument, DiffView, InvalidDiffRange};
+
+fn apply_edits(doc: &mut DiffDocument) -> Result<DiffData, InvalidDiffRange> {
+    // The working copy initially contains "red\nblue\n".
+    doc.replace_range(0..3, "RED")?;
+    doc.replace_ranges(&[(4..8, "green"), (0..3, "gold")])?;
+    let config = DiffDataConfig {
+        context_lines: Some(3),
+        ..Default::default()
+    };
+    Ok(DiffData::from_document_with_config(doc, config))
+}
+
+fn view(data: &DiffData) -> DiffView {
+    DiffView::new().with_diff(data.clone())
+}
+```
+
+Pass disjoint UTF-8 byte ranges in descending order, measured before the
+batch. An invalid range rejects the whole batch. If an editor supplies the
+entire updated text, use `doc.update(text)`. Each operation returns a
+`DiffEdit` with zero-based line ranges to refresh in the previous and
+updated working copies. Display anchors still use one-based source lines.
+
+Fixed context skips hidden rows during snapshot construction. To let readers
+expand a gap or pin a range inside it, use `DiffData::from_document(&doc)`
+and set `.context_lines(3)` on the view. A document keeps distant alignment
+choices stable across edits. Call `doc.rebuild()` for a fresh alignment of
+ambiguous repeated lines.
 
 ---
 

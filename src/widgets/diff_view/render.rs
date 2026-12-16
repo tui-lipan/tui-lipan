@@ -363,6 +363,96 @@ pub(crate) fn build_diff_data(before: &str, after: &str, config: DiffDataConfig)
     rows.finish(config)
 }
 
+/// Project the stored alignment directly. Include the EOF position so a
+/// deletion after the last working line is visible, even in an empty file.
+pub(super) fn build_document_data(document: &DiffDocument, mut config: DiffDataConfig) -> DiffData {
+    let mut rows = DiffRows::default();
+    let (old_count, new_count) = document.line_counts();
+    let (mut old, mut new) = (0, 0);
+    for edit in document.edits_in(0..new_count + 1) {
+        rows.document_context(document, &config, old..edit.old.start, new, false);
+        old = edit.old.end;
+        new = edit.new.end;
+        let mut left = Some(edit.old.start + 1);
+        let mut right = Some(edit.new.start + 1);
+        rows.pending_left.extend(
+            edit.old
+                .filter_map(|index| document.old_line(index))
+                .map(|line| Arc::from(strip_newline(line))),
+        );
+        rows.pending_right.extend(
+            edit.new
+                .filter_map(|index| document.new_line(index))
+                .map(|line| Arc::from(strip_newline(line))),
+        );
+        rows.flush(&config, &mut left, &mut right, None);
+    }
+    rows.document_context(document, &config, old..old_count, new, true);
+    // Gaps have already been collapsed as we visited them.
+    config.context_lines = None;
+    rows.finish(config)
+}
+
+impl DiffRows {
+    /// Walk only the visible ends of an unchanged run. Both panes share the
+    /// baseline text, so this never needs to join the working copy's pieces.
+    fn document_context(
+        &mut self,
+        document: &DiffDocument,
+        config: &DiffDataConfig,
+        old: std::ops::Range<usize>,
+        new: usize,
+        trailing: bool,
+    ) {
+        let leading = old.start == 0 && new == 0;
+        let emit = |rows: &mut Self, offsets: std::ops::Range<usize>| {
+            for offset in offsets {
+                let index = old.start + offset;
+                if let Some(line) = document.old_line(index) {
+                    rows.context(make_line(
+                        Arc::from(strip_newline(line)),
+                        DiffLineKind::Context,
+                        &config.prefixes,
+                        config.show_prefixes,
+                        Some(index + 1),
+                        Some(new + offset + 1),
+                        None,
+                    ));
+                }
+            }
+        };
+        let Some(context) = config.context_lines else {
+            return emit(self, 0..old.len());
+        };
+        let start = if leading { 0 } else { context.min(old.len()) };
+        let end = if trailing {
+            old.len()
+        } else {
+            old.len().saturating_sub(context)
+        };
+        let hidden = end.saturating_sub(start);
+        if hidden == 0 || (context > 0 && hidden < default_context_separator_min_lines()) {
+            return emit(self, 0..old.len());
+        }
+        emit(self, 0..start);
+        if config.show_context_separator {
+            let range = DiffContextRange {
+                old_start: Some(old.start + start + 1),
+                old_end: Some(old.start + end),
+                new_start: Some(new + start + 1),
+                new_end: Some(new + end),
+            };
+            self.context(context_separator(
+                range,
+                hidden,
+                separator_direction(leading, trailing),
+                &config.context_separator_text,
+            ));
+        }
+        emit(self, end..old.len());
+    }
+}
+
 /// Parse a raw unified diff (patch) into a single-pane diff display.
 pub(crate) fn build_patch_data(patch: &str, config: DiffDataConfig) -> DiffData {
     let mut rows = DiffRows::default();
@@ -802,16 +892,21 @@ fn hunk_gap_separator(hidden: usize, context_separator_text: &str) -> DiffRender
     }
 }
 
-fn push_context_separator(
-    result: &mut Vec<DiffRenderLine>,
-    skipped_lines: &[DiffRenderLine],
+fn separator_direction(leading: bool, trailing: bool) -> DiffContextSeparatorDirection {
+    match (leading, trailing) {
+        (true, false) => DiffContextSeparatorDirection::Above,
+        (false, true) => DiffContextSeparatorDirection::Below,
+        _ => DiffContextSeparatorDirection::Between,
+    }
+}
+
+fn context_separator(
+    range: DiffContextRange,
     skipped: usize,
     direction: DiffContextSeparatorDirection,
     context_separator_text: &str,
-    range: Option<DiffContextRange>,
-) {
-    let range = range.unwrap_or_else(|| context_range_for_lines(skipped_lines));
-    result.push(DiffRenderLine {
+) -> DiffRenderLine {
+    DiffRenderLine {
         prefix: "".into(),
         text: format_context_separator_text(context_separator_text, skipped, direction),
         kind: DiffLineKind::Separator,
@@ -824,7 +919,7 @@ fn push_context_separator(
             direction,
         }),
         hunk: None,
-    });
+    }
 }
 
 fn apply_partial_context_reveal(
@@ -848,14 +943,12 @@ fn apply_partial_context_reveal(
                 return;
             }
             if remain > 0 && show_context_separator {
-                push_context_separator(
-                    result,
-                    &skipped_lines[..remain],
+                result.push(context_separator(
+                    range,
                     remain,
                     direction,
                     context_separator_text,
-                    Some(range),
-                );
+                ));
             }
             result.extend(skipped_lines[remain..].iter().cloned());
         }
@@ -867,14 +960,12 @@ fn apply_partial_context_reveal(
                 return;
             }
             if remain > 0 && show_context_separator {
-                push_context_separator(
-                    result,
-                    &skipped_lines[revealed..],
+                result.push(context_separator(
+                    range,
                     remain,
                     direction,
                     context_separator_text,
-                    Some(range),
-                );
+                ));
             }
         }
         DiffContextSeparatorDirection::Between => {
@@ -888,14 +979,12 @@ fn apply_partial_context_reveal(
                 if middle_len > 0 && middle_len < min_separator_lines {
                     result.extend(middle.iter().cloned());
                 } else if middle_len > 0 && show_context_separator {
-                    push_context_separator(
-                        result,
-                        middle,
+                    result.push(context_separator(
+                        range,
                         middle_len,
                         direction,
                         context_separator_text,
-                        Some(range),
-                    );
+                    ));
                 }
             }
             if bottom > 0 {
@@ -934,11 +1023,7 @@ fn apply_keep_mask(
             let skipped_lines = &lines[skip_start..i];
             let range = context_range_for_lines(skipped_lines);
             let skipped = skipped_lines.len();
-            let direction = match (skip_start == 0, i == n) {
-                (true, false) => DiffContextSeparatorDirection::Above,
-                (false, true) => DiffContextSeparatorDirection::Below,
-                _ => DiffContextSeparatorDirection::Between,
-            };
+            let direction = separator_direction(skip_start == 0, i == n);
             let revealed = revealed_lines_for_range(&range, expanded_contexts);
             if revealed >= skipped {
                 result.extend(skipped_lines.iter().cloned());
@@ -955,14 +1040,12 @@ fn apply_keep_mask(
             } else if skipped < min_separator_lines {
                 result.extend(skipped_lines.iter().cloned());
             } else if show_context_separator {
-                push_context_separator(
-                    &mut result,
-                    skipped_lines,
+                result.push(context_separator(
+                    range,
                     skipped,
                     direction,
                     context_separator_text,
-                    None,
-                );
+                ));
             }
         }
     }
@@ -1134,6 +1217,58 @@ mod tests {
 
     fn default_config() -> DiffDataConfig {
         DiffDataConfig::default()
+    }
+
+    #[test]
+    fn document_edits_preserve_pane_rows_and_hidden_source_ranges() {
+        fn check(doc: &DiffDocument, expected: &str) {
+            for context_lines in [None, Some(0), Some(1), Some(2), Some(8)] {
+                for show_context_separator in [false, true] {
+                    let config = DiffDataConfig {
+                        context_lines,
+                        show_context_separator,
+                        context_separator_text: "{count} {direction}".into(),
+                        ..default_config()
+                    };
+                    let snapshot = DiffData::from_document_with_config(doc, config.clone());
+                    let full = DiffData::with_config(doc.baseline(), expected, config);
+                    for (actual, reference) in [
+                        (snapshot.left, full.left),
+                        (snapshot.right, full.right),
+                        (snapshot.unified, full.unified),
+                    ] {
+                        assert_eq!(actual.raw_text, reference.raw_text);
+                        assert_eq!(actual.lines.len(), reference.lines.len());
+                        for (a, b) in actual.lines.iter().zip(reference.lines.iter()) {
+                            assert_eq!(
+                                (a.kind, a.old_line, a.new_line),
+                                (b.kind, b.old_line, b.new_line)
+                            );
+                            assert_eq!(a.prefix, b.prefix);
+                            assert_eq!(a.context_separator, b.context_separator);
+                            assert_eq!(a.word_ranges(), b.word_ranges());
+                        }
+                    }
+                }
+            }
+        }
+
+        let base = "a\nb\nc\nd\nold text\nf\ng\nh\ni\nj\nk\nl\nm\nn\nlast";
+        let mut doc = DiffDocument::new(base, base);
+        check(&doc, base);
+        doc.replace_range(8..11, "新").unwrap();
+        check(&doc, "a\nb\nc\nd\n新 text\nf\ng\nh\ni\nj\nk\nl\nm\nn\nlast");
+        let end = doc.current_byte_len();
+        doc.replace_ranges(&[(end - 4..end, ""), (2..2, "extra\r\n")])
+            .unwrap();
+        check(
+            &doc,
+            "a\nextra\r\nb\nc\nd\n新 text\nf\ng\nh\ni\nj\nk\nl\nm\nn\n",
+        );
+        doc.update("");
+        check(&doc, "");
+        check(&DiffDocument::new("", "new"), "new");
+        check(&DiffDocument::new("", ""), "");
     }
 
     #[test]

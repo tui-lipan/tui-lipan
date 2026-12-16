@@ -343,6 +343,35 @@ The fastest row to measure is the row the app never builds:
 Do not add app-side list virtualization until measurement shows that
 `ScrollView`'s virtual measurement is insufficient.
 
+### Incremental diff snapshots
+
+Keep a [`DiffDocument` in editor state](widgets/input.md#live-diffs-in-an-editor)
+and build one `DiffData` per transaction. With fixed context the snapshot
+skips hidden rows. A full-context snapshot still builds rows for the entire
+file. Batch edits when the user only sees the final revision.
+
+The `diff_view/edit_` benchmarks change the first byte on 50 adjacent lines
+in a synthetic 4,000-line file and keep three lines of context. Each path
+applies the same changes and builds one snapshot. Setup, layout, painting
+and lazy word highlighting are outside the timed loop.
+
+| Update and snapshot | Run 1 | Run 2 |
+|---|---:|---:|
+| Edit a string and compare both files | 982.86 µs | 981.87 µs |
+| Apply 50 document edits separately | 95.65 µs | 100.22 µs |
+| Apply one document batch | 23.61 µs | 29.73 µs |
+
+Criterion point estimates on Linux x86-64, Intel Core Ultra 5 338H, Rust
+1.96.1 and `lipan-diff` 0.1.1. Each run used one CPU core while other builds
+were running. The second batch estimate had a wide 95% confidence interval
+of 23.66–37.98 µs. Distant edits can require several realignments and a
+large visible diff costs more to materialize.
+
+```sh
+cargo bench --features diff-view --bench diff_view -- diff_view/edit_ \
+  --sample-size 50 --warm-up-time 2 --measurement-time 5
+```
+
 ### Incremental editor highlighting
 
 With `syntax-lipan`, a `TextArea` using [`LipanSyntax`](text-editing.md#syntax-highlighting)

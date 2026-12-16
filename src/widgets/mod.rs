@@ -168,9 +168,10 @@ pub(crate) use diff_view::{
 #[cfg(feature = "diff-view")]
 pub use diff_view::{
     DiffContextExpansion, DiffContextRange, DiffContextSeparatorDirection,
-    DiffContextSeparatorEvent, DiffData, DiffDataConfig, DiffHunkAnchor, DiffInlineBlock,
-    DiffLineAnchor, DiffLineClickEvent, DiffLineRange, DiffLineRangeEvent, DiffLineSide, DiffPane,
-    DiffPrefixes, DiffScrollEvent, DiffSourceLine, DiffView, DiffViewBackend, DiffViewMode,
+    DiffContextSeparatorEvent, DiffData, DiffDataConfig, DiffDocument, DiffEdit, DiffHunkAnchor,
+    DiffInlineBlock, DiffLineAnchor, DiffLineClickEvent, DiffLineRange, DiffLineRangeEvent,
+    DiffLineSide, DiffPane, DiffPrefixes, DiffScrollEvent, DiffSourceLine, DiffView,
+    DiffViewBackend, DiffViewMode, InvalidDiffRange,
 };
 pub use divider::{Divider, Orientation};
 pub use document_view::diagram::{

@@ -5,7 +5,7 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use tui_lipan::prelude::*;
-use tui_lipan::{DiffData, DiffDataConfig, TestBackend};
+use tui_lipan::{DiffData, DiffDataConfig, DiffDocument, TestBackend};
 
 struct Review(DiffData);
 
@@ -58,6 +58,49 @@ fn diff_view(c: &mut Criterion) {
                         ..Default::default()
                     },
                 )
+            })
+        });
+    }
+
+    // One transaction replaces the first byte on 50 nearby lines. Measure
+    // through snapshot construction, excluding layout and painting.
+    let base: String = (0..4000).map(|i| format!("item {i:04}\n")).collect();
+    let changes = |value: &'static str| {
+        (1950..2000)
+            .rev()
+            .map(|i| (i * 10..i * 10 + 1, value))
+            .collect::<Vec<_>>()
+    };
+    let batches = [changes("I"), changes("X")];
+    let config = DiffDataConfig {
+        context_lines: Some(3),
+        ..Default::default()
+    };
+    group.bench_function("edit_full", |b| {
+        let mut text = base.clone();
+        let mut turn = 0;
+        b.iter(|| {
+            turn ^= 1;
+            for (range, value) in &batches[turn] {
+                text.replace_range(range.clone(), value);
+            }
+            DiffData::with_config(&base, &text, config.clone())
+        })
+    });
+    for (name, batch) in [("edit_separate", false), ("edit_batch", true)] {
+        group.bench_function(name, |b| {
+            let mut doc = DiffDocument::new(base.as_str(), base.as_str());
+            let mut turn = 0;
+            b.iter(|| {
+                turn ^= 1;
+                if batch {
+                    doc.replace_ranges(&batches[turn]).unwrap();
+                } else {
+                    for (range, value) in &batches[turn] {
+                        doc.replace_range(range.clone(), value).unwrap();
+                    }
+                }
+                DiffData::from_document_with_config(&doc, config.clone())
             })
         });
     }
