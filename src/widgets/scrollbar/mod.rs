@@ -1,4 +1,4 @@
-//! Scrollbar linked to a `ScrollView` elsewhere in the tree.
+//! Scrollbar linked to a scrollable widget elsewhere in the tree.
 
 mod layout;
 mod node;
@@ -12,7 +12,9 @@ use crate::core::element::{Element, ElementKind, Key};
 use crate::style::{Length, ScrollbarConfig};
 use crate::widgets::Orientation;
 
-/// A scrollbar for a [`ScrollView`](crate::widgets::ScrollView) placed anywhere else in the tree.
+/// A detached scrollbar for a keyed `ScrollView`, `List`, `Table`, `TextArea` or `DocumentView`.
+/// Lists and tables scroll vertically. Unwrapped editors and documents
+/// also support horizontal tracks. A `ScrollView` follows its configured axes.
 ///
 /// The view is named by its element key. Where several views share that key, the one nearest to
 /// the scrollbar in the tree is used. Turn the view's own scrollbar off, so that its content keeps
@@ -39,7 +41,7 @@ pub struct Scrollbar {
 }
 
 impl Scrollbar {
-    /// Create a vertical scrollbar for the `ScrollView` with this element key.
+    /// Create a vertical scrollbar for the widget with this element key.
     pub fn new(target: impl Into<Key>) -> Self {
         Self {
             target: target.into(),

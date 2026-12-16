@@ -74,14 +74,23 @@ pub fn measure_text_constrained(text: &Text, max_w: Option<u16>) -> (u16, u16) {
 /// contributes at least one visual row. Reconciliation can then stop at
 /// the allocated height. Intrinsic layout still needs the full count.
 pub(super) fn measure_text_within(text: &Text, max_w: Option<u16>, max_h: u16) -> (u16, u16) {
-    let wrap_width = if matches!(text.presentation.overflow, Overflow::Wrap | Overflow::Auto) {
+    text.with_spans(|spans| measure_spans(spans, text.presentation.overflow, max_w, max_h))
+}
+
+fn measure_spans(
+    spans: &[crate::style::Span],
+    overflow: Overflow,
+    max_w: Option<u16>,
+    max_h: u16,
+) -> (u16, u16) {
+    let wrap_width = if matches!(overflow, Overflow::Wrap | Overflow::Auto) {
         max_w
     } else {
         None
     };
     // Small labels are cheap to measure directly. Keep zero-width wrapping
     // and lines that need word breaking on the general path.
-    if let [span] = text.spans.as_slice()
+    if let [span] = spans
         && span.content.len() >= 64
         && wrap_width != Some(0)
         && let Some((width, height)) = measure_simple_lines(&span.content, wrap_width)
@@ -98,13 +107,13 @@ pub(super) fn measure_text_within(text: &Text, max_w: Option<u16>, max_h: u16) -
 
     // Count logical lines from borrowed slices. A newline can fall anywhere
     // inside a styled span, and the next span continues its final line.
-    let multiline = text.spans.iter().any(|span| span.content.contains('\n'));
+    let multiline = spans.iter().any(|span| span.content.contains('\n'));
     let (mut width, mut height) = (0usize, 1usize);
     if multiline {
         let mut current = 0;
         // The first overflowing line fixes the reported width at the budget.
         // Leave the remaining lines to the wrapper instead of scanning twice.
-        'measure: for span in &text.spans {
+        'measure: for span in spans {
             for (index, part) in span.content.split('\n').enumerate() {
                 if index > 0 {
                     width = width.max(current);
@@ -119,7 +128,7 @@ pub(super) fn measure_text_within(text: &Text, max_w: Option<u16>, max_h: u16) -
         }
         width = width.max(current);
     } else {
-        width = spans_width(&text.spans);
+        width = spans_width(spans);
     }
 
     // Only the word wrapper needs materialized spans for individual lines.
@@ -134,8 +143,7 @@ pub(super) fn measure_text_within(text: &Text, max_w: Option<u16>, max_h: u16) -
             // line is empty. Span boundaries alone never start a new row.
             let breaks = usize::from(max_h.saturating_sub(1));
             if max_h != u16::MAX
-                && text
-                    .spans
+                && spans
                     .iter()
                     .flat_map(|span| span.content.matches('\n'))
                     .take(breaks)
@@ -144,7 +152,7 @@ pub(super) fn measure_text_within(text: &Text, max_w: Option<u16>, max_h: u16) -
             {
                 return (budget, max_h);
             }
-            split_spans_on_newlines(&text.spans)
+            split_spans_on_newlines(spans)
                 .iter()
                 .map(|line| {
                     if spans_width(line) > usize::from(budget) {
@@ -155,7 +163,7 @@ pub(super) fn measure_text_within(text: &Text, max_w: Option<u16>, max_h: u16) -
                 })
                 .sum()
         } else {
-            count(&text.spans)
+            count(spans)
         };
     }
 

@@ -11,7 +11,9 @@ pub(crate) use super::ascii_canvas::{
     AsciiCanvasNode, measure_ascii_canvas, reconcile_ascii_canvas,
 };
 #[cfg(feature = "big-text")]
-pub(crate) use super::big_text::{BigTextNode, measure_big_text, reconcile_big_text};
+pub(crate) use super::big_text::{
+    BigTextElement, BigTextNode, measure_big_text, reconcile_big_text,
+};
 pub(crate) use super::button::{ButtonNode, measure_button, reconcile_button};
 pub(crate) use super::canvas::{CanvasNode, CanvasReconcile, measure_canvas, reconcile_canvas};
 pub(crate) use super::center::{CenterNode, measure_center, reconcile_center};

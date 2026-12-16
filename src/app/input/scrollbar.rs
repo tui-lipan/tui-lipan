@@ -4,11 +4,8 @@ use crate::style::{Rect, ScrollbarVariant};
 use crate::utils::math::round_mul_div;
 use crate::utils::scrollbar::ScrollbarMetrics as CoreScrollbarMetrics;
 use crate::widgets::ScrollEvent;
+use crate::widgets::calc_scroll_view_window;
 use crate::widgets::internal::scroll_metrics;
-use crate::widgets::list::utils::{list_scrollbar_metrics, list_scrollbar_metrics_half};
-use crate::widgets::{
-    calc_scroll_view_window, text_area_cursor_reserve, text_area_total_gutter_width,
-};
 
 const DEFAULT_SCROLLBAR_THUMB: char = '█';
 
@@ -108,43 +105,27 @@ fn cursor_on_track(axis: ScrollbarAxis, x: u16, y: u16, inner: Rect) -> Option<u
 }
 
 pub(crate) fn compute_metrics(node: &Node, axis: ScrollbarAxis) -> Option<ScrollbarMetrics> {
+    let track = |inner: Rect, thumb: Option<char>| {
+        let half_cell = use_half_thumb(thumb);
+        let len = match axis {
+            ScrollbarAxis::Vertical => inner.h,
+            ScrollbarAxis::Horizontal => inner.w,
+        };
+        let core = node.scrollbar_metrics(axis, usize::from(len), half_cell)?;
+        Some(ScrollbarMetrics {
+            inner,
+            core,
+            half_cell,
+        })
+    };
     match axis {
         ScrollbarAxis::Vertical => match &node.kind {
-            NodeKind::List(list_node) => {
-                if !list_node.scrollbar || list_node.disabled {
-                    return None;
-                }
-
-                let inner = node.rect.inner(list_node.border, list_node.padding);
-
-                let total = list_node.items.len();
-                if inner.h == 0 || total == 0 {
-                    return None;
-                }
-
-                let track_h = inner.h as usize;
-                let half_cell = use_half_thumb(list_node.scrollbar_thumb);
-                let core = if half_cell {
-                    list_scrollbar_metrics_half(
-                        &list_node.items,
-                        list_node.offset,
-                        track_h,
-                        list_node.show_scroll_indicators,
-                    )?
-                } else {
-                    list_scrollbar_metrics(
-                        &list_node.items,
-                        list_node.offset,
-                        track_h,
-                        list_node.show_scroll_indicators,
-                    )?
-                };
-
-                Some(ScrollbarMetrics {
-                    inner,
-                    core,
-                    half_cell,
-                })
+            NodeKind::List(list) if list.scrollbar => track(
+                node.rect.inner(list.border, list.padding),
+                list.scrollbar_thumb,
+            ),
+            NodeKind::Table(table) if table.scrollbar => {
+                track(table.body_rect(node.rect), table.scrollbar_thumb)
             }
             NodeKind::ScrollView(scroll_view) => {
                 if !scroll_view.scrollbar {
@@ -234,254 +215,47 @@ pub(crate) fn compute_metrics(node: &Node, axis: ScrollbarAxis) -> Option<Scroll
                     half_cell,
                 })
             }
-            NodeKind::TextArea(ta) => {
-                if !ta.scrollbar || ta.disabled {
-                    return None;
-                }
-                let mut inner = node.rect.inner(ta.border, ta.padding);
-
-                let gutter_width = text_area_total_gutter_width(
-                    ta.geometry.total_logical_lines,
-                    ta.line_numbers,
-                    ta.min_line_number_width,
-                    ta.gutter_col_width,
-                    ta.gutter_gap,
-                ) as usize;
-
-                let scrollbar_over_border = ta.scrollbar
-                    && matches!(ta.scrollbar_variant, ScrollbarVariant::Integrated)
-                    && ta.border;
-                let scrollbar_cols = if ta.scrollbar && !scrollbar_over_border {
-                    1u16.saturating_add(ta.scrollbar_gap)
-                } else {
-                    0
-                };
-
-                let content_width = inner
-                    .w
-                    .saturating_sub(gutter_width as u16)
-                    .saturating_sub(scrollbar_cols)
-                    .saturating_sub(text_area_cursor_reserve(ta.wrap, ta.read_only))
-                    as usize;
-
-                let h_scrollbar_over_border = ta.h_scrollbar
-                    && matches!(ta.h_scrollbar_variant, ScrollbarVariant::Integrated)
-                    && ta.border;
-                let h_scrollbar_visible =
-                    ta.h_scrollbar && !ta.wrap && ta.max_line_width > content_width;
-
-                if h_scrollbar_visible && !h_scrollbar_over_border {
-                    inner.h = inner.h.saturating_sub(1);
-                }
-
-                let total = ta.visual_lines_count;
-                let visible = inner.h as usize;
-                if inner.h == 0 || total <= visible {
-                    return None;
-                }
-
-                let half_cell = use_half_thumb(ta.scrollbar_thumb);
-                let core = if half_cell {
-                    CoreScrollbarMetrics::new_with_half_track(
-                        total,
-                        visible,
-                        ta.scroll_offset,
-                        inner.h as usize,
-                    )
-                } else {
-                    CoreScrollbarMetrics::new_with_track(
-                        total,
-                        visible,
-                        ta.scroll_offset,
-                        inner.h as usize,
-                    )
-                };
-
-                Some(ScrollbarMetrics {
-                    inner,
-                    core,
-                    half_cell,
-                })
+            NodeKind::TextArea(ta) if ta.scrollbar => {
+                track(ta.content_rect(node.rect), ta.scrollbar_thumb)
             }
-            NodeKind::DocumentView(dv) => {
-                if !dv.scrollbar {
-                    return None;
-                }
-
+            NodeKind::DocumentView(dv) if dv.scrollbar => {
                 let inner = node.rect.inner(dv.border, dv.padding);
-                if inner.h == 0 {
-                    return None;
-                }
-
-                let cl = dv.content_layout(inner);
-
-                let inner_h = cl.content_height;
-                let total = dv.total_visual_lines;
-                let visible = inner_h as usize;
-                if inner_h == 0 || total <= visible {
-                    return None;
-                }
-
-                let half_cell = use_half_thumb(dv.scrollbar_thumb);
-                let core = if half_cell {
-                    CoreScrollbarMetrics::new_with_half_track(
-                        total,
-                        visible,
-                        dv.scroll_offset,
-                        inner_h as usize,
-                    )
-                } else {
-                    CoreScrollbarMetrics::new_with_track(
-                        total,
-                        visible,
-                        dv.scroll_offset,
-                        inner_h as usize,
-                    )
-                };
-
-                Some(ScrollbarMetrics {
-                    inner: Rect {
-                        x: inner.x,
-                        y: inner.y,
+                let content = dv.content_layout(inner);
+                track(
+                    Rect {
                         w: 1,
-                        h: inner_h,
+                        h: content.content_height,
+                        ..inner
                     },
-                    core,
-                    half_cell,
-                })
+                    dv.scrollbar_thumb,
+                )
             }
             _ => None,
         },
         ScrollbarAxis::Horizontal => match &node.kind {
-            NodeKind::TextArea(ta) => {
-                if !ta.h_scrollbar || ta.disabled || ta.wrap {
-                    return None;
-                }
-
-                let mut inner = node.rect.inner(ta.border, ta.padding);
-
-                let gutter_width = text_area_total_gutter_width(
-                    ta.geometry.total_logical_lines,
-                    ta.line_numbers,
-                    ta.min_line_number_width,
-                    ta.gutter_col_width,
-                    ta.gutter_gap,
-                ) as usize;
-
-                let v_scrollbar_over_border = ta.scrollbar
-                    && matches!(ta.scrollbar_variant, ScrollbarVariant::Integrated)
-                    && ta.border;
-                let scrollbar_cols = if ta.scrollbar && !v_scrollbar_over_border {
-                    1u16.saturating_add(ta.scrollbar_gap)
-                } else {
-                    0
-                };
-
-                let content_width = inner
-                    .w
-                    .saturating_sub(gutter_width as u16)
-                    .saturating_sub(scrollbar_cols)
-                    .saturating_sub(text_area_cursor_reserve(ta.wrap, ta.read_only))
-                    as usize;
-
-                let h_scrollbar_over_border =
-                    ta.h_scrollbar_variant == ScrollbarVariant::Integrated && ta.border;
-                if !h_scrollbar_over_border {
-                    inner.h = inner.h.saturating_sub(1);
-                }
-
-                if inner.w == 0 || inner.h == 0 {
-                    return None;
-                }
-
-                if ta.max_line_width <= content_width || content_width == 0 {
-                    return None;
-                }
-
-                let track_rect = Rect {
-                    x: inner.x.saturating_add(gutter_width as i16),
-                    y: inner.y.saturating_add(inner.h as i16),
-                    w: content_width as u16,
-                    h: 1,
-                };
-
-                let half_cell = use_half_thumb(ta.h_scrollbar_thumb);
-                let core = if half_cell {
-                    CoreScrollbarMetrics::new_with_half_track(
-                        ta.max_line_width,
-                        content_width,
-                        ta.h_scroll_offset,
-                        content_width,
-                    )
-                } else {
-                    CoreScrollbarMetrics::new_with_track(
-                        ta.max_line_width,
-                        content_width,
-                        ta.h_scroll_offset,
-                        content_width,
-                    )
-                };
-
-                Some(ScrollbarMetrics {
-                    inner: track_rect,
-                    core,
-                    half_cell,
-                })
+            NodeKind::TextArea(ta) if ta.geometry.h_scrollbar_visible => {
+                let content = ta.content_rect(node.rect);
+                track(
+                    Rect {
+                        y: content.y.saturating_add_unsigned(content.h),
+                        h: 1,
+                        ..content
+                    },
+                    ta.h_scrollbar_thumb,
+                )
             }
-            NodeKind::DocumentView(dv) => {
-                if !dv.h_scrollbar || dv.wrap {
-                    return None;
-                }
-
+            NodeKind::DocumentView(dv) if dv.h_scrollbar => {
                 let inner = node.rect.inner(dv.border, dv.padding);
-                let cl = dv.content_layout(inner);
-                let content_width = cl.content_width as usize;
-
-                if inner.w == 0 || inner.h == 0 {
-                    return None;
-                }
-
-                if (dv.max_line_width as usize) <= content_width || content_width == 0 {
-                    return None;
-                }
-
-                let h_y = if cl.h_scrollbar_over_border {
-                    // sits on the bottom border row
-                    inner.y.saturating_add(inner.h as i16)
-                } else {
-                    // standalone: sits below content, within inner
-                    inner.y.saturating_add(inner.h.saturating_sub(1) as i16)
-                };
-
-                let track_rect = Rect {
-                    x: cl.content_x,
-                    y: h_y,
-                    w: content_width as u16,
-                    h: 1,
-                };
-
-                let half_cell = use_half_thumb(dv.h_scrollbar_thumb);
-                let core = if half_cell {
-                    CoreScrollbarMetrics::new_with_half_track(
-                        dv.max_line_width as usize,
-                        content_width,
-                        dv.h_scroll_offset,
-                        content_width,
-                    )
-                } else {
-                    CoreScrollbarMetrics::new_with_track(
-                        dv.max_line_width as usize,
-                        content_width,
-                        dv.h_scroll_offset,
-                        content_width,
-                    )
-                };
-
-                Some(ScrollbarMetrics {
-                    inner: track_rect,
-                    core,
-                    half_cell,
-                })
+                let content = dv.content_layout(inner);
+                track(
+                    Rect {
+                        x: content.content_x,
+                        y: inner.y.saturating_add_unsigned(content.content_height),
+                        w: content.content_width,
+                        h: 1,
+                    },
+                    dv.h_scrollbar_thumb,
+                )
             }
             NodeKind::ScrollView(scroll_view) => {
                 if !scroll_view.h_scrollbar
@@ -716,6 +490,9 @@ fn scroll_to_pointer(
                 if list_offset != list_node.offset {
                     list_node.offset = list_offset;
                     list_node.scroll_override = Some(list_offset);
+                    if let Some(cb) = &list_node.on_scroll_to {
+                        cb.emit(list_offset);
+                    }
                 }
 
                 // Keep indicator state consistent immediately (drag mutates offset without reconcile).
@@ -744,6 +521,9 @@ fn scroll_to_pointer(
                 if new_offset != table_node.offset {
                     table_node.offset = new_offset;
                     table_node.scroll_override = Some(new_offset);
+                    if let Some(cb) = &table_node.on_scroll_to {
+                        cb.emit(new_offset);
+                    }
                 }
                 true
             }
@@ -848,7 +628,7 @@ fn scroll_to_pointer(
                     return true;
                 };
 
-                let visible = metrics.inner.h as usize;
+                let visible = ta.visual_lines_count.saturating_sub(max_offset);
                 let metrics_data = scroll_metrics(ta.visual_lines_count, visible, ta.scroll_offset);
                 cb.emit(ScrollEvent {
                     offset: new_offset,
@@ -869,7 +649,7 @@ fn scroll_to_pointer(
                 }
 
                 if let Some(cb) = dv.on_scroll.clone() {
-                    let visible = metrics.inner.h as usize;
+                    let visible = dv.total_visual_lines.saturating_sub(max_offset);
                     let metrics_data =
                         scroll_metrics(dv.total_visual_lines, visible, dv.scroll_offset);
                     cb.emit(ScrollEvent {

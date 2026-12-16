@@ -192,6 +192,8 @@ mod search_palette_items;
 
 #[path = "suites/widget_behavior/keyboard_access.rs"]
 mod keyboard_access;
+#[path = "suites/widget_behavior/responsive_layout.rs"]
+mod responsive_layout;
 #[cfg(feature = "terminal-core")]
 #[path = "suites/widget_behavior/terminal_corpus.rs"]
 mod terminal_corpus;

@@ -486,13 +486,16 @@ Store app data on `TextAreaSentinel::payload(your_type)` and rely on `SentinelId
 | Stack children vertically | `VStack` | `Frame` (unless you need border/labels) |
 | Stack children horizontally | `HStack` | `Frame` (unless you need border/labels) |
 | Border + header/footer labels | `Frame` | bare VStack with manual border |
+| Responsive card columns | [`Grid::auto_fit`](widgets/layout.md#grid) | - |
+| Limit a wrapping filter bar | [`Flow::max_rows`](widgets/layout.md#flow) | - |
+| Anchor a floating pane | [`Canvas`](widgets/layout.md#canvas) | - |
 | Overlay children on top of each other | `ZStack` | - |
 | Center a single child | `Center` | VStack with align + justify hacks |
 | Scrollable content | `ScrollView` | - |
 | Resizable split panes | `Splitter` | - |
 
 **`Frame` is for visual chrome, not layout.** Use `Frame` only when you need one or
-more of: border, header/footer labels, tab titles, join_frame, clipping, or `FrameDecoration`.
+more of: border, header/footer labels, tab titles, join_frame, clipping, or `EdgeDecoration`.
 If you just need to group children, use `VStack` or `HStack` directly.
 
 ---

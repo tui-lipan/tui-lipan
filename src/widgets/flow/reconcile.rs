@@ -23,23 +23,39 @@ pub(crate) fn reconcile_flow(
 
     let inner = rect.inner(flow.border, flow.padding);
 
-    let plan = stack_reuse_plan(ctx.tree, &old_children, &flow.children);
+    let (rows, overflow) = super::pack_rows(flow, rect);
+    let label =
+        overflow.map(|text| crate::core::element::Element::from(crate::widgets::Text::new(text)));
+    let mut children = Vec::with_capacity(flow.children.len() + usize::from(label.is_some()));
 
-    let mut child_rects = vec![
-        Rect {
-            x: inner.x,
-            y: inner.y,
-            w: 0,
-            h: 0,
-        };
-        flow.children.len()
-    ];
-    for row in super::pack_rows(flow, rect) {
+    let mut child_rects = vec![None; flow.children.len() + usize::from(label.is_some())];
+    for row in rows {
         for (idx, child_rect) in row.items {
-            child_rects[idx] = child_rect;
+            child_rects[idx] = Some(child_rect);
         }
     }
 
+    // Omitted children must not leave focus, hit or accessibility targets.
+    // Portals are out of flow and never contribute to the overflow count.
+    for (child, slot) in flow
+        .children
+        .iter()
+        .chain(label.iter())
+        .zip(&mut child_rects)
+    {
+        if matches!(child.kind, crate::core::element::ElementKind::Portal(_)) {
+            *slot = Some(Rect {
+                x: inner.x,
+                y: inner.y,
+                w: 0,
+                h: 0,
+            });
+        }
+        if slot.is_some() {
+            children.push(child);
+        }
+    }
+    let plan = stack_reuse_plan(ctx.tree, &old_children, &children);
     let mut new_children = old_children;
     new_children.clear();
 
@@ -47,7 +63,11 @@ pub(crate) fn reconcile_flow(
         .overlay_state
         .constraint_avail
         .replace((inner.w, inner.h));
-    for ((child, reuse_id), child_rect) in flow.children.iter().zip(plan).zip(child_rects) {
+    for ((child, reuse_id), child_rect) in children
+        .into_iter()
+        .zip(plan)
+        .zip(child_rects.into_iter().flatten())
+    {
         let child_id = reconcile_element(
             ctx,
             ElementReconcile {

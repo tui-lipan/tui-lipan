@@ -9,12 +9,12 @@ use crate::callback::ScopeId;
 use crate::core::memo::MemoElement;
 use crate::overlay::Portal;
 use crate::style::{LayoutConstraints, Length, ShrinkPriority, Theme};
-#[cfg(feature = "big-text")]
-use crate::widgets::BigText;
 #[cfg(feature = "image")]
 use crate::widgets::Image;
 #[cfg(feature = "terminal-core")]
 use crate::widgets::Terminal;
+#[cfg(feature = "big-text")]
+use crate::widgets::internal::BigTextElement;
 use crate::widgets::{
     Animated, AsciiCanvas, Button, Canvas, Center, CenterPin, Chart, Checkbox, ClassDiagram,
     Divider, DocumentView, DragSource, DraggableTabBar, DropTarget, EffectScope, ErDiagram, Flow,
@@ -478,7 +478,7 @@ pub(crate) enum ElementKind {
     Text(Text),
     /// ASCII art text.
     #[cfg(feature = "big-text")]
-    BigText(BigText),
+    BigText(BigTextElement),
     /// ASCII canvas grid (also handles frame sequences).
     AsciiCanvas(AsciiCanvas),
 

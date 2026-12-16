@@ -1,6 +1,7 @@
 use crate::core::element::Key;
-use crate::core::node::{NodeId, NodeKind, ScrollbarAxis, ScrollbarZone, WidgetNode};
+use crate::core::node::{Node, NodeId, NodeKind, ScrollbarAxis, ScrollbarZone, WidgetNode};
 use crate::style::{Rect, ScrollbarConfig};
+use crate::utils::scrollbar::ScrollbarMetrics;
 use crate::widgets::Orientation;
 
 use super::Scrollbar;
@@ -82,5 +83,105 @@ impl From<Scrollbar> for ScrollbarNode {
 impl From<ScrollbarNode> for NodeKind {
     fn from(node: ScrollbarNode) -> Self {
         NodeKind::Scrollbar(node)
+    }
+}
+
+impl Node {
+    /// Resolve the target viewport independently of where its track is drawn.
+    /// Built-in and detached tracks use the same range, including gutters,
+    /// header gaps, visual lines and variable row heights.
+    pub(crate) fn scrollbar_metrics(
+        &self,
+        axis: ScrollbarAxis,
+        track_len: usize,
+        half_cell: bool,
+    ) -> Option<ScrollbarMetrics> {
+        if self.rect.is_empty() || track_len == 0 {
+            return None;
+        }
+        let vertical = axis == ScrollbarAxis::Vertical;
+        let (total, visible, offset) = match &self.kind {
+            NodeKind::ScrollView(view) if !vertical || view.axis.vertical_enabled() => {
+                return view.scrollbar_metrics(axis, track_len, half_cell);
+            }
+            NodeKind::List(list) if vertical && !list.disabled => {
+                let inner = self.rect.inner(list.border, list.padding);
+                if inner.is_empty() {
+                    return None;
+                }
+                return crate::widgets::list::utils::list_scrollbar_metrics_for_track(
+                    &list.items,
+                    list.offset,
+                    usize::from(inner.h),
+                    track_len,
+                    list.show_scroll_indicators,
+                    half_cell,
+                );
+            }
+            NodeKind::Table(table) if vertical && !table.disabled => {
+                let body = table.body_rect(self.rect);
+                if body.is_empty() {
+                    return None;
+                }
+                let visible = crate::widgets::table::bottom_window_rows(
+                    &table.rows,
+                    body.h,
+                    table.row_gap,
+                    table.show_scroll_indicators,
+                );
+                (table.rows.len(), visible, table.offset)
+            }
+            NodeKind::TextArea(area) if !area.disabled => {
+                let content = area.content_rect(self.rect);
+                if content.is_empty() {
+                    return None;
+                }
+                if vertical {
+                    (
+                        area.visual_lines_count,
+                        usize::from(content.h),
+                        area.scroll_offset,
+                    )
+                } else if !area.wrap {
+                    (
+                        area.max_line_width,
+                        usize::from(content.w),
+                        area.h_scroll_offset,
+                    )
+                } else {
+                    return None;
+                }
+            }
+            NodeKind::DocumentView(doc) => {
+                let content = doc.content_layout(self.rect.inner(doc.border, doc.padding));
+                if content.content_width == 0 || content.content_height == 0 {
+                    return None;
+                }
+                if vertical {
+                    (
+                        doc.total_visual_lines,
+                        usize::from(content.content_height),
+                        doc.scroll_offset,
+                    )
+                } else if !doc.wrap {
+                    (
+                        usize::from(doc.max_line_width),
+                        usize::from(content.content_width),
+                        doc.h_scroll_offset,
+                    )
+                } else {
+                    return None;
+                }
+            }
+            _ => return None,
+        };
+        if visible == 0 || total <= visible {
+            return None;
+        }
+        Some(if half_cell {
+            ScrollbarMetrics::new_with_half_track(total, visible, offset, track_len)
+        } else {
+            ScrollbarMetrics::new_with_track(total, visible, offset, track_len)
+        })
     }
 }

@@ -13,6 +13,7 @@ Renders styled text.
 | `content` | `impl Into<String>` | **Constructor** - text content |
 | `from_spans` | `impl IntoIterator<Item = Span>` | Construct from styled spans |
 | `from_source` | `TextSource` | Construct a live label, defaulting to flexible width and one-row height |
+| `from_source_auto` | `TextSource` | Live label measured from current content on both axes |
 | `from_ansi` | `&str` | Construct from ANSI-escaped string (SGR sequences → styled spans) |
 | `style` | `Style` | Text style |
 | `overflow` | `Overflow` | Choose clipping, ellipsis, or wrapping |
@@ -84,6 +85,22 @@ let label = Text::from_source(source.clone()).overflow(Overflow::Ellipsis);
 // Later, in update():
 source.set([Span::new("Working")]);
 // Return Update::paint(), or Update::terminal_paint() when only live sources changed.
+```
+
+For a changing description, let the label measure its current spans. Return
+`Update::render()` so wrapping and the position of following siblings change
+together. A retained label reads the latest source during measurement.
+
+```rust
+// In view()
+Text::from_source_auto(ctx.state.description.clone()).overflow(Overflow::Wrap)
+
+// In update()
+if ctx.state.description.set([Span::new("Ready\nThree files changed")]) {
+    Update::render()
+} else {
+    Update::none()
+}
 ```
 
 The debug paint guard permits content updates from the same source when both dimensions are
@@ -504,6 +521,16 @@ Large text rendered with ASCII or pixel fonts.
 
 `BigText::new()` creates an empty auto-sized widget; set content with `.text(...)`.
 It does not expose `width` or `height` builder setters.
+
+| Final builder | Returns | Behavior |
+|---|---|---|
+| `plain_fallback()` | `Element` | Use a single styled line when the art exceeds the allocated width |
+
+Use `BigText::new().text("Status").font(BigFont::Small).plain_fallback()`
+for a responsive heading. The fallback keeps the base and span styles, omits
+the shadow and gradient, and uses an ellipsis if the label still overflows.
+The full heading remains accessible. Widening the pane restores the art and
+its measured height. By default oversized art clips.
 
 **FIGlet fonts**: `Standard`, `Slant`, `Bloody`, `Colossal`, `Roman`, `SubZero`, `Poison`, `Nancyj`, `SmallPoison`, `DosRebel`, `AnsiShadow`, `Small`, `CustomFiglet`
 

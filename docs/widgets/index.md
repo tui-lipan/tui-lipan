@@ -31,13 +31,13 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `ZStack` | Overlay container (children stacked) |
 | `Canvas` | Absolute-positioned child container with local `Rect` placement |
 | `Frame` | Container with border, header/footer labels, and tab affordances |
-| `Grid` | 2D grid layout |
-| `Flow` | Wrapping row container for chip/tag-like content |
+| `Grid` | Explicit tracks or auto-fit columns by minimum cell width |
+| `Flow` | Wrapping rows with optional row limit and hidden count |
 | `ScrollView` | Scrollable container with optional retained offscreen children for forms |
-| `Scrollbar` | Scrollbar for a `ScrollView` elsewhere in the tree |
+| `Scrollbar` | Detached track for ScrollView, List, Table, TextArea or DocumentView |
 | `PanView` | Single-child 2D panning viewport for diagrams and oversized content |
 | `Center` | Centers a single child |
-| `CenterPin` | Absolutely positions a child relative to a center point |
+| `CenterPin` | Centers a child between independent top and bottom zones |
 | `EffectScope` | Applies style and `VisualEffect` post-processing to a rendered subtree |
 | `Animated` | Opacity / fg/bg color lerp / height / keyed position and size transition wrapper (`layout_height`, `position_transition`, `size_transition`, transition-end callbacks; see [layout.md](layout.md#animated)) |
 | `Spacer` | Flexible empty space |
@@ -57,10 +57,10 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Feature | Description |
 |--------|---------|-------------|
-| `Text` | - | Styled text with live sources and configurable single-line label presentation |
+| `Text` | - | Styled text with fixed or content-sized live labels |
 | `DocumentView` | `markdown` *(optional formatter)* | Read-only rich document view with tables/code/blockquote rendering |
 | `AsciiCanvas` | - | ASCII art, cell grids, sprite sheets |
-| `BigText` | `big-text` | Large text via FIGlet/pixel fonts |
+| `BigText` | `big-text` | FIGlet or pixel headings with optional narrow-width label |
 | `Image` | `image` | Protocol-aware image (Kitty, iTerm2, Sixel, halfblocks) |
 | `QrCode` | `qr-code` | Scannable QR symbol rendered as terminal cells |
 | `Sparkline` | - | Inline trend chart for integer, signed or fractional samples |

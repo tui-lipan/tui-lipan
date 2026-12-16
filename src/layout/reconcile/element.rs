@@ -491,14 +491,13 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
                 std::mem::take(&mut node.children)
             };
 
-            let inner = rect.inner(grid.props.border, grid.props.padding);
             let new_children = reconcile_grid(
                 ctx,
                 GridReconcile {
                     parent: id,
                     old_children,
                     grid,
-                    bounds: inner,
+                    bounds: rect,
                 },
             );
 

@@ -25,6 +25,7 @@ pub struct Flow {
     /// Vertical gap between wrapped rows. When `None`, falls back to `gap` so
     /// the spacing is symmetric by default.
     pub(crate) row_gap: Option<u16>,
+    pub(crate) max_rows: Option<u16>,
     pub(crate) align: Align,
     pub(crate) justify: Justify,
     pub(crate) padding: Padding,
@@ -46,6 +47,7 @@ impl Default for Flow {
             children: Vec::new(),
             gap: 0,
             row_gap: None,
+            max_rows: None,
             align: Align::Start,
             justify: Justify::Start,
             padding: Padding::default(),
@@ -89,6 +91,15 @@ impl Flow {
     /// but tightly stacked rows when they wrap.
     pub fn row_gap(mut self, row_gap: u16) -> Self {
         self.row_gap = Some(row_gap);
+        self
+    }
+
+    /// Limit wrapping to this many rows (unlimited by default).
+    ///
+    /// The last row makes room for a `+N` label counting all omitted items,
+    /// or `…` when even the count would be clipped. Zero hides all items.
+    pub fn max_rows(mut self, rows: u16) -> Self {
+        self.max_rows = Some(rows);
         self
     }
 
@@ -182,6 +193,7 @@ impl crate::layout::hash::LayoutHash for Flow {
 
         self.gap.hash(hasher);
         self.row_gap.hash(hasher);
+        self.max_rows.hash(hasher);
         self.align.hash(hasher);
         self.justify.hash(hasher);
         self.padding.hash(hasher);

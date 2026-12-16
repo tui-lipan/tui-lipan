@@ -73,6 +73,7 @@ pub(crate) fn grid_layout_hash(
 ) -> Option<u64> {
     let mut hasher = layout_hasher();
     bounds.hash(&mut hasher);
+    grid.auto_fit.hash(&mut hasher);
     hash_grid_props(&grid.props, &mut hasher);
     focus
         .and_then(|ctx| ctx.focused_node_id())

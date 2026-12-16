@@ -79,6 +79,7 @@ pub struct GridItem {
 #[derive(Clone)]
 pub struct Grid {
     pub(crate) props: GridProps,
+    pub(crate) auto_fit: Option<u16>,
     pub(crate) items: Vec<GridItem>,
 }
 
@@ -87,13 +88,26 @@ impl Grid {
     pub fn new() -> Self {
         Self {
             props: GridProps::default(),
+            auto_fit: None,
             items: Vec::new(),
         }
     }
 
     /// Sets explicit column track sizes.
     pub fn columns<I: IntoIterator<Item = Length>>(mut self, columns: I) -> Self {
+        self.auto_fit = None;
         self.props.columns = columns.into_iter().collect();
+        self
+    }
+
+    /// Fit as many equal columns as the inner width and horizontal gap allow.
+    ///
+    /// The minimum is at least one cell. A narrower grid uses one clipped
+    /// column. Unbounded measurement uses one column at the minimum width.
+    /// Empty trailing columns collapse. The last column builder wins.
+    pub fn auto_fit(mut self, min_cell_width: u16) -> Self {
+        self.props.columns.clear();
+        self.auto_fit = Some(min_cell_width.max(1));
         self
     }
 
@@ -105,6 +119,7 @@ impl Grid {
 
     /// Sets `n` equally sized [`Auto`](Length::Auto) columns (at least one).
     pub fn uniform_columns(mut self, n: usize) -> Self {
+        self.auto_fit = None;
         self.props.columns = vec![Length::Auto; n.max(1)];
         self
     }
@@ -261,7 +276,7 @@ impl From<Grid> for Element {
                 (w, h)
             }
             (true, false) => {
-                let (_, h) = measure_grid(&value.props, &value.items, None, None);
+                let (_, h) = measure_grid(&value, None, None);
                 let mut min_w = value.props.padding.horizontal();
                 if value.props.border {
                     min_w += 2;
@@ -269,20 +284,22 @@ impl From<Grid> for Element {
                 (min_w, h)
             }
             (false, true) => {
-                let (w, _) = measure_grid(&value.props, &value.items, None, None);
+                let (w, _) = measure_grid(&value, None, None);
                 let mut chrome_h = value.props.padding.vertical();
                 if value.props.border {
                     chrome_h += 2;
                 }
                 (w, chrome_h.max(1))
             }
-            (false, false) => measure_grid(&value.props, &value.items, None, None),
+            (false, false) => measure_grid(&value, None, None),
         };
 
-        let children_need_width = value
-            .items
-            .iter()
-            .any(|i| crate::widgets::scroll_child_height_depends_on_width(&i.element));
+        let responsive = value.auto_fit.is_some();
+        let children_need_width = responsive
+            || value
+                .items
+                .iter()
+                .any(|i| crate::widgets::scroll_child_height_depends_on_width(&i.element));
 
         let min_h = if matches!(value.props.height, Length::Auto) && children_need_width {
             chrome_h
@@ -292,7 +309,8 @@ impl From<Grid> for Element {
 
         Element::new(ElementKind::Grid(value)).with_layout(
             LayoutConstraints::default()
-                .min_width(Length::Px(min_w))
+                .reflows(responsive)
+                .min_width(Length::Px(if responsive { 0 } else { min_w }))
                 .min_height(Length::Px(min_h)),
         )
     }
@@ -304,6 +322,7 @@ impl LayoutHash for Grid {
         hasher: &mut impl std::hash::Hasher,
         recurse: &dyn Fn(&Element) -> Option<u64>,
     ) -> Option<()> {
+        self.auto_fit.hash(hasher);
         crate::layout::hash::hash_grid_props(&self.props, hasher);
         for item in &self.items {
             recurse(&item.element)?.hash(hasher);

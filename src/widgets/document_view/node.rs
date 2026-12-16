@@ -19,8 +19,6 @@ use crate::widgets::context_menu::ContextMenuHit;
 /// modules.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ContentLayout {
-    /// Whether the horizontal scrollbar overlaps the border (Integrated style).
-    pub h_scrollbar_over_border: bool,
     /// X origin of the content area (after gutter).
     pub content_x: i16,
     /// Y origin of the content area (same as `inner.y`).
@@ -877,7 +875,6 @@ impl DocumentViewNode {
         let content_y = inner.y;
 
         ContentLayout {
-            h_scrollbar_over_border,
             content_x,
             content_y,
             content_width,

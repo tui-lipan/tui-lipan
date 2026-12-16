@@ -319,10 +319,13 @@ pub fn reconcile_text_area(
             ));
         }
 
-        let mut h_scroll_offset = if !h_visible || geometry.content_width == 0 {
+        let mut h_scroll_offset = if text_area.wrap || geometry.content_width == 0 {
             0
         } else if let Some(forced) = current_h_override {
+            // A detached track scrolls without reserving an editor row.
             forced
+        } else if !h_visible {
+            0
         } else {
             smart_text_area_h_scroll_offset(
                 &text_area.value,

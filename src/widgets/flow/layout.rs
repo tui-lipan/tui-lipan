@@ -18,7 +18,57 @@ fn flow_chrome(flow: &super::Flow) -> (u16, u16) {
     (chrome_w, chrome_h)
 }
 
-pub(crate) fn pack_rows(flow: &super::Flow, bounds: Rect) -> Vec<FlowRow> {
+// Append a synthetic last child only after we know there is overflow.
+// Recheck the label after each eviction (e.g. +9 becomes +10).
+fn limit_rows(
+    measured: &mut Vec<(usize, u16, u16)>,
+    flow: &super::Flow,
+    width: u16,
+) -> Option<String> {
+    let limit = flow.max_rows?;
+    if limit == 0 || width == 0 {
+        measured.clear();
+        return None;
+    }
+    let mut row = 1;
+    let mut start = 0;
+    let mut used = 0usize;
+    let gap = usize::from(flow.gap);
+    let total = measured.len();
+    for index in 0..total {
+        let w = usize::from(measured[index].1.min(width));
+        if index == start {
+            used = w;
+        } else if used + gap + w <= usize::from(width) {
+            used += gap + w;
+        } else if row < limit {
+            row += 1;
+            start = index;
+            used = w;
+        } else {
+            measured.truncate(index);
+            loop {
+                let hidden = total - measured.len();
+                let count_width = hidden.ilog10() as usize + 2;
+                let compact = count_width > usize::from(width);
+                let label_width = if compact { 1 } else { count_width };
+                if measured.len() == start || used + gap + label_width <= usize::from(width) {
+                    measured.push((flow.children.len(), label_width as u16, 1));
+                    return Some(if compact {
+                        "…".into()
+                    } else {
+                        format!("+{hidden}")
+                    });
+                }
+                let (_, removed, _) = measured.pop()?;
+                used = used.saturating_sub(usize::from(removed) + gap);
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn pack_rows(flow: &super::Flow, bounds: Rect) -> (Vec<FlowRow>, Option<String>) {
     let inner = bounds.inner(flow.border, flow.padding);
 
     let mut measured = Vec::new();
@@ -31,7 +81,8 @@ pub(crate) fn pack_rows(flow: &super::Flow, bounds: Rect) -> Vec<FlowRow> {
     }
 
     let row_gap = flow.row_gap.unwrap_or(flow.gap);
-    pack_rows_from_sizes(
+    let label = limit_rows(&mut measured, flow, inner.w);
+    let rows = pack_rows_from_sizes(
         &measured,
         FlowPackParams {
             available_w: inner.w,
@@ -42,7 +93,8 @@ pub(crate) fn pack_rows(flow: &super::Flow, bounds: Rect) -> Vec<FlowRow> {
             origin_x: inner.x,
             origin_y: inner.y,
         },
-    )
+    );
+    (rows, label)
 }
 
 struct FlowPackParams {
@@ -191,6 +243,9 @@ pub(crate) fn measure_flow(
 ) -> (u16, u16) {
     let (chrome_w, chrome_h) = flow_chrome(flow);
 
+    if flow.max_rows == Some(0) {
+        return (chrome_w, chrome_h);
+    }
     let Some(max_w) = max_w else {
         // With no width budget the natural width is the single-row layout: every
         // child laid out left-to-right with no wrapping (sum of widths + gaps),
@@ -220,7 +275,7 @@ pub(crate) fn measure_flow(
         return (w.saturating_add(chrome_w), h.saturating_add(chrome_h));
     };
 
-    let rows = pack_rows(
+    let (rows, _) = pack_rows(
         flow,
         Rect {
             x: 0,

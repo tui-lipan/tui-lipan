@@ -306,24 +306,15 @@ fn table_scroll_target(
         table_node.row_gap,
     );
     let available_h = inner.h.saturating_sub(header_h);
-    let viewport_rows = visible_rows_for_height(
+    let visible_for_scroll = crate::widgets::table::bottom_window_rows(
         &table_node.rows,
-        table_node.offset,
         available_h,
         table_node.row_gap,
+        table_node.show_scroll_indicators,
     );
-
-    if viewport_rows == 0 || total == 0 {
+    if visible_for_scroll == 0 {
         return None;
     }
-
-    let visible_for_scroll =
-        if table_node.show_scroll_indicators && total > viewport_rows && viewport_rows > 0 {
-            viewport_rows.saturating_sub(1)
-        } else {
-            viewport_rows
-        }
-        .min(total);
 
     let metrics = ScrollMetrics {
         len: total,
@@ -365,6 +356,9 @@ pub(crate) fn handle_table_scroll(tree: &mut NodeTree, id: NodeId, action: Scrol
     table_node.top_indicator = table_node.show_scroll_indicators && t;
     table_node.bottom_indicator = table_node.show_scroll_indicators && b;
     table_node.bottom_count = target.total.saturating_sub(e);
+    if let Some(cb) = &table_node.on_scroll_to {
+        cb.emit(target.next);
+    }
     true
 }
 

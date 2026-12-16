@@ -243,6 +243,12 @@ Navigation trail.
 
 Small status indicator overlaid on an element.
 
+`width` sizes the label frame including its border and remaining padding.
+It leaves the underlying child alone. With two one-cell caps,
+`.width(Length::Px(5))` needs seven columns in total. With automatic width
+each cap can take the place of one padding cell or an edge space in the label.
+Allow room for the corner inset as well.
+
 | Prop | Type | Description |
 |------|------|-------------|
 | `content` | `impl Into<String>` | **Constructor** - badge text |
@@ -252,7 +258,7 @@ Small status indicator overlaid on an element.
 | `border` | `bool` | Badge border |
 | `border_style` | `BorderStyle` | Badge border style |
 | `padding` | `impl Into<Padding>` | Badge padding |
-| `offset` | `(i16, i16)` | Position offset from corner |
+| `offset` | `impl Into<Padding>` | Inset of the overlay from the chosen corner |
 | `position` | `BadgePosition` | Corner to attach to |
 | `width` | `Length` | Inner badge-frame width; caps are composed outside it |
 | `height` | `Length` | Badge height |

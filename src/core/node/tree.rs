@@ -1127,9 +1127,9 @@ impl NodeTree {
         }
     }
 
-    /// The `ScrollView` a linked [`Scrollbar`](crate::widgets::Scrollbar) names: the nearest one
+    /// The scroll target a linked [`Scrollbar`](crate::widgets::Scrollbar) names: the nearest one
     /// with its key, searching outwards from the scrollbar and level by level within each ancestor.
-    pub(crate) fn linked_scroll_view(&self, scrollbar: NodeId) -> Option<NodeId> {
+    pub(crate) fn linked_scroll_target(&self, scrollbar: NodeId) -> Option<NodeId> {
         if !self.is_valid(scrollbar) {
             return None;
         }
@@ -1146,7 +1146,14 @@ impl NodeTree {
                 }
                 let node = self.node(id);
                 if node.key.as_ref() == Some(&link.target)
-                    && matches!(node.kind, NodeKind::ScrollView(_))
+                    && matches!(
+                        node.kind,
+                        NodeKind::ScrollView(_)
+                            | NodeKind::List(_)
+                            | NodeKind::Table(_)
+                            | NodeKind::TextArea(_)
+                            | NodeKind::DocumentView(_)
+                    )
                 {
                     return Some(id);
                 }
@@ -1162,19 +1169,15 @@ impl NodeTree {
     /// is missing, fits, or does not scroll along its axis, or its own track has no room. Such a
     /// scrollbar neither paints nor takes pointer input.
     pub(crate) fn linked_scrollbar(&self, id: NodeId) -> Option<(NodeId, ScrollbarMetrics)> {
-        let view = self.linked_scroll_view(id)?;
+        let view = self.linked_scroll_target(id)?;
         let node = self.node(id);
-        let (NodeKind::Scrollbar(scrollbar), NodeKind::ScrollView(scroll_view)) =
-            (&node.kind, &self.node(view).kind)
-        else {
+        let NodeKind::Scrollbar(scrollbar) = &node.kind else {
             return None;
         };
-        if scrollbar.track(node.rect).is_empty()
-            || (scrollbar.axis == ScrollbarAxis::Vertical && !scroll_view.axis.vertical_enabled())
-        {
+        if scrollbar.track(node.rect).is_empty() {
             return None;
         }
-        let metrics = scroll_view.scrollbar_metrics(
+        let metrics = self.node(view).scrollbar_metrics(
             scrollbar.axis,
             scrollbar.track_len(node.rect),
             scrollbar.half_cell(),
@@ -1191,7 +1194,7 @@ impl NodeTree {
     /// The node whose content a scrollbar on `id` scrolls: the linked view for a `Scrollbar`,
     /// and `id` itself for every widget that draws its own.
     pub(crate) fn scrolled_node(&self, id: NodeId) -> NodeId {
-        self.linked_scroll_view(id).unwrap_or(id)
+        self.linked_scroll_target(id).unwrap_or(id)
     }
 
     pub(crate) fn scrollbar_target_at(&self, x: i16, y: i16) -> Option<ScrollbarTarget> {

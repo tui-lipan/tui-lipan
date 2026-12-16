@@ -138,10 +138,12 @@ pub(crate) fn scroll_wheel_n(
             && (handlers::scroll_view::wheel_remaps_to_horizontal(&tree.node(id).kind)
                 || (along_horizontal_bar
                     && id == target
-                    && matches!(
-                        &tree.node(id).kind,
-                        NodeKind::ScrollView(view) if view.scroll_wheel
-                    )));
+                    && match &tree.node(id).kind {
+                        NodeKind::ScrollView(view) => view.scroll_wheel,
+                        NodeKind::TextArea(area) => area.scroll_wheel,
+                        NodeKind::DocumentView(doc) => doc.scroll_wheel,
+                        _ => false,
+                    }));
         let horizontal = event.mods.shift || remapped;
         // For TextArea scroll, whether the parent frame exposes a vertical integrated edge.
         let parent_integrated_v_edge = if tag == ScrollableTag::TextArea {

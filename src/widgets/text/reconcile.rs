@@ -19,13 +19,15 @@ pub fn reconcile_text(
     node.rect = rect;
     node.children.clear();
     if let NodeKind::Text(existing) = &mut node.kind {
-        let content_changed = existing.spans != text.spans;
-        if content_changed || !existing.presentation.same_motion(&text.presentation) {
-            existing.label_clock.clear();
-        }
-        if content_changed {
-            existing.spans.clone_from(&text.spans);
-        }
+        text.with_spans(|spans| {
+            let content_changed = existing.spans != spans;
+            if content_changed || !existing.presentation.same_motion(&text.presentation) {
+                existing.label_clock.clear();
+            }
+            if content_changed {
+                spans.clone_into(&mut existing.spans);
+            }
+        });
         // Equal contents can come from a different live source.
         existing.source.clone_from(&text.source);
         existing.style = text.style;
@@ -33,7 +35,9 @@ pub fn reconcile_text(
         existing.width = text.width;
         existing.height = text.height;
     } else {
-        node.kind = NodeKind::Text(TextNode::from(text.clone()));
+        let mut label = TextNode::from(text.clone());
+        label.refresh_from_source();
+        node.kind = NodeKind::Text(label);
     }
 
     id

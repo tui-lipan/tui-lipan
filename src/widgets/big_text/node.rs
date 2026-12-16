@@ -52,7 +52,7 @@ pub struct BigTextNode {
     pub shadow: Option<Shadow>,
     pub custom_figlet: Option<Arc<str>>,
     pub output: Arc<super::BigTextRenderOutput>,
-    pub cache_key: BigTextCacheKey,
+    pub cache_key: Option<BigTextCacheKey>,
     /// Render-time gradient - not part of the glyph cache key.
     pub gradient: Option<(ColorGradient, GradientDirection)>,
 }

@@ -279,9 +279,12 @@ impl BigText {
     }
 }
 
-pub fn measure_big_text(big_text: &BigText) -> (u16, u16) {
-    let output = big_text.build_lines();
-    (output.width, output.height)
+pub(crate) fn measure_big_text(element: &super::BigTextElement, max_w: Option<u16>) -> (u16, u16) {
+    let output = element.widget.build_lines();
+    match element.fallback_width(&output, max_w) {
+        Some(width) => (width, 1),
+        None => (output.width, output.height),
+    }
 }
 
 #[cfg(test)]

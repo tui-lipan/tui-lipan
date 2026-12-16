@@ -24,8 +24,8 @@ use crate::style::resolve::{Durability, StateLayer, resolve_state_cascade};
 use crate::style::{BorderStyle, Padding, Rect, ScrollbarVariant, Style, ThemeRole, resolve_slot};
 use crate::utils::scrollbar::ScrollbarMetricsCache;
 use crate::widgets::table::{
-    resolved_row_height, resolved_row_total_height, row_index_at_visual_offset,
-    table_header_reserved_height, visible_rows_for_height,
+    bottom_window_rows, resolved_row_height, resolved_row_total_height, row_index_at_visual_offset,
+    table_header_reserved_height,
 };
 use crate::widgets::{ColumnWidth, TableDisclosureState, TableRow, TableRowRole};
 
@@ -646,13 +646,8 @@ pub(crate) fn render_table(
 
     let len = rows.len();
     let available_height = inner.h.saturating_sub(header_height);
-    let visible_rows = visible_rows_for_height(rows, offset, available_height, row_gap);
-
-    let scrollbar_visible = if len > visible_rows {
-        visible_rows.saturating_sub(1).max(1)
-    } else {
-        visible_rows
-    };
+    let scrollbar_visible =
+        bottom_window_rows(rows, available_height, row_gap, show_scroll_indicators);
 
     if use_integrated {
         let border_x = parent_integrated_v

@@ -570,7 +570,7 @@ fn min_size_unconstrained_constrained(
     match &el.kind {
         ElementKind::Text(t) => crate::widgets::internal::measure_text_constrained(t, max_w),
         #[cfg(feature = "big-text")]
-        ElementKind::BigText(t) => measure_big_text(t),
+        ElementKind::BigText(t) => measure_big_text(t, max_w),
         ElementKind::AsciiCanvas(canvas) => measure_ascii_canvas(canvas, max_w, max_h),
         ElementKind::Button(b) => measure_button(b),
         ElementKind::CustomWidget(widget) => widget.intrinsic(max_w, max_h),
@@ -617,7 +617,7 @@ fn min_size_unconstrained_constrained(
         ElementKind::HStack(hs) => {
             measure_stack(&hs.props, &hs.children, Axis::Horizontal, max_w, max_h)
         }
-        ElementKind::Grid(g) => measure_grid(&g.props, &g.items, max_w, max_h),
+        ElementKind::Grid(g) => measure_grid(g, max_w, max_h),
         ElementKind::Flow(flow) => measure_flow(flow, max_w, max_h),
         ElementKind::Canvas(canvas) => measure_canvas(canvas, max_w, max_h),
         ElementKind::ZStack(zs) => crate::widgets::internal::measure_zstack(zs, max_w, max_h),

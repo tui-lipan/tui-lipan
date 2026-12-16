@@ -34,7 +34,7 @@ pub enum Overflow {
     Wrap,
 }
 
-/// Shared text for a label whose allocated size does not depend on its contents.
+/// Shared text for fixed-allocation or content-sized labels.
 ///
 /// Update the source on the UI thread, then request a paint. For content-sized labels, request
 /// layout instead. Clones share content; updating one label does not mutate retained snapshots.
@@ -128,6 +128,25 @@ impl Text {
         }
     }
 
+    /// Bind a label whose width and height follow the current source.
+    ///
+    /// Return [`Update::render()`](crate::Update::render) after changing the
+    /// source so siblings move and wrapping is measured again. For a stable
+    /// one-row allocation and paint-only changes use [`Self::from_source`].
+    pub fn from_source_auto(source: TextSource) -> Self {
+        Self::from_source(source)
+            .width(crate::style::Length::Auto)
+            .height(crate::style::Length::Auto)
+    }
+
+    /// Retained builders may still contain the original snapshot.
+    fn with_spans<T>(&self, read: impl FnOnce(&[Span]) -> T) -> T {
+        match &self.source {
+            Some(source) => read(&source.0.borrow()),
+            None => read(&self.spans),
+        }
+    }
+
     /// Create text from an ANSI-escaped string.
     ///
     /// SGR escape sequences (colors, bold, italic, etc.) are converted to
@@ -186,11 +205,7 @@ impl Text {
 
     /// Returns the concatenated plain text content.
     pub fn plain_content(&self) -> String {
-        let mut s = String::new();
-        for span in &self.spans {
-            s.push_str(&span.content);
-        }
-        s
+        self.with_spans(|spans| spans.iter().map(|span| span.content.as_ref()).collect())
     }
 }
 
@@ -237,7 +252,7 @@ impl crate::layout::hash::LayoutHash for Text {
         self.width.hash(hasher);
         self.height.hash(hasher);
         self.presentation.overflow.hash(hasher);
-        crate::layout::hash::hash_spans_content(&self.spans, hasher);
+        self.with_spans(|spans| crate::layout::hash::hash_spans_content(spans, hasher));
         Some(())
     }
 }

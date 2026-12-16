@@ -631,10 +631,10 @@ pub(crate) fn scroll_child_height_depends_on_width(el: &Element) -> bool {
         ElementKind::Popover(_) => return true,
         ElementKind::Portal(_) => return false,
         ElementKind::Grid(g) => {
-            return g
-                .items
-                .iter()
-                .any(|i| scroll_child_height_depends_on_width(&i.element));
+            return g.auto_fit.is_some()
+                || g.items
+                    .iter()
+                    .any(|i| scroll_child_height_depends_on_width(&i.element));
         }
         _ => {}
     }
@@ -649,6 +649,8 @@ pub(crate) fn scroll_child_height_depends_on_width(el: &Element) -> bool {
 
     match &el.kind {
         ElementKind::CustomWidget(_) => true,
+        #[cfg(feature = "big-text")]
+        ElementKind::BigText(t) => t.plain_fallback,
         ElementKind::Text(text) => {
             matches!(text.presentation.overflow, Overflow::Wrap | Overflow::Auto)
         }
