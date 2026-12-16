@@ -119,7 +119,14 @@ fn jumping_reveals_logical_lines_and_enter_follows_indentation() {
     assert!(editor.go_to_position(TextPosition { line: 5, column: 4 }));
     assert_eq!(editor.cursor(), "a\nb\nc\nd\ne\n  猫😺".len());
     app.render();
-    assert!(app.capture_frame().plain_text().contains("猫😺x"));
+    // Cell capture may include a blank continuation cell after a wide glyph.
+    let screen = app.capture_frame().plain_text();
+    assert!(
+        screen
+            .lines()
+            .any(|row| row.replace(' ', "").contains("猫😺x")),
+        "{screen}"
+    );
     press(&mut app, KeyCode::Enter, KeyMods::NONE);
     assert!(app.state().editor.text().ends_with("  猫😺\n  x\n"));
     press(&mut app, KeyCode::Char('z'), KeyMods::CTRL);

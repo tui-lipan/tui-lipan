@@ -1072,8 +1072,8 @@ checking every byte, the cursor and the anchor.
 
 | Output callback | Payload copied | Snapshot requests | Median per key | p95 per key | Peak RSS through typing |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `on_delta` | 409,600 B | 0 | 213 µs | 274 µs | 47,216 KiB |
-| `on_change` | 1,048,576,000 B | 100 | 962 µs | 4,642 µs | 67,888 KiB |
+| `on_delta` | 409,600 B | 0 | 202 µs | 238 µs | 62,756 KiB |
+| `on_change` | 1,048,576,000 B | 100 | 815 µs | 952 µs | 82,940 KiB |
 
 Test-only counters measure byte payloads at the editor's copy sites, excluding
 page descriptors, allocation metadata and initial input construction. RSS is
