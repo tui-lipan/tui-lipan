@@ -327,7 +327,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 | Command cancellation is cooperative | `LatestOnly` marks tokens cancelled, but synchronous CPU-bound wasm closures cannot observe cancellation until they yield or return |
 | Clipboard read is best-effort | `navigator.clipboard.readText()` is async/user-gesture gated; sync bridge returns cached value when available |
 | No image protocols | kitty/sixel/iterm not supported by xterm.js by default |
-| No terminal embedding | `portable-pty` is native-only |
+| No terminal embedding | PTY access requires a native host |
 | Full repaint on first frame / resize | stable viewport paints use incremental frame diffs |
 
 ## Architecture notes

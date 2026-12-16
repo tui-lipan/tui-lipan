@@ -9,11 +9,24 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 #[cfg(unix)]
-use std::fs::File;
-#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+#[cfg(unix)]
+use std::process::Command as CommandBuilder;
 
+#[cfg(unix)]
+use lipan_pty::{
+    Child as PtyChild, ChildKiller, Master as TerminalPtyBackend, Master as PtyWriter, PtySize,
+};
+#[cfg(not(unix))]
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+#[cfg(not(unix))]
+type TerminalPtyBackend = Box<dyn portable_pty::MasterPty + Send>;
+#[cfg(not(unix))]
+type PtyWriter = Box<dyn Write + Send>;
+#[cfg(not(unix))]
+type ChildKiller = Box<dyn portable_pty::ChildKiller + Send + Sync>;
+#[cfg(not(unix))]
+type PtyChild = Box<dyn portable_pty::Child + Send + Sync>;
 
 #[cfg(all(test, feature = "terminal-rust", any(unix, windows)))]
 mod native_tests;
@@ -153,11 +166,6 @@ fn prime_conpty_cursor(writer: &mut dyn Write) -> std::io::Result<()> {
     // CreateProcessW, because another ConPTY request can otherwise wait for the cursor reply.
     writer.write_all(b"\x1b[1;1R")?;
     writer.flush()
-}
-
-#[cfg(not(windows))]
-fn prime_conpty_cursor(_writer: &mut dyn Write) -> std::io::Result<()> {
-    Ok(())
 }
 
 /// Environment markers that advertise an enclosing terminal multiplexer.
@@ -496,8 +504,11 @@ impl ExitSync {
 
 struct TerminalPtyInner {
     backend: Mutex<TerminalPtyBackend>,
-    writer: Mutex<Option<Box<dyn Write + Send>>>,
-    killer: Mutex<Option<Box<dyn portable_pty::ChildKiller + Send + Sync>>>,
+    writer: Mutex<Option<PtyWriter>>,
+    #[cfg(unix)]
+    killer: ChildKiller,
+    #[cfg(not(unix))]
+    killer: Mutex<ChildKiller>,
     reader_thread: Mutex<Option<JoinHandle<()>>>,
     /// Orders `Exited` behind the child's final output; see [`ExitSync`].
     exit: ExitSync,
@@ -551,10 +562,6 @@ fn pty_size(cols: u16, rows: u16, cell: TerminalCellSize) -> PtySize {
     }
 }
 
-enum TerminalPtyBackend {
-    Portable(Box<dyn portable_pty::MasterPty + Send>),
-}
-
 #[cfg(unix)]
 /// A live PTY master fd prepared for transfer to another process.
 pub struct TerminalPtyHandoff {
@@ -571,41 +578,42 @@ impl TerminalPty {
         config: TerminalPtyConfig,
         on_event: impl Fn(TerminalPtyEvent) + Send + Sync + 'static,
     ) -> Result<Self, TerminalPtyError> {
-        let pty_system = native_pty_system();
-        let pair = pty_system
-            .openpty(pty_size(config.cols, config.rows, config.cell))
-            .map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
-
+        let size = pty_size(config.cols, config.rows, config.cell);
         #[cfg(unix)]
-        if !config.flow_control {
-            unix_disable_flow_control(&*pair.master)
+        let (master, slave, reader, writer) = {
+            let (master, slave) =
+                lipan_pty::open(size).map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
+            if !config.flow_control {
+                slave
+                    .set_flow_control(false)
+                    .map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
+            }
+            let reader = master
+                .try_clone()
+                .map_err(|err| TerminalPtyError::Reader(err.to_string()))?;
+            let writer = master
+                .try_clone()
+                .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
+            (master, slave, reader, writer)
+        };
+        #[cfg(not(unix))]
+        let (master, slave, reader, writer) = {
+            let pair = native_pty_system()
+                .openpty(size)
                 .map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
-        }
-
-        #[cfg(unix)]
-        let reader = File::from(
-            unix_dup_master_fd(&*pair.master)
-                .map_err(|err| TerminalPtyError::Reader(err.to_string()))?,
-        );
-        #[cfg(not(unix))]
-        let reader = pair
-            .master
-            .try_clone_reader()
-            .map_err(|err| TerminalPtyError::Reader(err.to_string()))?;
-
-        #[cfg(unix)]
-        let mut writer = Box::new(File::from(
-            unix_dup_master_fd(&*pair.master)
-                .map_err(|err| TerminalPtyError::Writer(err.to_string()))?,
-        )) as Box<dyn Write + Send>;
-        #[cfg(not(unix))]
-        let mut writer = pair
-            .master
-            .take_writer()
-            .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
-
-        prime_conpty_cursor(&mut *writer)
-            .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
+            let reader = pair
+                .master
+                .try_clone_reader()
+                .map_err(|err| TerminalPtyError::Reader(err.to_string()))?;
+            let mut writer = pair
+                .master
+                .take_writer()
+                .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
+            #[cfg(windows)]
+            prime_conpty_cursor(&mut *writer)
+                .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
+            (pair.master, pair.slave, reader, writer)
+        };
 
         let mut builder = CommandBuilder::new(config.command.as_ref());
         for arg in config.args {
@@ -618,19 +626,28 @@ impl TerminalPty {
             &config.env,
         );
         if let Some(cwd) = config.cwd {
+            #[cfg(unix)]
+            builder.current_dir(cwd.as_ref());
+            #[cfg(not(unix))]
             builder.cwd(cwd.as_ref());
         }
-
-        let mut child = pair
-            .slave
+        #[cfg(unix)]
+        let mut child = slave
+            .spawn(builder)
+            .map_err(|err| TerminalPtyError::Spawn(err.to_string()))?;
+        #[cfg(not(unix))]
+        let mut child = slave
             .spawn_command(builder)
             .map_err(|err| TerminalPtyError::Spawn(err.to_string()))?;
 
-        let pid = child.process_id();
+        #[cfg(unix)]
+        let (pid, killer) = (Some(child.id()), child.killer());
+        #[cfg(not(unix))]
+        let (pid, killer) = (child.process_id(), Mutex::new(child.clone_killer()));
         let inner = Arc::new(TerminalPtyInner {
-            backend: Mutex::new(TerminalPtyBackend::Portable(pair.master)),
+            backend: Mutex::new(master),
             writer: Mutex::new(Some(writer)),
-            killer: Mutex::new(Some(child.clone_killer())),
+            killer,
             reader_thread: Mutex::new(None),
             exit: ExitSync::default(),
             read_gate: TerminalReadGate::default(),
@@ -653,6 +670,7 @@ impl TerminalPty {
             let reader_thread = std::thread::spawn(move || {
                 let mut reader = reader;
                 let mut buffer = [0u8; INITIAL_READ_BUFFER_SIZE];
+                let mut pending = Vec::new();
                 // Whether the loop ended because the stream itself ended, as opposed to the PTY
                 // being deactivated under it. Only the former proves there is nothing left to read.
                 let mut stream_ended = false;
@@ -709,27 +727,25 @@ impl TerminalPty {
                             #[cfg(unix)]
                             let short_read =
                                 (read < FLOOD_SHORT_READ).then(std::time::Instant::now);
-                            let mut output = buffer[..read].to_vec();
-                            if budget.drain {
-                                drain_pending(&mut reader, &mut buffer, &mut output, budget.bytes);
-                            }
+                            // Deliver a single read directly. Only combined reads
+                            // need staging, and that buffer stays with this PTY.
+                            let output: Arc<[u8]> = if budget.drain && read < budget.bytes {
+                                pending.clear();
+                                pending.extend_from_slice(&buffer[..read]);
+                                drain_pending(&mut reader, &mut buffer, &mut pending, budget.bytes);
+                                Arc::from(pending.as_slice())
+                            } else {
+                                Arc::from(&buffer[..read])
+                            };
                             #[cfg(unix)]
                             batching.observe(short_read, output.len());
                             thread_inner.exit.deliver(output.len(), || {
-                                on_event(TerminalPtyEvent::Output(output.into()));
+                                on_event(TerminalPtyEvent::Output(output));
                             });
                         }
                         Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(err) => {
                             stream_ended = true;
-                            // On Linux a PTY master read returns EIO once the slave side has been
-                            // fully closed (the child exited); that is the normal end-of-stream
-                            // signal for a master, not a fault. Treat it like EOF - the exit code
-                            // is delivered below, not as an error.
-                            #[cfg(unix)]
-                            if err.raw_os_error() == Some(libc::EIO) {
-                                break;
-                            }
                             on_event(TerminalPtyEvent::Error(err.to_string().into()));
                             break;
                         }
@@ -804,11 +820,7 @@ impl TerminalPty {
             .backend
             .lock()
             .map_err(|_| std::io::Error::other("pty master lock poisoned"))?;
-        let fd = match &*backend {
-            TerminalPtyBackend::Portable(master) => master
-                .as_raw_fd()
-                .ok_or_else(|| std::io::Error::other("pty master fd unavailable"))?,
-        };
+        let fd = backend.as_raw_fd();
         Ok(TerminalPtyHandoff {
             master_fd: fd,
             pid: self.inner.pid,
@@ -833,11 +845,7 @@ impl TerminalPty {
             return None;
         }
         let backend = self.inner.backend.lock().ok()?;
-        let fd = match &*backend {
-            TerminalPtyBackend::Portable(master) => master.as_raw_fd()?,
-        };
-        let pgid = unsafe { libc::tcgetpgrp(fd) };
-        (pgid >= 0).then_some(pgid)
+        backend.foreground_process_group_id().ok().flatten()
     }
 
     /// Send raw bytes to child stdin.
@@ -904,14 +912,11 @@ impl TerminalPty {
             .backend
             .lock()
             .map_err(|_| std::io::Error::other("pty master lock poisoned"))?;
-        match &*backend {
-            TerminalPtyBackend::Portable(master) => {
-                self.inner.cell.store(cell);
-                master
-                    .resize(pty_size(cols, rows, cell))
-                    .map_err(|err| std::io::Error::other(err.to_string()))
-            }
-        }
+        backend
+            .resize(pty_size(cols, rows, cell))
+            .map_err(|err| std::io::Error::other(err.to_string()))?;
+        self.inner.cell.store(cell);
+        Ok(())
     }
 
     /// Request graceful process termination.
@@ -925,57 +930,20 @@ impl TerminalPty {
         // An explicit kill stops the reader mid-stream, so the exit must not wait for a drain that
         // will never be reported - it is delivered as soon as the child is reaped.
         self.inner.exit.stop();
-        let mut killer = self
-            .inner
-            .killer
-            .lock()
-            .map_err(|_| std::io::Error::other("pty killer lock poisoned"))?;
-        if let Some(killer) = killer.as_mut() {
-            return killer
-                .kill()
-                .map_err(|err| std::io::Error::other(err.to_string()));
+        #[cfg(unix)]
+        {
+            self.inner.killer.hangup()
         }
-        Ok(())
+        #[cfg(not(unix))]
+        {
+            self.inner
+                .killer
+                .lock()
+                .map_err(|_| std::io::Error::other("pty killer lock poisoned"))?
+                .kill()
+                .map_err(|err| std::io::Error::other(err.to_string()))
+        }
     }
-}
-
-#[cfg(unix)]
-fn unix_dup_master_fd(master: &dyn portable_pty::MasterPty) -> std::io::Result<OwnedFd> {
-    let fd = master
-        .as_raw_fd()
-        .ok_or_else(|| std::io::Error::other("pty master fd unavailable"))?;
-    unix_dup_raw_fd(fd)
-}
-
-/// Clear `IXON` on the PTY so `0x13` and `0x11` reach the child instead of pausing and resuming
-/// its output. The master and slave share one line discipline, so setting it through the master
-/// before the child spawns is what the child's shell inherits.
-#[cfg(unix)]
-fn unix_disable_flow_control(master: &dyn portable_pty::MasterPty) -> std::io::Result<()> {
-    let fd = master
-        .as_raw_fd()
-        .ok_or_else(|| std::io::Error::other("pty master fd unavailable"))?;
-    // SAFETY: an all-zero termios is valid storage for `tcgetattr` to fill.
-    let mut termios = unsafe { std::mem::zeroed::<libc::termios>() };
-    // SAFETY: `fd` is the live master fd and `termios` points to writable storage.
-    if unsafe { libc::tcgetattr(fd, &mut termios) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    termios.c_iflag &= !libc::IXON;
-    // SAFETY: `termios` was filled by `tcgetattr` for this fd.
-    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &termios) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn unix_dup_raw_fd(fd: RawFd) -> std::io::Result<OwnedFd> {
-    let dup = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
-    if dup < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(unsafe { OwnedFd::from_raw_fd(dup) })
 }
 
 /// What [`unix_wait_readable`] observed about the master.
@@ -1160,22 +1128,18 @@ fn unix_pipe(fds: &mut [libc::c_int; 2]) -> libc::c_int {
 /// Wait for the child and return the status a shell would report: its exit code, or `128` plus the
 /// signal number when a signal ended it, so an interrupted command reads `130` rather than `1`.
 /// `-1` when the status cannot be read.
-///
-/// `portable_pty::ExitStatus` keeps only a signal's description, so a Unix child, which
-/// `portable_pty` spawns as a [`std::process::Child`], is waited on directly to keep the number.
-fn wait_for_exit_code(child: &mut Box<dyn portable_pty::Child + Send + Sync>) -> i32 {
+fn wait_for_exit_code(child: &mut PtyChild) -> i32 {
     #[cfg(unix)]
-    if let Some(child) =
-        (&mut **child as &mut dyn portable_pty::Child).downcast_mut::<std::process::Child>()
     {
         use std::os::unix::process::ExitStatusExt;
-        return child.wait().map_or(-1, |status| {
+        child.wait().map_or(-1, |status| {
             status
                 .code()
                 .or_else(|| status.signal().map(|signal| 128 + signal))
                 .unwrap_or(-1)
-        });
+        })
     }
+    #[cfg(not(unix))]
     child.wait().map_or(-1, |status| status.exit_code() as i32)
 }
 
@@ -1319,6 +1283,13 @@ mod tests {
         assert!(removes(&config, "TMUX"), "defaults are kept");
     }
 
+    fn configured_env<'a>(builder: &'a CommandBuilder, key: &str) -> Option<&'a std::ffi::OsStr> {
+        builder
+            .get_envs()
+            .find(|&(name, _)| name == key)
+            .and_then(|(_, value)| value)
+    }
+
     #[test]
     fn configure_env_strips_inherited_markers_from_the_builder() {
         // Seed the marker on the builder rather than on this process: mutating
@@ -1339,8 +1310,11 @@ mod tests {
             &config.env_remove,
             &config.env,
         );
-        assert_eq!(builder.get_env(crate::program_resume::TOKEN_ENV), None);
-        assert!(builder.get_env("TMUX").is_some());
+        assert_eq!(
+            configured_env(&builder, crate::program_resume::TOKEN_ENV),
+            None
+        );
+        assert!(configured_env(&builder, "TMUX").is_some());
 
         let own = crate::program_resume::ProgramResumeToken::generate().unwrap();
         let config = TerminalPtyConfig::new("/bin/sh").program_resume_token(&own);
@@ -1352,13 +1326,13 @@ mod tests {
         );
 
         assert_eq!(
-            builder.get_env(crate::program_resume::TOKEN_ENV),
+            configured_env(&builder, crate::program_resume::TOKEN_ENV),
             Some(std::ffi::OsStr::new(own.expose()))
         );
-        assert_eq!(builder.get_env("TMUX"), None);
-        assert_eq!(builder.get_env("STY"), None);
+        assert_eq!(configured_env(&builder, "TMUX"), None);
+        assert_eq!(configured_env(&builder, "STY"), None);
         assert_eq!(
-            builder.get_env("TERM"),
+            configured_env(&builder, "TERM"),
             Some(std::ffi::OsStr::new("xterm-256color"))
         );
     }
@@ -1375,7 +1349,10 @@ mod tests {
             &config.env,
         );
 
-        assert_eq!(builder.get_env("TMUX"), Some(std::ffi::OsStr::new("kept")));
+        assert_eq!(
+            configured_env(&builder, "TMUX"),
+            Some(std::ffi::OsStr::new("kept"))
+        );
     }
 
     #[test]
