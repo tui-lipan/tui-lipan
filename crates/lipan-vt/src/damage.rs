@@ -58,34 +58,40 @@ impl DamageAccumulator {
         }
         let left = left.min(u16::MAX as usize) as u16;
         let right = right.min(u16::MAX as usize) as u16;
-        if self.rows.is_empty() {
-            if let Some(first) = &mut self.single {
-                if usize::from(first.row) == row {
-                    first.left = first.left.min(left);
-                    first.right = first.right.max(right);
-                    return;
-                }
-                self.rows
-                    .resize(viewport_rows.max(usize::from(first.row) + 1), None);
-                self.rows[usize::from(first.row)] = Some((first.left, first.right));
-                self.single = None;
-            } else {
-                self.single = Some(DamagedRow {
-                    row: row as u16,
-                    left,
-                    right,
-                });
+        if let Some(first) = &mut self.single {
+            if usize::from(first.row) == row {
+                first.left = first.left.min(left);
+                first.right = first.right.max(right);
                 return;
             }
+        } else if self.rows.is_empty() {
+            self.single = Some(DamagedRow {
+                row: row as u16,
+                left,
+                right,
+            });
+            return;
         }
         if self.rows.len() < viewport_rows {
-            self.rows.resize(viewport_rows, None);
+            self.expand(viewport_rows);
         }
         let slot = &mut self.rows[row];
         *slot = Some(match *slot {
             Some((old_left, old_right)) => (old_left.min(left), old_right.max(right)),
             None => (left, right),
         });
+    }
+
+    // Allocate viewport storage only when a second distinct row changes.
+    #[inline(never)]
+    fn expand(&mut self, viewport_rows: usize) {
+        if let Some(first) = self.single.take() {
+            self.rows
+                .resize(viewport_rows.max(usize::from(first.row) + 1), None);
+            self.rows[usize::from(first.row)] = Some((first.left, first.right));
+        } else {
+            self.rows.resize(viewport_rows, None);
+        }
     }
 
     /// Take the accumulated damage, leaving the terminal clean.

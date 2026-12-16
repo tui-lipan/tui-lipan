@@ -236,13 +236,16 @@ const DEFAULT_CURSOR_STYLE: EngineCursorStyle = EngineCursorStyle {
 
 /// Only library tests can override the default via `TUI_LIPAN_TEST_ENGINE`.
 fn default_engine() -> TerminalEngineKind {
-    #[cfg(all(test, any(feature = "terminal-rust", not(feature = "terminal"))))]
-    if std::env::var_os("TUI_LIPAN_TEST_ENGINE").is_some_and(|engine| engine == "native") {
-        return TerminalEngineKind::Native;
-    }
-    #[cfg(all(test, feature = "terminal-ghostty"))]
-    if std::env::var_os("TUI_LIPAN_TEST_ENGINE").is_some_and(|engine| engine == "ghostty") {
-        return TerminalEngineKind::Ghostty;
+    #[cfg(test)]
+    if let Some(engine) = std::env::var_os("TUI_LIPAN_TEST_ENGINE") {
+        match engine.to_str() {
+            #[cfg(feature = "terminal")]
+            Some("alacritty") => return TerminalEngineKind::Alacritty,
+            #[cfg(feature = "terminal-ghostty")]
+            Some("ghostty") => return TerminalEngineKind::Ghostty,
+            Some("native") => return TerminalEngineKind::Native,
+            _ => {}
+        }
     }
     TerminalEngineKind::default()
 }
@@ -369,6 +372,7 @@ pub struct TerminalScreen {
 struct MutationBaseline {
     cursor: GridPoint,
     cursor_style: EngineCursorStyle,
+    cursor_color: Option<(u8, u8, u8)>,
     pointer_shape: Option<crate::style::PointerShape>,
     modes: ModeFlags,
     mode_fingerprint: u64,
@@ -383,6 +387,7 @@ impl MutationBaseline {
     fn cursor_changed(&self, screen: &TerminalScreen) -> bool {
         self.cursor != screen.engine.cursor()
             || self.cursor_style != screen.engine.cursor_style()
+            || self.cursor_color != screen.engine.cursor_color()
             || self.modes.contains(ModeFlags::SHOW_CURSOR)
                 != screen.engine.modes().contains(ModeFlags::SHOW_CURSOR)
     }
@@ -1231,7 +1236,7 @@ impl TerminalColorPalette {
 }
 
 impl TerminalScreen {
-    /// Create a screen with the default engine and bounded scrollback.
+    /// Create a screen with the Native engine and bounded scrollback.
     /// At one column, wide characters become `�`, including on resize.
     pub fn new(rows: u16, cols: u16, scrollback: usize) -> Self {
         Self::with_engine(default_engine(), rows, cols, scrollback)
@@ -1261,9 +1266,8 @@ impl TerminalScreen {
 
     /// Create a screen backed by the given emulator engine.
     ///
-    /// [`Self::new`] uses Alacritty with `terminal` and Native with `terminal-rust` alone. Enable `terminal-ghostty`
-    /// for `TerminalEngineKind::Ghostty` or `terminal-native` for the experimental
-    /// Rust engine, `TerminalEngineKind::Native`.
+    /// [`Self::new`] uses [`TerminalEngineKind::Native`]. Enable `terminal` for
+    /// `TerminalEngineKind::Alacritty` or `terminal-ghostty` for `TerminalEngineKind::Ghostty`.
     pub fn with_engine(kind: TerminalEngineKind, rows: u16, cols: u16, scrollback: usize) -> Self {
         let rows = rows.max(1);
         let cols = cols.max(1);
@@ -1457,7 +1461,7 @@ impl TerminalScreen {
             return self.feed_native_text(bytes);
         }
         let before = self.mutation_baseline();
-        let mut stops = self.chunk_stops(bytes);
+        let mut stops = self.chunk_stops(bytes, last_escape);
         // Native reports anchors in-band. When no host reply splits
         // the input, skip constructing and sorting a second stop list.
         #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
@@ -1493,10 +1497,17 @@ impl TerminalScreen {
         let cursor = self.engine.cursor();
         let revision = self.program_status.revision;
         let responses = self.responses.len();
-        let mut stops = self.chunk_stops(bytes);
+        let mut stops = self.chunk_stops(bytes, None);
         let evicted = if stops.is_empty() {
+            // No ESC can start a synchronized frame in this read. A frame
+            // already in progress still needs its incremental classifier.
             #[cfg(feature = "terminal-core-images")]
-            let n = self.feed_text(bytes);
+            let n = if self.output_frame.is_some() {
+                self.feed_text(bytes)
+            } else {
+                self.record_output(bytes, super::output::TerminalOutputClass::Ordered);
+                self.advance_vte(bytes)
+            };
             #[cfg(not(feature = "terminal-core-images"))]
             let n = self.advance_vte(bytes);
             self.settle_graphics(n);
@@ -1541,6 +1552,7 @@ impl TerminalScreen {
         MutationBaseline {
             cursor: self.engine.cursor(),
             cursor_style: self.engine.cursor_style(),
+            cursor_color: self.engine.cursor_color(),
             pointer_shape: self.pointer_shape(),
             modes,
             mode_fingerprint: self.engine.mode_fingerprint(),
@@ -1680,9 +1692,11 @@ impl TerminalScreen {
                 continue;
             }
             let start = match self.output_transactions {
-                Some(_) => bytes
-                    .windows(BEGIN_SYNC.len())
-                    .position(|window| window == BEGIN_SYNC),
+                Some(_) => {
+                    static START: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+                        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(BEGIN_SYNC));
+                    START.find(bytes)
+                }
                 None => None,
             };
             let Some(start) = start else {
@@ -1916,12 +1930,20 @@ impl TerminalScreen {
 
     /// Byte offsets in `bytes` after which a reply this screen produces itself must be queued, so
     /// it keeps its place among the replies the engine produces for the bytes before it.
-    fn chunk_stops(&mut self, bytes: &[u8]) -> Vec<(usize, ChunkStop)> {
+    fn chunk_stops(&mut self, bytes: &[u8], last_escape: Option<usize>) -> Vec<(usize, ChunkStop)> {
         let mut targets = super::osc_tap::OscTargets {
             status: &mut self.program_status,
             resume: &mut self.program_resume,
         };
-        if !self.drag_and_drop.enabled && !targets.active() {
+        let active = targets.active();
+        if !self.drag_and_drop.enabled && !active {
+            return Vec::new();
+        }
+        // Skip display commands only if neither observer is in a string.
+        if self.drag_and_drop.idle()
+            && ((!active && last_escape.is_none())
+                || (active && self.osc_tap.skip_display_controls(bytes, last_escape)))
+        {
             return Vec::new();
         }
         let mut stops: Vec<_> = self
@@ -2796,10 +2818,18 @@ impl TerminalScreen {
     /// cursor, title, pointer stack, and modes) without emitting scrollback history.
     ///
     /// Returns `Ok(true)` when the viewport replay was written. Returns `Ok(false)` (writing no
-    /// bytes) when the screen retains Kitty graphics, even with empty scrollback, so callers fall
-    /// back to [`Self::write_replay_bytes`] to preserve image transmissions and placements.
+    /// bytes) when the screen retains Kitty graphics, even with empty scrollback, or a provisional
+    /// glyph has scrolled a row into Native history. Fall back to [`Self::write_replay_bytes`] so
+    /// the client receives image placements and any row a later selector could restore.
     pub fn write_viewport_replay_bytes<W: Write>(&mut self, writer: &mut W) -> io::Result<bool> {
         if self.screen_has_images() {
+            return Ok(false);
+        }
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        #[allow(irrefutable_let_patterns)]
+        if let Engine::Native(native) = &self.engine
+            && native.replay_requires_history()
+        {
             return Ok(false);
         }
         self.write_replay_bytes_inner(writer, false)?;
@@ -2830,8 +2860,9 @@ impl TerminalScreen {
     /// VT history, e.g. dense SGR, wide, or emoji scrollback) and compact VT history `TLVH` v1
     /// (for non-repetitive Latin/CJK where plain UTF-8 is smaller). Returns `Ok(false)` (writing
     /// no bytes) when the screen is not backed by [`TerminalEngineKind::Native`], retains Kitty
-    /// graphics, or exceeds the snapshot's safety caps (callers should fall back to
-    /// [`Self::write_replay_bytes`]).
+    /// graphics, has a provisional glyph that scrolled a row into history, or exceeds the
+    /// snapshot's safety caps. In those cases callers should fall back to
+    /// [`Self::write_replay_bytes`].
     pub fn write_history_snapshot<W: Write>(&self, writer: &mut W) -> io::Result<bool> {
         if self.screen_has_images() {
             return Ok(false);
@@ -2923,8 +2954,14 @@ impl TerminalScreen {
                 if !was_alt {
                     return Ok(());
                 }
-                let replay = self.replay_context();
-                with_engine!(&self.engine, engine => {
+                let replay = ReplayContext {
+                    pointer: &self.semantic.pointer,
+                    #[cfg(feature = "terminal-core-images")]
+                    graphics: &self.graphics,
+                    rows: self.rows,
+                    cols: self.cols,
+                };
+                with_engine!(&mut self.engine, engine => engine.with_replay_screen(false, |engine| {
                     // DECSET 1049 would overwrite the primary saved cursor
                     // that write_primary_replay installed. Mode 47 keeps it,
                     // and a following 1049 then saves only the alternate
@@ -2944,7 +2981,7 @@ impl TerminalScreen {
                     replay.write_active_grid_repaint(engine, writer, false, Some(true))?;
                     replay::write_cursor(engine, writer, replay.rows, replay.cols, true)?;
                     write_modes(engine, writer)
-                })
+                }))
             });
 
         self.responses = responses;
@@ -2955,6 +2992,11 @@ impl TerminalScreen {
         self.scrollback_offset = scrollback_offset;
         self.mouse_mode = mouse_mode;
         result?;
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        #[allow(irrefutable_let_patterns)]
+        if let Engine::Native(native) = &self.engine {
+            native.write_continuation(writer)?;
+        }
         if !self.synchronized_update_pending() {
             writer.write_all(self.replay_tail.incomplete())?;
         }
@@ -3889,16 +3931,6 @@ impl TerminalScreen {
         self.engine.title()
     }
 
-    fn replay_context(&self) -> ReplayContext<'_> {
-        ReplayContext {
-            pointer: &self.semantic.pointer,
-            #[cfg(feature = "terminal-core-images")]
-            graphics: &self.graphics,
-            rows: self.rows,
-            cols: self.cols,
-        }
-    }
-
     /// Write the primary screen's replay, reading it even while the alternate screen is active.
     fn write_primary_replay<W: Write>(
         &mut self,
@@ -3913,8 +3945,21 @@ impl TerminalScreen {
             cols: self.cols,
         };
         let visible = !self.engine.alt_screen();
+        writer.write_all(b"\x1bc\x1b[?1049h")?;
+        replay.pointer.write_stack(writer, true)?;
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        #[allow(irrefutable_let_patterns)]
+        if let Engine::Native(native) = &mut self.engine {
+            native.write_retained_alternate(writer)?;
+        }
+        writer.write_all(b"\x1b[?1049l")?;
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        #[allow(irrefutable_let_patterns)]
+        if let Engine::Native(native) = &self.engine {
+            native.write_saved_modes(writer)?;
+        }
         with_engine!(&mut self.engine, engine => {
-            engine.with_primary_screen(|engine| {
+            engine.with_replay_screen(true, |engine| {
                 replay.write_primary_replay(engine, writer, visible, include_scrollback)?;
                 Ok(!visible && engine.cursor_template().attrs.contains(CellAttrs::PROTECTED))
             })
@@ -3999,12 +4044,6 @@ impl ReplayContext<'_> {
         visible: bool,
         include_scrollback: bool,
     ) -> io::Result<()> {
-        writer.write_all(b"\x1bc")?;
-        // RIS clears both pointer stacks. Seed the inactive stack before restoring primary
-        // contents/cursors/modes, so the temporary switch cannot disturb that restored state.
-        writer.write_all(b"\x1b[?1049h")?;
-        self.pointer.write_stack(writer, true)?;
-        writer.write_all(b"\x1b[?1049l")?;
         #[cfg(feature = "terminal-core-images")]
         self.graphics.write_replay_transmissions(writer)?;
         self.write_active_grid_repaint(engine, writer, include_scrollback, Some(false))?;
@@ -4096,7 +4135,7 @@ fn write_modes<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::R
         | (u8::from(mode.contains(ModeFlags::REPORT_ALTERNATE_KEYS)) << 2)
         | (u8::from(mode.contains(ModeFlags::REPORT_ALL_KEYS_AS_ESC)) << 3)
         | (u8::from(mode.contains(ModeFlags::REPORT_ASSOCIATED_TEXT)) << 4);
-    if kitty_flags != 0 {
+    if !engine.write_keyboard_stack(writer)? && kitty_flags != 0 {
         write!(writer, "\x1b[>{kitty_flags}u")?;
     }
     match engine.modify_other_keys() {
@@ -4396,6 +4435,35 @@ struct ViewportContent {
     cell_layout_rows: Vec<bool>,
 }
 
+fn write_snapshot_run(
+    line: &mut Vec<Span>,
+    old: &[Span],
+    index: usize,
+    displaced: &mut Option<Arc<str>>,
+    key: StyleRunKey,
+    text: &str,
+) {
+    let style = style_from_mapped(key.mapped_fg, key.mapped_bg, key.bits);
+    // Partial snapshots already own the row. Keep its storage and
+    // any unchanged text, even when the style has changed.
+    if let Some(span) = line.get_mut(index) {
+        if span.content.as_ref() != text {
+            let content = match displaced.take() {
+                Some(old) if old.as_ref() == text => old,
+                _ => Arc::from(text),
+            };
+            *displaced = Some(std::mem::replace(&mut span.content, content));
+        }
+        span.style = style;
+    } else {
+        let content = match old.get(index) {
+            Some(span) if span.content.as_ref() == text => span.content.clone(),
+            _ => Arc::from(text),
+        };
+        line.push(Span::new(content).style(style));
+    }
+}
+
 /// Styled spans, hyperlinks and underlines for the viewport `rows` given, written into `lines`.
 fn renderable_content_lines<E: TerminalEngine>(
     engine: &E,
@@ -4417,23 +4485,20 @@ fn renderable_content_lines<E: TerminalEngine>(
 
     let mut scratch = String::new();
     let mut cache = engine::TextCache::default();
+    // When rows move down by one, the last replaced run can often be
+    // reused on the following row. Compare its text before moving it.
+    let mut displaced: Option<Arc<str>> = None;
     for (row, absolute) in rows {
         let Some(line) = lines.get_mut(row) else {
             continue;
         };
-        let replaced = std::mem::take(line);
-        let old = previous.get(row).unwrap_or(&replaced);
+        let old = previous.get(row).map(Vec::as_slice).unwrap_or_default();
         line.reserve_exact(old.len().min(usize::from(cols)));
+        let mut written = 0;
         let mut run_key = None;
         let mut flush_run = |key: StyleRunKey, text: &mut String| {
-            // Share only the bytes. A repaint can change every decoration
-            // while leaving the text identical.
-            let content = match old.get(line.len()) {
-                Some(span) if span.content.as_ref() == text.as_str() => span.content.clone(),
-                _ => Arc::from(text.as_str()),
-            };
-            let style = style_from_mapped(key.mapped_fg, key.mapped_bg, key.bits);
-            line.push(Span::new(content).style(style));
+            write_snapshot_run(line, old, written, &mut displaced, key, text);
+            written += 1;
             text.clear();
         };
 
@@ -4472,6 +4537,7 @@ fn renderable_content_lines<E: TerminalEngine>(
             if let Some(key) = run_key {
                 flush_run(key, &mut run_text);
             }
+            line.truncate(written);
             continue;
         }
         let grid_row = engine.row(absolute);
@@ -4524,6 +4590,7 @@ fn renderable_content_lines<E: TerminalEngine>(
         if let Some(key) = run_key {
             flush_run(key, &mut run_text);
         }
+        line.truncate(written);
         if underlined {
             collect_underlines(&mut underlines, row, cells.iter(), &palette);
         }
@@ -5626,7 +5693,7 @@ mod tests {
     }
 
     #[test]
-    fn capture_frame_reports_the_programs_cursor_shape_blink_and_color() {
+    fn capture_frame_reports_the_programs_cursor_shape_and_blink() {
         let mut screen = TerminalScreen::new(2, 6, 10);
         let cursor = |screen: &TerminalScreen| screen.capture_frame().cursor.expect("cursor");
 
@@ -5647,12 +5714,48 @@ mod tests {
         assert_eq!(cursor(&screen).shape, CursorShape::Block);
         assert!(!cursor(&screen).blinking);
         assert_eq!(cursor(&screen).color, None);
+    }
 
-        // OSC 12 sets the cursor color; OSC 112 resets it.
-        screen.process_bytes(b"\x1b]12;#12ab34\x07");
-        assert_eq!(cursor(&screen).color, Some(UiColor::Rgb(0x12, 0xab, 0x34)));
-        screen.process_bytes(b"\x1b]112\x07");
-        assert_eq!(cursor(&screen).color, None);
+    #[test]
+    fn cursor_appearance_changes_notify_and_damage_the_cursor() {
+        for &kind in engine::ENGINES {
+            let mut screen = TerminalScreen::with_engine(kind, 2, 6, 10);
+            screen.process_bytes(b"abc");
+            screen.take_damage();
+            screen.take_mutation();
+            for (bytes, expected) in [
+                (
+                    b"\x1b]12;#12ab34\x07".as_slice(),
+                    Some(UiColor::Rgb(0x12, 0xab, 0x34)),
+                ),
+                (b"\x1b]112\x07", None),
+                (b"\x1b[6 q", None),
+            ] {
+                let generation = screen.mutation_generation();
+                let change = screen.process_bytes(bytes);
+                assert_eq!(
+                    screen.capture_frame().cursor.expect("cursor").color,
+                    expected,
+                    "{kind:?}"
+                );
+                assert!(
+                    change.cursor_changed && change.is_visual(),
+                    "{kind:?}: {change:?}"
+                );
+                assert_ne!(screen.mutation_generation(), generation);
+                assert_eq!(screen.take_mutation(), change);
+                assert_eq!(screen.take_damage(), change.cells);
+                match change.cells {
+                    TerminalDamage::Rows(rows) => assert!(
+                        rows.iter()
+                            .any(|r| r.row == 0 && r.left <= 3 && r.right >= 3),
+                        "{kind:?}: {rows:?}"
+                    ),
+                    TerminalDamage::Full => {}
+                    TerminalDamage::None => panic!("{kind:?}: missing cursor damage"),
+                }
+            }
+        }
     }
 
     #[test]
@@ -6931,6 +7034,146 @@ mod tests {
         screen.process_bytes(b"\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>3u");
 
         assert_replay_round_trips(&mut screen);
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_reconnect_before_text_presentation_preserves_displaced_cells() {
+        for (rows, cols, history, prefix, expected) in [
+            (40, 120, 2000, "abcd\x1b[H", "⚡\u{fe0e}bcd"),
+            (3, 4, 0, "abcd\x1b[H\x1b[4h", "⚡\u{fe0e}abc"),
+            (1, 4, 0, "abc", "abc⚡\u{fe0e}"),
+            (1, 4, 1, "prev\r\nabc", "prev\nabc⚡\u{fe0e}"),
+            (2, 4, 8, "abc", "abc⚡\u{fe0e}"),
+            (2, 4, 0, "top\r\nabc", "top\nabc⚡\u{fe0e}"),
+            (2, 4, 0, "abc\x1b[?7l", "abc⚡\u{fe0e}"),
+        ] {
+            let make =
+                || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, history);
+            let mut source = make();
+            source.process_bytes(format!("\x1b[?2027h{prefix}⚡").as_bytes());
+            assert!(!source.replay_pending());
+            let before = source.capture_frame();
+            let bytes = source.export_replay_bytes();
+            assert_eq!(source.capture_frame(), before);
+            assert_eq!(bytes, source.export_replay_bytes());
+            let mut restored = make();
+            for byte in bytes {
+                restored.process_bytes(&[byte]);
+            }
+            assert_eq!(restored.capture_frame(), before, "{prefix:?}");
+            for screen in [&mut source, &mut restored] {
+                screen.process_bytes("\u{fe0e}".as_bytes());
+                assert_eq!(
+                    screen.export_text(0, screen.total_text_lines()).trim_end(),
+                    expected,
+                    "{prefix:?}"
+                );
+            }
+            assert_eq!(source.scrollback_lineage().evicted_lines, 0);
+            assert_eq!(source.capture_frame(), restored.capture_frame());
+        }
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_provisional_scroll_commits_once_or_rolls_back() {
+        for suffix in ["!", "\u{fe0e}"] {
+            let make = || TerminalScreen::with_engine(TerminalEngineKind::Native, 1, 4, 1);
+            let mut s = make();
+            s.process_bytes("\x1b[?2027hprev\r\nabc⚡".as_bytes());
+            let mut buf = Vec::new();
+            assert!(!s.write_viewport_replay_bytes(&mut buf).unwrap());
+            assert!(!s.write_history_snapshot(&mut buf).unwrap());
+            assert!(buf.is_empty());
+            assert_eq!(s.scrollback_lineage().evicted_lines, 0);
+            let mut restored = make();
+            restored.process_bytes(&s.export_replay_bytes());
+            for screen in [&mut s, &mut restored] {
+                screen.process_bytes(suffix.as_bytes());
+                assert_eq!(
+                    screen.scrollback_lineage().evicted_lines,
+                    u64::from(suffix == "!")
+                );
+                assert!(screen.write_viewport_replay_bytes(&mut buf).unwrap());
+            }
+        }
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_reconnect_preserves_the_next_command_on_both_screens() {
+        let make = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 8, 20);
+        for (setup, next) in [
+            ("\x1b[?2027habcd\x1b[H\x1b[31m⚡\x1b[32m", "\u{fe0e}\x1b[CX"),
+            (
+                "\x1b[?2027habcd\x1b[H\x1b]8;;https://example.org\x1b\\⚡\x1b]8;;\x1b\\",
+                "\u{fe0e}",
+            ),
+            ("\x1b[?2027h\x1b[?1049habcd\x1b[H⚡", "\u{fe0e}"),
+            ("A\x1b[?47h", "\x1b8!"),
+            (
+                "\x1b[?1002h\x1b[?1002s\x1b[?1002l",
+                "\x1b[?1002r\x1b[?1002$p",
+            ),
+            ("A\x1b[?47hX\x1b[?47l", "\x1b[?47h"),
+            ("A\x1b[?47hX\x1b7Y\x1b[?47l", "\x1b[?47h\x1b8!"),
+            ("abc\rX", "\x1b[2b"),
+            ("abc\rX\x1b[2", "b"),
+            ("abc\r猫\x1b[2K", "\x1b[2b"),
+            ("\x1b[2;3r\x1b[?6h\x1b8", "\x1b[H!"),
+            (
+                "\x1b[?2004h\x1b[?2004s\x1b[?2004l",
+                "\x1b[?2004r\x1b[?2004$p",
+            ),
+            (
+                "\x1b[?1004h\x1b[?1004s\x1b[?1004l",
+                "\x1b[?1004r\x1b[?1004$p",
+            ),
+            ("\x1b[?1007l", "\x1b[?1007$p"),
+            ("\x1b]12;#123456\x07", "\x1b]12;?\x07"),
+            ("\x1b[>7u\x1b[?47h\x1b[>4u\x1b[?47l", "\x1b[?47h\x1b[?u"),
+            ("\x1b[>1u\x1b[>3u", "\x1b[<u\x1b[?u"),
+        ] {
+            for viewport in [false, true] {
+                let (mut original, mut restored) = (make(), make());
+                original.process_bytes(setup.as_bytes());
+                assert!(!original.replay_pending());
+                let mut bytes = Vec::new();
+                if viewport {
+                    assert!(original.write_viewport_replay_bytes(&mut bytes).unwrap());
+                } else {
+                    original.write_replay_bytes(&mut bytes).unwrap();
+                }
+                for b in bytes {
+                    restored.process_bytes(&[b]);
+                }
+                assert_eq!(
+                    restored.capture_frame(),
+                    original.capture_frame(),
+                    "{setup:?}"
+                );
+                for screen in [&mut original, &mut restored] {
+                    assert!(screen.drain_responses().is_empty(), "{setup:?}");
+                    screen.process_bytes(next.as_bytes());
+                }
+                assert_eq!(
+                    restored.capture_frame(),
+                    original.capture_frame(),
+                    "{setup:?} {next:?}"
+                );
+                assert_eq!(
+                    restored.drain_responses(),
+                    original.drain_responses(),
+                    "{setup:?} {next:?}"
+                );
+                assert_eq!(
+                    restored.key_modes(),
+                    original.key_modes(),
+                    "{setup:?} {next:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -8409,7 +8652,6 @@ mod tests {
             assert!(!screen.snapshot().contains('\u{FDD0}'));
             #[cfg(feature = "terminal")]
             #[allow(irrefutable_let_patterns)]
-            // Alacritty may be the only compiled engine.
             if let Engine::Alacritty(engine) = &screen.engine {
                 use alacritty_terminal::grid::Dimensions;
                 let grid = engine.term.grid();
@@ -8540,6 +8782,11 @@ mod tests {
             b"\x1b[?25l",
             b"\x1b[8;1Hbottom\r\nscroll",
             b"\x1b[2;7r\x1b[7;1H\n",
+            // Reverse-scroll a styled row, then merge its spans without
+            // changing the text. No stale style or trailing run may survive.
+            b"\x1b[2;1H\x1b[K\x1b[31mred\x1b[34m!\x1b[m",
+            b"\x1b[2;1H\x1bM\x1b[32mnew\x1b[m",
+            b"\x1b[3;1H\x1b[32mred!\x1b[m",
             b"\x1b[r\x1b[?1049h",
             b"alternate",
             b"\x1b[1;2H/",

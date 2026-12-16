@@ -18,6 +18,14 @@ struct Glyph {
     simple: bool,
 }
 
+// Adjacent unpaired indicators, dangling joiners and width changes at
+// the margin require cursor-aware replay.
+fn simple_replay(cell: &Cell) -> bool {
+    !replay::unpaired_indicator(cell)
+        && cell.zerowidth().last() != Some(&'\u{200d}')
+        && (cell.flags != 0 || cell.c.width() != Some(2))
+}
+
 // The inline length and discriminant take one byte each. Use the rest
 // of a full record's space for codes without growing the history ring.
 const INLINE: usize = size_of::<super::Record>() - 2;
@@ -44,10 +52,7 @@ impl Dictionary {
                 }
                 Glyph {
                     clustered: replay::needs_clustering(cell),
-                    // A dangling joiner or a width-changing glyph at
-                    // the margin needs cursor-aware replay.
-                    simple: cell.zerowidth().last() != Some(&'\u{200d}')
-                        && (cell.flags != 0 || cell.c.width() != Some(2)),
+                    simple: simple_replay(cell),
                     cell: cell.clone(),
                     text,
                 }
@@ -86,8 +91,7 @@ impl Dictionary {
         }
         self.slots[usize::from(slot)] = Some(Glyph {
             clustered: replay::needs_clustering(&cell),
-            simple: cell.zerowidth().last() != Some(&'\u{200d}')
-                && (cell.flags != 0 || cell.c.width() != Some(2)),
+            simple: simple_replay(&cell),
             cell,
             text,
         });

@@ -56,8 +56,10 @@ element, so each chunk of PTY output needs `Update::render()`, while
 [`screen`](widgets/terminal.md#live-screens-vs-snapshots) hands over the screen
 and lets the same output be a repaint. `Text::from_source` applies the same approach to labels
 whose allocated size is independent of their contents, such as a flex-width single-row title.
-Terminal snapshots also retain unchanged styled rows, with invalidation independent of paint
-damage; a snapshot reader cannot consume the renderer's pending rows.
+Terminal snapshots retain unchanged styled rows. Releasing an old snapshot before the
+next partial update lets the screen reuse span storage even on changed rows. Older
+snapshots remain valid if retained. Snapshot updates track changes independently of
+paint damage, so a snapshot reader cannot consume the renderer's pending rows.
 
 That repaint has a narrower level of its own. `Update::terminal_paint()` claims
 live terminal and fixed-allocation `TextSource` content are the *only* things that look different.
@@ -690,7 +692,9 @@ without a prompt.
 
 The `terminal_ingest_program` group feeds nine checked-in PTY recordings to fresh 80×24
 screens with 10,000 history lines. Only `process_bytes` is timed. Use the `terminal` feature
-for Alacritty alone or `terminal-ghostty` to compare both engines on the same recordings.
+to compare Native and Alacritty on the same recordings. Add `terminal-ghostty`
+to include Ghostty. The historical unprefixed benchmark IDs still refer to
+Alacritty. Native IDs use the `native/` prefix.
 
 The `program_status_ingest` group compares OSC 7501 enabled, disabled with an empty store,
 and disabled with a retained working record. It ingests 256 KiB of ordinary log output or
@@ -808,6 +812,34 @@ Compare throughput, output events, parent process CPU and voluntary context
 switches alongside latency. A context switch may reflect other waits in the
 process. Repeat runs on the same cores before drawing conclusions.
 
+### Standalone terminal throughput
+
+The [standalone ingestion comparison](terminal/experiments/standalone-ingestion.md)
+includes per-trial measurements for lipan-vt, rio-vt and the tui-lipan adapters.
+Use the same input bytes, chunk sizes, viewport and history limit for each engine.
+Time the feed loop separately from snapshots, input latency and display.
+For host workloads, repeat the comparison with output recording and protocol
+observers enabled. Check transaction boundaries and classifications as well as
+the final text. [Fragmented reads and output recording](terminal/experiments/fragmented-reads-and-recording.md)
+shows how linking all engines changed the cost of a long byte comparison.
+Compare [repeat commands and literal output](terminal/experiments/split-reads-and-repeats.md)
+when a benchmark spends most of its time filling rows.
+For [insertion and redraw benchmarks](terminal/experiments/insert-and-redraw.md),
+check the emitted bytes. Bash Readline can choose different commands for the same
+edit depending on `TERM`. Compare [character shifts and backspaces](terminal/experiments/character-shifts.md)
+at the original editing boundaries as well as fixed read sizes. A single word motion
+can become a long string of backspaces that a one-byte read cannot batch.
+
+For [Rozi output measurements](terminal/experiments/output-pipeline.md), record
+the starting cursor position and row contents. Test a fresh row and a row after
+a resize or Unicode prompt. Clear the previous timing marker before measuring
+a specific prompt. Keep an uninterrupted stream as a separate workload.
+
+For [Unicode rows](terminal/experiments/unicode-rows-and-latency.md), vary how often
+the consumer reads the viewport. A loop that only feeds bytes can miss work
+deferred until the first frame. For end-to-end input use the
+[paired latency gate](native-terminal-readiness.md#paired-latency-gate).
+
 ### Terminal history and replay
 
 See [Native replay and throughput](terminal/experiments/native-replay-and-throughput.md) for
@@ -816,15 +848,15 @@ of each repeated record when estimating how a change will affect real logs.
 
 `terminal_lifecycle` runs each engine, workload and idle policy in a fresh process
 so one allocator's retained pages cannot affect another measurement. Use `terminal`
-for the default engine. Add `terminal-ghostty` for libghostty or `terminal-native`
-for the experimental Rust engine. The optional filter selects a substring of the case ID.
+for Native and Alacritty, `terminal-rust` for Native alone, or `terminal-ghostty`
+for all three engines. The optional filter selects a substring of the case ID.
 
 ```bash
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- build
 cargo bench --bench terminal_lifecycle --features terminal-ghostty -- ghostty/unicode/idle
-cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native
-cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native -- wide
-cargo bench --bench terminal_lifecycle --features terminal-ghostty,terminal-native -- cyrillic --chunk=64
+cargo bench --bench terminal_lifecycle --features terminal-ghostty
+cargo bench --bench terminal_lifecycle --features terminal-ghostty -- wide
+cargo bench --bench terminal_lifecycle --features terminal-ghostty -- cyrillic --chunk=64
 ```
 
 By default each batch is one read. Use `--chunk=N` to split each batch into

@@ -153,7 +153,8 @@ fn shrinking_full_history_retains_the_newest_wrapped_text() {
 #[test]
 fn reflowing_a_long_tail_keeps_scrollback_anchored_through_evictions() {
     let mut grid = Grid::new(1, 10, 8);
-    for text in ["a", "b", "c", "d", "e", "f", "g", "0123456789"] {
+    // The widest row replaces the oldest slot in a full history ring.
+    for text in ["old", "a", "b", "c", "d", "e", "f", "g", "0123456789"] {
         grid.save_ascii(text, &[], false);
     }
     // The top of the viewport is on d. Only the last line needs to
@@ -630,5 +631,59 @@ fn colored_row_edits_and_reflow_agree_before_and_after_a_read() {
                 }
             );
         }
+    }
+}
+
+#[test]
+fn ascii_rows_survive_unicode_appends_and_reflow_with_or_without_a_read() {
+    use crate::Terminal;
+
+    let first = "a plain line wider than forty columns that wraps";
+    let prefix = "a second line with ";
+    let tail = "déjà vu in Zürich";
+    // End the batch with a soft wrap followed by a partial ASCII line.
+    let old = "old record\r\nother record\r\n".repeat(25);
+    let batch = format!("{old}{first}\r\n{prefix}");
+    for read_first in [false, true] {
+        let mut term = Terminal::new(4, 40, 4);
+        term.feed(batch.as_bytes());
+        if read_first {
+            assert!(term.text().ends_with(prefix.trim_end()));
+        }
+        term.feed(tail.as_bytes());
+        term.resize(4, 80);
+        assert!(term.text().ends_with(&format!("{first}\n{prefix}{tail}")));
+        term.feed(b"\r\n1\r\n2\r\n3\r\n4");
+        assert!(
+            term.text()
+                .ends_with(&format!("{first}\n{prefix}{tail}\n1\n2\n3\n4"))
+        );
+    }
+}
+
+#[test]
+fn batched_unicode_survives_cursor_motion_editing_and_reflow() {
+    use crate::Terminal;
+
+    let input = format!("{}café\r\n日本語\r\nélève\r\n", "old line\r\n".repeat(80));
+    for (observed, read_first) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut term = Terminal::new(4, 12, 2);
+        if observed {
+            // A live viewport read makes the next batch expand in place.
+            assert_eq!(term.row(0).unwrap().cells().len(), 12);
+        }
+        term.feed(input.as_bytes());
+        if read_first {
+            assert_eq!(term.text(), "old line\nold line\ncafé\n日本語\nélève\n");
+        }
+        // Paint the cursor on the leading cell, even before a row read.
+        term.feed(b"\x1b[2;4H");
+        assert_eq!(term.cursor().column, 2);
+        // An edit on the second half must clear both halves of 本.
+        term.feed(b"X\x1b[1;5H!");
+        term.resize(4, 15);
+        assert_eq!(term.text(), "old line\nold line\ncafé!\n日 X語\nélève\n");
+        term.feed(b"\x1b[4;1H1\r\n2\r\n3");
+        assert_eq!(term.text(), "café!\n日 X語\nélève\n1\n2\n3");
     }
 }

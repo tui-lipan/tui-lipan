@@ -1055,7 +1055,21 @@ impl Grid {
             edits: Vec::new(),
         };
         let old_width = self.cols;
-        let visible = self.live.drain(..).map(|row| {
+        // An empty tail can absorb new soft wraps. Decide how much of
+        // it to keep before pushing those rows into the bounded queue,
+        // where they could permanently evict the row under the cursor.
+        // Preserve addressed blanks, styles and empty continuations.
+        let last_mark = flow.marks.first().map_or(cursor, |mark| mark.0);
+        let mut keep = self.rows;
+        while cols < old_width && history + keep - 1 > last_mark {
+            let last = &self.live[keep - 1];
+            if last.wrapped || self.live[keep - 2].wrapped || super::used_columns(&last.cells) != 0
+            {
+                break;
+            }
+            keep -= 1;
+        }
+        let visible = self.live.drain(..).take(keep).map(|row| {
             let mut saved = Saved::default();
             saved.write(&row.cells, row.wrapped);
             saved
@@ -1067,6 +1081,17 @@ impl Grid {
         }
         if !flow.current.is_empty() {
             flow.flush(false);
+        }
+        // A shell that redraws its prompt addresses the prompt's new
+        // physical row. The temporary cursor at column zero can be one
+        // or more rows above that anchor after narrowing.
+        let cursor_row = flow
+            .prompt
+            .as_ref()
+            .map_or(flow.cursor.0, |mark| mark.absolute_line + distance);
+        let room = (cursor_row + self.rows).saturating_sub(flow.next_row());
+        for _ in 0..room.min(self.rows - keep) {
+            flow.push(Saved::default());
         }
         let total = flow.next_row();
         let base = total.saturating_sub(self.rows);
@@ -1088,15 +1113,12 @@ impl Grid {
         }
         self.history = new_history;
         self.prefix.len = prefix.saturating_sub(flow.evicted).min(self.history.len());
+        self.y = cursor_row.saturating_sub(base).min(self.rows - 1);
         if let Some(mark) = &mut flow.prompt {
-            self.y = (mark.absolute_line + distance)
-                .saturating_sub(base)
-                .min(self.rows - 1);
             self.x = self.x.min(cols - 1);
             self.pending_wrap = false;
             mark.absolute_line += removed;
         } else {
-            self.y = flow.cursor.0.saturating_sub(base).min(self.rows - 1);
             self.x = flow.cursor.1.min(cols - 1);
             self.pending_wrap = flow.cursor.1 == cols;
         }

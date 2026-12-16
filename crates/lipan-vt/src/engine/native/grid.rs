@@ -9,6 +9,7 @@ use super::{Cell, CellAttrs, CellColor, PromptAnchor, ResizeOutcome, ResizeReque
 
 mod bulk;
 mod glyphs;
+pub(super) mod recovery;
 mod reflow;
 pub(super) mod snapshot;
 
@@ -30,6 +31,9 @@ pub(super) struct Grid {
     // blank live row. Invalidate it on any other change to the back.
     predictor: Option<Line>,
     hydration_cache: Option<snapshot::HydrationCache>,
+    // A renderer reading each batch benefits from decoding straight
+    // into the recycled cell buffers. This hint affects storage only.
+    live_rows_read: std::cell::Cell<bool>,
 }
 
 #[derive(Default)]
@@ -50,12 +54,133 @@ struct Line {
 // Only ASCII rows can contain styles, so run boundaries are byte offsets.
 #[derive(Default)]
 struct Cached {
-    text: String,
+    text: LiveText,
     runs: Vec<Run>,
     used: usize,
-    // A long styled run on a blank line can go straight to history. Until
+    // An encoded run on a blank line can go straight to history. Until
     // somebody reads or edits it, the backing cells remain blank.
     deferred: Option<OnceCell<Vec<Cell>>>,
+}
+
+// A short ASCII append needs only a byte copy. Validate the complete
+// row on export. Already encoded Unicode runs stay valid strings so
+// archiving them needs no further pass over their bytes.
+enum LiveText {
+    Ascii(Vec<u8>),
+    Encoded(String),
+}
+
+impl Default for LiveText {
+    fn default() -> Self {
+        Self::Ascii(Vec::new())
+    }
+}
+
+impl LiveText {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Ascii(b) => b,
+            Self::Encoded(s) => s.as_bytes(),
+        }
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Self::Ascii(b) => str::from_utf8(b).expect("only ASCII bytes in a live ASCII row"),
+            Self::Encoded(s) => s,
+        }
+    }
+
+    fn clear(&mut self) -> &mut Vec<u8> {
+        if let Self::Encoded(text) = self {
+            *self = Self::Ascii(std::mem::take(text).into_bytes());
+        }
+        let Self::Ascii(bytes) = self else {
+            unreachable!()
+        };
+        bytes.clear();
+        bytes
+    }
+
+    fn append_encoded(&mut self, text: &str) {
+        match self {
+            Self::Encoded(s) => s.push_str(text),
+            Self::Ascii(bytes) => {
+                let mut s = String::from_utf8(std::mem::take(bytes))
+                    .expect("only ASCII bytes in a live ASCII row");
+                s.push_str(text);
+                *self = Self::Encoded(s);
+            }
+        }
+    }
+}
+
+// Keep only the style prefix that ends before the new suffix.
+fn trim_runs(runs: &mut Vec<Run>, start: usize) {
+    while runs.last().is_some_and(|r| usize::from(r.start) >= start) {
+        runs.pop();
+    }
+    if let Some(last) = runs.last_mut() {
+        last.end = last.end.min(start as u16);
+    }
+}
+
+// A deletion maps both run endpoints through the same cut. An
+// insertion inside a styled span would split it, so use cells there.
+#[inline(never)]
+fn shift_runs(runs: &mut Vec<Run>, x: usize, n: usize, cols: usize, right: bool) -> bool {
+    let first = runs.partition_point(|r| usize::from(r.end) <= x);
+    if first == runs.len() {
+        return true;
+    }
+    if right {
+        if usize::from(runs[first].start) < x {
+            return false;
+        }
+        trim_runs(runs, cols - n);
+        for run in &mut runs[first..] {
+            run.start += n as u16;
+            run.end += n as u16;
+        }
+    } else {
+        let shift = |v: u16| {
+            if v <= x as u16 {
+                v
+            } else {
+                v.saturating_sub(n as u16).max(x as u16)
+            }
+        };
+        runs.retain_mut(|r| {
+            r.start = shift(r.start);
+            r.end = shift(r.end);
+            r.start < r.end
+        });
+    }
+    true
+}
+
+impl Cached {
+    fn materialize(&mut self, cells: &mut Vec<Cell>) {
+        let Some(view) = self.deferred.take() else {
+            return;
+        };
+        if let Some(view) = view.into_inner() {
+            *cells = view;
+        } else if let LiveText::Encoded(text) = &self.text {
+            decode_text(text, cells);
+        } else {
+            // The recycled backing cells are still blank.
+            for (cell, b) in cells.iter_mut().zip(self.text.bytes().iter().copied()) {
+                cell.c = char::from(b);
+            }
+            for run in &self.runs {
+                for cell in &mut cells[usize::from(run.start)..usize::from(run.end)] {
+                    cell.flags = run.flags;
+                    cell.style.clone_from(&run.style);
+                }
+            }
+        }
+    }
 }
 
 impl Line {
@@ -71,18 +196,38 @@ impl Line {
         if let Some(record) = &self.cached
             && let Some(view) = &record.deferred
         {
-            return view.get_or_init(|| ascii_cells(&record.text, &record.runs, self.cells.len()));
+            return view.get_or_init(|| match &record.text {
+                LiveText::Ascii(bytes) => ascii_cells(bytes, &record.runs, self.cells.len()),
+                LiveText::Encoded(text) => {
+                    let mut cells = vec![Cell::default(); self.cells.len()];
+                    decode_text(text, &mut cells);
+                    cells
+                }
+            });
         }
         &self.cells
     }
 
+    // Deferred ASCII cannot contain wide cells. Avoid expanding it for
+    // cursor damage on every read. Encoded rows can contain wide pairs.
+    fn width_cells(&self) -> &[Cell] {
+        if matches!(
+            &self.cached,
+            Some(Cached {
+                text: LiveText::Encoded(_),
+                deferred: Some(_),
+                ..
+            })
+        ) {
+            self.view()
+        } else {
+            &self.cells
+        }
+    }
+
     fn edit(&mut self) -> &mut Vec<Cell> {
-        if let Some(record) = &mut self.cached
-            && let Some(view) = record.deferred.take()
-        {
-            self.cells = view
-                .into_inner()
-                .unwrap_or_else(|| ascii_cells(&record.text, &record.runs, self.cells.len()));
+        if let Some(record) = &mut self.cached {
+            record.materialize(&mut self.cells);
         }
         self.cached = None;
         &mut self.cells
@@ -99,8 +244,10 @@ impl Line {
         if let Some(record) = &mut self.cached
             && *blank == Cell::default()
         {
-            if record.runs.is_empty() {
-                if record.text.len() == record.used {
+            if record.deferred.take().is_some() {
+                record.runs.clear();
+            } else if record.runs.is_empty() {
+                if record.text.bytes().len() == record.used {
                     for cell in &mut self.cells[..record.used] {
                         cell.c = ' ';
                     }
@@ -110,8 +257,6 @@ impl Line {
                         cell.flags = 0;
                     }
                 }
-            } else if record.deferred.take().is_some() {
-                record.runs.clear();
             } else {
                 let mut pos = 0;
                 for run in record.runs.drain(..) {
@@ -139,14 +284,86 @@ impl Line {
             record.text.clear();
             record.used = 0;
         } else {
-            self.cells.fill(blank.clone());
+            blank.fill_blanks(&mut self.cells);
             self.cached = (*blank == Cell::default()).then(Cached::default);
         }
         self.wrapped = false;
     }
 
-    /// Only overwrite an unstyled ASCII row in place. On a multibyte
-    /// row a column index need not be a byte offset.
+    // Insert into deferred ASCII without rotating a full row of cells.
+    // The suffix already has default styling, as do the inserted bytes.
+    fn insert_ascii(&mut self, x: usize, bytes: &[u8]) -> bool {
+        let Some(Cached {
+            text: LiveText::Ascii(text),
+            used,
+            runs,
+            deferred,
+        }) = &mut self.cached
+        else {
+            return false;
+        };
+        if !runs.is_empty() || (*used > 0 && deferred.is_none()) {
+            return false;
+        }
+        let end = x + bytes.len();
+        let keep = used.saturating_sub(x).min(self.cells.len() - end);
+        text.resize(end + keep, b' ');
+        text.copy_within(x..x + keep, end);
+        text[x..end].copy_from_slice(bytes);
+        *used = text.len();
+        *deferred = Some(OnceCell::new());
+        self.wrapped = false;
+        true
+    }
+
+    // Shift only the occupied suffix. Implicit blanks need no storage.
+    fn shift_ascii(&mut self, x: usize, n: usize, right: bool) -> bool {
+        let Some(Cached {
+            text: LiveText::Ascii(text),
+            used,
+            runs,
+            deferred,
+        }) = &mut self.cached
+        else {
+            return false;
+        };
+        if x >= *used {
+            self.wrapped = false;
+            return true;
+        }
+        if deferred.is_none() {
+            if !runs.is_empty() {
+                return false;
+            }
+            // A previous read may have expanded a plain ASCII prefix.
+            // Restore the blank backing cells once for subsequent edits.
+            for c in &mut self.cells[..*used] {
+                c.c = ' ';
+            }
+        }
+        if !runs.is_empty() && !shift_runs(runs, x, n, self.cells.len(), right) {
+            return false;
+        }
+        self.wrapped = false;
+        let end = x + n;
+        if right {
+            let keep = (*used - x).min(self.cells.len() - end);
+            text.resize(end + keep, b' ');
+            text.copy_within(x..x + keep, end);
+            text[x..end].fill(b' ');
+        } else {
+            let keep = used.saturating_sub(end);
+            if keep != 0 {
+                text.copy_within(end.., x);
+            }
+            text.truncate(x + keep);
+        }
+        *used = text.len();
+        *deferred = Some(OnceCell::new());
+        true
+    }
+
+    /// On a multibyte row a column index need not be a byte offset.
     fn print_cached(&mut self, x: usize, bytes: &[u8], pen: &Cell) -> bool {
         let Some(Cached {
             text,
@@ -158,36 +375,65 @@ impl Line {
             return false;
         };
         let styled = pen.flags != 0 || pen.style.is_some();
-        if (x < *used && (styled || !runs.is_empty()))
-            || (*used != text.len() && (styled || x < *used))
-        {
-            return false;
+        let end = x + bytes.len();
+        match text {
+            LiveText::Encoded(s) => {
+                if styled || x < *used {
+                    return false;
+                }
+                s.extend(std::iter::repeat_n(' ', x - *used));
+                s.push_str(str::from_utf8(bytes).expect("ASCII run"));
+            }
+            LiveText::Ascii(text) => {
+                if x < *used && (styled || !runs.is_empty()) {
+                    // A status update can replace its last colored field
+                    // in place, even when a read splits that field.
+                    let Some(view) = deferred else {
+                        return false;
+                    };
+                    if let Some(last) = runs.last()
+                        && end < usize::from(last.end)
+                    {
+                        if !styled {
+                            // A gap opened by ICH can precede a styled suffix.
+                            let index = runs.partition_point(|r| usize::from(r.end) <= x);
+                            if usize::from(runs[index].start) < end {
+                                return false;
+                            }
+                        } else if x < usize::from(last.start) || !last.matches_pen(pen) {
+                            return false;
+                        }
+                        view.take();
+                        text[x..end].copy_from_slice(bytes);
+                        return true;
+                    }
+                    view.take();
+                    trim_runs(runs, x);
+                }
+                if x >= *used {
+                    if x > *used {
+                        text.resize(x, b' ');
+                    }
+                    text.extend_from_slice(bytes);
+                } else {
+                    if text.len() < end {
+                        text.resize(end, b' ');
+                    }
+                    text[x..end].copy_from_slice(bytes);
+                }
+            }
         }
-        let Ok(new) = str::from_utf8(bytes) else {
-            return false;
-        };
-        let end = x + new.len();
-        if x >= *used {
-            if x > *used {
-                text.extend(std::iter::repeat_n(' ', x - *used));
-            }
-            text.push_str(new);
-        } else {
-            if text.len() < end {
-                text.extend(std::iter::repeat_n(' ', end - text.len()));
-            }
-            text.replace_range(x..end, new);
+        // At the left margin even a short styled run can start a log
+        // line. Keep its style once per run until a cell read or edit.
+        // Keep short labels elsewhere in the existing cell buffer.
+        let min_span = if x == 0 { 2 } else { 24 };
+        if *used == 0 && (bytes.len() >= min_span || (styled && x == 0)) {
+            *deferred = Some(OnceCell::new());
         }
         if styled {
-            // Reserve deferred expansion for spans covering much of the
-            // line. Editing a short label should never allocate a full row.
-            if *used == 0 && pen.style.is_some() && bytes.len() >= (self.cells.len() / 2).max(24) {
-                *deferred = Some(OnceCell::new());
-            }
             if let Some(last) = runs.last_mut()
                 && usize::from(last.end) == x
-                && last.flags == pen.flags
-                && last.style.as_ref().map(Rc::as_ptr) == pen.style.as_ref().map(Rc::as_ptr)
+                && last.matches_pen(pen)
             {
                 last.end = end as u16;
             } else {
@@ -283,6 +529,11 @@ struct Run {
 }
 
 impl Run {
+    fn matches_pen(&self, pen: &Cell) -> bool {
+        self.flags == pen.flags
+            && self.style.as_ref().map(Rc::as_ptr) == pen.style.as_ref().map(Rc::as_ptr)
+    }
+
     fn changes_text(&self) -> bool {
         self.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
             || self.style.as_ref().is_some_and(|s| !s.combining.is_empty())
@@ -391,8 +642,7 @@ impl<'a> super::TextCache<'a> {
 }
 
 // The same compact ASCII runs back both live redraws and archived rows.
-fn ascii_cells(text: &str, runs: &[Run], cols: usize) -> Vec<Cell> {
-    let bytes = text.as_bytes();
+fn ascii_cells(bytes: &[u8], runs: &[Run], cols: usize) -> Vec<Cell> {
     let mut cells = Vec::with_capacity(cols);
     let mut pos = 0;
     for run in runs {
@@ -577,7 +827,7 @@ impl Record {
         // Build cells in one pass over the runs instead of filling the
         // whole line with blanks, overlaying styles and decoding text.
         if self.text.len() == usize::from(used) {
-            let cells = ascii_cells(&self.text, &self.runs, cols);
+            let cells = ascii_cells(self.text.as_bytes(), &self.runs, cols);
             return Line {
                 cells,
                 wrapped: false,
@@ -694,12 +944,19 @@ impl Grid {
             pending_wrap: false,
             offset: 0,
             limit,
-            live: (0..rows).map(|_| Line::new(cols)).collect(),
+            // Fresh live rows have the same empty text as erased rows.
+            live: (0..rows)
+                .map(|_| Line {
+                    cached: Some(Cached::default()),
+                    ..Line::new(cols)
+                })
+                .collect(),
             history: VecDeque::new(),
             prefix: Prefix::default(),
             dictionary: glyphs::Dictionary::default(),
             predictor: None,
             hydration_cache: None,
+            live_rows_read: std::cell::Cell::new(false),
         }
     }
 
@@ -711,6 +968,7 @@ impl Grid {
         if let Some(row) = self.history.get(absolute) {
             return Cow::Owned(row.decode(self.cols, &self.dictionary).cells);
         }
+        self.live_rows_read.set(true);
         Cow::Borrowed(self.line(absolute - self.history.len()))
     }
 
@@ -742,11 +1000,11 @@ impl Grid {
             // boundaries as history. Edits invalidate the cached record.
             let line = self.live.get(absolute - self.history.len())?;
             let record = line.cached.as_ref()?;
-            if record.text.len() != record.used {
+            if record.text.bytes().len() != record.used {
                 return None;
             }
             (
-                record.text.as_str(),
+                record.text.text(),
                 &record.runs,
                 record.used,
                 None,
@@ -983,8 +1241,12 @@ impl Grid {
     }
 
     pub(super) fn starts_wide(&self, y: usize) -> bool {
-        // Deferred ASCII cannot carry either half of a wide glyph.
-        self.live[y].cells[0].flags & CellAttrs::WIDE_CHAR.bits() != 0
+        self.live[y].width_cells()[0].flags & CellAttrs::WIDE_CHAR.bits() != 0
+    }
+
+    #[inline]
+    pub(super) fn cursor_on_spacer(&self) -> bool {
+        self.live[self.y].width_cells()[self.x].flags & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
     }
 
     pub(super) fn line_has_content(&self, y: usize) -> bool {
@@ -992,17 +1254,125 @@ impl Grid {
         let row = &self.live[y];
         if let Some(record) = &row.cached
             && record.deferred.is_some()
-            && record.text.as_bytes().iter().any(|&b| b != b' ')
+            && record.text.bytes().iter().any(|&b| b != b' ')
         {
             return true;
         }
         row.view().iter().any(|cell| !cell.is_empty())
     }
 
+    pub(super) fn shift_ascii(&mut self, n: usize, right: bool) -> bool {
+        self.live[self.y].shift_ascii(self.x, n, right)
+    }
+
+    pub(super) fn shift_cells(&mut self, n: usize, right: bool, blank: Cell) {
+        use super::CellRead;
+        let (x, end) = (self.x, self.cols);
+        let line = &mut self.live[self.y];
+        line.wrapped = false;
+        let row = line.edit();
+        // Break both cuts before moving cells. Once the two surviving halves
+        // of *different* glyphs meet they look like a valid wide pair.
+        let cut = if right { end - n } else { x + n };
+        for col in [x, cut] {
+            if col > 0 && col < end && row[col].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
+                blank.fill_blanks(&mut row[col - 1..=col]);
+            }
+        }
+        if row[end - 1]
+            .attrs()
+            .contains(CellAttrs::LEADING_WIDE_CHAR_SPACER)
+        {
+            row[end - 1] = blank.clone();
+        }
+        // A medium-sized gap can be expensive to rotate on a wide row.
+        // Discard it first and move the surviving suffix once within the
+        // existing allocation. Small rotations are cheap, and filling a
+        // colored gap in place lets us reuse the background references.
+        // The crossover was 17 cells in the 80- and 240-column probes.
+        if blank.style.is_none() && n > 16 && n <= (end - x) / 3 {
+            if right {
+                row.truncate(end - n);
+                row.splice(x..x, std::iter::repeat_n(blank, n));
+            } else {
+                row.drain(x..x + n);
+                row.resize(end, blank);
+            }
+            return;
+        }
+        if right {
+            row[x..].rotate_right(n);
+            blank.fill_blanks(&mut row[x..x + n]);
+        } else {
+            row[x..].rotate_left(n);
+            blank.fill_blanks(&mut row[end - n..]);
+        }
+    }
+
+    pub(super) fn insert_ascii(&mut self, bytes: &[u8]) -> bool {
+        self.live[self.y].insert_ascii(self.x, bytes)
+    }
+
+    // A resize or a previous Unicode edit can leave an ASCII line
+    // stored as cells. EL gives us a short, known prefix to recover.
+    // Bound the extra scan by the size of the erase itself.
+    #[inline(never)]
+    pub(super) fn cache_erased_line(&mut self, y: usize, start: usize) {
+        let row = &mut self.live[y];
+        if start > self.cols - start {
+            return;
+        }
+        let prefix = &row.cells[..start];
+        let width = (CellAttrs::WIDE_CHAR | CellAttrs::SPACERS).bits();
+        if prefix.iter().any(|c| {
+            !(' '..='~').contains(&c.c)
+                || c.flags & width != 0
+                || c.style.as_ref().is_some_and(|s| !s.combining.is_empty())
+        }) {
+            return;
+        }
+        let mut record = Record::default();
+        record.write(prefix);
+        row.cells[..start].fill(Cell::default());
+        row.cached = Some(Cached {
+            text: LiveText::Ascii(record.text.into_bytes()),
+            used: start,
+            runs: record.runs,
+            deferred: Some(OnceCell::new()),
+        });
+    }
+
+    // EL after a short log line often clears only the untouched suffix.
+    // A shorter redraw can truncate deferred ASCII without creating cells.
+    pub(super) fn erase_cached(&mut self, y: usize, start: usize, end: usize) -> bool {
+        let row = &mut self.live[y];
+        let Some(record) = &mut row.cached else {
+            return false;
+        };
+        if start < record.used {
+            if end < record.used {
+                return false;
+            }
+            let (LiveText::Ascii(bytes), Some(view)) = (&mut record.text, &mut record.deferred)
+            else {
+                return false;
+            };
+            view.take();
+            bytes.truncate(start);
+            record.used = start;
+            trim_runs(&mut record.runs, start);
+        }
+        if end == self.cols {
+            row.wrapped = false;
+        }
+        true
+    }
+
     pub(super) fn erase_line(&mut self, y: usize, blank: &Cell) {
         self.live[y].erase(blank);
     }
 
+    #[inline]
     pub(super) fn print_cached(&mut self, y: usize, x: usize, bytes: &[u8], pen: &Cell) -> bool {
         debug_assert!(bytes.is_ascii());
         self.live[y].print_cached(x, bytes, pen)
@@ -1068,11 +1438,16 @@ impl Grid {
         self.live[y].wrapped = wrapped;
     }
 
-    fn push_history(&mut self, row: Saved) {
-        if self.prefix.len == self.history.len() && !row.wrapped {
+    #[inline]
+    fn extend_prefix(&mut self, len: usize, used: u16, wrapped: bool) {
+        if self.prefix.len == len && !wrapped {
             self.prefix.len += 1;
-            self.prefix.width = self.prefix.width.max(usize::from(row.used));
+            self.prefix.width = self.prefix.width.max(usize::from(used));
         }
+    }
+
+    fn push_history(&mut self, row: Saved) {
+        self.extend_prefix(self.history.len(), row.used, row.wrapped);
         self.history.push_back(row);
     }
 
@@ -1141,11 +1516,12 @@ impl Grid {
             if self.limit > 0
                 && let Some(record) = &row.cached
             {
-                if record.used == record.text.len() {
-                    self.save_ascii(&record.text, &record.runs, row.wrapped);
+                let text = record.text.text();
+                if record.used == text.len() {
+                    self.save_ascii(text, &record.runs, row.wrapped);
                 } else {
-                    let text = record.text.trim_end_matches(' ');
-                    let trimmed = record.text.len() - text.len();
+                    let text = text.trim_end_matches(' ');
+                    let trimmed = record.text.bytes().len() - text.len();
                     self.save_encoded(text, (record.used - trimmed) as u16, row.wrapped);
                 }
             } else if self.limit > 0 {
@@ -1188,7 +1564,13 @@ impl Grid {
         if count == 0 {
             return;
         }
-        self.live.make_contiguous()[top..bottom].rotate_right(count);
+        // Reverse index at the top margin can rotate the live ring
+        // without moving all the rows in a full-screen viewport.
+        if top == 0 && bottom == self.rows {
+            self.live.rotate_right(count);
+        } else {
+            self.live.make_contiguous()[top..bottom].rotate_right(count);
+        }
         for row in self.live.range_mut(top..top + count) {
             row.erase(blank);
         }

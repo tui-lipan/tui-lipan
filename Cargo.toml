@@ -76,7 +76,7 @@ codegen-units = 16
 lipan-match = "0.1.0"
 lipan-diff = { version = "0.1.1", optional = true }
 lipan-syntax = { version = "0.2.0", optional = true }
-lipan-vt = { version = "=0.1.0", path = "crates/lipan-vt", optional = true }
+lipan-vt = { version = "=0.1.1", path = "crates/lipan-vt", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 tempfile = { version = "3.27.0", optional = true }
 
@@ -201,9 +201,9 @@ syntax-syntect = ["dep:syntect"]
 syntax-extra = ["syntax-syntect", "dep:two-face"]
 markdown       = ["dep:pulldown-cmark"]
 terminal-core = ["dep:lipan-vt", "dep:lipan-pty", "dep:vte", "dep:memchr", "dep:getrandom"]
-terminal      = ["terminal-core", "dep:alacritty_terminal", "lipan-vt/alacritty"]
-# Shared capabilities do not choose an engine. The original feature names
-# keep enabling Alacritty for applications that rely on its default.
+# Native is the default. Keep Alacritty available for explicit selection.
+terminal      = ["terminal-rust", "dep:alacritty_terminal", "lipan-vt/alacritty"]
+# The original image and serialization features also include Alacritty.
 terminal-images = ["terminal", "terminal-core-images"]
 terminal-serde = ["terminal", "terminal-core-serde"]
 terminal-core-images = ["lipan-vt/image-placeholders", "terminal-core", "image", "dep:flate2", "dep:simd-adler32", "dep:tempfile"]
@@ -211,9 +211,9 @@ terminal-core-serde = ["lipan-vt/serde", "terminal-core", "dep:serde", "serde/rc
 # An opt-in libghostty-vt engine for `TerminalScreen` (needs Zig 0.17). The default engine is
 # unchanged.
 terminal-ghostty = ["terminal", "dep:ghostty-vt-sys"]
-# Experimental Rust grid and VT handler. Selection is explicit per screen.
-terminal-native = ["terminal", "terminal-rust"]
-# Alternative entry point. Cargo unifies this with any other requested engines.
+# Compatibility alias for applications that requested both engines.
+terminal-native = ["terminal"]
+# Native without requiring Alacritty.
 terminal-rust = ["terminal-core"]
 profiling-tracing = ["dep:tracing"]
 # Investigation-only allocation attribution hooks; see src/alloc_probe.rs.

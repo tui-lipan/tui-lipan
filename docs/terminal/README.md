@@ -2,15 +2,52 @@
 
 These experiments compare the Native, Alacritty and Ghostty engines behind the `Terminal`
 widget. Rozi is the client and server we used to test live sessions. Start with a topic
-below or [read the five logs in order](#experiment-logs).
+below or [read the logs in order](#experiment-logs).
 
-For a decision about making Native the default, use the [release criteria](../native-terminal-readiness.md).
+**Native passed the [extended qualification](experiments/extended-qualification.md)**
+on tui-lipan `849ffe5` and Rozi `02fdccf`. The framework now uses
+[Native by default](../widgets/terminal.md#native-engine). See the
+[release criteria](../native-terminal-readiness.md) for how to evaluate a candidate.
+
+The [independent Native audit](experiments/native-correctness-audit.md) shows where a restored
+screen diverged from a running session. The [repair results](experiments/native-replay-repairs.md)
+cover the fixes, the Rozi memory check and the remaining performance costs.
+The [default engine decision](experiments/default-engine-qualification.md)
+compares the repaired build on three platforms and shows how to reproduce
+the loss on reconnect. [Unicode recovery and loaded input](experiments/continuation-and-latency.md)
+covers the fix and shows what happened when all three benchmark slots ran Native.
+[Right-margin motion and input on lipan-pty](experiments/margin-and-pty-qualification.md)
+explains the next two cursor fixes and why loaded input blocked that build.
+[Wrapping over occupied text](experiments/occupied-margin-and-input.md)
+covers the lost character at the edge, a comparison with xterm on 492
+streams and the effect of sending a keystroke in one socket write.
+[Unicode rows and paired input latency](experiments/unicode-rows-and-latency.md)
+compares reading the viewport after every batch with letting rows scroll
+straight into history. It measures latency against each reference separately.
+[Rapid typing under compilation](experiments/rapid-input-under-load.md)
+follows up on the inconclusive comparison against Alacritty.
+
 “Adopted” means the idea ran in the cited revision. [#689](https://github.com/tui-lipan/tui-lipan/pull/689)
 restored review fixes that the original integration missed. The [before-and-after probes](experiments/production-qualification.md#what-reached-main-codex)
 show which behaviors changed on `main`. Repeat the relevant probe on the release commit
 before citing a shipping behavior.
 
 ## Parsing and ingestion
+
+For the standalone crate and the three integrated engines, start with the
+[standalone ingestion comparison](experiments/standalone-ingestion.md).
+It separates parser and grid throughput from the work done by the host.
+For small reads and output sent to a client, see
+[fragmented reads and output recording](experiments/fragmented-reads-and-recording.md).
+The follow-up measures standalone parsing, recording and live sessions separately.
+[Split reads and repeat commands](experiments/split-reads-and-repeats.md) compares
+tiny variable reads and measures the same progress bar sent two ways.
+[Insert mode and line redraws](experiments/insert-and-redraw.md) follows the two
+small-read losses and compares Bash editing under VT102 and xterm.
+[Character shifts and backspaces](experiments/character-shifts.md) shows why the
+length of a word and the size of a read can change the cost of the same Bash edit.
+[Rozi output and terminal row edits](experiments/output-pipeline.md) traces a gap
+between standalone playback and an attached client to the previous contents of the row.
 
 Why did an editor run slowly when a colorful build log was fast? In the original recordings,
 96–98% of Neovim's bytes went through the parser one byte at a time.
@@ -66,6 +103,13 @@ echo and complete history. [Reconnect by sequence number](experiments/unicode-an
 would require a client that still holds the previous session state.
 
 ## Input latency
+
+For a slow response under load, start with the
+[192-round comparison](experiments/rapid-input-under-load.md) and
+[compiler placement experiment](experiments/rapid-input-under-load.md#does-separating-the-compiler-workers-help).
+
+Use the [paired latency gate](../native-terminal-readiness.md#paired-latency-gate)
+to collect a new run or [check all six comparisons](experiments/extended-qualification.md#latency-results).
 
 For periodic stalls, see the [process discovery experiment](experiments/production-qualification.md#isolating-host-latency-codex)
 and the [recovered scan-window measurements](experiments/production-qualification.md#a-scan-window-peak-and-a-session-percentile-answer-different-questions).
@@ -125,6 +169,24 @@ original measurements, discarded ideas and reasons for each decision.
 | [Unicode, scrollback and replay](experiments/unicode-and-scrollback.md) | vt8–vt10 | What can we share or skip when storing and replaying history? |
 | [Native parsing and Rozi session transport](experiments/parser-and-session-transport.md) | vt11 | How quickly can a reattached user see output and type? |
 | [Reconnecting mid-character and speeding up Native](experiments/native-replay-and-throughput.md) | Audit follow-up | What happens when the next byte arrives, and how much does repeated input matter? |
+| [Reattachment and redraw](experiments/reattach-and-redraw.md) | Reconnect | What survives when a session reconnects mid-update? |
+| [Scrolling and Unicode replay](experiments/scrolling-and-unicode-replay.md) | Scrolling | What limits throughput and loaded key latency? |
+| [History search and resize](experiments/history-search-and-resize.md) | Long sessions | How do search results and wrapped rows survive resizing? |
+| [Standalone ingestion](experiments/standalone-ingestion.md) | Standalone crate | Where does lipan-vt gain or lose against rio-vt? |
+| [Fragmented reads and output recording](experiments/fragmented-reads-and-recording.md) | vt-boost | How much of a parser improvement reaches an attached Rozi client? |
+| [Split reads and repeat commands](experiments/split-reads-and-repeats.md) | vt-boost-next | Which streams benefit from batching, and where does Rio still lead? |
+| [Insert mode and line redraws](experiments/insert-and-redraw.md) | vt-boost-runs | When can moving text once per row speed up an attached client? |
+| [Character shifts and backspaces](experiments/character-shifts.md) | vt-boost-ich | How much does batching cursor moves help when editing a command line? |
+| [Rozi output and terminal row edits](experiments/output-pipeline.md) | vt-boost-pipeline | Why did the same Bash output run faster on a fresh line? |
+| [Native correctness audit](experiments/native-correctness-audit.md) | Independent review | What changes on the first input after reconnecting? |
+| [Replay, reflow and full captures](experiments/native-replay-repairs.md) | Audit follow-up | Does a reattached client match the original after the next command? |
+| [Default engine decision](experiments/default-engine-qualification.md) | Qualification | Which checks still block the switch after the replay repairs? |
+| [Unicode recovery and loaded input](experiments/continuation-and-latency.md) | Qualification follow-up | Does a character survive reconnect if its width changes, and can the latency test distinguish engines? |
+| [Right-margin motion and input on lipan-pty](experiments/margin-and-pty-qualification.md) | Cross-platform qualification | Does Native agree with xterm after indexing, and does it meet the input target on the new PTY stack? |
+| [Wrapping over occupied text](experiments/occupied-margin-and-input.md) | Compatibility and latency | Does a character survive a wide wrap, and how much does a smaller number of socket writes help? |
+| [Unicode rows and paired input latency](experiments/unicode-rows-and-latency.md) | Throughput and latency | When should Native expand Unicode rows, and how reliably can we measure a 10% latency gap? |
+| [Rapid typing under compilation](experiments/rapid-input-under-load.md) | Input latency | How much time goes to terminal processing, and does leaving CPU cores free help? |
+| [Extended qualification](experiments/extended-qualification.md) | Default engine decision | Did Native meet the release criteria with rapid, paced and burst input in one run? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the

@@ -1062,6 +1062,30 @@ fn widening_a_replacement_after_erase_matches_split_reads_and_replay() {
     }
 }
 
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn wide_wrap_preserves_an_occupied_margin_and_omits_blank_padding() {
+    // xterm 411 retains the 'a' at the margin in seed 25573. Only the
+    // empty margin in seed 33803 needs padding before the wrapped pair.
+    for (width, input, first, joined) in [
+        (4, "xyzab中\x1bM中", "xyza", "xyza中"),
+        (4, "ab木\x1b[4G文", "ab木", "ab木文"),
+        (4, "\x1b[?2027hab木\x1b[4G⚡", "ab木", "ab木⚡"),
+        (5, "\r\n 文AB\x1b[H文文猫猫", "文文", "文文猫猫B"),
+    ] {
+        let make = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, width, 20);
+        let mut live = make();
+        live.process_bytes(input.as_bytes());
+        let mut restored = make();
+        restored.process_bytes(&live.export_replay_bytes());
+        for screen in [&mut live, &mut restored] {
+            assert_eq!(screen.text_lines(0, 1)[0], first);
+            screen.resize(4, 16);
+            assert_eq!(screen.text_lines(0, 1)[0], joined);
+        }
+    }
+}
+
 /// Overwriting a wide glyph also changes the previous row's last cell:
 /// it is now an ordinary space needed to keep the replacement on its row.
 #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]

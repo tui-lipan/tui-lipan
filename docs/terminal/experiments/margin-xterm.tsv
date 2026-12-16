@@ -1,0 +1,141 @@
+seed	new	rows_json	cursor_0based	agreement	xterm_js
+703	0	"    \n0123\n4\nxyz\n"	3,3	native,alacritty,ghostty	native,alacritty,ghostty
+1637	1	"  a\n012\n34x\nyz\n"	3,2	native,alacritty,ghostty	native,alacritty,ghostty
+3496	0	"0xyzA\n\nBCxyz\n\n"	3,4	native,alacritty,ghostty	native,alacritty,ghostty
+3854	0	"\n40\n\n34\n"	2,0	-	-
+6337	1	"12\n3a\nb\u00e1\n\n"	3,1	native,alacritty,ghostty	-
+6825	0	"     z\n     C\n\n\n"	0,5	native,alacritty,ghostty	native,alacritty,ghostty
+8432	0	"\u732b\naxy\nzAB\n\n"	0,0	native,alacritty,ghostty	native
+8894	0	"aa012\n01234\n\u6587\n\n"	2,2	-	native
+9459	1	"xyz0\n1234\n\ud83e\udd13 a\nb\n"	3,1	native	native
+10813	1	"  A\nBC0\n123\n4\n"	3,1	native	native
+11610	0	"  \n\n\n\n"	1,0	native,alacritty,ghostty	native,alacritty,ghostty
+12020	1	"\nABC\n\u250c\u2500 \nxyz\n"	2,2	native,alacritty,ghostty	native,alacritty,ghostty
+13218	0	"   \u250c\u2500\u2510 \n0123401\n234\n\n"	0,0	native,alacritty,ghostty	-
+13411	0	"\nxyz\nab012\n34\n"	3,2	native,alacritty,ghostty	native,alacritty,ghostty
+13435	1	"\n   ax\nyz\n\n"	0,0	native	native
+13632	1	"bxyz\n\n ABC\naxy\n"	3,3	native	native
+13657	1	"    x\nyz   \nABC\n\n"	1,2	-	-
+14177	0	"\n\nABC\n\n"	2,3	native,alacritty,ghostty	native,alacritty,ghostty
+14328	0	"ABCxyz\u732b\n01234ab\n\n\n"	2,0	native,alacritty,ghostty	native
+15421	1	"xyz   a\nABC\ud83e\udd13AB\nC\n\n"	0,3	native	native
+17475	1	"01234\n  xyz\nab\n\n"	0,4	native	-
+18222	0	" 0\n4\n\na\n"	2,0	-	native
+18508	0	"   012\n340123\n4 \n\n"	2,0	native,alacritty,ghostty	native,alacritty,ghostty
+19640	0	"123\n  A\nBCa\nb\n"	3,1	native,alacritty,ghostty	native,alacritty,ghostty
+20418	0	"\n\n\n\u00e9\n"	3,1	native,alacritty,ghostty	native,alacritty,ghostty
+20629	0	"\n\nab\n\n"	2,2	native,alacritty,ghostty	native
+21634	1	" a   \n xy\u2600a\n\n\n"	0,0	native	native
+24070	0	"   0\n  01\n234\n\u4e2d\n"	3,0	-	native
+24444	0	"  AB\nC\u732b\n\u00e90x\nyza\n"	3,3	-	native
+24679	0	"\n\n\n         \n"	3,8	native,alacritty,ghostty	native,alacritty,ghostty
+25407	1	"  a\nbxy\nz01\n234\n"	3,2	native,alacritty,ghostty	native,alacritty,ghostty
+25573	0	"xyza\n\u4e2d \n\n\n"	0,0	-	alacritty,ghostty
+25604	1	"BCabyz\n\n    ab\n  C\n"	0,0	native	native
+25702	0	"\nxyz\n\n\n"	1,3	native,alacritty,ghostty	native,alacritty,ghostty
+26083	0	"\n\n a\n\n"	2,1	native,alacritty,ghostty	native,alacritty,ghostty
+26474	1	"xyz\n01234 \n\n\n"	1,5	native	-
+27771	0	"234AB\nC  xy\nzaba\na    \n"	3,1	native,alacritty,ghostty	native
+28083	0	" \n\n\n\n"	0,0	native,alacritty,ghostty	native,alacritty,ghostty
+28741	1	"01234\u4e2d\nyza0123\n4\n\n"	0,5	native	native
+29099	1	"4\u2592\n\u24090\n12\n34\n"	3,1	native	native
+29231	1	"aba\n01234\n\ud83e\udd13\n01234\n"	1,2	-	-
+29289	1	"      0\n 01234C\n\n\n"	1,6	native	native
+29687	0	"ay\nab\nab\nyz\n"	2,1	-	native
+29690	1	"      \u00e1\n     ab\n\n\n"	0,5	native	native
+29809	1	"\n012\n34\n\n"	2,2	-	-
+30075	1	"234\n\u4e2da\n34a\nb\n"	1,2	-	-
+30164	0	"abA ababB\nab\u4e2d\n\n\n"	1,2	-	native
+30779	1	"ABC\n4\n\n\n"	0,0	native	native
+32096	0	"  \u2600\n    \n\u4e2dxy\nz\n"	3,1	native,alacritty,ghostty	native
+32775	0	"xyz     0\n1234\n\n\n"	0,3	native,alacritty,ghostty	native,alacritty,ghostty
+33558	0	" \nxy\nz\n\n"	2,1	native,alacritty,ghostty	native
+33617	0	"\n\n\n\n"	2,4	native,alacritty,ghostty	native,alacritty,ghostty
+33803	0	"\u6587\u6587\n\u732b\u732bB\nab\n\n"	2,2	native,alacritty,ghostty	alacritty,ghostty
+34213	1	"       A\nBCABC ab\n\n\n"	0,0	native	native
+35124	0	"\nab\u6587\n\n\n"	1,2	native,alacritty,ghostty	native
+35234	0	"\u732b\n012\n\n\n"	2,0	native,alacritty,ghostty	native
+35679	1	"123\n4AB\nC\u2502\u2264\n\u2265\n"	0,0	-	-
+36146	1	" a\n x\nyz\nBC\n"	2,1	native	native
+36836	1	" Cab\u2600\n\nxyz01\n234\n"	0,0	native	native
+36852	0	"ABCAB\nC\n\n\u6587\n"	0,3	-	-
+37080	1	"ab\n\nxyz\n\n"	0,2	native	native
+37570	1	"     \u00e9 xy\nza a\n\n\n"	1,1	-	-
+37901	0	"ABC\n\u00e9\u00e9\u00e9ABCA\nBC\n\n"	2,2	native,alacritty,ghostty	native
+38038	1	"        A\nBCaxyz\n\n\n"	1,6	native	native
+39087	0	"\n\n\n\n"	0,0	native,alacritty,ghostty	native,alacritty,ghostty
+39120	1	"\ud83e\udd13\n012\n34\n \n"	3,1	native,alacritty,ghostty	native,alacritty,ghostty
+41202	1	"AB ab\nab\n\n\n"	0,4	-	-
+44449	1	"abxy\nzABC\n0123\n4\n"	3,1	native	native
+45043	1	"yzab  \n    xy\nz01234\n\n"	3,5	native	native
+45573	0	"aba\n\nabA\nBC\n"	3,2	native,alacritty,ghostty	native,alacritty,ghostty
+46741	1	" \u2592\n\u2592\u2592\n\u2592\u2409\n A\n"	0,1	native	native
+46770	1	"        a\nb ABC0123\n4\n\n"	2,3	native	native
+47065	1	"1234ABC0\n1234\n\n\n"	2,0	native	native
+47163	0	"ab\u2502\u2264\u2265\n\n\u2592\u4e2d\n\n"	1,2	-	-
+47385	1	"     \naaa  \nab\n\n"	1,3	native	native
+48078	1	"  x\n\u2600a \n \n\n"	2,1	native	native
+48466	0	"\nAB\n b\n 4\n"	2,1	native,alacritty,ghostty	native,alacritty,ghostty
+49291	0	"\n\n\n\n"	1,3	native,alacritty,ghostty	native,alacritty,ghostty
+49414	1	"   \u250c\u2500\u2510\n\n\n\n"	0,5	-	-
+49743	1	"    a\nab234\n  \n\n"	1,2	native	native
+51385	0	"ab\n\n\n\n"	2,0	native,alacritty,ghostty	native,alacritty,ghostty
+51957	0	"\n a\n\n\n"	2,0	native,alacritty,ghostty	native,alacritty,ghostty
+53930	1	"        x\nyzxyz\ud83e\udd13z\u00e1\n\n\n"	1,7	native	native
+55156	0	"\ud83e\udd13AB\nz \n\n\n"	2,0	-	-
+55743	0	"01234\n     x\nyzxyz\n\n"	2,5	native,alacritty,ghostty	native,alacritty,ghostty
+59027	0	"xyz\n\n       a\nxyz\n"	0,3	native,alacritty,ghostty	native,alacritty,ghostty
+59510	0	"\n\n\n\n"	0,0	native,alacritty,ghostty	native,alacritty,ghostty
+60475	1	"  a a\nbbab\u00e1\n\n\n"	0,3	native	native
+62456	0	" \nxyz \n\n\n"	1,4	native,alacritty,ghostty	native,alacritty,ghostty
+64326	0	"AB\nC \n\u2500\u2510\n\n"	0,0	native,alacritty,ghostty	native,alacritty,ghostty
+64336	1	"      a\n\n\n\n"	0,7	-	-
+64559	0	" \n        a\naba\n\n"	2,3	-	native
+68106	0	"       0\n\u00e1a\n\n\n"	1,2	native,alacritty,ghostty	native,alacritty,ghostty
+68939	0	"  a\nb\n 01\n234\n"	3,2	native,alacritty,ghostty	native,alacritty,ghostty
+69027	0	"\n\n\n\n"	0,1	-	-
+69400	0	"\n\n\n\n"	3,0	native,alacritty,ghostty	native,alacritty,ghostty
+69716	0	"\n\n     4\n\n"	2,5	native,alacritty,ghostty	native,alacritty,ghostty
+69921	1	"    \u00e9\n\u25920123\n4\n\n"	2,1	native	native
+71044	0	"a BC\ud83e\udd13\nxyz\n\n\n"	0,1	native,alacritty,ghostty	native,alacritty,ghostty
+71566	0	"\ud83e\udd13x\nyza\n012\n34\n"	3,2	native,alacritty,ghostty	native,alacritty,ghostty
+72130	1	"AB \n123\n4 \n\n"	0,2	native	native
+72698	0	"xyz\nABC\n\n\n"	1,3	native,alacritty,ghostty	native,alacritty,ghostty
+74368	1	"     xy\nz\n\n\n"	1,1	native,alacritty,ghostty	native,alacritty,ghostty
+74967	1	"       x\nyzxyz\u6587 \n\n\n"	1,0	native	native
+75786	1	"   A\nBCCa\n\n\n"	0,1	native	native
+77188	1	"        0\n1234xyz  \n\n\n"	1,7	native	native
+77247	1	"b\n   012\n340123\n4aba\n"	3,4	native	native
+77349	1	"  \u2592\nABC\n\u2592\n\n"	2,1	native	native
+77939	0	"\n\n\n\n"	1,2	native,alacritty,ghostty	native,alacritty,ghostty
+78665	1	"        A\nBCa234   \n\n\n"	2,0	native	native
+79924	0	"012340\nxyz\ud83e\udd13 \nABC\u00e1\n\n"	1,3	-	native
+80679	1	"xyz\naab\n\n\n"	0,2	native	native
+80876	0	"\nxyz 0\n1234\nABCa\n"	3,4	native,alacritty,ghostty	native
+81597	0	"\n\n\n\n"	0,1	native,alacritty,ghostty	native,alacritty,ghostty
+81783	0	"\n  a\n   \n\n"	2,2	-	-
+82370	0	"\n\n\n\n"	2,0	native,alacritty,ghostty	native,alacritty,ghostty
+82540	0	"\n\n\n\n"	2,0	native,alacritty,ghostty	native,alacritty,ghostty
+83147	1	"xyzx\nyz\u732b\n4ABC\n\n"	0,3	native	native
+84530	1	"\n       0\n1234xyz\n\n"	0,1	native	-
+84535	0	"ABC  \nxyz\u732b\n\u732b\n\n"	2,2	native,alacritty,ghostty	native
+85243	0	"b a \n\n\n\n"	0,0	native,alacritty,ghostty	native,alacritty,ghostty
+86217	0	" a\n\n\n\n"	1,0	native,alacritty,ghostty	native,alacritty,ghostty
+87434	0	"ab\n34A\nBC\n\n"	2,2	native,alacritty,ghostty	native
+89012	1	"    \u2592\nab ab\n\n\n"	1,2	native	native
+89236	1	"      0\n12ab012\n34\n  \u2600\n"	2,2	native	native
+89277	1	"      \na01234\n\n\n"	3,5	native	native
+89979	0	"\n\n      x\nyz\n"	3,2	native,alacritty,ghostty	native,alacritty,ghostty
+90610	0	"ab\n\n\n   \n"	0,2	native,alacritty,ghostty	native,alacritty,ghostty
+91037	1	"\n   a\n\n\n"	1,0	native,alacritty,ghostty	native,alacritty,ghostty
+92138	1	"ab    a\nbab234\u00e1\n\n\n"	0,1	native	native
+93159	0	"AC\n a\n a\nb\n"	0,1	native,alacritty,ghostty	native,alacritty,ghostty
+95352	0	"  \nxy\nz\u2600\n \n"	3,1	native,alacritty,ghostty	native,alacritty,ghostty
+95950	0	"    0\n1234\n\u732b\u732bx\nyz\n"	3,2	native,alacritty,ghostty	-
+96074	0	"ABCxyz\n     \u2600\nxyz\n\n"	3,0	native,alacritty,ghostty	native,alacritty,ghostty
+96105	0	"        a\nb\n\n\n"	1,1	native,alacritty,ghostty	native,alacritty,ghostty
+96968	1	"      a\nb01234\n\n\n"	1,6	native	native
+97101	1	"\nBC\u732b\n\n\n"	0,0	-	native
+97261	0	"  01\n234 \n\n\n"	1,3	native,alacritty,ghostty	native,alacritty,ghostty
+97682	0	"xyz\n123\nxyz\n\n"	2,2	-	native
+98696	1	"    a\naaa A\nBCa\n \n"	3,1	native	native

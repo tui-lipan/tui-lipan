@@ -123,7 +123,7 @@ pub(super) struct SgrEntry {
 }
 
 // Allocated by the first SGR that misses, so plain screens stay small.
-pub(super) type SgrCache = Option<Box<[SgrEntry; SGR_SLOTS]>>;
+pub(super) type SgrCache = Option<Box<[SgrEntry]>>;
 
 #[inline]
 fn sgr_key(params: &[u8]) -> [u64; 3] {
@@ -171,6 +171,20 @@ fn parse_u8(bytes: &[u8]) -> Option<u8> {
     }
 }
 
+// A color component has at most three digits. Require its exact terminator
+// so compound attributes, partial reads and invalid colors fall back to vte
+// or the complete SGR parser without consuming any of that sequence.
+#[inline]
+fn component(bytes: &[u8], end: u8) -> Option<(u8, &[u8])> {
+    let n = match bytes {
+        [_, b, ..] if *b == end => 1,
+        [_, _, b, ..] if *b == end => 2,
+        [_, _, _, b, ..] if *b == end => 3,
+        _ => return None,
+    };
+    Some((parse_u8(&bytes[..n])?, &bytes[n + 1..]))
+}
+
 /// An SGR whose first group is a plain reset produces the same pen from
 /// any unprotected pen without a hyperlink. Key only those on the blank pen.
 #[inline]
@@ -195,6 +209,53 @@ impl State {
             .is_none_or(|s| s.bg == CellColor::BACKGROUND && s.link.is_none())
     }
 
+    // A renderer often sends separate foreground and background changes
+    // before one glyph. No observer can see the intermediate pens. Intern
+    // only the final colors and leave flags and underline style intact.
+    pub(super) fn rgb_run<'a>(&mut self, mut bytes: &'a [u8]) -> Option<&'a [u8]> {
+        let pen = &self.screen.pen;
+        if pen
+            .style
+            .as_ref()
+            .is_some_and(|s| s.link.is_some() || !s.combining.is_empty())
+        {
+            return None;
+        }
+        let initial = (pen.fg(), pen.bg(), pen.underline_color());
+        let (mut fg, mut bg, mut underline) = initial;
+        let start = bytes.len();
+        while let [
+            0x1b,
+            b'[',
+            kind @ b'3'..=b'5',
+            b'8',
+            b';',
+            b'2',
+            b';',
+            tail @ ..,
+        ] = bytes
+            && let Some((r, rest)) = component(tail, b';')
+            && let Some((g, rest)) = component(rest, b';')
+            && let Some((b, rest)) = component(rest, b'm')
+        {
+            let color = CellColor::Rgb(r, g, b);
+            match kind {
+                b'3' => fg = color,
+                b'4' => bg = color,
+                _ => underline = Some(color),
+            }
+            bytes = rest;
+        }
+        if bytes.len() == start {
+            return None;
+        }
+        self.dcs.cancel_pending();
+        if (fg, bg, underline) != initial {
+            self.screen.pen.style = Some(self.intern_colors(fg, bg, underline));
+        }
+        Some(bytes)
+    }
+
     /// Dispatch a complete plain SGR exactly as vte and `csi_dispatch` would.
     #[inline]
     pub(super) fn apply_sgr(&mut self, params: &[u8]) {
@@ -211,6 +272,11 @@ impl State {
             self.screen.pen.style = None;
             return;
         }
+        self.apply_sgr_style(params);
+    }
+
+    // Keep the common reset small enough to inline in the run parser.
+    fn apply_sgr_style(&mut self, params: &[u8]) {
         if let Some(tail) = params.strip_prefix(b"38;5;")
             && let Some(idx) = parse_u8(tail)
             && self.screen.pen.style.as_ref().is_none_or(|s| {
@@ -254,8 +320,7 @@ impl State {
             self.screen.pen.style.clone_from(&entry.to.style);
             return;
         }
-        // Keep the lookup key and source pen across a miss. Gradients
-        // can miss on every character.
+        // Keep the lookup key and source pen across a miss.
         let from = pen.clone();
         self.sgr_bytes(params);
         self.remember_sgr(from, key, slot);
@@ -271,10 +336,13 @@ impl State {
         {
             return;
         }
-        // Two-way set: the previous occupant moves to the other way.
-        let cache = self
-            .sgr_cache
-            .get_or_insert_with(|| Box::new(std::array::from_fn(|_| SgrEntry::default())));
+        // Initialize on the heap to avoid a 14 KiB temporary array on
+        // the first miss. The previous occupant moves to the other way.
+        let cache = self.sgr_cache.get_or_insert_with(|| {
+            std::iter::repeat_with(SgrEntry::default)
+                .take(SGR_SLOTS)
+                .collect()
+        });
         cache.swap(slot, slot ^ 1);
         let entry = &mut cache[slot];
         entry.key = key;
@@ -291,15 +359,43 @@ impl State {
         if style.link.is_some() || !style.combining.is_empty() {
             return Some(Rc::new(style));
         }
-        if let Some(old) = self.styles.iter().find(|old| ***old == style) {
-            return Some(old.clone());
+        Some(self.intern_colors(style.fg, style.bg, style.underline))
+    }
+
+    fn intern_colors(
+        &mut self,
+        fg: CellColor,
+        bg: CellColor,
+        underline: Option<CellColor>,
+    ) -> Rc<Style> {
+        if let Some(old) = self
+            .styles
+            .iter()
+            .find(|old| old.fg == fg && old.bg == bg && old.underline == underline)
+        {
+            return old.clone();
         }
-        let shared = Rc::new(style);
-        if self.styles.len() == 16 {
-            self.styles.remove(0);
-        }
+        // An intermediate style between adjacent SGR sequences may
+        // never reach the grid. Reuse its allocation on eviction.
+        let evicted = (self.styles.len() == 16).then(|| self.styles.remove(0));
+        let shared = if let Some(mut old) = evicted
+            && let Some(style) = Rc::get_mut(&mut old)
+        {
+            debug_assert!(style.link.is_none() && style.combining.is_empty());
+            style.fg = fg;
+            style.bg = bg;
+            style.underline = underline;
+            old
+        } else {
+            Rc::new(Style {
+                fg,
+                bg,
+                underline,
+                ..Style::default()
+            })
+        };
         self.styles.push(shared.clone());
-        Some(shared)
+        shared
     }
 
     pub(super) fn blank(&mut self) -> Cell {

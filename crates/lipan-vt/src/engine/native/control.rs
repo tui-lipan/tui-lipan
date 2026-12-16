@@ -42,6 +42,36 @@ impl Default for SavedModes {
     }
 }
 
+impl SavedModes {
+    pub(super) fn write(&self, writer: &mut impl std::io::Write) -> std::io::Result<()> {
+        let defaults = Self::default();
+        let mut save = |code, enabled| {
+            crate::replay::write_dec_mode(writer, code, enabled)?;
+            write!(writer, "\x1b[?{code}s")?;
+            crate::replay::write_dec_mode(writer, code, !enabled)
+        };
+        for code in [1, 7, 25, 66, 1004, 1005, 1006, 1015, 1016, 2004] {
+            let Some(flag) = private_flag(code) else {
+                continue;
+            };
+            if self.flags.contains(flag) != defaults.flags.contains(flag) {
+                save(code, self.flags.contains(flag))?;
+            }
+        }
+        if self.origin {
+            save(6, true)?;
+        }
+        if !self.alternate_scroll {
+            save(1007, false)?;
+        }
+        if let Some(blink) = self.blink {
+            save(12, blink)?;
+            writer.write_all(b"\x1b[0 q")?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn no_params(params: &Params) -> bool {
     let mut iter = params.iter();
     match iter.next() {
@@ -122,18 +152,22 @@ impl State {
             // Mode 1049 always saves the active cursor and clears the alternate screen,
             // even when already on it (e.g. `CSI ? 47 h ... CSI ? 1049 h` or repeated `1049h`).
             self.save();
-            if alt {
-                self.clear(2);
-                self.step.grid_mutated = true;
-                self.damage.mark_full();
-                return;
+            if !alt {
+                // Both grids resize together. Reuse the alternate grid (no
+                // history), resetting its saved cursor and keyboard stack.
+                self.other.saved = SavedCursor::default();
+                self.other.keyboard.clear();
+                self.other.keys = 0;
+                self.copy_cursor_to_other();
+                self.swap();
+                self.alt_saved_primary = true;
             }
-            self.other = Screen::new(self.config, 0);
-            self.copy_cursor_to_other();
-            self.swap();
-            self.alt_saved_primary = true;
-            if self.screen.pen.bg() != CellColor::BACKGROUND {
-                self.clear(2);
+            self.clear(2);
+            // First entry transfers the primary cursor, including any
+            // deferred advance. Clearing an already active alternate
+            // screen cancels its pending wrap just like ED 2.
+            if alt {
+                self.screen.grid.pending_wrap = false;
             }
             self.step.grid_mutated = true;
             self.damage.mark_full();
@@ -367,8 +401,21 @@ impl State {
             }
             'b' => {
                 if let Some(c) = self.last {
-                    for _ in 0..n {
-                        self.put(c);
+                    // REP is commonly used to fill a row. A printable ASCII
+                    // run can use the same style, wrap and damage handling as
+                    // literal text, without allocating for the repeat count.
+                    if n >= 8 && matches!(c, ' '..='~') {
+                        let block = [c as u8; 256];
+                        let mut remaining = n;
+                        while remaining > 0 {
+                            let len = remaining.min(block.len());
+                            self.print_ascii(&block[..len]);
+                            remaining -= len;
+                        }
+                    } else {
+                        for _ in 0..n {
+                            self.put(c);
+                        }
                     }
                 }
             }
@@ -404,10 +451,14 @@ impl<O: EngineObserver> Dispatch<'_, O> {
             // Cursor visibility alone has no program-mode or pointer
             // side effects. Preserve private CSI anchor ordering.
             self.anchor();
+            self.state.width_recovery = None;
             self.state.private(25, *action == b'h');
             return true;
         }
-        if !matches!(action, b'A'..=b'M' | b'X' | b'f' | b'r') {
+        if !matches!(
+            action,
+            b'@'..=b'M' | b'P' | b'S' | b'T' | b'X' | b'b' | b'f' | b'r'
+        ) {
             return false;
         }
         // Match vte's zero defaults and saturating numeric parameters.
@@ -433,6 +484,7 @@ impl<O: EngineObserver> Dispatch<'_, O> {
         };
         self.print_pending();
         self.state.dcs.cancel_pending();
+        self.state.width_recovery = None;
         self.state.edit(char::from(*action), a, b);
         true
     }
@@ -472,6 +524,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
 
     fn hook(&mut self, params: &Params, inter: &[u8], ignore: bool, action: char) {
         self.print_pending();
+        self.state.width_recovery = None;
         self.state.dcs.hook(params, inter, ignore, action);
     }
 
@@ -487,17 +540,17 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
         self.print_pending();
         self.state.dcs.cancel_pending();
         let s = &mut *self.state;
+        // The image scanner can inject CAN after a held OSC terminator.
+        // Cancelling that escape does not move or commit the last glyph.
+        if byte != 0x18 {
+            s.width_recovery = None;
+        }
         match byte {
             7 => s.bells = s.bells.saturating_add(1),
             8 => s.relative(0, -1),
             9 => s.tab(1, true, true),
-            10..=12 => {
-                s.index(true);
-                if s.newline {
-                    s.relative(0, -(s.screen.grid.x as isize));
-                }
-            }
-            13 => s.relative(0, -(s.screen.grid.x as isize)),
+            10..=12 => s.line_feed(),
+            13 => s.carriage_return(),
             14 => s.screen.charset = 1,
             15 => s.screen.charset = 0,
             _ => {}
@@ -515,6 +568,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
         }
         self.semantic().esc_dispatch(inter, false, b);
         let s = &mut *self.state;
+        s.width_recovery = None;
         match (inter, b) {
             (b"", b'7') => s.save(),
             (b"", b'8') => s.restore(),
@@ -522,7 +576,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             (b"", b'D') => s.index(true),
             (b"", b'E') => {
                 s.index(true);
-                s.relative(0, -(s.screen.grid.x as isize));
+                s.carriage_return();
             }
             (b"", b'M') => s.index(false),
             (b"", b'H') => s.tabs[s.screen.grid.x] = true,
@@ -579,6 +633,9 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             self.anchor();
         }
         let s = &mut *self.state;
+        if action != 'm' {
+            s.width_recovery = None;
+        }
         let mut args = params.iter().map(|p| p[0]);
         let a = args.next().unwrap_or(0);
         let b = args.next().unwrap_or(0);

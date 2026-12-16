@@ -10,6 +10,26 @@ enum RowMotion {
     ScrollDown,
 }
 
+impl Cell {
+    // Erasing a colored line often keeps its existing background.
+    // Avoid cloning and dropping a reference to the same style per cell.
+    pub(super) fn fill_blanks(&self, cells: &mut [Cell]) {
+        if let Some(style) = &self.style {
+            for cell in cells {
+                cell.c = ' ';
+                cell.flags = 0;
+                if !cell.style.as_ref().is_some_and(|s| Rc::ptr_eq(s, style)) {
+                    cell.style = Some(Rc::clone(style));
+                }
+            }
+        } else {
+            for cell in cells {
+                *cell = Cell::default();
+            }
+        }
+    }
+}
+
 impl State {
     #[inline]
     fn damage(&mut self, y: usize, left: usize, right: usize) {
@@ -89,6 +109,9 @@ impl State {
 
     pub(super) fn index(&mut self, down: bool) {
         let grid = &mut self.screen.grid;
+        // IND, RI and line feeds move once at the physical column.
+        // A pending advance would move the next print a second time.
+        grid.pending_wrap = false;
         if down && grid.y + 1 == self.bottom {
             self.move_rows(self.top, self.bottom, 1, RowMotion::Advance);
         } else if !down && grid.y == self.top {
@@ -109,6 +132,20 @@ impl State {
         };
         grid.x = col.min(grid.cols - 1);
         grid.pending_wrap = false;
+    }
+
+    pub(super) fn line_feed(&mut self) {
+        self.width_recovery = None;
+        self.index(true);
+        if self.newline {
+            self.carriage_return();
+        }
+    }
+
+    pub(super) fn carriage_return(&mut self) {
+        self.width_recovery = None;
+        self.screen.grid.x = 0;
+        self.screen.grid.pending_wrap = false;
     }
 
     pub(super) fn relative(&mut self, dy: isize, dx: isize) {
@@ -135,7 +172,6 @@ impl State {
                 g.set_wrapped(y, true);
             }
             g.x = 0;
-            g.pending_wrap = false;
             if at_margin {
                 self.damage(y, x, x);
             }
@@ -235,6 +271,7 @@ impl State {
             && self.screen.pen.style.is_none()
             && let Some(end) = grid.append_letters(text)
         {
+            self.width_recovery = None;
             self.last = text.chars().next_back();
             let (x, y) = (grid.x, grid.y);
             self.end_run(end);
@@ -267,6 +304,7 @@ impl State {
             let mut end = x;
             let mut fallback = None;
             if !grid.pending_wrap {
+                let wrapped = grid.wrapped(grid.history_size() + y);
                 let cells = grid.line_mut(y);
                 while let Some(c) = chars.next() {
                     let width = if c.is_ascii() {
@@ -338,6 +376,11 @@ impl State {
                         || end + width > cells.len()
                         || cells[end].flags & WIDE != 0
                         || width == 2 && cells[end + 1].flags & WIDE != 0
+                        // A width change on a blank needs only the live
+                        // cell. Save overwritten content on the scalar path.
+                        || width == 2 && clustered
+                            && (cells[end + 1] != Cell::default() || wrapped && end + 2 == cells.len())
+                            && cluster::can_shrink(c)
                     {
                         fallback = Some(c);
                         break;
@@ -359,8 +402,7 @@ impl State {
                     end += width;
                 }
                 if clustered && end > x {
-                    // A following VS15 may need the preceding scalar
-                    // when the last cell has no combining suffix.
+                    self.width_recovery = None;
                     self.last = Some(cells[head].c);
                 }
             } else {
@@ -378,13 +420,52 @@ impl State {
         }
     }
 
+    // In insert mode, shifting once per character repeatedly moves the
+    // same suffix. Shift once per row instead. The two cuts of shift()
+    // clear any split wide glyphs before the inserted cells are written.
+    fn insert_ascii(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            if self.screen.grid.pending_wrap {
+                self.wrap();
+            }
+            let g = &self.screen.grid;
+            let (x, y, cols) = (g.x, g.y, g.cols);
+            if x + 1 == cols {
+                self.put(char::from(bytes[0]));
+                bytes = &bytes[1..];
+                continue;
+            }
+            let n = bytes.len().min(cols - x);
+            if self.screen.pen == Cell::default() && self.screen.grid.insert_ascii(&bytes[..n]) {
+                self.damage(y, x.saturating_sub(1), cols - 1);
+            } else {
+                self.shift(n, true);
+                let pen = &self.screen.pen;
+                let cells = &mut self.screen.grid.line_mut(y)[x..x + n];
+                for (cell, &b) in cells.iter_mut().zip(bytes) {
+                    cell.c = char::from(b);
+                    cell.flags = pen.flags;
+                    cell.style.clone_from(&pen.style);
+                }
+            }
+            self.last = Some(char::from(bytes[n - 1]));
+            self.end_run(x + n);
+            bytes = &bytes[n..];
+        }
+    }
+
     // A contiguous overwrite needs only one row lookup and one damage
     // span. Fall back to the scalar path at either half of a wide glyph.
     pub(super) fn print_ascii(&mut self, mut bytes: &[u8]) {
-        if self.insert || self.screen.charsets[self.screen.charset] {
+        self.width_recovery = None;
+        if self.screen.charsets[self.screen.charset] {
             for &b in bytes {
                 self.put(char::from(b));
             }
+            return;
+        }
+        if self.insert {
+            self.insert_ascii(bytes);
             return;
         }
         while !bytes.is_empty() {
@@ -423,13 +504,25 @@ impl State {
 
     #[inline]
     pub(super) fn put(&mut self, mut c: char) {
-        let previous = self.last.replace(c);
-        let mut width = if c.is_ascii() {
+        self.last = Some(c);
+        if let Some(recovery) = self.width_recovery.take()
+            && c == '\u{fe0e}'
+            && self.grapheme_clustering
+        {
+            let (base, pen) = self.restore_wide(*recovery);
+            // An intervening SGR or OSC 8 changes the next glyph's pen.
+            let next_pen = std::mem::replace(&mut self.screen.pen, pen);
+            self.place(base, 1);
+            self.combine(c, self.previous_column());
+            self.screen.pen = next_pen;
+            return;
+        }
+        let width = if c.is_ascii() {
             1
         } else {
             let Some(mut w) = c.width() else { return };
             if self.grapheme_clustering {
-                if self.extend_cluster(c, previous) || w == 0 {
+                if self.extend_cluster(c) || w == 0 {
                     return;
                 }
                 // A regional indicator begins a two-column flag, even
@@ -449,6 +542,13 @@ impl State {
         if self.screen.charsets[self.screen.charset] {
             c = vte::ansi::StandardCharset::SpecialCharacterAndLineDrawing.map(c);
         }
+        if width == 2 && self.grapheme_clustering && cluster::can_shrink(c) {
+            self.remember_wide(c);
+        }
+        self.place(c, width);
+    }
+
+    fn place(&mut self, mut c: char, mut width: usize) {
         // Insert mode shifts the input row only. A wide glyph forced to
         // the next row must not shift a second row of application text.
         if self.insert && self.screen.grid.x + width < self.screen.grid.cols {
@@ -465,7 +565,17 @@ impl State {
                 width = 1;
                 c = char::REPLACEMENT_CHARACTER;
             } else if self.flags.contains(ModeFlags::LINE_WRAP) {
-                self.write(' ', CellAttrs::LEADING_WIDE_CHAR_SPACER);
+                // A glyph that cannot fit starts on the next row. Only a
+                // blank margin is padding. Keep any existing character or
+                // the trailing half of a wide pair for copying and reflow.
+                let grid = &self.screen.grid;
+                let margin = &grid.line(grid.y)[grid.x];
+                if margin.c == ' '
+                    && !margin.attrs().contains(CellAttrs::WIDE_CHAR_SPACER)
+                    && margin.zerowidth().is_empty()
+                {
+                    self.write(' ', CellAttrs::LEADING_WIDE_CHAR_SPACER);
+                }
                 self.wrap();
             } else {
                 self.screen.grid.pending_wrap = true;
@@ -552,32 +662,13 @@ impl State {
         let grid = &mut self.screen.grid;
         let (x, y, end) = (grid.x, grid.y, grid.cols);
         let n = n.min(end - x);
-        let row = grid.line_mut(y);
-        // Break both cuts before rotating. Once the two surviving halves
-        // of *different* glyphs meet they look like a valid wide pair.
-        let cut = if right { end - n } else { x + n };
-        for col in [x, cut] {
-            if col > 0 && col < end && row[col].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
-                row[col - 1..=col].fill(blank.clone());
-            }
-        }
-        if row[end - 1]
-            .attrs()
-            .contains(CellAttrs::LEADING_WIDE_CHAR_SPACER)
-        {
-            row[end - 1] = blank.clone();
-        }
-        if right {
-            row[x..].rotate_right(n);
-            row[x..x + n].fill(blank);
-        } else {
-            row[x..].rotate_left(n);
-            row[end - n..].fill(blank);
-        }
-        grid.set_wrapped(y, false);
         self.step.grid_mutated = true;
         self.damage
             .add_row(y + grid.offset, x.saturating_sub(1), end - 1, grid.rows);
+        if blank.style.is_none() && grid.shift_ascii(n, right) {
+            return;
+        }
+        grid.shift_cells(n, right, blank);
     }
 
     /// DECSEL/DECSED operate in place. In particular DECSED 2 must
@@ -614,6 +705,10 @@ impl State {
             self.damage_cells(y, start, end - 1);
             return;
         }
+        if !selective && blank.style.is_none() && grid.erase_cached(y, start, end) {
+            self.damage_cells(y, start, end - 1);
+            return;
+        }
         let row = grid.line_mut(y);
         let start = if row[start].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
             start.saturating_sub(1)
@@ -634,18 +729,21 @@ impl State {
                 let attrs = row[col].attrs();
                 let next = (col + 1 + usize::from(attrs.contains(CellAttrs::WIDE_CHAR))).min(end);
                 if !attrs.contains(CellAttrs::PROTECTED) {
-                    row[col..next].fill(blank.clone());
+                    blank.fill_blanks(&mut row[col..next]);
                     erased_last = next == end;
                 }
                 col = next;
             }
             erased_last
         } else {
-            row[start..end].fill(blank);
+            blank.fill_blanks(&mut row[start..end]);
             true
         };
         if clear_wrap && end == grid.cols {
             grid.set_wrapped(y, false);
+            if !selective && blank.style.is_none() {
+                grid.cache_erased_line(y, start);
+            }
         }
         // An erase leaves the preceding wrap intact. Its padding is
         // structural until a replacement is actually written here.

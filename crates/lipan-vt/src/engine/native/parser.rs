@@ -1,7 +1,7 @@
 //! Bound vte's growable OSC buffer even when a child never ends the string.
-//! Route only known printable runs around vte. Keep fragmented sequences in vte.
+//! Route printable runs and complete controls around vte only in Ground.
 use super::{Dispatch, EngineObserver};
-use vte::Parser;
+use vte::{Parser, Perform};
 
 const MAX_OSC_BYTES: usize = 4 * 1024 * 1024;
 /// Longest escape sequence carried over to the next read.
@@ -9,6 +9,8 @@ pub(super) const STASH: usize = 64;
 /// The shortest read for which the styled history batch pays its setup.
 /// Shorter reads print their few records directly.
 const MIN_BATCH_BYTES: usize = 256;
+/// The shortest read considered for batching plain lines.
+pub(super) const MIN_LINE_BATCH_BYTES: usize = 512;
 
 #[derive(Default)]
 pub(super) struct BoundedParser {
@@ -18,7 +20,7 @@ pub(super) struct BoundedParser {
     needs_probe: bool,
     escape: bool,
     osc: Option<usize>,
-    // An escape sequence cut by the end of a read, never shown to vte.
+    // A scalar or escape sequence cut by the end of a read, never shown to vte.
     pub(super) stash: Vec<u8>,
 }
 
@@ -32,6 +34,101 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
         .map_or(previous, |b| b == 0x1b)
 }
 
+// Check RIS and DECRST. Stop looking back at the previous final
+// byte, even across a read boundary, so each byte is scanned at most once.
+pub(super) fn sync_end(held: &[u8], input: &[u8]) -> Option<usize> {
+    // A private reset needs '?' and RIS needs ESC c. Skip prose and
+    // ordinary SGR runs in bulk instead of visiting every 'l' and 'c'.
+    // A split reset may have its '?' in the previous read, so check the
+    // prefix before the first fresh escape with the full scanner.
+    if input.len() >= 128 {
+        let start = if held.is_empty() {
+            0
+        } else {
+            let at = memchr::memchr(0x1b, input).unwrap_or(input.len());
+            if let Some(end) = scan_reset(held, &input[..at]) {
+                return Some(end);
+            }
+            at
+        };
+        let rest = &input[start..];
+        let private = memchr::memchr(b'?', rest).unwrap_or(rest.len());
+        if let Some(at) = memchr::memmem::find(&rest[..private], b"\x1bc") {
+            return Some(start + at + 2);
+        }
+        if private == rest.len() {
+            return None;
+        }
+        // Keep ESC [ together with the common single-mode reset. A
+        // combined or fragmented reset still needs the full dispatch.
+        let offset = start + private.saturating_sub(2);
+        return scan_reset(&input[start..offset], &input[offset..]).map(|end| offset + end);
+    }
+    scan_reset(held, input)
+}
+
+fn scan_reset(held: &[u8], input: &[u8]) -> Option<usize> {
+    memchr::memchr2_iter(b'l', b'c', input)
+        .find(|&at| {
+            let previous = input[..at].last().or_else(|| held.last()).copied();
+            if input[at] == b'c' {
+                return previous == Some(0x1b);
+            }
+            // In ordinary prose most occurrences of l cannot finish a
+            // private mode reset. Avoid searching for an introducer then.
+            if !matches!(
+                previous,
+                Some(b'0'..=b'9' | b';' | b':' | 0..=0x1f | 0x7f..=0xff)
+            ) {
+                return false;
+            }
+            if input[..at].ends_with(b"\x1b[?2026") {
+                return true;
+            }
+            let mut tail = held.iter().chain(&input[..at]).rev().copied().enumerate();
+            if !matches!(
+                tail.find(|&(_, b)| matches!(b, 0x1b | 0x40..=0x7e)),
+                Some((_, b'['))
+            ) {
+                return false;
+            }
+            let Some((offset, 0x1b)) = tail.find(|&(_, b)| matches!(b, 0x1b | 0x20..=0x7e)) else {
+                return false;
+            };
+            // Let vte handle combined resets, parameter overflow, subparameters
+            // and cancellation exactly as in the actual control dispatch.
+            let len = offset + 1;
+            let mut parser = Parser::new();
+            let mut reset = SyncReset(false);
+            if len > at {
+                parser.advance(&mut reset, &held[held.len() - (len - at)..]);
+            }
+            parser.advance(&mut reset, &input[at.saturating_sub(len)..=at]);
+            reset.0
+        })
+        .map(|at| at + 1)
+}
+
+struct SyncReset(bool);
+
+impl Perform for SyncReset {
+    fn csi_dispatch(&mut self, params: &vte::Params, inter: &[u8], ignore: bool, action: char) {
+        self.0 = !ignore && inter == b"?" && action == 'l' && params.iter().any(|p| p[0] == 2026);
+    }
+}
+
+fn backspaces(bytes: &[u8]) -> usize {
+    let mut n = 0;
+    for &word in bytes.as_chunks::<8>().0 {
+        let diff = u64::from_le_bytes(word) ^ u64::from_le_bytes([8; 8]);
+        if diff != 0 {
+            return n + diff.trailing_zeros() as usize / 8;
+        }
+        n += 8;
+    }
+    n + bytes[n..].iter().take_while(|&&b| b == 8).count()
+}
+
 // Scan complete words of ASCII in long runs. For each low seven-bit
 // byte, adding 1 detects DEL, adding 96 detects the printable range.
 // The high bit of the original byte excludes non-ASCII and any carry
@@ -39,13 +136,14 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
 #[inline]
 fn ascii_prefix(bytes: &[u8]) -> usize {
     let mut i = 0;
-    if bytes.len() >= 16 && (32..127).contains(&bytes[0]) {
+    if bytes.len() >= 8 && (32..127).contains(&bytes[0]) {
         for &chunk in bytes.as_chunks::<8>().0 {
-            let b = u64::from_ne_bytes(chunk);
+            let b = u64::from_le_bytes(chunk);
             let invalid =
                 b | b.wrapping_add(0x0101010101010101) | !b.wrapping_add(0x6060606060606060);
-            if invalid & 0x8080808080808080 != 0 {
-                break;
+            let mask = invalid & 0x8080808080808080;
+            if mask != 0 {
+                return i + (mask.trailing_zeros() / 8) as usize;
             }
             i += 8;
         }
@@ -56,9 +154,35 @@ fn ascii_prefix(bytes: &[u8]) -> usize {
         .count()
 }
 
-/// A proper prefix of a sequence that `ground_step` accepts, other than OSC.
+/// Record the printable run length before each CR, LF or CRLF. Keep the whole
+/// read on the normal parser path if it contains other controls, non-ASCII
+/// bytes, or more line breaks than fit in the caller's scratch space.
+#[inline]
+pub(super) fn short_ascii<'a>(mut bytes: &[u8], runs: &'a mut [u16]) -> Option<&'a [u16]> {
+    if !(1..MIN_LINE_BATCH_BYTES).contains(&bytes.len()) || bytes[0] == 0x1b {
+        return None;
+    }
+    let mut count = 0;
+    loop {
+        let n = ascii_prefix(bytes);
+        if n == bytes.len() {
+            return Some(&runs[..count]);
+        }
+        bytes = match &bytes[n..] {
+            [b'\r', b'\n', rest @ ..] | [b'\r' | b'\n', rest @ ..] => rest,
+            _ => return None,
+        };
+        *runs.get_mut(count)? = n as u16;
+        count += 1;
+    }
+}
+
+/// A truncated UTF-8 scalar or a prefix of a ground control other than OSC.
 pub(super) fn partial(bytes: &[u8]) -> bool {
     match bytes {
+        [0xc2..=0xf4, ..] if bytes.len() <= 3 => {
+            str::from_utf8(bytes).is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+        }
         [0x1b] => true,
         [0x1b, b' '..=b'/'] => true,
         [0x1b, b'[', rest @ ..] => {
@@ -173,30 +297,181 @@ impl BoundedParser {
         self.feed(p, input, false);
     }
 
-    /// Complete an escape sequence that the previous read cut short and
+    // A cut scalar followed by another cut scalar is common on tiny
+    // reads. Keep that suffix in the same buffer for the next read.
+    fn printable_prefix(state: &mut super::State, buffer: &[u8]) -> Option<usize> {
+        let text = match str::from_utf8(buffer) {
+            Ok(text) => text,
+            Err(e) if e.error_len().is_none() => str::from_utf8(&buffer[..e.valid_up_to()]).ok()?,
+            _ => return None,
+        };
+        if text.as_bytes().contains(&0xc2) && text.chars().any(char::is_control) {
+            return None;
+        }
+        if !text.is_empty() {
+            state.print_unicode(text);
+        }
+        Some(text.len())
+    }
+
+    // Return the end of plain SGR parameters, resuming after any
+    // previously validated digits. Private markers and intermediates
+    // belong to the full dispatcher.
+    #[inline]
+    fn sgr_end(bytes: &[u8], old: usize) -> usize {
+        let mut end = old.max(2);
+        while end < bytes.len() && (b'0'..=b';').contains(&bytes[end]) {
+            end += 1;
+        }
+        end
+    }
+
+    // Consume a short read containing text and SGR. Leave any other
+    // control for the dispatcher, which owns observers and replies.
+    #[inline]
+    pub(super) fn short_prefix<'a>(
+        &mut self,
+        state: &mut super::State,
+        mut bytes: &'a [u8],
+    ) -> &'a [u8] {
+        let old = self.stash.len();
+        if old > 0 {
+            self.stash.extend_from_slice(bytes);
+            if self.stash[0] >= 0xc2 {
+                if !bytes.iter().any(|&b| b < 32 || b == 127)
+                    && let Some(n) = Self::printable_prefix(state, &self.stash)
+                {
+                    self.stash.copy_within(n.., 0);
+                    self.stash.truncate(old + bytes.len() - n);
+                    return &[];
+                }
+                self.stash.truncate(old);
+                return bytes;
+            }
+            if !self.stash.starts_with(b"\x1b[")
+                || (old > 2 && (self.stash[2] > b';' || self.stash[old - 1] < b'0'))
+            {
+                self.stash.truncate(old);
+                return bytes;
+            }
+            let end = Self::sgr_end(&self.stash, old);
+            if end == self.stash.len() && end <= STASH {
+                return &[];
+            }
+            if self.stash.get(end) != Some(&b'm') {
+                self.stash.truncate(old);
+                return bytes;
+            }
+            state.apply_sgr(&self.stash[2..end]);
+            self.stash.clear();
+            bytes = &bytes[end + 1 - old..];
+        }
+        while !bytes.is_empty() {
+            if bytes[0] == 0x1b {
+                if bytes.len() == 1 {
+                    self.stash.push(0x1b);
+                    return &[];
+                }
+                if bytes[1] != b'[' {
+                    break;
+                }
+                let end = Self::sgr_end(bytes, 2);
+                if end == bytes.len() {
+                    self.stash.extend_from_slice(bytes);
+                    return &[];
+                }
+                if bytes[end] != b'm' {
+                    break;
+                }
+                state.apply_sgr(&bytes[2..end]);
+                bytes = &bytes[end + 1..];
+            } else if let Some(tail) = bytes.strip_prefix(b"\r\n") {
+                state.carriage_return();
+                state.index(true);
+                bytes = tail;
+            } else {
+                let n = ascii_prefix(bytes);
+                if bytes.get(n).is_some_and(|b| !b.is_ascii()) {
+                    if !bytes.iter().any(|&b| b < 32 || b == 127)
+                        && let Some(valid) = Self::printable_prefix(state, bytes)
+                    {
+                        self.stash.extend_from_slice(&bytes[valid..]);
+                        return &[];
+                    }
+                    break;
+                }
+                if n == 0 {
+                    break;
+                }
+                state.print_ascii(&bytes[..n]);
+                bytes = &bytes[n..];
+            }
+        }
+        bytes
+    }
+
+    // Keep a split scalar with the printable bytes following it. This
+    // gives the cluster logic the same context as an uninterrupted read.
+    fn join_scalar<'b, O: EngineObserver>(
+        &mut self,
+        d: &mut Dispatch<'_, O>,
+        bytes: &'b [u8],
+    ) -> &'b [u8] {
+        let old = self.stash.len();
+        let prefix = &bytes[..bytes.len().min(STASH)];
+        let take = prefix
+            .iter()
+            .position(|&b| b < 32 || b == 127)
+            .unwrap_or(prefix.len());
+        self.stash.extend_from_slice(&bytes[..take]);
+        let valid = match str::from_utf8(&self.stash) {
+            Ok(text) => Some(text),
+            Err(e) if e.valid_up_to() != 0 => str::from_utf8(&self.stash[..e.valid_up_to()]).ok(),
+            Err(e) if e.error_len().is_none() && take == bytes.len() => return &[],
+            _ => None,
+        };
+        if let Some(text) = valid
+            && !(text.as_bytes().contains(&0xc2) && text.chars().any(char::is_control))
+        {
+            d.state.print_unicode(text);
+            let consumed = text.len() - old;
+            self.stash.clear();
+            return &bytes[consumed..];
+        }
+        // Keep vte's cancellation and malformed-input behavior.
+        let mut prefix = std::mem::take(&mut self.stash);
+        self.advance_until_terminated(d, &prefix[..old]);
+        prefix.clear();
+        self.stash = prefix;
+        bytes
+    }
+
+    /// Complete a scalar or escape sequence cut by the previous read and
     /// return the rest of `bytes`. vte never saw the stash, so it is still
     /// in Ground. Reuse its capacity across fragmented escape sequences.
+    #[inline]
     pub(super) fn join_stash<'b, O: EngineObserver>(
         &mut self,
         d: &mut Dispatch<'_, O>,
         bytes: &'b [u8],
     ) -> &'b [u8] {
-        let mut joined = std::mem::take(&mut self.stash);
-        let old = joined.len();
-        joined.extend_from_slice(&bytes[..bytes.len().min(STASH)]);
-        let rest = if !d.state.sync
-            && let Some((len, sgr)) = ground_step(&joined)
-        {
-            if sgr {
-                d.state.apply_sgr(&joined[2..len - 1]);
-            } else {
-                let tail = self.ingest_runs(d, &joined[..len]);
-                debug_assert!(tail.is_empty());
-            }
-            &bytes[len - old..]
-        } else if !d.state.sync && joined.len() <= STASH && partial(&joined) {
-            self.stash = joined;
+        let old = self.stash.len();
+        if self.stash[0] >= 0xc2 {
+            return self.join_scalar(d, bytes);
+        }
+        self.stash
+            .extend_from_slice(&bytes[..bytes.len().min(STASH)]);
+        let step = ground_step(&self.stash);
+        if !d.state.sync && step.is_none() && self.stash.len() <= STASH && partial(&self.stash) {
             return &[];
+        }
+        let mut joined = std::mem::take(&mut self.stash);
+        let rest = if !d.state.sync
+            && let Some((len, _)) = step
+        {
+            let tail = self.ingest_runs(d, &joined[..len]);
+            debug_assert!(tail.is_empty());
+            &bytes[len - old..]
         } else {
             // Hand the original bytes to vte in order, as before stashing.
             let read = self.advance_until_terminated(d, &joined[..old]);
@@ -209,14 +484,19 @@ impl BoundedParser {
     }
 
     // Start and finish in Ground. Deliver printable runs directly instead
-    // of dispatching one callback per scalar. Only complete styles, edits
-    // and cursor visibility commands can bypass vte here.
+    // of dispatching one callback per scalar. Bypass vte only for complete
+    // sequences that return the parser to Ground.
     pub(super) fn ingest_runs<'a>(
         &mut self,
         p: &mut Dispatch<'_, impl EngineObserver>,
         mut bytes: &'a [u8],
     ) -> &'a [u8] {
         self.needs_probe = false;
+        // Finish text buffered by vte before handling any complete runs.
+        p.print_pending();
+        // When applying a held frame, mode 2026 must still be set for
+        // queries. Only a *new* frame should stop normal input processing.
+        let stop_at_sync = !p.state.sync;
         // Bytes and logical row number at the start of a printable
         // record on a freshly scrolled bottom row.
         let mut line: Option<(&[u8], usize)> = None;
@@ -224,7 +504,7 @@ impl BoundedParser {
         // next one most likely does too, so skip the styled batch then.
         let mut unicode = false;
         let batch = bytes.len() >= MIN_BATCH_BYTES;
-        loop {
+        while !bytes.is_empty() {
             if bytes.first() != Some(&0x1b) {
                 let count = ascii_prefix(bytes);
                 if bytes.get(count).is_some_and(|b| !b.is_ascii()) {
@@ -256,6 +536,9 @@ impl BoundedParser {
                     bytes = &bytes[count..];
                 }
             }
+            if bytes.is_empty() {
+                break;
+            }
             if let Some(next) = bytes.strip_prefix(b"\r\n") {
                 let mut rest = next;
                 if let Some((start, row)) = line {
@@ -264,7 +547,7 @@ impl BoundedParser {
                         rest = p.state.repeat_record(record, next, row);
                     }
                 }
-                p.state.relative(0, -(p.state.screen.grid.x as isize));
+                p.state.carriage_return();
                 let bottom = p.state.screen.grid.y + 1 == p.state.bottom;
                 p.state.index(true);
                 // Only a full scroll with the default pen guarantees a blank
@@ -283,9 +566,30 @@ impl BoundedParser {
                         line = None;
                     }
                 }
+            } else if bytes[0] == 8 {
+                // Readline moves back a word one column at a time.
+                // No cells or observer events change between moves.
+                let count = backspaces(bytes);
+                p.state.width_recovery = None;
+                p.print_pending();
+                p.state.dcs.cancel_pending();
+                let grid = &mut p.state.screen.grid;
+                grid.x = grid.x.saturating_sub(count);
+                grid.pending_wrap = false;
+                bytes = &bytes[count..];
+                line = None;
+            } else if let Some(rest) = bytes
+                .strip_prefix(b"\x1b[m")
+                .or_else(|| bytes.strip_prefix(b"\x1b[0m"))
+            {
+                p.state.apply_sgr(&[]);
+                bytes = rest;
+            } else if bytes.get(3..7) == Some(b"8;2;")
+                && let Some(rest) = p.state.rgb_run(bytes)
+            {
+                bytes = rest;
             } else if let Some((len, plain_sgr)) = ground_step(bytes) {
                 if plain_sgr {
-                    p.print_pending();
                     p.state.apply_sgr(&bytes[2..len - 1]);
                     bytes = &bytes[len..];
                     continue;
@@ -298,26 +602,34 @@ impl BoundedParser {
                     p.print_pending();
                     p.state.dcs.cancel_pending();
                     p.anchor();
+                    p.state.width_recovery = None;
                     p.state.sync = bytes[7] == b'h';
                     bytes = &bytes[8..];
-                    if p.state.sync {
+                    if stop_at_sync && p.state.sync {
                         return bytes;
                     }
                     continue;
                 }
-                // vte consumes all other complete sequences and returns to
-                // Ground. Synchronized output must return to the hold buffer.
-                if !p.edit_csi(&bytes[..len]) {
-                    self.vt.advance(p, &bytes[..len]);
+                // Short C0 and ESC sequences have already been validated
+                // by ground_step. Call the same handlers as vte directly.
+                match &bytes[..len] {
+                    [byte] => p.execute(*byte),
+                    [0x1b, final_byte] => p.esc_dispatch(&[], false, *final_byte),
+                    [0x1b, b' '..=b'/', final_byte] => {
+                        p.esc_dispatch(&bytes[1..2], false, *final_byte)
+                    }
+                    seq if p.edit_csi(seq) => {}
+                    seq => self.vt.advance(p, seq),
                 }
                 bytes = &bytes[len..];
-                if p.state.sync {
+                if stop_at_sync && p.state.sync {
                     return bytes;
                 }
             } else {
                 return bytes;
             }
         }
+        bytes
     }
 
     fn feed(

@@ -25,6 +25,7 @@ enum DcsKind {
     Ignore,
     Decrqss,
     Decrsps,
+    Continuation,
     Xtgettcap,
 }
 
@@ -75,6 +76,7 @@ impl DcsState {
         self.kind = match (inter, action) {
             (b"$", 'q') if control::no_params(params) => DcsKind::Decrqss,
             (b"+", 'q') if control::no_params(params) => DcsKind::Xtgettcap,
+            (b"=", 'p') if params.iter().eq([&[1][..]]) => DcsKind::Continuation,
             (b"$", 't') if params.iter().eq([&[1][..]]) => DcsKind::Decrsps,
             _ => DcsKind::Ignore,
         };
@@ -91,7 +93,7 @@ impl DcsState {
         }
         match self.kind {
             DcsKind::Ignore => {}
-            DcsKind::Decrqss | DcsKind::Decrsps => {
+            DcsKind::Decrqss | DcsKind::Decrsps | DcsKind::Continuation => {
                 let limit = if self.kind == DcsKind::Decrsps {
                     32
                 } else {
@@ -120,6 +122,28 @@ impl DcsState {
             self.phase = DcsPhase::PendingSt;
         }
     }
+}
+
+// Only accept a single printable scalar or the empty REP register.
+// The encoder lives in NativeEngine::write_continuation.
+fn continuation(bytes: &[u8]) -> Option<(Option<char>, bool)> {
+    let (hex, origin) = str::from_utf8(bytes)
+        .ok()?
+        .strip_prefix("LIPAN;")?
+        .split_once(';')?;
+    let origin = match origin {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    if hex == "0" {
+        return Some((None, origin));
+    }
+    if hex.len() > 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let ch = char::from_u32(u32::from_str_radix(hex, 16).ok()?)?;
+    (!ch.is_control()).then_some((Some(ch), origin))
 }
 
 // VT510 DECRSPS, cursor information report (DECCIR). Accept page 1,
@@ -158,6 +182,12 @@ impl State {
         }
         match kind {
             DcsKind::Ignore => {}
+            DcsKind::Continuation => {
+                if let Some((last, origin)) = continuation(&self.dcs.buf[..len]) {
+                    self.last = last;
+                    self.origin = origin;
+                }
+            }
             DcsKind::Decrsps => {
                 if let Some((y, x, flags)) = cursor_report(&self.dcs.buf[..len]) {
                     self.origin = flags & 1 != 0;

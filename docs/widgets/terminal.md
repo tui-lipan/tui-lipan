@@ -568,15 +568,15 @@ This is intentionally a low-level Unix-only escape hatch for multiplexers and se
 
 ## TerminalScreen
 
-A VT100/VT220 screen emulator with scrollback. `TerminalScreen::new` uses
-`alacritty_terminal`. To select an engine per screen, see the
-[experimental Rust engine](#experimental-rust-engine) and the [Ghostty engine](#ghostty-engine).
+A VT100/VT220 screen emulator with scrollback. `TerminalScreen::new` and
+`ManagedTerminal` use the [Native Rust engine](#native-engine). You can also
+[select Alacritty explicitly](#migrating-from-alacritty) or enable the
+[Ghostty engine](#ghostty-engine).
 
-The default engine keeps recent rows in the editable grid. It stores older
-scrollback as text with shared styles across runs of cells, omitting trailing
-default blanks. Rows with many style changes can stay dense. Reading history
-materializes individual rows on demand. Resizes that require reflow can
-temporarily use memory proportional to the full grid, including scrollback.
+Native keeps live rows editable and stores scrollback as compact text
+and style runs. Reads expand the requested rows on demand. A resize
+that reflows history can temporarily use memory proportional to the
+entire grid.
 
 ```rust
 use tui_lipan::TerminalColorPalette;
@@ -1002,8 +1002,21 @@ keyboard flags. Replay preserves G0/G1 line drawing designations and the active 
 the current cursor and the cursor saved with DECSC. A child can continue drawing a border after
 the client reconnects or restores the saved cursor with DECRC.
 
-The receiver lands on the live view. Cursor style, exact Kitty keyboard stack depth, and the
-display offset are outside the replay contract. Cross-engine restoration can lose tab stops or
+When both ends use the updated Native engine, replay also preserves the last graphic
+used by REP, saved private modes, the Kitty keyboard stack and retained mode 47
+contents. This applies to both full and viewport replay. A private, bounded DCS
+restores the REP register and origin flag after painting. Older receivers and
+other engines may ignore it. Keep both ends on the same revision when the
+first command after reconnect depends on this state.
+
+When a wide glyph might still shrink, Native can repaint the displaced
+cells and print the base character last. A text presentation selector
+(U+FE0E) arriving after reconnect then restores the same cells as an
+uninterrupted stream. If the glyph provisionally evicts a history row,
+Native delays the eviction notice until more input or a resize confirms it.
+
+The receiver lands on the live view. Cursor style, exact Kitty keyboard stack depth
+across engines, and the display offset are outside the replay contract. Cross-engine restoration can lose tab stops or
 custom scrolling regions (Native restores both). This is the seeding mechanism a terminal host uses
 to bring a newly attached client up to date with a live terminal it does not own directly.
 
@@ -1014,14 +1027,16 @@ scrollback history asynchronously using two-phase seeding:
 
 - `TerminalScreen::write_viewport_replay_bytes(&mut writer)` writes a VT replay of the visible
   primary/alternate screen state without emitting scrollback history. It returns `Ok(false)` (writing
-  no bytes) when the screen retains Kitty graphics — even if scrollback is empty — so callers fall
-  back to `write_replay_bytes()` to preserve image transmissions and placements.
+  no bytes) when the screen retains Kitty graphics, even with empty scrollback, or a provisional
+  glyph has scrolled a row into Native history. Use `write_replay_bytes()` in either case so the
+  client receives the image placements and any row a later selector could restore.
 - `TerminalScreen::write_history_snapshot(&mut writer)` exports the scrollback history of a
   `TerminalEngineKind::Native` screen in an opaque, versioned snapshot format, automatically
   choosing binary `TLNH` v1 when it is more than 10% smaller than plain VT history (dense SGR,
   repetitive wide, emoji) and compact VT history `TLVH` v1 otherwise (avoiding wire bloat on
   non-repetitive Latin/CJK). It returns `Ok(false)` (writing no bytes) on non-Native engines, when
-  Kitty graphics are retained, or when a safety cap is exceeded; callers fall back to
+  Kitty graphics are retained, when a provisional glyph has scrolled a row into history, or
+  when a safety cap is exceeded. Callers fall back to
   `write_replay_bytes()`. Screens with empty scrollback can skip the history snapshot altogether.
 - `TerminalHistorySnapshot::decode(bytes)` validates the entire binary payload atomically and
   returns an opaque `Send` value suitable for decoding off the UI thread. Builds compiled without
@@ -1715,7 +1730,7 @@ newest rows that were read. When the first scrolled page cannot be aligned, the 
 Use `TerminalScreen::is_alternate_screen()` to choose this reader instead of ordinary scrollback
 export. The reader enforces traversal and restoration deadlines and bounds retained pages and text.
 
-## Experimental Rust engine
+## Native engine
 
 The Native parser and grid live in [lipan-vt](https://crates.io/crates/lipan-vt).
 Use it directly when you already own the byte stream and need a headless
@@ -1733,13 +1748,13 @@ assert_eq!(vt.row(0).unwrap().cells()[0].character(), 'b');
 For interactive programs, `Terminal::feed_with` delivers device replies to
 the host. The host owns the PTY and chooses when to flush synchronized
 output. Use `TerminalScreen` for framework snapshots, semantic marks,
-graphics and session replay. Existing tui-lipan applications keep their
-imports, features and engine selection.
+graphics and session replay.
 
-To build only the Rust engine, use `features = ["terminal-rust"]` in place of
-`["terminal"]`. In this configuration `TerminalEngineKind::default()`,
-`TerminalScreen::new` and `ManagedTerminal` use Native. The Alacritty variant and
-its dependency are absent. This is an opt-in experimental configuration.
+`TerminalEngineKind::default()`, `TerminalScreen::new` and `ManagedTerminal`
+use Native across terminal feature combinations. The `terminal` feature
+includes Alacritty for explicit selection. The former `terminal-native`
+feature remains a compatibility alias for `terminal`. To omit Alacritty,
+use `features = ["terminal-rust"]` instead.
 
 To use Kitty images and serialize terminal data in a Native-only application,
 enable the shared capabilities directly. Each is optional.
@@ -1749,26 +1764,28 @@ tui-lipan = { version = "0.55", features = ["terminal-rust", "terminal-core-imag
 ```
 
 These capabilities expose the same graphics and serialization APIs as
-`terminal-images` and `terminal-serde`. The latter two keep their original
-engine selection. Use `cargo tree -e features -i alacritty_terminal` to
-identify any dependency that still enables Alacritty.
+`terminal-images` and `terminal-serde`. Cargo combines features across
+the dependency graph. Any dependency enabling `terminal` directly or
+through `terminal-images`, `terminal-serde`, `terminal-ghostty` or
+`terminal-native` also builds Alacritty. Use
+`cargo tree -e features -i alacritty_terminal` to identify it.
 
-Cargo combines features across the dependency graph. Any request for
-`terminal` (including through `terminal-images`, `terminal-serde`,
-`terminal-ghostty` or `terminal-native`) restores Alacritty as the default.
-`terminal-rust` keeps Native available in that case. Use the engine features
-in applications. Their shared `terminal-core` dependency alone falls back
-to Native but does not request a particular engine in a combined build.
+### Migrating from Alacritty
 
-To keep Alacritty and select Native explicitly, enable `terminal-native`.
-Existing screens, including those created with `TerminalScreen::new`, keep their engine.
+Existing calls to `TerminalScreen::new` now select Native. Applications
+that rely on Alacritty's exact device replies, cursor behavior or replay
+semantics can keep the `terminal` feature and choose Alacritty per screen.
+For an explicit engine with a PTY, use `TerminalPty` and a screen you
+construct yourself. `ManagedTerminal` creates its own default screen.
 
 ```rust
 use tui_lipan::{TerminalEngineKind, TerminalScreen};
 
-let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 24, 80, 50_000);
+let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Alacritty, 24, 80, 50_000);
 screen.process_bytes(b"building\r\n");
 ```
+
+### Native behavior and limits
 
 Native and the shared semantic parser use `vte`.
 One pass dispatches VT commands, replies and semantic marks in order. The
@@ -1807,7 +1824,6 @@ omit mode 2027 when no cell needs an explicit width choice. Use the same
 clustering default on both screens for these streams and for consistent
 behavior after resets.
 
-Keep the default engine for production while evaluating the prototype.
 Native supports soft reset (DECSTR), saving and restoring selected private
 modes, window and cell size queries, and bounded DCS queries terminated by
 ESC followed by a backslash. DECRQSS reports rendition, cursor style and
@@ -1816,21 +1832,22 @@ Native accepts a limited [DEC cursor restore](https://vt100.net/docs/vt510-rm/DE
 for session replay. It supports the page-one [cursor report](https://vt100.net/docs/vt510-rm/DECCIR.html)
 with default rendition and protection, ASCII G sets, GL 0, GR 2 and no
 single shifts. It restores position, origin mode and pending autowrap.
-Other
-DCS commands and character sets beyond ASCII and DEC line drawing remain
-unsupported. Clearing an
-already blank primary screen with ED 2 adds no history row. When a wide
+Native also accepts the private replay sequence
+`DCS =1p LIPAN;<hex>;<origin> ST` (omit the spaces). The hexadecimal
+Unicode scalar is the last graphic before character-set mapping. Zero
+clears the register. The final digit is 0 or 1. This restores origin mode
+without moving a cursor that DECRC left outside the margins.
+Character sets beyond ASCII and DEC line drawing remain unsupported.
+Clearing an already blank primary screen with ED 2 adds no history row. When a wide
 glyph wraps during resize, the cursor follows the glyph past its spacer.
 These details can change line counts or cursor positions relative to
 Alacritty. Use the same engine throughout a session when exact replay matters.
 
 ## Ghostty engine
 
-The `terminal-ghostty` feature adds an emulator for `TerminalScreen`:
-[libghostty-vt](https://lib.ghostty.org/vt/) 1.0.2, the VT core of the Ghostty
-terminal. It is opt-in. `TerminalScreen::new` always uses the default
-`alacritty_terminal` engine; select Ghostty with
-`TerminalScreen::with_engine(TerminalEngineKind::Ghostty, rows, cols, scrollback)`:
+The `terminal-ghostty` feature adds [libghostty-vt](https://lib.ghostty.org/vt/)
+1.0.2, the VT core of the Ghostty terminal. `TerminalScreen::new` still uses
+Native. Select Ghostty explicitly when constructing a screen.
 
 ```rust
 use tui_lipan::{TerminalEngineKind, TerminalScreen};
@@ -1839,13 +1856,11 @@ let screen = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, rows, cols
     .with_grapheme_clustering(false);
 ```
 
-Every other `TerminalScreen` method has the same contract with either engine, and
-what it reports is the same except for the differences listed below. With either
-engine, the state depends only on the bytes and the host's operations: never on how
-`process_bytes` calls split the output, and never on reads such as
-`export_last_command_output` or `write_replay_bytes`.
+All three engines implement the same screen API. The resulting state
+depends on the bytes and host operations. Splitting input between
+`process_bytes` calls or reading the screen must preserve that state.
 
-The default Alacritty engine ignores these methods:
+Alacritty ignores the following options.
 
 - `with_grapheme_clustering(bool)` sets the initial and reset value of DEC mode
   2027 for Ghostty and Native. It is off by default because legacy shell cursor
@@ -1855,7 +1870,7 @@ The default Alacritty engine ignores these methods:
   after output has been quiet for a while, again while it returns `true`, and stop
   when output resumes. Contents never change.
 
-### Differences from the default engine
+### Ghostty differences from Alacritty
 
 - At OSC 133;A (prompt start) with the cursor past column 0, Ghostty starts a new
   line, as FinalTerm prompts do; Alacritty keeps writing on the same line.

@@ -1,5 +1,6 @@
 //! Printable CRLF records that scroll out during one read never need a
-//! live row. Only the visible suffix has to expand into editable cells.
+//! live row. For visible Unicode rows, a recent viewport read favors
+//! decoding directly into recycled cells over deferred expansion.
 use super::super::{ModeFlags, State, independent};
 use super::{CONTINUATION, Content, Grid, NO_EDITS, Record, Run, Saved, decode_text, reflow};
 use std::ops::Range;
@@ -185,7 +186,25 @@ fn copies(record: &[u8], rest: &[u8]) -> usize {
     if !rest.starts_with(record) {
         return 0;
     }
-    1 + reflow::common_prefix(rest, &rest[n..]) / n
+    let tail = &rest[n..];
+    // A linked terminal backend can supply a byte-at-a-time bcmp.
+    // Reduce fixed blocks so long equal runs vectorize in either build.
+    const BLOCK: usize = 128;
+    let matched = rest
+        .as_chunks::<BLOCK>()
+        .0
+        .iter()
+        .zip(tail.as_chunks::<BLOCK>().0)
+        .take_while(|(a, b)| {
+            a.iter()
+                .zip(b.iter())
+                .fold(0, |diff, (&x, &y)| diff | (x ^ y))
+                == 0
+        })
+        .count()
+        * BLOCK;
+    let bytes = matched + reflow::common_prefix(&rest[matched..], &tail[matched..]);
+    1 + bytes / n
 }
 
 impl State {
@@ -292,6 +311,14 @@ impl State {
         // Bound temporary storage even for very wide windows. Each
         // encoded column needs at most four UTF-8 bytes.
         let batch_size = (65536 / cols).min(512);
+        // A short ASCII read often contains dozens of complete lines.
+        // Validate once. Long repetitive reads can skip whole records,
+        // and Unicode rows can share their measured suffix.
+        let plain = if bytes.len() <= 8192 && bytes.is_ascii() {
+            str::from_utf8(bytes).ok()
+        } else {
+            None
+        };
         let mut previous: Option<(&str, usize)> = None;
         for end in memchr::memchr_iter(b'\n', bytes) {
             let Some(record) = bytes[consumed..end].strip_suffix(b"\r") else {
@@ -316,12 +343,13 @@ impl State {
                 consumed = end + 1;
                 continue;
             }
-            let Ok(mut line) = str::from_utf8(record) else {
+            let (mut line, ascii) = if let Some(plain) = plain {
+                (&plain[consumed..end - 1], true)
+            } else if let Ok(line) = str::from_utf8(record) {
+                (line, line.is_ascii())
+            } else {
                 break;
             };
-            let ascii = line.is_ascii();
-            // Check every byte of a printable row in a reduction so LLVM
-            // can validate several columns at once.
             if ascii
                 && !line
                     .bytes()
@@ -339,7 +367,7 @@ impl State {
                 } else {
                     self.print_unicode(line);
                 }
-                self.relative(0, -(self.screen.grid.x as isize));
+                self.carriage_return();
                 blank_bottom = self.screen.grid.y + 1 == self.bottom;
                 self.index(true);
                 consumed = end + 1;
@@ -420,7 +448,7 @@ impl State {
             || g.live[g.y]
                 .cached
                 .as_ref()
-                .is_none_or(|c| c.used != 0 || !c.text.is_empty() || !c.runs.is_empty())
+                .is_none_or(|c| c.used != 0 || !c.text.bytes().is_empty() || !c.runs.is_empty())
             || g.live[g.y - 1].cells[g.cols - 1].flags & pad != 0
             // The interned SGR reset fast path assumes an unprotected pen.
             || self.screen.pen.flags & super::CellAttrs::PROTECTED.bits() != 0
@@ -678,51 +706,35 @@ impl State {
         let live = batch[split..].iter().enumerate().flat_map(|(i, row)| {
             std::iter::repeat_n(row, row.count() - if i == 0 { partial } else { 0 })
         });
-        let mut styles = Vec::new();
+        let expand = grid.live_rows_read.replace(false);
         for (y, saved) in (self.bottom - 1 - visible..).zip(live) {
             let row = &mut grid.live[y];
+            let cached = row.cached.get_or_insert_default();
+            cached.runs.clear();
             let (text, wrapped) = match saved {
                 Row::Ascii(text, wrapped) => (*text, *wrapped),
                 Row::Styled(span) | Row::Again(span, _) => {
-                    let text = &scratch[span.text()];
-                    runs.fill(span.runs(), &mut styles);
-                    for (cell, b) in row.cells.iter_mut().zip(text.bytes()) {
-                        cell.c = char::from(b);
-                    }
-                    for run in &styles {
-                        for cell in &mut row.cells[usize::from(run.start)..usize::from(run.end)] {
-                            cell.flags = run.flags;
-                            cell.style.clone_from(&run.style);
-                        }
-                    }
-                    let cached = row.cached.get_or_insert_default();
-                    cached.used = text.len();
-                    cached.text.clear();
-                    cached.text.push_str(text);
-                    cached.runs.clear();
-                    cached.runs.append(&mut styles);
-                    row.wrapped = false;
-                    continue;
+                    runs.fill(span.runs(), &mut cached.runs);
+                    (&scratch[span.text()], false)
                 }
                 Row::Encoded(range, used) => {
-                    // The live suffix often scrolls out on the very next read.
-                    // Keep the encoding so scrolling can skip cell comparisons.
                     let text = &scratch[range.clone()];
-                    let cached = row.cached.get_or_insert_default();
                     cached.used = usize::from(*used);
                     cached.text.clear();
-                    cached.text.push_str(text);
-                    decode_text(text, &mut row.cells);
+                    cached.text.append_encoded(text);
+                    if expand {
+                        decode_text(text, &mut row.cells);
+                    } else {
+                        cached.deferred = Some(Default::default());
+                    }
                     continue;
                 }
             };
-            let cached = row.cached.get_or_insert_default();
+            // These rows often scroll out on the next read. Keep only the
+            // archive-ready record until a reader or edit requests cells.
             cached.used = text.len();
-            cached.text.clear();
-            cached.text.push_str(text);
-            for (cell, b) in row.cells.iter_mut().zip(text.bytes()) {
-                cell.c = char::from(b);
-            }
+            cached.text.clear().extend_from_slice(text.as_bytes());
+            cached.deferred = Some(Default::default());
             row.wrapped = wrapped;
         }
     }
@@ -739,20 +751,19 @@ impl Grid {
             || text.is_empty()
             || text.len() > (self.cols - self.x) * 2
             || !narrow_letters(text)
-            || cached
-                .text
-                .chars()
-                .next_back()
-                .is_some_and(|c| !independent(c))
+            || matches!(&cached.text, super::LiveText::Encoded(s)
+                if s.chars().next_back().is_some_and(|c| !independent(c)))
         {
             return None;
         }
         let end = self.x + text.chars().count();
+        // A narrow non-ASCII suffix makes the ASCII-only view invalid.
+        cached.materialize(&mut line.cells);
         let cells = line.cells.get_mut(self.x..end)?;
         for (cell, c) in cells.iter_mut().zip(text.chars()) {
             cell.c = c;
         }
-        cached.text.push_str(text);
+        cached.text.append_encoded(text);
         cached.used = end;
         Some(end)
     }
@@ -858,6 +869,9 @@ impl Grid {
     }
 
     pub(super) fn save_ascii(&mut self, text: &str, runs: &[Run], wrapped: bool) {
+        if self.limit == 0 {
+            return;
+        }
         self.predictor = None;
         // Styled spaces must survive archiving.
         let styled = runs.last().map_or(0, |run| usize::from(run.end));
@@ -870,6 +884,16 @@ impl Grid {
             .history
             .back_mut()
             .and_then(|prev| prev.patch_ascii(text, runs, wrapped));
+        // A full ring already owns the storage for this row. Rotate
+        // the oldest slot into place and overwrite its buffers directly.
+        if patch.is_none() && self.history.len() == self.limit {
+            self.history.rotate_left(1);
+            self.prefix.len = self.prefix.len.saturating_sub(1);
+            let last = self.history.len() - 1;
+            self.extend_prefix(last, text.len() as u16, wrapped);
+            self.history[last].fill(text, runs, text.len() as u16, wrapped);
+            return;
+        }
         let mut slot = self.history_slot();
         if let Some(patch) = patch {
             self.push_history(patch);
@@ -918,11 +942,27 @@ impl Saved {
         {
             return None;
         }
+        // An identical row can skip the search for individual edits.
+        if base.text == text {
+            return Some(self.patched(NO_EDITS, wrapped));
+        }
         let mut edits = NO_EDITS;
         let (old, new) = (base.text.as_bytes(), text.as_bytes());
+        // A fixed-size reduction lets LLVM count differences in parallel.
+        // Reject unrelated rows before searching for individual edits.
+        let mut i = 0;
+        for (a, b) in old.as_chunks::<32>().0.iter().zip(new.as_chunks::<32>().0) {
+            let count = a.iter().zip(b).fold(0u8, |n, (a, b)| n + u8::from(a != b));
+            if usize::from(count) > edits.columns.len() {
+                return None;
+            }
+            if count != 0 {
+                break;
+            }
+            i += 32;
+        }
         // Long unchanged spans can be compared a word at a time. Here
         // a byte offset also gives the edit column, even in a styled row.
-        let mut i = 0;
         let mut n = 0;
         while i < new.len() {
             i += reflow::common_prefix(&old[i..], &new[i..]);

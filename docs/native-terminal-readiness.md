@@ -1,10 +1,33 @@
 # When to make Native the default
 
-Keep Native opt-in until the compatibility, resource and responsiveness checks
-below pass together on the same release candidate. Keep Alacritty and Ghostty
-selectable for comparison and rollback. A change to the default affects
-`TerminalScreen::new`, managed PTYs and session restoration, even for
-applications that never select a specific engine.
+**Native passed the [extended qualification](terminal/experiments/extended-qualification.md)**
+on tui-lipan `849ffe5` and Rozi `02fdccf`. Native is now the
+framework default. Alacritty and Ghostty remain available for explicit
+selection. See the [migration guide](widgets/terminal.md#migrating-from-alacritty).
+Use these checks for future candidates, including the actual engine
+features, `TerminalScreen::new`, managed PTYs and session restoration.
+
+The [independent audit of Native](terminal/experiments/native-correctness-audit.md)
+records the original reconnect, resize and redraw failures. See the
+[repair results](terminal/experiments/native-replay-repairs.md) for the same
+inputs on the corrected implementation and the remaining limits.
+The [qualification of af4cf10](terminal/experiments/default-engine-qualification.md)
+adds cross-platform checks, paired latency under compilation and an
+additional Unicode replay case. [Unicode recovery and loaded input](terminal/experiments/continuation-and-latency.md)
+covers the fix in `5af58f0` and measures the variation between sessions
+running the same engine.
+The [lipan-pty qualification](terminal/experiments/margin-and-pty-qualification.md)
+covers the right-margin and Windows fixes in `dd8c038`. The [occupied
+margin follow-up](terminal/experiments/occupied-margin-and-input.md)
+fixes text loss in `ce1fd4c`. Even identical engines missed the paced
+target in that round. [Unicode rows and paired input latency](terminal/experiments/unicode-rows-and-latency.md)
+covers the throughput recovery in `849ffe5` and tests the latency margin
+against each reference separately. Under compilation, rapid typing
+against Alacritty was inconclusive in the full run. An independent
+[192-round rapid-input comparison](terminal/experiments/rapid-input-under-load.md)
+cleared the 10% margin against both references. It covered rapid
+input only. The extended qualification then tested all three input
+modes together in a fresh series.
 
 ## Proposed release gates
 
@@ -15,7 +38,7 @@ applications that never select a specific engine.
 | Replay and resize | Zero unexplained text, style, wrap or cursor loss after scrolling, narrowing, widening and restoring a session. Include mixed clustering modes, a one-column viewport, hidden primary state and the first input after restoration. |
 | Engine differences | Triage every new discrepancy in the 100,000-seed comparison. Preserve a minimal regression test for each fix. An independent expectation must explain each accepted divergence. |
 | Long sessions | With 50,000 history lines per pane, verify the retained suffix in both client and server after one million truecolor lines. After warm-up, sample proportional set size (PSS) through at least five more rollovers. Investigate sustained growth above 10% or a failed history bound. |
-| Latency | In at least five paired runs with 2,000 keys per configuration, require key-to-client-frame p99 below 1 ms when idle and within 10% of the faster reference under the same load. Repeat with concurrent compilation. Include burst and paced input. |
+| Latency | Pass the [paired latency gate](#paired-latency-gate). Require every idle Native session p99 below 1 ms and evidence that loaded p99 is within 10% of each reference for rapid, paced and burst input. |
 | Throughput | On the same machine, rotate the engine order and report medians across at least five runs. Require at most 10% slower than the faster reference for plain and styled output, small reads and the main resize cases. Review any regression above 5% against the previous Native build. |
 | Platforms | Pass the Linux, macOS and Windows test jobs. Check a real PTY or ConPTY on each, including shell exit, keyboard input, paste, resize and reconnect. Verify the default build and all engine combinations. |
 
@@ -40,14 +63,79 @@ a periodic task, change its frequency or cost and compare the same intervals
 with and without that work. A slower key during a scan alone cannot explain
 the whole distribution.
 
+## Paired latency gate
+
+Decide the sample size and rules before measuring. Use 12 idle rounds
+and either 48 or 192 rounds under continuous compilation. The extended
+schedule uses 192 for all modes. Choose it up front when qualifying a
+candidate under noisy load. Each round starts four
+independent Rozi client/server sessions on private PTYs. Run Native
+twice, once as the candidate and once as a control, plus Alacritty
+and Ghostty. Use every launch order twice in each group of 48 loaded
+rounds. Rotate sessions in blocks of 100 observations. Keep every
+round and evaluate the full chosen sample once.
+
+Warm up each mode with 80 bytes. Measure 2,000 rapid keys, 2,000 paced
+keys (0.5 ms pause after each frame) and 1,000 eight-key bursts per
+session. Write a burst once and time it through the complete client
+frame containing the eighth response. Verify echoes in order. Take the
+nearest-rank p99 per session and mode. Require every idle p99 for both
+Native slots to be below 1 ms.
+
+For each loaded mode, divide Native p99 by the corresponding reference
+p99 in the same round. Keep separate series for Alacritty and Ghostty.
+Picking the lower of two noisy values each round can make even identical
+engines look slower. The sampling unit is the round. The following
+binomial bounds on the median assume independent rounds with a stable
+distribution. They do not account for a persistent change in host load.
+
+| Loaded rounds | Upper bound on median | Adjusted lower bound |
+|---:|---|---|
+| 48 | 31st smallest | 16th smallest |
+| 192 | 108th smallest | 79th smallest |
+
+- Require the one-sided upper bound with at least 95% coverage to be
+  at most 1.10 on all six comparisons.
+- A lower bound above 1.10 indicates a regression. This lower
+  bound uses a Bonferroni correction across the six opportunities to
+  call a regression. Check candidate versus control the same way.
+  A clear loss to the identical control invalidates attribution.
+- An inconclusive result blocks promotion. Report the ratios and bounds,
+  including the control. Keep the original data when following up.
+
+To evaluate the [extended session summaries](terminal/experiments/extended-latency.tsv),
+run the analyzer from the repository root. It exits successfully only on
+a pass. Omit `--extended` for the [original 48-round dataset](terminal/experiments/unicode-latency.tsv).
+The analyzer rejects a series of the wrong length.
+
+```bash
+python3 scripts/terminal_latency.py --extended docs/terminal/experiments/extended-latency.tsv
+```
+
+For a new Linux run, use Python 3.11 or later and a release Rozi binary
+built with `native-engine,ghostty-engine`. Set `ROZI` to its path. Run
+the idle step first. Start and maintain compiler load separately for
+the loaded step. Record worker count and activity. The collector does
+not create or verify that load. Use `--smoke` for a single practice
+round in a separate directory. Omit `--extended` from all three
+commands below for the shorter schedule.
+
+```bash
+out=$(mktemp -d)
+python3 scripts/measure_terminal_latency.py --extended "$ROZI" idle "$out/idle"
+# Start the compiler workers before the next command.
+python3 scripts/measure_terminal_latency.py --extended "$ROZI" loaded "$out/loaded"
+cat "$out/idle/sessions.tsv" > "$out/sessions.tsv"
+tail -n +2 "$out/loaded/sessions.tsv" >> "$out/sessions.tsv"
+python3 scripts/terminal_latency.py --extended "$out/sessions.tsv"
+```
+
 ## Diagnosing burst latency
 
-Keep the release thresholds above. For eight keys sent in one write, count
-one observation ending at the client frame containing the eighth response.
-A 2,000-key trial contains 250 such observations. Its nearest-rank p99 is
-the third slowest burst. Retain every trial, including misses, and report
-the median of session p99s separately from individual paired ratios. The
-fastest reference can change between pairs.
+Keep the session p99s, the raw timings and the direct PTY comparison.
+For older logs a 2,000-key burst trial had only 250 observations. Its
+p99 was the third slowest burst. A separate three-slot all-Native run
+can help reproduce the bias in the earlier fastest-per-round comparison.
 
 When a miss recurs, use the following additional measurements before
 attributing it to the emulator.
@@ -78,7 +166,7 @@ differences. Run the release sweep separately from the short CI sample.
 
 ```sh
 cargo test --all-features --test widget_behavior_suite terminal_corpus
-TUI_LIPAN_TEST_ENGINE=native cargo test --all-features --lib
+TUI_LIPAN_TEST_ENGINE=alacritty cargo test --all-features --lib
 TUI_LIPAN_TEST_ENGINE=ghostty cargo test --all-features --lib
 TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --features terminal-native --lib malformed_native_streams
 TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --all-features --lib malformed_native_streams
@@ -242,7 +330,7 @@ enters the alternate buffer with 47 before 1049. Receivers without mode
 47, such as Alacritty, still switch buffers on 1049 but lose that saved
 cursor. Compare the state restored by a replay
 across producers. Check exact replay bytes when comparing different
-input partitions on the same engine. Native restores custom tab stops,
+input partitions on the same engine. Full Native replay restores custom tab stops,
 pending advances after backtab (using a temporary tab stop when needed),
 and pending advances on rows ending in safe-to-redraw width-changing or
 wide grapheme clusters, including on one-row grids.

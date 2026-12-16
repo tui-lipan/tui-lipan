@@ -531,6 +531,10 @@ pub trait TerminalEngine: Sized {
     fn alt_keeps_saved(&self) -> bool {
         false
     }
+    /// Return true when the engine serialized its own keyboard stack.
+    fn write_keyboard_stack(&self, _writer: &mut impl std::io::Write) -> std::io::Result<bool> {
+        Ok(false)
+    }
     fn insert_mode(&self) -> bool;
     fn newline_mode(&self) -> bool;
     fn pending_wrap(&self) -> bool;
@@ -611,6 +615,15 @@ pub trait TerminalEngine: Sized {
     }
     /// Run `read` with the primary screen readable as the active one, then put things back.
     fn with_primary_screen<R>(&mut self, read: impl FnOnce(&Self) -> R) -> R;
+
+    /// Read the grid that should be painted before the continuation bytes.
+    fn with_replay_screen<R>(&mut self, primary: bool, read: impl FnOnce(&Self) -> R) -> R {
+        if primary {
+            self.with_primary_screen(read)
+        } else {
+            read(self)
+        }
+    }
 }
 /// Absolute line of a live-screen-relative `line`, clamped at the oldest retained line.
 pub fn absolute_line(history_size: usize, line: i32) -> usize {

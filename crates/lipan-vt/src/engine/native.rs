@@ -157,6 +157,7 @@ mod edit;
 mod grid;
 mod parser;
 mod pens;
+mod resume;
 mod style;
 
 #[derive(Clone, Default)]
@@ -251,6 +252,7 @@ struct State {
     newline: bool,
     tabs: Vec<bool>,
     last: Option<char>,
+    width_recovery: Option<Box<grid::recovery::Recovery>>,
     damage: DamageAccumulator,
     step: GridStep,
     shape: Option<EngineCursorShape>,
@@ -268,6 +270,7 @@ struct State {
     pens: pens::Pens,
     accents: Accents,
     clusters: edit::cluster::Cache,
+    boundaries: edit::cluster::Boundaries,
     sync: bool,
     default_grapheme_clustering: bool,
     grapheme_clustering: bool,
@@ -298,6 +301,7 @@ impl State {
             newline: false,
             tabs: (0..config.cols).map(|i| i % 8 == 0).collect(),
             last: None,
+            width_recovery: None,
             damage: DamageAccumulator::default(),
             step: GridStep::default(),
             shape: None,
@@ -315,6 +319,7 @@ impl State {
             pens: Default::default(),
             accents: Default::default(),
             clusters: Default::default(),
+            boundaries: Default::default(),
             sync: false,
             default_grapheme_clustering,
             grapheme_clustering: default_grapheme_clustering,
@@ -384,7 +389,7 @@ impl<O: EngineObserver> Dispatch<'_, O> {
 
     fn flush(&mut self) {
         self.print_pending();
-        let step = std::mem::take(&mut self.state.step);
+        let step = self.state.take_step();
         self.observer.grid_step(step);
         self.total.merge(step);
     }
@@ -409,10 +414,13 @@ pub struct NativeEngine {
     // The held frame began in vte's Ground state.
     held_ground: bool,
     painted_cursor: Option<GridPoint>,
+    painted_cursor_style: EngineCursorStyle,
+    painted_cursor_color: Option<(u8, u8, u8)>,
 }
 
 impl NativeEngine {
     pub fn set_default_grapheme_clustering(&mut self, enabled: bool) {
+        self.state.width_recovery = None;
         self.state.default_grapheme_clustering = enabled;
         self.state.grapheme_clustering = enabled;
     }
@@ -433,10 +441,19 @@ impl NativeEngine {
         // Keep a partial synchronized frame out of snapshots. Bound the
         // buffer even for a child that never closes the update.
         const START: &[u8] = b"\x1b[?2026h";
-        const END: &[u8] = b"\x1b[?2026l";
         const LIMIT: usize = 2 * 1024 * 1024;
-        static SYNC_END: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
-            std::sync::LazyLock::new(|| memchr::memmem::Finder::new(END));
+        // A synchronized update can span many short reads. Even a
+        // split terminator must end in 'l' (DECRST) or 'c' (RIS).
+        if self.state.sync
+            && bytes.len() <= 256
+            && self.held.len() + bytes.len() < LIMIT
+            && memchr::memchr2(b'l', b'c', bytes).is_none()
+        {
+            self.held.extend_from_slice(bytes);
+            let step = self.state.take_step();
+            observer.grid_step(step);
+            return step;
+        }
         let mut d = Dispatch {
             state: &mut self.state,
             observer,
@@ -464,16 +481,19 @@ impl NativeEngine {
         {
             let read = self.parser.advance_until_terminated(&mut d, &bytes[..=n]);
             bytes = &bytes[read..];
+            // The prefix may have stopped at a synchronized update.
+            // Dispatching the mode set leaves vte in Ground.
+            self.held_ground = d.state.sync && self.held.is_empty();
             d.print_pending();
             d.printed_unicode = false;
         }
         let mut bail = false;
         'runs: loop {
-            // Even a small PTY read can contain many complete graphemes.
-            // Leave single-key echoes on the scalar path. The probe below
-            // inspects up to 16 bytes before handing off to the run parser.
-            if !d.state.sync && bytes.len() >= 16 {
-                let mut ground = self.parser.in_ground();
+            // Completing a split escape can leave only a few bytes, perhaps
+            // already starting another escape. Only the probe for an unknown
+            // parser state needs 16 bytes. In Ground we can take any run.
+            let mut ground = self.parser.in_ground();
+            if !d.state.sync && !bytes.is_empty() && (ground || bytes.len() >= 16) {
                 if !ground && bytes[0].is_ascii() {
                     // A buffered ASCII print after the first byte proves we
                     // have left a control string or a fragmented codepoint.
@@ -486,6 +506,7 @@ impl NativeEngine {
                         .advance_until_terminated(&mut d, &bytes[..prefix]);
                     bytes = &bytes[read..];
                     ground = d.len > 0;
+                    self.held_ground = d.state.sync && self.held.is_empty();
                     d.print_pending();
                 } else if !ground {
                     // A stream of wide scalars can span many reads without
@@ -504,7 +525,7 @@ impl NativeEngine {
                     }
                 }
                 if ground {
-                    if bytes.len() >= 512 && !bytes[..64].contains(&0x1b) {
+                    if bytes.len() >= parser::MIN_LINE_BATCH_BYTES && !bytes[..64].contains(&0x1b) {
                         bytes = &bytes[d.state.ingest_lines(bytes)..];
                     }
                     bytes = self.parser.ingest_runs(&mut d, bytes);
@@ -552,14 +573,7 @@ impl NativeEngine {
                 // short frames in one read. Copying the whole unread suffix
                 // on each iteration used to make these reads quadratic.
                 let input = &bytes[..bytes.len().min(LIMIT - self.held.len())];
-                // END has a single ESC, so only the last ESC in the retained
-                // tail can begin a terminator split across the read boundary.
-                let tail = &self.held[self.held.len().saturating_sub(END.len() - 1)..];
-                let split = memchr::memrchr(0x1b, tail)
-                    .and_then(|i| END.strip_prefix(&tail[i..]))
-                    .filter(|remaining| input.starts_with(remaining))
-                    .map(<[u8]>::len);
-                let end = split.or_else(|| SYNC_END.find(input).map(|i| i + END.len()));
+                let end = parser::sync_end(&self.held, input);
                 let take = end.unwrap_or(input.len());
                 if end.is_none() && self.held.len() + take < LIMIT {
                     self.held.extend_from_slice(input);
@@ -567,7 +581,6 @@ impl NativeEngine {
                 }
                 let (frame, remaining) = bytes.split_at(take);
                 bytes = remaining;
-                d.state.sync = false;
                 // Borrow a complete frame directly. Only a fragmented frame
                 // needs contiguous storage for the run parser.
                 let mut rest = if self.held.is_empty() {
@@ -584,7 +597,10 @@ impl NativeEngine {
                     self.parser.advance(&mut d, rest);
                 }
                 self.held.clear();
-                if !d.state.sync && !bytes.is_empty() {
+                // A forced commit at LIMIT also ends the mode, after any
+                // queries in the buffered bytes have observed it set.
+                d.state.sync = false;
+                if !bytes.is_empty() {
                     if self.parser.in_ground() {
                         if let Some(after) = bytes.strip_prefix(START) {
                             d.print_pending();
@@ -593,11 +609,8 @@ impl NativeEngine {
                             d.state.sync = true;
                             self.held_ground = true;
                             bytes = after;
-                        } else if bytes.len() >= 16 {
+                        } else {
                             continue 'runs;
-                        } else if bytes.len() <= parser::STASH && parser::partial(bytes) {
-                            self.parser.stash.extend_from_slice(bytes);
-                            break;
                         }
                     } else {
                         bail = true;
@@ -634,6 +647,9 @@ impl NativeEngine {
         &self,
         writer: &mut W,
     ) -> std::io::Result<bool> {
+        if self.replay_requires_history() {
+            return Ok(false);
+        }
         let grid = self.primary_grid();
         let source = PrimaryHistoryView {
             grid,
@@ -721,6 +737,8 @@ impl TerminalEngine for NativeEngine {
             held: Vec::new(),
             held_ground: false,
             painted_cursor: Some(GridPoint { line: 0, column: 0 }),
+            painted_cursor_color: None,
+            painted_cursor_style: config.default_cursor_style,
         }
     }
     fn reset(&mut self) {
@@ -754,15 +772,63 @@ impl TerminalEngine for NativeEngine {
         observer.anchor(anchor, cursor);
         GridStep::default()
     }
-    fn feed<O: EngineObserver>(&mut self, bytes: &[u8], observer: &mut O) -> GridStep {
-        self.drive(bytes, observer)
+    #[inline]
+    fn feed<O: EngineObserver>(&mut self, mut bytes: &[u8], observer: &mut O) -> GridStep {
+        // A short text read needs no escape dispatcher or ASCII staging
+        // buffer. Report its grid step exactly as Dispatch::flush would.
+        if self.in_ground()
+            && let Some(runs) = parser::short_ascii(bytes, &mut [0; 16])
+        {
+            let s = &mut self.state;
+            debug_assert!(!s.dcs.has_pending());
+            for &len in runs {
+                let (head, tail) = bytes.split_at(usize::from(len));
+                if !head.is_empty() {
+                    s.print_ascii(head);
+                }
+                bytes = match tail {
+                    [b'\r', b'\n', rest @ ..] => {
+                        s.carriage_return();
+                        s.index(true);
+                        rest
+                    }
+                    [b'\r', rest @ ..] => {
+                        s.carriage_return();
+                        rest
+                    }
+                    _ => {
+                        s.line_feed();
+                        &tail[1..]
+                    }
+                };
+            }
+            if !bytes.is_empty() {
+                s.print_ascii(bytes);
+            }
+        } else {
+            // Alternating UTF-8 glyphs and escapes would hand the same run
+            // from the short parser to the dispatcher. On larger fragments
+            // a word-sized ASCII check is cheaper than starting twice.
+            if bytes.len() <= parser::STASH
+                && !self.state.sync
+                && self.parser.in_ground()
+                && (bytes.len() < 16 || bytes.is_ascii() || !bytes.contains(&0x1b))
+            {
+                bytes = self.parser.short_prefix(&mut self.state, bytes);
+            }
+            if !bytes.is_empty() {
+                return self.drive(bytes, observer);
+            }
+        }
+        let step = self.state.take_step();
+        observer.grid_step(step);
+        step
     }
     #[inline]
     fn sync_pending(&self) -> bool {
         self.state.sync
     }
     fn commit_sync<O: EngineObserver>(&mut self, observer: &mut O) -> GridStep {
-        self.state.sync = false;
         let mut d = Dispatch {
             state: &mut self.state,
             observer,
@@ -805,7 +871,13 @@ impl TerminalEngine for NativeEngine {
             .flags
             .contains(ModeFlags::SHOW_CURSOR)
             .then(|| self.display_cursor());
-        if self.painted_cursor != current {
+        let style = self.cursor_style();
+        if self.painted_cursor != current
+            || self.painted_cursor_color != self.state.cursor_color
+            || self.painted_cursor_style != style
+        {
+            self.painted_cursor_style = style;
+            self.painted_cursor_color = self.state.cursor_color;
             let g = &self.state.screen.grid;
             for p in [self.painted_cursor, current].into_iter().flatten() {
                 self.state
@@ -818,12 +890,15 @@ impl TerminalEngine for NativeEngine {
     }
     fn resize(&mut self, request: ResizeRequest<'_>) -> ResizeOutcome {
         let s = &mut self.state;
+        s.width_recovery = None;
         let (primary, alt) = if s.alt() {
             (&mut s.other, &mut s.screen)
         } else {
             (&mut s.screen, &mut s.other)
         };
-        let out = primary.grid.resize(&request, false);
+        let mut out = primary.grid.resize(&request, false);
+        // A resize commits a provisional scroll without another feed.
+        out.evicted += std::mem::take(&mut s.step.evicted);
         alt.grid.resize(&request, true);
         let (rows, cols) = (usize::from(request.rows), usize::from(request.cols));
         if s.alt_saved_primary {
@@ -898,10 +973,7 @@ impl TerminalEngine for NativeEngine {
     fn display_cursor(&self) -> GridPoint {
         let g = &self.state.screen.grid;
         let mut p = self.cursor();
-        if g.line(g.y)[g.x]
-            .attrs()
-            .contains(CellAttrs::WIDE_CHAR_SPACER)
-        {
+        if g.cursor_on_spacer() {
             p.column = p.column.saturating_sub(1);
         }
         p
@@ -915,6 +987,11 @@ impl TerminalEngine for NativeEngine {
     }
     fn cursor_template(&self) -> CursorTemplate<Self::Link> {
         self.state.screen.pen.cursor_pen()
+    }
+
+    fn write_keyboard_stack(&self, writer: &mut impl std::io::Write) -> std::io::Result<bool> {
+        self.write_key_stack(writer)?;
+        Ok(true)
     }
 
     fn alt_keeps_saved(&self) -> bool {
@@ -1035,6 +1112,13 @@ impl TerminalEngine for NativeEngine {
     }
     fn row_wrapped(&self, i: usize) -> bool {
         self.state.screen.grid.wrapped(i)
+    }
+    fn with_replay_screen<R>(&mut self, primary: bool, read: impl FnOnce(&Self) -> R) -> R {
+        if primary && self.state.alt() {
+            self.with_primary_screen(read)
+        } else {
+            self.before_provisional_glyph(read)
+        }
     }
     fn with_primary_screen<R>(&mut self, read: impl FnOnce(&Self) -> R) -> R {
         let alt = self.state.alt();

@@ -969,7 +969,8 @@ the runtime policy set with `Context::set_pointer_mode`; Disabled returns `None`
 ### Terminal byte-stream corpus
 
 Run `cargo test --features terminal --test widget_behavior_suite terminal_corpus`
-to replay the Alacritty corpus, check its goldens, and test seeded byte splits.
+to replay the corpus with Native and Alacritty and test seeded byte splits.
+Alacritty is selected explicitly when checking or writing the reference files.
 After reviewing an intentional output change, prefix that command with
 `TUI_LIPAN_BLESS_TERMINAL_CORPUS=1` to regenerate the goldens.
 
@@ -1004,10 +1005,10 @@ the graphics command directly to the server's VT parser because ConPTY can
 translate the shell's output. This covers Windows image replay across the
 connection without assuming transparent graphics passthrough from PowerShell.
 
-With `terminal-native`, `terminal_corpus_native` compares the Rust engine with the
-Alacritty goldens and checks seeded splits. Use
-`TUI_LIPAN_TEST_ENGINE=native cargo test --all-features --lib` to run the library
-tests with the prototype selected. Production builds ignore this variable.
+The `terminal_corpus_native` test uses `TerminalScreen::new` and checks
+the Native default against the Alacritty goldens with reviewed reply
+differences. Use `TUI_LIPAN_TEST_ENGINE=alacritty cargo test --all-features --lib`
+to exercise Alacritty in library tests. Production builds ignore this variable.
 
 With `terminal-ghostty`, `terminal_corpus_ghostty` also replays every fixture through
 the Ghostty engine. It compares each dump with the Alacritty golden and

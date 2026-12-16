@@ -45,21 +45,18 @@ pub(in crate::widgets::terminal) use semantic::SemanticTestDriver;
 
 /// The emulator behind a [`TerminalScreen`](super::TerminalScreen).
 ///
-/// [`TerminalScreen::new`](super::TerminalScreen::new) uses the default engine for the enabled features.
+/// [`TerminalScreen::new`](super::TerminalScreen::new) uses Native for every terminal feature combination.
 /// Pass another kind to
 /// [`TerminalScreen::with_engine`](super::TerminalScreen::with_engine). Every `TerminalScreen`
 /// method has the same contract across engines. See the terminal widget guide for differences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TerminalEngineKind {
-    /// `alacritty_terminal`, the default.
+    /// `alacritty_terminal`, available with the `terminal` feature.
     #[cfg(feature = "terminal")]
-    #[default]
     Alacritty,
-    /// Experimental Rust emulator. Enabled by `terminal-native` or `terminal-rust`.
-    /// See the terminal guide for coverage and compatibility limits.
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-    #[cfg_attr(not(feature = "terminal"), default)]
+    /// Native Rust emulator from `lipan-vt`, the default.
+    #[default]
     Native,
     /// libghostty-vt 1.0.2, the VT core of the Ghostty terminal, built with Zig through
     /// `tui-lipan-ghostty-vt-sys`. Needs the `terminal-ghostty` feature.
