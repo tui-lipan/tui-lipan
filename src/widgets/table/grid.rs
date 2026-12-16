@@ -1,5 +1,6 @@
 //! Optional controlled row identity, column headers, resizing and cell navigation.
 use super::{ColumnWidth, Table, TableEvent, TableNode, TableRow};
+use crate::style::StyleSlot;
 use crate::{Callback, ItemId, Rect, Style};
 use std::sync::Arc;
 
@@ -154,7 +155,7 @@ pub(crate) struct Grid {
     pub selected_id: Option<Option<ItemId>>,
     pub index_controlled: bool,
     pub cursor: Option<ItemId>,
-    pub cursor_style: Option<Style>,
+    pub cursor_style: StyleSlot,
     pub on_header: Option<Callback<TableHeaderEvent>>,
     pub on_resize: Option<Callback<TableResizeEvent>>,
     pub on_select: Option<Callback<TableRowEvent>>,
@@ -220,9 +221,19 @@ impl Table {
         self.grid.cursor = Some(column.into());
         self
     }
-    /// Patch the current cell's style. The default adds an underline.
+    /// Replace the current cell's underline overlay. Row selection still applies.
     pub fn cursor_style(mut self, style: Style) -> Self {
-        self.grid.cursor_style = Some(style);
+        self.grid.cursor_style = StyleSlot::Replace(style);
+        self
+    }
+    /// Add to the current cell's underline overlay.
+    pub fn extend_cursor_style(mut self, style: Style) -> Self {
+        self.grid.cursor_style = StyleSlot::Extend(style);
+        self
+    }
+    /// Restore the default underline over the selected row.
+    pub fn inherit_cursor_style(mut self) -> Self {
+        self.grid.cursor_style = StyleSlot::Inherit;
         self
     }
     /// Request header activation on click or Ctrl+Enter.

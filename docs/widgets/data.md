@@ -374,7 +374,9 @@ Structured data with rows, columns, and optional scrollbar.
 | `sort` | `impl Into<Option<TableSort>>` | Mark the sorted header |
 | `pinned_columns` | `usize` | Number of leading columns to keep in view |
 | `cursor_column` | `impl Into<ItemId>` | Reveal and highlight the selected row's current cell |
-| `cursor_style` | `Style` | Current cell style, default underline |
+| `cursor_style` | `Style` | Replace the current cell overlay, default underline |
+| `extend_cursor_style` | `Style` | Patch the underline overlay on top of row selection |
+| `inherit_cursor_style` | no arguments | Restore the underline overlay |
 | `on_select_id` / `on_activate_id` | `Callback<TableRowEvent>` | Row position and identity |
 | `on_cell_select` / `on_cell_activate` | `Callback<TableCellEvent>` | Cursor movement or activation |
 | `on_header_activate` | `Callback<TableHeaderEvent>` | Header click or Ctrl+Enter |

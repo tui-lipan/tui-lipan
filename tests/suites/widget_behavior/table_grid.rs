@@ -166,6 +166,7 @@ impl Component for Grid {
             .selected_id(ctx.state.current.clone())
             .selected(3)
             .cursor_column(ctx.state.cursor.clone())
+            .extend_cursor_style(Style::new().bold())
             .sort(ctx.state.sort.clone())
             .on_header_activate(ctx.link().callback(Msg::Sort))
             .on_column_resize(ctx.link().callback(Msg::Resize))
@@ -202,6 +203,19 @@ fn mouse(b: &mut TestBackend<Grid>, x: u16, y: u16, kind: MouseKind) {
     .unwrap();
     b.pump().unwrap();
     b.render();
+}
+
+#[test]
+fn cursor_extension_keeps_the_underline_on_the_active_cell_only() {
+    let mut b = grid(32);
+    let frame = b.capture_frame();
+    assert!(frame.cell(6, 1).modifiers.underline.is_some());
+    assert!(frame.cell(6, 1).modifiers.bold);
+    assert!(frame.cell(0, 1).modifiers.underline.is_none());
+    press(&mut b, KeyCode::Right, KeyMods::NONE);
+    let next = b.capture_frame();
+    assert!(next.cell(6, 1).modifiers.underline.is_none());
+    assert!(next.cell(16, 1).modifiers.underline.is_some());
 }
 
 #[test]

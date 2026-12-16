@@ -21,7 +21,9 @@ use crate::render::renderers::theme::{
 };
 use crate::render::tree::{FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack};
 use crate::style::resolve::{Durability, StateLayer, resolve_state_cascade};
-use crate::style::{BorderStyle, Padding, Rect, ScrollbarVariant, Style, ThemeRole, resolve_slot};
+use crate::style::{
+    BorderStyle, Padding, Rect, ScrollbarVariant, Style, StyleSlot, ThemeRole, resolve_slot,
+};
 use crate::utils::scrollbar::ScrollbarMetricsCache;
 use crate::widgets::table::{TableNode, resolved_row_height, table_header_reserved_height};
 use crate::widgets::{TableDisclosureState, TableRow, TableRowRole, TableSortDirection};
@@ -489,12 +491,12 @@ pub(crate) fn render_table(
                     }
                 }
                 if is_selected && cursor == Some(col_idx) {
-                    final_style = final_style.patch(
-                        table
-                            .grid
-                            .cursor_style
-                            .unwrap_or_else(|| Style::new().underline()),
-                    );
+                    let overlay = match table.grid.cursor_style {
+                        StyleSlot::Inherit => Style::new().underline(),
+                        StyleSlot::Extend(extra) => Style::new().underline().patch(extra),
+                        StyleSlot::Replace(style) => style,
+                    };
+                    final_style = final_style.patch(overlay);
                 }
                 final_style =
                     finalize_style(final_style, style_backdrop(row_base_style), contrast_policy);
