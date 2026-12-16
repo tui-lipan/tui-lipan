@@ -130,6 +130,10 @@ export default defineConfig({
     sidebar: [
       { text: "Introduction", link: "/" },
       {
+        text: "Roadmap to 1.0",
+        link: "https://github.com/tui-lipan/tui-lipan/blob/main/ROADMAP.md",
+      },
+      {
         text: "Getting Started",
         collapsed: false,
         items: [

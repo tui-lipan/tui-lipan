@@ -33,6 +33,8 @@ This site follows the latest published release. For unreleased changes, see the
 
 ## Status
 
+See the [roadmap to 1.0](../ROADMAP.md) for current priorities and ways to contribute.
+
 tui-lipan is **approaching stability**. The widget set, runtime model, and
 public API surface are mature. While the crate is on `0.x.y`:
 

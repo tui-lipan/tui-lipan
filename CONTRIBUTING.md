@@ -197,6 +197,9 @@ After implementation:
 
 ## Releasing (maintainers)
 
+At each release, remove shipped items from [ROADMAP.md](ROADMAP.md).
+Keep migration steps and completed work in [GitHub Releases](https://github.com/tui-lipan/tui-lipan/releases).
+
 `lipan-vt` has its own version. When the engine changes, update
 `crates/lipan-vt/Cargo.toml` and the exact dependency in the root manifest
 together. Verify the package with `cargo test -p lipan-vt` and
