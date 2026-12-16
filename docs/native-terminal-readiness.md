@@ -12,7 +12,9 @@ records the original reconnect, resize and redraw failures. See the
 inputs on the corrected implementation and the remaining limits.
 The [qualification of af4cf10](terminal/experiments/default-engine-qualification.md)
 adds cross-platform checks, paired latency under compilation and an
-additional Unicode replay case.
+additional Unicode replay case. [Unicode recovery and loaded input](terminal/experiments/continuation-and-latency.md)
+covers the fix in `5af58f0` and measures the variation between sessions
+running the same engine.
 
 ## Proposed release gates
 
@@ -56,6 +58,12 @@ A 2,000-key trial contains 250 such observations. Its nearest-rank p99 is
 the third slowest burst. Retain every trial, including misses, and report
 the median of session p99s separately from individual paired ratios. The
 fastest reference can change between pairs.
+
+As a control, repeat the same rotation with Native in all three slots.
+Keep separate sessions and compare the designated first slot with the
+faster of the other two. Report that miss rate alongside the cross-engine
+result. A high control miss rate limits what the comparison can attribute
+to the engine. Keep the original thresholds and every measured trial.
 
 When a miss recurs, use the following additional measurements before
 attributing it to the emulator.

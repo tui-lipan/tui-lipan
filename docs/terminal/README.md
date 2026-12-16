@@ -10,7 +10,8 @@ screen diverged from a running session. The [repair results](experiments/native-
 cover the fixes, the Rozi memory check and the remaining performance costs.
 The [default engine decision](experiments/default-engine-qualification.md)
 compares the repaired build on three platforms and shows how to reproduce
-the remaining loss on reconnect.
+the loss on reconnect. [Unicode recovery and loaded input](experiments/continuation-and-latency.md)
+covers the fix and shows what happened when all three benchmark slots ran Native.
 
 “Adopted” means the idea ran in the cited revision. [#689](https://github.com/tui-lipan/tui-lipan/pull/689)
 restored review fixes that the original integration missed. The [before-and-after probes](experiments/production-qualification.md#what-reached-main-codex)
@@ -159,6 +160,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Native correctness audit](experiments/native-correctness-audit.md) | Independent review | What changes on the first input after reconnecting? |
 | [Replay, reflow and full captures](experiments/native-replay-repairs.md) | Audit follow-up | Does a reattached client match the original after the next command? |
 | [Default engine decision](experiments/default-engine-qualification.md) | Qualification | Which checks still block the switch after the replay repairs? |
+| [Unicode recovery and loaded input](experiments/continuation-and-latency.md) | Qualification follow-up | Does a character survive reconnect if its width changes, and can the latency test distinguish engines? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the
