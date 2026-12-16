@@ -1,0 +1,13 @@
+[package]
+name = "lipan-bridge"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MPL-2.0"
+description = "Native and offscreen tui-lipan runner for Python and Node.js components"
+publish = false
+
+[dependencies]
+tui-lipan = { path = "../..", default-features = false }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"

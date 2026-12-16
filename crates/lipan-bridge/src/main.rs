@@ -1,0 +1,174 @@
+//! One mounted Rust component per language process. Only values cross the pipes.
+#![forbid(unsafe_code)]
+
+mod offscreen;
+mod view;
+
+use std::cell::RefCell;
+use std::env;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Command, ExitCode, Stdio};
+use std::rc::Rc;
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tui_lipan::prelude::*;
+
+use view::{Event, Node};
+
+type Error = Box<dyn std::error::Error>;
+type Result<T> = std::result::Result<T, Error>;
+
+struct Peer {
+    reader: Box<dyn BufRead>,
+    writer: Box<dyn Write>,
+    stopped: bool,
+    failure: Option<Error>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
+enum Reply {
+    View { root: Node, focus: Option<String> },
+    Quit,
+}
+
+impl Peer {
+    fn new(input: impl Read + 'static, output: impl Write + 'static) -> Self {
+        Self {
+            reader: Box::new(BufReader::new(input)),
+            writer: Box::new(output),
+            stopped: false,
+            failure: None,
+        }
+    }
+
+    fn read<T: DeserializeOwned>(&mut self) -> Result<T> {
+        let mut line = Vec::new();
+        (&mut self.reader)
+            .take(1024 * 1024)
+            .read_until(b'\n', &mut line)?;
+        if line.last() != Some(&b'\n') {
+            return Err("peer disconnected or message exceeds 1 MiB".into());
+        }
+        Ok(serde_json::from_slice(&line)?)
+    }
+
+    fn send(&mut self, message: impl Serialize) -> Result<()> {
+        let mut data = serde_json::to_vec(&message)?;
+        data.push(b'\n');
+        self.writer.write_all(&data)?;
+        self.writer.flush()?;
+        Ok(())
+    }
+
+    fn reply(&mut self) -> Result<Reply> {
+        let reply = self.read()?;
+        if let Reply::View { root, .. } = &reply {
+            root.validate()?;
+        }
+        Ok(reply)
+    }
+}
+
+struct Bridge {
+    peer: Rc<RefCell<Peer>>,
+    root: Node,
+}
+
+impl Bridge {
+    fn mount(peer: &Rc<RefCell<Peer>>) -> Result<Self> {
+        let Reply::View { root, focus: None } = peer.borrow_mut().reply()? else {
+            return Err("expected an initial view".into());
+        };
+        Ok(Self {
+            peer: peer.clone(),
+            root,
+        })
+    }
+}
+
+impl Component for Bridge {
+    type State = ();
+    type Properties = ();
+    type Message = Event;
+
+    fn create_state(&self, _: &()) {}
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        self.root.element(ctx.link())
+    }
+
+    fn update(&mut self, event: Event, ctx: &mut Context<Self>) -> Update {
+        // Finish each edit before the next key, even within a burst of input.
+        let mut peer = self.peer.borrow_mut();
+        if peer.stopped {
+            return Update::none();
+        }
+        match peer.send(event).and_then(|()| peer.reply()) {
+            Ok(Reply::View { root, focus }) => {
+                self.root = root;
+                if let Some(id) = focus {
+                    ctx.request_focus(id);
+                }
+                return Update::render();
+            }
+            Ok(Reply::Quit) => {}
+            Err(error) => peer.failure = Some(error),
+        }
+        peer.stopped = true;
+        ctx.quit();
+        Update::none()
+    }
+}
+
+fn terminal(mut command: Command) -> Result<()> {
+    let mut child = command
+        .env("LIPAN_BRIDGE_NATIVE", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let result = (|| -> Result<()> {
+        let peer = Rc::new(RefCell::new(Peer::new(
+            child.stdout.take().ok_or("missing child stdout")?,
+            child.stdin.take().ok_or("missing child stdin")?,
+        )));
+        App::new().mouse(true).mount(Bridge::mount(&peer)?).run()?;
+        if let Some(error) = peer.borrow_mut().failure.take() {
+            return Err(error);
+        }
+        Ok(())
+    })();
+    // Closing both pipes ends run() in the binding on normal terminal exit.
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    result?;
+    if !status.success() {
+        return Err(format!("component exited with {status}").into());
+    }
+    Ok(())
+}
+
+fn run() -> Result<()> {
+    let mut args = env::args_os().skip(1);
+    match args.next().as_deref().and_then(|mode| mode.to_str()) {
+        Some("run") => {
+            let mut command = Command::new(args.next().ok_or("missing component command")?);
+            command.args(args);
+            terminal(command)
+        }
+        Some("offscreen") => offscreen::serve(),
+        _ => Err("usage: lipan-bridge run PROGRAM [ARGS...] | offscreen".into()),
+    }
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("lipan-bridge: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
