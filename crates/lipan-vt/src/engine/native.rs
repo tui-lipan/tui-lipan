@@ -793,11 +793,17 @@ impl TerminalEngine for NativeEngine {
             if !bytes.is_empty() {
                 s.print_ascii(bytes);
             }
-            let step = std::mem::take(&mut s.step);
-            observer.grid_step(step);
-            return step;
+        } else {
+            if bytes.len() <= parser::STASH && !self.state.sync && self.parser.in_ground() {
+                bytes = self.parser.short_prefix(&mut self.state, bytes);
+            }
+            if !bytes.is_empty() {
+                return self.drive(bytes, observer);
+            }
         }
-        self.drive(bytes, observer)
+        let step = std::mem::take(&mut self.state.step);
+        observer.grid_step(step);
+        step
     }
     #[inline]
     fn sync_pending(&self) -> bool {

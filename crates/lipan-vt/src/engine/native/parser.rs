@@ -202,6 +202,119 @@ impl BoundedParser {
         self.feed(p, input, false);
     }
 
+    // A cut scalar followed by another cut scalar is common on tiny
+    // reads. Keep that suffix in the same buffer for the next read.
+    fn printable_prefix(state: &mut super::State, buffer: &[u8]) -> Option<usize> {
+        let text = match str::from_utf8(buffer) {
+            Ok(text) => text,
+            Err(e) if e.error_len().is_none() => str::from_utf8(&buffer[..e.valid_up_to()]).ok()?,
+            _ => return None,
+        };
+        if text.as_bytes().contains(&0xc2) && text.chars().any(char::is_control) {
+            return None;
+        }
+        if !text.is_empty() {
+            state.print_unicode(text);
+        }
+        Some(text.len())
+    }
+
+    // Return the end of plain SGR parameters, resuming after any
+    // previously validated digits. Private markers and intermediates
+    // belong to the full dispatcher.
+    #[inline]
+    fn sgr_end(bytes: &[u8], old: usize) -> usize {
+        let mut end = old.max(2);
+        while end < bytes.len() && (b'0'..=b';').contains(&bytes[end]) {
+            end += 1;
+        }
+        end
+    }
+
+    // Consume a short read containing text and SGR. Leave any other
+    // control for the dispatcher, which owns observers and replies.
+    #[inline]
+    pub(super) fn short_prefix<'a>(
+        &mut self,
+        state: &mut super::State,
+        mut bytes: &'a [u8],
+    ) -> &'a [u8] {
+        let old = self.stash.len();
+        if old > 0 {
+            self.stash.extend_from_slice(bytes);
+            if self.stash[0] >= 0xc2 {
+                if !bytes.iter().any(|&b| b < 32 || b == 127)
+                    && let Some(n) = Self::printable_prefix(state, &self.stash)
+                {
+                    self.stash.copy_within(n.., 0);
+                    self.stash.truncate(old + bytes.len() - n);
+                    return &[];
+                }
+                self.stash.truncate(old);
+                return bytes;
+            }
+            if !self.stash.starts_with(b"\x1b[")
+                || (old > 2 && (self.stash[2] > b';' || self.stash[old - 1] < b'0'))
+            {
+                self.stash.truncate(old);
+                return bytes;
+            }
+            let end = Self::sgr_end(&self.stash, old);
+            if end == self.stash.len() && end <= STASH {
+                return &[];
+            }
+            if self.stash.get(end) != Some(&b'm') {
+                self.stash.truncate(old);
+                return bytes;
+            }
+            state.apply_sgr(&self.stash[2..end]);
+            self.stash.clear();
+            bytes = &bytes[end + 1 - old..];
+        }
+        while !bytes.is_empty() {
+            if bytes[0] == 0x1b {
+                if bytes.len() == 1 {
+                    self.stash.push(0x1b);
+                    return &[];
+                }
+                if bytes[1] != b'[' {
+                    break;
+                }
+                let end = Self::sgr_end(bytes, 2);
+                if end == bytes.len() {
+                    self.stash.extend_from_slice(bytes);
+                    return &[];
+                }
+                if bytes[end] != b'm' {
+                    break;
+                }
+                state.apply_sgr(&bytes[2..end]);
+                bytes = &bytes[end + 1..];
+            } else if let Some(tail) = bytes.strip_prefix(b"\r\n") {
+                state.carriage_return();
+                state.index(true);
+                bytes = tail;
+            } else {
+                let n = ascii_prefix(bytes);
+                if bytes.get(n).is_some_and(|b| !b.is_ascii()) {
+                    if !bytes.iter().any(|&b| b < 32 || b == 127)
+                        && let Some(valid) = Self::printable_prefix(state, bytes)
+                    {
+                        self.stash.extend_from_slice(&bytes[valid..]);
+                        return &[];
+                    }
+                    break;
+                }
+                if n == 0 {
+                    break;
+                }
+                state.print_ascii(&bytes[..n]);
+                bytes = &bytes[n..];
+            }
+        }
+        bytes
+    }
+
     // Keep a split scalar with the printable bytes following it. This
     // gives the cluster logic the same context as an uninterrupted read.
     fn join_scalar<'b, O: EngineObserver>(
@@ -253,26 +366,6 @@ impl BoundedParser {
         }
         self.stash
             .extend_from_slice(&bytes[..bytes.len().min(STASH)]);
-        // A stashed CSI has an optional private marker, parameters,
-        // then intermediates. Exclude a marker at the front and an
-        // intermediate at the end before resuming the parameter scan.
-        if !d.state.sync
-            && self.stash.starts_with(b"\x1b[")
-            && (old <= 2 || (self.stash[2] <= b';' && self.stash[old - 1] >= b'0'))
-        {
-            let mut end = old.max(2);
-            while end < self.stash.len() && (b'0'..=b';').contains(&self.stash[end]) {
-                end += 1;
-            }
-            if self.stash.get(end) == Some(&b'm') {
-                d.state.apply_sgr(&self.stash[2..end]);
-                self.stash.clear();
-                return &bytes[end + 1 - old..];
-            }
-            if end == self.stash.len() && end <= STASH {
-                return &[];
-            }
-        }
         let step = ground_step(&self.stash);
         if !d.state.sync && step.is_none() && self.stash.len() <= STASH && partial(&self.stash) {
             return &[];

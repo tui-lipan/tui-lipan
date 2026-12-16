@@ -263,3 +263,48 @@ fn split_clusters_keep_their_width_and_current_style() {
         CellColor::Named(lipan_vt::NamedColor::Green)
     );
 }
+
+#[test]
+fn inserted_runs_keep_the_suffix_and_clear_split_wide_glyphs() {
+    for chunk in [1, 3, 64] {
+        let mut term = Terminal::new(1, 12, 4);
+        term.feed(b"abcdefghijkl");
+        assert_eq!(term.row(0).unwrap().cells()[5].character(), 'f');
+        for part in b"\r\x1b[3C\x1b[4h0123".chunks(chunk) {
+            term.feed(part);
+        }
+        assert_eq!(term.text(), "abc0123defgh");
+        term.feed(b"\x1b[4l\r\n");
+        term.feed("a界bcdefg界h".as_bytes());
+        // Both the insertion point and the cutoff bisect a wide glyph.
+        for part in b"\r\x1b[2C\x1b[4h\x1b[38;5;42mXY".chunks(chunk) {
+            term.feed(part);
+        }
+        assert_eq!(term.text(), "abc0123defgh\na XY bcdefg");
+        let cells = term.row(1).unwrap();
+        assert_eq!(cells.cells()[3].foreground(), CellColor::Indexed(42));
+        assert_eq!(cells.cells()[4].foreground(), CellColor::FOREGROUND);
+        assert!(cells.cells().iter().all(|c| {
+            !c.attributes()
+                .intersects(CellAttrs::WIDE_CHAR | CellAttrs::WIDE_CHAR_SPACER)
+        }));
+    }
+}
+
+#[test]
+fn shorter_redraw_clips_styles_before_the_row_scrolls() {
+    for chunk in [1, 4, 64] {
+        let mut term = Terminal::new(1, 24, 4);
+        term.feed(b"\x1b[38;5;42mwaiting for input");
+        assert_eq!(term.row(0).unwrap().cells()[10].character(), 'r');
+        for part in b"\rdone\x1b[m\x1b[K".chunks(chunk) {
+            term.feed(part);
+        }
+        assert_eq!(term.text(), "done");
+        term.feed(b"\r\nnext");
+        let row = term.row(0).unwrap();
+        assert_eq!(row.cells()[3].foreground(), CellColor::Indexed(42));
+        assert_eq!(row.cells()[4].foreground(), CellColor::FOREGROUND);
+        assert_eq!(term.text(), "done\nnext");
+    }
+}
