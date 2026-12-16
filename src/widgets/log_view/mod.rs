@@ -4,7 +4,7 @@ mod buffer;
 pub(crate) mod component;
 pub(crate) mod matching;
 
-pub use buffer::{LogBuffer, LogEntry, LogLevel};
+pub use buffer::{LogBuffer, LogEntry, LogEntryId, LogLevel};
 
 use std::sync::Arc;
 
@@ -20,6 +20,8 @@ pub struct LogViewEvent {
     pub visible_index: usize,
     /// Index in the original source entries passed to `LogView`.
     pub source_index: usize,
+    /// Stable row identity when the source was set with [`LogView::buffer`].
+    pub entry_id: Option<LogEntryId>,
     /// Selected entry value.
     pub entry: LogEntry,
 }
@@ -28,7 +30,8 @@ pub use crate::utils::matcher::MatchMode as LogFilterMode;
 
 #[derive(Clone, PartialEq)]
 pub struct LogViewProps {
-    pub entries: Arc<[LogEntry]>,
+    source: buffer::Source,
+    match_style: StyleSlot,
     pub filter: Option<Arc<str>>,
     pub filter_mode: LogFilterMode,
     pub case_sensitive: bool,
@@ -99,7 +102,8 @@ impl Default for LogView {
     fn default() -> Self {
         Self {
             props: LogViewProps {
-                entries: Arc::new([]),
+                source: buffer::Source::default(),
+                match_style: StyleSlot::Inherit,
                 filter: None,
                 filter_mode: LogFilterMode::Fuzzy,
                 case_sensitive: true,
@@ -143,29 +147,54 @@ impl LogView {
         Self::default()
     }
 
+    /// Use the visible snapshot and track append and eviction by stream generation.
+    pub fn buffer(mut self, buffer: &LogBuffer) -> Self {
+        self.props.source = buffer.source();
+        self
+    }
+
+    /// Override search hit highlighting independently of row selection.
+    pub fn match_style(mut self, style: Style) -> Self {
+        self.props.match_style = StyleSlot::Replace(style);
+        self
+    }
+
+    /// Patch search hit styling over the effective selection style.
+    pub fn extend_match_style(mut self, style: Style) -> Self {
+        self.props.match_style = StyleSlot::Extend(style);
+        self
+    }
+
+    /// Use the effective selection style for search hits.
+    pub fn inherit_match_style(mut self) -> Self {
+        self.props.match_style = StyleSlot::Inherit;
+        self
+    }
+
     /// Replace source entries.
-    pub fn entries<I>(mut self, entries: I) -> Self
+    pub fn entries<I>(self, entries: I) -> Self
     where
         I: IntoIterator<Item = LogEntry>,
     {
-        self.props.entries = entries.into_iter().collect();
-        self
+        self.entries_arc(entries.into_iter().collect())
     }
 
     /// Set source entries from a shared slice.
     pub fn entries_arc(mut self, entries: Arc<[LogEntry]>) -> Self {
-        self.props.entries = entries;
+        self.props.source = buffer::Source {
+            entries,
+            first: None,
+        };
         self
     }
 
     /// Add one entry.
     ///
     /// For large updates prefer `entries()` or `entries_arc()`.
-    pub fn entry(mut self, entry: LogEntry) -> Self {
-        let mut entries = self.props.entries.to_vec();
+    pub fn entry(self, entry: LogEntry) -> Self {
+        let mut entries = self.props.source.entries.to_vec();
         entries.push(entry);
-        self.props.entries = entries.into();
-        self
+        self.entries_arc(entries.into())
     }
 
     /// Set row filter text.
@@ -491,14 +520,25 @@ mod tests {
 
     #[test]
     fn paused_snapshot_stays_frozen() {
-        let mut buffer = LogBuffer::new(8);
+        let mut buffer = LogBuffer::new(2);
         buffer.push(LogEntry::info("one"));
         buffer.push(LogEntry::info("two"));
+        let before = buffer.snapshot();
+        assert!(Arc::ptr_eq(&before, &buffer.snapshot()));
         buffer.set_paused(true);
-        buffer.push(LogEntry::info("three"));
+        buffer.extend(["three", "four", "five", "six"].map(LogEntry::info));
 
         let snapshot = buffer.snapshot();
         assert_eq!(snapshot.len(), 2);
         assert_eq!(snapshot[1].message.as_ref(), "two");
+        assert!(Arc::ptr_eq(&before, &snapshot));
+        buffer.set_paused(false);
+        assert_eq!(&*buffer.snapshot(), &["five", "six"].map(LogEntry::info));
+        buffer.set_paused(true);
+        buffer.clear();
+        buffer.push(LogEntry::info("new"));
+        assert!(buffer.snapshot().is_empty());
+        buffer.set_paused(false);
+        assert_eq!(&*buffer.snapshot(), &[LogEntry::info("new")]);
     }
 }

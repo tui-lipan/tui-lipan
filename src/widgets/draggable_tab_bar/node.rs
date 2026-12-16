@@ -124,6 +124,8 @@ pub struct DraggableTabBarNode {
     pub reorder_mode: DragReorderMode,
     pub drag_threshold: u16,
     pub on_select: Option<Callback<TabsEvent>>,
+    transfer_select: Option<Callback<TabsEvent>>,
+    transfer_select_id: Option<Callback<crate::TabIdEvent>>,
     pub on_action: Option<Callback<DraggableTabActionEvent>>,
     pub on_close: Option<Callback<DraggableTabCloseEvent>>,
     pub on_reorder: Option<Callback<DraggableTabReorderEvent>>,
@@ -143,6 +145,29 @@ pub struct DraggableTabBarNode {
 }
 
 impl DraggableTabBarNode {
+    // At transfer time the destination still contains the *previous* occupant of this slot.
+    pub(crate) fn incoming_selection(
+        &self,
+        id: Option<crate::ItemId>,
+    ) -> Option<Callback<TabsEvent>> {
+        let legacy = self.transfer_select.clone();
+        let (Some(id), Some(cb)) = (id, self.transfer_select_id.clone()) else {
+            return legacy;
+        };
+        if self.tabs.iter().any(|tab| tab.id.as_ref() == Some(&id)) {
+            return legacy;
+        }
+        Some(Callback::new(move |event: TabsEvent| {
+            cb.emit(crate::TabIdEvent {
+                id: id.clone(),
+                index: event.index,
+            });
+            if let Some(cb) = &legacy {
+                cb.emit(event);
+            }
+        }))
+    }
+
     /// Returns the displayed tab order, labels (with `position_label` applied, including across any
     /// active `pending_swap` drag preview), and effective selected index.
     pub(crate) fn displayed_tabs(&self) -> (Vec<DraggableTab>, Option<usize>) {
@@ -193,11 +218,16 @@ impl DraggableTabBarNode {
         use super::{DraggableTabHitPart, DraggableTabHitTarget, DraggableTabKind};
         match target {
             DraggableTabHitTarget::Overflow(_) => self.show_overflow_controls,
+            DraggableTabHitTarget::Tab(hit) if self.tabs[hit.index].disabled => false,
             DraggableTabHitTarget::Tab(hit) => match hit.part {
                 DraggableTabHitPart::Close => self.on_close.is_some(),
                 DraggableTabHitPart::Body => match self.tabs[hit.index].kind {
                     DraggableTabKind::Action => self.on_action.is_some(),
-                    DraggableTabKind::Tab => self.on_select.is_some() || self.can_drag_tabs(),
+                    DraggableTabKind::Tab => {
+                        self.on_select.is_some()
+                            || (self.can_drag_tabs()
+                                && super::is_reorderable_tab(&self.tabs[hit.index]))
+                    }
                 },
             },
         }
@@ -264,6 +294,23 @@ impl DraggableTabBarNode {
 }
 
 impl WidgetNode for DraggableTabBarNode {
+    fn hit_test_refinement(&self, x: i16, y: i16, rect: crate::Rect) -> Option<bool> {
+        let inner = rect.inner(self.border, self.padding);
+        if y != inner.y || !inner.contains(x, y) || !self.tabs.iter().any(|tab| tab.disabled) {
+            return None;
+        }
+        let super::DraggableTabHitTarget::Tab(hit) = DraggableTabBar::hit_target_at_view_col(
+            &self.tabs,
+            &self.display_options(),
+            &self.viewport_options(inner.w as usize),
+            (x - inner.x) as usize,
+        )?
+        else {
+            return None;
+        };
+        self.tabs[hit.index].disabled.then_some(false)
+    }
+
     fn has_secondary_click(
         &self,
         button: crate::core::event::MouseButton,
@@ -440,6 +487,8 @@ impl From<DraggableTabBar> for DraggableTabBarNode {
             reorder_mode: value.reorder_mode,
             drag_threshold: value.drag_threshold,
             on_select: value.on_select,
+            transfer_select: value.transfer_select,
+            transfer_select_id: value.selection.callback,
             on_action: value.on_action,
             on_close: value.on_close,
             on_reorder: value.on_reorder,

@@ -546,7 +546,8 @@ pub(crate) fn render_draggable_tab_bar(
                 tab_effects.push((tab_rect, tab.effects.as_slice()));
             }
             let is_action_tab = tab.kind == DraggableTabKind::Action;
-            let is_tab_hovered = hovered_tab == Some(vis.index);
+            let disabled = disabled || tab.disabled;
+            let is_tab_hovered = !disabled && hovered_tab == Some(vis.index);
             let is_close_hovered = hovered_close_tab == Some(vis.index);
             let is_active = !is_action_tab && selected == Some(vis.index);
 

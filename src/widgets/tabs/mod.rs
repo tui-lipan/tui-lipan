@@ -8,6 +8,8 @@ pub use layout::measure_tabs;
 pub use node::TabsNode;
 pub use reconcile::reconcile_tabs;
 
+use super::item_ids::ItemIds;
+use crate::ItemId;
 use std::sync::Arc;
 
 use crate::callback::{Callback, KeyHandler};
@@ -34,9 +36,61 @@ pub struct TabsEvent {
     pub index: usize,
 }
 
+/// A selection, action or close request for an identified tab.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct TabIdEvent {
+    /// Unique item identity in the strip.
+    pub id: ItemId,
+    /// Position when the interaction occurred.
+    pub index: usize,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct TabSelection {
+    pub by_index: bool,
+    pub by_id: Option<Option<ItemId>>,
+    pub callback: Option<Callback<TabIdEvent>>,
+}
+
+impl TabSelection {
+    pub fn resolve(&self, index: Option<usize>, ids: &ItemIds, len: usize) -> Option<usize> {
+        if let Some(id) = &self.by_id {
+            if self.by_index {
+                crate::debug::internal_log!("[tui-lipan] selected_id overrides selected");
+            }
+            return ids.index(id.as_ref()?);
+        }
+        Some(index?.min(len.checked_sub(1)?))
+    }
+}
+
+// Adapt once at conversion so mouse, keyboard and both drag modes share event routing.
+pub(super) fn with_identity<E: 'static, I: 'static>(
+    legacy: Option<Callback<E>>,
+    identified: Option<Callback<I>>,
+    ids: ItemIds,
+    index: fn(&E) -> usize,
+    map: fn(&E, ItemId) -> I,
+) -> Option<Callback<E>> {
+    let Some(identified) = identified else {
+        return legacy;
+    };
+    Some(Callback::new(move |event| {
+        if let Some(id) = ids.get(index(&event)) {
+            identified.emit(map(&event, id));
+        }
+        if let Some(cb) = &legacy {
+            cb.emit(event);
+        }
+    }))
+}
+
 /// A tab title.
 #[derive(Clone, Debug)]
 pub struct Tab {
+    pub(crate) id: Option<ItemId>,
+    pub(crate) disabled: bool,
     pub(crate) label: Arc<str>,
     pub(crate) style: Style,
     pub(crate) capped: bool,
@@ -48,12 +102,30 @@ impl Tab {
     /// Create a new tab.
     pub fn new(label: impl Into<Arc<str>>) -> Self {
         Self {
+            id: None,
+            disabled: false,
             label: label.into(),
             style: Style::default(),
             capped: false,
             pointer_shape: None,
             effects: Vec::new(),
         }
+    }
+
+    /// Identify this item across insertion, removal and reorder within its strip.
+    pub fn id(mut self, id: impl Into<ItemId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Keep the item visible but prevent new interactions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub(crate) fn selectable(&self) -> bool {
+        !self.disabled
     }
 
     /// Set style.
@@ -134,6 +206,7 @@ impl From<Arc<str>> for Tab {
 pub struct Tabs {
     pub(crate) tabs: Arc<[Tab]>,
     pub(crate) selected: Option<usize>,
+    selection: TabSelection,
     pub(crate) style: Style,
     pub(crate) focus_style: StyleSlot,
     pub(crate) hover_style: StyleSlot,
@@ -164,6 +237,7 @@ impl Default for Tabs {
         Self {
             tabs: Arc::new([]),
             selected: Some(0),
+            selection: TabSelection::default(),
             style: Style::default(),
             focus_style: StyleSlot::Inherit,
             hover_style: StyleSlot::Inherit,
@@ -225,7 +299,20 @@ impl Tabs {
     /// Pass `None` for no highlighted tab. Bare integers still work via
     /// `From<T> for Option<T>` (`tabs.selected(0)`).
     pub fn selected(mut self, selected: impl Into<Option<usize>>) -> Self {
+        self.selection.by_index = true;
         self.selected = selected.into();
+        self
+    }
+
+    /// Control by ID, including explicit `None`. Takes precedence over `selected`.
+    pub fn selected_id(mut self, id: impl Into<Option<ItemId>>) -> Self {
+        self.selection.by_id = Some(id.into());
+        self
+    }
+
+    /// Report a selection request with the item's unique ID and current index.
+    pub fn on_select_id(mut self, cb: Callback<TabIdEvent>) -> Self {
+        self.selection.callback = Some(cb);
         self
     }
 
@@ -515,7 +602,35 @@ impl Tabs {
 }
 
 impl From<Tabs> for Element {
-    fn from(value: Tabs) -> Self {
+    fn from(mut value: Tabs) -> Self {
+        let ids = ItemIds::new(value.tabs.iter().map(|tab| tab.id.as_ref()));
+        value.selected = value
+            .selection
+            .resolve(value.selected, &ids, value.tabs.len());
+        if value.selection.by_id.is_some()
+            && value
+                .tabs
+                .iter()
+                .enumerate()
+                .any(|(i, _)| ids.get(i).is_none())
+        {
+            for (i, tab) in Arc::make_mut(&mut value.tabs).iter_mut().enumerate() {
+                if ids.get(i).is_none() {
+                    tab.disabled = true;
+                }
+            }
+        }
+        value.on_select = with_identity(
+            value.on_select,
+            value.selection.callback.clone(),
+            ids.clone(),
+            |event| event.index,
+            |event, id| TabIdEvent {
+                index: event.index,
+                id,
+            },
+        );
+
         Element::new(ElementKind::Tabs(Box::new(value)))
     }
 }
@@ -534,6 +649,7 @@ impl crate::layout::hash::LayoutHash for Tabs {
         self.padding.hash(hasher);
         self.tabs.len().hash(hasher);
         for tab in self.tabs.iter() {
+            tab.label.hash(hasher);
             tab.effects.hash(hasher);
         }
         self.selected.hash(hasher);

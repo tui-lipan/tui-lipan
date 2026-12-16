@@ -75,6 +75,7 @@ mod managed_terminal;
 mod marquee;
 pub use label::LabelPresentation;
 pub use marquee::{Marquee, MarqueeDirection, MarqueeRepeat, MarqueeTrigger};
+mod item_ids;
 mod modal;
 mod mouse_region;
 mod multi_select;
@@ -132,7 +133,7 @@ pub(crate) use text_area::text_area_visual_line_for_cursor;
 
 // Public re-exports.
 pub use crate::utils::matcher::{CaseMatching, Normalization};
-pub use accordion::{Accordion, AccordionItem};
+pub use accordion::{Accordion, AccordionExpansion, AccordionExpansionEvent, AccordionItem};
 pub use animated::Animated;
 pub use ascii_canvas::animation::{
     AnimationFrame, AsciiPlayback, FrameParseError, FrameSequence, FrameSequenceBuilder,
@@ -212,7 +213,7 @@ pub use draggable_tab_bar::{
     DraggableTabBarOverflow, DraggableTabBarVariant, DraggableTabCloseEvent,
     DraggableTabDragEndEvent, DraggableTabDragOutsideEvent, DraggableTabDragPayload,
     DraggableTabDragStartEvent, DraggableTabHitPart, DraggableTabKind, DraggableTabReorderEvent,
-    DraggableTabTransferEvent,
+    DraggableTabReorderIdEvent, DraggableTabTransferEvent, DraggableTabTransferIdEvent,
 };
 pub use effect_scope::EffectScope;
 pub use er_diagram::{ErAttribute, ErCardinality, ErDiagram, ErDiagramTheme, ErEntity, ErRelation};
@@ -256,7 +257,9 @@ pub use list::{
     List, ListConfig, ListEvent, ListHoverEvent, ListItem, ListItemGutter, ListItemLine,
     ListItemRole, ListItemStatus, ListRowView, ListSymbolPosition, ListTruncation,
 };
-pub use log_view::{LogBuffer, LogEntry, LogFilterMode, LogLevel, LogView, LogViewEvent};
+pub use log_view::{
+    LogBuffer, LogEntry, LogEntryId, LogFilterMode, LogLevel, LogView, LogViewEvent,
+};
 #[cfg(feature = "terminal-core")]
 pub use managed_terminal::{
     ManagedTerminal, ManagedTerminalHandle, ManagedTerminalProps, ManagedTerminalStatus,
@@ -319,7 +322,7 @@ pub use status_bar::{StatusBar, StatusBarItemSize};
 pub use table::{
     ColumnWidth, Table, TableCell, TableDisclosureState, TableEvent, TableRow, TableRowRole,
 };
-pub use tabs::{Tab, Tabs, TabsEvent, TabsOverflow};
+pub use tabs::{Tab, TabIdEvent, Tabs, TabsEvent, TabsOverflow};
 pub(crate) use tabs::{tab_divider_width, tab_segment_width, tab_width_budgets};
 #[cfg(feature = "terminal-core")]
 pub use terminal::TerminalEngineKind;

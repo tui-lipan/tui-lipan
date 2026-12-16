@@ -2,6 +2,7 @@
 //! D plays a guided tour; P/M/T/A toggle hosts; 1/2/3 select effects; S slows time.
 use std::{sync::Arc, time::Duration};
 use tui_lipan::prelude::*;
+use tui_lipan::{AccordionExpansion, AccordionExpansionEvent};
 use tui_lipan::{App, OverlayId, Result};
 use tui_lipan::{CellEffect, EffectCell, EffectContext};
 #[path = "support/portal_reveal.rs"]
@@ -106,6 +107,7 @@ enum Msg {
     Choose(Effect),
     Slow,
     Toggle(Host),
+    Details(bool),
     CloseModal,
     ClosePopup,
     DismissToast,
@@ -131,6 +133,7 @@ impl Component for Studio {
             Msg::Choose(effect) => ctx.state.effect = effect,
             Msg::Slow => ctx.state.slow = !ctx.state.slow,
             Msg::Toggle(host) => toggle_host(ctx, host),
+            Msg::Details(open) => ctx.state.details = open,
             Msg::CloseModal => ctx.state.modal = false,
             Msg::ClosePopup => ctx.state.popup = false,
             Msg::DismissToast => dismiss_toast(ctx),
@@ -454,8 +457,12 @@ fn accordion_card(ctx: &Context<Studio>, accent: Color) -> Element {
         .child(Accordion::new().border(false).content_border(false).content_padding(0).header_padding(0)
             .header_style(Style::new().fg(TEXT)).content_style(Style::new().fg(TEXT))
             .animation(ctx.state.effect.animation(ctx.state.slow))
+            .focusable(true)
+            .expansion(AccordionExpansion::Single(ctx.state.details.then(|| "details".into())))
+            .on_expansion(ctx.link().callback(|event: AccordionExpansionEvent|
+                Msg::Details(matches!(event.next, AccordionExpansion::Single(Some(_))))))
             .item(AccordionItem::new("Project details", Text::new("● Natural size stays steady\n● The visible height changes\n● Closing releases its scope\n● Reopening reverses smoothly"))
-                .expanded(ctx.state.details)))
+                .id("details")))
         .child(Text::new("↑ This row follows the animated height").style(Style::new().fg(accent))))
         .key("accordion-card")
 }

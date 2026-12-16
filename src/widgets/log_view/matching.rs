@@ -1,12 +1,15 @@
 use super::LogEntry;
-use crate::utils::matcher::{CaseMatching, MatchMode, Matcher, Normalization};
+use crate::utils::matcher::Matcher;
+#[cfg(any(feature = "devtools", test))]
+use crate::utils::matcher::{CaseMatching, MatchMode, Normalization};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LogSearchResult {
     pub source_index: usize,
     pub hits: Vec<u32>,
 }
 
+#[cfg(any(feature = "devtools", test))]
 pub fn match_logs(
     entries: &[LogEntry],
     query: &str,

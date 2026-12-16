@@ -1,84 +1,108 @@
 //! Keyboard and scroll handlers for Tabs and DraggableTabBar.
-//!
-//! The keyboard logic is identical for both variants, so a single `handle_key`
-//! function handles both `NodeKind::Tabs` and `NodeKind::DraggableTabBar`.
 
-use crate::callback::{Callback, KeyHandler};
-use crate::core::event::{KeyCode, KeyEvent};
+use crate::callback::Callback;
+use crate::core::event::{KeyCode, KeyEvent, KeyMods};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
-use crate::widgets::TabsEvent;
+use crate::widgets::draggable_tab_bar::{
+    DraggableTabBarNode, DraggableTabKind, is_closeable_tab, is_selectable_tab, reorderable_run,
+};
+use crate::widgets::{
+    DraggableTabActionEvent, DraggableTabCloseEvent, DraggableTabReorderEvent, TabsEvent,
+};
 
-/// Shared tab navigation state extracted from either `Tabs` or `DraggableTabBar`.
-struct TabState {
-    len: usize,
+fn navigate(
+    key: KeyEvent,
     selected: Option<usize>,
-    on_select: Option<Callback<TabsEvent>>,
-    on_key: Option<KeyHandler>,
-}
-
-fn extract_tab_state(kind: &NodeKind) -> Option<TabState> {
-    match kind {
-        NodeKind::Tabs(node) => Some(TabState {
-            len: node.tabs.len(),
-            selected: node.selected,
-            on_select: node.on_select.clone(),
-            on_key: node.on_key.clone(),
-        }),
-        NodeKind::DraggableTabBar(node) => Some(TabState {
-            len: node.tabs.len(),
-            selected: node.selected,
-            on_select: node.on_select.clone(),
-            on_key: node.on_key.clone(),
-        }),
-        _ => None,
-    }
-}
-
-/// Handle keyboard input for a focused Tabs or DraggableTabBar node.
-///
-/// Left/Right/Home/End navigate between tabs; unhandled keys fall through to `on_key`.
-pub(crate) fn handle_key(tree: &NodeTree, id: NodeId, key: KeyEvent) -> bool {
-    let Some(state) = extract_tab_state(&tree.node(id).kind) else {
+    len: usize,
+    selectable: impl Fn(usize) -> bool,
+    callback: Option<&Callback<TabsEvent>>,
+) -> bool {
+    let Some(cb) = callback else {
         return false;
     };
-
-    let handle_key_cb = |handler: &KeyHandler| -> bool { handler.handle(key) };
-    let mut handled = false;
-
-    if state.len == 0 {
-        if let Some(cb) = state.on_key.as_ref() {
-            handled = handle_key_cb(cb);
-        }
-    } else {
-        let current = state.selected.map(|s| s.min(state.len.saturating_sub(1)));
-
-        if let Some(cb) = state.on_select.as_ref() {
-            let next: Option<usize> = match (current, key.code) {
-                (Some(active), KeyCode::Left) => Some(active.saturating_sub(1)),
-                (Some(active), KeyCode::Right) => {
-                    Some((active + 1).min(state.len.saturating_sub(1)))
-                }
-                (None, KeyCode::Left) => Some(state.len.saturating_sub(1)),
-                (None, KeyCode::Right) => Some(0),
-                (_, KeyCode::Home) => Some(0),
-                (_, KeyCode::End) => Some(state.len.saturating_sub(1)),
-                _ => None,
-            };
-
-            if let Some(next) = next {
-                if current != Some(next) {
-                    cb.emit(TabsEvent { index: next });
-                }
-                handled = true;
-            }
-        }
-
-        if !handled && let Some(cb) = state.on_key.as_ref() {
-            handled = handle_key_cb(cb);
-        }
+    if !key.mods.is_empty() {
+        return false;
     }
+    let next = match key.code {
+        KeyCode::Left => (0..selected.unwrap_or(len)).rev().find(|&i| selectable(i)),
+        KeyCode::Right => (selected.map_or(0, |i| i + 1)..len).find(|&i| selectable(i)),
+        KeyCode::Home => (0..len).find(|&i| selectable(i)),
+        KeyCode::End => (0..len).rev().find(|&i| selectable(i)),
+        _ => return false,
+    };
+    if let Some(index) = next
+        && Some(index) != selected
+    {
+        cb.emit(TabsEvent { index });
+    }
+    next.is_some() || selected.is_some()
+}
 
-    handled
+fn workspace_key(bar: &DraggableTabBarNode, key: KeyEvent) -> bool {
+    if let KeyCode::Char(digit @ '1'..='9') = key.code
+        && key.mods == KeyMods::ALT
+        && let Some(cb) = &bar.on_action
+        && let Some((index, tab)) = bar
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| tab.kind == DraggableTabKind::Action)
+            .nth(digit as usize - '1' as usize)
+        && !tab.disabled
+    {
+        cb.emit(DraggableTabActionEvent { index });
+        return true;
+    }
+    let Some(index) = bar.selected else {
+        return false;
+    };
+    if (key.is_with(KeyCode::Char('w'), KeyMods::CTRL)
+        || key.is_with(KeyCode::Delete, KeyMods::NONE))
+        && let Some(cb) = &bar.on_close
+        && bar.tabs.get(index).is_some_and(is_closeable_tab)
+    {
+        cb.emit(DraggableTabCloseEvent { index });
+        return true;
+    }
+    if key.mods == KeyMods::SHIFT
+        && bar.draggable
+        && let Some(cb) = &bar.on_reorder
+        && let Some((first, last)) = reorderable_run(&bar.tabs, index)
+    {
+        let to = match key.code {
+            KeyCode::Left if index > first => index - 1,
+            KeyCode::Right if index < last => index + 1,
+            _ => return false,
+        };
+        cb.emit(DraggableTabReorderEvent::new(index, to));
+        return true;
+    }
+    false
+}
+
+pub(crate) fn handle_key(tree: &NodeTree, id: NodeId, key: KeyEvent) -> bool {
+    match &tree.node(id).kind {
+        NodeKind::Tabs(node) if !node.disabled => {
+            navigate(
+                key,
+                node.selected,
+                node.tabs.len(),
+                |i| node.tabs[i].selectable(),
+                node.on_select.as_ref(),
+            ) || node.on_key.as_ref().is_some_and(|cb| cb.handle(key))
+        }
+        NodeKind::DraggableTabBar(node) if !node.disabled => {
+            navigate(
+                key,
+                node.selected,
+                node.tabs.len(),
+                |i| is_selectable_tab(&node.tabs[i]),
+                node.on_select.as_ref(),
+            ) || node.on_key.as_ref().is_some_and(|cb| cb.handle(key))
+                || workspace_key(node, key)
+        }
+        _ => false,
+    }
 }
 
 fn tab_bar_scroll_target(

@@ -1226,8 +1226,12 @@ fn synthetic_semantic_children(
                         },
                         clipped_bounds,
                         viewport,
-                        enabled,
-                        semantic_actions(node),
+                        enabled && tab.selectable(),
+                        if enabled && tab.selectable() {
+                            semantic_actions(node)
+                        } else {
+                            Vec::new()
+                        },
                         node.id,
                         overlay_order,
                         Vec::new(),
@@ -1259,11 +1263,35 @@ fn synthetic_semantic_children(
                             )
                         });
                     let id = synthetic_semantic_id(node.id, SYNTHETIC_TAB, index, 0, used_ids);
+                    let action = tab.kind == crate::widgets::DraggableTabKind::Action;
+                    let enabled = enabled && !tab.disabled;
+                    let mut actions = Vec::new();
+                    if enabled {
+                        let selectable = crate::widgets::draggable_tab_bar::is_selectable_tab(tab);
+                        if tabs.on_click.is_some()
+                            || (action && tabs.on_action.is_some())
+                            || (selectable && tabs.on_select.is_some())
+                        {
+                            actions.push(SemanticAction::Click);
+                        }
+                        if tabs.draggable
+                            && crate::widgets::draggable_tab_bar::is_reorderable_tab(tab)
+                            && (tabs.on_reorder.is_some()
+                                || tabs.on_transfer.is_some()
+                                || tabs.on_drag_start.is_some())
+                        {
+                            actions.push(SemanticAction::Drag);
+                        }
+                    }
                     let mut node = synthetic_node(
                         id,
-                        SemanticRole::Tab,
+                        if action {
+                            SemanticRole::Button
+                        } else {
+                            SemanticRole::Tab
+                        },
                         Some(tab.label.to_string()),
-                        Some(selected == Some(index)),
+                        (!action).then_some(selected == Some(index)),
                         Rect {
                             x: content
                                 .x
@@ -1275,7 +1303,7 @@ fn synthetic_semantic_children(
                         clipped_bounds,
                         viewport,
                         enabled,
-                        semantic_actions(node),
+                        actions,
                         node.id,
                         overlay_order,
                         Vec::new(),

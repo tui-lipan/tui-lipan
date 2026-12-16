@@ -716,6 +716,9 @@ pub(crate) fn gather_hit_actions(
                 inner.w as usize,
                 col,
             )?;
+            if node_tabs.disabled || !node_tabs.tabs[idx].selectable() || y_i16 != inner.y {
+                return None;
+            }
             Some(TabsChange {
                 cb,
                 next: idx,
@@ -754,6 +757,18 @@ pub(crate) fn gather_hit_actions(
                             &node_tabs.viewport_options(inner.w as usize),
                             col,
                         )
+                        .filter(|target| match target {
+                            crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(hit) => {
+                                let tab = &node_tabs.tabs[hit.index];
+                                !node_tabs.disabled
+                                    && y_i16 == inner.y
+                                    && (crate::widgets::draggable_tab_bar::is_selectable_tab(tab)
+                                        || (!tab.disabled
+                                            && tab.kind
+                                                == crate::widgets::DraggableTabKind::Action))
+                            }
+                            _ => !node_tabs.disabled,
+                        })
                         .map(|target| match target {
                             crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Overflow(
                                 crate::widgets::draggable_tab_bar::OverflowControlSide::Left,
