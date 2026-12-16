@@ -13,7 +13,15 @@ Check each example’s required features in the framework’s `Cargo.toml` or `d
 
 ## Use Case Guide
 
-- Forms and field widgets (includes ComboBox): `examples/forms.rs`
+- See `examples/on_call.rs` for a live queue with filtering, sorting, diagram inspection and editing.
+- See `examples/table_grid.rs` for controlled sort, pinned columns, resizing and an anchored cell editor.
+- See `examples/choice_identity.rs` for stable IDs, disabled choices and a separate highlight.
+- See `examples/keyboard_workspace.rs` for keyboard drag, resize and shortcut capture.
+- See `examples/custom_widget.rs` for a measured cell painter with focus, mouse and keyboard events.
+- See `examples/code_editor.rs` and `examples/hex_area.rs` for text and binary editing.
+
+- See `examples/booking_form.rs` for field validation, numeric drafts and calendar controls.
+- See `examples/forms.rs` for choices including ComboBox.
 - Multi-select flows: `examples/multi_select.rs`
 - Search palettes: `examples/search_palette_hub.rs`
 - Logs and filtering: `examples/log_viewer.rs`

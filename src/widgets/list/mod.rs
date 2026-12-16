@@ -705,6 +705,7 @@ pub(crate) struct ListItemSemantic {
 /// A list item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListItem {
+    pub(crate) id: Option<crate::ItemId>,
     pub(crate) pointer_shape: Option<crate::PointerShape>,
     pub(crate) spans: smallvec::SmallVec<[Span; 1]>,
     /// Width of tree chrome prepended to the label, before its spinner.
@@ -1099,6 +1100,7 @@ impl ListItem {
             role: ListItemRole::Normal,
             disabled: false,
             active: false,
+            id: None,
             primary_selection_label: true,
             primary_selection_description: true,
             primary_hover_label: true,
@@ -1427,6 +1429,18 @@ impl ListItem {
         self
     }
 
+    /// Stable application identity, independent of the composed row key.
+    pub fn id(mut self, id: impl Into<crate::ItemId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    pub(crate) fn shows_symbol(&self, selected: bool) -> bool {
+        self.is_selectable()
+            || selected
+            || self.semantic.as_ref().is_some_and(|s| s.checked.is_some())
+    }
+
     /// Mark this row as disabled. Disabled rows cannot be selected or activated, while keeping
     /// normal row padding and gutter alignment.
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -1568,7 +1582,7 @@ pub(crate) fn item_symbol_width_for_reserved(
         selection_symbol,
         unselected_symbol,
     } = ctx;
-    if reserved == 0 || !item.is_selectable() {
+    if reserved == 0 || !item.shows_symbol(is_selected) {
         return 0;
     }
 
@@ -1617,7 +1631,7 @@ pub(crate) fn item_selection_right_symbol_width(
     is_selected: bool,
 ) -> u16 {
     if is_selected
-        && item.is_selectable()
+        && item.shows_symbol(is_selected)
         && item_active_right_symbol_width(list, item) == 0
         && let Some(symbol) = list.selection_symbol_right.as_deref()
     {
@@ -1788,6 +1802,10 @@ pub(crate) struct ComposedTextRow {
 #[derive(Clone, PartialEq)]
 pub struct List {
     composed_row: Option<ComposedTextRow>,
+    identity: super::choice::IdControl,
+    pub(crate) exact_selection: bool,
+    on_select_id: Option<Callback<super::ChoiceEvent>>,
+    on_activate_id: Option<Callback<super::ChoiceEvent>>,
     pub(crate) items: Rc<[ListItem]>,
     pub(crate) selected: Option<usize>,
     pub(crate) scroll_keys: ScrollKeymap,
@@ -1855,6 +1873,10 @@ impl Default for List {
         Self {
             composed_row: None,
             items: Rc::new([]),
+            identity: Default::default(),
+            exact_selection: false,
+            on_select_id: None,
+            on_activate_id: None,
             selected: Some(0),
             scroll_keys: ScrollKeymap::default(),
             scroll_wheel: true,
@@ -1956,8 +1978,38 @@ impl List {
     /// Pass `None` for no current row (no selection highlight). Bare integers
     /// still work via `From<T> for Option<T>` (`list.selected(0)`).
     pub fn selected(mut self, selected: impl Into<Option<usize>>) -> Self {
+        self.identity.index_set = true;
         self.selected = selected.into();
         self
+    }
+
+    /// Control by ID, including an explicit empty selection. Overrides `selected`.
+    pub fn selected_id(mut self, id: impl Into<Option<crate::ItemId>>) -> Self {
+        self.identity.by_id = Some(id.into());
+        self
+    }
+
+    /// Report the ID and current index alongside any `on_select` callback.
+    pub fn on_select_id(mut self, cb: Callback<super::ChoiceEvent>) -> Self {
+        self.on_select_id = Some(cb);
+        self
+    }
+
+    /// Report the ID and current index alongside any `on_activate` callback.
+    pub fn on_activate_id(mut self, cb: Callback<super::ChoiceEvent>) -> Self {
+        self.on_activate_id = Some(cb);
+        self
+    }
+
+    pub(crate) fn resolved_selection(&self, items: &[ListItem]) -> Option<usize> {
+        let index = self.selected?;
+        if self.exact_selection {
+            return items
+                .get(index)
+                .filter(|item| item.role == ListItemRole::Normal)
+                .map(|_| index);
+        }
+        Self::nearest_selectable_index(items, index)
     }
 
     /// Force scroll to make the selected item visible on next render.
@@ -2536,6 +2588,28 @@ impl List {
             return None;
         }
 
+        // ID control can retain a disabled value. Start on its actual row,
+        // so the first arrow never overshoots the adjacent enabled option.
+        if items.get(selected).is_some_and(ListItem::is_disabled) {
+            match action {
+                ScrollAction::LineUp(n) => {
+                    let before = Self::selectable_at_or_before(items, selected)
+                        .or_else(|| wrap.then(|| Self::last_selectable_index(items)).flatten())?;
+                    return Self::step_selectable(
+                        before,
+                        items,
+                        -(n.saturating_sub(1) as isize),
+                        wrap,
+                    );
+                }
+                ScrollAction::LineDown(n) => {
+                    let after = Self::selectable_at_or_after(items, selected)
+                        .or_else(|| wrap.then(|| Self::first_selectable_index(items)).flatten())?;
+                    return Self::step_selectable(after, items, n.saturating_sub(1) as isize, wrap);
+                }
+                _ => {}
+            }
+        }
         let selected = Self::nearest_selectable_index(items, selected)?;
 
         match action {
@@ -2689,7 +2763,48 @@ impl List {
 }
 
 impl From<List> for Element {
-    fn from(value: List) -> Self {
+    fn from(mut value: List) -> Self {
+        if value.items.iter().any(|item| item.id.is_some()) || value.identity.by_id.is_some() {
+            let ids = super::choice::IdIndex::new(
+                "List",
+                value.items.iter().map(|item| item.id.as_ref()),
+            );
+            if value.identity.by_id.is_some() {
+                value.selected = value.identity.resolve(&ids, value.selected);
+                value.exact_selection = true;
+                if value.items.iter().any(|item| {
+                    item.is_selectable() && item.id.as_ref().and_then(|id| ids.get(id)).is_none()
+                }) {
+                    for item in Rc::make_mut(&mut value.items) {
+                        if item.is_selectable()
+                            && item.id.as_ref().and_then(|id| ids.get(id)).is_none()
+                        {
+                            item.disabled = true;
+                        }
+                    }
+                }
+            }
+        }
+        for (callback, identity) in [
+            (&mut value.on_select, value.on_select_id.take()),
+            (&mut value.on_activate, value.on_activate_id.take()),
+        ] {
+            if let Some(identity) = identity {
+                let items = value.items.clone();
+                let legacy = callback.take();
+                *callback = Some(Callback::new(move |event: ListEvent| {
+                    if let Some(cb) = &legacy {
+                        cb.emit(event);
+                    }
+                    if let Some(item) = items.get(event.index) {
+                        identity.emit(super::ChoiceEvent {
+                            id: item.id.clone(),
+                            index: event.index,
+                        });
+                    }
+                }));
+            }
+        }
         if value.items.iter().any(|item| item.content.is_some()) {
             return composed::ComposedListProps::new(value).into_element();
         }

@@ -14,6 +14,8 @@ inherit scoped theme roles.
 | `tabs` | `Arc<[Tab]>` / `tabs_arc` | Tab items (`tabs(...)` collects into `Arc`; prefer `tabs_arc` when sharing) |
 | `tab(Tab)` | method | Add a single tab |
 | `selected` | `impl Into<Option<usize>>` | Selected tab index (`None` highlights no tab) |
+| `selected_id` | `impl Into<Option<ItemId>>` | Controlled ID or explicit empty selection |
+| `on_select_id` | `Callback<TabIdEvent>` | Selection request with unique ID and current index |
 | `divider` | `char` | Separator between tabs |
 | `caps` | `Option<(char, char)>` | End-cap glyphs drawn around the active and hovered tabs, plus any tab opted in with `Tab::capped(true)`. Each cap replaces one padding cell (the tab keeps its measured width), painted in the tab's own background over the strip background, so the tab reads as a rounded/pointed pill. `None` (default) keeps flat padding. Pass `CapStyle::Round.chars()` / `CapStyle::Arrow.chars()` / `CapStyle::Half.chars()` for the named sets; `CapStyle::Padded.chars()` is `None`. A tab falls back to flat padding when it overflow-truncates, when its background matches the strip's, or when either cap is not single-width. |
 | `border` | `bool` | Show border |
@@ -41,6 +43,7 @@ inherit scoped theme roles.
 | `on_key` | `KeyHandler` | Key handler |
 
 ```rust
+// Fragment. See examples/tabs_hub.rs.
 Tabs::new()
     .tabs(vec![
         Tab::new("Editor"),
@@ -53,12 +56,42 @@ Tabs::new()
     .on_select(ctx.link().callback(|e: TabsEvent| Msg::TabChanged(e.index)))
 ```
 
-**Tab construction:**
+### Selection and identity on both strips
+
+Use `Tab::id(impl Into<ItemId>)` or `DraggableTab::id(impl Into<ItemId>)` for a
+collection-local string or integer ID. Adding IDs alone preserves index selection.
+To follow a document across reorder, pass `selected_id(ItemId::from("editor"))`.
+Use `selected_id(None)` to clear. ID control wins in either builder order.
+Conflicting controls and duplicate IDs produce framework diagnostics.
+
+A missing or ambiguous selected ID leaves the strip focused with no current tab.
+Restoring a unique match restores selection without sending an event. In ID mode,
+give each document a unique ID. Unidentified or ambiguous documents are disabled.
+An ID callback fires for a unique ID and can coexist with the original index callback.
+On transfer the destination receives the incoming ID at its insertion index.
+Use IDs unique across the drag group to avoid collisions.
+
+Both item builders accept `disabled(bool)`, defaulting to false. A disabled document
+can remain selected. It gets disabled styling and no new pointer, close, reorder
+or keyboard activation. With `focusable(true)`, Left, Right, Home and End skip
+disabled items and actions. With no selection, Right starts at the first eligible
+document and Left at the last. A fixed document remains selectable.
+
+```rust
+use tui_lipan::{ItemId, Tab, Tabs};
+
+let tabs = Tabs::new()
+    .tab(Tab::new("Editor").id("editor"))
+    .tab(Tab::new("Upload").id("upload").disabled(true))
+    .selected_id(ItemId::from("editor"))
+    .focusable(true);
+```
+
+**Tab construction**
 
 ```rust
 Tab::new("Label")
-    .style(Style::new().fg(Color::White))
-    .disabled(false)
+    .style(Style::new().fg(Color::White));
 
 // A tab the widget cannot know is emphasized — an unsaved marker, an error state — carrying its own
 // background. `capped(true)` shapes it like the active and hovered tabs instead of leaving it a flat
@@ -66,7 +99,7 @@ Tab::new("Label")
 // strip, and caps that fit the padding cells they replace.
 Tab::new("Draft")
     .style(Style::new().fg(Color::Black).bg(Color::Yellow))
-    .capped(true)
+    .capped(true);
 
 // Per-tab post-processing effect (runs over this tab's rendered rect)
 Tab::new("Building")
@@ -87,6 +120,14 @@ override for an entire element instead.
 ## DraggableTabBar
 
 Editor-style tab bar with drag reordering, per-tab close buttons, file icons, and cross-bar transfer.
+
+Enable `focusable(true)` to use **Ctrl+W** or **Delete** to request a close and
+**Shift+Left/Right** to move the selected document by one place. A move requires
+`draggable(true)` and stays within the current run of reorderable documents.
+Use **Alt+1** through **Alt+9** to invoke actions in strip order. Disabled actions
+keep their number. Actions appear as buttons to assistive technology and never
+become selected, even in an all-action strip. A custom `on_key` can handle these
+shortcuts first. Try `cargo run --example tabs_hub`.
 
 Closeable tabs (`DraggableTab::closeable(true)`) can be closed by clicking their
 close button or by middle-clicking anywhere on the tab (even when
@@ -110,7 +151,12 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `tabs` | `Vec<DraggableTab>` | Tab items |
 | `tab(DraggableTab)` | method | Add a single tab |
 | `selected` | `impl Into<Option<usize>>` | Selected tab index (`None` highlights no tab) |
-| `on_action` | `Callback<DraggableTabActionEvent>` | Action tab clicked |
+| `selected_id` | `impl Into<Option<ItemId>>` | Controlled ID or explicit empty selection |
+| `on_select_id` | `Callback<TabIdEvent>` | Selection request with unique ID and current index |
+| `on_action` | `Callback<DraggableTabActionEvent>` | Action activated |
+| `on_action_id` / `on_close_id` | `Callback<TabIdEvent>` | Action or close request with ID and index |
+| `on_reorder_id` | `Callback<DraggableTabReorderIdEvent>` | Source ID and reorder request |
+| `on_transfer_id` | `Callback<DraggableTabTransferIdEvent>` | Source ID and transfer request |
 | `variant` | `DraggableTabBarVariant` | `Bordered` or `FrameLine` |
 | `draggable` | `bool` | Enable drag reordering |
 | `drag_preview` | `bool` | Floating snapshot of the tab near the pointer while dragging (default: `true`). Cap cells keep the destination background so a pill floats instead of a rectangle. |
@@ -164,9 +210,9 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 | `on_select` | `Callback<TabsEvent>` | Selected tab changed |
-| `on_close` | `Callback<DraggableTabCloseEvent>` | Close button clicked or closeable tab middle-clicked |
+| `on_close` | `Callback<DraggableTabCloseEvent>` | Closeable tab closed by pointer or keyboard |
 | `on_context_menu` | `Callback<(Option<usize>, MouseEvent)>` | Right-button press with hit tab index and content coordinates; empty space, border/padding and overflow report `None`. Does not change the active tab |
-| `on_reorder` | `Callback<DraggableTabReorderEvent>` | Tab dragged to new position |
+| `on_reorder` | `Callback<DraggableTabReorderEvent>` | Move requested by drag or keyboard |
 | `on_transfer` | `Callback<DraggableTabTransferEvent>` | Tab transferred to another bar |
 | `on_drag_start` | `Callback<DraggableTabDragStartEvent>` | Tab drag crossed its threshold and began. This bar keeps the lifecycle for the whole gesture |
 | `on_drag_end` | `Callback<DraggableTabDragEndEvent>` | That same bar is told when the drag ends, after any drop or cancel. `Esc` cancels |
@@ -216,7 +262,7 @@ DraggableTab::new("main.rs")
     .active_accent_style(Style::new().fg(Color::Cyan).bold())
     .path("src/main.rs")         // For file icon auto-lookup
     .icon(Span::new("󰙱 ").fg(Color::Red))  // Manual icon override
-    .right_badge(Span::new("M").fg(Color::Yellow))  // Git status marker
+    .right_badge(Span::new("M").fg(Color::Yellow));  // Git status marker
 
 // A tab the widget cannot know is emphasized — an unsaved marker, an error state — carrying its
 // own background. `capped(true)` shapes it like the active and hovered tabs instead of leaving
@@ -224,7 +270,7 @@ DraggableTab::new("main.rs")
 // strip, and caps that fit the padding cells they replace.
 DraggableTab::new("Draft")
     .style(Style::new().fg(Color::Black).bg(Color::Yellow))
-    .capped(true)
+    .capped(true);
 
 // Per-tab post-processing effect (runs over this tab's rendered rect)
 DraggableTab::new("Working")
@@ -254,6 +300,7 @@ left marker.
 Create pinned action tabs for tab-strip buttons such as `+`:
 
 ```rust
+// Fragment. See examples/tabs_hub.rs.
 DraggableTabBar::new()
     .tabs(files.iter().map(to_file_tab))
     .tab(DraggableTab::action("+").style(Style::new().fg(Color::LightGreen).bold()))
@@ -334,12 +381,12 @@ attention state rather than adding index-based alert styling.
 
 ### Events
 
-```rust
-// TabsEvent { index: usize }
-// DraggableTabActionEvent { index: usize }
-// DraggableTabCloseEvent { index: usize }
-// DraggableTabReorderEvent { from: usize, to: usize }
-// DraggableTabTransferEvent { from_bar: String, to_bar: String, from: usize, to: usize }
+```text
+TabsEvent { index: usize }
+DraggableTabActionEvent { index: usize }
+DraggableTabCloseEvent { index: usize }
+DraggableTabReorderEvent { from: usize, to: usize }
+DraggableTabTransferEvent { from_bar: Arc<str>, to_bar: Arc<str>, from: usize, to: usize }
 ```
 
 ### File Icons
@@ -350,7 +397,7 @@ use tui_lipan::FileIconPalette;
 DraggableTabBar::new()
     .show_file_icons(true)
     .file_icon_style(FileIconStyle::NerdFontColored)
-    .file_icon_palette(FileIconPalette { /* custom colors */ })
+    .file_icon_palette(FileIconPalette::default())
 ```
 
 `FileIconStyle` variants: `NerdFont`, `NerdFontColored`, `Emoji`.
@@ -380,6 +427,8 @@ that cannot rely on a Nerd Font (or that want a different shape) can replace
 either label:
 
 ```rust
+use std::sync::Arc;
+
 DraggableTabBar::new()
     .overflow_left_label(|hidden| Arc::from(format!(" <{hidden} ")))
     .overflow_right_label(|hidden| Arc::from(format!(" {hidden}> ")))
@@ -396,10 +445,11 @@ position a tab is drawn in. `position_label` formats every label from the tab's
 zero-based position and the label it was created with:
 
 ```rust
+use std::sync::Arc;
 use tui_lipan::DragReorderMode;
 
 DraggableTabBar::new()
-    .tabs(names.iter().map(|name| DraggableTab::new(name.as_str())))
+    .tabs(["Notes", "Plan"].map(DraggableTab::new))
     .reorder_mode(DragReorderMode::OnDrop)
     .position_label(|position, label| Arc::from(format!("{}:{label}", position + 1)))
 ```
@@ -425,6 +475,7 @@ Apply the drop with the event's `order`, which follows the same rule and lists
 the index each tab had before:
 
 ```rust
+// Fragment. See examples/tabs_hub.rs.
 let order = event.order(slots.len(), |index| slots[index].is_empty());
 slots = order.iter().map(|&index| slots[index].clone()).collect();
 ```
@@ -446,6 +497,7 @@ accept clicks.
 ### Cross-Bar Drag (Drag Groups)
 
 ```rust
+// Fragment. See examples/tabs_hub.rs.
 // Left editor bar
 DraggableTabBar::new()
     .bar_id("left-editor")
@@ -487,30 +539,40 @@ Tabs can be dragged between bars that share the same `drag_group`. The `on_trans
 ### Full Example
 
 ```rust
-use tui_lipan::{CapStyle, DraggableTabBarOverflow, DraggableTabBarVariant};
+use tui_lipan::{
+    CapStyle, DraggableTabBarOverflow, DraggableTabBarVariant,
+    DraggableTabCloseEvent, DraggableTabReorderEvent,
+};
 
-rsx! {
-    DraggableTabBar {
-        tabs: vec![
-            DraggableTab::new("main.rs").closeable(true).path("src/main.rs"),
-            DraggableTab::new("lib.rs").closeable(true).path("src/lib.rs"),
-            DraggableTab::new("README.md").path("README.md"),
-        ],
-        bar_id: "editor",
-        drag_group: "editors",
-        selected: self.active_tab,
-        variant: DraggableTabBarVariant::FrameLine,
-        tab_max_width: Some(20),
-        overflow: DraggableTabBarOverflow::ShrinkThenScroll { min_tab_width: 8 },
-        show_file_icons: true,
-        file_icon_style: FileIconStyle::NerdFontColored,
-        show_close_buttons: true,
-        show_overflow_controls: true,
-        caps: CapStyle::Round.chars(),
-        active_style: Style::new().fg(Color::Cyan).bold(),
-        on_select: ctx.link().callback(|e| Msg::SetActive(e.index)),
-        on_close: ctx.link().callback(Msg::CloseTab),
-        on_reorder: ctx.link().callback(Msg::ReorderTabs),
+fn editor_tabs(
+    active: usize,
+    selected: Callback<TabsEvent>,
+    closed: Callback<DraggableTabCloseEvent>,
+    reordered: Callback<DraggableTabReorderEvent>,
+) -> Element {
+    rsx! {
+        DraggableTabBar {
+            tabs: vec![
+                DraggableTab::new("main.rs").closeable(true).path("src/main.rs"),
+                DraggableTab::new("lib.rs").closeable(true).path("src/lib.rs"),
+                DraggableTab::new("README.md").path("README.md"),
+            ],
+            bar_id: "editor",
+            drag_group: "editors",
+            selected: active,
+            variant: DraggableTabBarVariant::FrameLine,
+            tab_max_width: Some(20),
+            overflow: DraggableTabBarOverflow::ShrinkThenScroll { min_tab_width: 8 },
+            show_file_icons: true,
+            file_icon_style: FileIconStyle::NerdFontColored,
+            show_close_buttons: true,
+            show_overflow_controls: true,
+            caps: CapStyle::Round.chars(),
+            active_style: Style::new().fg(Color::Cyan).bold(),
+            on_select: selected,
+            on_close: closed,
+            on_reorder: reordered,
+        }
     }
 }
 ```
@@ -520,6 +582,7 @@ rsx! {
 Use `DraggableTabBar` as an image attachment chip bar above `TextArea`:
 
 ```rust
+// Fragment. See examples/messenger.rs.
 DraggableTabBar::new()
     .tabs(images.iter().enumerate().map(|(i, _)| {
         DraggableTab::new(format!("Image {}", i + 1))

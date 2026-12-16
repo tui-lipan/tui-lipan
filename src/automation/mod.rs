@@ -22,8 +22,8 @@ pub use operation::{
 pub use selector::{Selector, SelectorMatch};
 pub use semantic::{
     SemanticAction, SemanticChecked, SemanticIter, SemanticLive, SemanticNode, SemanticNodeId,
-    SemanticRange, SemanticRole, SemanticText, SemanticTextLine, SemanticTextPosition,
-    SemanticTree, SemanticValue, ValueSensitivity,
+    SemanticRange, SemanticRole, SemanticTable, SemanticText, SemanticTextLine,
+    SemanticTextPosition, SemanticTree, SemanticValue, ValueSensitivity,
 };
 pub use session::{AutomationOptions, AutomationSession, AutomationSnapshot};
 
@@ -32,5 +32,5 @@ pub(crate) use checkpoint::semantic_json;
 pub(crate) use checkpoint::{semantic_markdown, validate_checkpoint_name};
 pub(crate) use operation::AutomationStepKind;
 pub(crate) use selector::resolve as resolve_selector;
-pub(crate) use semantic::{click_point, project_semantic_tree};
+pub(crate) use semantic::{click_point, project_semantic_tree, project_table_semantics};
 pub(crate) use session::evaluate_wait_condition;

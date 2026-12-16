@@ -411,6 +411,14 @@ impl<C: Component> HostedApp<C> {
         self.runner.core.semantic_tree(self.runner.focus.focused)
     }
 
+    /// Project visible table cells plus the active cursor, retaining logical counts and IDs.
+    /// All other widgets use the same projection as [`Self::semantics`].
+    pub fn semantics_with_windowed_tables(&self) -> crate::automation::SemanticTree {
+        self.runner
+            .core
+            .table_projection(self.runner.focus.focused, true)
+    }
+
     /// Whether the semantic tree changed outside a frame since the last call, such as through
     /// [`Context::announce`](crate::Context::announce), and needs [`Self::semantics`] again.
     ///

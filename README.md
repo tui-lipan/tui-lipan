@@ -46,7 +46,7 @@ does not have to be a fight.
   focus capture and dismissal policies.
 - **Async without threads in your UI**: background work runs as a `Command` and
   comes back as a typed message.
-- **Over 70 widgets**: forms, tables, trees, file tree, log view, diff view, charts,
+- **Over 80 widgets**: forms, tables, trees, file tree, log view, diff view, charts,
   diagrams, images, and an embedded PTY terminal.
 - **Themes and motion**: presets, custom TOML themes with live reload, animated
   geometry, easing transitions, and per-cell effect shaders.
@@ -271,7 +271,7 @@ checks and runs apps.
 | Layout & composition | `CustomWidget`, `VStack`, `HStack`, `ZStack`, `Canvas`, `Frame`, `Grid`, `Flow`, `ScrollView`, `Scrollbar`, `PanView`, `Center`, `CenterPin`, `Spacer`, `Divider`, `Splitter`, `MouseRegion`, `EffectScope`, `Animated`, `ThemeProvider`, `ContextProvider` |
 | Text, media & charts | `Text`, `DocumentView`, `AsciiCanvas`, `BigText`*, `Image`*, `QrCode`*, `Sparkline`, `Chart`, `Heatmap` |
 | Diagrams | `Graph`, `Flowchart`, `SequenceDiagram`, `ClassDiagram`, `StateDiagram`, `ErDiagram`, `GanttDiagram` |
-| Input | `Button`, `Input`, `TextArea`, `DiffView`*, `Checkbox`, `Radio`, `Select`, `ComboBox`, `MultiSelect`, `Slider`, `DatePicker`, `HexArea`, `Hyperlink`, `KeyCapture`, `DragSource`, `DropTarget` |
+| Input | `Button`, `Input`, `TextArea`, `DiffView`*, `Checkbox`, `Radio`, `Select`, `ComboBox`, `MultiSelect`, `Slider`, `Form`, `Field`, `NumberInput`, `DatePicker`, `DateRangePicker`, `TimePicker`, `HexArea`, `Hyperlink`, `KeyCapture`, `DragSource`, `DropTarget` |
 | Data | `List`, `Table`, `Tree`, `FileTree`, `LogView` |
 | Feedback | `ProgressBar`, `Spinner`, `StatusBar`, `PaginationBar`, `Breadcrumb`, `Badge` |
 | Overlays | `Modal`, `Toast`, `Popover`, `Tooltip`, `Accordion`, `CommandPalette`, `SearchPalette`, `ContextMenu` |
@@ -341,6 +341,12 @@ cargo run --example theme_showcase --features markdown,syntax-syntect
 cargo run --example lazygit
 cargo run --example diff_hub --features diff-view
 ```
+
+Run `cargo run --example on_call` for the
+[incident desk](docs/examples.md#on-call-incident-desk). Filter a simulated
+event stream, sort the queue and change an assignment while new events arrive.
+
+![Live incident queue with the selected service's dependencies and event stream](assets/showcase/on-call.png)
 
 Play Night Ferry with `cargo run -p lipan-game --example night_ferry`.
 The optional [lipan-game companion](crates/lipan-game/README.md) provides

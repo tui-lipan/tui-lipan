@@ -71,6 +71,12 @@ and add `..` to struct patterns (`|DropEvent { local_y, .. }|`). New fields can 
 without a source-breaking release. Build a `KeyEvent` with `KeyEvent::new`. `MouseEvent` is the
 exception: apps build it to drive `TestBackend` and custom backends, so it stays constructible.
 
+### `ChoiceEvent`
+
+`ChoiceEvent { id: Option<ItemId>, index: usize }` reports the current source
+position together with the app-supplied ID. String-only options have no ID.
+ID callbacks can coexist with the original index callbacks.
+
 ### `DocumentClickEvent`
 
 `DocumentView::on_click` reports the zero-based `source_line: usize` and
@@ -103,6 +109,22 @@ pub struct ListHoverEvent {
     pub hovered: bool,  // Entered (true) or left (false)
 }
 ```
+
+### Table events
+
+Existing `TableEvent` callbacks receive the zero-based row `index`.
+The [controlled grid](widgets/data.md#controlled-data-grid) offers these additional payloads.
+
+| Event | Fields |
+|-------|--------|
+| `TableRowEvent` | `index: usize`, `id: Option<ItemId>` |
+| `TableCellEvent` | `row: TableRowEvent`, `column: usize`, `column_id: ItemId`, `value: Arc<str>`, `bounds: Rect` |
+| `TableHeaderEvent` | `column: usize`, `column_id: ItemId`, `sort: Option<TableSort>` |
+| `TableResizeEvent` | `column: usize`, `column_id: ItemId`, `width: u16` |
+
+`bounds` covers the portion visible in the table when input arrived. It can be
+empty for a keyboard move pending reveal. `width` is measured in terminal cells
+and respects the column's minimum and maximum.
 
 ### Context-menu requests
 
@@ -186,6 +208,13 @@ The callback should start application work through a `Command`. Deliver the resu
 the widget with a matching `FileTreeDirectoryListing`; the widget displays its loading row while
 the path remains absent.
 
+### `ProgressEvent`
+
+A draggable [ProgressBar](widgets/feedback.md#progressbar) sends its normalized
+value in `event.progress` through `on_change`. The field is an `f64` from
+`0.0` to `1.0`, regardless of how the percentage is formatted.
+Use `on_click` to read pointer coordinates and modifiers.
+
 ### `CheckboxEvent`
 
 Emitted by: `Checkbox::on_toggle`
@@ -202,6 +231,7 @@ Emitted by: `Radio::on_select`
 
 ```rust
 pub struct RadioEvent {
+    pub id: Option<ItemId>,
     pub index: usize,       // Selected option index
     pub label: Arc<str>,    // Selected option label
 }
@@ -213,6 +243,7 @@ Emitted by: `Select::on_select`
 
 ```rust
 pub struct SelectEvent {
+    pub id: Option<ItemId>,
     pub index: usize,       // Selected option index
     pub label: Arc<str>,    // Selected option label
 }
@@ -220,13 +251,35 @@ pub struct SelectEvent {
 
 ### `TabsEvent`
 
-Emitted by: `Tabs::on_select`, `DraggableTabBar::on_select`, `VStack::on_tab_change`
+`Tabs::on_select`, `DraggableTabBar::on_select`, `VStack::on_tab_change` and
+`Frame::on_tab_change` emit this event.
 
 ```rust
 pub struct TabsEvent {
     pub index: usize,  // Newly selected tab index
 }
 ```
+
+### Identified tabs and accordion sections
+
+Import these non-exhaustive event types from `tui_lipan`. Each identified
+callback reports the unique source ID at interaction time. The corresponding
+index callback still fires if both are registered.
+
+| Event | Fields | Callback |
+|---|---|---|
+| `TabIdEvent` | `id: ItemId`, `index: usize` | Both strips' `on_select_id`, draggable `on_close_id` and `on_action_id` |
+| `DraggableTabReorderIdEvent` | `id: ItemId`, `reorder: DraggableTabReorderEvent` | `on_reorder_id` |
+| `DraggableTabTransferIdEvent` | `id: ItemId`, `transfer: DraggableTabTransferEvent` | `on_transfer_id` |
+| `AccordionExpansionEvent` | `id: ItemId`, `index: usize`, `next: AccordionExpansion` | `on_expansion` with controlled expansion. Legacy `on_toggle` receives `usize` |
+
+### `LogViewEvent`
+
+`on_select` and `on_activate` receive the displayed `entry: LogEntry`,
+`visible_index: usize`, `source_index: usize` and `entry_id: Option<LogEntryId>`.
+`on_context_menu` pairs the same event with a `MouseEvent`.
+A buffer-backed ID contains `generation: usize` and `number: u64`.
+See [stream updates](widgets/data.md#streaming-and-events).
 
 ### `ScrollEvent`
 
@@ -795,6 +848,19 @@ and does not replace `TextArea::on_change`. Commands such as `i`, `a`, `I`, `A`,
 mode-change callbacks. Mouse-created selections in Vim-enabled TextAreas
 (double/triple click or drag) also enter `Visual` mode and can emit this callback.
 
+### `NumberInputEvent`
+
+`NumberInput::on_change` proposes the next `draft: InputEvent`, accepted
+`value: Option<f64>`, `action: NumberInputAction` and `error: Option<ValidationError>`.
+Apply every message with `NumberInputState::apply(&event)`. See
+[NumberInput](widgets/input.md#numberinput) for the action rules.
+
+### `DateRangeEvent` and `TimeOfDay`
+
+`DateRangePicker::on_change` proposes an inclusive `start: DateEvent` and
+`end: DateEvent`. `TimePicker::on_change` proposes a `TimeOfDay`. Read its
+`hour()` and `minute()` or use its 24-hour display. Both pickers are controlled.
+
 ### `InputEvent`
 
 Emitted by: `Input::on_change`, `Input::on_submit`
@@ -880,6 +946,7 @@ Emitted by: `ComboBox::on_commit`
 
 ```rust
 pub struct ComboBoxCommitEvent {
+    pub id: Option<ItemId>,
     pub index: Option<usize>,   // Source index (None if custom value)
     pub value: Arc<str>,         // Committed text
     pub from_custom_value: bool, // true if free-form input
@@ -903,6 +970,7 @@ Emitted by: `MultiSelect::on_change`
 
 ```rust
 pub struct MultiSelectChangeEvent {
+    pub selected_ids: BTreeSet<ItemId>,
     pub selected_indices: Vec<usize>,
 }
 ```
@@ -913,6 +981,7 @@ Emitted by: `MultiSelect::on_commit`
 
 ```rust
 pub struct MultiSelectCommitEvent {
+    pub selected_ids: BTreeSet<ItemId>,
     pub selected_indices: Vec<usize>,
 }
 ```
@@ -1152,6 +1221,7 @@ Quick lookup - which callbacks does each widget support?
 
 | Callback | Payload | When |
 |----------|---------|------|
+| `on_select_id` / `on_activate_id` | `ChoiceEvent` | Row selection or activation |
 | `on_select` | `ListEvent` | Selection changes (keyboard or mouse) |
 | `on_activate` | `ListEvent` | Enter key (or click if `activate_on_click` is true) |
 | `on_ctrl_activate` | `ListEvent` | Ctrl+Enter or Ctrl+click; replaces ordinary activation when configured |
@@ -1193,6 +1263,7 @@ Quick lookup - which callbacks does each widget support?
 | `on_query_change` | `Arc<str>` | Input text changed |
 | `on_open_change` | `bool` | Dropdown open/close requested |
 | `on_highlight` | `Option<usize>` | Highlighted row changed |
+| `on_highlight_id` | `ChoiceEvent` | Active suggestion changed |
 | `on_commit` | `ComboBoxCommitEvent` | Enter/activate commit |
 | `on_focus` / `on_blur` | `()` | Input focus gained / lost |
 | `on_key` | `KeyHandler` | Key while input focused |
@@ -1202,11 +1273,20 @@ Quick lookup - which callbacks does each widget support?
 | Callback | Payload | When |
 |----------|---------|------|
 | `on_highlight` | `usize` | Highlighted row changed |
+| `on_highlight_id` | `ChoiceEvent` | Cursor moved |
+| `on_toggle_id` | `(ChoiceEvent, bool)` | Row and proposed check state |
 | `on_toggle` | `MultiSelectToggleEvent` | Row toggled |
 | `on_change` | `MultiSelectChangeEvent` | Selected set changed |
 | `on_commit` | `MultiSelectCommitEvent` | Enter pressed |
 | `on_focus` / `on_blur` | `()` | Focus gained / lost |
 | `on_key` | `KeyHandler` | Key while focused |
+
+### ProgressBar
+
+| Callback | Payload | When |
+|----------|---------|------|
+| `on_change` | [`ProgressEvent`](#progressevent) | A drag sets the progress value |
+| `on_click` | [`MouseEvent`](#mouseevent) | Pointer click |
 
 ### Slider
 
@@ -1238,9 +1318,9 @@ Quick lookup - which callbacks does each widget support?
 | Callback | Payload | When |
 |----------|---------|------|
 | `on_select` | `TabsEvent` | Selected tab changed |
-| `on_action` | `DraggableTabActionEvent` | Action tab clicked |
-| `on_close` | `DraggableTabCloseEvent` | Tab close button clicked or closeable tab middle-clicked |
-| `on_reorder` | `DraggableTabReorderEvent` | Tab dragged to new position |
+| `on_action` | `DraggableTabActionEvent` | Action invoked by keyboard or pointer |
+| `on_close` | `DraggableTabCloseEvent` | Close requested by keyboard or pointer |
+| `on_reorder` | `DraggableTabReorderEvent` | Tab moved by keyboard or drag |
 | `on_transfer` | `DraggableTabTransferEvent` | Tab transferred to another bar; destination `on_select` follows |
 | `on_drag_start` | `DraggableTabDragStartEvent` | Tab drag crossed its threshold and began |
 | `on_drag_end` | `DraggableTabDragEndEvent` | Drag ended on the bar that started it (after any drop or cancel) |
@@ -1349,6 +1429,12 @@ Most widgets with focus-event props expose `on_focus(Callback<()>)` and
 Mounted components receive `Component::on_focus_changed` with optional `old` and `new`
 `FocusEntry` values. The runtime calls the hooks in tree order after emitting the widget's
 blur and focus callbacks. See [Focus events](focus.md#focus-events) for the transition rules.
+
+### Tree events
+
+`TreeEvent`, `TreeToggleEvent` and `TreeHoverEvent` carry `id: Option<ItemId>`,
+`index: usize` and `path: TreePath`. The index counts visible nodes, excluding
+gap rows. Toggle events propose `expanded: bool`.
 
 ### TreeHoverEvent
 

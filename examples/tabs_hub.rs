@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use tui_lipan::TabIdEvent;
 use tui_lipan::prelude::*;
 use tui_lipan::{CapStyle, DragReorderMode, DraggableTabBarVariant, TabVariant};
 use tui_lipan::{LabelPresentation, Marquee, MarqueeTrigger};
@@ -100,7 +101,7 @@ impl Default for State {
 #[derive(Clone, Debug)]
 #[allow(clippy::enum_variant_names)]
 enum Msg {
-    SectionChanged(TabsEvent),
+    SectionChanged(TabIdEvent),
     ClassicTabChanged(TabsEvent),
     MinimalTabChanged(TabsEvent),
     CustomTabChanged(TabsEvent),
@@ -193,6 +194,7 @@ impl TabsHubDemo {
 
     fn view_draggable_tab_bar(&self, ctx: &Context<Self>) -> Element {
         let bordered = DraggableTabBar::new()
+            .focusable(true)
             .tabs(ctx.state.bordered_tabs.iter().map(to_widget_tab))
             .tab(new_tab_action())
             .selected(ctx.state.bordered_active)
@@ -228,6 +230,7 @@ impl TabsHubDemo {
             .on_reorder(ctx.link().callback(Msg::BorderedReorder));
 
         let frame_line = DraggableTabBar::new()
+            .focusable(true)
             .tabs(ctx.state.frame_tabs.iter().map(to_widget_tab))
             .tab(new_tab_action())
             .selected(ctx.state.frame_active)
@@ -267,7 +270,7 @@ impl TabsHubDemo {
                     .style(Style::new().bold().fg(Color::Rgb(109, 198, 255))),
             )
             .child(Text::new(
-                "Drag tabs to reorder/transfer, click + to create, click  or middle-click to close, wheel-scroll horizontally.",
+                "Tab to a bar. Shift+←/→ moves a tab, Ctrl+W closes it, Alt+1 adds one.",
             ))
             .child(
                 Frame::new()
@@ -451,10 +454,15 @@ impl Component for TabsHubDemo {
 
     fn view(&self, ctx: &Context<Self>) -> Element {
         let section_tabs = Tabs::new()
-            .tab("Tab Variants")
-            .tab("Draggable Tab Bar")
-            .selected(ctx.state.section_tab.min(1))
-            .on_select(ctx.link().callback(Msg::SectionChanged));
+            .focusable(true)
+            .tab(Tab::new("Tab Variants").id("variants"))
+            .tab(Tab::new("Draggable Tab Bar").id("editor"))
+            .selected_id(ItemId::from(if ctx.state.section_tab == 0 {
+                "variants"
+            } else {
+                "editor"
+            }))
+            .on_select_id(ctx.link().callback(Msg::SectionChanged));
 
         let section = if ctx.state.section_tab == 0 {
             self.view_tab_variants(ctx)

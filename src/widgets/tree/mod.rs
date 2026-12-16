@@ -36,6 +36,7 @@ impl Tree {
                 on_pointer_move: None,
                 on_viewport_change: None,
                 selected: None,
+                selected_id: None,
                 force_scroll_to_selected: false,
                 gap: 0,
                 indent: 2,
@@ -189,6 +190,13 @@ impl Tree {
     /// Leaving this unset keeps the tree uncontrolled with internal selection.
     pub fn selected(mut self, selected: impl Into<Option<usize>>) -> Self {
         self.props.selected = Some(selected.into());
+        self
+    }
+
+    /// Control by ID across the entire forest. Hidden, absent and ambiguous
+    /// IDs have no current row. An explicit `None` also overrides `selected`.
+    pub fn selected_id(mut self, id: impl Into<Option<crate::ItemId>>) -> Self {
+        self.props.selected_id = Some(id.into());
         self
     }
 
@@ -555,7 +563,36 @@ impl Tree {
 }
 
 impl From<Tree> for Element {
-    fn from(tree: Tree) -> Self {
+    fn from(mut tree: Tree) -> Self {
+        // Check the whole source, including descendants behind closed branches.
+        let mut stack = vec![&tree.props.root];
+        let ids = crate::widgets::choice::IdIndex::new(
+            "Tree",
+            std::iter::from_fn(|| {
+                let node = stack.pop()?;
+                stack.extend(node.children.iter().rev());
+                Some(node.item.id.as_ref())
+            }),
+        );
+        if let Some(selected) = &mut tree.props.selected_id {
+            if tree.props.selected.is_some() {
+                crate::debug::internal_log!(
+                    "Tree: both index and ID control supplied, using ID control"
+                );
+            }
+            if selected.as_ref().is_some_and(|id| ids.get(id).is_none()) {
+                *selected = None;
+            }
+            let mut stack = vec![&mut tree.props.root];
+            while let Some(node) = stack.pop() {
+                node.item.disabled |= node
+                    .item
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| ids.get(id).is_none());
+                stack.extend(&mut node.children);
+            }
+        }
         crate::child(TreeComponent::new, tree.props)
             .semantic_role(crate::automation::SemanticRole::Tree)
     }

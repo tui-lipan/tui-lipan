@@ -18,7 +18,9 @@ pub struct Accordion {
     pub(crate) animation: Option<VisibilityAnimation>,
     pub(crate) items: Vec<AccordionItem>,
     pub(crate) on_toggle: Option<Callback<usize>>,
-    pub(crate) exclusive: bool,
+    pub(crate) exclusive: Option<bool>,
+    expansion: Option<AccordionExpansion>,
+    on_expansion: Option<Callback<AccordionExpansionEvent>>,
     pub(crate) gap: u16,
     pub(crate) padding: Padding,
     pub(crate) border: bool,
@@ -48,7 +50,9 @@ impl Default for Accordion {
         Self {
             items: Vec::new(),
             on_toggle: None,
-            exclusive: false,
+            exclusive: None,
+            expansion: None,
+            on_expansion: None,
             gap: 0,
             padding: Padding::default(),
             border: false,
@@ -100,9 +104,21 @@ impl Accordion {
         self
     }
 
-    /// Set exclusive mode (only one section open at a time).
+    /// Control expansion by ID. Takes precedence over individual flags and `exclusive`.
+    pub fn expansion(mut self, value: AccordionExpansion) -> Self {
+        self.expansion = Some(value);
+        self
+    }
+
+    /// Receive proposed updates to the controlled expansion.
+    pub fn on_expansion(mut self, cb: Callback<AccordionExpansionEvent>) -> Self {
+        self.on_expansion = Some(cb);
+        self
+    }
+
+    /// Display only the first expanded section. The app still commits toggle requests.
     pub fn exclusive(mut self, exclusive: bool) -> Self {
-        self.exclusive = exclusive;
+        self.exclusive = Some(exclusive);
         self
     }
 
@@ -286,9 +302,35 @@ impl From<Accordion> for Element {
             .width(accordion.width)
             .height(accordion.height);
 
+        let ids =
+            super::item_ids::ItemIds::new(accordion.items.iter().map(|item| item.id.as_ref()));
+        if accordion.expansion.is_some()
+            && (accordion.exclusive.is_some()
+                || accordion.items.iter().any(|item| item.expanded.is_some()))
+        {
+            crate::debug::internal_log!(
+                "[tui-lipan] expansion overrides exclusive and section expanded flags"
+            );
+        }
+        let expansion = accordion.expansion.map(std::rc::Rc::new);
+        let mut already_open = false;
         for (i, item) in accordion.items.into_iter().enumerate() {
-            let expanded = item.expanded;
-            let icon = if item.expanded {
+            let id = ids.get(i).cloned();
+            let disabled = item.disabled || (expansion.is_some() && id.is_none());
+            let expanded = match &expansion {
+                Some(value) => id.as_ref().is_some_and(|id| value.contains(id)),
+                None => {
+                    item.expanded.unwrap_or(false)
+                        && !(accordion.exclusive.unwrap_or(false) && already_open)
+                }
+            };
+            already_open |= expanded;
+            let key = match &id {
+                Some(crate::ItemId::Text(text)) => format!("text-{text}"),
+                Some(crate::ItemId::Number(n)) => format!("number-{n}"),
+                None => i.to_string(),
+            };
+            let icon = if expanded {
                 accordion.expanded_icon.clone()
             } else {
                 accordion.collapsed_icon.clone()
@@ -304,7 +346,7 @@ impl From<Accordion> for Element {
                 .focus_style_slot(accordion.header_focus_style)
                 .focusable(accordion.focusable)
                 .tab_stop(accordion.tab_stop)
-                .disabled(item.disabled)
+                .disabled(disabled)
                 .disabled_style(accordion.disabled_style);
 
             if let Some(cb) = accordion.on_focus.clone() {
@@ -314,20 +356,34 @@ impl From<Accordion> for Element {
                 header = header.on_blur(cb);
             }
 
-            if let Some(cb) = accordion.on_toggle.clone()
-                && !item.disabled
-            {
-                header = header.on_click(Callback::new(move |_: MouseEvent| cb.emit(i)));
+            let proposal = expansion
+                .clone()
+                .zip(id)
+                .zip(accordion.on_expansion.clone());
+            let toggle = accordion.on_toggle.clone();
+            if !disabled && (proposal.is_some() || toggle.is_some()) {
+                header = header.on_click(Callback::new(move |_: MouseEvent| {
+                    if let Some(((value, id), cb)) = &proposal {
+                        cb.emit(AccordionExpansionEvent {
+                            id: id.clone(),
+                            index: i,
+                            next: value.toggled(id),
+                        });
+                    }
+                    if let Some(cb) = &toggle {
+                        cb.emit(i);
+                    }
+                }));
             }
 
             let header: Element = header.into();
             stack = stack.child(
                 header
                     .semantic_expanded(expanded)
-                    .key(format!("accordion-header-{i}")),
+                    .key(format!("accordion-header-{key}")),
             );
 
-            if item.expanded || accordion.animation.is_some() {
+            if expanded || accordion.animation.is_some() {
                 let content = Frame::new()
                     .border(accordion.content_border)
                     .border_style(accordion.content_border_style)
@@ -343,7 +399,13 @@ impl From<Accordion> for Element {
                         .into(),
                     None => content.into(),
                 };
-                stack = stack.child(content.key(format!("accordion-content-{i}")));
+                // Retained exits still paint, but only live bodies belong in the semantic tree.
+                let content = if expanded {
+                    content
+                } else {
+                    content.semantic_hidden()
+                };
+                stack = stack.child(content.key(format!("accordion-content-{key}")));
             }
         }
 

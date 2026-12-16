@@ -42,6 +42,7 @@ Interactive button. To run a registered command, build the button in `view`
 from the same registry used by [CommandPalette](overlays.md#commandpalette).
 
 ```rust
+// Fragment. See examples/command_palette.rs.
 Button::command(&ctx.command_registry(), "editor.save")
     .variant(ButtonVariant::Filled)
     .shortcut_style(Style::new().bold())
@@ -92,11 +93,13 @@ Focused buttons invoke `on_click` for mouse activation and for unmodified
 consume the key without also firing `on_click`.
 
 ```rust
-Button::new("Save")
-    .style(Style::new().fg(Color::White).bg(Color::Blue))
-    .shortcut_bindings("ctrl+s, super+s".parse().unwrap())
-    .focus_style(Style::new().fg(Color::White).bg(Color::DarkBlue).bold())
-    .on_click(ctx.link().callback(|_| Msg::Save))
+fn save_button(save: Callback<MouseEvent>) -> Button {
+    Button::new("Save")
+        .style(Style::new().fg(Color::White).bg(Color::Blue))
+        .shortcut_bindings("ctrl+s, super+s".parse().unwrap())
+        .focus_style(Style::new().fg(Color::White).bg(Color::rgb(0, 0, 128)).bold())
+        .on_click(save)
+}
 ```
 
 ---
@@ -194,6 +197,7 @@ Wrapper that marks a single child as a generic drop zone.
 `on_drag_over` is emitted on **every** pointer move while a compatible drag hovers this target (not only on enter). Use `DragOverEvent::local_y` (offset from the drop target’s top edge) with a row-height estimate to place a single insertion line; `local_x`/`local_width` give the horizontal position, e.g. for nesting depth in a tree. `DropEvent` uses the same conventions. Local coordinates are measured from the target's true origin, so they stay correct when the target is scrolled partially out of a `ScrollView`.
 
 ```rust
+// Fragment. See examples/drag_drop_kanban.rs.
 DropTarget::new()
     .child(Text::new("Drop here"))
     .accept_group("files")
@@ -246,6 +250,7 @@ press observation and hover across child controls.
 | `capture_click` | `bool` | Capture clicks over interactive descendants |
 | `capture_requires_mods` | `KeyMods` | Capture pointer handling over descendants while modifiers are held |
 | `hover_style` | `Style` | Style underlay while hovered |
+| `hover_effect` | `VisualEffect` | Append a post-processing effect. Repeat to combine effects |
 | `disabled` | `bool` | Disable pointer behavior (default: `false`) |
 
 Hover covers the full wrapped subtree, including interactive descendants.
@@ -263,6 +268,7 @@ around terminals or text widgets so Alt-click/Alt-drag does not start child
 selection or forward a terminal mouse report.
 
 ```rust
+// Fragment. See examples/paint.rs.
 MouseRegion::new()
     .on_drag_start(ctx.link().callback(|ev: MouseDragEvent| Msg::Begin(ev.local_x, ev.local_y)))
     .on_drag(ctx.link().callback(|ev: MouseDragEvent| Msg::Draw(ev.local_x, ev.local_y)))
@@ -301,6 +307,7 @@ inside the card it serves; a capturing overlay gives it focus automatically when
 overlay's first tab stop.
 
 ```rust
+// Fragment. See examples/keyboard_workspace.rs.
 KeyCapture::new()
     .on_key(ctx.link().key_handler(|key| Some(Msg::Recorded(KeyBinding::from_key_event(key)))))
     .key("recorder")
@@ -339,6 +346,7 @@ key. Other modifiers leave the key available to shortcuts.
 | `on_key` | `KeyHandler` | Caller-first key handler (returning `true` skips activation) |
 
 ```rust
+// Fragment. See examples/keyboard_workspace.rs.
 Hyperlink::new("Open docs")
     .focusable(true)
     .href("https://example.com/docs")
@@ -354,6 +362,7 @@ Hyperlink::new("Open docs")
 Open the destination explicitly from component logic:
 
 ```rust
+// Fragment. See examples/keyboard_workspace.rs.
 if let Some(url) = ev.href.as_deref() {
     let _ = tui_lipan::utils::open_url(url);
 }
@@ -410,6 +419,7 @@ setter is used.
 **Standard pattern** — store a `String` in component state and use `Input::new`:
 
 ```rust
+// Fragment. See examples/inputs.rs.
 struct State {
     query: String,
 }
@@ -426,6 +436,7 @@ fn view(&self, ctx: &Context<Self>) -> Element {
 **Controlled cursor/selection** — store a `TextInput` in component state and use `Input::bound` when your app needs to inspect or drive the cursor/selection:
 
 ```rust
+// Fragment. See examples/inputs.rs.
 struct State {
     query: TextInput,
 }
@@ -572,6 +583,7 @@ that key. Clear emits the normal `on_change` and `on_edit` callbacks with a
 replace edit.
 
 ```rust
+// Fragment. See examples/text_area.rs.
 // Standard path: runtime preserves cursor & selection across rerenders
 TextArea::new(ctx.state.content.clone())
     .line_numbers(true)
@@ -591,6 +603,14 @@ frame, missing keys, and unkeyed text areas return `None`.
 `TextAreaDecoration`s. `Range`, `WholeLine`, and `Underline` styles render
 through the normal overlay path before selection; `Underline` also enables the
 underline modifier automatically. Virtual text has its own builders.
+
+```rust
+use tui_lipan::TextAreaVirtualText;
+
+TextArea::new("compute(42)")
+    .virtual_text(TextAreaVirtualText::inline(8, vec![Span::new("x: ")]))
+    .virtual_texts([TextAreaVirtualText::eol(11, vec![Span::new(" → i32")])])
+```
 
 `TextArea::virtual_text` / `virtual_texts` accept `TextAreaVirtualText` for
 non-editable inlay hints and diagnostics. `VirtualTextPlacement::Inline` inserts
@@ -706,6 +726,7 @@ search bar style, search-match/current-match styles, current-line highlighting,
 or the current line number/custom gutter style:
 
 ```rust
+// Fragment. See examples/text_area.rs.
 use tui_lipan::{TextAreaVimConfig, TextAreaVimCurrentLineHighlight};
 
 TextArea::bound(&ctx.state.editor)
@@ -728,10 +749,10 @@ widget-local aliases to canonical Vim command characters:
 use tui_lipan::TextAreaVimKeymap;
 
 let vim_keymap = TextAreaVimKeymap::new()
-    .bind(KeyBindings::from_str("ctrl+n")?, 'j')
-    .bind(KeyBindings::from_str("ctrl+p")?, 'k');
+    .bind("ctrl+n".parse().unwrap(), 'j')
+    .bind("ctrl+p".parse().unwrap(), 'k');
 
-TextArea::bound(&ctx.state.editor)
+TextArea::new("First\nSecond")
     .vim_motions(true)
     .vim_keymap(vim_keymap)
 ```
@@ -766,7 +787,7 @@ Prefer `on_sentinel_event` for cleanup keyed by stable id; keep `on_sentinels_ch
 
 With `syntax-lipan`, use the app's syntax palette and supply a language hint.
 
-```rust
+```rust features=syntax-lipan
 use tui_lipan::{LipanSyntax, TextArea};
 
 let editor = TextArea::new("let count = 42;")
@@ -782,25 +803,24 @@ and palette overrides.
 Enable `syntax-syntect` for `.with_syntax(...)`, `.language_from_path(...)`
 and named or custom Syntect themes.
 
-```rust
-TextArea::new(code.clone())
-    .with_syntax("rust", "base16-ocean.dark")
+```rust features=syntax-syntect
+use tui_lipan::SyntectStrategy;
 
-// With background colors
-    .with_syntax_bg("rust", "one-dark")
+let code = "fn main() {}";
+let area = TextArea::new(code).with_syntax("rust", "base16-ocean.dark");
+let colored = TextArea::new(code).with_syntax_bg("rust", "one-dark");
 
-// Auto-detect language from file path (extension/filename matching, no I/O)
-TextArea::new(code.clone())
-    .language_from_path("src/main.rs")   // resolves to "Rust"
-    .with_syntax_strategy(SyntectStrategy::default(), "Rust", "base16-ocean.dark")
-
-// Or use the free function to get the language string yourself
-if let Some(lang) = tui_lipan::language_from_path(&file_path) {
-    area = area.language(lang);
+// Resolve the language from a path without reading the file.
+let mut editor = TextArea::new(code)
+    .language_from_path("src/main.rs")
+    .with_syntax_strategy(SyntectStrategy::default(), "Rust", "base16-ocean.dark");
+if let Some(language) = tui_lipan::language_from_path("src/main.rs") {
+    editor = editor.language(language);
 }
 
-// Custom theme from file
-    .with_syntax_custom_theme_from_file("rust", "MyTheme", "/path/to/theme.tmTheme")
+let custom = editor.with_syntax_custom_theme_from_file(
+    "rust", "MyTheme", "/path/to/theme.tmTheme",
+);
 ```
 
 Built-in themes: `Catppuccin Frappe`, `Catppuccin Latte`, `Catppuccin Macchiato`, `Catppuccin Mocha`, `Dracula`, `InspiredGitHub`, `Monokai Extended`, `One Dark (Atom)`, `Solarized (dark)`, `Solarized (light)`, `base16-eighties.dark`, `base16-mocha.dark`, `base16-ocean.dark`, `base16-ocean.light`.
@@ -822,6 +842,7 @@ still using the selected syntect theme for tokenization and base styling.
 **Inline mode** (images embedded as Unicode PUA sentinels in text value):
 
 ```rust
+// Fragment. See examples/image_modes.rs.
 use tui_lipan::TextAreaImageMode;
 
 TextArea::new(self.input.clone())
@@ -839,6 +860,7 @@ Inline image placeholders can be made interactive with `on_sentinel_click`; the 
 **Attachment mode** (images in separate list, text value unchanged):
 
 ```rust
+// Fragment. See examples/messenger.rs.
 use tui_lipan::TextAreaImageMode;
 
 VStack::new()
@@ -987,6 +1009,7 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `on_scroll` | `Callback<DiffScrollEvent>` | Pane-aware scroll callback (`pane`, `ScrollEvent`, and the top line's `anchor`) |
 
 ```rust
+// Fragment. See examples/diff_hub.rs.
 let diff = DiffView::with_content(before, after)
     .mode(DiffViewMode::Split)
     .document_view(DocumentView::new("")) // backend inferred
@@ -1019,6 +1042,7 @@ soft-wrapped visual rows back into their original diff line.
 Inline review controls use stable source anchors returned by `on_line_click`:
 
 ```rust
+// Fragment. See examples/diff_inline_comments.rs.
 use tui_lipan::DiffInlineBlock;
 
 DiffView::with_content(before, after)
@@ -1082,7 +1106,7 @@ when its horizontal scrollbar is below the viewport. Dragging the scrollbar
 also leaves the other pane and inline comments in place. Set
 `DiffView::h_scrollbar(false)` before conversion to hide the bars.
 
-```rust
+```rust features=diff-view
 use tui_lipan::prelude::*;
 use tui_lipan::{DiffData, DiffInlineBlock, DiffPane};
 
@@ -1101,6 +1125,7 @@ complete click, gutter-drag range selection, focus, multiline edit, save, and
 delete flow using a real `TextArea`.
 
 ```rust
+// Fragment. See examples/diff_hub.rs.
 use tui_lipan::{DiffData, DiffPalette, DiffScrollEvent};
 
 // Efficient: build DiffData once, reuse across renders
@@ -1189,7 +1214,7 @@ TypeScript/TSX grammar.
 With `diff-view` and `syntax-lipan`, use the same strategy for both sides
 of the diff. The diff palette still controls additions and removals.
 
-```rust
+```rust features=diff-view,syntax-lipan
 use tui_lipan::{DiffView, LipanSyntax};
 
 let diff = DiffView::with_content("count = 1", "count = 2")
@@ -1203,10 +1228,10 @@ baseline and working copy. Apply edits in the update handler, then build one
 `DiffData` snapshot for the new revision. Reuse that snapshot while scrolling
 or changing the layout.
 
-```rust
+```rust features=diff-view
 use tui_lipan::{DiffData, DiffDataConfig, DiffDocument, DiffView, InvalidDiffRange};
 
-fn apply_edits(doc: &mut DiffDocument) -> Result<DiffData, InvalidDiffRange> {
+fn apply_edits(doc: &mut DiffDocument) -> std::result::Result<DiffData, InvalidDiffRange> {
     // The working copy initially contains "red\nblue\n".
     doc.replace_range(0..3, "RED")?;
     doc.replace_ranges(&[(4..8, "green"), (0..3, "gold")])?;
@@ -1268,12 +1293,39 @@ Toggle widget for boolean values.
 
 ---
 
+## Options with stable IDs
+
+Run `cargo run --example choice_identity` and reverse the route. Two stops have
+the same label, so the app stores their IDs and shows their cities as descriptions.
+
+```rust
+use tui_lipan::{Choice, ItemId, Select};
+
+let stop = Select::new()
+    .choices([
+        Choice::new("pl", "Central").description("Łódź"),
+        Choice::new("ch", "Central").description("Zürich"),
+        Choice::new(4_u64, "Museum").disabled(true),
+    ])
+    .selected_id(ItemId::from("ch"));
+```
+
+Use the same `Choice` values with `ComboBox::new().choices(...)`,
+`MultiSelect::new().choices(...)` and `Radio::choices(...)`. The original
+string constructors still work. `Choice::new(id, label)` accepts
+`impl Into<ItemId>` and `impl Into<Arc<str>>`. Both `description(impl Into<Arc<str>>)`
+and `disabled(bool)` are optional. Disabled options keep an existing selection
+or check. Navigation and activation skip them. Supply a unique ID for every
+option under [ID control](index.md#selection-highlight-contract).
+
 ## Radio
 
 Radio button group.
 
 | Prop | Type | Description |
 |------|------|-------------|
+| `Radio::choices` | `impl IntoIterator<Item = Choice>` | Options with IDs, descriptions and disabled states |
+| `selected_id` | `impl Into<Option<ItemId>>` | Committed option by ID, including an explicit empty selection |
 | `options` | `Vec<Arc<str>>` | **Constructor** - option labels |
 | `selected` | `impl Into<Option<usize>>` | Selected index (`None` clears selection) |
 | `layout` | `RadioLayout` | `Vertical` or `Horizontal` |
@@ -1294,15 +1346,16 @@ Radio button group.
 | `focus_key` | `impl Into<Arc<str>>` | Key on the active option so focus follows arrows. Default: derived from option labels |
 | `on_focus` / `on_blur` | `Callback<usize>` | Active option gained / lost focus (payload = option index) |
 | `on_key` | `KeyHandler` | Key while the active option is focused (runs before arrows) |
-| `on_select` | `Callback<RadioEvent>` | Selection changed (`RadioEvent { index, label }`) |
+| `on_select` | `Callback<RadioEvent>` | Selection changed (`RadioEvent { id, index, label }`) |
 
-Roving focus: only the selected option (or the first option when none is
-selected) is focusable and a tab stop. Other options remain mouse-activatable
-but are not focusable. Arrow keys (and Home/End) move the selection; focus
-follows via `focus_key`. The default key is hashed from the option labels so
-distinct groups rarely collide; override when two groups share the same labels.
+The selected enabled option owns the tab stop. If the selection is missing or
+disabled, focus enters on the first enabled option. Arrows wrap and Home/End
+move to the first/last enabled option. The default focus key depends on option
+labels. Give groups with changing or identical labels distinct stable keys,
+such as `.focus_key("billing")` and `.focus_key("shipping")`.
 
 ```rust
+// Fragment. See examples/forms.rs.
 Radio::new(vec!["Option A".into(), "Option B".into(), "Option C".into()])
     .selected(self.choice)
     .layout(RadioLayout::Horizontal)
@@ -1327,6 +1380,8 @@ to match an existing text foreground.
 
 | Prop | Type | Description |
 |------|------|-------------|
+| `choices` | `impl IntoIterator<Item = Choice>` | Options with IDs, descriptions and disabled states |
+| `selected_id` | `impl Into<Option<ItemId>>` | Committed option by ID, including an explicit empty selection |
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup entry/exit effects and timing, forwarded to Popover |
 | `options` | `Vec<String>` | Available options |
 | `selected` | `impl Into<Option<usize>>` | Selected index (`None` shows `placeholder` and leaves popup unhighlighted) |
@@ -1338,7 +1393,7 @@ to match an existing text foreground.
 | `tab_stop` | `bool` | Include trigger in Tab traversal (default: `true`) |
 | `on_focus` / `on_blur` | `Callback<()>` | Trigger focus gained / lost |
 | `on_key` | `KeyHandler` | Key while trigger focused (caller-first) |
-| `on_select` | `Callback<SelectEvent>` | Option selected (`SelectEvent { index, label }`): fires on closed-trigger navigation or when committing a pick in the open popup (Enter or mouse click); moving the highlight inside an open popup does not emit `on_select` |
+| `on_select` | `Callback<SelectEvent>` | Option selected (`SelectEvent { id, index, label }`): fires on closed-trigger navigation or when committing a pick in the open popup (Enter or mouse click); moving the highlight inside an open popup does not emit `on_select` |
 | `on_toggle` | `Callback<bool>` | Dropdown opened/closed |
 | `button_variant` | `ButtonVariant` | Trigger button variant |
 | `button_padding` | `impl Into<Padding>` | Trigger button padding (default: 1 cell horizontally) |
@@ -1399,6 +1454,13 @@ The input filters a controlled list of options. The popup follows the
 
 | Prop | Type | Description |
 |------|------|-------------|
+| `choices` | `impl IntoIterator<Item = Choice>` | Options with IDs, descriptions and disabled states |
+| `selected_id` | `impl Into<Option<ItemId>>` | Committed option by ID, including an explicit empty selection |
+| `highlighted_id` | `impl Into<Option<ItemId>>` | Independent cursor by ID, or `None` for no highlight |
+| `on_highlight_id` | `Callback<ChoiceEvent>` | Cursor movement with ID and source index |
+| `external_results` | `(impl Into<Arc<str>>, impl IntoIterator<Item = ItemId>)` | Query and ranked source IDs, bypassing local filtering |
+| `custom_value_policy` | [`ComboBoxCustomValue`](../enums.md#comboboxcustomvalue) | Enter behavior, default `Never` |
+| `committed_custom_value` | `impl Into<Arc<str>>` | Committed free-form text for accessibility, independent of the query |
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup entry/exit effects and timing, forwarded to Popover |
 | `items` | `Vec<Arc<str>>` | Source options |
 | `query` | `Arc<str>` | Controlled input value |
@@ -1406,7 +1468,7 @@ The input filters a controlled list of options. The popup follows the
 | `open` | `bool` | Controlled dropdown state |
 | `highlighted` | `impl Into<Option<usize>>` | Highlighted source index in the dropdown |
 | `selected` | `impl Into<Option<usize>>` | Selected source index (`None` clears selection) |
-| `allow_custom_value` | `bool` | Allow Enter to commit free-form query |
+| `allow_custom_value` | `bool` | Shorthand for `WhenNoSelection` when true and `Never` when false |
 | `width` | `Length` | Input width |
 | `list_width` | `Length` | Dropdown width override |
 | `list_height` | `Length` | Override the total height including borders and padding |
@@ -1444,14 +1506,30 @@ The input filters a controlled list of options. The popup follows the
 | `on_highlight` | `Callback<Option<usize>>` | Highlighted source index changed |
 | `on_commit` | `Callback<ComboBoxCommitEvent>` | Enter/activate commit event |
 
+Local substring search ignores Unicode case. Plain terms like `cafe` match
+`Café`, while an explicit accent remains significant. For remote search, pass
+`.external_results(response.query, response.ids)` with the complete source
+in `.choices(...)`. Results keep server order and ignore unknown, duplicate
+or ambiguous IDs. When the response query differs from the current input
+the list is empty. Use `TaskPolicy::LatestOnly` or an application request
+counter to discard older responses, including repeated identical queries.
+
+With ID control a missing, filtered, disabled or explicitly empty cursor
+leaves no suggestion active. Arrow navigation can establish a new cursor.
+Index control retains the selected/first enabled fallback. Keep the query in
+app state and update it on commit. For a committed custom value, omit
+`selected_id` and pass `committed_custom_value`. Selecting a source option or
+using explicit ID control takes precedence over that value.
+
 `ComboBoxCommitEvent` contains:
+- `id: Option<ItemId>`
 - `index: Option<usize>`
 - `value: Arc<str>`
 - `from_custom_value: bool`
 
 Interaction notes:
 - The input keeps focus while the popup is open. Type to filter, move the highlight with
-  `Up` and `Down`, and page through matches with `PageUp` and `PageDown`. The app receives
+  `Up` and `Down`, jump to the ends with `Home` and `End` while open, and page through matches with `PageUp` and `PageDown`. The app receives
   source indices through `on_highlight`. Enter commits a match and Esc dismisses the popup.
   Tab and Shift+Tab request dismissal and continue focus traversal.
 - With `match_input_width(true)`, dropdown width follows the rendered trigger/input width.
@@ -1466,12 +1544,18 @@ Controlled list for selecting multiple items with `Space` toggle and `Enter` com
 
 | Prop | Type | Description |
 |------|------|-------------|
+| `choices` | `impl IntoIterator<Item = Choice>` | Options with IDs, descriptions and disabled states |
+| `highlighted_id` | `impl Into<Option<ItemId>>` | Independent cursor by ID, or `None` for no highlight |
+| `on_highlight_id` | `Callback<ChoiceEvent>` | Cursor movement with ID and source index |
+| `selected_ids` | `impl IntoIterator<Item = ItemId>` | Controlled checked set, including an empty set |
+| `on_toggle_id` | `Callback<(ChoiceEvent, bool)>` | Option and proposed checked state |
 | `items` | `Arc<[MultiSelectItem]>` / `items_arc` | Source rows (`items(...)` collects into `Arc`; prefer `items_arc` when sharing) |
 | `highlighted` | `impl Into<Option<usize>>` | Highlighted cursor source index (`None` clears highlight) |
 | `selected_indices` | `Vec<usize>` | Controlled selected source indices |
 | `max_selected` | `usize` | Optional maximum selected rows |
-| `selected_prefix` | `String` | Prefix for selected rows (default: `[x]`) |
-| `unselected_prefix` | `String` | Prefix for unselected rows (default: `[ ]`) |
+| `active_symbol` | `Option<impl Into<Arc<str>>>` | Checked marker, default `[x] ` |
+| `unselected_symbol` | `Option<impl Into<Arc<str>>>` | Unchecked marker, default `[ ] ` |
+| `selection_symbol` | `Option<impl Into<Arc<str>>>` | Highlighted unchecked marker, default `[ ] ` |
 | `description_style` | `Style` | Style used for item descriptions |
 | `description_placement` | `MultiSelectDescriptionPlacement` | Description placement: `Inline`, `Right`, `Above`, `Below` |
 | `description_overflow` | `MultiSelectDescriptionOverflow` | Description overflow policy: `Truncate` or `Wrap` (`Wrap` applies to `Above`/`Below`) |
@@ -1502,19 +1586,26 @@ Controlled list for selecting multiple items with `Space` toggle and `Enter` com
 
 Event payloads:
 - `MultiSelectToggleEvent { index, selected }`
-- `MultiSelectChangeEvent { selected_indices }`
-- `MultiSelectCommitEvent { selected_indices }`
+- `MultiSelectChangeEvent { selected_ids, selected_indices }`
+- `MultiSelectCommitEvent { selected_ids, selected_indices }`
 
 Interaction notes:
-- Space toggles the highlighted row.
+- Space toggles the highlighted row. Checked IDs outside the current source
+  survive toggles and count towards `max_selected`. Indices reflect only
+  currently resolved rows. Keep the returned ID set when filtering.
 - Mouse click on a row toggles that row and updates the highlighted row.
 - Enter emits `on_commit` (mouse click does not commit).
 
 `MultiSelectItem` supports optional descriptions:
 
 ```rust
-MultiSelectItem::new("Cargo.toml")
-    .description("Workspace manifest")
+use tui_lipan::{MultiSelect, MultiSelectItem};
+
+MultiSelect::new()
+    .items([MultiSelectItem::new("Cargo.toml").description("Workspace manifest")])
+    .active_symbol(Some("[x] "))
+    .unselected_symbol(Some("[ ] "))
+    .selection_symbol(Some("> "))
 ```
 
 `description_selection(false)` only affects `Above`/`Below` description lines.
@@ -1669,8 +1760,16 @@ Calendar-based date selection.
 |------|------|-------------|
 | `year` | `i32` | Current year |
 | `month` | `u32` | Current month (1–12) |
-| `day` | `Option<u32>` | Selected day |
-| `title` | `String` | Calendar title |
+| `day` | `u32` | Selected day, clamped to the displayed month |
+| `date` | `DateEvent` | Set year, month and day together |
+| `locale` | `CalendarLocale` | Month names, weekday labels, week start and month navigation names |
+| `week_start` | `Weekday` | Override the current locale's first column |
+| `weekday_width` | `u16` | Uniform cell width, at least two columns. Defaults to the widest weekday label. Explicit picker width caps this to fit seven cells. |
+| `min_date` / `max_date` | `DateEvent` | Inclusive endpoint limits |
+| `disabled_day` | `Fn(DateEvent) -> bool` | Exclude dates from both pointer and keyboard selection |
+| `day_button` | `Fn(DateEvent, Button) -> Button` | Customize day rendering before the picker sets size and event routing |
+| `title` | `Option<impl Into<Arc<str>>>` | Calendar title |
+| `title_style` | `Style` | Border title style |
 | `show_outside_days` | `bool` | Show days from adjacent months |
 | `border` | `bool` | Draw border (default: `false`) |
 | `border_style` | `BorderStyle` | Border appearance |
@@ -1697,17 +1796,178 @@ Calendar-based date selection.
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 | `on_select` | `Callback<DateEvent>` | Day selected (year, month, day) |
-| `on_prev_month` | `Callback<()>` | Previous month navigation (header buttons; also PageUp/PageDown when `on_select` is unset) |
-| `on_next_month` | `Callback<()>` | Next month navigation (header buttons; also PageUp/PageDown when `on_select` is unset) |
+| `on_prev_month` / `on_next_month` | `Callback<()>` | Optional header button handlers. Otherwise the button proposes a valid date through `on_select`. |
 
-Roving focus (WAI-ARIA calendar grid): only the selected day is focusable and a
-tab stop. Other in-month days remain mouse-activatable but are not focusable, so
-Tab cannot walk cell-by-cell. Month nav buttons are mouse-only (not focusable).
-Keyboard: Left/Right ±1 day, Up/Down ±7 days (via `on_select`, including across
-months), PageUp/PageDown move a month with the day clamped to that month's
-length (prefer `on_select` so year/month/day stay coherent; otherwise the month
-callbacks — clamp `day` in the app if you only wire those), Home/End → first /
-last day of the **month** (picker-oriented; the ARIA grid pattern uses week
-bounds). The default `focus_key` is derived from `title` when set so titled
-pickers do not collide; override for untitled duplicates. The key must stay
-stable across month changes.
+Build a date with `DateEvent::new(2028, 2, 29)`. Invalid dates return `None`.
+Supply `CalendarLocale::new(months, weekdays)` with twelve names starting with
+January and seven labels starting with Sunday. The first displayed column
+comes from `week_start`. Set `navigation_labels(previous, next)` to translate
+the accessible names of month buttons. English and Sunday-first remain the
+defaults. The day buttons expose a full date name and the selected state.
+
+Use `on_select` to update the controlled date. The selected day is one Tab
+stop. If it becomes disabled, focus enters on the nearest enabled day in
+that month while the selected date remains visible. Give repeated pickers
+distinct stable `focus_key` values. The default derives from `title`.
+
+Left/Right move one day and Up/Down one week. A disabled target advances in
+the same direction for up to another 31 days. PageUp/PageDown and the header
+buttons target the adjacent month, choosing the nearest enabled day to the
+current day number. A fully disabled adjacent month blocks that move.
+Home/End select the first or last enabled day of this month. Apply the same
+bounds and exclusions in any custom header handlers.
+
+## DateRangePicker
+
+Edit an inclusive interval with two linked calendars. Each endpoint has a
+single Tab stop. The start cannot pass the end, and the end cannot precede
+the start. Supply an initially ordered pair with both endpoints enabled.
+The calendars check the endpoints. A disabled day may fall inside a range,
+as when a shop closes on a Sunday between pickup and return.
+
+| Prop | Type | Purpose |
+|------|------|---------|
+| `start` / `end` | `DateEvent` | Controlled endpoint, default 1 January 2024 |
+| `calendar` | `DatePicker` | Shared localization, limits, navigation keys, styles and per-day customization. Border enabled by default. |
+| `labels` | Two `impl Into<Arc<str>>` arguments | Titles, default Start and End |
+| `range_style` | `Style` | Highlight within the interval, default underline |
+| `gap` | `u16` | Space between calendars, default 1 |
+| `stacked` | `bool` | Stack vertically at narrow widths, default false |
+| `on_change` | `Callback<DateRangeEvent>` | Apply both proposed endpoints in the next view |
+
+The range supplies the template's dates, titles and selection callbacks.
+Use `calendar(DatePicker::new().border(true).focus_key("booking"))` to get
+`booking:start` and `booking:end` as the two focus keys.
+
+## TimePicker
+
+`TimeOfDay::new(hour, minute)` returns `None` outside 00:00–23:59. The clock
+uses local wall time with minute precision. Up/Right and Down/Left match
+the plus and minus buttons. PageUp/PageDown move an hour. Home/End reach
+the first or last allowed minute. Stepping skips excluded targets in the
+same increments and stops at day boundaries.
+
+| Prop | Type | Purpose |
+|------|------|---------|
+| `value` | `TimeOfDay` | Current time, default midnight |
+| `min` / `max` | `TimeOfDay` | Inclusive limits |
+| `step` | `u16` | Minute increment, minimum and default 1 |
+| `disabled_time` | `Fn(TimeOfDay) -> bool` | Exclude choices in both directions |
+| `formatter` | `Fn(TimeOfDay) -> String` | Display and accessible time text, default HH:MM |
+| `labels` | Three `impl Into<Arc<str>>` arguments | Accessible names for time, earlier and later |
+| `button` / `nav_buttons` | One or two `Button` arguments | Customize the time button or the two navigation buttons |
+| `style` / `nav_style` / `disabled_style` | `Style` | Time, navigation and disabled styles |
+| `disabled` / `focusable` / `tab_stop` | `bool` | Interaction and focus controls |
+| `focus_key` | `impl Into<Arc<str>>` | Key on the time button |
+| `on_focus` / `on_blur` | `Callback<()>` | Focus change |
+| `on_key` | `KeyHandler` | Runs before navigation |
+| `on_change` | `Callback<TimeOfDay>` | Proposed time after a change |
+
+## Form
+
+Use `Form` to lay out controls and keep a `tui_lipan::FormState` in component
+state. [The booking example](../../examples/booking_form.rs) combines all the
+controls below with a local background validation command. Run it with
+`cargo run --example booking_form` and try `taken` as the booking code.
+
+| Prop | Type | Purpose |
+|------|------|---------|
+| `name` | `impl Into<Arc<str>>` | Accessible name |
+| `child` / `children` | `impl Into<Element>` / iterator of `Element` | Append one child or replace the ordered content |
+| `gap` / `padding` | `u16` / `impl Into<Padding>` | Row gap (default 1) and inner spacing |
+| `style` | `Style` | Group style |
+| `width` / `height` | `Length` | Form dimensions, auto height by default |
+
+For forms taller than the viewport, wrap the group in a
+`ScrollView::new().virtualize(false)` so offscreen inputs remain mounted.
+
+### FormState
+
+1. Register unique names in focus order with `field(name, initial_text)`.
+   Use `validator(name, StringValidator)` for text and
+   `cross_validator(name, Validator<FormState>)` to compare fields through
+   `value(name)`. Rules run on demand. Only read data in cross-field rules
+   to avoid recursive validation.
+2. Build `field_view(name, label)` and pass it a control. `input(name)` returns
+   an `Option<Input>` bound to text, selection and cursor. Route its `on_change`
+   through `apply(name, &event)`. Apply every event, including cursor moves.
+   The return value indicates a text change. Other controls can call
+   `set_value(name, text)`. Store typed dates and numbers in component state.
+3. Call `touch(name)` on blur. `error(name)` returns the first failure.
+   `visible_error(name)` and `field_view` wait until the field is touched.
+   `dirty(name)` compares text to the accepted value. `is_dirty()` checks all
+   fields. A cursor move alone has no effect on dirtiness.
+4. Route Enter or a submit button to the same message. `validate()` touches
+   all fields and returns whether submission can proceed. `is_valid()` checks
+   without touching. Pass `first_invalid()`, when present, to
+   `ctx.request_focus(key)`. Keys default to field names. Use
+   `focus_key(name, key)` to disambiguate repeated forms. Call `mark_clean()`
+   after a successful save or `reset()` to restore accepted text and clear
+   touched and remote state.
+
+For a remote rule, set `require_async(name, true)` and start a check when
+`needs_validation(name)` becomes true. `begin_validation(name)` yields a
+`ValidationTicket` only after local rules pass. Move the ticket and required
+data into a keyed command. Return the ticket and a `Result<(), ValidationError>`
+in a typed message to `finish_validation(ticket, result)`. Keep `FormState`
+and the validator closures on the UI thread. The ticket contains no field text.
+
+A pending check blocks submission. Superseded, repeated and post-reset replies
+are ignored. Use `async_dependencies(name, ["other"])` for a remote rule
+that also reads `other`. Changing either value invalidates the ticket and
+any old result. Use `invalidate(name)` to cancel acceptance explicitly.
+Cancelling the worker itself remains the command owner's responsibility.
+
+## Field
+
+Wrap one control in `Field::new(label)`. The label becomes its accessible
+name unless the control already has one. A direct `Input` or `NumberInput`
+uses the input's native error row and invalid semantics. Other controls get a
+separate live error row. Masked inputs retain their masked semantic value.
+Keep secrets out of the label, hint, validation messages and pending content.
+
+| Prop | Type | Purpose |
+|------|------|---------|
+| `label` | `impl Into<Arc<str>>` | Constructor and accessible name |
+| `child` | `impl Into<Element>` | Control to label |
+| `focus_key` | `impl Into<Key>` | Key applied to the control |
+| `required` | `bool` | Display a marker. Add a matching validation rule in the model. |
+| `required_marker` | `impl Into<Arc<str>>` | Localized suffix including spacing, default `" *"` |
+| `label_style` / `required_style` / `error_style` | `Style` | Style the default label, marker or error message |
+| `label_content` / `help` / `pending_content` | `impl Into<Element>` | Custom visible label including marker, instructions or pending feedback |
+| `error` | `Option<impl Into<Arc<str>>>` | Current error text |
+| `pending` / `reserve_error_row` | `bool` | Show pending content or reserve one row for validation |
+| `width` / `style` | `Length` / `Style` | Width and base style |
+| `gap` / `padding` | `u16` / `impl Into<Padding>` | Child spacing and inner padding |
+
+## NumberInput
+
+Keep a `NumberInputState` in component state. Render `NumberInput::bound(&state)`
+and apply every `NumberInputEvent` through `state.apply(&event)`. The text
+draft accepts partial numbers such as `-` and `1.`, invalid input and pasted
+text. A draft edit leaves `state.value()` unchanged. The control is read-only
+until you provide `on_change`.
+
+Enter and, by default, blur try to parse a finite `f64` with a decimal point,
+check inclusive bounds and run the supplied validator. An empty draft commits
+no value unless the field is `required`. On failure the draft
+stays editable and `state.error()` holds the error. Escape restores the accepted
+value. Up/Down adjust by one step and PageUp/PageDown by ten. Stepping starts
+from a finite draft, falling back to the accepted value or zero, and clamps
+to bounds before validation. An explicit commit outside the bounds fails.
+
+| Prop | Type | Purpose |
+|------|------|---------|
+| `value` | `impl Into<Option<f64>>` | Constructor accepts a number or `None` for a blank initial draft |
+| `draft` | `impl Into<String>` | Replace the draft without accepting it |
+| `input` | `Input` | Customize the editor, including prefix, suffix, padding, colors and caret. Numeric binding owns the text, error, submit and change callbacks. |
+| `min` / `max` / `step` | `f64` | Limits and positive finite increment, default unbounded with step 1 |
+| `validator` | `Validator<f64>` | Application rules after parsing and limits |
+| `required` | `bool` | Reject an empty commit, default false |
+| `invalid_message` | `impl Into<Arc<str>>` | Parse, limits and required error |
+| `commit_on_blur` | `bool` | Attempt commit before the blur callback, default true |
+| `on_change` | `Callback<NumberInputEvent>` | Draft, action, accepted value and error |
+| `width` / `disabled_style` | `Length` / `Style` | Editor width and disabled style |
+| `disabled` / `focusable` / `tab_stop` | `bool` | Interaction and focus controls |
+| `on_focus` / `on_blur` | `Callback<()>` | Focus change |
+| `on_key` | `KeyHandler` | Input interceptor before numeric stepping and editing |

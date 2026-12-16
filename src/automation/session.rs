@@ -93,6 +93,7 @@ struct AutomationEngine<C: Component> {
     clock_mode: ClockMode,
     generation: u64,
     committed: AutomationSnapshot,
+    windowed_tables: bool,
     checkpoint_sinks: Vec<CheckpointSink>,
     closed: bool,
 }
@@ -103,6 +104,7 @@ impl<C: Component> AutomationEngine<C> {
         component: C,
         props: C::Properties,
         options: AutomationOptions,
+        windowed_tables: bool,
     ) -> Result<Self, AutomationError> {
         validate_checkpoint_support(&options.checkpoint_sinks)?;
         let backend = TestBackend::new_with_app_clock(
@@ -119,7 +121,7 @@ impl<C: Component> AutomationEngine<C> {
         let semantics = backend
             .runner
             .core
-            .semantic_tree(backend.runner.focus.focused);
+            .table_projection(backend.runner.focus.focused, windowed_tables);
         let committed = AutomationSnapshot {
             generation,
             viewport: options.viewport,
@@ -131,6 +133,7 @@ impl<C: Component> AutomationEngine<C> {
             clock_mode: options.clock_mode,
             generation,
             committed,
+            windowed_tables,
             checkpoint_sinks: options.checkpoint_sinks,
             closed: false,
         })
@@ -155,7 +158,7 @@ impl<C: Component> AutomationEngine<C> {
             .backend
             .runner
             .core
-            .semantic_tree(self.backend.runner.focus.focused);
+            .table_projection(self.backend.runner.focus.focused, self.windowed_tables);
         self.committed = AutomationSnapshot {
             generation: self.generation,
             viewport,
@@ -445,7 +448,20 @@ impl<C: Component> AutomationSession<C> {
         options: AutomationOptions,
     ) -> Result<Self, AutomationError> {
         Ok(Self {
-            engine: AutomationEngine::new(app, component, props, options)?,
+            engine: AutomationEngine::new(app, component, props, options, false)?,
+        })
+    }
+
+    /// Mount with table semantics limited to visible rows and cells plus the active cursor.
+    /// Scroll or send navigation keys to retrieve additional rows. Other widgets are unchanged.
+    pub fn with_windowed_tables(
+        app: App,
+        component: C,
+        props: C::Properties,
+        options: AutomationOptions,
+    ) -> Result<Self, AutomationError> {
+        Ok(Self {
+            engine: AutomationEngine::new(app, component, props, options, true)?,
         })
     }
 

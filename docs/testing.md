@@ -1,5 +1,11 @@
 # Snapshot / Visual Testing
 
+The [widget coverage inventory](https://github.com/tui-lipan/tui-lipan/blob/main/tests/widget-coverage.md)
+lists reviewed update, interaction, accessibility, cost and documentation checks
+for every widget in the [index](widgets/index.md). It also names open cases.
+Run `python3 scripts/check-widget-coverage.py Grid` to locate the exact tests
+for a widget. Omit the name to check all references without running Cargo.
+
 `TestBackend` supports headless snapshot testing via `capture_frame()`. After a `render()` (or `dispatch()` / `send_key()` which implicitly re-render), call `capture_frame()` to get a `CapturedFrame` containing the full rendered buffer as crate-owned types.
 
 For repeated captures, keep the first frame and call `backend.capture_frame_into(&mut frame)`.
@@ -233,6 +239,12 @@ drop a hover on a node that is gone and prune the per-node widget caches
 (read-only selections, undo history, Vim and hex state) whose node left the tree
 or changed kind. A test therefore sees the same state after a rerender as the
 live runner would, and a stale `NodeId` never survives into a later dispatch.
+
+### Table coordinates
+
+Check a cell with `Selector::point(x, y)` against the corresponding captured
+frame. The [windowed table projection](automation.md#large-tables) is useful
+for asserting a bounded number of nodes while scrolling large tables.
 
 ### Viewport resize
 

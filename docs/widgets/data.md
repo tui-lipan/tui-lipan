@@ -24,6 +24,9 @@ State-style setters use [StyleSlot semantics](../styling.md#state-style-slots):
 |------|------|-------------|
 | `items` | `impl IntoIterator<Item = ListItem>` | List items |
 | `items_rc` | `Rc<[ListItem]>` | Reuse an existing slice of rows |
+| `ListItem::id` | `impl Into<ItemId>` | Stable row identity for text or composed rows |
+| `selected_id` | `impl Into<Option<ItemId>>` | Select a unique row by ID, including a disabled row. Give every selectable row an ID in this mode |
+| `on_select_id` / `on_activate_id` | `Callback<ChoiceEvent>` | Current ID and index alongside the corresponding ListEvent callback |
 | `selected` | `Option<usize>` | Selected index; pass `None` for no current row (no selection highlight). Bare integers still work (`list.selected(0)`) |
 | `scroll_keys` | `bool` | Enable keyboard scroll keys; Ctrl, Alt, and Super chords are left to the app |
 | `navigation_wrap` | `bool` | Wrap Up/Down at the first and last selectable rows (default: `false`). Page/Home/End still stop at the ends. |
@@ -366,9 +369,21 @@ Structured data with rows, columns, and optional scrollbar.
 | `rows` | `Arc<[TableRow]>` / `rows_arc` | Data rows (`rows(...)` collects into `Arc`; prefer `rows_arc` when sharing) |
 | `widths` | `Vec<ColumnWidth>` | Column widths |
 | `selected` | `Option<usize>` | Selected row index |
+| `selected_id` | `impl Into<Option<ItemId>>` | Controlled row identity, including an explicit empty selection |
+| `columns` | `impl IntoIterator<Item = TableColumn>` | Set header labels, widths and stable column IDs |
+| `sort` | `impl Into<Option<TableSort>>` | Mark the sorted header |
+| `pinned_columns` | `usize` | Number of leading columns to keep in view |
+| `cursor_column` | `impl Into<ItemId>` | Reveal and highlight the selected row's current cell |
+| `cursor_style` | `Style` | Replace the current cell overlay, default underline |
+| `extend_cursor_style` | `Style` | Patch the underline overlay on top of row selection |
+| `inherit_cursor_style` | no arguments | Restore the underline overlay |
+| `on_select_id` / `on_activate_id` | `Callback<TableRowEvent>` | Row position and identity |
+| `on_cell_select` / `on_cell_activate` | `Callback<TableCellEvent>` | Cursor movement or activation |
+| `on_header_activate` | `Callback<TableHeaderEvent>` | Header click or Ctrl+Enter |
+| `on_column_resize` | `Callback<TableResizeEvent>` | Header drag or Ctrl+Left/Right |
 | `column_spacing` | `u16` | Space between columns |
 | `row_gap` | `u16` | Blank terminal rows between rendered table rows |
-| `scroll_keys` | `bool` | Keyboard scroll |
+| `scroll_keys` | `ScrollKeymap` | Keyboard navigation |
 | `scroll_wheel` | `bool` | Mouse wheel |
 | `scrollbar` | `bool` | Scrollbar |
 | `scrollbar_config` | `ScrollbarConfig` | Full scrollbar configuration (variant, gap, thumb, thumb styles) |
@@ -405,6 +420,44 @@ state styles such as hover/selection/disabled. Header cells use header styling
 plus column and cell styles; indexed row styles only target data rows. Full-row
 backgrounds from `row_style_full_width(true)` use row-level styles, not column
 or cell styles.
+
+### Controlled data grid
+
+Set `TableRow::id(impl Into<ItemId>)` to identify a record through sorting,
+filtering and replacement. Adding IDs preserves index selection. Calling
+`selected_id` takes precedence over `selected` in either builder order. A missing,
+duplicate or empty ID selection leaves no current row and emits no change.
+In this mode, supply a unique ID for each selectable row. A row marked
+`disabled(true)` can remain selected but skips user selection and activation.
+
+```rust
+Table::new()
+    .columns([
+        TableColumn::new("id", "ID").width(ColumnWidth::Fixed(5)),
+        TableColumn::new("name", "Name")
+            .min_width(10).max_width(30).sortable(true).resizable(true),
+    ])
+    .rows([TableRow::new(["24", "Bao"]).id(24usize)])
+    .selected_id(ItemId::from(24usize))
+    .cursor_column("name")
+    .pinned_columns(1)
+```
+
+Columns default to `Fill(1)` with a one-cell minimum. Give each column a unique ID.
+To enable navigation, handle `on_cell_select` and feed the proposed row and column
+back to `selected_id` and `cursor_column`. Left and Right reveal whole columns.
+If the viewport cannot fit the pinned prefix and active cell, the active cell
+takes priority. Use Enter or double-click for `on_cell_activate`.
+
+Click a header or press Ctrl+Enter to call `on_header_activate`. A sortable
+column proposes ascending order first, then toggles the direction. Apply the
+order locally or request remote data, then supply the updated rows and `sort`.
+Drag a resizable header's right edge or press Ctrl+Left/Right to request a
+width. Store `ColumnWidth::Fixed(event.width)` on that column to accept it.
+
+Run `cargo run --example table_grid` for a [working editor](../../examples/table_grid.rs).
+It anchors a focus-capturing `Popover` to the current cell, validates a draft
+in an `Input` and restores table focus on save or cancel.
 
 ### Column Widths
 
@@ -485,9 +538,19 @@ Table::new()
 
 Hierarchical tree view with expand/collapse.
 
+Assign `TreeNode::id` across the whole forest, including closed branches.
+`Tree::selected_id` follows a node moved between parents or reordered among
+siblings. Collapsing its ancestor temporarily clears the visible selection.
+For expansion that follows moves too, use `controlled_expansion(true)` and
+derive each node's `expanded` flag from an app-owned ID set. Row gaps have no
+index. Both text and composed rows report the current visible index and path.
+
 | Prop | Type | Description |
 |------|------|-------------|
 | `root` | `TreeNode` | **Constructor** - root node; use `Tree::forest(roots)` for multiple roots |
+| `TreeNode::id` | `impl Into<ItemId>` | Application ID, separate from the composed content key |
+| `TreeNode::disabled` | `bool` | Block new row selection, activation and expansion changes |
+| `selected_id` | `impl Into<Option<ItemId>>` | Controlled selection by ID, overriding `selected` |
 | `controlled_expansion` | `bool` | Node `expanded` flags are authoritative; defaults to `false` |
 | `toggle_on_activate` | `bool` | Activation also toggles expandable nodes; defaults to `true` |
 | `item_hover_effect` | `Option<VisualEffect>` | Paint effect over hovered selectable or collapsible composed rows, including their interactive descendants |
@@ -734,8 +797,8 @@ row's own column while a later sibling follows, at the same width as `spans`.
 ### Events
 
 ```rust
-// TreeEvent { index: usize, path: Vec<usize> }
-// TreeToggleEvent { index: usize, path: Vec<usize>, expanded: bool }
+// TreeEvent { id: Option<ItemId>, index: usize, path: TreePath }
+// TreeToggleEvent { id: Option<ItemId>, index: usize, path: TreePath, expanded: bool }
 
 .on_select(ctx.link().callback(|e: TreeEvent| Msg::NodeSelected(e.path)))
 .on_toggle(ctx.link().callback(|e: TreeToggleEvent| Msg::NodeToggled(e.path, e.expanded)))
@@ -1093,11 +1156,14 @@ snapshot, mode change or broader query starts a fresh search.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `entries_arc` | `Arc<[LogEntry]>` | Shared entries, for example from `LogBuffer::snapshot()` |
+| `entries_arc` | `Arc<[LogEntry]>` | Shared replacement slice |
+| `buffer` | `&LogBuffer` | Snapshot with stream identity for incremental updates |
+| `filter` | `impl Into<Arc<str>>` | Search query, empty by default |
+| `match_style` / `extend_match_style` / `inherit_match_style` | `Style` / `Style` / `()` | Replace, extend or inherit effective selection styling for search hits |
 | `filter_mode` | `LogFilterMode` | `Fuzzy`, `Substring`, `Exact` |
 | `case_sensitive` | `bool` | Case-sensitive filtering |
 | `auto_follow` | `bool` | Auto-scroll to newest entry |
-| `paused` | `bool` | Pause log streaming display |
+| `paused` | `bool` | Suspend auto-follow and use explicit selection |
 | `trace_style` | `Style` | TRACE level style |
 | `debug_style` | `Style` | DEBUG level style |
 | `info_style` | `Style` | INFO level style |
@@ -1118,21 +1184,30 @@ let mut buffer = LogBuffer::new(10_000);
 buffer.push(LogEntry::info("build started"));
 
 LogView::new()
-    .entries_arc(buffer.snapshot())
+    .buffer(&buffer)
     .filter_mode(LogFilterMode::Fuzzy)
     .auto_follow(true)
     .info_style(Style::new().fg(Color::Green))
-    .error_style(Style::new().fg(Color::Red).bold())
+    .error_style(Style::new().fg(Color::Red).bold());
 ```
 
-### Events
+### Streaming and events
 
-```rust
-// LogViewEvent { visible_index: usize, source_index: usize, entry: LogEntry }
-```
+Call `buffer(&logs)` on each render. A fixed query examines only newly retained
+entries, discards evicted matches and rebases source indices. Filtering runs in a
+keyed command. If the stream advances during a query, the next batch catches up.
+Unchanged snapshots share one allocation. Creating a snapshot after a write
+copies the retained entries into a contiguous slice. The backing list also uses
+a contiguous row slice, so updates can copy retained items.
 
-### LogViewProps migration
+`LogBuffer::set_paused(true)` freezes the shared snapshot while the bounded ring
+continues rolling. Resume to see the newest retained rows. Clearing empties both
+slices and keeps the pause setting. `LogView::paused(true)` only stops following.
+Try pausing and appending in `cargo run --example log_viewer`.
 
-Code constructing `LogViewProps` with an exhaustive struct literal must add
-`on_context_menu: None`, or set it to the new callback. `LogView::new()` and its
-builder methods keep their existing behavior without a handler.
+Selection, activation and context menus report the displayed `LogViewEvent`
+with `visible_index: usize`, `source_index: usize`, `entry: LogEntry` and
+`entry_id: Option<LogEntryId>`, including while a replacement is pending.
+Only `buffer` supplies IDs. Compare with `logs.entry_id(index)` before using an
+index from an older frame. Each ID pairs a process-local generation with a
+monotonic entry number. New, cloned and cleared buffers have distinct generations.

@@ -6,11 +6,10 @@ use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::style::Rect;
 use crate::widgets::internal::{ScrollAction, apply_scroll_action, has_command_modifier};
 use crate::widgets::list::utils::{
-    calc_list_window, calc_list_window_for_items_with_indicators, visible_items_for_height,
+    calc_list_window_for_items_with_indicators, visible_items_for_height,
 };
 use crate::widgets::list::{SeedDirection, selection_seed_direction};
-use crate::widgets::table::{table_header_reserved_height, visible_rows_for_height};
-use crate::widgets::{ListEvent, ScrollMetrics, TableEvent};
+use crate::widgets::{ListEvent, ScrollMetrics};
 
 // ── Keyboard ────────────────────────────────────────────────────────────────
 
@@ -28,7 +27,7 @@ pub(crate) fn handle_list_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) ->
     if len == 0 {
         handled = node.on_key.as_ref().map(handle_key).unwrap_or(false);
     } else {
-        let selected_val = node.selected;
+        let selected = node.selected;
         let scroll_keys_val = node.scroll_keys;
         let navigation_wrap = node.navigation_wrap;
         let on_select = node.on_select.clone();
@@ -44,9 +43,6 @@ pub(crate) fn handle_list_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) ->
         let padding_val = node.padding;
         let offset_val = node.offset;
         let items = node.items.clone();
-
-        let selected = selected_val
-            .and_then(|s| crate::widgets::List::nearest_selectable_index(items.as_ref(), s));
 
         if let Some(cb) = on_select.as_ref() {
             let node_ref = tree.node(id);
@@ -75,7 +71,8 @@ pub(crate) fn handle_list_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) ->
         if !handled
             && matches!(key.code, KeyCode::Enter)
             && let Some(cb) = on_activate.as_ref()
-            && let Some(selected) = selected
+            && let Some(selected) =
+                selected.filter(|&index| crate::widgets::List::is_selectable_index(&items, index))
         {
             cb.emit(ListEvent::key(selected));
             handled = true;
@@ -94,98 +91,134 @@ pub(crate) fn handle_list_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) ->
 /// `rect` is the node's outer rectangle (from `tree.node(id).rect`), passed in
 /// because the original dispatch reads it before entering the per-widget branch.
 pub(crate) fn handle_table_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent, rect: Rect) -> bool {
-    let handle_key = |handler: &KeyHandler| -> bool { handler.handle(key) };
-
-    let NodeKind::Table(node) = &tree.node(id).kind else {
+    let parent = tree.ancestor_frame_integrated_vscrollbar_x(tree.node(id).parent);
+    let NodeKind::Table(node) = &mut tree.node_mut(id).kind else {
         return false;
     };
-
-    let len = node.rows.len();
-    let mut handled = false;
-
-    if len == 0 {
-        handled = node.on_key.as_ref().map(handle_key).unwrap_or(false);
-    } else {
-        let selected_val = node.selected;
-        let scroll_keys_val = node.scroll_keys;
-        let on_select = node.on_select.clone();
-        let on_activate = node.on_activate.clone();
-        let on_key = node.on_key.clone();
-        let border_val = node.border;
-        let padding_val = node.padding;
-        let header_height =
-            table_header_reserved_height(node.header.as_ref(), node.rows.len(), node.row_gap);
-
-        let selected = selected_val.map(|s| s.min(len.saturating_sub(1)));
-
-        if let Some(cb) = on_select.as_ref() {
-            if let Some(selected) = selected {
-                // Handle PageUp/PageDown (hardcoded, not in ScrollKeymap). Command-modifier
-                // chords fall through to `on_key` and app shortcuts.
-                if !has_command_modifier(&key)
-                    && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
-                {
-                    let inner = rect.inner(border_val, padding_val);
-                    let available_h = inner.h.saturating_sub(header_height);
-                    let visible =
-                        visible_rows_for_height(&node.rows, node.offset, available_h, node.row_gap);
-                    let page_size = visible.saturating_sub(1).max(1);
-                    let next = match key.code {
-                        KeyCode::PageDown => (selected + page_size).min(len.saturating_sub(1)),
-                        KeyCode::PageUp => selected.saturating_sub(page_size),
-                        _ => unreachable!(),
-                    };
-                    if next != selected {
-                        cb.emit(TableEvent { index: next });
-                        if let NodeKind::Table(table_node) = &mut tree.node_mut(id).kind {
-                            table_node.scroll_override = None;
-                        }
-                    }
-                    handled = true;
-                } else if let Some(next) =
-                    crate::widgets::Table::next_selection(selected, len, &key, scroll_keys_val)
-                {
-                    if next != selected {
-                        cb.emit(TableEvent { index: next });
-                        if let NodeKind::Table(table_node) = &mut tree.node_mut(id).kind {
-                            table_node.scroll_override = None;
-                        }
-                    }
-                    handled = true;
-                }
-            } else {
-                // Empty selection: the first navigation key establishes a cursor
-                // rather than staying inert. Subsequent keys navigate normally.
-                let next = match selection_seed_direction(&key, scroll_keys_val) {
-                    Some(SeedDirection::Forward) => Some(0),
-                    Some(SeedDirection::Backward) => Some(len.saturating_sub(1)),
-                    None => None,
+    if node.disabled {
+        return false;
+    }
+    let cursor = node.grid.cursor();
+    // A cursor column that is unset or no longer exists starts cell navigation in the
+    // first column, so the keyboard can still reach a cell and report it to the app.
+    let cell_column = cursor.or_else(|| {
+        (node.grid.on_cell_select.is_some() && !node.grid.columns.is_empty()).then_some(0)
+    });
+    // Preserve index navigation when the rows shrink. Unresolved IDs already
+    // have no selection, so they never activate the last row as a fallback.
+    let selected = node
+        .selected
+        .zip(node.rows.len().checked_sub(1))
+        .map(|(index, last)| index.min(last));
+    if let Some(column) = cursor
+        && key.mods == KeyMods::CTRL
+    {
+        match key.code {
+            KeyCode::Enter if node.grid.header(column) => return true,
+            KeyCode::Left | KeyCode::Right if node.grid.resize_enabled(column) => {
+                let geometry = node.geometry(rect, parent);
+                let Some(width) = geometry.column_width(column) else {
+                    return false;
                 };
-                if let Some(next) = next {
-                    cb.emit(TableEvent { index: next });
-                    if let NodeKind::Table(table_node) = &mut tree.node_mut(id).kind {
-                        table_node.scroll_override = None;
-                    }
-                    handled = true;
-                }
+                let next = if key.code == KeyCode::Right {
+                    width.saturating_add(1)
+                } else {
+                    width.saturating_sub(1)
+                };
+                return node.grid.resize(column, width, next);
             }
-        }
-
-        if !handled
-            && matches!(key.code, KeyCode::Enter)
-            && let Some(cb) = on_activate.as_ref()
-            && let Some(selected) = selected
-        {
-            cb.emit(TableEvent { index: selected });
-            handled = true;
-        }
-
-        if !handled {
-            handled = on_key.as_ref().map(|h| h.handle(key)).unwrap_or(false);
+            _ => {}
         }
     }
-
-    handled
+    if let Some(column) = cell_column
+        && let Some(index) = selected
+        && key.mods == KeyMods::NONE
+        && matches!(key.code, KeyCode::Left | KeyCode::Right)
+        && node.grid.on_cell_select.is_some()
+    {
+        let next = if key.code == KeyCode::Right {
+            column + 1
+        } else {
+            column.saturating_sub(1)
+        };
+        if next != column && next < node.grid.columns.len() {
+            let bounds = node.geometry(rect, parent).visible_cell(node, index, next);
+            if node.emit_cell(index, next, bounds, false) {
+                node.scroll_override = None;
+            }
+        }
+        return true;
+    }
+    if node.can_select() && !node.rows.is_empty() {
+        let len = node.rows.len();
+        let seed = selection_seed_direction(&key, node.scroll_keys);
+        let target = match selected {
+            Some(index)
+                if !has_command_modifier(&key)
+                    && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) =>
+            {
+                let visible = node.geometry(rect, parent).visible_rows(node).count();
+                let page = visible.saturating_sub(1).max(1);
+                Some(if key.code == KeyCode::PageDown {
+                    (index + page).min(len - 1)
+                } else {
+                    index.saturating_sub(page)
+                })
+            }
+            Some(index) => {
+                crate::widgets::Table::next_selection(index, len, &key, node.scroll_keys)
+            }
+            None => seed.map(|dir| match dir {
+                SeedDirection::Forward => 0,
+                SeedDirection::Backward => len - 1,
+            }),
+        };
+        if let Some(next) = target {
+            // Home and its configured aliases search forward from the first
+            // row. End and its aliases search backward from the last row.
+            let forward = seed == Some(SeedDirection::Forward);
+            let valid = |&i: &usize| {
+                let row = &node.rows[i];
+                node.row_enabled(i)
+                    && cell_column.is_none_or(|c| {
+                        c < row.cells.len() && row.role == crate::TableRowRole::Normal
+                    })
+            };
+            let eligible = if forward {
+                (next..len).find(valid)
+            } else {
+                (0..=next).rev().find(valid)
+            };
+            if let Some(next) = eligible
+                && Some(next) != selected
+            {
+                node.emit_row(next, false);
+                if let Some(column) = cell_column {
+                    let bounds = node.geometry(rect, parent).visible_cell(node, next, column);
+                    node.emit_cell(next, column, bounds, false);
+                }
+                node.scroll_override = None;
+            }
+            return true;
+        }
+    }
+    if key.code == KeyCode::Enter
+        && node.can_activate()
+        && let Some(index) = selected
+        && node.row_enabled(index)
+    {
+        node.emit_row(index, true);
+        if let Some(column) = cursor {
+            let bounds = node
+                .geometry(rect, parent)
+                .visible_cell(node, index, column);
+            node.emit_cell(index, column, bounds, true);
+        }
+        return true;
+    }
+    node.on_key
+        .as_ref()
+        .is_some_and(|handler| handler.handle(key))
 }
 
 // ── Scroll wheel ────────────────────────────────────────────────────────────
@@ -280,7 +313,6 @@ pub(crate) fn handle_list_scroll(tree: &mut NodeTree, id: NodeId, action: Scroll
 struct TableScrollTarget {
     next: usize,
     available_h: u16,
-    total: usize,
 }
 
 fn table_scroll_target(
@@ -300,27 +332,17 @@ fn table_scroll_target(
 
     let total = table_node.rows.len();
     let available_h = table_node.body_rect(rect).h;
-    let visible_for_scroll = crate::widgets::table::bottom_window_rows(
-        &table_node.rows,
-        available_h,
-        table_node.row_gap,
-        table_node.show_scroll_indicators,
-    );
-    if visible_for_scroll == 0 {
+    if available_h == 0 || total == 0 {
         return None;
     }
-
+    let max_offset = table_node.max_offset(available_h);
     let metrics = ScrollMetrics {
         len: total,
-        visible: visible_for_scroll,
-        max_offset: total.saturating_sub(visible_for_scroll),
+        visible: total.saturating_sub(max_offset),
+        max_offset,
     };
     let next = apply_scroll_action(table_node.offset, metrics, action).min(metrics.max_offset);
-    (next != table_node.offset).then_some(TableScrollTarget {
-        next,
-        available_h,
-        total,
-    })
+    (next != table_node.offset).then_some(TableScrollTarget { next, available_h })
 }
 
 /// Whether `handle_table_scroll` would consume `action` for this Table node.
@@ -337,21 +359,10 @@ pub(crate) fn handle_table_scroll(tree: &mut NodeTree, id: NodeId, action: Scrol
     let NodeKind::Table(table_node) = &mut tree.node_mut(id).kind else {
         return false;
     };
-    table_node.offset = target.next;
-    table_node.scroll_override = Some(target.next);
-
-    let visible_after = visible_rows_for_height(
-        &table_node.rows,
-        table_node.offset,
-        target.available_h,
-        table_node.row_gap,
-    );
-    let (_s, e, t, b) = calc_list_window(table_node.offset, target.total, visible_after);
-    table_node.top_indicator = table_node.show_scroll_indicators && t;
-    table_node.bottom_indicator = table_node.show_scroll_indicators && b;
-    table_node.bottom_count = target.total.saturating_sub(e);
+    table_node.update_window(target.next, target.available_h, None);
+    table_node.scroll_override = Some(table_node.offset);
     if let Some(cb) = &table_node.on_scroll_to {
-        cb.emit(target.next);
+        cb.emit(table_node.offset);
     }
     true
 }
@@ -575,6 +586,13 @@ mod tests {
         let handled = handle_table_key(&mut tree, id, key, rect);
         let emitted = emitted.borrow().clone();
         (handled, emitted)
+    }
+
+    #[test]
+    fn table_index_navigation_after_shrinking_starts_at_last_row() {
+        let (handled, emitted) = table_selection_after(Some(99), key(KeyCode::Up));
+        assert!(handled);
+        assert_eq!(emitted, [28]);
     }
 
     #[test]

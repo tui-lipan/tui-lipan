@@ -17,7 +17,9 @@ Source: `src/widgets/accordion/mod.rs` (`Accordion`).
 |---|---|
 | `items` | `Vec::new()` |
 | `on_toggle` | `None` |
-| `exclusive` | `false` |
+| `exclusive` | `None` |
+| `expansion` | `None` |
+| `on_expansion` | `None` |
 | `gap` | `0` |
 | `padding` | `Padding::default()` |
 | `border` | `false` |
@@ -307,6 +309,10 @@ Source: `src/widgets/list/mod.rs` (`List`).
 |---|---|
 | `composed_row` | `None` |
 | `items` | `Rc::new([])` |
+| `identity` | `Default::default()` |
+| `exact_selection` | `false` |
+| `on_select_id` | `None` |
+| `on_activate_id` | `None` |
 | `selected` | `Some(0)` |
 | `scroll_keys` | `ScrollKeymap::default()` |
 | `scroll_wheel` | `true` |
@@ -552,6 +558,7 @@ Source: `src/widgets/select/mod.rs` (`Select`).
 | Field | Default initializer |
 |---|---|
 | `options` | `Vec::new()` |
+| `identity` | `Default::default()` |
 | `selected` | `None` |
 | `placeholder` | `"Select...".into()` |
 | `expanded` | `false` |
@@ -600,8 +607,13 @@ Source: `src/widgets/combo_box.rs` (`ComboBox`).
 | `open` | `false` |
 | `animation` | `None` |
 | `highlighted` | `None` |
+| `identity` | `Default::default()` |
 | `selected` | `None` |
-| `allow_custom_value` | `false` |
+| `custom_value_policy` | `ComboBoxCustomValue::Never` |
+| `committed_custom_value` | `None` |
+| `external` | `None` |
+| `highlight_identity` | `Default::default()` |
+| `on_highlight_id` | `None` |
 | `width` | `Length::Flex(1)` |
 | `list_width` | `None` |
 | `list_height` | `None` |
@@ -643,6 +655,11 @@ Source: `src/widgets/multi_select.rs` (`MultiSelect`).
 | Field | Default initializer |
 |---|---|
 | `items` | `Arc::from([])` |
+| `metadata` | `Rc::from([])` |
+| `checks` | `Default::default()` |
+| `cursor` | `Default::default()` |
+| `on_highlight_id` | `None` |
+| `on_toggle_id` | `None` |
 | `highlighted` | `Some(0)` |
 | `selected_indices` | `Vec::new()` |
 | `max_selected` | `None` |
@@ -714,6 +731,7 @@ Source: `src/widgets/popover/mod.rs` (`Popover`).
 | `open` | `false` |
 | `animation` | `None` |
 | `chrome` | `None` |
+| `committed` | `None` |
 | `scope` | `OverlayScope::RootPortal` |
 | `placement` | `PopoverPlacement::default()` |
 | `offset` | `PopoverOffset::ZERO` |
@@ -724,6 +742,7 @@ Source: `src/widgets/popover/mod.rs` (`Popover`).
 | `max_width` | `None` |
 | `anchor` | `None` |
 | `anchor_area` | `None` |
+| `anchor_table_cursor` | `false` |
 | `anchor_list_item` | `None` |
 | `on_anchor_hidden` | `None` |
 | `capture_focus` | `true` |
@@ -872,6 +891,7 @@ Source: `src/widgets/table/mod.rs` (`Table`).
 
 | Field | Default initializer |
 |---|---|
+| `grid` | `grid::Grid::default()` |
 | `rows` | `Arc::new([])` |
 | `header` | `None` |
 | `widths` | `Vec::new()` |
@@ -930,6 +950,7 @@ Source: `src/widgets/tabs/mod.rs` (`Tabs`).
 |---|---|
 | `tabs` | `Arc::new([])` |
 | `selected` | `Some(0)` |
+| `selection` | `TabSelection::default()` |
 | `style` | `Style::default()` |
 | `focus_style` | `StyleSlot::Inherit` |
 | `hover_style` | `StyleSlot::Inherit` |
@@ -962,6 +983,12 @@ Source: `src/widgets/draggable_tab_bar/mod.rs` (`DraggableTabBar`).
 |---|---|
 | `tabs` | `Arc::default()` |
 | `selected` | `Some(0)` |
+| `on_action_id` | `None` |
+| `on_close_id` | `None` |
+| `on_reorder_id` | `None` |
+| `on_transfer_id` | `None` |
+| `selection` | `TabSelection::default()` |
+| `transfer_select` | `None` |
 | `style` | `Style::default()` |
 | `focus_style` | `StyleSlot::Inherit` |
 | `hover_style` | `StyleSlot::Inherit` |
@@ -1346,6 +1373,7 @@ Source: `src/widgets/tree/mod.rs` (`Tree`).
 | `on_pointer_move` | `None` |
 | `on_viewport_change` | `None` |
 | `selected` | `None` |
+| `selected_id` | `None` |
 | `force_scroll_to_selected` | `false` |
 | `gap` | `0` |
 | `indent` | `2` |

@@ -716,6 +716,9 @@ pub(crate) fn gather_hit_actions(
                 inner.w as usize,
                 col,
             )?;
+            if node_tabs.disabled || !node_tabs.tabs[idx].selectable() || y_i16 != inner.y {
+                return None;
+            }
             Some(TabsChange {
                 cb,
                 next: idx,
@@ -728,7 +731,7 @@ pub(crate) fn gather_hit_actions(
     let draggable_tab_bar_action = match &node.kind {
         NodeKind::DraggableTabBar(node_tabs) => {
             let len = node_tabs.tabs.len();
-            if len == 0 {
+            if len == 0 || node_tabs.disabled {
                 None
             } else {
                 let has_handlers = node_tabs.on_select.is_some()
@@ -744,7 +747,7 @@ pub(crate) fn gather_hit_actions(
                 } else {
                     let selected = node_tabs.selected.map(|s| s.min(len.saturating_sub(1)));
                     let inner = node.rect.inner(node_tabs.border, node_tabs.padding);
-                    if !inner.contains(x_i16, y_i16) {
+                    if !inner.contains(x_i16, y_i16) || y_i16 != inner.y {
                         None
                     } else {
                         let col = (x_i16 as i32).saturating_sub(inner.x as i32) as usize;
@@ -754,6 +757,15 @@ pub(crate) fn gather_hit_actions(
                             &node_tabs.viewport_options(inner.w as usize),
                             col,
                         )
+                        .filter(|target| match target {
+                            crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(hit) => {
+                                let tab = &node_tabs.tabs[hit.index];
+                                crate::widgets::draggable_tab_bar::is_selectable_tab(tab)
+                                    || (!tab.disabled
+                                        && tab.kind == crate::widgets::DraggableTabKind::Action)
+                            }
+                            _ => true,
+                        })
                         .map(|target| match target {
                             crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Overflow(
                                 crate::widgets::draggable_tab_bar::OverflowControlSide::Left,
@@ -848,29 +860,45 @@ pub(crate) fn gather_hit_actions(
     };
 
     let table_select = match &node.kind {
-        NodeKind::Table(table_node)
-            if table_node.on_select.is_some()
-                || table_node.on_activate.is_some()
-                || table_node.on_scroll_to.is_some()
-                || table_node.show_scroll_indicators =>
+        NodeKind::Table(table)
+            if !table.disabled && (table.can_interact() || table.show_scroll_indicators) =>
         {
-            Some(TableSelect {
-                on_select: table_node.on_select.clone(),
-                on_activate: table_node.on_activate.clone(),
-                on_scroll_to: table_node.on_scroll_to.clone(),
-                rows: table_node.rows.clone(),
-                offset: table_node.offset,
-                header_height: table_header_reserved_height(
-                    table_node.header.as_ref(),
-                    table_node.rows.len(),
-                    table_node.row_gap,
-                ),
-                row_gap: table_node.row_gap,
-                rect: node.rect,
-                show_scroll_indicators: table_node.show_scroll_indicators,
-                top_indicator: table_node.top_indicator,
-                bottom_indicator: table_node.bottom_indicator,
-            })
+            let parent = tree.ancestor_frame_integrated_vscrollbar_x(node.parent);
+            let layout = table.geometry(node.rect, parent);
+            let inner = layout.content;
+            let col = layout.column_at(x_i16);
+            if !inner.contains(x_i16, y_i16) {
+                None
+            } else if table.show_scroll_indicators
+                && ((table.top_indicator && y_i16 == inner.y)
+                    || (table.bottom_indicator
+                        && y_i16 == inner.y.saturating_add_unsigned(inner.h.saturating_sub(1))))
+            {
+                let height = inner.h.saturating_sub(table_header_reserved_height(
+                    table.header.as_ref(),
+                    table.rows.len(),
+                    table.row_gap,
+                ));
+                let offset = if y_i16 == inner.y {
+                    table.offset.saturating_sub(1)
+                } else {
+                    table.offset.saturating_add(1)
+                };
+                Some(TableSelect::Indicator { offset, height })
+            } else if let Some((column, width)) = layout.handle_at(table, x_i16, y_i16) {
+                Some(TableSelect::Resize { column, width })
+            } else if layout.header.contains(x_i16, y_i16) && table.grid.on_header.is_some() {
+                col.map(TableSelect::Header)
+            } else if table.can_select() || table.can_activate() {
+                layout
+                    .row_at(table, x_i16, y_i16)
+                    .map(|index| TableSelect::Row {
+                        index,
+                        cell: col.map(|i| (i, layout.visible_cell(table, index, i))),
+                    })
+            } else {
+                None
+            }
         }
         _ => None,
     };
@@ -1354,8 +1382,7 @@ mod tests {
         let action = gather_hit_actions(&tree, hit, 0, 0, KeyMods::NONE)
             .table_select
             .expect("activatable table should gather a row action");
-        assert!(action.on_select.is_none());
-        assert!(action.on_activate.is_some());
+        std::assert_matches!(action, super::TableSelect::Row { index: 0, .. });
     }
 
     #[test]

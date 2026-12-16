@@ -57,9 +57,7 @@ pub fn reconcile_list(tree: &mut NodeTree, id: NodeId, list: &List, rect: Rect) 
             .filter(|_| inner.w == original_inner_w)
             .unwrap_or_else(|| wrap_right_lines_for_runtime(list, inner.w));
         let len = wrapped_items.len();
-        let selected = list
-            .selected
-            .and_then(|s| crate::widgets::List::nearest_selectable_index(&wrapped_items, s));
+        let selected = list.resolved_selection(&wrapped_items);
         let max_display = inner.h as usize;
         if let Some(rows) = &list.viewport_rows {
             rows.set(max_display.min(len));

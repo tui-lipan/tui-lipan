@@ -406,6 +406,10 @@ can use the process-wide debug output via `TUI_LIPAN_DEBUG`.
 Its allowlist only affects the control socket. A hosted app keeps its normal
 accessibility tree and does not start a listener.
 
+Hosts can call `HostedApp::semantics_with_windowed_tables()` to limit table
+descendants to visible and active items. See [large tables](automation.md#large-tables)
+for counts, identity, scrolling and default projection behavior.
+
 A host can project `HostedApp::semantics()` to its accessibility API. Set `Element::semantic_name`
 and `semantic_role` for custom controls. Use `semantic_hidden` for decorative or exiting elements
 with no accessible action, and `DraggableTab::semantic_description` for a tab's status.

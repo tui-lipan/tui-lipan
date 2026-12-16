@@ -519,10 +519,10 @@ fn scroll_to_pointer(
             }
             NodeKind::Table(table_node) => {
                 if new_offset != table_node.offset {
-                    table_node.offset = new_offset;
-                    table_node.scroll_override = Some(new_offset);
+                    table_node.update_window(new_offset, table_node.body_rect(node.rect).h, None);
+                    table_node.scroll_override = Some(table_node.offset);
                     if let Some(cb) = &table_node.on_scroll_to {
-                        cb.emit(new_offset);
+                        cb.emit(table_node.offset);
                     }
                 }
                 true

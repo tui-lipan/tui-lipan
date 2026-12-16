@@ -123,12 +123,7 @@ impl Node {
                 if body.is_empty() {
                     return None;
                 }
-                let visible = crate::widgets::table::bottom_window_rows(
-                    &table.rows,
-                    body.h,
-                    table.row_gap,
-                    table.show_scroll_indicators,
-                );
+                let visible = table.rows.len().saturating_sub(table.max_offset(body.h));
                 (table.rows.len(), visible, table.offset)
             }
             NodeKind::TextArea(area) if !area.disabled => {

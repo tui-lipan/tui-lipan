@@ -12,6 +12,7 @@ use crate::widgets::{ColumnWidth, ScrollKeymap, Table, TableEvent, TableRow};
 /// A table node.
 #[derive(Clone)]
 pub struct TableNode {
+    pub(crate) grid: super::grid::Grid,
     pub rows: Arc<[TableRow]>,
     pub header: Option<TableRow>,
     pub widths: Vec<ColumnWidth>,
@@ -90,17 +91,19 @@ impl TableNode {
     }
 
     pub(crate) fn from_table_with_resolved_widths(
-        value: Table,
+        mut value: Table,
         resolved_widths: Option<Vec<ColumnWidth>>,
     ) -> Self {
+        let selected = value.grid.resolve(&value.rows, value.selected);
         Self {
+            grid: value.grid,
             rows: value.rows,
             header: value.header,
             widths: value.widths,
             resolved_widths,
             column_styles: value.column_styles,
             row_styles: value.row_styles,
-            selected: value.selected,
+            selected,
             column_spacing: value.column_spacing,
             row_gap: value.row_gap,
             style: value.style,
@@ -196,23 +199,7 @@ impl TableNode {
         rect: Rect,
         parent_border_x: Option<i16>,
     ) -> Option<usize> {
-        let inner = self.content_rect(rect, parent_border_x);
-        if !inner.contains(x, y) {
-            return None;
-        }
-        let header = super::table_header_reserved_height(
-            self.header.as_ref(),
-            self.rows.len(),
-            self.row_gap,
-        );
-        let top = u16::from(self.show_scroll_indicators && self.top_indicator);
-        let bottom = u16::from(self.show_scroll_indicators && self.bottom_indicator);
-        let local_y = u16::try_from(y - inner.y).ok()?;
-        if local_y >= inner.h.saturating_sub(bottom) {
-            return None;
-        }
-        let row = local_y.checked_sub(header.saturating_add(top))?;
-        let index = super::row_index_at_visual_offset(&self.rows, self.offset, row, self.row_gap)?;
+        let index = self.geometry(rect, parent_border_x).row_at(self, x, y)?;
         (self.rows[index].role == super::TableRowRole::Normal).then_some(index)
     }
 }
@@ -249,25 +236,23 @@ impl WidgetNode for TableNode {
         y: i16,
         rect: crate::Rect,
     ) -> Option<crate::PointerShape> {
-        if self.disabled
-            || !(self.on_select.is_some() || self.on_activate.is_some() || self.on_click.is_some())
+        if self.disabled || !(self.can_interact() || self.on_click.is_some()) {
+            return None;
+        }
+        let geometry = self.geometry(rect, None);
+        if geometry.handle_at(self, x, y).is_some() {
+            return Some(crate::PointerShape::EwResize);
+        }
+        if geometry.header.contains(x, y)
+            && self.grid.on_header.is_some()
+            && geometry.column_at(x).is_some()
         {
-            return None;
+            return Some(crate::PointerShape::Pointer);
         }
-        let inner = rect.inner(self.border, self.padding);
-        if !inner.contains(x, y) {
-            return None;
-        }
-        let header = super::table_header_reserved_height(
-            self.header.as_ref(),
-            self.rows.len(),
-            self.row_gap,
-        );
-        let top = u16::from(self.show_scroll_indicators && self.top_indicator);
-        let row = u16::try_from(y - inner.y).ok()?.checked_sub(header + top)?;
-        let index = super::row_index_at_visual_offset(&self.rows, self.offset, row, self.row_gap)?;
-        (self.rows[index].role == super::TableRowRole::Normal)
-            .then_some(crate::PointerShape::Pointer)
+        let index = geometry.row_at(self, x, y)?;
+        (self.rows[index].role == super::TableRowRole::Normal
+            && (self.can_select() || self.can_activate() || self.on_click.is_some()))
+        .then_some(crate::PointerShape::Pointer)
     }
 
     fn is_disabled(&self) -> bool {
@@ -292,8 +277,7 @@ impl WidgetNode for TableNode {
     fn has_on_click(&self) -> bool {
         !self.disabled
             && (self.on_click.is_some()
-                || self.on_select.is_some()
-                || self.on_activate.is_some()
+                || self.can_interact()
                 || self.on_scroll_to.is_some()
                 || self.scrollbar
                 || self.show_scroll_indicators

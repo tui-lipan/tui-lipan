@@ -6,6 +6,16 @@ For video and mixed audio, the optional `lipan-media` companion exports [`VideoV
 
 ## Selection & Highlight Contract
 
+Assign collection-local `ItemId` values with [Choice](input.md#options-with-stable-ids),
+[ListItem](data.md#list) or [TreeNode](data.md#tree). Text and numeric IDs are
+distinct. Keep reconciliation keys and automation IDs separate. Adding IDs
+leaves index control unchanged. Explicit `selected_id`, `highlighted_id` and
+`selected_ids` take precedence over their index equivalents in either builder
+order, even for `None` or an empty set. Duplicate IDs and conflicting control
+modes produce framework debug logs. Missing and ambiguous IDs show no current
+item and emit no change. Restore the same ID to recover the selection when
+the item returns. A selected disabled item stays visible and skips activation.
+
 List-like and choice widgets share one vocabulary:
 
 - **`selected(impl Into<Option<usize>>)`**: the widget's current item on `List`, `Table`, `Tree`, `Tabs`, `DraggableTabBar`, `Select`, `Radio`, and `ComboBox`. Pass `None` for no current item (no row, tab, or option highlighted); bare `usize` values work via `From<usize> for Option<usize>`.
@@ -99,17 +109,22 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `MultiSelect` | List with multi-row selection via space toggle |
 | `HexArea` | Hex/ASCII viewer and binary editor with shared deltas and bounded history |
 | `Slider` | Numeric slider with step-aware precision and gradients |
-| `DatePicker` | Calendar date picker |
+| `Form` | Named group of controls with ordered validation through `FormState` |
+| `Field` | Label, required marker, help, pending feedback and validation around one control |
+| `NumberInput` | Numeric editor with a separate draft, stepping, validation and cancellation |
+| `DatePicker` | Localized calendar with bounds and disabled days |
+| `DateRangePicker` | Linked inclusive start and end calendars |
+| `TimePicker` | Bounded clock with keyboard and pointer stepping |
 
 ## Data → [data.md](data.md)
 
 | Widget | Description |
 |--------|-------------|
+| `Table` | Structured rows, heatmaps, inspector presets and a [controlled grid](data.md#controlled-data-grid) with sorting, cell navigation and column resizing |
 | `List` | Selectable list with headers, gutters and mixed text and interactive rows |
-| `Table` | Structured table with heatmaps, inspector presets |
 | `Tree` | Hierarchical tree or forest with text or composed rows and expand/collapse |
 | `FileTree` | Lazy local/async-provided filesystem explorer with git status, ignore state, and changed-only view |
-| `LogView` | High-throughput log stream with fuzzy, substring and exact filtering |
+| `LogView` | Bounded log streams, frozen snapshots and incremental fuzzy, substring or exact filtering |
 
 ## Feedback & Status → [feedback.md](feedback.md)
 
@@ -130,7 +145,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Toast` | Notifications with pointer and keyboard actions via `ctx.toast()` |
 | `Popover` | Floating content panel |
 | `Tooltip` | Help text or a rich card on hover/focus |
-| `Accordion` | Collapsible sections |
+| `Accordion` | Controlled single or multi expansion by ID, or individual section flags |
 | `CommandPalette` | Registry commands with configurable matching and search field |
 | `SearchPalette` | Search palette with fuzzy, hybrid and external matching, optional typo tolerance, grouped entries, hidden aliases, and a results header for tabs or controls; per-item styles, disabled rows, external filtering, multiline labels, optional single-click activation and result context menus |
 | `ContextMenu` | Structured actions, cascading submenus and flat indexed items |
@@ -139,8 +154,8 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
-| `Tabs` | Simple tab bar |
-| `DraggableTabBar` | Editor-style tabs with drag, close, file icons, shrink-then-scroll overflow, and configurable label presentation |
+| `Tabs` | Lightweight navigation with index or ID selection and disabled items |
+| `DraggableTabBar` | Editor tabs with keyboard and drag reorder, close, actions, stable IDs and overflow |
 
 ## Terminal → [terminal.md](terminal.md) *(`terminal` or `terminal-rust`)*
 

@@ -5,10 +5,12 @@ use std::sync::Arc;
 
 use rustc_hash::FxHasher;
 
+use crate::ItemId;
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::{Element, IntoElement};
 use crate::core::event::{KeyCode, KeyEvent, MouseEvent};
 use crate::style::{Length, Padding, Style, StyleSlot};
+use crate::widgets::choice::{Choice, IdControl, IdIndex};
 use crate::widgets::{Checkbox, CheckboxEvent, CheckboxVariant, HStack, VStack};
 
 /// Layout direction for radio groups.
@@ -25,6 +27,8 @@ pub enum RadioLayout {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct RadioEvent {
+    /// Application ID of the option, when supplied.
+    pub id: Option<ItemId>,
     /// Selected option index.
     pub index: usize,
     /// Selected option label.
@@ -40,7 +44,8 @@ pub struct RadioEvent {
 /// - Arrow keys move the selection (and focus follows via [`Radio::focus_key`]).
 #[derive(Clone)]
 pub struct Radio {
-    options: Vec<Arc<str>>,
+    options: Vec<Choice>,
+    identity: IdControl,
     selected: Option<usize>,
     on_select: Option<Callback<RadioEvent>>,
     disabled: bool,
@@ -65,11 +70,11 @@ pub struct Radio {
     on_key: Option<KeyHandler>,
 }
 
-fn derived_focus_key(options: &[Arc<str>]) -> Arc<str> {
+fn derived_focus_key(options: &[Choice]) -> Arc<str> {
     let mut hasher = FxHasher::default();
     options.len().hash(&mut hasher);
     for option in options {
-        option.hash(&mut hasher);
+        option.label.hash(&mut hasher);
     }
     Arc::from(format!("__tui_lipan_radio:{:016x}", hasher.finish()))
 }
@@ -78,7 +83,8 @@ impl Radio {
     /// Create a new radio group.
     pub fn new(options: impl IntoIterator<Item = impl Into<Arc<str>>>) -> Self {
         Self {
-            options: options.into_iter().map(Into::into).collect(),
+            options: options.into_iter().map(Choice::plain).collect(),
+            identity: Default::default(),
             selected: None,
             on_select: None,
             disabled: false,
@@ -104,11 +110,25 @@ impl Radio {
         }
     }
 
+    /// Create a radio group from options with stable IDs.
+    pub fn choices(choices: impl IntoIterator<Item = Choice>) -> Self {
+        let mut group = Self::new(std::iter::empty::<&str>());
+        group.options = choices.into_iter().collect();
+        group
+    }
+
+    /// Control the committed option by ID. Even `None` overrides an index.
+    pub fn selected_id(mut self, id: impl Into<Option<ItemId>>) -> Self {
+        self.identity.by_id = Some(id.into());
+        self
+    }
+
     /// Set selected index.
     ///
     /// Pass `None` for no selected option. Bare integers still work via
     /// `From<T> for Option<T>` (`radio.selected(0)`).
     pub fn selected(mut self, selected: impl Into<Option<usize>>) -> Self {
+        self.identity.index_set = true;
         self.selected = selected.into();
         self
     }
@@ -283,13 +303,15 @@ impl Radio {
 }
 
 impl From<Radio> for Element {
-    fn from(radio: Radio) -> Self {
-        let options: Arc<[Arc<str>]> = radio.options.into();
+    fn from(mut radio: Radio) -> Self {
+        let ids = IdIndex::choices("Radio", &mut radio.options, radio.identity.by_id.is_some());
+        radio.selected = radio.identity.resolve(&ids, radio.selected);
+        let options: Arc<[Choice]> = radio.options.into();
         let len = options.len();
         let active = radio
             .selected
-            .filter(|&i| i < len)
-            .or_else(|| (len > 0).then_some(0));
+            .filter(|&i| i < len && !options[i].disabled)
+            .or_else(|| options.iter().position(|option| !option.disabled));
         let focus_key = radio
             .focus_key
             .clone()
@@ -300,12 +322,16 @@ impl From<Radio> for Element {
             .cloned()
             .enumerate()
             .map(|(i, option)| {
+                let disabled = radio.disabled || option.disabled;
                 let is_selected = radio.selected == Some(i);
                 let is_active = active == Some(i);
                 let on_select = radio.on_select.clone();
 
                 let mut checkbox = Checkbox::new(is_selected)
-                    .label(option.clone())
+                    .label(match &option.description {
+                        None => option.label.clone(),
+                        Some(detail) => Arc::from(format!("{} — {detail}", option.label)),
+                    })
                     .variant(radio.variant)
                     .gap(1)
                     .style(radio.style)
@@ -317,10 +343,10 @@ impl From<Radio> for Element {
                     .padding(radio.padding)
                     .width(radio.width)
                     .height(radio.height)
-                    .disabled(radio.disabled)
+                    .disabled(disabled)
                     .disabled_style(radio.disabled_style)
-                    .focusable(radio.focusable && is_active && !radio.disabled)
-                    .tab_stop(radio.tab_stop && is_active && !radio.disabled);
+                    .focusable(radio.focusable && is_active && !disabled)
+                    .tab_stop(radio.tab_stop && is_active && !disabled);
 
                 if is_active {
                     if let Some(cb) = radio.on_focus.clone() {
@@ -331,10 +357,10 @@ impl From<Radio> for Element {
                     }
                 }
 
-                if is_active && !radio.disabled {
+                if is_active && !disabled {
                     let select_cb = radio.on_select.clone();
                     let caller_on_key = radio.on_key.clone();
-                    let layout = radio.layout;
+                    let current = radio.selected.filter(|&index| index < len).unwrap_or(i);
                     let key_options = Arc::clone(&options);
                     checkbox = checkbox.on_key(KeyHandler::new(move |key: KeyEvent| {
                         if caller_on_key
@@ -343,29 +369,30 @@ impl From<Radio> for Element {
                         {
                             return true;
                         }
-                        handle_radio_key(key, i, &key_options, layout, &select_cb)
+                        handle_radio_key(key, current, &key_options, &select_cb)
                     }));
                 }
 
                 if let Some(cb) = on_select
-                    && !radio.disabled
+                    && !disabled
                 {
                     let cb_toggle = cb.clone();
-                    let label_toggle = option.clone();
+                    let toggle = option.clone();
                     checkbox = checkbox.on_toggle(Callback::new(move |ev: CheckboxEvent| {
                         if ev.state.is_checked() {
                             cb_toggle.emit(RadioEvent {
                                 index: i,
-                                label: label_toggle.clone(),
+                                label: toggle.label.clone(),
+                                id: toggle.id.clone(),
                             });
                         }
                     }));
 
-                    let label_click = option;
                     checkbox = checkbox.on_click(Callback::new(move |_: MouseEvent| {
                         cb.emit(RadioEvent {
                             index: i,
-                            label: label_click.clone(),
+                            label: option.label.clone(),
+                            id: option.id.clone(),
                         });
                     }));
                 }
@@ -404,8 +431,7 @@ impl From<Radio> for Element {
 fn handle_radio_key(
     key: KeyEvent,
     current: usize,
-    options: &[Arc<str>],
-    layout: RadioLayout,
+    options: &[Choice],
     on_select: &Option<Callback<RadioEvent>>,
 ) -> bool {
     let len = options.len();
@@ -413,28 +439,22 @@ fn handle_radio_key(
         return false;
     }
 
-    let next = match (layout, key.code) {
-        (RadioLayout::Vertical, KeyCode::Up | KeyCode::Left)
-        | (RadioLayout::Horizontal, KeyCode::Left | KeyCode::Up) => {
-            Some(current.checked_sub(1).unwrap_or(len - 1))
-        }
-        (RadioLayout::Vertical, KeyCode::Down | KeyCode::Right)
-        | (RadioLayout::Horizontal, KeyCode::Right | KeyCode::Down) => Some((current + 1) % len),
-        (_, KeyCode::Home) => Some(0),
-        (_, KeyCode::End) => Some(len - 1),
-        _ => None,
+    let enabled = |&index: &usize| !options[index].disabled;
+    let next = match key.code {
+        KeyCode::Up | KeyCode::Left => (0..current).rev().chain((current..len).rev()).find(enabled),
+        KeyCode::Down | KeyCode::Right => (current + 1..len).chain(0..=current).find(enabled),
+        KeyCode::Home => (0..len).find(enabled),
+        KeyCode::End => (0..len).rfind(enabled),
+        _ => return false,
     };
 
-    let Some(next) = next else {
-        return false;
-    };
-
-    if next != current
+    if let Some(next) = next.filter(|&next| next != current)
         && let Some(cb) = on_select
     {
         cb.emit(RadioEvent {
             index: next,
-            label: options[next].clone(),
+            id: options[next].id.clone(),
+            label: options[next].label.clone(),
         });
     }
     true

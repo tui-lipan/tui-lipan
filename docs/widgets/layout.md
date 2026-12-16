@@ -11,7 +11,7 @@ Do **not** set an explicit scroll offset property. The runtime manages internal 
 ```rust
 ScrollView::new()
     .scrollbar(true)   // Draggable scrollbar out of the box
-    .child(long_content)
+    .child(Text::new("One\nTwo\nThree"))
 ```
 
 ### Controlled
@@ -19,10 +19,12 @@ ScrollView::new()
 Set an explicit scroll offset property. The parent is the source of truth:
 
 ```rust
-ScrollView::new()
-    .offset(self.scroll)               // Controlled by parent state
-    .on_scroll_to(ctx.link().callback(Msg::Scrolled))  // Update parent state
-    .child(content)
+fn log_view(offset: usize, scrolled: Callback<usize>, content: Element) -> ScrollView {
+    ScrollView::new()
+        .offset(offset)
+        .on_scroll_to(scrolled)
+        .child(content)
+}
 ```
 
 ### Scroll Callbacks
@@ -77,6 +79,17 @@ and choosing the body in the next view. The strip alone never swaps children.
 Bind the same action to keys or use `Tabs` for keyboard navigation.
 Use [Frame](#frame) for bottom tabs, grouped labels or decorations.
 
+```rust
+fn panel(active: usize, changed: Callback<TabsEvent>, body: Element) -> VStack {
+    VStack::new()
+        .border(true)
+        .tab_titles(["Files", "Logs"])
+        .active_tab(active)
+        .on_tab_change(changed)
+        .child(body)
+}
+```
+
 **Accordion focus sizing**
 
 ```rust
@@ -88,8 +101,8 @@ VStack::new()
         collapsed: 1,
         ..FocusAccordion::default()
     }))
-    .child(frame_a.key("a"))
-    .child(frame_b.key("b"))
+    .child(Frame::new().title("First").child(Button::new("Build")).key("a"))
+    .child(Frame::new().title("Second").child(Button::new("Run")).key("b"))
 ```
 
 The accordion automatically remembers the last focused child and keeps it expanded when focus moves outside the stack (`sticky: true` by default) - see [`focus.md`](../focus.md#sticky-accordion-remembering-layout-across-focus-changes).
@@ -152,7 +165,7 @@ Use `Flow` for mixed-width chips, badges, and quick filters where the number of 
 Flow::new()
     .gap(1)
     .justify(Justify::SpaceBetween)
-    .children(tags)
+    .children([Text::new("A").into(), Text::new("B").into()])
 ```
 
 ---
@@ -180,10 +193,12 @@ For decorative overlays, set `ZStack::passthrough(true)` so a non-interactive
 foreground layer does not block the content below it:
 
 ```rust
-ZStack::new()
-    .passthrough(true)
-    .child(content)
-    .child(decorative_overlay)
+ui! {
+    ZStack::new().passthrough(true) => {
+        Button::new("Save"),
+        Text::new("Ready")
+    }
+}
 ```
 
 Pointer routing still visits the painted foreground first. Interactive layers
@@ -210,11 +225,11 @@ in declaration order, so later children appear visually on top.
 Canvas::new()
     .child_at(
         Rect { x: 2, y: 1, w: 26, h: 6 },
-        Frame::new().title("Logs").child(log_panel),
+        Frame::new().title("Logs").child(Text::new("Started")),
     )
     .child_at(
         Rect { x: 18, y: 4, w: 24, h: 7 },
-        Frame::new().title("Inspector").child(inspector),
+        Frame::new().title("Inspector").child(Text::new("Running")),
     )
 ```
 
@@ -237,6 +252,7 @@ For a nested Canvas use the size assigned to the pane. Clamp the desired
 size first, then subtract from the local edges on every resize.
 
 ```rust
+let area = Rect { x: 0, y: 0, w: 60, h: 12 };
 let w = area.w.min(32);
 let h = area.h.min(1);
 let x = i16::try_from(area.w - w).unwrap_or(i16::MAX);
@@ -273,6 +289,7 @@ and click callbacks make a whole label — or individual segments pushed into it
 with `FrameLabel::push` — interactive:
 
 ```rust
+// Fragment. See examples/frame_hub.rs.
 use tui_lipan::FrameLabel;
 
 Frame::new().titles(
@@ -348,6 +365,7 @@ which one. Tabs share their line with that border's own labels, so `TabEdge::Bot
 beside `footer_left` / `footer_right` while the header labels keep the top line to themselves.
 
 ```rust
+// Fragment. See examples/tabs_hub.rs.
 use tui_lipan::TabEdge;
 
 Frame::new()
@@ -409,7 +427,7 @@ Grid::new()
     .gap_y(0)
     .cell_span(0, 0, 1, 3, Text::new("span"))
     .cell(1, 2, Text::new("explicit"))
-    .child(Text::new("auto-placed"))
+    .child(Text::new("auto-placed"));
 
 // Builder order for span on the last auto-placed child:
 Grid::new()
@@ -484,9 +502,9 @@ Scrollable container with optional scrollbar.
 
 ```rust
 ScrollView::new()
+    .scrollbar(true)
     .scrollbar_config(
         ScrollbarConfig::new()
-            .enabled(true)
             .variant(ScrollbarVariant::Integrated)
             .thumb('▐')
             .thumb_style(Style::new().fg(Color::DarkGray))
@@ -518,7 +536,7 @@ ScrollView::new()
     .axis(ScrollAxis::Both)
     .scrollbar(true)
     .h_scrollbar(true)
-    .child(wide_and_tall_content)
+    .child(Text::new("Large log\nSecond line"))
 ```
 
 See `examples/scroll_view_both_axes.rs` for a combined vertical + horizontal demo.
@@ -535,8 +553,8 @@ use tui_lipan::ScrollAxis;
 
 ScrollView::new()
     .axis(ScrollAxis::Horizontal)
-    .reveal_horizontal_range(match_start, match_end)
-    .child(wide_content)
+    .reveal_horizontal_range(8, 14)
+    .child(Text::new("Search: result"))
 ```
 
 **Viewport visibility**: `.on_viewport_change(...)` reports which immediate
@@ -665,7 +683,7 @@ The target also owns keyboard input and focus. Disable the corresponding built-i
 
 ```rust
 HStack::new()
-    .child(Element::from(ScrollView::new().child(content)).key("log"))
+    .child(Element::from(ScrollView::new().child(Text::new("Log"))).key("log"))
     .child(Scrollbar::new("log"))
 ```
 
@@ -718,7 +736,7 @@ Single-child two-dimensional viewport for wide/tall content such as diagrams.
 
 ```rust
 PanView::new()
-    .child(diagram)
+    .child(Graph::new().root(GraphNode::new("Entry")))
     .width(Length::Flex(1))
     .height(Length::Px(20))
     .clamp(false)
@@ -751,7 +769,7 @@ Centers a single child both horizontally and vertically within the available are
 > **Note**: `Center` remains useful because it is more semantic and concise than the equivalent `VStack::new().align(Align::Center).justify(Justify::Center)` pattern, and it guarantees the child is sized naturally rather than proportionally.
 
 ```rust
-Center::new().child(my_widget)
+Center::new().child(Text::new("Ready"))
 ```
 
 | Prop | Type | Description |
@@ -770,9 +788,9 @@ This is the right widget when you need one element always at the exact middle of
 
 ```rust
 CenterPin::new()
-    .top(VStack::new().child(header).child(nav))
-    .center(dialog_or_textarea)
-    .bottom(status_bar)
+    .top(VStack::new().child(Text::new("Header")).child(Text::new("Menu")))
+    .center(TextArea::new(""))
+    .bottom(StatusBar::new())
 ```
 
 | Prop | Type | Description |
@@ -820,18 +838,18 @@ child's size and layout constraints, so wrapping a widget leaves its layout unch
 | `click_through` | `bool` | If `true`, left presses that never cross `drag_threshold` pass through to whatever lies below (with normal focus, `on_mouse_down`, and `on_click`), while drags stay with this region. Own `on_click`/`on_mouse_down`/`on_mouse_up` do not fire; secondary buttons and hover also pass through unless this region defines handlers/visuals for them. Default `false` |
 | `capture_requires_mods` | `KeyMods` | Capture pointer handling over descendants while modifiers are held |
 | `hover_style` | `Style` | Pre-paint style applied while hovered; best for backgrounds and modifiers |
-| `hover_effect` / `hover_effects` | `VisualEffect` / iterator | Post-process rendered child content while hovered |
-| `hover_dim` / `hover_lighten` / `hover_tint` | `f32` / `Color, f32` | Convenience post-processing effects; `hover_tint` affects both fg and bg |
-| `enabled` | `bool` | Toggle move/click handling and hover behavior |
+| `hover_effect` | `VisualEffect` | Append a post-processing effect. Repeat to combine effects in order |
+| `disabled` | `bool` | Disable pointer callbacks and hover behavior for this region |
 
 ```rust
+// Fragment. See examples/mouse_region_click.rs.
 MouseRegion::new()
     .on_click(ctx.link().callback(|e: MouseRegionEvent| Msg::Click(e.local_x, e.local_y)))
     .capture_click(true)
     .on_mouse_move(ctx.link().callback(|e: MouseMoveEvent| {
         Msg::Hover { x: e.local_x, y: e.local_y }
     }))
-    .hover_style(Style::new().bg(Color::AnsiValue(236)))
+    .hover_style(Style::new().bg(Color::indexed(236)))
     .child(my_widget)
 ```
 
@@ -850,7 +868,7 @@ such as `Text`, `HStack`, or `VStack`. An interactive descendant such as `Button
 should take that click instead.
 
 Hover belongs to the whole region subtree. `on_hover_change`, `hover_style`, and
-`hover_effects` remain active while the pointer moves across interactive
+`hover_effect` remain active while the pointer moves across interactive
 descendants, and only leave when it exits the region, fails its custom
 `hit_test`, leaves an inline viewport, or the host window loses focus. Click capture follows that same custom hit-test boundary.
 
@@ -876,11 +894,13 @@ terminal or text widget, so Alt-click/Alt-drag is fully consumed by the wrapper.
 
 ```rust
 MouseRegion::new()
-    .hover_effect(VisualEffect::transform_fg(ColorTransform::tint(theme.text, 1.0)))
-    .child(my_widget)
+    .disabled(false)
+    .hover_effect(VisualEffect::dim(0.15))
+    .hover_effect(VisualEffect::transform_fg(ColorTransform::tint(Color::Cyan, 1.0)))
+    .child(Text::new("Hover here"))
 ```
 
-`hover_tint(color, alpha)` is a symmetric tint shortcut and blends both foreground and background toward `color`. At `alpha = 1.0`, both channels become that color.
+To tint the foreground and background together, pass `VisualEffect::tint(color, alpha)` to `hover_effect`. At `alpha = 1.0`, both channels become that color.
 
 `MouseMoveEvent` fields: `x`, `y` (terminal-space), `local_x`, `local_y` (relative to MouseRegion rect), `target_w`, `target_h`, `mods`.
 `MouseRegionEvent` carries the same fields plus `kind` (the button and press/release).
@@ -923,7 +943,7 @@ use tui_lipan::EffectAxis;
 
 EffectScope::new()
     .dim_by(0.35)
-    .child(sidebar)
+    .child(Text::new("Sidebar"));
 
 EffectScope::new()
     .effect(VisualEffect::Monochrome { strength: 0.8 })
@@ -937,7 +957,7 @@ EffectScope::new()
         speed: 1.0,
         axis: EffectAxis::Diagonal,
     })
-    .child(content)
+    .child(Text::new("Preview"))
 ```
 
 ### Edge fade
@@ -957,7 +977,7 @@ EffectScope::new()
             .width(2)
             .curve(Easing::EaseInOutSine),
     ))
-    .child(content)
+    .child(Text::new("Preview"))
 ```
 
 The target defaults to the displayed cell background, with the terminal background
@@ -981,25 +1001,28 @@ by the renderer while it paints — so the element tree stays identical while th
 the runtime advances it with repaints, never `view()` passes:
 
 ```rust
+use std::time::Duration;
 use tui_lipan::EffectPulse;
 
-// Fades toward a target the app picks, like `ctx.animated_color` does for colours.
-let alpha = ctx.animated_amount(
-    "pane-alert-tint",
-    if alerting { 0.2 } else { 0.0 },
-    TransitionConfig::default(),
-);
-EffectScope::new().tint_by(theme.error, alpha).child(pane)
+fn alert<C: Component>(ctx: &Context<C>, alerting: bool) -> EffectScope {
+    let alpha = ctx.animated_amount(
+        "pane-alert-tint",
+        if alerting { 0.2 } else { 0.0 },
+        TransitionConfig::default(),
+    );
+    EffectScope::new().tint_by(Color::Red, alpha).child(Text::new("Alert"))
+}
 
-// Breathes for as long as the view asks for it; the app never retargets it.
-let alpha = ctx.pulsing_amount(
-    "pane-alert",
-    EffectPulse::new(0.08, 0.20)
-        .period(Duration::from_millis(1400))
-        .easing(Easing::EaseInOutSine)
-        .frame_rate(10),
-);
-EffectScope::new().tint_by(theme.error, alpha).child(pane)
+fn activity<C: Component>(ctx: &Context<C>) -> EffectScope {
+    let alpha = ctx.pulsing_amount(
+        "pane-alert",
+        EffectPulse::new(0.08, 0.20)
+            .period(Duration::from_millis(1400))
+            .easing(Easing::EaseInOutSine)
+            .frame_rate(10),
+    );
+    EffectScope::new().tint_by(Color::Red, alpha).child(Text::new("Active"))
+}
 ```
 
 A pulse starts at `from` when its key first appears, and the animation registry samples it at the
@@ -1053,9 +1076,9 @@ Flexible empty space. Expands to fill available space in a stack.
 
 ```rust
 HStack::new()
-    .child(left_content)
+    .child(Text::new("Left"))
     .child(Spacer::new())   // Pushes right_content to the end
-    .child(right_content)
+    .child(Text::new("Right"))
 ```
 
 ---
@@ -1125,8 +1148,8 @@ Splitter::vertical()   // Left/Right split
     .focusable(true)
     .weights(vec![30.0, 70.0])
     .min_size(10)
-    .child(sidebar)
-    .child(main_content)
+    .child(Text::new("Sidebar"))
+    .child(Text::new("Content"))
 ```
 
 **Pane breakpoints.** A divider can move while the viewport stays the same size.
@@ -1137,16 +1160,20 @@ For nested splits use the outer pane's rectangle after any padding or borders.
 The calculation accounts for handle gutters, rounding, weights and pane limits.
 
 ```rust
-let split = Splitter::vertical()
-    .weights(ctx.state.weights.clone())
-    .on_resize_live(ctx.link().callback(Msg::Resizing));
-let main = split.pane_rects(ctx.viewport(), 2)[1];
-let heading = match Breakpoint::for_width(main.w, 40, 80) {
-    Breakpoint::Small => "Log",
-    Breakpoint::Medium => "Build log",
-    Breakpoint::Large => "Build log and diagnostics",
-};
-split.child(sidebar).child(Text::new(heading))
+use tui_lipan::{Breakpoint, SplitterResizeEvent};
+
+fn workspace(area: Rect, resizing: Callback<SplitterResizeEvent>) -> Splitter {
+    let split = Splitter::vertical()
+        .weights(vec![30.0, 70.0])
+        .on_resize_live(resizing);
+    let main = split.pane_rects(area, 2)[1];
+    let heading = match Breakpoint::for_width(main.w, 40, 80) {
+        Breakpoint::Small => "Log",
+        Breakpoint::Medium => "Build log",
+        Breakpoint::Large => "Build log and diagnostics",
+    };
+    split.child(Text::new("Files")).child(Text::new(heading))
+}
 ```
 
 The calculation reads the builder. To follow a drag, store `event.weights` in
@@ -1168,8 +1195,8 @@ use tui_lipan::PointerShape;
 Splitter::vertical()
     .handle_pointer_shape(PointerShape::EwResize)
     .handle_active_pointer_shape(PointerShape::Grabbing)
-    .child(sidebar)
-    .child(main_content)
+    .child(Text::new("Sidebar"))
+    .child(Text::new("Content"))
 ```
 
 Without either setting, the splitter leaves the pointer at the host default, and a drag holds it
@@ -1190,8 +1217,8 @@ Splitter::vertical()
         SplitterPaneLimits::range(16, 80),   // the sidebar
         SplitterPaneLimits::UNBOUNDED,       // the content pane takes the rest
     ])
-    .child(sidebar)
-    .child(main_content)
+    .child(Text::new("Sidebar"))
+    .child(Text::new("Content"))
 ```
 
 Also available as `SplitterPaneLimits::min_size(n)` and `::max_size(n)`. Bounds hold for a drag
@@ -1270,7 +1297,7 @@ its last mounted layout space. Preserve the wrapper's key when toggling visibili
 
 ```rust
 Animated::new(Text::new("Details"))
-    .visibility(show_details, VisibilityAnimation::new())
+    .visibility(true, VisibilityAnimation::new())
     .collapse_visibility(true)
     .key("details")
 ```
@@ -1288,7 +1315,8 @@ is then all you have to do: the container keeps the already-rendered subtree,
 animates it out, and drops it. There is no `removed` flag and no completion
 callback to wire up.
 
-```rust,ignore
+```rust
+// Fragment. See examples/auto_exit.rs.
 VStack::new().children(
     ctx.state.rows.iter().map(|row| {
         Animated::new(render_row(row)).auto_exit(180).key(row.id)
@@ -1305,7 +1333,8 @@ the existing node it already reconciled.
 `auto_exit` takes anything that converts into an `ExitAnimation`. A bare duration
 is the shorthand for a plain fade; the full type describes the exit:
 
-```rust,ignore
+```rust
+// Fragment. See examples/auto_exit.rs.
 use tui_lipan::ExitAnimation;
 
 // A toast: slide up a row, fade, and let the toasts below close the gap.
@@ -1433,7 +1462,8 @@ Use `Animated::exit` to fade and collapse an item that is still present in
 component state. `Animated::on_exit_complete` fires after the height reaches
 zero, which is the safe point to remove that item from state:
 
-```rust,ignore
+```rust
+// Fragment. See examples/exit_animation.rs.
     Animated::new(row)
         .exit(false, 180)
         // Keep a non-zero parent allocation while the wrapper collapses.
@@ -1448,7 +1478,8 @@ between the live and exiting presentation. Handle `ExitComplete(id)` with
 existing entry instead of inserting a duplicate. This state-owned recipe keeps
 keyed identity stable without runtime zombie keep-alive:
 
-```rust,ignore
+```rust
+// Fragment. See examples/exit_animation.rs.
 // State: `items: Vec<Row>`, `exiting: ExitQueue<Id, Row>`
 ctx.state.exiting.sync(
     ctx.state.items.iter().map(|row| (row.id, row.clone())),
@@ -1474,9 +1505,13 @@ When an item moves between collections mid-exit, hand it over with
 `transfer_out` / `adopt` rather than re-inserting it, which would restart its
 exit:
 
-```rust,ignore
-if let Some(moved) = ctx.state.from.transfer_out(&id) {
-    ctx.state.to.adopt(moved);
+```rust
+use tui_lipan::ExitQueue;
+
+fn move_row(from: &mut ExitQueue<u64, String>, to: &mut ExitQueue<u64, String>, id: u64) {
+    if let Some(moved) = from.transfer_out(&id) {
+        to.adopt(moved);
+    }
 }
 ```
 
@@ -1485,9 +1520,9 @@ if let Some(moved) = ctx.state.from.transfer_out(&id) {
 Enable `.position_transition(true)` to animate a wrapper from its previous screen position to its new layout position when layout changes:
 
 ```rust
-Animated::new(card)
+Animated::new(Text::new("Card"))
     .position_transition(true)
-    .transition(transition)
+    .transition(TransitionConfig::default())
     .key("card-42")
 ```
 

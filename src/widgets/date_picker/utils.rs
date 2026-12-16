@@ -21,17 +21,17 @@ pub fn days_in_month(year: i32, month: u32) -> u32 {
 
 pub fn weekday(year: i32, month: u32, day: u32) -> u32 {
     let t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    let mut y = year;
-    let m = month as i32;
-    if m < 3 {
-        y -= 1;
-    }
-    ((y + y / 4 - y / 100 + y / 400 + t[(m - 1) as usize] + day as i32) % 7) as u32
+    let y = i64::from(year) - i64::from(month < 3);
+    (y + y.div_euclid(4) - y.div_euclid(100)
+        + y.div_euclid(400)
+        + t[(month - 1) as usize]
+        + i64::from(day))
+    .rem_euclid(7) as u32
 }
 
 pub fn prev_month(year: i32, month: u32) -> (i32, u32) {
     if month == 1 {
-        (year - 1, 12)
+        (year.saturating_sub(1), 12)
     } else {
         (year, month - 1)
     }
@@ -39,7 +39,7 @@ pub fn prev_month(year: i32, month: u32) -> (i32, u32) {
 
 pub fn next_month(year: i32, month: u32) -> (i32, u32) {
     if month == 12 {
-        (year + 1, 1)
+        (year.saturating_add(1), 1)
     } else {
         (year, month + 1)
     }

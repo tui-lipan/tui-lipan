@@ -47,6 +47,7 @@ constructor_examples! {
     Scrollbar { target: "log" };
     DocumentView { value: "Document" };
     DraggableTab { label: "file.rs" } in DraggableTabBar;
+    Field { label: "Name", Input { value: "" } } in Form;
     FileTree { root: "/home/user" };
     Flowchart { direction: FlowDirection::LeftRight };
     Heatmap { data: [[0.0, 1.0]] };
@@ -55,6 +56,7 @@ constructor_examples! {
     Image { src: "logo.png" };
     Input { value: "Edited value" };
     ListItem { label: "Item 1" } in List;
+    NumberInput { value: 12.5 };
     PaginationBar { state: PaginationState::new(12, 5) };
     ProgressBar { progress: 0.75 };
     #[cfg(feature = "qr-code")]

@@ -93,6 +93,13 @@ jobs:
       - name: Run cargo clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+      - name: Check widget guide snippets and linked examples
+        env:
+          CARGO_INCREMENTAL: 0
+        run: |
+          python3 scripts/check-widget-snippets.py
+          python3 -m unittest scripts.test_widget_snippets
+
       - name: Run cargo doc
         run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 

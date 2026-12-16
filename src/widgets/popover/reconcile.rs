@@ -30,6 +30,7 @@ pub(crate) fn reconcile_popover(
             open: popover.open,
             animation,
             chrome: popover.chrome,
+            committed: popover.committed.clone(),
             scope: popover.scope,
             capture_focus: popover.capture_focus,
             capture_pointer: popover.capture_pointer,
@@ -65,7 +66,17 @@ pub(crate) fn reconcile_popover(
     let mut content_rect = None;
     let mut desired_bottom = 0u16;
     let (effective_open, anchor_trigger_rect) = if popover.open {
-        if let Some(item_idx) = popover.anchor_list_item {
+        if popover.anchor_table_cursor {
+            match table_cursor_rect(tree, trigger_id, overlay_state.bounds) {
+                Some(cell) => (true, cell),
+                None => {
+                    if let Some(cb) = &popover.on_close {
+                        cb.emit(());
+                    }
+                    (false, tree.node(trigger_id).rect)
+                }
+            }
+        } else if let Some(item_idx) = popover.anchor_list_item {
             match resolve_anchored_list_item_rect(tree, trigger_id, item_idx) {
                 Some(row_rect) => (true, row_rect),
                 None => {
@@ -159,6 +170,35 @@ pub(crate) fn reconcile_popover(
     tree.note_kind_set(id);
 
     id
+}
+
+fn table_cursor_rect(tree: &NodeTree, id: NodeId, viewport: Rect) -> Option<Rect> {
+    let node = tree.node(id);
+    let NodeKind::Table(table) = &node.kind else {
+        return None;
+    };
+    let row = table.selected?;
+    let item = table.rows.get(row)?;
+    let col = table.grid.cursor()?;
+    if table.disabled
+        || item.disabled
+        || col >= item.cells.len()
+        || item.role != crate::TableRowRole::Normal
+    {
+        return None;
+    }
+    let parent = tree.ancestor_frame_integrated_vscrollbar_x(node.parent);
+    let mut cell = table
+        .geometry(node.rect, parent)
+        .visible_cell(table, row, col)
+        .intersection(&viewport);
+    let mut ancestor = node.parent;
+    while let Some(parent) = ancestor {
+        let n = tree.node(parent);
+        cell = cell.intersection(&n.rect);
+        ancestor = n.parent;
+    }
+    (!cell.is_empty()).then_some(cell)
 }
 
 fn resolve_anchored_list_item_rect(tree: &NodeTree, id: NodeId, item_idx: usize) -> Option<Rect> {

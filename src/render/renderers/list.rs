@@ -953,7 +953,7 @@ fn render_list_with_columns(
         }
 
         let item_selectable = item.is_selectable();
-        let is_selected = item_selectable && selected == Some(idx);
+        let is_selected = selected == Some(idx);
         let is_active = item.is_active();
         // A line carrying right-aligned content is padded out to the row edge, and that
         // pad takes the row's background. Decide it per item, not per line: otherwise a
@@ -996,8 +996,13 @@ fn render_list_with_columns(
             };
         let trailing_symbol_width =
             active_right_symbol_width.saturating_add(selection_right_symbol_width);
+        let row_base = base_style.patch(item.style);
         let item_row_style = finalize_style(
-            base_style.patch(item.style),
+            if item.disabled {
+                row_base.dim().patch(disabled_style)
+            } else {
+                row_base
+            },
             style_backdrop(base_style),
             contrast_policy,
         );
@@ -1199,7 +1204,7 @@ fn render_list_with_columns(
                 effective_extra_line_indent_for_width(item, numbered_prefix_width)
             };
 
-            if symbol_column && item_selectable {
+            if symbol_column && item.shows_symbol(is_selected) {
                 let show_symbol_on_line = sub_line == item.symbol_line;
                 if show_symbol_on_line {
                     // Symbol priority: active_symbol > selection_symbol > unselected_symbol > spaces.

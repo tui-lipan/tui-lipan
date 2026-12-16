@@ -91,9 +91,7 @@ impl ComposedListProps {
 
     fn selected(&self) -> Option<usize> {
         let items = &self.list.items;
-        self.list
-            .selected
-            .and_then(|selected| List::nearest_selectable_index(items, selected))
+        self.list.resolved_selection(items)
     }
 
     fn hoverable(&self, index: usize) -> bool {
@@ -263,7 +261,8 @@ fn on_key(ctx: &Context<ComposedList>, key: KeyEvent) -> bool {
         }
     }
     if key.code == KeyCode::Enter
-        && let Some(selected) = selected
+        && let Some(selected) =
+            selected.filter(|&index| List::is_selectable_index(&list.items, index))
     {
         let ctrl = key.mods == KeyMods::CTRL;
         let activation = if ctrl && list.on_ctrl_activate.is_some() {
@@ -335,7 +334,10 @@ pub(crate) fn row_style(
             ctx.has_focus_within(),
         ));
     }
-    if list.disabled {
+    if item.disabled {
+        style = style.dim();
+    }
+    if list.disabled || item.disabled {
         style = style.patch(list.disabled_style);
     }
     style
@@ -588,14 +590,27 @@ fn row(
     if hoverable && let Some(effect) = &props.hover_effect {
         region = region.hover_effect(effect.clone());
     }
-    let mut element: Element = region.into();
-    if props.render.is_some() && item.semantic.is_none() {
+    let mut element: Element = region.disabled(list.disabled || item.disabled).into();
+    if let Some(sem) = &item.semantic {
+        if let Some(role) = sem.role {
+            element = element.semantic_role(role);
+        }
+        if let Some(name) = &sem.name {
+            element = element.semantic_name(name.clone());
+        }
+        if let Some(level) = sem.level {
+            element = element.semantic_level(level);
+        }
+        if let Some(expanded) = sem.expanded {
+            element = element.semantic_expanded(expanded);
+        }
+    } else if item.id.is_some() || props.render.is_some() {
         element = element
             .semantic_role(crate::automation::SemanticRole::ListItem)
             .semantic_name(item.plain_content());
-        if item.is_selectable() {
-            element = element.semantic_selected(selected);
-        }
+    }
+    if item.is_selectable() || item.disabled {
+        element = element.semantic_selected(selected);
     }
     // Only rows a text list would let you drag: selectable ones, in an enabled list.
     if let Some(drag) = list

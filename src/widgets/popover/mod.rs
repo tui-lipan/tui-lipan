@@ -73,6 +73,8 @@ pub struct Popover {
     pub(crate) open: bool,
     pub(crate) animation: Option<VisibilityAnimation>,
     pub(crate) chrome: Option<OverlayChrome>,
+    /// Controlled value and availability, independent of the popup cursor.
+    pub(crate) committed: Option<(std::sync::Arc<str>, bool)>,
     pub(crate) scope: OverlayScope,
     pub(crate) placement: PopoverPlacement,
     pub(crate) offset: PopoverOffset,
@@ -83,6 +85,7 @@ pub struct Popover {
     pub(crate) max_width: Option<Length>,
     pub(crate) anchor: Option<(u16, u16)>,
     pub(crate) anchor_area: Option<crate::style::Rect>,
+    pub(crate) anchor_table_cursor: bool,
     pub(crate) anchor_list_item: Option<usize>,
     pub(crate) on_anchor_hidden: Option<Callback<()>>,
     pub(crate) capture_focus: bool,
@@ -125,6 +128,7 @@ impl Popover {
             open: false,
             animation: None,
             chrome: None,
+            committed: None,
             scope: OverlayScope::RootPortal,
             placement: PopoverPlacement::default(),
             offset: PopoverOffset::ZERO,
@@ -135,6 +139,7 @@ impl Popover {
             max_width: None,
             anchor: None,
             anchor_area: None,
+            anchor_table_cursor: false,
             anchor_list_item: None,
             on_anchor_hidden: None,
             capture_focus: true,
@@ -263,6 +268,15 @@ impl Popover {
         self
     }
 
+    /// Place the popup against the current cell of a direct [`Table`](crate::Table) trigger.
+    /// This follows the table across scrolling, column resizing and row sorting. A missing,
+    /// disabled or fully clipped cell suppresses the popup and requests [`Self::on_close`].
+    /// Use [`Self::fit_trigger_width`] to size an editor to the visible cell.
+    pub fn anchor_table_cursor(mut self, enabled: bool) -> Self {
+        self.anchor_table_cursor = enabled;
+        self
+    }
+
     /// Anchor against a reconciled item row in a descendant [`List`](crate::widgets::List) of the
     /// trigger, using the list's actual width and scroll offset. If that row is scrolled out of
     /// view, the popover stays closed and invokes [`on_anchor_hidden`](Self::on_anchor_hidden).
@@ -331,6 +345,7 @@ impl crate::layout::hash::LayoutHash for Popover {
         self.max_width.hash(hasher);
         self.anchor.hash(hasher);
         self.anchor_area.hash(hasher);
+        self.anchor_table_cursor.hash(hasher);
         self.anchor_list_item.hash(hasher);
         self.capture_focus.hash(hasher);
         self.capture_pointer.hash(hasher);

@@ -985,42 +985,13 @@ impl<C: Component> AppRunner<C> {
                     .item_hover_style
                     .resolves_non_empty(node.active_theme(), ThemeRole::ItemHover) =>
             {
-                let rect = node.rect;
-                let inner = rect.inner(table_node.border, table_node.padding);
-                if !inner.contains(x as i16, y as i16) {
-                    if self.mouse.hovered_item_index.take().is_some() {
-                        return true;
-                    }
-                    return false;
-                }
-                let top_reserved = if table_node.show_scroll_indicators && table_node.top_indicator
-                {
-                    1
-                } else {
-                    0
-                };
-                let header_height = crate::widgets::table::table_header_reserved_height(
-                    table_node.header.as_ref(),
-                    table_node.rows.len(),
-                    table_node.row_gap,
-                );
-                let content_y = inner
-                    .y
-                    .saturating_add(top_reserved as i16)
-                    .saturating_add(header_height as i16);
-                if (y as i16) < content_y {
-                    if self.mouse.hovered_item_index.take().is_some() {
-                        return true;
-                    }
-                    return false;
-                }
-                let rel_y = (y as i16).saturating_sub(content_y) as u16;
-                let index = crate::widgets::table::row_index_at_visual_offset(
-                    &table_node.rows,
-                    table_node.offset,
-                    rel_y,
-                    table_node.row_gap,
-                );
+                let parent = self
+                    .core
+                    .tree
+                    .ancestor_frame_integrated_vscrollbar_x(node.parent);
+                let index = table_node
+                    .geometry(node.rect, parent)
+                    .row_at(table_node, x as i16, y as i16);
                 if index != self.mouse.hovered_item_index {
                     self.mouse.hovered_item_index = index;
                     return true;

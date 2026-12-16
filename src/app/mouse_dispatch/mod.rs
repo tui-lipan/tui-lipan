@@ -389,6 +389,7 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
         ctx.active_drag(),
         ActiveDrag::Slider(_)
             | ActiveDrag::Progress(_)
+            | ActiveDrag::TableResize { .. }
             | ActiveDrag::DragDrop(_)
             | ActiveDrag::Splitter(_)
             | ActiveDrag::Scrollbar(_)

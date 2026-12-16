@@ -19,6 +19,22 @@ host interface. They retain their renderer and platform-specific interaction
 state. Terminal setup, raw mode, native input readers, PTY presentation caches,
 and inline transcript presentation stay outside the engine.
 
+## Large tables
+
+`AutomationSession::new` keeps the standard table projection, including
+offscreen rows after the visible window. Use
+`AutomationSession::with_windowed_tables(app, component, props, options)`
+for visible and active items only. Scroll the table with
+`AutomationStep::scroll` and discover newly visible rows in the next snapshot.
+An offscreen selected row or cursor cell can remain discoverable with
+`in_view == false`.
+
+In either projection, `SemanticNode::table` exposes logical row and column
+counts, zero-based indices, application IDs when supplied and the sort
+direction on a sorted header. A unique `ItemId` preserves the corresponding
+synthetic node identity across reordering within a mounted table. Business
+IDs are scoped to this table and are separate from automation IDs.
+
 ## Identity
 
 `AutomationId` and `Key` have different jobs.
@@ -83,6 +99,13 @@ projection carries them onto the hoisted root and omits the placeholder: a
 invisible `Dialog` beside a `Group` that holds the real thing. A declaration on
 the content itself always wins over the one on the portal.
 
+A tab strip exposes a `TabList` with `Tab` children for documents. A draggable
+action exposes a `Button` with no selection state. Disabled items carry no
+actions even when selected. The strip owns keyboard focus. Accordion headers
+report their effective expansion, and a closing body's retained paint is
+excluded from the semantic tree. Collection `ItemId` values remain separate
+from automation IDs.
+
 An `Image` uses nonblank alt text as its accessible name unless the app sets
 `semantic_name` explicitly. The source path or bytes are never used as a name.
 A [document preview](widgets/display.md#image-links-and-previews) keeps its
@@ -99,6 +122,12 @@ Each semantic node reports:
 - `actionable`, which means the node is enabled and supports at least one
   semantic action;
 - supported semantic actions and child nodes.
+
+For MultiSelect rows, `checked` reports membership and `selected` identifies
+the keyboard cursor. A ComboBox root reports `expanded` and the committed
+`value`. Its TextBox child holds the query and the selected ListItem in the
+popup is the active suggestion. A disabled option has `enabled = false` even
+if it remains checked or selected.
 
 Internal `NodeId` values are absent from public snapshots and wire protocols.
 `exists` means a matching node is present in the semantic tree. It is a query

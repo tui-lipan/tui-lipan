@@ -11,6 +11,9 @@ pub use layout::measure_draggable_tab_bar;
 pub use node::DraggableTabBarNode;
 pub use reconcile::reconcile_draggable_tab_bar;
 
+use super::item_ids::ItemIds;
+use super::tabs::{TabIdEvent, TabSelection, with_identity};
+use crate::ItemId;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -71,7 +74,27 @@ pub enum DraggableTabKind {
     Action,
 }
 
-/// Event emitted when an action tab is clicked.
+/// Reorder request with the source item's stable identity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct DraggableTabReorderIdEvent {
+    /// Moved item.
+    pub id: ItemId,
+    /// Positions and vacant-slot ordering helper.
+    pub reorder: DraggableTabReorderEvent,
+}
+
+/// Transfer request with identity from the source strip.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct DraggableTabTransferIdEvent {
+    /// Moved item.
+    pub id: ItemId,
+    /// Source and destination bars and positions.
+    pub transfer: DraggableTabTransferEvent,
+}
+
+/// Event emitted when an action tab is activated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct DraggableTabActionEvent {
@@ -79,7 +102,7 @@ pub struct DraggableTabActionEvent {
     pub index: usize,
 }
 
-/// Event emitted when a tab is closed via its close button or middle-click.
+/// Event emitted when a close is requested by pointer or keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct DraggableTabCloseEvent {
@@ -292,6 +315,8 @@ impl TabLeadingContent {
 /// A single draggable tab item.
 #[derive(Clone, Debug)]
 pub struct DraggableTab {
+    pub(crate) id: Option<ItemId>,
+    pub(crate) disabled: bool,
     pub(crate) label: Arc<str>,
     pub(crate) semantic_description: Option<Arc<str>>,
     pub(crate) kind: DraggableTabKind,
@@ -318,6 +343,8 @@ impl DraggableTab {
     /// Create a tab with label.
     pub fn new(label: impl Into<Arc<str>>) -> Self {
         Self {
+            id: None,
+            disabled: false,
             label: label.into(),
             semantic_description: None,
             kind: DraggableTabKind::Tab,
@@ -337,6 +364,18 @@ impl DraggableTab {
             effects: Vec::new(),
             base_label: None,
         }
+    }
+
+    /// Identify this item across insertion, removal and reorder within its strip.
+    pub fn id(mut self, id: impl Into<ItemId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Keep the item visible but prevent new interactions.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Describe a status the tab's label does not convey, for assistive technology.
@@ -680,6 +719,12 @@ pub(crate) enum DraggableTabHitTarget {
 pub struct DraggableTabBar {
     pub(crate) tabs: Arc<[DraggableTab]>,
     pub(crate) selected: Option<usize>,
+    on_action_id: Option<Callback<TabIdEvent>>,
+    on_close_id: Option<Callback<TabIdEvent>>,
+    on_reorder_id: Option<Callback<DraggableTabReorderIdEvent>>,
+    on_transfer_id: Option<Callback<DraggableTabTransferIdEvent>>,
+    selection: TabSelection,
+    transfer_select: Option<Callback<TabsEvent>>,
     pub(crate) style: Style,
     pub(crate) focus_style: StyleSlot,
     pub(crate) hover_style: StyleSlot,
@@ -749,6 +794,12 @@ impl Default for DraggableTabBar {
         Self {
             tabs: Arc::default(),
             selected: Some(0),
+            on_action_id: None,
+            on_close_id: None,
+            on_reorder_id: None,
+            on_transfer_id: None,
+            selection: TabSelection::default(),
+            transfer_select: None,
             style: Style::default(),
             focus_style: StyleSlot::Inherit,
             hover_style: StyleSlot::Inherit,
@@ -860,7 +911,20 @@ impl DraggableTabBar {
     /// Pass `None` for no highlighted tab. Bare integers still work via
     /// `From<T> for Option<T>` (`bar.selected(0)`).
     pub fn selected(mut self, selected: impl Into<Option<usize>>) -> Self {
+        self.selection.by_index = true;
         self.selected = selected.into();
+        self
+    }
+
+    /// Control by ID, including explicit `None`. Takes precedence over `selected`.
+    pub fn selected_id(mut self, id: impl Into<Option<ItemId>>) -> Self {
+        self.selection.by_id = Some(id.into());
+        self
+    }
+
+    /// Report a selection request with the item's unique ID and current index.
+    pub fn on_select_id(mut self, cb: Callback<TabIdEvent>) -> Self {
+        self.selection.callback = Some(cb);
         self
     }
 
@@ -1282,9 +1346,21 @@ impl DraggableTabBar {
         self
     }
 
+    /// Report a action request with the source item's unique ID.
+    pub fn on_action_id(mut self, cb: Callback<TabIdEvent>) -> Self {
+        self.on_action_id = Some(cb);
+        self
+    }
+
     /// Callback fired when a closeable tab is closed via its close button or middle-click.
     pub fn on_close(mut self, cb: Callback<DraggableTabCloseEvent>) -> Self {
         self.on_close = Some(cb);
+        self
+    }
+
+    /// Report a close request with the source item's unique ID.
+    pub fn on_close_id(mut self, cb: Callback<TabIdEvent>) -> Self {
+        self.on_close_id = Some(cb);
         self
     }
 
@@ -1294,9 +1370,21 @@ impl DraggableTabBar {
         self
     }
 
+    /// Report a reorder request with the source item's unique ID.
+    pub fn on_reorder_id(mut self, cb: Callback<DraggableTabReorderIdEvent>) -> Self {
+        self.on_reorder_id = Some(cb);
+        self
+    }
+
     /// Callback fired when a tab is moved between connected bars.
     pub fn on_transfer(mut self, cb: Callback<DraggableTabTransferEvent>) -> Self {
         self.on_transfer = Some(cb);
+        self
+    }
+
+    /// Report a transfer request with the source item's unique ID.
+    pub fn on_transfer_id(mut self, cb: Callback<DraggableTabTransferIdEvent>) -> Self {
+        self.on_transfer_id = Some(cb);
         self
     }
 
@@ -1955,7 +2043,7 @@ impl DraggableTabBar {
 }
 
 pub(crate) fn is_selectable_tab(tab: &DraggableTab) -> bool {
-    tab.kind == DraggableTabKind::Tab
+    !tab.disabled && tab.kind == DraggableTabKind::Tab
 }
 
 pub(crate) fn is_reorderable_tab(tab: &DraggableTab) -> bool {
@@ -2457,6 +2545,78 @@ pub(crate) fn resolve_tab_icon(
 
 impl From<DraggableTabBar> for Element {
     fn from(mut value: DraggableTabBar) -> Self {
+        let ids = ItemIds::new(value.tabs.iter().map(|tab| tab.id.as_ref()));
+        value.selected = value
+            .selection
+            .resolve(value.selected, &ids, value.tabs.len());
+        if value.selection.by_id.is_some()
+            && value
+                .tabs
+                .iter()
+                .enumerate()
+                .any(|(i, tab)| tab.kind == DraggableTabKind::Tab && ids.get(i).is_none())
+        {
+            for (i, tab) in Arc::make_mut(&mut value.tabs).iter_mut().enumerate() {
+                if tab.kind == DraggableTabKind::Tab && ids.get(i).is_none() {
+                    tab.disabled = true;
+                }
+            }
+        }
+        value.selected = value
+            .selected
+            .filter(|&i| value.tabs[i].kind == DraggableTabKind::Tab);
+        value.transfer_select = value.on_select.clone();
+        value.on_select = with_identity(
+            value.on_select,
+            value.selection.callback.clone(),
+            ids.clone(),
+            |event| event.index,
+            |event, id| TabIdEvent {
+                index: event.index,
+                id,
+            },
+        );
+
+        value.on_action = with_identity(
+            value.on_action,
+            value.on_action_id.take(),
+            ids.clone(),
+            |event| event.index,
+            |event, id| TabIdEvent {
+                index: event.index,
+                id,
+            },
+        );
+        value.on_close = with_identity(
+            value.on_close,
+            value.on_close_id.take(),
+            ids.clone(),
+            |event| event.index,
+            |event, id| TabIdEvent {
+                index: event.index,
+                id,
+            },
+        );
+        value.on_reorder = with_identity(
+            value.on_reorder,
+            value.on_reorder_id.take(),
+            ids.clone(),
+            |event| event.from,
+            |event, id| DraggableTabReorderIdEvent {
+                reorder: *event,
+                id,
+            },
+        );
+        value.on_transfer = with_identity(
+            value.on_transfer,
+            value.on_transfer_id.take(),
+            ids,
+            |event| event.from,
+            |event, id| DraggableTabTransferIdEvent {
+                transfer: event.clone(),
+                id,
+            },
+        );
         // Formatted once the builder is complete, so every later consumer - measurement, layout,
         // hit-testing, and rendering - reads the same drawn text.
         if let Some(format) = value.position_label.clone() {

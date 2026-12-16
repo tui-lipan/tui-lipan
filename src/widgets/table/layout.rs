@@ -182,13 +182,17 @@ pub(crate) fn measure_table(table: &Table) -> (u16, u16) {
 
     // Estimate width from constraints
     let mut min_w = 0u16;
-    for width in widths.iter() {
-        match width {
-            ColumnWidth::Fixed(w) | ColumnWidth::Min(w) => {
-                min_w = min_w.saturating_add(*w);
-            }
-            _ => {}
-        }
+    for (index, width) in widths.iter().enumerate() {
+        let preferred = match width {
+            ColumnWidth::Fixed(w) | ColumnWidth::Min(w) => *w,
+            _ => 0,
+        };
+        let width = table
+            .grid
+            .columns
+            .get(index)
+            .map_or(preferred, |col| col.clamp(preferred));
+        min_w = min_w.saturating_add(width);
     }
     // Add spacing
     if !widths.is_empty() {

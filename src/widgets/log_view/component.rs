@@ -1,54 +1,67 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::matching::{LogSearchResult, filter_entries, match_logs};
+use super::buffer::Source;
+use super::matching::{FilterBatch, LogSearchResult, filter_entries};
 use super::{LogViewEvent, LogViewProps};
-use crate::core::component::{Component, Context, Update};
+use crate::callback::Callback;
+use crate::core::component::{Component, Context, TaskPolicy, Update};
 use crate::core::element::Element;
-use crate::style::{Span, Style, StyleSlot};
+use crate::style::{Span, Style, StyleSlot, Theme, ThemeRole, resolve_slot};
 use crate::utils::matcher::{CaseMatching, Matcher, Normalization};
 use crate::widgets::{List, ListEvent, ListItem};
 
-pub struct LogViewState {
-    results: Arc<Vec<LogSearchResult>>,
-    // False while a newer query is in flight. Its predecessor's hits may
-    // still be visible but cannot safely narrow the next query.
-    current: bool,
-    query_id: u64,
-    last_query: String,
-    last_mode: super::LogFilterMode,
-    last_case_sensitive: bool,
-    // Cache for rendered items - using Arc to avoid clone on every render
-    cached_items: Rc<[ListItem]>,
-    cached_entries_id: usize,
-    cached_show_level: bool,
+/// Keep callbacks bound to the exact entries and row map that were painted, even if a
+/// replacement or a command completion is queued before the application acts on them.
+#[derive(Clone, Default)]
+struct Displayed {
+    source: Source,
+    rows: Arc<Vec<LogSearchResult>>,
 }
 
-impl Default for LogViewState {
-    fn default() -> Self {
-        Self {
-            results: Arc::default(),
-            current: false,
-            query_id: 0,
-            last_query: String::new(),
-            last_mode: super::LogFilterMode::Fuzzy,
-            last_case_sensitive: true,
-            cached_items: Rc::new([]),
-            cached_entries_id: 0,
-            cached_show_level: true,
-        }
+impl Displayed {
+    fn event(&self, visible_index: usize) -> Option<LogViewEvent> {
+        let source_index = self.rows.get(visible_index)?.source_index;
+        Some(LogViewEvent {
+            visible_index,
+            source_index,
+            entry_id: self.source.id(source_index),
+            entry: self.source.entries.get(source_index)?.clone(),
+        })
+    }
+
+    fn callback(&self, cb: Option<Callback<LogViewEvent>>) -> Callback<ListEvent> {
+        let displayed = self.clone();
+        Callback::new(move |event: ListEvent| {
+            if let Some(cb) = &cb
+                && let Some(row) = displayed.event(event.index)
+            {
+                cb.emit(row);
+            }
+        })
     }
 }
 
-#[derive(Clone, Debug)]
-pub enum LogViewMsg {
-    ResultsReady {
-        query_id: u64,
-        results: Vec<LogSearchResult>,
-    },
-    Selected(ListEvent),
-    Activated(ListEvent),
-    ContextMenu(ListEvent, crate::core::event::MouseEvent),
+struct Pending {
+    source: Source,
+    // For a stream append, retain the previous matches after dropping this many entries.
+    evicted: Option<usize>,
+}
+
+#[derive(Default)]
+pub struct LogViewState {
+    displayed: Displayed,
+    pending: Option<Pending>,
+    query_id: u64,
+    cache: RefCell<RowCache>,
+    #[cfg(test)]
+    examined: usize,
+}
+
+pub struct LogViewMsg {
+    query_id: u64,
+    batch: FilterBatch,
 }
 
 pub struct LogViewComponent;
@@ -69,122 +82,64 @@ impl Component for LogViewComponent {
     }
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-        let query = ctx.props.filter.as_deref().unwrap_or("").to_string();
-        ctx.state.last_query = query;
-        ctx.state.last_mode = ctx.props.filter_mode;
-        ctx.state.last_case_sensitive = ctx.props.case_sensitive;
-        ctx.state.query_id += 1;
-        Update::command_only(spawn_filter(ctx.state.query_id, ctx, None))
+        start_filter(ctx, None, None)
     }
 
     fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
-        match msg {
-            LogViewMsg::ResultsReady { query_id, results } => {
-                if query_id != ctx.state.query_id {
-                    return Update::none();
-                }
-                ctx.state.results = Arc::new(results);
-                ctx.state.current = true;
-                // Rebuild cache since results changed
-                rebuild_cache(ctx);
-                Update::full()
-            }
-            LogViewMsg::ContextMenu(event, mouse) => {
-                crate::widgets::context_menu::emit_context_menu(
-                    ctx.props.on_context_menu.as_ref(),
-                    mouse,
-                    || {
-                        let result = ctx.state.results.get(event.index)?;
-                        let entry = ctx.props.entries.get(result.source_index)?.clone();
-                        Some(LogViewEvent {
-                            visible_index: event.index,
-                            source_index: result.source_index,
-                            entry,
-                        })
-                    },
-                );
-                Update::none()
-            }
-            LogViewMsg::Selected(event) => {
-                if let Some(on_select) = &ctx.props.on_select
-                    && let Some(result) = ctx.state.results.get(event.index)
-                    && let Some(entry) = ctx.props.entries.get(result.source_index)
-                {
-                    on_select.emit(LogViewEvent {
-                        visible_index: event.index,
-                        source_index: result.source_index,
-                        entry: entry.clone(),
-                    });
-                }
-                Update::none()
-            }
-            LogViewMsg::Activated(event) => {
-                if let Some(on_activate) = &ctx.props.on_activate
-                    && let Some(result) = ctx.state.results.get(event.index)
-                    && let Some(entry) = ctx.props.entries.get(result.source_index)
-                {
-                    on_activate.emit(LogViewEvent {
-                        visible_index: event.index,
-                        source_index: result.source_index,
-                        entry: entry.clone(),
-                    });
-                }
-                Update::none()
-            }
+        if msg.query_id != ctx.state.query_id {
+            return Update::none();
         }
+        let Some(pending) = ctx.state.pending.take() else {
+            return Update::none();
+        };
+        #[cfg(test)]
+        {
+            ctx.state.examined += msg.batch.examined;
+        }
+        ctx.state.install(pending, msg.batch.rows);
+        // An advancing stream never cancels a useful in-flight search. Catch up with
+        // just the retained part of the tail, even after multiple ring rollovers.
+        if ctx.state.displayed.source != ctx.props.source {
+            let delta = ctx.state.displayed.source.delta(&ctx.props.source);
+            return start_filter(ctx, delta, None);
+        }
+        Update::render()
     }
 
-    fn on_props_changed(
-        &mut self,
-        old_props: &Self::Properties,
-        ctx: &mut Context<Self>,
-    ) -> Update {
-        let query = ctx.props.filter.as_deref().unwrap_or("").to_string();
-        let entries_changed = !Arc::ptr_eq(&old_props.entries, &ctx.props.entries);
-        let filter_changed = query != ctx.state.last_query
-            || ctx.props.filter_mode != ctx.state.last_mode
-            || ctx.props.case_sensitive != ctx.state.last_case_sensitive;
-        if filter_changed {
-            // Filter parameters changed - run async so large entry sets don't
-            // block the UI thread while the user is typing.
-            let previous = (ctx.state.current
-                && !entries_changed
-                && ctx.props.filter_mode == ctx.state.last_mode
-                && ctx.props.case_sensitive == ctx.state.last_case_sensitive
-                && !ctx.state.last_query.trim().is_empty())
-            .then(|| (ctx.state.last_query.clone(), Arc::clone(&ctx.state.results)));
-            ctx.state.current = false;
-            ctx.state.last_query = query;
-            ctx.state.last_mode = ctx.props.filter_mode;
-            ctx.state.last_case_sensitive = ctx.props.case_sensitive;
-            ctx.state.query_id += 1;
-            return Update::full_with_command(spawn_filter(ctx.state.query_id, ctx, previous));
+    fn on_props_changed(&mut self, old: &Self::Properties, ctx: &mut Context<Self>) -> Update {
+        let same_mode = old.filter_mode == ctx.props.filter_mode
+            && old.case_sensitive == ctx.props.case_sensitive;
+        let same_source = old.source == ctx.props.source;
+        if same_mode && old.filter == ctx.props.filter {
+            if same_source {
+                return Update::render();
+            }
+            if let Some(delta) = old.source.delta(&ctx.props.source) {
+                if ctx.state.pending.is_some() {
+                    return Update::render();
+                }
+                return start_filter(ctx, Some(delta), None);
+            }
         }
-        if entries_changed {
-            // Only entries changed (append) - refilter inline to avoid a
-            // two-render flicker from the async round-trip.
-            refilter_inline(ctx);
-            rebuild_cache(ctx);
-            return Update::full();
-        }
-        // Check if we need to rebuild cache due to show_level change
-        let entries_id = ctx.props.entries.as_ptr() as usize;
-        if ctx.state.cached_entries_id != entries_id
-            || ctx.state.cached_show_level != ctx.props.show_level
-        {
-            rebuild_cache(ctx);
-        }
-        Update::full()
+        let previous = (same_mode && same_source && ctx.state.pending.is_none())
+            .then(|| old.filter.clone())
+            .flatten()
+            .filter(|query| !query.trim().is_empty());
+        start_filter(ctx, None, previous)
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
+        let displayed = &ctx.state.displayed;
+        let items = ctx
+            .state
+            .cache
+            .borrow_mut()
+            .items(displayed, &ctx.props, &ctx.theme_ref());
         let following_live = ctx.props.auto_follow && !ctx.props.paused;
         let selected = if following_live {
-            ctx.state.cached_items.len().saturating_sub(1)
+            items.len().saturating_sub(1)
         } else {
-            ctx.props
-                .selected
-                .min(ctx.state.cached_items.len().saturating_sub(1))
+            ctx.props.selected.min(items.len().saturating_sub(1))
         };
         let selection_style = if following_live {
             StyleSlot::Replace(Style::default())
@@ -198,7 +153,7 @@ impl Component for LogViewComponent {
         };
 
         let mut list = List::new()
-            .items_rc(ctx.state.cached_items.clone())
+            .items_rc(items)
             .selected(selected)
             .force_scroll_to_selected(following_live)
             .style(ctx.props.style)
@@ -214,13 +169,15 @@ impl Component for LogViewComponent {
             .width(ctx.props.width)
             .height(ctx.props.height)
             .activate_on_click(ctx.props.activate_on_click)
-            .on_select(ctx.link().callback(LogViewMsg::Selected))
-            .on_activate(ctx.link().callback(LogViewMsg::Activated));
-        if ctx.props.on_context_menu.is_some() {
-            list = list.on_context_menu(
-                ctx.link()
-                    .callback(|(event, mouse)| LogViewMsg::ContextMenu(event, mouse)),
-            );
+            .on_select(displayed.callback(ctx.props.on_select.clone()))
+            .on_activate(displayed.callback(ctx.props.on_activate.clone()));
+        if let Some(cb) = ctx.props.on_context_menu.clone() {
+            let displayed = displayed.clone();
+            list = list.on_context_menu(Callback::new(move |(event, mouse): (ListEvent, _)| {
+                if let Some(row) = displayed.event(event.index) {
+                    cb.emit((row, mouse));
+                }
+            }));
         }
 
         list = list
@@ -237,92 +194,142 @@ impl Component for LogViewComponent {
     }
 }
 
-/// Rebuild the cached ListItems from current results and entries.
-/// This is called when results, entries, or show_level change.
-fn rebuild_cache(ctx: &mut Context<LogViewComponent>) {
-    let mut items = Vec::with_capacity(ctx.state.results.len());
-
-    for result in ctx.state.results.iter() {
-        if let Some(entry) = ctx.props.entries.get(result.source_index) {
-            let mut spans = Vec::new();
-            if ctx.props.show_level {
-                spans.push(
-                    Span::new(format!("[{}]", entry.level.label()))
-                        .style(ctx.props.level_style(entry.level)),
-                );
-                spans.push(Span::new(" "));
+impl LogViewState {
+    fn install(&mut self, pending: Pending, mut results: Vec<LogSearchResult>) {
+        let cache = self.cache.get_mut();
+        let displayed = &mut self.displayed;
+        if let Some(evicted) = pending.evicted {
+            let dropped = displayed
+                .rows
+                .partition_point(|row| row.source_index < evicted);
+            if !results.is_empty() || (evicted != 0 && !displayed.rows.is_empty()) {
+                let rows = Arc::make_mut(&mut displayed.rows);
+                if evicted != 0 {
+                    rows.drain(..dropped);
+                    cache.skip += dropped;
+                    for row in rows.iter_mut() {
+                        row.source_index -= evicted;
+                    }
+                }
+                rows.append(&mut results);
             }
-
-            if result.hits.is_empty() {
-                spans.push(Span::new(entry.message.clone()));
-            } else {
-                spans.extend(highlight_spans(
-                    &entry.message,
-                    &result.hits,
-                    ctx.props.style,
-                    ctx.props
-                        .selection_style
-                        .explicit_style()
-                        .unwrap_or_default(),
-                ));
-            }
-
-            items.push(ListItem::from_spans(spans));
+        } else {
+            displayed.rows = Arc::new(results);
+            *cache = RowCache::default();
         }
+        displayed.source = pending.source;
     }
-
-    ctx.state.cached_items = items.into();
-    ctx.state.cached_entries_id = ctx.props.entries.as_ptr() as usize;
-    ctx.state.cached_show_level = ctx.props.show_level;
 }
 
-/// Run the current filter synchronously and update `results` in place.
-/// Used when only entries changed (no filter parameter change) to avoid
-/// the two-render flicker from the async `spawn_filter` round-trip.
-fn refilter_inline(ctx: &mut Context<LogViewComponent>) {
-    let query = ctx.props.filter.as_deref().unwrap_or("");
-    let case_matching = if ctx.props.case_sensitive {
-        CaseMatching::Respect
-    } else {
-        CaseMatching::Ignore
-    };
-    ctx.state.results = match_logs(
-        &ctx.props.entries,
-        query,
-        ctx.props.filter_mode,
-        case_matching,
-        Normalization::Smart,
-    )
-    .into();
-    ctx.state.current = true;
+fn start_filter(
+    ctx: &mut Context<LogViewComponent>,
+    delta: Option<(usize, usize)>,
+    previous: Option<Arc<str>>,
+) -> Update {
     ctx.state.query_id += 1;
-}
-
-fn spawn_filter(
-    query_id: u64,
-    ctx: &Context<LogViewComponent>,
-    previous: Option<(String, Arc<Vec<LogSearchResult>>)>,
-) -> crate::core::component::Command {
-    let query = ctx.props.filter.as_deref().unwrap_or("").to_string();
-    let entries = ctx.props.entries.clone();
+    let query_id = ctx.state.query_id;
+    ctx.state.pending = Some(Pending {
+        source: ctx.props.source.clone(),
+        evicted: delta.map(|(evicted, _)| evicted),
+    });
+    let start = delta.map_or(0, |(_, start)| start);
+    let entries = ctx.props.source.entries.clone();
+    let previous = previous.map(|query| (query, ctx.state.displayed.rows.clone()));
+    let query = ctx.props.filter.clone().unwrap_or_default();
     let mode = ctx.props.filter_mode;
-    let case_matching = if ctx.props.case_sensitive {
+    let case = if ctx.props.case_sensitive {
         CaseMatching::Respect
     } else {
         CaseMatching::Ignore
     };
-    let link = ctx.link().clone();
+    let command = ctx
+        .link()
+        .command_keyed("log-filter", TaskPolicy::LatestOnly, move |link| {
+            let compile = |text: &str| Matcher::new(text.trim(), mode, case, Normalization::Smart);
+            let mut matcher = compile(&query);
+            let candidates = previous.as_ref().and_then(|(old, rows)| {
+                matcher.can_refine(&compile(old)).then_some(rows.as_slice())
+            });
+            let batch = filter_entries(&entries, start, &mut matcher, candidates);
+            link.send(LogViewMsg { query_id, batch });
+        });
+    Update::render_with_command(command)
+}
 
-    link.command(move |link| {
-        let compile =
-            |text: &str| Matcher::new(text.trim(), mode, case_matching, Normalization::Smart);
-        let mut matcher = compile(&query);
-        let candidates = previous
-            .as_ref()
-            .and_then(|(old, rows)| matcher.can_refine(&compile(old)).then_some(rows.as_slice()));
-        let results = filter_entries(&entries, &mut matcher, candidates);
-        link.send(LogViewMsg::ResultsReady { query_id, results });
-    })
+#[derive(PartialEq)]
+struct Presentation {
+    levels: Option<[Style; 5]>,
+    base: Style,
+    highlight: Style,
+}
+
+#[derive(Default)]
+struct RowCache {
+    items: Rc<[ListItem]>,
+    skip: usize,
+    presentation: Option<Presentation>,
+}
+
+impl RowCache {
+    fn items(
+        &mut self,
+        displayed: &Displayed,
+        props: &LogViewProps,
+        theme: &Theme,
+    ) -> Rc<[ListItem]> {
+        let style = Presentation {
+            levels: props.show_level.then_some([
+                props.trace_style,
+                props.debug_style,
+                props.info_style,
+                props.warn_style,
+                props.error_style,
+            ]),
+            base: props.style,
+            highlight: match props.match_style {
+                StyleSlot::Inherit => {
+                    resolve_slot(theme, ThemeRole::Selection, &props.selection_style)
+                }
+                StyleSlot::Extend(extra) => {
+                    resolve_slot(theme, ThemeRole::Selection, &props.selection_style).patch(extra)
+                }
+                StyleSlot::Replace(style) => style,
+            },
+        };
+        let retained = if self.presentation.as_ref() == Some(&style) {
+            self.items.get(self.skip..).unwrap_or_default()
+        } else {
+            &[]
+        };
+        if retained.len() != displayed.rows.len() || self.skip != 0 {
+            let tail = displayed.rows[retained.len()..].iter().map(|row| {
+                let entry = &displayed.source.entries[row.source_index];
+                let mut spans = Vec::new();
+                if props.show_level {
+                    spans.push(
+                        Span::new(format!("[{}]", entry.level.label()))
+                            .style(props.level_style(entry.level)),
+                    );
+                    spans.push(Span::new(" "));
+                }
+                if row.hits.is_empty() {
+                    spans.push(Span::new(entry.message.clone()));
+                } else {
+                    spans.extend(highlight_spans(
+                        &entry.message,
+                        &row.hits,
+                        style.base,
+                        style.highlight,
+                    ));
+                }
+                ListItem::from_spans(spans)
+            });
+            self.items = retained.iter().cloned().chain(tail).collect();
+        }
+        self.presentation = Some(style);
+        self.skip = 0;
+        self.items.clone()
+    }
 }
 
 /// Optimized highlight spans using two-pointer approach.
@@ -408,13 +415,107 @@ mod tests {
         }
     }
 
+    fn settle(b: &mut crate::TestBackend<LogViewComponent>) {
+        let start = std::time::Instant::now();
+        while b.state().pending.is_some() {
+            b.pump().unwrap();
+            assert!(start.elapsed() < std::time::Duration::from_secs(3));
+            std::thread::yield_now();
+        }
+    }
+
+    fn replace(b: &mut crate::TestBackend<LogViewComponent>, props: LogViewProps) {
+        let core: &mut RuntimeCore<LogViewComponent> = &mut b.runner.core;
+        let old = std::mem::replace(&mut core.ctx.props, props);
+        let update = core.component.on_props_changed(&old, &mut core.ctx);
+        update.run(&core.command_tx, core.ctx.env());
+        b.render();
+    }
+
     #[test]
-    fn context_menu_maps_filtered_rows_without_selecting() {
+    fn stream_tail_matches_full_filter_and_reuses_rows_across_redraws() {
+        use crate::LogBuffer;
+        let mut buffer = LogBuffer::new(4);
+        buffer.extend(["low", "hit one", "miss"].map(LogEntry::info));
+        let props = |buf: &LogBuffer| LogView::new().buffer(buf).substring().filter("hit").props;
+        let mut b = crate::TestBackend::new_with_props(LogViewComponent, props(&buffer));
+        b.render();
+        settle(&mut b);
+        assert_eq!(b.state().examined, 3);
+        let items = b.state().cache.borrow().items.clone();
+        replace(&mut b, props(&buffer));
+        assert!(Rc::ptr_eq(&items, &b.state().cache.borrow().items));
+        assert!(b.state().pending.is_none());
+
+        // Two updates without draining the first completion must not lose the intervening row.
+        buffer.push(LogEntry::info("hit two"));
+        replace(&mut b, props(&buffer));
+        buffer.push(LogEntry::info("hit three"));
+        replace(&mut b, props(&buffer));
+        settle(&mut b);
+        assert_eq!(b.state().examined, 5);
+        for (i, text) in ["other", "hit four", "hit five", "other", "hit six"]
+            .iter()
+            .enumerate()
+        {
+            buffer.push(LogEntry::info(*text));
+            replace(&mut b, props(&buffer));
+            settle(&mut b);
+            assert_eq!(b.state().examined, 6 + i);
+            let expected = super::super::matching::match_logs(
+                &buffer.snapshot(),
+                "hit",
+                crate::LogFilterMode::Substring,
+                CaseMatching::Respect,
+                Normalization::Smart,
+            );
+            assert_eq!(*b.state().displayed.rows, expected);
+            let frame = b.capture_frame().plain_text();
+            let messages: Vec<_> = frame
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("[INFO] "))
+                .collect();
+            let snapshot = buffer.snapshot();
+            let expected: Vec<_> = snapshot
+                .iter()
+                .filter(|e| e.message.contains("hit"))
+                .map(|e| &*e.message)
+                .collect();
+            assert_eq!(messages, expected);
+            let event = b.state().displayed.event(0).unwrap();
+            assert_eq!(event.entry_id, buffer.entry_id(event.source_index));
+        }
+        let before = buffer.entry_id(0).unwrap();
+        buffer.clear();
+        buffer.push(LogEntry::info("hit reset"));
+        assert_ne!(before.generation, buffer.entry_id(0).unwrap().generation);
+        replace(&mut b, props(&buffer));
+        settle(&mut b);
+        assert_eq!(
+            &*b.state().displayed.event(0).unwrap().entry.message,
+            "hit reset"
+        );
+        let mut fork = buffer.clone();
+        buffer.push(LogEntry::info("hit original"));
+        fork.push(LogEntry::info("hit fork"));
+        replace(&mut b, props(&buffer));
+        replace(&mut b, props(&fork));
+        settle(&mut b);
+        assert_eq!(
+            &*b.state().displayed.event(1).unwrap().entry.message,
+            "hit fork"
+        );
+    }
+
+    #[test]
+    fn pending_replacement_keeps_activation_and_context_menu_bound_to_displayed_rows() {
         use crate::callback::Callback;
         use crate::core::event::{KeyMods, MouseButton, MouseEvent, MouseKind};
         use std::cell::RefCell;
         let events = Rc::new(RefCell::new(Vec::new()));
         let sink = events.clone();
+        let activated = Rc::new(RefCell::new(Vec::new()));
+        let activate = activated.clone();
         let props = LogView::new()
             .entries([
                 LogEntry::info("skip"),
@@ -426,13 +527,31 @@ mod tests {
             .auto_follow(false)
             .selected(0)
             .on_select(Callback::new(|_| panic!("right click must not select")))
+            .on_activate(Callback::new(move |event| {
+                activate.borrow_mut().push(event)
+            }))
             .on_context_menu(Callback::new(move |event| sink.borrow_mut().push(event)))
             .props;
         let mut backend = crate::TestBackend::new_with_props(LogViewComponent::new(), props);
-        // Seed the real filter result synchronously and invalidate pending background results.
-        refilter_inline(&mut backend.runner.core.ctx);
-        rebuild_cache(&mut backend.runner.core.ctx);
         backend.render();
+        settle(&mut backend);
+        // Keep the command unstarted until after input, so this ordering is deterministic.
+        let core: &mut RuntimeCore<LogViewComponent> = &mut backend.runner.core;
+        let old = core.ctx.props.clone();
+        core.ctx.props.source = LogView::new()
+            .entries([LogEntry::info("replacement")])
+            .props
+            .source;
+        core.ctx.props.filter = Some("replacement".into());
+        let update = core.component.on_props_changed(&old, &mut core.ctx);
+        assert!(update.has_command());
+        backend.render();
+        backend.focus_next();
+        backend
+            .send_key(crate::KeyEvent::new(crate::KeyCode::Enter, KeyMods::NONE))
+            .unwrap();
+        assert_eq!(activated.borrow()[0].source_index, 1);
+        assert_eq!(&*activated.borrow()[0].entry.message, "keep first");
         let (x, y) = backend
             .runner
             .core
@@ -464,6 +583,13 @@ mod tests {
         assert_eq!(events[0].0.visible_index, 1);
         assert_eq!(events[0].0.source_index, 3);
         assert_eq!(events[0].0.entry.message.as_ref(), "keep second");
+        let core = &backend.runner.core;
+        update.run(&core.command_tx, core.ctx.env());
+        settle(&mut backend);
+        assert_eq!(
+            &*backend.state().displayed.event(0).unwrap().entry.message,
+            "replacement"
+        );
     }
 
     #[test]

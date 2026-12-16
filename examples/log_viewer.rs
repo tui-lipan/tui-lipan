@@ -1,12 +1,12 @@
 use std::fs;
-use std::sync::Arc;
+use tui_lipan::LogBuffer;
 use tui_lipan::LogFilterMode;
 use tui_lipan::prelude::*;
 
 struct LogViewer;
 
 struct State {
-    entries: Arc<[LogEntry]>,
+    entries: LogBuffer,
     filter: String,
     filter_cursor: usize,
     filter_anchor: Option<usize>,
@@ -22,6 +22,7 @@ enum Msg {
     FilterChanged(InputEvent),
     ToggleAutoFollow,
     TogglePaused,
+    Append,
     CycleFilterMode,
     LogSelected(LogViewEvent),
     ClearFilter,
@@ -59,8 +60,10 @@ impl Component for LogViewer {
             )],
         };
 
+        let mut buffer = LogBuffer::new(entries.len() + 1_000);
+        buffer.extend(entries);
         State {
-            entries: entries.into(),
+            entries: buffer,
             filter: String::new(),
             filter_cursor: 0,
             filter_anchor: None,
@@ -86,6 +89,14 @@ impl Component for LogViewer {
             }
             Msg::TogglePaused => {
                 ctx.state.paused = !ctx.state.paused;
+                ctx.state.entries.set_paused(ctx.state.paused);
+                Update::render()
+            }
+            Msg::Append => {
+                let number = ctx.state.entries.len() + 1;
+                ctx.state
+                    .entries
+                    .push(LogEntry::info(format!("Preview log line {number}")));
                 Update::render()
             }
             Msg::CycleFilterMode => {
@@ -122,7 +133,8 @@ impl Component for LogViewer {
         let filter_text = ctx.state.filter.clone();
 
         let log_view = LogView::new()
-            .entries_arc(ctx.state.entries.clone())
+            .buffer(&ctx.state.entries)
+            .match_style(Style::new().fg(Color::Yellow).bold())
             .filter(filter_text)
             .filter_mode(ctx.state.filter_mode)
             .auto_follow(ctx.state.auto_follow)
@@ -185,7 +197,7 @@ impl Component for LogViewer {
                             value: ctx.state.filter.clone(),
                             cursor: ctx.state.filter_cursor,
                             anchor: ctx.state.filter_anchor,
-                            placeholder: "Search logs (regex supported)...",
+                            placeholder: "Search logs...",
                             prefix: "🔍 ",
                             border: false,
                             on_change: ctx.link().callback(Msg::FilterChanged),
@@ -211,6 +223,10 @@ impl Component for LogViewer {
                     Button {
                         label: if ctx.state.paused { "Paused: ON" } else { "Paused: OFF" },
                         on_click: ctx.link().callback(|_| Msg::TogglePaused),
+                    },
+                    Button {
+                        label: "Append",
+                        on_click: ctx.link().callback(|_| Msg::Append),
                     },
                     Text::new(format!(" Total: {} lines", ctx.state.entries.len()))
                         .style(Style::new().dim()),

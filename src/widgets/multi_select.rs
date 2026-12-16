@@ -1,6 +1,12 @@
 //! Multi-select widget.
 
+use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::Arc;
+
+use crate::widgets::choice::{IdControl, IdIndex};
+use crate::widgets::list::ListItemSemantic;
+use crate::{Choice, ChoiceEvent, ItemId};
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::Element;
@@ -89,6 +95,8 @@ pub struct MultiSelectToggleEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MultiSelectChangeEvent {
+    /// Checked IDs, including any controlled IDs currently outside the source.
+    pub selected_ids: BTreeSet<ItemId>,
     /// Sorted set of selected source indices.
     pub selected_indices: Vec<usize>,
 }
@@ -97,6 +105,8 @@ pub struct MultiSelectChangeEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MultiSelectCommitEvent {
+    /// Checked IDs, including any controlled IDs currently outside the source.
+    pub selected_ids: BTreeSet<ItemId>,
     /// Sorted set of selected source indices.
     pub selected_indices: Vec<usize>,
 }
@@ -109,6 +119,11 @@ pub struct MultiSelectCommitEvent {
 #[derive(Clone)]
 pub struct MultiSelect {
     items: Arc<[MultiSelectItem]>,
+    metadata: Rc<[(Option<ItemId>, bool)]>,
+    checks: IdControl<BTreeSet<ItemId>>,
+    cursor: IdControl,
+    on_highlight_id: Option<Callback<ChoiceEvent>>,
+    on_toggle_id: Option<Callback<(ChoiceEvent, bool)>>,
     highlighted: Option<usize>,
     selected_indices: Vec<usize>,
     max_selected: Option<usize>,
@@ -146,6 +161,11 @@ impl Default for MultiSelect {
     fn default() -> Self {
         Self {
             items: Arc::from([]),
+            metadata: Rc::from([]),
+            checks: Default::default(),
+            cursor: Default::default(),
+            on_highlight_id: None,
+            on_toggle_id: None,
             highlighted: Some(0),
             selected_indices: Vec::new(),
             max_selected: None,
@@ -209,13 +229,58 @@ impl MultiSelect {
 
     /// Set source items.
     pub fn items(mut self, items: impl IntoIterator<Item = impl Into<MultiSelectItem>>) -> Self {
+        self.metadata = Rc::from([]);
         self.items = items.into_iter().map(Into::into).collect::<Vec<_>>().into();
         self
     }
 
     /// Set source items from a shared slice.
     pub fn items_arc(mut self, items: Arc<[MultiSelectItem]>) -> Self {
+        self.metadata = Rc::from([]);
         self.items = items;
+        self
+    }
+
+    /// Replace the source with choices carrying identity and availability.
+    pub fn choices(mut self, choices: impl IntoIterator<Item = Choice>) -> Self {
+        let (items, metadata): (Vec<_>, Vec<_>) = choices
+            .into_iter()
+            .map(|choice| {
+                (
+                    MultiSelectItem {
+                        label: choice.label,
+                        description: choice.description,
+                    },
+                    (choice.id, choice.disabled),
+                )
+            })
+            .unzip();
+        self.items = items.into();
+        self.metadata = metadata.into();
+        self
+    }
+
+    /// Control the checked set by ID, including an empty set.
+    pub fn selected_ids(mut self, ids: impl IntoIterator<Item = ItemId>) -> Self {
+        self.checks.by_id = Some(ids.into_iter().collect());
+        self
+    }
+
+    /// Control the independent cursor by ID, including an empty cursor.
+    pub fn highlighted_id(mut self, id: impl Into<Option<ItemId>>) -> Self {
+        self.cursor.by_id = Some(id.into());
+        self
+    }
+
+    /// Report the highlighted ID and source index.
+    pub fn on_highlight_id(mut self, cb: Callback<ChoiceEvent>) -> Self {
+        self.on_highlight_id = Some(cb);
+        self
+    }
+
+    /// Report the toggled option and proposed checked state.
+    pub fn on_toggle_id(mut self, cb: Callback<(ChoiceEvent, bool)>) -> Self {
+        self.on_toggle_id = Some(cb);
         self
     }
 
@@ -257,12 +322,14 @@ impl MultiSelect {
     /// Pass `None` for no highlighted row. Bare integers still work via
     /// `From<T> for Option<T>` (`multi.highlighted(0)`).
     pub fn highlighted(mut self, highlighted: impl Into<Option<usize>>) -> Self {
+        self.cursor.index_set = true;
         self.highlighted = highlighted.into();
         self
     }
 
     /// Set selected source indices.
     pub fn selected_indices(mut self, selected_indices: impl IntoIterator<Item = usize>) -> Self {
+        self.checks.index_set = true;
         self.selected_indices = selected_indices.into_iter().collect();
         self
     }
@@ -586,9 +653,27 @@ impl MultiSelect {
 
 impl From<MultiSelect> for Element {
     fn from(multi: MultiSelect) -> Self {
-        let selected_indices =
-            normalize_selected_indices(multi.selected_indices, multi.items.len());
-        let highlighted = normalized_highlighted(multi.highlighted, multi.items.len());
+        let ids = IdIndex::new(
+            "MultiSelect",
+            multi.metadata.iter().map(|(id, _)| id.as_ref()),
+        );
+        multi.checks.check("MultiSelect");
+        let controlled = multi.checks.by_id.is_some() || multi.cursor.by_id.is_some();
+        let indices = match &multi.checks.by_id {
+            Some(checked) => checked.iter().filter_map(|id| ids.get(id)).collect(),
+            None => multi.selected_indices,
+        };
+        let selected_indices = normalize_selected_indices(indices, multi.items.len());
+        let selected_ids = multi.checks.by_id.unwrap_or_else(|| {
+            selected_indices
+                .iter()
+                .filter_map(|&index| multi.metadata.get(index)?.0.clone())
+                .collect()
+        });
+        let highlighted = multi.cursor.resolve(
+            &ids,
+            normalized_highlighted(multi.highlighted, multi.items.len()),
+        );
 
         let list_items = multi
             .items
@@ -596,16 +681,27 @@ impl From<MultiSelect> for Element {
             .enumerate()
             .map(|(index, item)| {
                 let is_checked = selected_indices.binary_search(&index).is_ok();
-                multi_select_list_item(
+                let mut row = multi_select_list_item(
                     item,
                     is_checked,
                     multi.description_style,
                     multi.description_placement,
                     multi.description_overflow,
                     multi.description_selection,
-                )
+                );
+                if let Some((id, disabled)) = multi.metadata.get(index) {
+                    row.id = id.clone();
+                    row.disabled = *disabled;
+                }
+                row.disabled |= controlled && row.id.as_ref().and_then(|id| ids.get(id)).is_none();
+                row
             })
             .collect::<Vec<_>>();
+        let highlighted = if multi.cursor.by_id.is_some() {
+            highlighted.filter(|&index| List::is_selectable_index(&list_items, index))
+        } else {
+            highlighted.and_then(|index| List::nearest_selectable_index(&list_items, index))
+        };
 
         let mut list = List::new()
             .items(list_items)
@@ -677,91 +773,88 @@ impl From<MultiSelect> for Element {
             list = list.on_select(Callback::new(move |event: ListEvent| cb.emit(event.index)));
         }
 
-        if !multi.disabled && (multi.on_toggle.is_some() || multi.on_change.is_some()) {
-            let selected_indices_click = selected_indices.clone();
-            let max_selected = multi.max_selected;
-            let on_toggle_click = multi.on_toggle.clone();
-            let on_change_click = multi.on_change.clone();
-
-            list = list.on_item_click(Callback::new(move |event: ListEvent| {
-                let (next_selected, toggled_to_selected) = match toggle_selection(
-                    selected_indices_click.as_slice(),
-                    event.index,
-                    max_selected,
-                ) {
-                    Some(result) => result,
-                    None => return,
-                };
-
-                if let Some(cb) = on_toggle_click.as_ref() {
-                    cb.emit(MultiSelectToggleEvent {
-                        index: event.index,
-                        selected: toggled_to_selected,
-                    });
-                }
-                if let Some(cb) = on_change_click.as_ref() {
-                    cb.emit(MultiSelectChangeEvent {
-                        selected_indices: next_selected,
-                    });
-                }
-            }));
+        if let Some(cb) = multi.on_highlight_id {
+            list = list.on_select_id(cb);
         }
 
-        if !multi.disabled
-            && (multi.on_commit.is_some() || multi.on_toggle.is_some() || multi.on_change.is_some())
-        {
-            let selected_indices = selected_indices.clone();
-            let max_selected = multi.max_selected;
-            let on_toggle = multi.on_toggle;
-            let on_change = multi.on_change;
-            let on_commit = multi.on_commit;
-            let caller_on_key = multi.on_key;
+        // Space and pointer activation propose the same change. The full ID set
+        // survives a filter, including for limit checks and Enter commits.
+        let can_toggle =
+            multi.on_toggle.is_some() || multi.on_toggle_id.is_some() || multi.on_change.is_some();
+        let toggle = if !multi.disabled && can_toggle {
+            let rows = list.items.clone();
+            let indices = selected_indices.clone();
+            let checked = selected_ids.clone();
+            let hidden = checked.len().saturating_sub(indices.len());
+            let limit = multi.max_selected.map(|limit| limit.saturating_sub(hidden));
+            let toggle = Callback::new(move |index: usize| {
+                let Some(row) = rows.get(index).filter(|row| row.is_selectable()) else {
+                    return;
+                };
+                let Some((next, selected)) = toggle_selection(&indices, index, limit) else {
+                    return;
+                };
+                if let Some(cb) = &multi.on_toggle {
+                    cb.emit(MultiSelectToggleEvent { index, selected });
+                }
+                if let Some(cb) = &multi.on_toggle_id {
+                    cb.emit((
+                        ChoiceEvent {
+                            index,
+                            id: row.id.clone(),
+                        },
+                        selected,
+                    ));
+                }
+                if let Some(cb) = &multi.on_change {
+                    let mut next_ids = checked.clone();
+                    if let Some(id) = &row.id {
+                        if selected {
+                            next_ids.insert(id.clone());
+                        } else {
+                            next_ids.remove(id);
+                        }
+                    }
+                    cb.emit(MultiSelectChangeEvent {
+                        selected_indices: next,
+                        selected_ids: next_ids,
+                    });
+                }
+            });
+            let click = toggle.clone();
+            list = list.on_item_click(Callback::new(move |event: ListEvent| {
+                click.emit(event.index)
+            }));
+            Some(toggle)
+        } else {
+            None
+        };
 
+        if !multi.disabled && (multi.on_commit.is_some() || can_toggle) {
             list = list.on_key(KeyHandler::new(move |key: KeyEvent| {
-                if caller_on_key
+                if multi
+                    .on_key
                     .as_ref()
                     .is_some_and(|handler| handler.handle(key))
                 {
                     return true;
                 }
-                if key.is(KeyCode::Enter) {
-                    let Some(cb) = on_commit.as_ref() else {
-                        return false;
-                    };
+                if key.is(KeyCode::Enter)
+                    && let Some(cb) = &multi.on_commit
+                {
                     cb.emit(MultiSelectCommitEvent {
                         selected_indices: selected_indices.clone(),
+                        selected_ids: selected_ids.clone(),
                     });
                     return true;
                 }
-                if key.code != KeyCode::Char(' ') || (on_toggle.is_none() && on_change.is_none()) {
-                    return false;
+                if key.code == KeyCode::Char(' ')
+                    && let (Some(toggle), Some(index)) = (&toggle, highlighted)
+                {
+                    toggle.emit(index);
+                    return true;
                 }
-                let Some(highlighted) = highlighted else {
-                    return false;
-                };
-
-                let (next_selected, toggled_to_selected) = match toggle_selection(
-                    selected_indices.as_slice(),
-                    highlighted,
-                    max_selected,
-                ) {
-                    Some(result) => result,
-                    None => return true,
-                };
-
-                if let Some(cb) = on_toggle.as_ref() {
-                    cb.emit(MultiSelectToggleEvent {
-                        index: highlighted,
-                        selected: toggled_to_selected,
-                    });
-                }
-                if let Some(cb) = on_change.as_ref() {
-                    cb.emit(MultiSelectChangeEvent {
-                        selected_indices: next_selected,
-                    });
-                }
-
-                true
+                false
             }));
         } else if let Some(handler) = multi.on_key {
             list = list.on_key(handler);
@@ -781,7 +874,7 @@ fn multi_select_list_item(
 ) -> ListItem {
     let overflow = effective_description_overflow(description_placement, description_overflow);
 
-    let mut list_item = if let Some(description) = &item.description {
+    let list_item = if let Some(description) = &item.description {
         match description_placement {
             MultiSelectDescriptionPlacement::Inline => ListItem::from_spans([
                 Span::new(item.label.clone()),
@@ -820,8 +913,17 @@ fn multi_select_list_item(
         ListItem::new(item.label.clone())
     };
 
-    list_item = list_item.active(checked);
-    list_item
+    use crate::automation::SemanticChecked;
+    list_item.active(checked).with_semantic(ListItemSemantic {
+        name: Some(item.label.clone()),
+        description: item.description.clone(),
+        checked: Some(if checked {
+            SemanticChecked::True
+        } else {
+            SemanticChecked::False
+        }),
+        ..Default::default()
+    })
 }
 
 fn effective_description_overflow(

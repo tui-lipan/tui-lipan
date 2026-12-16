@@ -2,6 +2,8 @@
 mod animated_crossfade_render;
 #[path = "suites/widget_behavior/chart_axis_tick_labels.rs"]
 mod chart_axis_tick_labels;
+#[path = "suites/widget_behavior/choice_identity.rs"]
+mod choice_identity;
 #[path = "suites/widget_behavior/closing_modal_focus.rs"]
 mod closing_modal_focus;
 #[path = "suites/widget_behavior/compact_navigation.rs"]
@@ -122,6 +124,8 @@ mod splitter_drag_test_backend;
 mod style_slot_render;
 #[path = "suites/widget_behavior/table_default_columns_render.rs"]
 mod table_default_columns_render;
+#[path = "suites/widget_behavior/table_grid.rs"]
+mod table_grid;
 #[path = "suites/widget_behavior/table_row_gap_render.rs"]
 mod table_row_gap_render;
 #[path = "suites/widget_behavior/table_styles_render.rs"]
@@ -194,12 +198,16 @@ mod command_palette_ranking;
 #[path = "suites/widget_behavior/search_palette_items.rs"]
 mod search_palette_items;
 
+#[path = "suites/widget_behavior/form_controls.rs"]
+mod form_controls;
 #[path = "suites/widget_behavior/keyboard_access.rs"]
 mod keyboard_access;
 #[path = "suites/widget_behavior/responsive_layout.rs"]
 mod responsive_layout;
 #[path = "suites/widget_behavior/rich_content.rs"]
 mod rich_content;
+#[path = "suites/widget_behavior/tab_selection.rs"]
+mod tab_selection;
 #[cfg(feature = "terminal-core")]
 #[path = "suites/widget_behavior/terminal_corpus.rs"]
 mod terminal_corpus;

@@ -2,9 +2,9 @@ use crate::core::context_value::ContextValue;
 use crate::core::element::Element;
 use crate::widgets::{
     Accordion, AccordionItem, Animated, Badge, Canvas, CanvasItem, Center, ContextProvider,
-    DragSource, DraggableTab, DraggableTabBar, DropTarget, EffectScope, Flow, Frame, Graph,
-    GraphNode, Grid, HStack, List, ListItem, Modal, MouseRegion, PanView, Popover, ScrollView,
-    Splitter, StatusBar, Tab, Tabs, ThemeProvider, Tooltip, TreeNode, VStack, ZStack,
+    DragSource, DraggableTab, DraggableTabBar, DropTarget, EffectScope, Field, Flow, Form, Frame,
+    Graph, GraphNode, Grid, HStack, List, ListItem, Modal, MouseRegion, PanView, Popover,
+    ScrollView, Splitter, StatusBar, Tab, Tabs, ThemeProvider, Tooltip, TreeNode, VStack, ZStack,
 };
 
 /// Connects a builder's child method to [`ui!`](crate::ui) and [`rsx!`](crate::rsx).
@@ -61,6 +61,7 @@ macro_rules! convertible_children {
 convertible_children! {
     many:
     Flow => child(Element),
+    Form => child(Element),
     Grid => child(Element),
     HStack => child(Element),
     ScrollView => child(Element),
@@ -82,6 +83,7 @@ convertible_children! {
     DragSource => child,
     DropTarget => child,
     EffectScope => child,
+    Field => child,
     Frame => child,
     Modal => child,
     MouseRegion => child,

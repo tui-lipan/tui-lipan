@@ -57,6 +57,7 @@ controlled overlay closed.
 | `title_style` | `Style` | Title style |
 
 ```rust
+// Fragment. See examples/modal_animation.rs.
 if ctx.state.show_confirm {
     Modal::new().title("Confirm Delete")
         .dismiss_on_click_outside(false)
@@ -91,7 +92,7 @@ Modal::new().title("Commands")
     .reserve_height(Length::Percent(50)) // center a 50%-tall band; top-align in it
     .max_height(Length::Percent(75))   // ...but never grow past 75% of the viewport
     .padding(0)
-    .child(palette)
+    .child(SearchPalette::<String>::new())
 ```
 
 Without `reserve_height`, the modal re-centers by its actual height, so a
@@ -168,6 +169,7 @@ Toasts use `ctx.toast()` - no view tree setup required.
 **App configuration:**
 
 ```rust
+// Fragment. See examples/showcase.rs.
 App::new()
     .toast_placement(ToastPlacement::BottomEnd)  // default
     .toast_gap(1)
@@ -178,6 +180,7 @@ App::new()
 **Showing toasts:**
 
 ```rust
+// Fragment. See examples/showcase.rs.
 fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
     match msg {
         Msg::SaveSuccess => {
@@ -351,6 +354,7 @@ inherit ScrollView clipping from the overlay's declaration site.
 |------|------|-------------|
 | `trigger` | `Element` | The trigger element |
 | `content` | `Element` | Popover content |
+| `anchor_table_cursor` | `bool` | Anchor to the visible cursor cell of a direct `Table` trigger. Requests closure when that cell leaves view. Default `false`. |
 | `open` | `bool` | Controlled open state |
 | `scope` | `OverlayScope` | `RootPortal` (default) or `Local` |
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup lifecycle timing and custom effects; keep the widget mounted and change `open` |
@@ -398,7 +402,7 @@ Only a tooltip that waited for its delay fades in.
 Popover::new()
     .trigger(Button::new("Options"))
     .content(Text::new("Popup content"))
-    .open(show_options)
+    .open(true)
     .animation(VisibilityAnimation::new())
 ```
 
@@ -441,6 +445,8 @@ does not open the small tooltips of nearby controls at once. With a zero `skip_d
 card in a list waits for its delay:
 
 ```rust
+use std::time::Duration;
+
 let cards = TooltipConfig::new()
     .delay(Duration::from_secs(1))
     .warmup_group("hover-cards")
@@ -476,6 +482,7 @@ and to widgets that show tooltips for parts of themselves, such as
 [`DocumentView::tooltips`](display.md#tooltips), so they all open and look alike.
 
 ```rust
+// Fragment. See examples/showcase.rs.
 Tooltip::new("This button saves your work")
     .auto(true)
     .delay(Duration::from_millis(800))
@@ -503,6 +510,7 @@ Here the trigger opens it with click, Enter or Space. Handle `Msg::Help(false)`
 by clearing `help_open` on either dismissal path.
 
 ```rust
+// Fragment. See examples/search_palette_hub.rs.
 Popover::new()
     .trigger(Button::new("Help").on_click(ctx.link().callback(|_| Msg::Help(true))))
     .open(ctx.state.help_open)
@@ -523,7 +531,9 @@ Collapsible content sections.
 | Prop | Type | Description |
 |------|------|-------------|
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in reversible section reveal and height reflow |
-| `exclusive` | `bool` | Only one section open at a time |
+| `exclusive` | `bool` | Show the first expanded section only, default false |
+| `expansion` | `AccordionExpansion` | Optional controlled ID set, overrides legacy flags |
+| `on_expansion` | `Callback<AccordionExpansionEvent>` | Proposal with ID, index and next expansion |
 | `gap` | `u16` | Gap between sections |
 | `padding` | `impl Into<Padding>` | Outer padding |
 | `border` | `bool` | Section border |
@@ -536,30 +546,39 @@ Collapsible content sections.
 | `content_padding` | `impl Into<Padding>` | Content area padding |
 | `content_border` | `bool` | Content area border |
 | `content_style` | `Style` | Content area style |
-| `expanded_icon` | `char` | Expanded section icon |
-| `collapsed_icon` | `char` | Collapsed section icon |
+| `expanded_icon` | `impl Into<Arc<str>>` | Expanded section icon |
+| `collapsed_icon` | `impl Into<Arc<str>>` | Collapsed section icon |
 | `disabled_style` | `Style` | Style when disabled |
 | `focusable` | `bool` | Whether accordion headers can accept focus (default: `false`) |
 | `tab_stop` | `bool` | Include focusable headers in sequential Tab traversal (default: `true`) |
 | `on_focus` / `on_blur` | `Callback<()>` | Header focus gained / lost |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
-| `on_toggle` | `Callback<AccordionEvent>` | Section toggle event |
+| `on_toggle` | `Callback<usize>` | Section index requested by click, Space or Enter |
+
+With `exclusive(true)` the first `AccordionItem::expanded(true)` wins in display
+order. Commit an `on_toggle` request by clearing the previous flag and setting the
+requested flag, or clearing it too when closing the current section. Remove
+`exclusive(true)` to keep multiple flags open. Opt into keyboard headers with
+`focusable(true)`. Disabled headers skip activation.
+
+For dynamic sections, use `AccordionItem::id(impl Into<ItemId>)` and supply
+`AccordionExpansion::Single(Option<ItemId>)` or `Multi(BTreeSet<ItemId>)`.
+Return the proposed `event.next` on the next render to commit. A multi proposal
+keeps IDs that are currently filtered out. Unidentified and duplicate sections
+stay collapsed and disabled in ID mode. The framework diagnoses duplicate IDs
+and mixing expansion with `exclusive` or individual `expanded` flags.
+See `cargo run --example visibility_animation`.
 
 ```rust
-Accordion::new()
-    .exclusive(true)
-    .item(AccordionItem::new(
-        "Section 1",
-        Text::new("Content for section 1").into()
-    ))
-    .item(AccordionItem::new(
-        "Section 2",
-        Text::new("Content for section 2").into()
-    ))
-```
+use tui_lipan::{Accordion, AccordionExpansion, AccordionItem, Text};
 
----
+let sections = Accordion::new()
+    .focusable(true)
+    .expansion(AccordionExpansion::Single(Some("one".into())))
+    .item(AccordionItem::new("Section 1", Text::new("First body")).id("one"))
+    .item(AccordionItem::new("Section 2", Text::new("Second body")).id("two"));
+```
 
 `Accordion::animation(VisibilityAnimation::new())` uses `Animated::visibility` to retain closing
 section content, disable its input immediately, and reflow its height with visibility progress.
@@ -607,6 +626,7 @@ description or keybinding hint.
 | `title_alignment` | `Align` | Title alignment |
 
 ```rust
+// Fragment. See examples/command_palette.rs.
 fn init(&mut self, ctx: &mut Context<Self>) -> Update {
     let link = ctx.link().clone();
     ctx.register_command(
@@ -720,13 +740,16 @@ Scores are zero and match highlights are empty. Group chrome follows the usual
 `preserve_groups` rule; set it to `true` to retain headers with a non-empty query.
 The caller must discard stale server responses.
 
-```rust,ignore
+```rust
+use std::sync::Arc;
 use tui_lipan::SearchMatchMode;
 
-SearchPalette::new()
-    .items(results)
-    .match_mode(SearchMatchMode::External)
-    .on_query_change(start_search)
+fn remote(results: Vec<SearchItem<u64>>, start_search: Callback<Arc<str>>) -> SearchPalette<u64> {
+    SearchPalette::new()
+        .items(results)
+        .match_mode(SearchMatchMode::External)
+        .on_query_change(start_search)
+}
 ```
 
 You can also add hidden aliases with `SearchItem::alias(...)` or
@@ -900,7 +923,7 @@ for rows whose work is still running:
 ```rust
 use tui_lipan::{ItemDescription, ListSymbolPosition};
 
-SearchItem::new("Deploy", value).description(
+SearchItem::new("Deploy", 1).description(
     ItemDescription::new()
         .left("building")
         .spinner(Spinner::new())
@@ -926,10 +949,12 @@ Use `item_status(...)` for symbol-column status indicators without replacing the
 default renderer:
 
 ```rust
+use std::sync::Arc;
+
 SearchPalette::new()
-    .items(items)
+    .items([SearchItem::new("Upload", true)])
     .item_status(Arc::new(|item, _highlight| {
-        is_working(&item.value).then(|| Spinner::new().into())
+        item.value.then(|| Spinner::new().into())
     }))
 ```
 
@@ -937,10 +962,12 @@ Use `item_gutter(...)` when a row-local leading adornment needs its own extra
 column instead of the selection/status symbol column:
 
 ```rust
+use std::sync::Arc;
+
 SearchPalette::new()
-    .items(items)
+    .items([SearchItem::new("Upload", true)])
     .item_gutter(Arc::new(|item, _highlight| {
-        is_working(&item.value).then(|| Spinner::new().into())
+        item.value.then(|| Spinner::new().into())
     }))
 ```
 
@@ -1039,7 +1066,7 @@ Review any fixed thresholds in custom scoring callbacks when upgrading.
   use tui_lipan::SearchMatchMode;
 
   SearchPalette::new()
-      .items(items)
+      .items([SearchItem::new("Open", 1)])
       .match_mode(SearchMatchMode::Hybrid)
   ```
 
@@ -1058,6 +1085,7 @@ layout meets your needs.
 **As a modal overlay** - wrap in `Modal` and set `on_close`/size there:
 
 ```rust
+// Fragment. See examples/search_palette_hub.rs.
 use std::sync::Arc;
 use tui_lipan::SearchEntry;
 
@@ -1094,7 +1122,7 @@ if ctx.state.show_palette {
 Frame::new()
     .title("Search")
     .border(true)
-    .child(SearchPalette::<Arc<str>>::new().items(my_items))
+    .child(SearchPalette::new().items([SearchItem::new("Open", 1)]))
 ```
 
 ---
@@ -1106,6 +1134,7 @@ The trigger owns opening. Store the open flag in app state, set it from a
 button or context-click callback and clear it in `on_close`.
 
 ```rust
+// Fragment. See examples/showcase.rs.
 ContextMenu::new(
     Button::new("Options").on_click(ctx.link().callback(|_| Msg::ToggleMenu))
 )

@@ -264,8 +264,9 @@ pub(crate) fn render_tabs(
             tab_effects.push((tab_rect, tab.effects.as_slice()));
         }
 
-        let is_tab_hovered =
-            hovered_x.is_some_and(|hx| hx >= start_x && hx < start_x.saturating_add(seg_w));
+        let disabled = disabled || !tab.selectable();
+        let is_tab_hovered = !disabled
+            && hovered_x.is_some_and(|hx| hx >= start_x && hx < start_x.saturating_add(seg_w));
         let is_active = selected == Some(idx);
         let tab_style = resolve_tabs_tab_style(
             base_raw_style,

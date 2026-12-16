@@ -33,8 +33,10 @@ cargo run --example markdown_editor_sync --features markdown,syntax-syntect
 | `todo` | Classic todo app: text input, add, toggle, scroll, delete confirmation |
 | `todo_ui` | Same todo app expressed with the `ui!` macro instead of `rsx!` |
 | `dashboard` | Multi-panel dashboard: `Grid`, `Sparkline`, `StatusBar`, `Badge` |
+| [`on_call`](#on-call-incident-desk) | Filter live alerts, sort incidents, inspect a dependency graph and edit an assignment |
 | `process_monitor` | Dense process inspector with metric cards, selectable process table, memory chart, and command bar |
 | `forms` | Form patterns: `Radio`, `Select`, `ComboBox`, `Slider`, `DatePicker` |
+| `booking_form` | Linked calendars, time, numeric drafts, validation commands and focus on errors |
 | `custom_widget` | [Color palette](widgets/custom.md) with intrinsic measurement, clipped drawing, arrow keys and pointer selection |
 | `form_validation` | Login-style validation: `Validator`, `Input::error(...)`, Enter-to-submit |
 | `mockup` | Dashboard-style layout prototyping with `mockup!` (no `Component` code) |
@@ -46,6 +48,37 @@ cargo run --example markdown_editor_sync --features markdown,syntax-syntect
 | `whack_a_mole` | Whack-a-mole arcade (terminal); same layout and rules as the WASM showcase tab |
 | `opencode_home` | Opencode-inspired home shell layout |
 | `tui-lipan` | Braille logo showcase with Hero/Void/Neon/CRT/Quad visual modes |
+
+---
+
+## On-call incident desk
+
+Run `cargo run --example on_call` for a simulated shift. The
+[example](../examples/on_call.rs) adds an event every two seconds.
+It uses in-memory records and requires no network access or credentials.
+
+1. Press `/`, type `P1` and press Enter. The filter applies to both the
+   incident queue and the live stream. Click **Clear** or press Esc in the queue
+   to remove it.
+2. Use the arrows to choose a row and column. Press Ctrl+Enter or click a
+   header to sort. Sorting by **Events** can move the selected row while
+   new data arrives. The selection follows the incident ID.
+3. Press Enter, double-click a row or choose **Open**. Use Down, Left and
+   Right or click a dependency to inspect its status. Below 100 columns the
+   record replaces the queue. Choose **Back** or press Esc to return.
+4. Press `E` or choose **Edit owner**. Enter a name of up to 16 characters.
+   Enter saves, and Esc cancels. The draft stays with the open record.
+5. Press `P` or choose **Pause** to freeze the event stream. Selecting an event
+   also pauses the stream. Enter opens the selected incident. **Resume**
+   catches up with the live buffer. The queue keeps receiving events throughout.
+
+Press `Q` outside a text field to exit. To inspect the layout, capture one viewport
+at a time and allow the asynchronous log filter to finish.
+
+```bash
+TUI_LIPAN_SNAPSHOT=on-call.png TUI_LIPAN_SNAPSHOT_VIEWPORTS=120x30 \
+  TUI_LIPAN_SNAPSHOT_SCRIPT="sleep:300; key:enter; key:down" cargo snap on_call
+```
 
 ---
 

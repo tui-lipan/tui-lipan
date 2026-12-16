@@ -70,6 +70,10 @@ never add stops or steal focus.
 
 ### Disabled Widgets
 
+For a disabled option inside a choice widget, the group can still receive
+focus. Radio uses the first enabled option as its tab stop when the checked
+one is disabled. Assign distinct `focus_key` values to repeated groups.
+
 `.disabled(true)` removes a widget from focus entirely: it is not a tab stop, click-to-focus
 skips it, and `ctx.request_focus(key)` will not land on it. A disabled widget refuses every key,
 so holding focus would strand keyboard users on a dead stop. Disabling the currently focused
@@ -282,6 +286,11 @@ explicit focus requests are applied normally rather than deferred.
 The results accept pointer input and stay out of Tab traversal. Use the input’s
 `on_key` to override [dropdown navigation](keybindings.md#dropdown-navigation).
 
+To edit a table cell, anchor a capturing popover with
+`Popover::anchor_table_cursor(true)`. The [table grid example](../examples/table_grid.rs)
+requests focus by key for its editor and returns focus to the table after
+save, Escape or anchor dismissal.
+
 ## Widget Focus Controls
 
 `Accordion`, `Button`, `Checkbox`, `CustomWidget`, `DocumentView`, `DragSource`, `DraggableTabBar`, `FileTree`, `Flowchart`, `HexArea`, `Hyperlink`, `Input`, `KeyCapture`, `List`, `ManagedTerminal`, `PanView`, `SearchPalette`, `SequenceDiagram`, `Slider`, `Splitter`, `StateDiagram`, `Table`,
@@ -441,3 +450,10 @@ After the focused widget declines pasted text, `Component::on_paste` receives it
 in the owning component, then its ancestors. Editable children keep normal paste
 handling. The hook sees current focus, and `KeyUpdate::handled` stops bubbling.
 See [paste routing](components.md#paste-routing) for an editor-opening example.
+
+## Focus in dynamic collections
+
+Both tab strips retain focus on the strip when a controlled ID disappears.
+An enabled fixed document can still receive selection. Actions and disabled items
+are skipped by navigation. Each focusable accordion header is its own stop.
+A collapsing body releases focus as exit begins. See the [focused widget keys](keybindings.md#focused-tabs-and-section-headers).

@@ -320,6 +320,11 @@ figures above show what it would take to drop it.
 
 Bitflag-style key set for `PanView`: `NONE`, `ARROWS`, `VIM`, and `DEFAULT` (`ARROWS | VIM`). Combine sets with `|` and test with `.contains(...)`. `VIM` includes `h/j/k/l` cardinal panning.
 
+### `TableSortDirection`
+
+Use `Ascending` or `Descending` with `TableSort::new(column_id, direction)` for the
+[controlled table header](widgets/data.md#controlled-data-grid).
+
 ### `ScrollKeymap`
 
 Bitflag-style key set for `scroll_keys(...)` on `ScrollView`, `List`, `Table`, `Tree`, and `FileTree`. Selection widgets move their selection with these keys; `ScrollView` moves its viewport. Ctrl, Alt, and Super chords never match.
@@ -1155,6 +1160,19 @@ style directly.
 | `SpinnerSpeed::Fast` | Approx. 50 ms per frame |
 | `SpinnerSpeed::Custom { frame_ms }` | Custom milliseconds per frame, quantized to the runtime spinner tick |
 
+### `ItemId`
+
+`ItemId::Text(Arc<str>)` and `ItemId::Number(u64)` are distinct even when
+their displayed strings match. Convert from strings, `Arc<str>`, `u64` or
+`usize`. IDs are local to the collection. Use `automation_id` separately.
+
+### `AccordionExpansion`
+
+| Variant | Meaning |
+|---|---|
+| `Single(Option<ItemId>)` | Open one section or none |
+| `Multi(BTreeSet<ItemId>)` | Open each section whose unique ID belongs to the set |
+
 ### `DraggableTabKind`
 
 | Variant | Description |
@@ -1224,6 +1242,16 @@ How a `DragPreview::Element` tracks the pointer. The enum is exhaustive.
 | `ButtonVariant::Bracket` | `[ Label ]` **(default)** | `Button::new("Label")` |
 | `ButtonVariant::Filled` | Background-filled (no brackets) | `Button::filled("Label")` |
 | `ButtonVariant::Outlined` | Border-only (no background) | `Button::outlined("Label")` |
+
+### `NumberInputAction` and `Weekday`
+
+`NumberInputAction` distinguishes `Edit`, `Submit`, `Blur`, `Step` and `Cancel`.
+The event retains the last accepted value when an edit or validation attempt
+does not commit. See [NumberInput](widgets/input.md#numberinput).
+
+`Weekday` runs from `Sunday` through `Saturday`. `Weekday::ALL` gives the
+input order for localized labels. Use [DatePicker](widgets/input.md#datepicker)
+to choose the first displayed column.
 
 ### `CheckboxVariant`
 
@@ -1311,6 +1339,14 @@ eligible registry entries in category order.
 | `SearchMatchMode::External` | Display caller-filtered results in source order. Ignore query, priority, and match cap; no local scoring or highlights. |
 | `SearchMatchMode::Fuzzy` | Built-in fuzzy matching across label, aliases, and description; label matches outrank synonym-only alias hits **(default)** |
 | `SearchMatchMode::Hybrid` | Exact/prefix/word-prefix/substring/fuzzy tiers evaluated independently per field (label, aliases, description, right-hand hint) and ranked in that priority order; any label hit outranks a synonym-only alias hit; weak scattered fuzzy matches are quality-gated and rejected. See `docs/widgets/overlays.md` (Matching config). |
+
+### `ComboBoxCustomValue`
+
+`ComboBox::custom_value_policy` controls Enter. `Never` (default) accepts only
+an enabled suggestion. `WhenNoSelection` accepts nonempty query text if there
+is no active suggestion. `PreferQuery` commits nonempty query text even with
+a match. An empty query can still commit an active suggestion. Clicking a row
+always chooses that enabled option.
 
 ### `MultiSelectDescriptionPlacement`
 

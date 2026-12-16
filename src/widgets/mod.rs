@@ -34,6 +34,7 @@ mod center;
 mod center_pin;
 mod chart;
 mod checkbox;
+mod choice;
 mod class_diagram;
 mod combo_box;
 mod command_palette;
@@ -54,6 +55,7 @@ mod er_diagram;
 mod file_tree;
 mod flow;
 mod flowchart;
+mod form;
 mod frame;
 mod gantt_diagram;
 mod graph;
@@ -72,8 +74,10 @@ pub(crate) mod log_view;
 #[cfg(feature = "terminal-core")]
 mod managed_terminal;
 mod marquee;
+mod number_input;
 pub use label::LabelPresentation;
 pub use marquee::{Marquee, MarqueeDirection, MarqueeRepeat, MarqueeTrigger};
+mod item_ids;
 mod modal;
 mod mouse_region;
 mod multi_select;
@@ -109,6 +113,7 @@ pub(crate) use terminal::presentation;
 mod text;
 mod text_area;
 pub(crate) mod theme_provider;
+mod time_picker;
 pub(crate) mod toast;
 mod tooltip;
 mod tree;
@@ -131,7 +136,7 @@ pub(crate) use text_area::text_area_visual_line_for_cursor;
 
 // Public re-exports.
 pub use crate::utils::matcher::{CaseMatching, Normalization};
-pub use accordion::{Accordion, AccordionItem};
+pub use accordion::{Accordion, AccordionExpansion, AccordionExpansionEvent, AccordionItem};
 pub use animated::Animated;
 pub use ascii_canvas::animation::{
     AnimationFrame, AsciiPlayback, FrameParseError, FrameSequence, FrameSequenceBuilder,
@@ -147,11 +152,12 @@ pub use center::Center;
 pub use center_pin::CenterPin;
 pub use chart::{Chart, ChartAxis, ChartSeries, ChartSeriesMode, ChartThreshold};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxState, CheckboxVariant};
+pub use choice::{Choice, ChoiceEvent};
 pub use class_diagram::{
     ClassDiagram, ClassDiagramTheme, ClassMember, ClassRelation, ClassRelationKind, ClassSpec,
     ClassVisibility,
 };
-pub use combo_box::{ComboBox, ComboBoxCommitEvent};
+pub use combo_box::{ComboBox, ComboBoxCommitEvent, ComboBoxCustomValue};
 pub use command_palette::CommandPalette;
 pub use containers::{FocusAccordion, FocusScope, FocusSizing, HStack, TabVariant, VStack};
 pub use context_menu::{
@@ -159,7 +165,9 @@ pub use context_menu::{
 };
 pub use context_provider::ContextProvider;
 pub use custom::{CustomCanvas, CustomWidget};
-pub use date_picker::{DateEvent, DatePicker};
+pub use date_picker::{
+    CalendarLocale, DateEvent, DatePicker, DateRangeEvent, DateRangePicker, Weekday,
+};
 #[cfg(feature = "diff-view")]
 pub(crate) use diff_view::{
     DiffColorStrategy, DiffContextSeparatorClickConfig, DiffDocumentFormatter, DiffLineClickConfig,
@@ -210,7 +218,7 @@ pub use draggable_tab_bar::{
     DraggableTabBarOverflow, DraggableTabBarVariant, DraggableTabCloseEvent,
     DraggableTabDragEndEvent, DraggableTabDragOutsideEvent, DraggableTabDragPayload,
     DraggableTabDragStartEvent, DraggableTabHitPart, DraggableTabKind, DraggableTabReorderEvent,
-    DraggableTabTransferEvent,
+    DraggableTabReorderIdEvent, DraggableTabTransferEvent, DraggableTabTransferIdEvent,
 };
 pub use effect_scope::EffectScope;
 pub use er_diagram::{ErAttribute, ErCardinality, ErDiagram, ErDiagramTheme, ErEntity, ErRelation};
@@ -227,6 +235,7 @@ pub use flowchart::{
     FlowchartItemEvent, FlowchartItemPath, FlowchartNodeEvent, FlowchartNodeId,
     FlowchartSubgraphEvent, FlowchartTheme, NodeShape,
 };
+pub use form::{Field, Form, FormState, ValidationTicket};
 pub use frame::{
     BorderLabels, BorderMergeMode, DecorationGlyph, DecorationPlacement, EdgeDecoration, Frame,
     FrameLabel, TabEdge,
@@ -254,7 +263,9 @@ pub use list::{
     List, ListConfig, ListEvent, ListHoverEvent, ListItem, ListItemGutter, ListItemLine,
     ListItemRole, ListItemStatus, ListRowView, ListSymbolPosition, ListTruncation,
 };
-pub use log_view::{LogBuffer, LogEntry, LogFilterMode, LogLevel, LogView, LogViewEvent};
+pub use log_view::{
+    LogBuffer, LogEntry, LogEntryId, LogFilterMode, LogLevel, LogView, LogViewEvent,
+};
 #[cfg(feature = "terminal-core")]
 pub use managed_terminal::{
     ManagedTerminal, ManagedTerminalHandle, ManagedTerminalProps, ManagedTerminalStatus,
@@ -265,6 +276,7 @@ pub use multi_select::{
     MultiSelect, MultiSelectChangeEvent, MultiSelectCommitEvent, MultiSelectDescriptionOverflow,
     MultiSelectDescriptionPlacement, MultiSelectItem, MultiSelectToggleEvent,
 };
+pub use number_input::{NumberInput, NumberInputAction, NumberInputEvent, NumberInputState};
 pub use pagination::{
     PaginationAction, PaginationBar, PaginationButtonOverrides, PaginationInfo, PaginationLabels,
     PaginationState,
@@ -315,9 +327,11 @@ pub use state_diagram::{
 };
 pub use status_bar::{StatusBar, StatusBarItemSize};
 pub use table::{
-    ColumnWidth, Table, TableCell, TableDisclosureState, TableEvent, TableRow, TableRowRole,
+    ColumnWidth, Table, TableCell, TableCellEvent, TableColumn, TableDisclosureState, TableEvent,
+    TableHeaderEvent, TableResizeEvent, TableRow, TableRowEvent, TableRowRole, TableSort,
+    TableSortDirection,
 };
-pub use tabs::{Tab, Tabs, TabsEvent, TabsOverflow};
+pub use tabs::{Tab, TabIdEvent, Tabs, TabsEvent, TabsOverflow};
 pub(crate) use tabs::{tab_divider_width, tab_segment_width, tab_width_budgets};
 #[cfg(feature = "terminal-core")]
 pub use terminal::TerminalEngineKind;
@@ -375,6 +389,7 @@ pub(crate) use text_area::{
     text_area_virtual_text_hash,
 };
 pub use theme_provider::ThemeProvider;
+pub use time_picker::{TimeOfDay, TimePicker};
 
 #[cfg(feature = "syntax-lipan")]
 pub use text_area::LipanSyntax;

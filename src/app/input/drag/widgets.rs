@@ -341,6 +341,11 @@ pub(crate) fn handle_draggable_tab_bar_drag(
     }
 
     if can_transfer {
+        let incoming_id = match &tree.node(drag.id).kind {
+            NodeKind::DraggableTabBar(bar) => bar.tabs.get(drag.current_index)?.id.clone(),
+            _ => None,
+        };
+        let selection = target_bar.incoming_selection(incoming_id);
         let to_index = crate::widgets::draggable_tab_bar::transfer_insertion_index(
             &target_bar.tabs,
             &target_disp_opts,
@@ -376,7 +381,7 @@ pub(crate) fn handle_draggable_tab_bar_drag(
                 drag.pending_id = target_id;
                 drag.pending_bar_id = target_bar.bar_id.clone();
                 drag.pending_index = to_index;
-                drag.pending_on_change = target_bar.on_select.clone();
+                drag.pending_on_change = selection.clone();
                 drag.on_transfer = target_bar.on_transfer.clone().or(drag.on_transfer);
 
                 Some(DraggableTabBarDragStep {
@@ -384,7 +389,7 @@ pub(crate) fn handle_draggable_tab_bar_drag(
                     event: Some(DraggableTabDragEvent::Transfer {
                         event,
                         on_transfer,
-                        on_change: target_bar.on_select.clone(),
+                        on_change: selection,
                     }),
                     dirty: true,
                 })
@@ -393,7 +398,7 @@ pub(crate) fn handle_draggable_tab_bar_drag(
                 drag.pending_id = target_id;
                 drag.pending_bar_id = target_bar.bar_id.clone();
                 drag.pending_index = to_index;
-                drag.pending_on_change = target_bar.on_select.clone();
+                drag.pending_on_change = selection;
                 Some(DraggableTabBarDragStep {
                     drag,
                     event: None,

@@ -45,6 +45,21 @@ impl TabsNode {
 }
 
 impl WidgetNode for TabsNode {
+    fn hit_test_refinement(&self, x: i16, y: i16, rect: crate::Rect) -> Option<bool> {
+        let inner = rect.inner(self.border, self.padding);
+        if y != inner.y || !inner.contains(x, y) || !self.tabs.iter().any(|tab| tab.disabled) {
+            return None;
+        }
+        let index = Tabs::index_at_col(
+            &self.tabs,
+            self.divider,
+            self.overflow,
+            inner.w as usize,
+            (x - inner.x) as usize,
+        )?;
+        (!self.tabs[index].selectable()).then_some(false)
+    }
+
     fn has_secondary_click(
         &self,
         button: crate::core::event::MouseButton,
@@ -104,6 +119,7 @@ impl WidgetNode for TabsNode {
             inner.w as usize,
             (x - inner.x) as usize,
         )
+        .filter(|&i| self.tabs[i].selectable())
         .map(|_| crate::PointerShape::Pointer)
     }
 
@@ -124,7 +140,10 @@ impl WidgetNode for TabsNode {
             usize::from(inner.w),
             col,
         )?;
-        self.tabs.get(index)?.pointer_shape
+        self.tabs
+            .get(index)
+            .filter(|tab| tab.selectable())?
+            .pointer_shape
     }
 
     fn is_disabled(&self) -> bool {

@@ -14,6 +14,8 @@ pub struct PopoverNode {
     pub open: bool,
     pub(crate) animation: Option<crate::animation::VisibilityAnimationState>,
     pub(crate) chrome: Option<OverlayChrome>,
+    /// Controlled value and availability, independent of the popup cursor.
+    pub(crate) committed: Option<(std::sync::Arc<str>, bool)>,
     /// Whether content is rendered inline or via root overlay pipeline.
     pub scope: OverlayScope,
     /// Whether the root overlay captures and traps focus.

@@ -1,14 +1,60 @@
 //! Accordion types.
 
+use crate::ItemId;
 use crate::core::element::Element;
+use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// Application-controlled set of expanded sections.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccordionExpansion {
+    /// At most one open section.
+    Single(Option<ItemId>),
+    /// Independently open sections.
+    Multi(BTreeSet<ItemId>),
+}
+
+impl AccordionExpansion {
+    pub(super) fn contains(&self, id: &ItemId) -> bool {
+        match self {
+            Self::Single(open) => open.as_ref() == Some(id),
+            Self::Multi(open) => open.contains(id),
+        }
+    }
+
+    pub(super) fn toggled(&self, id: &ItemId) -> Self {
+        match self {
+            Self::Single(_) => Self::Single((!self.contains(id)).then(|| id.clone())),
+            Self::Multi(open) => {
+                let mut next = open.clone();
+                if !next.remove(id) {
+                    next.insert(id.clone());
+                }
+                Self::Multi(next)
+            }
+        }
+    }
+}
+
+/// Proposed expansion after activating a section header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AccordionExpansionEvent {
+    /// Activated section.
+    pub id: ItemId,
+    /// Position in the displayed order.
+    pub index: usize,
+    /// Proposed controlled value. Pass it back to commit the change.
+    pub next: AccordionExpansion,
+}
 
 /// An accordion section.
 #[derive(Clone)]
 pub struct AccordionItem {
     pub(crate) title: Arc<str>,
     pub(crate) content: Element,
-    pub(crate) expanded: bool,
+    pub(crate) expanded: Option<bool>,
+    pub(crate) id: Option<ItemId>,
     pub(crate) disabled: bool,
 }
 
@@ -18,9 +64,16 @@ impl AccordionItem {
         Self {
             title: title.into(),
             content: content.into(),
-            expanded: false,
+            expanded: None,
+            id: None,
             disabled: false,
         }
+    }
+
+    /// Set the stable identity for controlled expansion and retained section state.
+    pub fn id(mut self, id: impl Into<ItemId>) -> Self {
+        self.id = Some(id.into());
+        self
     }
 
     /// Set content element.
@@ -31,7 +84,7 @@ impl AccordionItem {
 
     /// Set expanded state.
     pub fn expanded(mut self, expanded: bool) -> Self {
-        self.expanded = expanded;
+        self.expanded = Some(expanded);
         self
     }
 
