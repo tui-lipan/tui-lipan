@@ -63,7 +63,7 @@ When it fires the latest size applies, even during a continuous drag. Set
 
 ### Manual start and restart
 
-Run `cargo run --example managed_terminal --features terminal-native`. Select
+Run `cargo run --example managed_terminal --features terminal-rust`. Select
 **Start** with Enter or a click. **Restart** replaces the child while it is
 running. Focus the pane and press Enter to let the child finish. The example
 runs a copy of itself so it works without a particular shell.
