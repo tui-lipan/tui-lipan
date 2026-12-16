@@ -797,6 +797,12 @@ VStack::new()
 
 ## DiffView *(requires feature `diff-view`)*
 
+Content comparisons use [lipan-diff](https://github.com/tui-lipan/lipan-diff)
+for line alignment and word highlights. Patch input keeps the supplied hunks
+and line numbers. Repetitive files can have several valid alignments, so
+prefer source line numbers over rendered row indices for saved annotations.
+
+
 Diff viewer with pluggable backends:
 
 - `DiffViewBackend::TextArea` (default) - supports editable mode

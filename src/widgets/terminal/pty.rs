@@ -8,25 +8,9 @@ use std::sync::{
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use lipan_pty::{Child as PtyChild, ChildKiller, Command as CommandBuilder, Master, PtySize};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-#[cfg(unix)]
-use std::process::Command as CommandBuilder;
-
-#[cfg(unix)]
-use lipan_pty::{
-    Child as PtyChild, ChildKiller, Master as TerminalPtyBackend, Master as PtyWriter, PtySize,
-};
-#[cfg(not(unix))]
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-#[cfg(not(unix))]
-type TerminalPtyBackend = Box<dyn portable_pty::MasterPty + Send>;
-#[cfg(not(unix))]
-type PtyWriter = Box<dyn Write + Send>;
-#[cfg(not(unix))]
-type ChildKiller = Box<dyn portable_pty::ChildKiller + Send + Sync>;
-#[cfg(not(unix))]
-type PtyChild = Box<dyn portable_pty::Child + Send + Sync>;
 
 #[cfg(all(test, feature = "terminal-rust", any(unix, windows)))]
 mod native_tests;
@@ -158,14 +142,6 @@ fn default_shell_command() -> String {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| "/bin/sh".to_string())
     }
-}
-
-#[cfg(windows)]
-fn prime_conpty_cursor(writer: &mut dyn Write) -> std::io::Result<()> {
-    // portable-pty 0.9 enables PSEUDOCONSOLE_INHERIT_CURSOR. Satisfy its initial DSR before
-    // CreateProcessW, because another ConPTY request can otherwise wait for the cursor reply.
-    writer.write_all(b"\x1b[1;1R")?;
-    writer.flush()
 }
 
 /// Environment markers that advertise an enclosing terminal multiplexer.
@@ -503,12 +479,9 @@ impl ExitSync {
 }
 
 struct TerminalPtyInner {
-    backend: Mutex<TerminalPtyBackend>,
-    writer: Mutex<Option<PtyWriter>>,
-    #[cfg(unix)]
+    backend: Mutex<Master>,
+    writer: Mutex<Option<Master>>,
     killer: ChildKiller,
-    #[cfg(not(unix))]
-    killer: Mutex<ChildKiller>,
     reader_thread: Mutex<Option<JoinHandle<()>>>,
     /// Orders `Exited` behind the child's final output; see [`ExitSync`].
     exit: ExitSync,
@@ -579,41 +552,20 @@ impl TerminalPty {
         on_event: impl Fn(TerminalPtyEvent) + Send + Sync + 'static,
     ) -> Result<Self, TerminalPtyError> {
         let size = pty_size(config.cols, config.rows, config.cell);
+        let (master, slave) =
+            lipan_pty::open(size).map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
         #[cfg(unix)]
-        let (master, slave, reader, writer) = {
-            let (master, slave) =
-                lipan_pty::open(size).map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
-            if !config.flow_control {
-                slave
-                    .set_flow_control(false)
-                    .map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
-            }
-            let reader = master
-                .try_clone()
-                .map_err(|err| TerminalPtyError::Reader(err.to_string()))?;
-            let writer = master
-                .try_clone()
-                .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
-            (master, slave, reader, writer)
-        };
-        #[cfg(not(unix))]
-        let (master, slave, reader, writer) = {
-            let pair = native_pty_system()
-                .openpty(size)
+        if !config.flow_control {
+            slave
+                .set_flow_control(false)
                 .map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
-            let reader = pair
-                .master
-                .try_clone_reader()
-                .map_err(|err| TerminalPtyError::Reader(err.to_string()))?;
-            let mut writer = pair
-                .master
-                .take_writer()
-                .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
-            #[cfg(windows)]
-            prime_conpty_cursor(&mut *writer)
-                .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
-            (pair.master, pair.slave, reader, writer)
-        };
+        }
+        let reader = master
+            .try_clone()
+            .map_err(|err| TerminalPtyError::Reader(err.to_string()))?;
+        let writer = master
+            .try_clone()
+            .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
 
         let mut builder = CommandBuilder::new(config.command.as_ref());
         for arg in config.args {
@@ -626,24 +578,12 @@ impl TerminalPty {
             &config.env,
         );
         if let Some(cwd) = config.cwd {
-            #[cfg(unix)]
             builder.current_dir(cwd.as_ref());
-            #[cfg(not(unix))]
-            builder.cwd(cwd.as_ref());
         }
-        #[cfg(unix)]
         let mut child = slave
             .spawn(builder)
             .map_err(|err| TerminalPtyError::Spawn(err.to_string()))?;
-        #[cfg(not(unix))]
-        let mut child = slave
-            .spawn_command(builder)
-            .map_err(|err| TerminalPtyError::Spawn(err.to_string()))?;
-
-        #[cfg(unix)]
         let (pid, killer) = (Some(child.id()), child.killer());
-        #[cfg(not(unix))]
-        let (pid, killer) = (child.process_id(), Mutex::new(child.clone_killer()));
         let inner = Arc::new(TerminalPtyInner {
             backend: Mutex::new(master),
             writer: Mutex::new(Some(writer)),
@@ -919,7 +859,7 @@ impl TerminalPty {
         Ok(())
     }
 
-    /// Request graceful process termination.
+    /// Request a hangup on Unix or terminate the session job on Windows.
     pub fn kill(&self) -> std::io::Result<()> {
         if !self.inner.kill_on_drop.load(Ordering::Acquire) {
             return Ok(());
@@ -934,14 +874,9 @@ impl TerminalPty {
         {
             self.inner.killer.hangup()
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            self.inner
-                .killer
-                .lock()
-                .map_err(|_| std::io::Error::other("pty killer lock poisoned"))?
-                .kill()
-                .map_err(|err| std::io::Error::other(err.to_string()))
+            self.inner.killer.kill_group()
         }
     }
 }
@@ -1140,7 +1075,11 @@ fn wait_for_exit_code(child: &mut PtyChild) -> i32 {
         })
     }
     #[cfg(not(unix))]
-    child.wait().map_or(-1, |status| status.exit_code() as i32)
+    child
+        .wait()
+        .ok()
+        .and_then(|status| status.code())
+        .unwrap_or(-1)
 }
 
 /// PTY runtime event.
