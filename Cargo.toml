@@ -39,7 +39,7 @@ exclude = [
 all-features = true
 
 [workspace]
-members = ["crates/lipan-vt", "crates/tui-lipan-macro", "crates/ghostty-vt-sys"]
+members = ["crates/lipan-cli", "crates/lipan-vt", "crates/tui-lipan-macro", "crates/ghostty-vt-sys"]
 # Generated and published on its own; see scripts/package-ghostty-src.sh.
 exclude = ["crates/ghostty-vt-src", "fuzz"]
 
