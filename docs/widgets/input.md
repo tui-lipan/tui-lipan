@@ -1785,3 +1785,156 @@ buttons target the adjacent month, choosing the nearest enabled day to the
 current day number. A fully disabled adjacent month blocks that move.
 Home/End select the first or last enabled day of this month. Apply the same
 bounds and exclusions in any custom header handlers.
+
+## DateRangePicker
+
+Edit an inclusive interval with two linked calendars. Each endpoint has a
+single Tab stop. The start cannot pass the end, and the end cannot precede
+the start. Supply an initially ordered pair with both endpoints enabled.
+The calendars check the endpoints. A disabled day may fall inside a range,
+as when a shop closes on a Sunday between pickup and return.
+
+| Prop | Type | Purpose |
+|------|------|---------|
+| `start` / `end` | `DateEvent` | Controlled endpoint, default 1 January 2024 |
+| `calendar` | `DatePicker` | Shared localization, limits, navigation keys, styles and per-day customization. Border enabled by default. |
+| `labels` | Two `impl Into<Arc<str>>` arguments | Titles, default Start and End |
+| `range_style` | `Style` | Highlight within the interval, default underline |
+| `gap` | `u16` | Space between calendars, default 1 |
+| `stacked` | `bool` | Stack vertically at narrow widths, default false |
+| `on_change` | `Callback<DateRangeEvent>` | Apply both proposed endpoints in the next view |
+
+The range supplies the template's dates, titles and selection callbacks.
+Use `calendar(DatePicker::new().border(true).focus_key("booking"))` to get
+`booking:start` and `booking:end` as the two focus keys.
+
+## TimePicker
+
+`TimeOfDay::new(hour, minute)` returns `None` outside 00:00–23:59. The clock
+uses local wall time with minute precision. Up/Right and Down/Left match
+the plus and minus buttons. PageUp/PageDown move an hour. Home/End reach
+the first or last allowed minute. Stepping skips excluded targets in the
+same increments and stops at day boundaries.
+
+| Prop | Type | Purpose |
+|------|------|---------|
+| `value` | `TimeOfDay` | Current time, default midnight |
+| `min` / `max` | `TimeOfDay` | Inclusive limits |
+| `step` | `u16` | Minute increment, minimum and default 1 |
+| `disabled_time` | `Fn(TimeOfDay) -> bool` | Exclude choices in both directions |
+| `formatter` | `Fn(TimeOfDay) -> String` | Display and accessible time text, default HH:MM |
+| `labels` | Three `impl Into<Arc<str>>` arguments | Accessible names for time, earlier and later |
+| `button` / `nav_buttons` | One or two `Button` arguments | Customize the time button or the two navigation buttons |
+| `style` / `nav_style` / `disabled_style` | `Style` | Time, navigation and disabled styles |
+| `disabled` / `focusable` / `tab_stop` | `bool` | Interaction and focus controls |
+| `focus_key` | `impl Into<Arc<str>>` | Key on the time button |
+| `on_focus` / `on_blur` | `Callback<()>` | Focus change |
+| `on_key` | `KeyHandler` | Runs before navigation |
+| `on_change` | `Callback<TimeOfDay>` | Proposed time after a change |
+
+## Form
+
+Use `Form` to lay out controls and keep a `tui_lipan::FormState` in component
+state. [The booking example](../../examples/booking_form.rs) combines all the
+controls below with a local background validation command. Run it with
+`cargo run --example booking_form` and try `taken` as the booking code.
+
+| Prop | Type | Purpose |
+|------|------|---------|
+| `name` | `impl Into<Arc<str>>` | Accessible name |
+| `child` / `children` | `impl Into<Element>` / iterator of `Element` | Append one child or replace the ordered content |
+| `gap` / `padding` | `u16` / `impl Into<Padding>` | Row gap (default 1) and inner spacing |
+| `style` | `Style` | Group style |
+| `width` / `height` | `Length` | Form dimensions, auto height by default |
+
+For forms taller than the viewport, wrap the group in a
+`ScrollView::new().virtualize(false)` so offscreen inputs remain mounted.
+
+### FormState
+
+1. Register unique names in focus order with `field(name, initial_text)`.
+   Use `validator(name, StringValidator)` for text and
+   `cross_validator(name, Validator<FormState>)` to compare fields through
+   `value(name)`. Rules run on demand. Only read data in cross-field rules
+   to avoid recursive validation.
+2. Build `field_view(name, label)` and pass it a control. `input(name)` returns
+   an `Option<Input>` bound to text, selection and cursor. Route its `on_change`
+   through `apply(name, &event)`. Apply every event, including cursor moves.
+   The return value indicates a text change. Other controls can call
+   `set_value(name, text)`. Store typed dates and numbers in component state.
+3. Call `touch(name)` on blur. `error(name)` returns the first failure.
+   `visible_error(name)` and `field_view` wait until the field is touched.
+   `dirty(name)` compares text to the accepted value. `is_dirty()` checks all
+   fields. A cursor move alone has no effect on dirtiness.
+4. Route Enter or a submit button to the same message. `validate()` touches
+   all fields and returns whether submission can proceed. `is_valid()` checks
+   without touching. Pass `first_invalid()`, when present, to
+   `ctx.request_focus(key)`. Keys default to field names. Use
+   `focus_key(name, key)` to disambiguate repeated forms. Call `mark_clean()`
+   after a successful save or `reset()` to restore accepted text and clear
+   touched and remote state.
+
+For a remote rule, set `require_async(name, true)` and start a check when
+`needs_validation(name)` becomes true. `begin_validation(name)` yields a
+`ValidationTicket` only after local rules pass. Move the ticket and required
+data into a keyed command. Return the ticket and a `Result<(), ValidationError>`
+in a typed message to `finish_validation(ticket, result)`. Keep `FormState`
+and the validator closures on the UI thread. The ticket contains no field text.
+
+A pending check blocks submission. Superseded, repeated and post-reset replies
+are ignored. Use `async_dependencies(name, ["other"])` for a remote rule
+that also reads `other`. Changing either value invalidates the ticket and
+any old result. Use `invalidate(name)` to cancel acceptance explicitly.
+Cancelling the worker itself remains the command owner's responsibility.
+
+## Field
+
+Wrap one control in `Field::new(label)`. The label becomes its accessible
+name unless the control already has one. A direct `Input` or `NumberInput`
+uses the input's native error row and invalid semantics. Other controls get a
+separate live error row. Masked inputs retain their masked semantic value.
+Keep secrets out of the label, hint, validation messages and pending content.
+
+| Prop | Type | Purpose |
+|------|------|---------|
+| `label` | `impl Into<Arc<str>>` | Constructor and accessible name |
+| `child` | `impl Into<Element>` | Control to label |
+| `focus_key` | `impl Into<Key>` | Key applied to the control |
+| `required` | `bool` | Display a marker. Add a matching validation rule in the model. |
+| `required_marker` | `impl Into<Arc<str>>` | Localized suffix including spacing, default `" *"` |
+| `label_style` / `required_style` / `error_style` | `Style` | Style the default label, marker or error message |
+| `label_content` / `help` / `pending_content` | `impl Into<Element>` | Custom visible label including marker, instructions or pending feedback |
+| `error` | `Option<impl Into<Arc<str>>>` | Current error text |
+| `pending` / `reserve_error_row` | `bool` | Show pending content or reserve one row for validation |
+| `width` / `style` | `Length` / `Style` | Width and base style |
+| `gap` / `padding` | `u16` / `impl Into<Padding>` | Child spacing and inner padding |
+
+## NumberInput
+
+Keep a `NumberInputState` in component state. Render `NumberInput::bound(&state)`
+and apply every `NumberInputEvent` through `state.apply(&event)`. The text
+draft accepts partial numbers such as `-` and `1.`, invalid input and pasted
+text. A draft edit leaves `state.value()` unchanged. The control is read-only
+until you provide `on_change`.
+
+Enter and, by default, blur try to parse a finite `f64` with a decimal point,
+check inclusive bounds and run the supplied validator. On failure the draft
+stays editable and `state.error()` holds the error. Escape restores the accepted
+value. Up/Down adjust by one step and PageUp/PageDown by ten. Stepping starts
+from a finite draft, falling back to the accepted value or zero, and clamps
+to bounds before validation. An explicit commit outside the bounds fails.
+
+| Prop | Type | Purpose |
+|------|------|---------|
+| `value` | `impl Into<Option<f64>>` | Constructor accepts a number or `None` for a blank initial draft |
+| `draft` | `impl Into<String>` | Replace the draft without accepting it |
+| `input` | `Input` | Customize the editor, including prefix, suffix, padding, colors and caret. Numeric binding owns the text, error, submit and change callbacks. |
+| `min` / `max` / `step` | `f64` | Limits and positive finite increment, default unbounded with step 1 |
+| `validator` | `Validator<f64>` | Application rules after parsing and limits |
+| `invalid_message` | `impl Into<Arc<str>>` | Parse and limits error |
+| `commit_on_blur` | `bool` | Attempt commit before the blur callback, default true |
+| `on_change` | `Callback<NumberInputEvent>` | Draft, action, accepted value and error |
+| `width` / `disabled_style` | `Length` / `Style` | Editor width and disabled style |
+| `disabled` / `focusable` / `tab_stop` | `bool` | Interaction and focus controls |
+| `on_focus` / `on_blur` | `Callback<()>` | Focus change |
+| `on_key` | `KeyHandler` | Input interceptor before numeric stepping and editing |

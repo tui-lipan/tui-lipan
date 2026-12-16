@@ -236,25 +236,29 @@ impl Component for Booking {
                     .into()
             }
         };
-        let form = Form::new()
+        let width = Length::Px(ctx.viewport().w.saturating_sub(3).min(54));
+        let details = Form::new()
             .name("Studio reservation")
-            .width(Length::Px(ctx.viewport().w.saturating_sub(3).min(54)))
+            .width(width)
             .child(Text::new("Reserve a studio").style(Style::new().bold().fg(Color::Cyan)))
             .child(group(
                 field("code", "Booking code").into(),
                 field("confirm", "Confirm code").into(),
             ))
-            .child(group(guests.into(), time.into()))
-            .child(
-                DateRangePicker::new()
-                    .calendar(calendar())
-                    .stacked(short)
-                    .gap(2)
-                    .labels("Od", "Do")
-                    .start(state.start)
-                    .end(state.end)
-                    .on_change(ctx.link().callback(Msg::Dates)),
-            )
+            .child(group(guests.into(), time.into()));
+        let dates = Form::new().name("Reservation dates").width(width).child(
+            DateRangePicker::new()
+                .calendar(calendar())
+                .stacked(short)
+                .gap(2)
+                .labels("Od", "Do")
+                .start(state.start)
+                .end(state.end)
+                .on_change(ctx.link().callback(Msg::Dates)),
+        );
+        let actions = Form::new()
+            .name("Confirmation")
+            .width(width)
             .child(
                 Checkbox::new(false)
                     .variant(CheckboxVariant::Switch)
@@ -277,12 +281,22 @@ impl Component for Booking {
                 })
                 .overflow(Overflow::Wrap),
             );
-        ScrollView::new()
+        // Reveal a whole section when Tab or failed validation moves focus.
+        let mut scroll = ScrollView::new()
+            .gap(1)
             .virtualize(false)
             .focusable(false)
             .padding((0, 1))
-            .child(form)
-            .into()
+            .child(Element::from(details).key("details"))
+            .child(Element::from(dates).key("dates"))
+            .child(Element::from(actions).key("actions"));
+        if let Some(key) = ["details", "dates", "actions"]
+            .into_iter()
+            .find(|key| ctx.has_focus_within_key(*key))
+        {
+            scroll = scroll.reveal_key(key).reveal_margin(1);
+        }
+        scroll.into()
     }
 }
 
