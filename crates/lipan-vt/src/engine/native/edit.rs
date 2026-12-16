@@ -625,32 +625,7 @@ impl State {
         self.step.grid_mutated = true;
         self.damage
             .add_row(y + grid.offset, x.saturating_sub(1), end - 1, grid.rows);
-        if blank.style.is_none() && grid.shift_ascii(n, right) {
-            return;
-        }
-        let row = grid.line_mut(y);
-        // Break both cuts before rotating. Once the two surviving halves
-        // of *different* glyphs meet they look like a valid wide pair.
-        let cut = if right { end - n } else { x + n };
-        for col in [x, cut] {
-            if col > 0 && col < end && row[col].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
-                blank.fill_blanks(&mut row[col - 1..=col]);
-            }
-        }
-        if row[end - 1]
-            .attrs()
-            .contains(CellAttrs::LEADING_WIDE_CHAR_SPACER)
-        {
-            row[end - 1] = blank.clone();
-        }
-        if right {
-            row[x..].rotate_right(n);
-            blank.fill_blanks(&mut row[x..x + n]);
-        } else {
-            row[x..].rotate_left(n);
-            blank.fill_blanks(&mut row[end - n..]);
-        }
-        grid.set_wrapped(y, false);
+        grid.shift_cells(n, right, blank);
     }
 
     /// DECSEL/DECSED operate in place. In particular DECSED 2 must
@@ -723,6 +698,9 @@ impl State {
         };
         if clear_wrap && end == grid.cols {
             grid.set_wrapped(y, false);
+            if !selective && blank.style.is_none() {
+                grid.cache_erased_line(y, start);
+            }
         }
         // An erase leaves the preceding wrap intact. Its padding is
         // structural until a replacement is actually written here.

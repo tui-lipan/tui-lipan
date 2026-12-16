@@ -353,3 +353,55 @@ fn backspaces_cancel_wrap_and_stop_at_the_margin_across_read_boundaries() {
         assert_eq!(term.text(), "Y12345X789abcdef");
     }
 }
+
+#[test]
+fn erase_after_unicode_keeps_the_linked_prompt_through_edits_and_scroll() {
+    for chunk in [1, 7, 256] {
+        let mut term = Terminal::new(1, 40, 4);
+        term.feed("前の入力".as_bytes());
+        let prompt = b"\r\x1b]8;;https://example.org\x1b\\\x1b[1;32mgo> \x1b[m\x1b]8;;\x1b\\\x1b[K";
+        for part in prompt.chunks(chunk) {
+            term.feed(part);
+        }
+        assert_eq!(term.text(), "go> ");
+        assert_eq!(
+            term.row(0).unwrap().cells()[3].link(),
+            Some("https://example.org")
+        );
+        term.feed(b"file\x1b[4D\x1b[3@new\r\nnext");
+        assert_eq!(term.text(), "go> newfile\nnext");
+        let row = term.row(0).unwrap();
+        assert_eq!(row.cells()[3].link(), Some("https://example.org"));
+        assert!(row.cells()[3].attributes().contains(CellAttrs::BOLD));
+        assert_eq!(row.cells()[4].link(), None);
+        assert_eq!(row.cells()[4].foreground(), CellColor::FOREGROUND);
+    }
+}
+
+#[test]
+fn large_shifts_move_wide_and_colored_cells_and_drop_the_clipped_pair() {
+    for n in [16, 17, 21, 32] {
+        let mut term = Terminal::new(1, 100, 0);
+        term.feed("🦀> \x1b[31m界tail\x1b[m".as_bytes());
+        // The new right edge falls between the two cells of the last glyph.
+        term.feed(format!("\x1b[{}G界\x1b[5G\x1b[{n}@", 100 - n).as_bytes());
+        assert_eq!(term.text(), format!("🦀> {}界tail", " ".repeat(n)));
+        let row = term.row(0).unwrap();
+        assert_eq!(
+            row.cells()[4 + n].foreground(),
+            CellColor::Named(lipan_vt::NamedColor::Red)
+        );
+        assert!(
+            row.cells()[5 + n]
+                .attributes()
+                .contains(CellAttrs::WIDE_CHAR_SPACER)
+        );
+        assert_eq!(row.cells()[99].attributes(), CellAttrs::empty());
+        term.feed(format!("\x1b[{n}P").as_bytes());
+        assert_eq!(term.text(), "🦀> 界tail");
+        assert_eq!(
+            term.row(0).unwrap().cells()[4].foreground(),
+            CellColor::Named(lipan_vt::NamedColor::Red)
+        );
+    }
+}

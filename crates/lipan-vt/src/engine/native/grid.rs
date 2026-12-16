@@ -1233,12 +1233,84 @@ impl Grid {
         row.view().iter().any(|cell| !cell.is_empty())
     }
 
-    pub(super) fn shift_ascii(&mut self, n: usize, right: bool) -> bool {
-        self.live[self.y].shift_ascii(self.x, n, right)
+    pub(super) fn shift_cells(&mut self, n: usize, right: bool, blank: Cell) {
+        use super::CellRead;
+        let (x, end) = (self.x, self.cols);
+        let line = &mut self.live[self.y];
+        if blank.style.is_none() && line.shift_ascii(x, n, right) {
+            return;
+        }
+        line.wrapped = false;
+        let row = line.edit();
+        // Break both cuts before moving cells. Once the two surviving halves
+        // of *different* glyphs meet they look like a valid wide pair.
+        let cut = if right { end - n } else { x + n };
+        for col in [x, cut] {
+            if col > 0 && col < end && row[col].attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
+                blank.fill_blanks(&mut row[col - 1..=col]);
+            }
+        }
+        if row[end - 1]
+            .attrs()
+            .contains(CellAttrs::LEADING_WIDE_CHAR_SPACER)
+        {
+            row[end - 1] = blank.clone();
+        }
+        // A medium-sized gap can be expensive to rotate on a wide row.
+        // Discard it first and move the surviving suffix once within the
+        // existing allocation. Small rotations are cheap, and filling a
+        // colored gap in place lets us reuse the background references.
+        // The crossover was 17 cells in the 80- and 240-column probes.
+        if blank.style.is_none() && n > 16 && n <= (end - x) / 3 {
+            if right {
+                row.truncate(end - n);
+                row.splice(x..x, std::iter::repeat_n(blank, n));
+            } else {
+                row.drain(x..x + n);
+                row.resize(end, blank);
+            }
+            return;
+        }
+        if right {
+            row[x..].rotate_right(n);
+            blank.fill_blanks(&mut row[x..x + n]);
+        } else {
+            row[x..].rotate_left(n);
+            blank.fill_blanks(&mut row[end - n..]);
+        }
     }
 
     pub(super) fn insert_ascii(&mut self, bytes: &[u8]) -> bool {
         self.live[self.y].insert_ascii(self.x, bytes)
+    }
+
+    // A resize or a previous Unicode edit can leave an ASCII line
+    // stored as cells. EL gives us a short, known prefix to recover.
+    // Bound the extra scan by the size of the erase itself.
+    #[inline(never)]
+    pub(super) fn cache_erased_line(&mut self, y: usize, start: usize) {
+        let row = &mut self.live[y];
+        if start > self.cols - start {
+            return;
+        }
+        let prefix = &row.cells[..start];
+        let width = (CellAttrs::WIDE_CHAR | CellAttrs::SPACERS).bits();
+        if prefix.iter().any(|c| {
+            !(' '..='~').contains(&c.c)
+                || c.flags & width != 0
+                || c.style.as_ref().is_some_and(|s| !s.combining.is_empty())
+        }) {
+            return;
+        }
+        let mut record = Record::default();
+        record.write(prefix);
+        row.cells[..start].fill(Cell::default());
+        row.cached = Some(Cached {
+            text: LiveText::Ascii(record.text.into_bytes()),
+            used: start,
+            runs: record.runs,
+            deferred: Some(OnceCell::new()),
+        });
     }
 
     // EL after a short log line often clears only the untouched suffix.
