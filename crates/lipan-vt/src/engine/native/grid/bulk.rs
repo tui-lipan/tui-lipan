@@ -186,13 +186,24 @@ fn copies(record: &[u8], rest: &[u8]) -> usize {
         return 0;
     }
     let tail = &rest[n..];
-    // For long runs the entire remaining read often repeats, including
-    // a final partial record. Let slice equality compare wide blocks and
-    // only search for the first differing byte when a record changes.
-    if tail.len() >= 512 && rest[..tail.len()] == *tail {
-        return rest.len() / n;
-    }
-    1 + reflow::common_prefix(rest, tail) / n
+    // A linked terminal backend can supply a byte-at-a-time bcmp.
+    // Reduce fixed blocks so long equal runs vectorize in either build.
+    const BLOCK: usize = 128;
+    let matched = rest
+        .as_chunks::<BLOCK>()
+        .0
+        .iter()
+        .zip(tail.as_chunks::<BLOCK>().0)
+        .take_while(|(a, b)| {
+            a.iter()
+                .zip(b.iter())
+                .fold(0, |diff, (&x, &y)| diff | (x ^ y))
+                == 0
+        })
+        .count()
+        * BLOCK;
+    let bytes = matched + reflow::common_prefix(&rest[matched..], &tail[matched..]);
+    1 + bytes / n
 }
 
 impl State {
