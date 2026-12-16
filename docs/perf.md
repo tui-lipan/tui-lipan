@@ -689,6 +689,11 @@ edit depending on `TERM`. Compare [character shifts and backspaces](terminal/exp
 at the original editing boundaries as well as fixed read sizes. A single word motion
 can become a long string of backspaces that a one-byte read cannot batch.
 
+For [Rozi output measurements](terminal/experiments/output-pipeline.md), record
+the starting cursor position and row contents. Test a fresh row and a row after
+a resize or Unicode prompt. Clear the previous timing marker before measuring
+a specific prompt. Keep an uninterrupted stream as a separate workload.
+
 ### Terminal history and replay
 
 See [Native replay and throughput](terminal/experiments/native-replay-and-throughput.md) for
