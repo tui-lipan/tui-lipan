@@ -1064,11 +1064,13 @@ fn widening_a_replacement_after_erase_matches_split_reads_and_replay() {
 
 #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
-fn wide_glyph_over_a_previous_wide_half_does_not_copy_the_wrap_padding() {
-    // Seeds 25573 and 33803. The new glyph needs the last column
-    // for wrap padding even though it also bisects an old wide pair.
+fn wide_wrap_preserves_an_occupied_margin_and_omits_blank_padding() {
+    // xterm 411 retains the 'a' at the margin in seed 25573. Only the
+    // empty margin in seed 33803 needs padding before the wrapped pair.
     for (width, input, first, joined) in [
-        (4, "xyzab中\x1bM中", "xyz", "xyz中"),
+        (4, "xyzab中\x1bM中", "xyza", "xyza中"),
+        (4, "ab木\x1b[4G文", "ab木", "ab木文"),
+        (4, "\x1b[?2027hab木\x1b[4G⚡", "ab木", "ab木⚡"),
         (5, "\r\n 文AB\x1b[H文文猫猫", "文文", "文文猫猫B"),
     ] {
         let make = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, width, 20);

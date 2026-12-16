@@ -259,10 +259,12 @@ impl NativeEngine {
                 scroll = Some((bottom, archived));
             }
         }
-        // A wrap already wrote padding into the last column. Do not let
-        // the repaint commit another soft wrap before printing the base.
+        // Replay an occupied margin intact. Hide only the padding and
+        // wrap that printing the provisional base is about to recreate.
         let margin = if r.x + 1 == grid.cols && !matches!(r.before, Before::Suppressed) {
-            let cell = std::mem::take(&mut grid.line_mut(r.y)[r.x]);
+            let last = &mut grid.line_mut(r.y)[r.x];
+            let cell = (last.flags & CellAttrs::LEADING_WIDE_CHAR_SPACER.bits() != 0)
+                .then(|| std::mem::take(last));
             Some((cell, std::mem::take(&mut grid.live[r.y].wrapped)))
         } else {
             None
@@ -272,7 +274,9 @@ impl NativeEngine {
         let grid = &mut s.screen.grid;
         let r = s.width_recovery.as_mut().expect("read-only replay");
         if let Some((cell, wrapped)) = margin {
-            grid.line_mut(r.y)[r.x] = cell;
+            if let Some(cell) = cell {
+                grid.line_mut(r.y)[r.x] = cell;
+            }
             grid.live[r.y].wrapped = wrapped;
         }
         if let Before::Cells {

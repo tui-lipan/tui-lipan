@@ -565,7 +565,17 @@ impl State {
                 width = 1;
                 c = char::REPLACEMENT_CHARACTER;
             } else if self.flags.contains(ModeFlags::LINE_WRAP) {
-                self.write(' ', CellAttrs::LEADING_WIDE_CHAR_SPACER);
+                // A glyph that cannot fit starts on the next row. Only a
+                // blank margin is padding. Keep any existing character or
+                // the trailing half of a wide pair for copying and reflow.
+                let grid = &self.screen.grid;
+                let margin = &grid.line(grid.y)[grid.x];
+                if margin.c == ' '
+                    && !margin.attrs().contains(CellAttrs::WIDE_CHAR_SPACER)
+                    && margin.zerowidth().is_empty()
+                {
+                    self.write(' ', CellAttrs::LEADING_WIDE_CHAR_SPACER);
+                }
                 self.wrap();
             } else {
                 self.screen.grid.pending_wrap = true;
