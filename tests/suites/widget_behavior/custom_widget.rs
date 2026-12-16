@@ -213,7 +213,13 @@ impl Component for Control {
         .on_mouse_down(link.callback(|_| "press"))
         // Separate pointer inputs rebuild the view between down and up. A hosted
         // Activate issues both in a single dispatch before the next view.
-        .on_mouse_up(link.callback(move |_| if pressed { "release after press" } else { "release" }))
+        .on_mouse_up(link.callback(move |_| {
+            if pressed {
+                "release after press"
+            } else {
+                "release"
+            }
+        }))
         .on_click(link.callback(|e: MouseRegionEvent| {
             assert_eq!((e.local_x, e.local_y, e.target_w, e.target_h), (2, 0, 5, 1));
             "click"
@@ -285,7 +291,15 @@ fn pointer_local_coordinates_focus_bubbling_and_fresh_callbacks_on_reuse() {
             .copied()
             .filter(|&e| e != "focus")
             .collect::<Vec<_>>(),
-        ["move", "press", "release after press", "click", "key", "bubble", "blur"]
+        [
+            "move",
+            "press",
+            "release after press",
+            "click",
+            "key",
+            "bubble",
+            "blur"
+        ]
     );
     backend.state_mut().disabled = true;
     backend.render();

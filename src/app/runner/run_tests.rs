@@ -13537,7 +13537,11 @@ fn control_mcp_local_approval_is_single_use_and_origin_follows_each_message() {
     }
 
     let grant = Rc::new(Cell::new(false));
-    let mut runner = AppRunner::new(App::new().focus_policy(FocusPolicy::Auto), Review(grant.clone()), ());
+    let mut runner = AppRunner::new(
+        App::new().focus_policy(FocusPolicy::Auto),
+        Review(grant.clone()),
+        (),
+    );
     let bounds = Rect {
         x: 0,
         y: 0,

@@ -41,7 +41,10 @@ mod demo {
         type Message = Msg;
 
         fn create_state(&self, _: &()) -> State {
-            State { source: "None", ..State::default() }
+            State {
+                source: "None",
+                ..State::default()
+            }
         }
 
         fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
