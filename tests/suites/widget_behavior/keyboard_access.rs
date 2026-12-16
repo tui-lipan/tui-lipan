@@ -129,7 +129,9 @@ fn hosted_increment_resizes_rows_and_alert_activation_undoes_it() {
         fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
             match msg {
                 Msg::Resize => {
-                    ctx.toast().push(Toast::new("Undo resize").on_click(ctx.link().callback(|_| Msg::Undo)));
+                    ctx.toast().push(
+                        Toast::new("Undo resize").on_click(ctx.link().callback(|_| Msg::Undo)),
+                    );
                 }
                 Msg::Undo => ctx.state += 1,
             }
@@ -147,7 +149,14 @@ fn hosted_increment_resizes_rows_and_alert_activation_undoes_it() {
         }
     }
 
-    let profile = HostProfile::new(60, 21, PixelSize { width: 10, height: 20 });
+    let profile = HostProfile::new(
+        60,
+        21,
+        PixelSize {
+            width: 10,
+            height: 20,
+        },
+    );
     let mut app = HostedApp::new(App::new(), Rows, (), profile, ()).unwrap();
     let pump = |app: &mut HostedApp<Rows>| {
         while app.advance().unwrap() == Wait::Now {
@@ -159,18 +168,36 @@ fn hosted_increment_resizes_rows_and_alert_activation_undoes_it() {
     };
     pump(&mut app);
     let tree = app.semantics();
-    let handle = tree.nodes().find(|n| n.role == SemanticRole::Separator).unwrap().id;
+    let handle = tree
+        .nodes()
+        .find(|n| n.role == SemanticRole::Separator)
+        .unwrap()
+        .id;
     app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
-        handle, HostSemanticActionKind::Increment,
+        handle,
+        HostSemanticActionKind::Increment,
     )));
     pump(&mut app);
     let tree = app.semantics();
-    let value = |tree: &tui_lipan::SemanticTree| tree.node(handle).unwrap().value.as_ref().unwrap().text.clone().unwrap();
+    let value = |tree: &tui_lipan::SemanticTree| {
+        tree.node(handle)
+            .unwrap()
+            .value
+            .as_ref()
+            .unwrap()
+            .text
+            .clone()
+            .unwrap()
+    };
     assert_eq!(value(&tree), "Handle 1 of 1, 11 and 9 rows");
-    let alert = tree.nodes().find(|n| n.role == SemanticRole::Alert).unwrap();
+    let alert = tree
+        .nodes()
+        .find(|n| n.role == SemanticRole::Alert)
+        .unwrap();
     assert!(alert.actions.contains(&SemanticAction::Click));
     app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
-        alert.id, HostSemanticActionKind::Activate,
+        alert.id,
+        HostSemanticActionKind::Activate,
     )));
     pump(&mut app);
     assert_eq!(value(&app.semantics()), "Handle 1 of 1, 10 and 10 rows");

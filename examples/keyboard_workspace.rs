@@ -129,8 +129,7 @@ impl Component for Workspace {
             Some((name, DropInsertion::After)) => format!("Insert after {name}"),
             None => "Tab to a panel".into(),
         };
-        let instructions =
-            "Space pick/drop · ↑↓ move\nHome before · End after\nEsc cancel";
+        let instructions = "Space pick/drop · ↑↓ move\nHome before · End after\nEsc cancel";
         let details = VStack::new()
             .gap(1)
             .child(Text::new(hint).style(Style::new().bold()))
@@ -161,12 +160,9 @@ impl Component for Workspace {
             .child(Frame::new().title("Keyboard").padding(1).child(details))
             .key("split")
             .semantic_name("Panel width");
-        let mut root = ZStack::new().child(
-            VStack::new().child(split).child(
-                Text::new("Tab focus · ←/→ resize · Home reset · Q quit")
-                    .overflow(Overflow::Wrap),
-            ),
-        );
+        let mut root = ZStack::new().child(VStack::new().child(split).child(
+            Text::new("Tab focus · ←/→ resize · Home reset · Q quit").overflow(Overflow::Wrap),
+        ));
         if ctx.state.recording {
             let capture = KeyCapture::new()
                 .on_key(ctx.link().key_handler(|key| {
@@ -209,10 +205,24 @@ mod tests {
 
     #[test]
     fn compact_view_keeps_placement_and_cancel_keys_visible() {
-        let mut app = TestBackend::new_with_viewport(Workspace, Rect { x: 0, y: 0, w: 48, h: 16 });
+        let mut app = TestBackend::new_with_viewport(
+            Workspace,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 48,
+                h: 16,
+            },
+        );
         app.render();
         let text = app.capture_frame().plain_text();
-        for hint in ["Home before", "End after", "Esc cancel", "Undo last move", "Q quit"] {
+        for hint in [
+            "Home before",
+            "End after",
+            "Esc cancel",
+            "Undo last move",
+            "Q quit",
+        ] {
             assert!(text.contains(hint), "missing {hint} in {text}");
         }
     }

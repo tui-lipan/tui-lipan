@@ -159,7 +159,9 @@ fn mixed_text_rows_keep_list_columns_and_the_outer_list_owns_clicks() {
     mixed.render();
     assert_eq!(*selected.borrow(), [1]);
     // The parent has not supplied an updated selection. Down still moves 0 -> 1.
-    mixed.send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE)).unwrap();
+    mixed
+        .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
+        .unwrap();
     assert_eq!(*selected.borrow(), [1, 1]);
 }
 
@@ -337,34 +339,61 @@ fn replacing_a_catalog_remeasures_auto_height_and_invalidates_the_visual_plan() 
 #[cfg(all(feature = "image", feature = "markdown"))]
 #[test]
 fn repeated_image_links_keep_separate_placements_and_source_anchors() {
-    use tui_lipan::{DocumentImage, DocumentImageResolver, DocumentLineNumberMode};
     use tui_lipan::host::{PixelSize, PresentOutcome};
-    let icon = DocumentImage::from_bytes(&include_bytes!("../../../assets/favicon/favicon-96x96.png")[..])
-        .unwrap().max_size((4,2));
+    use tui_lipan::{DocumentImage, DocumentImageResolver, DocumentLineNumberMode};
+    let icon =
+        DocumentImage::from_bytes(&include_bytes!("../../../assets/favicon/favicon-96x96.png")[..])
+            .unwrap()
+            .max_size((4, 2));
     let resolver = DocumentImageResolver::new(move |_| Some(icon.clone()));
     let jump = Rc::new(Cell::new(false));
     let state = jump.clone();
-    let mut backend = TestBackend::new_with_viewport(Mockup::new(move || {
-        let doc = DocumentView::new("![a](x) ![b](x)\nTarget\nnext\nlast")
-            .markdown().image_resolver(resolver.clone())
-            .line_numbers(true).line_number_mode(DocumentLineNumberMode::Source)
-            .scrollbar(false);
-        if state.get() { doc.scroll_to_source_line(1).into() } else { doc.into() }
-    }), viewport(18,6));
+    let mut backend = TestBackend::new_with_viewport(
+        Mockup::new(move || {
+            let doc = DocumentView::new("![a](x) ![b](x)\nTarget\nnext\nlast")
+                .markdown()
+                .image_resolver(resolver.clone())
+                .line_numbers(true)
+                .line_number_mode(DocumentLineNumberMode::Source)
+                .scrollbar(false);
+            if state.get() {
+                doc.scroll_to_source_line(1).into()
+            } else {
+                doc.into()
+            }
+        }),
+        viewport(18, 6),
+    );
     backend.render();
     let grid = backend.capture_frame().to_fixed_grid();
     let target = grid.lines().nth(5).unwrap().to_string();
-    assert!(target.trim_start().starts_with('2') && target.contains("Target"),"{grid}");
-    let cell = PixelSize { width: 10, height: 20 };
+    assert!(
+        target.trim_start().starts_with('2') && target.contains("Target"),
+        "{grid}"
+    );
+    let cell = PixelSize {
+        width: 10,
+        height: 20,
+    };
     assert!(backend.present(cell, |frame| {
         let images = frame.surfaces[0].images;
-        assert_eq!(images.placements().iter().map(|p|p.dest.y).collect::<Vec<_>>(),[20,60]);
+        assert_eq!(
+            images
+                .placements()
+                .iter()
+                .map(|p| p.dest.y)
+                .collect::<Vec<_>>(),
+            [20, 60]
+        );
         PresentOutcome::Presented
     }));
     jump.set(true);
-    backend.set_viewport(viewport(18,3));
+    backend.set_viewport(viewport(18, 3));
     backend.render();
-    assert_eq!(backend.capture_frame().to_fixed_grid().lines().next(), Some(target.as_str()));
+    assert_eq!(
+        backend.capture_frame().to_fixed_grid().lines().next(),
+        Some(target.as_str())
+    );
     assert!(backend.present(cell, |frame| {
         assert!(frame.surfaces[0].images.placements().is_empty());
         PresentOutcome::Presented

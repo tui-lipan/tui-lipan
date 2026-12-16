@@ -3,7 +3,8 @@
 use std::sync::Arc;
 use tui_lipan::prelude::*;
 use tui_lipan::{
-    AnimationFrame, AsciiCanvasBuffer, AsciiPlayback, DocumentImage, DocumentImageResolver, DocumentLineNumberMode,
+    AnimationFrame, AsciiCanvasBuffer, AsciiPlayback, DocumentImage, DocumentImageResolver,
+    DocumentLineNumberMode,
 };
 
 const ARTICLE: &str = r#"# The Lipan mark · 印
