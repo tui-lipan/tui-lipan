@@ -231,13 +231,18 @@ mod tests {
     fn reorder_undo_and_record_or_escape_restore_focus() {
         let mut app = TestBackend::new(Workspace);
         app.render();
-        assert!(app.focus_key(&"Files".into()));
         let press = |app: &mut TestBackend<Workspace>, code| {
             assert!(
                 app.send_key(KeyEvent::new(code, KeyMods::NONE)).unwrap(),
                 "{code:?}"
             );
         };
+        press(&mut app, KeyCode::Tab);
+        assert!(app.has_focus_within_key("split"));
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Home);
+        press(&mut app, KeyCode::Tab);
+        assert!(app.has_focus_within_key("Files"));
         for code in [
             KeyCode::Char(' '),
             KeyCode::Down,
@@ -257,7 +262,10 @@ mod tests {
             ["Files", "Outline", "Search", "History"]
         );
         assert!(app.has_focus_within_key("Files"));
-        assert!(app.focus_key(&"record".into()));
+        for panel in ["Outline", "Search", "History", "record"] {
+            press(&mut app, KeyCode::Tab);
+            assert!(app.has_focus_within_key(panel), "expected focus on {panel}");
+        }
         for code in [KeyCode::Tab, KeyCode::Esc] {
             press(&mut app, KeyCode::Enter);
             assert!(app.has_focus_within_key("capture"));
