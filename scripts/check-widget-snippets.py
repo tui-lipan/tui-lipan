@@ -107,7 +107,7 @@ def check_code(samples, features, target):
         if lock.is_file():
             (package / "Cargo.lock").write_bytes(lock.read_bytes())
         result = subprocess.run(
-            ["cargo", "check", "--quiet", "--message-format=short",
+            ["cargo", "check", "--quiet", "--color=never", "--message-format=short",
              "--manifest-path", package / "Cargo.toml", "--target-dir", target],
             text=True,
             stderr=subprocess.PIPE,

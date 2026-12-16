@@ -1,4 +1,5 @@
 """Regression cases for the widget guide documentation check."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,6 +16,8 @@ class WidgetSnippetTests(unittest.TestCase):
             guide.write_text(markdown, encoding="utf-8")
             result = subprocess.run(
                 [sys.executable, CHECKER, guide],
+                # Exercise diagnostic mapping even when CI forces colored output.
+                env={**os.environ, "CARGO_TERM_COLOR": "always"},
                 capture_output=True,
                 text=True,
             )
