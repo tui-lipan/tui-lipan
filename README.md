@@ -342,6 +342,12 @@ cargo run --example lazygit
 cargo run --example diff_hub --features diff-view
 ```
 
+Run `cargo run --example on_call` for the
+[incident desk](docs/examples.md#on-call-incident-desk). Filter a simulated
+event stream, sort the queue and change an assignment while new events arrive.
+
+![Live incident queue with the selected service's dependencies and event stream](assets/showcase/on-call.png)
+
 Play Night Ferry with `cargo run -p lipan-game --example night_ferry`.
 The optional [lipan-game companion](crates/lipan-game/README.md) provides
 cell sprites, scrolling tile maps, collision checks and fixed-step timing.
