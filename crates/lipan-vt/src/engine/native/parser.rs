@@ -34,6 +34,18 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
         .map_or(previous, |b| b == 0x1b)
 }
 
+fn backspaces(bytes: &[u8]) -> usize {
+    let mut n = 0;
+    for &word in bytes.as_chunks::<8>().0 {
+        let diff = u64::from_le_bytes(word) ^ u64::from_le_bytes([8; 8]);
+        if diff != 0 {
+            return n + diff.trailing_zeros() as usize / 8;
+        }
+        n += 8;
+    }
+    n + bytes[n..].iter().take_while(|&&b| b == 8).count()
+}
+
 // Scan complete words of ASCII in long runs. For each low seven-bit
 // byte, adding 1 detects DEL, adding 96 detects the printable range.
 // The high bit of the original byte excludes non-ASCII and any carry
@@ -468,6 +480,17 @@ impl BoundedParser {
                         line = None;
                     }
                 }
+            } else if bytes[0] == 8 {
+                // Readline moves back a word one column at a time.
+                // No cells or observer events change between moves.
+                let count = backspaces(bytes);
+                p.print_pending();
+                p.state.dcs.cancel_pending();
+                let grid = &mut p.state.screen.grid;
+                grid.x = grid.x.saturating_sub(count);
+                grid.pending_wrap = false;
+                bytes = &bytes[count..];
+                line = None;
             } else if let Some(rest) = bytes
                 .strip_prefix(b"\x1b[m")
                 .or_else(|| bytes.strip_prefix(b"\x1b[0m"))

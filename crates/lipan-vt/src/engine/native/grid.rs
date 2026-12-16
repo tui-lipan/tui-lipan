@@ -121,6 +121,40 @@ fn trim_runs(runs: &mut Vec<Run>, start: usize) {
     }
 }
 
+// A deletion maps both run endpoints through the same cut. An
+// insertion inside a styled span would split it, so use cells there.
+#[inline(never)]
+fn shift_runs(runs: &mut Vec<Run>, x: usize, n: usize, cols: usize, right: bool) -> bool {
+    let first = runs.partition_point(|r| usize::from(r.end) <= x);
+    if first == runs.len() {
+        return true;
+    }
+    if right {
+        if usize::from(runs[first].start) < x {
+            return false;
+        }
+        trim_runs(runs, cols - n);
+        for run in &mut runs[first..] {
+            run.start += n as u16;
+            run.end += n as u16;
+        }
+    } else {
+        let shift = |v: u16| {
+            if v <= x as u16 {
+                v
+            } else {
+                v.saturating_sub(n as u16).max(x as u16)
+            }
+        };
+        runs.retain_mut(|r| {
+            r.start = shift(r.start);
+            r.end = shift(r.end);
+            r.start < r.end
+        });
+    }
+    true
+}
+
 impl Cached {
     fn materialize(&mut self, cells: &mut Vec<Cell>) {
         let Some(view) = self.deferred.take() else {
@@ -253,6 +287,53 @@ impl Line {
         true
     }
 
+    // Shift only the occupied suffix. Implicit blanks need no storage.
+    fn shift_ascii(&mut self, x: usize, n: usize, right: bool) -> bool {
+        let Some(Cached {
+            text: LiveText::Ascii(text),
+            used,
+            runs,
+            deferred,
+        }) = &mut self.cached
+        else {
+            return false;
+        };
+        if x >= *used {
+            self.wrapped = false;
+            return true;
+        }
+        if deferred.is_none() {
+            if !runs.is_empty() {
+                return false;
+            }
+            // A previous read may have expanded a plain ASCII prefix.
+            // Restore the blank backing cells once for subsequent edits.
+            for c in &mut self.cells[..*used] {
+                c.c = ' ';
+            }
+        }
+        if !runs.is_empty() && !shift_runs(runs, x, n, self.cells.len(), right) {
+            return false;
+        }
+        self.wrapped = false;
+        let end = x + n;
+        if right {
+            let keep = (*used - x).min(self.cells.len() - end);
+            text.resize(end + keep, b' ');
+            text.copy_within(x..x + keep, end);
+            text[x..end].fill(b' ');
+        } else {
+            let keep = used.saturating_sub(end);
+            if keep != 0 {
+                text.copy_within(end.., x);
+            }
+            text.truncate(x + keep);
+        }
+        *used = text.len();
+        *deferred = Some(OnceCell::new());
+        true
+    }
+
     /// On a multibyte row a column index need not be a byte offset.
     fn print_cached(&mut self, x: usize, bytes: &[u8], pen: &Cell) -> bool {
         let Some(Cached {
@@ -284,7 +365,13 @@ impl Line {
                     if let Some(last) = runs.last()
                         && end < usize::from(last.end)
                     {
-                        if x < usize::from(last.start) || !last.matches_pen(pen) {
+                        if !styled {
+                            // A gap opened by ICH can precede a styled suffix.
+                            let index = runs.partition_point(|r| usize::from(r.end) <= x);
+                            if usize::from(runs[index].start) < end {
+                                return false;
+                            }
+                        } else if x < usize::from(last.start) || !last.matches_pen(pen) {
                             return false;
                         }
                         view.take();
@@ -1144,6 +1231,10 @@ impl Grid {
             return true;
         }
         row.view().iter().any(|cell| !cell.is_empty())
+    }
+
+    pub(super) fn shift_ascii(&mut self, n: usize, right: bool) -> bool {
+        self.live[self.y].shift_ascii(self.x, n, right)
     }
 
     pub(super) fn insert_ascii(&mut self, bytes: &[u8]) -> bool {

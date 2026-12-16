@@ -420,7 +420,7 @@ impl<O: EngineObserver> Dispatch<'_, O> {
         }
         if !matches!(
             action,
-            b'A'..=b'M' | b'S' | b'T' | b'X' | b'b' | b'f' | b'r'
+            b'@'..=b'M' | b'P' | b'S' | b'T' | b'X' | b'b' | b'f' | b'r'
         ) {
             return false;
         }

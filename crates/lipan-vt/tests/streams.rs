@@ -308,3 +308,48 @@ fn shorter_redraw_clips_styles_before_the_row_scrolls() {
         assert_eq!(term.text(), "done\nnext");
     }
 }
+
+#[test]
+fn inserting_and_deleting_columns_moves_styles_across_a_read_and_scroll() {
+    for chunk in [1, 3, 64] {
+        let mut term = Terminal::new(1, 16, 4);
+        term.feed(b"ab\x1b[38;5;42mCDEF\x1b[mghij");
+        assert_eq!(
+            term.row(0).unwrap().cells()[2].foreground(),
+            CellColor::Indexed(42)
+        );
+        for part in b"\r\x1b[2C\x1b[3@XYZ".chunks(chunk) {
+            term.feed(part);
+        }
+        assert_eq!(term.text(), "abXYZCDEFghij");
+        let row = term.row(0).unwrap();
+        assert_eq!(row.cells()[4].foreground(), CellColor::FOREGROUND);
+        assert_eq!(row.cells()[5].foreground(), CellColor::Indexed(42));
+        for part in b"\r\x1b[4C\x1b[3P\r\nnext".chunks(chunk) {
+            term.feed(part);
+        }
+        assert_eq!(term.text(), "abXYEFghij\nnext");
+        let row = term.row(0).unwrap();
+        assert_eq!(row.cells()[4].foreground(), CellColor::Indexed(42));
+        assert_eq!(row.cells()[5].foreground(), CellColor::Indexed(42));
+        assert_eq!(row.cells()[6].foreground(), CellColor::FOREGROUND);
+    }
+}
+
+#[test]
+fn backspaces_cancel_wrap_and_stop_at_the_margin_across_read_boundaries() {
+    let mut input = vec![8; 9];
+    input.extend_from_slice(b"\x1b[6nX");
+    input.extend_from_slice(&[8; 24]);
+    input.extend_from_slice(b"\x1b[6nY");
+    for cut in 0..=input.len() {
+        let mut term = Terminal::new(1, 16, 0);
+        term.feed(b"0123456789abcdef");
+        let mut replies = Vec::new();
+        for part in [&input[..cut], &input[cut..]] {
+            term.feed_with(part, |reply| replies.extend_from_slice(reply));
+        }
+        assert_eq!(replies, b"\x1b[1;7R\x1b[1;1R");
+        assert_eq!(term.text(), "Y12345X789abcdef");
+    }
+}

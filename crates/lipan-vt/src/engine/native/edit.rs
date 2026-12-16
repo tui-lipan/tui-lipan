@@ -622,6 +622,12 @@ impl State {
         let grid = &mut self.screen.grid;
         let (x, y, end) = (grid.x, grid.y, grid.cols);
         let n = n.min(end - x);
+        self.step.grid_mutated = true;
+        self.damage
+            .add_row(y + grid.offset, x.saturating_sub(1), end - 1, grid.rows);
+        if blank.style.is_none() && grid.shift_ascii(n, right) {
+            return;
+        }
         let row = grid.line_mut(y);
         // Break both cuts before rotating. Once the two surviving halves
         // of *different* glyphs meet they look like a valid wide pair.
@@ -645,9 +651,6 @@ impl State {
             blank.fill_blanks(&mut row[end - n..]);
         }
         grid.set_wrapped(y, false);
-        self.step.grid_mutated = true;
-        self.damage
-            .add_row(y + grid.offset, x.saturating_sub(1), end - 1, grid.rows);
     }
 
     /// DECSEL/DECSED operate in place. In particular DECSED 2 must
