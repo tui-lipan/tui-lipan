@@ -625,6 +625,9 @@ impl State {
         self.step.grid_mutated = true;
         self.damage
             .add_row(y + grid.offset, x.saturating_sub(1), end - 1, grid.rows);
+        if blank.style.is_none() && grid.shift_ascii(n, right) {
+            return;
+        }
         grid.shift_cells(n, right, blank);
     }
 

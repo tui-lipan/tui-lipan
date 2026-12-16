@@ -1233,13 +1233,14 @@ impl Grid {
         row.view().iter().any(|cell| !cell.is_empty())
     }
 
+    pub(super) fn shift_ascii(&mut self, n: usize, right: bool) -> bool {
+        self.live[self.y].shift_ascii(self.x, n, right)
+    }
+
     pub(super) fn shift_cells(&mut self, n: usize, right: bool, blank: Cell) {
         use super::CellRead;
         let (x, end) = (self.x, self.cols);
         let line = &mut self.live[self.y];
-        if blank.style.is_none() && line.shift_ascii(x, n, right) {
-            return;
-        }
         line.wrapped = false;
         let row = line.edit();
         // Break both cuts before moving cells. Once the two surviving halves
