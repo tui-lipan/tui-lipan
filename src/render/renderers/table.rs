@@ -387,11 +387,9 @@ pub(crate) fn render_table(
             contrast_policy,
         );
 
-        if row_style_full_width {
-            if row_rect.width > 0 && row_rect.height > 0 {
-                let row_bg = Block::default().style(to_cell_style(row_base_style));
-                f.render_widget(row_bg, row_rect);
-            }
+        if row_style_full_width && row_rect.width > 0 && row_rect.height > 0 {
+            let row_bg = Block::default().style(to_cell_style(row_base_style));
+            f.render_widget(row_bg, row_rect);
         }
 
         let inspector_prefix = if inspector {
