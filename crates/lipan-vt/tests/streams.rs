@@ -137,7 +137,11 @@ fn split_colors_survive_an_edit_and_unicode_reflow() {
                 CellColor::Indexed(42)
             );
         }
-        term.feed(b"2;3mCD\x1b[0");
+        // A private marker or an intermediate before the final "m"
+        // prevents a split control from changing the current colors.
+        term.feed(b"2;3m\x1b[>4;2");
+        term.feed(b"m\x1b[31 ");
+        term.feed(b"mCD\x1b[0");
         term.feed(b"m\x1b[3Gx\x1b[5G");
         term.feed("界".as_bytes());
         term.resize(1, 4);
@@ -158,7 +162,8 @@ fn split_synchronized_update_releases_replies_before_the_next_short_run() {
     let mut term = Terminal::new(1, 12, 0);
     let mut replies = Vec::new();
     term.feed(b"ab\x1b[?202");
-    term.feed_with(b"6hcd\x1b[6n\x1b[?20", |r| replies.extend_from_slice(r));
+    term.feed(b"6h");
+    term.feed_with(b"cd\x1b[6n\x1b[?20", |r| replies.extend_from_slice(r));
     assert!(replies.is_empty());
     assert_eq!(term.text(), "ab");
     term.feed_with(b"26lef\x1b[6", |r| replies.extend_from_slice(r));

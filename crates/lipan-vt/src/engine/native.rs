@@ -437,6 +437,18 @@ impl NativeEngine {
         const LIMIT: usize = 2 * 1024 * 1024;
         static SYNC_END: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
             std::sync::LazyLock::new(|| memchr::memmem::Finder::new(END));
+        // A synchronized update can span many short reads. Even a
+        // terminator split between reads must end with 'l' in this one.
+        if self.state.sync
+            && bytes.len() <= 256
+            && self.held.len() + bytes.len() < LIMIT
+            && memchr::memchr(b'l', bytes).is_none()
+        {
+            self.held.extend_from_slice(bytes);
+            let step = std::mem::take(&mut self.state.step);
+            observer.grid_step(step);
+            return step;
+        }
         let mut d = Dispatch {
             state: &mut self.state,
             observer,

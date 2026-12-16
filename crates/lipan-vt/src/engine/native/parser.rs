@@ -201,27 +201,46 @@ impl BoundedParser {
     /// Complete an escape sequence that the previous read cut short and
     /// return the rest of `bytes`. vte never saw the stash, so it is still
     /// in Ground. Reuse its capacity across fragmented escape sequences.
+    #[inline]
     pub(super) fn join_stash<'b, O: EngineObserver>(
         &mut self,
         d: &mut Dispatch<'_, O>,
         bytes: &'b [u8],
     ) -> &'b [u8] {
-        let mut joined = std::mem::take(&mut self.stash);
-        let old = joined.len();
-        joined.extend_from_slice(&bytes[..bytes.len().min(STASH)]);
-        let rest = if !d.state.sync
-            && let Some((len, sgr)) = ground_step(&joined)
+        let old = self.stash.len();
+        self.stash
+            .extend_from_slice(&bytes[..bytes.len().min(STASH)]);
+        // A stashed CSI has an optional private marker, parameters,
+        // then intermediates. Exclude a marker at the front and an
+        // intermediate at the end before resuming the parameter scan.
+        if !d.state.sync
+            && self.stash.starts_with(b"\x1b[")
+            && (old <= 2 || (self.stash[2] <= b';' && self.stash[old - 1] >= b'0'))
         {
-            if sgr {
-                d.state.apply_sgr(&joined[2..len - 1]);
-            } else {
-                let tail = self.ingest_runs(d, &joined[..len]);
-                debug_assert!(tail.is_empty());
+            let mut end = old.max(2);
+            while end < self.stash.len() && (b'0'..=b';').contains(&self.stash[end]) {
+                end += 1;
             }
-            &bytes[len - old..]
-        } else if !d.state.sync && joined.len() <= STASH && partial(&joined) {
-            self.stash = joined;
+            if self.stash.get(end) == Some(&b'm') {
+                d.state.apply_sgr(&self.stash[2..end]);
+                self.stash.clear();
+                return &bytes[end + 1 - old..];
+            }
+            if end == self.stash.len() && end <= STASH {
+                return &[];
+            }
+        }
+        let step = ground_step(&self.stash);
+        if !d.state.sync && step.is_none() && self.stash.len() <= STASH && partial(&self.stash) {
             return &[];
+        }
+        let mut joined = std::mem::take(&mut self.stash);
+        let rest = if !d.state.sync
+            && let Some((len, _)) = step
+        {
+            let tail = self.ingest_runs(d, &joined[..len]);
+            debug_assert!(tail.is_empty());
+            &bytes[len - old..]
         } else {
             // Hand the original bytes to vte in order, as before stashing.
             let read = self.advance_until_terminated(d, &joined[..old]);
