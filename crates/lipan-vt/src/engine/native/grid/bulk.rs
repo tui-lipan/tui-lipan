@@ -447,7 +447,7 @@ impl State {
             || g.live[g.y]
                 .cached
                 .as_ref()
-                .is_none_or(|c| c.used != 0 || !c.text.is_empty() || !c.runs.is_empty())
+                .is_none_or(|c| c.used != 0 || !c.text.bytes().is_empty() || !c.runs.is_empty())
             || g.live[g.y - 1].cells[g.cols - 1].flags & pad != 0
             // The interned SGR reset fast path assumes an unprotected pen.
             || self.screen.pen.flags & super::CellAttrs::PROTECTED.bits() != 0
@@ -708,7 +708,6 @@ impl State {
         for (y, saved) in (self.bottom - 1 - visible..).zip(live) {
             let row = &mut grid.live[y];
             let cached = row.cached.get_or_insert_default();
-            cached.text.clear();
             cached.runs.clear();
             let (text, wrapped) = match saved {
                 Row::Ascii(text, wrapped) => (*text, *wrapped),
@@ -719,7 +718,8 @@ impl State {
                 Row::Encoded(range, used) => {
                     let text = &scratch[range.clone()];
                     cached.used = usize::from(*used);
-                    cached.text.push_str(text);
+                    cached.text.clear();
+                    cached.text.append_encoded(text);
                     decode_text(text, &mut row.cells);
                     continue;
                 }
@@ -727,7 +727,7 @@ impl State {
             // These rows often scroll out on the next read. Keep only the
             // archive-ready record until a reader or edit requests cells.
             cached.used = text.len();
-            cached.text.push_str(text);
+            cached.text.clear().extend_from_slice(text.as_bytes());
             cached.deferred = Some(Default::default());
             row.wrapped = wrapped;
         }
@@ -745,11 +745,8 @@ impl Grid {
             || text.is_empty()
             || text.len() > (self.cols - self.x) * 2
             || !narrow_letters(text)
-            || cached
-                .text
-                .chars()
-                .next_back()
-                .is_some_and(|c| !independent(c))
+            || matches!(&cached.text, super::LiveText::Encoded(s)
+                if s.chars().next_back().is_some_and(|c| !independent(c)))
         {
             return None;
         }
@@ -760,7 +757,7 @@ impl Grid {
         for (cell, c) in cells.iter_mut().zip(text.chars()) {
             cell.c = c;
         }
-        cached.text.push_str(text);
+        cached.text.append_encoded(text);
         cached.used = end;
         Some(end)
     }

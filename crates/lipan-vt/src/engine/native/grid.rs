@@ -50,12 +50,65 @@ struct Line {
 // Only ASCII rows can contain styles, so run boundaries are byte offsets.
 #[derive(Default)]
 struct Cached {
-    text: String,
+    text: LiveText,
     runs: Vec<Run>,
     used: usize,
     // An ASCII run on a blank line can go straight to history. Until
     // somebody reads or edits it, the backing cells remain blank.
     deferred: Option<OnceCell<Vec<Cell>>>,
+}
+
+// A short ASCII append needs only a byte copy. Validate the complete
+// row on export. Already encoded Unicode runs stay valid strings so
+// archiving them needs no further pass over their bytes.
+enum LiveText {
+    Ascii(Vec<u8>),
+    Encoded(String),
+}
+
+impl Default for LiveText {
+    fn default() -> Self {
+        Self::Ascii(Vec::new())
+    }
+}
+
+impl LiveText {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Ascii(b) => b,
+            Self::Encoded(s) => s.as_bytes(),
+        }
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Self::Ascii(b) => str::from_utf8(b).expect("only ASCII bytes in a live ASCII row"),
+            Self::Encoded(s) => s,
+        }
+    }
+
+    fn clear(&mut self) -> &mut Vec<u8> {
+        if let Self::Encoded(text) = self {
+            *self = Self::Ascii(std::mem::take(text).into_bytes());
+        }
+        let Self::Ascii(bytes) = self else {
+            unreachable!()
+        };
+        bytes.clear();
+        bytes
+    }
+
+    fn append_encoded(&mut self, text: &str) {
+        match self {
+            Self::Encoded(s) => s.push_str(text),
+            Self::Ascii(bytes) => {
+                let mut s = String::from_utf8(std::mem::take(bytes))
+                    .expect("only ASCII bytes in a live ASCII row");
+                s.push_str(text);
+                *self = Self::Encoded(s);
+            }
+        }
+    }
 }
 
 impl Cached {
@@ -67,7 +120,7 @@ impl Cached {
             *cells = view;
         } else {
             // The recycled backing cells are still blank.
-            for (cell, b) in cells.iter_mut().zip(self.text.bytes()) {
+            for (cell, b) in cells.iter_mut().zip(self.text.bytes().iter().copied()) {
                 cell.c = char::from(b);
             }
             for run in &self.runs {
@@ -93,7 +146,8 @@ impl Line {
         if let Some(record) = &self.cached
             && let Some(view) = &record.deferred
         {
-            return view.get_or_init(|| ascii_cells(&record.text, &record.runs, self.cells.len()));
+            return view
+                .get_or_init(|| ascii_cells(record.text.bytes(), &record.runs, self.cells.len()));
         }
         &self.cells
     }
@@ -120,7 +174,7 @@ impl Line {
             if record.deferred.take().is_some() {
                 record.runs.clear();
             } else if record.runs.is_empty() {
-                if record.text.len() == record.used {
+                if record.text.bytes().len() == record.used {
                     for cell in &mut self.cells[..record.used] {
                         cell.c = ' ';
                     }
@@ -176,25 +230,31 @@ impl Line {
             return false;
         };
         let styled = pen.flags != 0 || pen.style.is_some();
-        if (x < *used && (styled || !runs.is_empty()))
-            || (*used != text.len() && (styled || x < *used))
-        {
-            return false;
-        }
-        let Ok(new) = str::from_utf8(bytes) else {
-            return false;
-        };
-        let end = x + new.len();
-        if x >= *used {
-            if x > *used {
-                text.extend(std::iter::repeat_n(' ', x - *used));
+        let end = x + bytes.len();
+        match text {
+            LiveText::Encoded(s) => {
+                if styled || x < *used {
+                    return false;
+                }
+                s.extend(std::iter::repeat_n(' ', x - *used));
+                s.push_str(str::from_utf8(bytes).expect("ASCII run"));
             }
-            text.push_str(new);
-        } else {
-            if text.len() < end {
-                text.extend(std::iter::repeat_n(' ', end - text.len()));
+            LiveText::Ascii(text) => {
+                if x < *used && (styled || !runs.is_empty()) {
+                    return false;
+                }
+                if x >= *used {
+                    if x > *used {
+                        text.resize(x, b' ');
+                    }
+                    text.extend_from_slice(bytes);
+                } else {
+                    if text.len() < end {
+                        text.resize(end, b' ');
+                    }
+                    text[x..end].copy_from_slice(bytes);
+                }
             }
-            text.replace_range(x..end, new);
         }
         // At the left margin even a short styled run can start a log
         // line. Keep its style once per run until a cell read or edit.
@@ -411,8 +471,7 @@ impl<'a> super::TextCache<'a> {
 }
 
 // The same compact ASCII runs back both live redraws and archived rows.
-fn ascii_cells(text: &str, runs: &[Run], cols: usize) -> Vec<Cell> {
-    let bytes = text.as_bytes();
+fn ascii_cells(bytes: &[u8], runs: &[Run], cols: usize) -> Vec<Cell> {
     let mut cells = Vec::with_capacity(cols);
     let mut pos = 0;
     for run in runs {
@@ -597,7 +656,7 @@ impl Record {
         // Build cells in one pass over the runs instead of filling the
         // whole line with blanks, overlaying styles and decoding text.
         if self.text.len() == usize::from(used) {
-            let cells = ascii_cells(&self.text, &self.runs, cols);
+            let cells = ascii_cells(self.text.as_bytes(), &self.runs, cols);
             return Line {
                 cells,
                 wrapped: false,
@@ -768,11 +827,11 @@ impl Grid {
             // boundaries as history. Edits invalidate the cached record.
             let line = self.live.get(absolute - self.history.len())?;
             let record = line.cached.as_ref()?;
-            if record.text.len() != record.used {
+            if record.text.bytes().len() != record.used {
                 return None;
             }
             (
-                record.text.as_str(),
+                record.text.text(),
                 &record.runs,
                 record.used,
                 None,
@@ -1025,7 +1084,7 @@ impl Grid {
         let row = &self.live[y];
         if let Some(record) = &row.cached
             && record.deferred.is_some()
-            && record.text.as_bytes().iter().any(|&b| b != b' ')
+            && record.text.bytes().iter().any(|&b| b != b' ')
         {
             return true;
         }
@@ -1180,11 +1239,12 @@ impl Grid {
             if self.limit > 0
                 && let Some(record) = &row.cached
             {
-                if record.used == record.text.len() {
-                    self.save_ascii(&record.text, &record.runs, row.wrapped);
+                let text = record.text.text();
+                if record.used == text.len() {
+                    self.save_ascii(text, &record.runs, row.wrapped);
                 } else {
-                    let text = record.text.trim_end_matches(' ');
-                    let trimmed = record.text.len() - text.len();
+                    let text = text.trim_end_matches(' ');
+                    let trimmed = record.text.bytes().len() - text.len();
                     self.save_encoded(text, (record.used - trimmed) as u16, row.wrapped);
                 }
             } else if self.limit > 0 {
@@ -1227,7 +1287,13 @@ impl Grid {
         if count == 0 {
             return;
         }
-        self.live.make_contiguous()[top..bottom].rotate_right(count);
+        // Reverse index at the top margin can rotate the live ring
+        // without moving all the rows in a full-screen viewport.
+        if top == 0 && bottom == self.rows {
+            self.live.rotate_right(count);
+        } else {
+            self.live.make_contiguous()[top..bottom].rotate_right(count);
+        }
         for row in self.live.range_mut(top..top + count) {
             row.erase(blank);
         }
