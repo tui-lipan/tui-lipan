@@ -413,3 +413,74 @@ fn disabled_custom_renderer_mutes_primary_and_extra_line_spinners() {
         );
     }
 }
+
+#[test]
+fn fuzzy_search_applies_smart_case_per_term_and_highlights_normalized_matches() {
+    let backend = backend(
+        SearchPalette::new()
+            .items([
+                SearchItem::new("Café 猫 Dir", 0),
+                SearchItem::new("Cafe 猫 dir", 1),
+                SearchItem::new("File", 2).alias("Dir Cafe"),
+            ])
+            .query("Dir cafe")
+            .match_style(Style::new().fg(Color::Yellow)),
+    );
+    let frame = backend.capture_frame();
+    let text = frame.plain_text();
+    assert!(!text.contains("dir"), "{text}");
+    let (x, y) = find(&frame, "é");
+    let (_, alias_y) = find(&frame, "F");
+    assert!(y < alias_y, "{text}");
+    assert_eq!(frame.cell(x, y).fg, Color::Yellow);
+    let (cat_x, _) = find(&frame, "猫");
+    assert_ne!(frame.cell(cat_x, y).fg, Color::Yellow);
+    // The D follows a double-width glyph and a space.
+    assert_eq!(frame.cell(cat_x + 3, y).fg, Color::Yellow);
+}
+
+#[test]
+fn explicit_palette_settings_preserve_case_and_accent_choices() {
+    use tui_lipan::{CaseMatching, Normalization};
+
+    let backend = backend(
+        SearchPalette::new()
+            .items([
+                SearchItem::new("Café", 0),
+                SearchItem::new("Cafe Noir", 1),
+                SearchItem::new("cafe", 2),
+            ])
+            .query("Cafe")
+            .case_matching(CaseMatching::Respect)
+            .normalization(Normalization::Never),
+    );
+    let text = backend.capture_frame().plain_text();
+    assert!(text.contains("Cafe Noir"), "{text}");
+    assert!(!text.contains("Café") && !text.contains("cafe"), "{text}");
+}
+
+#[test]
+fn replacing_a_large_palette_invalidates_prepared_labels_and_prior_matches() {
+    let rows = |index| {
+        (0..120).map(move |i| {
+            let label = if i == index { "active" } else { "other" };
+            SearchItem::new(label, i)
+        })
+    };
+    let selected = Rc::new(RefCell::new(Vec::new()));
+    let seen = selected.clone();
+    let mut backend = backend(
+        SearchPalette::new()
+            .items(rows(7))
+            .query("act")
+            .sync_match_limit(120)
+            .on_activate(Callback::new(move |event: SearchEvent<usize>| {
+                seen.borrow_mut().push((event.item_index, event.item.value));
+            })),
+    );
+    backend.focus_next();
+    key(&mut backend, KeyCode::Enter);
+    backend.dispatch(rows(119).collect()).unwrap();
+    key(&mut backend, KeyCode::Enter);
+    assert_eq!(*selected.borrow(), [(7, 7), (119, 119)]);
+}

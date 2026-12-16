@@ -296,7 +296,6 @@ pub use crate::ui_snapshot::{
 pub use crate::utils::SelectionEnd;
 pub use crate::utils::gradient::{ColorGradient, GradientDirection, GradientRange};
 pub use crate::validation::{StringValidator, ValidationError, Validator};
-pub use crate::widgets::CheckPlacement;
 #[cfg(feature = "terminal-core")]
 pub use crate::widgets::TerminalEngineKind;
 #[cfg(all(feature = "terminal-core", unix))]
@@ -409,6 +408,7 @@ pub use crate::widgets::{
 };
 #[cfg(feature = "big-text")]
 pub use crate::widgets::{BigFont, BigText, GlyphLayout, Shadow};
+pub use crate::widgets::{CaseMatching, CheckPlacement, Normalization};
 #[cfg(feature = "diff-view")]
 pub use crate::widgets::{
     DiffContextExpansion, DiffContextRange, DiffContextSeparatorDirection,

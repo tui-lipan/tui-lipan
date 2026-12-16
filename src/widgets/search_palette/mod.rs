@@ -5,14 +5,13 @@ mod render;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nucleo_matcher::pattern::{CaseMatching, Normalization};
-
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::{Element, Key};
 use crate::style::{
     BorderStyle, CaretShape, Color, Length, Padding, ScrollbarConfig, Style, StyleSlot,
 };
 use crate::utils::gradient::{ColorGradient, GradientRange};
+use crate::utils::matcher::{CaseMatching, Normalization};
 use crate::widgets::{
     ListConfig, ListItem, ListItemGutter, ListItemStatus, ListSymbolPosition, Spinner,
 };
@@ -153,10 +152,8 @@ pub struct SearchItem<T> {
     pub label: Arc<str>,
     /// Optional structured description.
     pub description: Option<ItemDescription>,
-    /// Alternative names matched alongside the label. Each alias is scored
-    /// independently and the best alias score competes with the label score
-    /// (the match takes the maximum), so a row can rank well via either its
-    /// canonical label or any alias. Aliases are not displayed.
+    /// Hidden alternative names. If the label misses, the best matching
+    /// alias supplies the primary score. Label hits outrank alias-only hits.
     pub aliases: Vec<Arc<str>>,
     /// Whether the row should render in the list active state.
     pub active: bool,
@@ -265,18 +262,25 @@ impl<T> SearchItem<T> {
 /// Returns indices into `items` in [`SearchPalette`] fuzzy-match order (best match first).
 ///
 /// The query is trimmed; an empty query yields `0..items.len()` in definition order.
-/// Matching uses the same nucleo settings as the widget (smart case matching and normalization).
+/// Matching uses the same settings as the widget (smart case matching and normalization).
 pub fn rank_search_palette_indices<T: Clone + PartialEq>(
     items: &[SearchItem<T>],
     query: &str,
 ) -> Vec<usize> {
-    rank_search_palette_indices_with_score(items, query, |_, _, score| score as f64)
+    let query = query.trim();
+    if query.is_empty() {
+        return (0..items.len()).collect();
+    }
+    matching::fuzzy_scores(items, query)
+        .into_iter()
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// Returns indices into `items` in [`SearchPalette`] fuzzy-match order after score adjustment.
 ///
 /// The query is trimmed; an empty query yields `0..items.len()` in definition order and does not
-/// call `score_fn`. For non-empty queries, matching uses the same nucleo settings as the widget
+/// call `score_fn`. For non-empty queries, matching uses the same settings as the widget
 /// (smart case matching and normalization), then calls `score_fn` with the source item index, item,
 /// and raw fuzzy score. Results are ordered by descending adjusted score, with the source item index
 /// as the tie-breaker. `NaN` adjusted scores rank after finite scores, with the source item index
@@ -302,7 +306,7 @@ where
 /// strategy (for example [`SearchMatchMode::Hybrid`] to rank exact/prefix/substring matches above
 /// fuzzy ones and reject weak scattered fuzzy hits). The query is trimmed; an empty query yields
 /// `0..items.len()` in definition order and does not call `score_fn`. The `score` passed to
-/// `score_fn` is the mode's raw match score (nucleo's fuzzy score under `Fuzzy`, the composite
+/// `score_fn` is the mode's raw match score (the fuzzy score under `Fuzzy`, the composite
 /// tiered score under `Hybrid`), so multiplicative adjustments such as frecency boosts compose the
 /// same way in either mode. Results are ordered by descending adjusted score, with the source item
 /// index as the tie-breaker; `NaN` adjusted scores rank after finite scores.
@@ -320,21 +324,25 @@ where
     if query.is_empty() || match_mode == SearchMatchMode::External {
         return (0..items.len()).collect();
     }
-    let entries = matching::build_search_entries(items);
-    let mut results: Vec<_> = matching::match_items(
-        &entries,
-        query,
-        match_mode,
-        CaseMatching::Smart,
-        Normalization::Smart,
-    )
-    .into_iter()
-    .map(|result| {
-        let item_index = result.item_index;
-        let adjusted_score = score_fn(item_index, &items[item_index], result.score);
-        (item_index, adjusted_score)
-    })
-    .collect();
+    // Keep invoking stateful callbacks in raw ranking order.
+    let scores = if match_mode == SearchMatchMode::Fuzzy {
+        matching::fuzzy_scores(items, query)
+    } else {
+        matching::match_items(
+            items,
+            query,
+            match_mode,
+            CaseMatching::Smart,
+            Normalization::Smart,
+        )
+        .into_iter()
+        .map(|r| (r.item_index, r.score))
+        .collect()
+    };
+    let mut results: Vec<_> = scores
+        .into_iter()
+        .map(|(i, score)| (i, score_fn(i, &items[i], score)))
+        .collect();
 
     results.sort_by(|(a_index, a_score), (b_index, b_score)| {
         match (a_score.is_nan(), b_score.is_nan()) {
@@ -539,7 +547,7 @@ pub enum DescriptionOverflow {
 /// Matching strategy used to rank [`SearchPalette`] results.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SearchMatchMode {
-    /// Plain `nucleo` fuzzy matching (default). Label matches outrank
+    /// Plain fuzzy matching (default). Label matches outrank
     /// synonym-only alias hits; description text adds to the score.
     #[default]
     Fuzzy,
@@ -730,6 +738,7 @@ pub(crate) struct SearchPaletteProps<T> {
     navigation_wrap: bool,
     // Matching config
     match_mode: SearchMatchMode,
+    typo_tolerance: bool,
     case_matching: CaseMatching,
     normalization: Normalization,
     // Input key interceptor
@@ -830,6 +839,7 @@ impl<T: PartialEq> PartialEq for SearchPaletteProps<T> {
             && self.score_gradient == other.score_gradient
             && self.score_range == other.score_range
             && self.match_mode == other.match_mode
+            && self.typo_tolerance == other.typo_tolerance
             && self.case_matching == other.case_matching
             && self.normalization == other.normalization
             && self.input_key_interceptor.is_some() == other.input_key_interceptor.is_some()
@@ -873,7 +883,7 @@ fn render_status_eq<T>(
     }
 }
 
-/// A fuzzy search palette powered by `nucleo`.
+/// A fuzzy search palette.
 ///
 /// # Modes
 ///
@@ -1031,6 +1041,7 @@ impl<T: Clone + PartialEq> Default for SearchPalette<T> {
                 preserve_item_order: false,
                 navigation_wrap: true,
                 match_mode: SearchMatchMode::default(),
+                typo_tolerance: false,
                 case_matching: CaseMatching::Smart,
                 normalization: Normalization::Smart,
                 input_key_interceptor: None,
@@ -1934,6 +1945,16 @@ impl<T: Clone + PartialEq> SearchPalette<T> {
     /// for exact/prefix/word-prefix/substring/fuzzy tiered matching.
     pub fn match_mode(mut self, mode: SearchMatchMode) -> Self {
         self.props.match_mode = mode;
+        self
+    }
+
+    /// Allow one typo per fuzzy term of 4–64 folded characters. Disabled by default.
+    ///
+    /// When a subsequence misses, a contiguous span can still match after a
+    /// substitution, swapping two adjacent letters, or removing one extra query
+    /// letter. Applies only to [`SearchMatchMode::Fuzzy`].
+    pub fn typo_tolerance(mut self, enabled: bool) -> Self {
+        self.props.typo_tolerance = enabled;
         self
     }
 

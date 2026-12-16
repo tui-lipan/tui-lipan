@@ -1,8 +1,5 @@
-use nucleo_matcher::Utf32String;
-use nucleo_matcher::pattern::{CaseMatching, Normalization};
-
 use super::LogEntry;
-use crate::utils::nucleo::{MatchMode, NucleoMatcher};
+use crate::utils::matcher::{CaseMatching, MatchMode, Matcher, Normalization};
 
 #[derive(Clone, Debug, Default)]
 pub struct LogSearchResult {
@@ -17,48 +14,51 @@ pub fn match_logs(
     case_matching: CaseMatching,
     normalization: Normalization,
 ) -> Vec<LogSearchResult> {
-    let query = query.trim();
-    if query.is_empty() {
-        return entries
-            .iter()
-            .enumerate()
-            .map(|(index, _)| LogSearchResult {
-                source_index: index,
-                hits: Vec::new(),
-            })
-            .collect();
-    }
+    let mut matcher = Matcher::new(query.trim(), mode, case_matching, normalization);
+    filter_entries(entries, &mut matcher, None)
+}
 
-    let mut matcher = NucleoMatcher::default();
-
+/// Candidate indices always refer to the unfiltered entries, even after
+/// several rounds of narrowing. Keep chronological order throughout.
+pub(super) fn filter_entries(
+    entries: &[LogEntry],
+    matcher: &mut Matcher,
+    previous: Option<&[LogSearchResult]>,
+) -> Vec<LogSearchResult> {
+    let mut hits = Vec::new();
     let mut results = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        let mut hits = Vec::new();
-        let text_utf32 = Utf32String::from(entry.message.as_ref());
-
+    let mut visit = |source_index: usize| {
         if matcher
-            .match_indices(
-                &text_utf32,
-                query,
-                mode,
-                case_matching,
-                normalization,
-                &mut hits,
-            )
+            .indices(&entries[source_index].message, &mut hits)
             .is_some()
         {
-            hits.sort_unstable();
-            hits.dedup();
             results.push(LogSearchResult {
-                source_index: index,
-                hits,
+                source_index,
+                hits: std::mem::take(&mut hits),
             });
         }
+    };
+    if let Some(previous) = previous {
+        for row in previous {
+            visit(row.source_index);
+        }
+    } else {
+        (0..entries.len()).for_each(visit);
     }
-
-    // For logs, we typically want to preserve chronological order unless it's a pure search.
-    // However, if we want "Optimization", sorting by score might be expected for fuzzy search.
-    // Let's stick to source order for now as it's a "LogView".
-    results.sort_by_key(|r| r.source_index);
     results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrowing_preserves_source_indices_and_recomputes_highlights() {
+        let entries = ["first", "open", "noise", "options"].map(LogEntry::info);
+        let prior = filter_entries(&entries, &mut Matcher::fuzzy("op"), None);
+        let narrow = filter_entries(&entries, &mut Matcher::fuzzy("ops"), Some(&prior));
+        assert_eq!(narrow.len(), 1);
+        assert_eq!(narrow[0].source_index, 3);
+        assert_eq!(narrow[0].hits, [0, 1, 6]);
+    }
 }

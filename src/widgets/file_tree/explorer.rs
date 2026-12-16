@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod walk;
-use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
-use nucleo_matcher::{Config, Matcher, Utf32String};
+use crate::utils::matcher::{Matcher, PreparedText};
 
 use super::fs::normalize_path;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -51,10 +50,10 @@ pub(crate) struct ExplorerIndexKey {
 struct IndexedCandidate {
     path: Arc<str>,
     is_dir: bool,
-    label: Utf32String,
+    label: PreparedText,
     /// The path below the root. Matching the absolute path would let the root's own spelling
     /// match: under `/home/user/project`, a query of `proj` would match every entry.
-    relative: Utf32String,
+    relative: PreparedText,
 }
 
 /// Every entry an explorer query can match, in path order.
@@ -64,6 +63,39 @@ pub(crate) struct ExplorerIndex {
     root_path: Arc<str>,
     provided_paths: bool,
     candidates: Vec<IndexedCandidate>,
+    // Never hold this lock while scoring rows. Concurrent queries may finish
+    // out of order, so always compare against the cached query itself.
+    previous: Mutex<Option<Arc<PreviousSearch>>>,
+}
+
+#[derive(Debug)]
+struct PreviousSearch {
+    query: String,
+    indices: Vec<usize>,
+}
+
+struct ExplorerQuery {
+    label: Matcher,
+    path: Option<Matcher>,
+}
+
+impl ExplorerQuery {
+    fn new(query: &str) -> Self {
+        Self {
+            label: Matcher::explorer(query),
+            path: should_fuzzy_match_full_path(query)
+                .then(|| Matcher::explorer(&query.replace('\\', "/"))),
+        }
+    }
+
+    fn refines(&self, old: &Self) -> bool {
+        self.label.can_refine(&old.label)
+            && match (&self.path, &old.path) {
+                (None, _) => true,
+                (Some(current), Some(previous)) => current.can_refine(previous),
+                (Some(_), None) => false,
+            }
+    }
 }
 
 impl ExplorerIndex {
@@ -82,6 +114,7 @@ impl ExplorerIndex {
             root_path: root_path.clone(),
             provided_paths,
             candidates,
+            previous: Mutex::default(),
         }
     }
 
@@ -109,30 +142,44 @@ impl ExplorerIndex {
             return ExplorerFilter::default();
         }
 
-        let mut label_matcher = Matcher::new(Config::DEFAULT);
-        let mut path_matcher = Matcher::new(Config::DEFAULT.match_paths());
-        let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
-        let normalized_path_query = query.contains('\\').then(|| query.replace('\\', "/"));
-        let path_pattern = normalized_path_query
-            .as_deref()
-            .map(|q| Pattern::parse(q, CaseMatching::Smart, Normalization::Smart));
-        let path_pattern = path_pattern.as_ref().unwrap_or(&pattern);
-        let allow_path_fuzzy_match = should_fuzzy_match_full_path(query);
-
-        let mut hits: Vec<SearchHit> = Vec::new();
-        for (index, candidate) in self.candidates.iter().enumerate() {
-            let label_score = pattern.score(candidate.label.slice(..), &mut label_matcher);
-            let rank = match label_score {
-                Some(score) => (true, score),
-                None if allow_path_fuzzy_match => {
-                    match path_pattern.score(candidate.relative.slice(..), &mut path_matcher) {
-                        Some(score) => (false, score),
-                        None => continue,
-                    }
-                }
-                None => continue,
+        let mut pattern = ExplorerQuery::new(query);
+        let previous = self
+            .previous
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .filter(|old| pattern.refines(&ExplorerQuery::new(&old.query)));
+        let mut positions = Vec::new();
+        let mut hits = Vec::new();
+        let visit = |index: usize| {
+            let candidate = &self.candidates[index];
+            let rank = if let Some((score, _)) = pattern
+                .label
+                .score_prepared(&candidate.label, &mut positions)
+            {
+                (true, score)
+            } else if let Some(path) = &mut pattern.path
+                && let Some((score, _)) = path.score_prepared(&candidate.relative, &mut positions)
+            {
+                (false, score)
+            } else {
+                return;
             };
             hits.push(SearchHit { rank, index });
+        };
+        if let Some(previous) = previous {
+            previous.indices.iter().copied().for_each(visit);
+        } else {
+            (0..self.candidates.len()).for_each(visit);
+        }
+
+        // A row outside the display cap may be the only hit on the next key.
+        let complete = Arc::new(PreviousSearch {
+            query: query.to_owned(),
+            indices: hits.iter().map(|hit| hit.index).collect(),
+        });
+        if let Ok(mut slot) = self.previous.lock() {
+            *slot = Some(complete);
         }
 
         let match_count = hits.len();
@@ -160,13 +207,9 @@ impl ExplorerIndex {
             let (label_matched, _) = hit.rank;
             if label_matched {
                 let mut label_hits = Vec::new();
-                pattern.indices(
-                    candidate.label.slice(..),
-                    &mut label_matcher,
-                    &mut label_hits,
-                );
-                label_hits.sort_unstable();
-                label_hits.dedup();
+                pattern
+                    .label
+                    .indices_prepared(&candidate.label, &mut label_hits);
                 if !label_hits.is_empty() {
                     filter.label_hits.insert(candidate.path.clone(), label_hits);
                 }
@@ -255,8 +298,8 @@ fn index_candidate(
 ) -> IndexedCandidate {
     let relative = relative_path(&candidate.path, root_path, provided_paths);
     IndexedCandidate {
-        label: Utf32String::from(candidate.label.as_ref()),
-        relative: Utf32String::from(relative.as_str()),
+        label: PreparedText::new(candidate.label),
+        relative: PreparedText::new(relative),
         path: candidate.path,
         is_dir: candidate.is_dir,
     }
@@ -801,6 +844,14 @@ mod tests {
         // outrank it, and the first of those in path order wins the tie for the one slot.
         assert!(!capped.visible_paths.contains("/repo/compat/mod.rs"));
         assert_eq!(capped.visible_paths.len(), 2);
+
+        // The uncapped candidate set must survive refinement. Deleting a
+        // character and relaxing an exclusion both require a fresh scan.
+        let refined = index.search("component", 1);
+        assert!(refined.visible_paths.contains("/repo/src/component.rs"));
+        assert_eq!(index.search("comp", 1).match_count, 3);
+        assert_eq!(index.search("comp !comp", 1).match_count, 0);
+        assert_eq!(index.search("comp !compat", 1).match_count, 1);
     }
 
     #[test]
