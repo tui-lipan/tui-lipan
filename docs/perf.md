@@ -681,6 +681,8 @@ For host workloads, repeat the comparison with output recording and protocol
 observers enabled. Check transaction boundaries and classifications as well as
 the final text. [Fragmented reads and output recording](terminal/experiments/fragmented-reads-and-recording.md)
 shows how linking all engines changed the cost of a long byte comparison.
+Compare [repeat commands and literal output](terminal/experiments/split-reads-and-repeats.md)
+when a benchmark spends most of its time filling rows.
 
 ### Terminal history and replay
 
