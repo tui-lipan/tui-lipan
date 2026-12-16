@@ -401,6 +401,8 @@ can use the process-wide debug output via `TUI_LIPAN_DEBUG`.
 A host can project `HostedApp::semantics()` to its accessibility API. Set `Element::semantic_name`
 and `semantic_role` for custom controls. Use `semantic_hidden` for decorative or exiting elements
 with no accessible action, and `DraggableTab::semantic_description` for a tab's status.
+[`CustomWidget`](widgets/custom.md) supplies a single accessible node with
+app-defined state. Its local drawing reaches the host through ordinary frame cells.
 
 Refresh the projection when a presented frame changes the tree, and after `HostedApp::advance`
 whenever `HostedApp::take_semantics_changed()` is `true`. An app's `Context::announce` changes

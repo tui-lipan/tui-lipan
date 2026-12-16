@@ -1373,6 +1373,7 @@ fn name_for_node(node: &Node) -> Option<String> {
 
 fn description_for_node(node: &Node) -> Option<String> {
     match &node.kind {
+        NodeKind::CustomWidget(custom) => custom.widget.description.as_deref().map(str::to_owned),
         NodeKind::Input(input) => input.error.as_ref().map(ToString::to_string),
         _ => None,
     }
@@ -1423,6 +1424,7 @@ fn value_for_node(node: &Node) -> Option<SemanticValue> {
             Some(SemanticValue::redacted(ValueSensitivity::Masked))
         }
         NodeKind::Input(input) => Some(SemanticValue::public(input.value.to_string())),
+        NodeKind::CustomWidget(custom) => custom.widget.value.as_deref().map(SemanticValue::public),
         NodeKind::TextArea(text_area) => Some(SemanticValue::public(text_area.value.to_string())),
         NodeKind::Slider(slider) => Some(SemanticValue::public(slider.value.to_string())),
         NodeKind::ProgressBar(progress) => {
@@ -1814,6 +1816,7 @@ fn terminal_semantic_text(
 
 fn states_for_node(node: &Node) -> (Option<bool>, Option<bool>, Option<SemanticChecked>) {
     match &node.kind {
+        NodeKind::CustomWidget(custom) => (None, None, custom.widget.checked),
         NodeKind::Checkbox(checkbox) => {
             let checked = match checkbox.state {
                 crate::widgets::CheckboxState::Unchecked => SemanticChecked::False,
@@ -1892,6 +1895,9 @@ fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
 
 fn supports_semantic_click(node: &Node) -> bool {
     match &node.kind {
+        NodeKind::CustomWidget(custom) => {
+            !custom.widget.disabled && custom.widget.on_click.is_some()
+        }
         NodeKind::List(list) => {
             list.on_select.is_some()
                 || list.on_item_click.is_some()

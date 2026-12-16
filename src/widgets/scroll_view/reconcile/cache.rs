@@ -648,6 +648,7 @@ pub(crate) fn scroll_child_height_depends_on_width(el: &Element) -> bool {
     }
 
     match &el.kind {
+        ElementKind::CustomWidget(_) => true,
         ElementKind::Text(text) => {
             matches!(text.presentation.overflow, Overflow::Wrap | Overflow::Auto)
         }

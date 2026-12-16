@@ -484,6 +484,8 @@ pub(crate) enum ElementKind {
 
     /// Clickable, focusable button.
     Button(Box<Button>),
+    /// An application-defined cell surface.
+    CustomWidget(Box<crate::widgets::CustomWidget>),
     /// Single-line text input.
     Input(Box<Input>),
     /// Protocol-aware image widget.

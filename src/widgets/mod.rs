@@ -41,6 +41,7 @@ pub(crate) mod common;
 pub(crate) mod containers;
 mod context_menu;
 mod context_provider;
+mod custom;
 mod date_picker;
 #[cfg(feature = "diff-view")]
 mod diff_view;
@@ -157,6 +158,7 @@ pub use context_menu::{
     CheckPlacement, ContextMenu, ContextMenuEntry, ContextMenuItem, ContextMenuSubmenu,
 };
 pub use context_provider::ContextProvider;
+pub use custom::{CustomCanvas, CustomWidget};
 pub use date_picker::{DateEvent, DatePicker};
 #[cfg(feature = "diff-view")]
 pub(crate) use diff_view::{

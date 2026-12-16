@@ -413,6 +413,7 @@ pub use crate::widgets::{
 #[cfg(feature = "big-text")]
 pub use crate::widgets::{BigFont, BigText, GlyphLayout, Shadow};
 pub use crate::widgets::{CaseMatching, CheckPlacement, Normalization};
+pub use crate::widgets::{CustomCanvas, CustomWidget};
 #[cfg(feature = "diff-view")]
 pub use crate::widgets::{
     DiffContextExpansion, DiffContextRange, DiffContextSeparatorDirection,

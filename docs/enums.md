@@ -13,6 +13,7 @@ Quick reference for all public enums and types used in widget props and API call
 | `ClockMode` | `Realtime`, `Controlled` (default) |
 | `SemanticRole` | Stable roles such as `Button`, `TextBox`, `Dialog`, `List`, `Tree`, and `Terminal` |
 | `SemanticChecked` | `False`, `True`, `Mixed` |
+| `UiWidgetKind::CustomWidget` | Snapshot kind of a [custom leaf](widgets/custom.md) |
 | `SemanticAction` | `Click`, `Focus`, `SetValue`, `Toggle`, `Scroll`, `Drag`, `Expand`, `Collapse` |
 | `ValueSensitivity` | `Public`, `Sensitive`, `Masked` |
 | `Selector` | Explicit `Id`, `Role`, `TextContains`, or unstable `Point` strategy |

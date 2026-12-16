@@ -23,6 +23,10 @@ and inline transcript presentation stay outside the engine.
 
 `AutomationId` and `Key` have different jobs.
 
+For a [custom leaf](widgets/custom.md) set a semantic name and role explicitly.
+The semantic tree includes supplied state and derives focus and click actions
+from the enabled control. Mark private values with `sensitive_value(true)`.
+
 ```rust
 Button::new("Save").automation_id("save")
 ```

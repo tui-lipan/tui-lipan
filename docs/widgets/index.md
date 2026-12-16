@@ -84,6 +84,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | Widget | Description |
 |--------|-------------|
 | `Button` | Interactive button with icon/shortcut support |
+| `CustomWidget` | [Application-defined measurement, cell drawing and input](custom.md) |
 | `DragSource` | Wrapper that initiates generic drag-and-drop |
 | `DropTarget` | Wrapper that receives generic drag-and-drop payloads |
 | `KeyCapture` | Invisible focus target that hands every key to one handler |

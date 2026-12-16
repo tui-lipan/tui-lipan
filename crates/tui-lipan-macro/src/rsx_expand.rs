@@ -195,6 +195,7 @@ const CONSTRUCTOR_KEYS: &[(&str, &str)] = &[
     ("Checkbox", "checked"),
     ("ContextMenu", "trigger"),
     ("ContextProvider", "value"),
+    ("CustomWidget", "draw"),
     ("Divider", "orientation"),
     ("DocumentView", "value"),
     ("DraggableTab", "label"),

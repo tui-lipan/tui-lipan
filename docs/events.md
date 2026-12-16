@@ -599,16 +599,16 @@ pub struct PaintedFrame {
 
 ### `MouseMoveEvent`
 
-Emitted by: `MouseRegion::on_mouse_move`
+`MouseRegion::on_mouse_move` and `CustomWidget::on_mouse_move` emit this event.
 
 ```rust
 pub struct MouseMoveEvent {
     pub x: u16,          // Terminal-space X
     pub y: u16,          // Terminal-space Y
-    pub local_x: u16,    // Relative to MouseRegion rect
-    pub local_y: u16,    // Relative to MouseRegion rect
-    pub target_w: u16,   // MouseRegion width
-    pub target_h: u16,   // MouseRegion height
+    pub local_x: u16,    // Relative to target rect
+    pub local_y: u16,    // Relative to target rect
+    pub target_w: u16,   // Target width
+    pub target_h: u16,   // Target height
     pub mods: KeyMods,   // Modifier keys held
 }
 ```
@@ -618,6 +618,8 @@ pub struct MouseMoveEvent {
 Emitted by: `MouseRegion::on_click`, `MouseRegion::on_mouse_down`, `MouseRegion::on_mouse_up`,
 `MouseRegion::on_context_menu`, `MouseRegion::on_middle_click`
 
+`CustomWidget` also emits this event for `on_click`, `on_mouse_down` and `on_mouse_up`.
+
 `kind` is the raw event that triggered the callback: `Down(Left)` for `on_mouse_down`,
 `Up(Left)` for `on_mouse_up` and `on_click` (a click completes on release), and
 `Down(Right)` for `on_context_menu`, and `Down(Middle)` for `on_middle_click`.
@@ -626,10 +628,10 @@ Emitted by: `MouseRegion::on_click`, `MouseRegion::on_mouse_down`, `MouseRegion:
 pub struct MouseRegionEvent {
     pub x: u16,          // Terminal-space X
     pub y: u16,          // Terminal-space Y
-    pub local_x: u16,    // Relative to MouseRegion rect
-    pub local_y: u16,    // Relative to MouseRegion rect
-    pub target_w: u16,   // MouseRegion width
-    pub target_h: u16,   // MouseRegion height
+    pub local_x: u16,    // Relative to target rect
+    pub local_y: u16,    // Relative to target rect
+    pub target_w: u16,   // Target width
+    pub target_h: u16,   // Target height
     pub kind: MouseKind, // Button and press/release
     pub mods: KeyMods,   // Modifier keys held
 }
@@ -1025,6 +1027,16 @@ Quick lookup - which callbacks does each widget support?
 |----------|---------|------|
 | `on_click` | `MouseEvent` | Mouse click, or plain `Enter` / `Space` on a focused button |
 | `on_key` | `KeyHandler` | Any key while focused; runs before default activation and can consume the key |
+
+### CustomWidget
+
+| Callback | Payload | When |
+|----------|---------|------|
+| `on_click` | `MouseRegionEvent` | Completed primary click |
+| `on_mouse_down`, `on_mouse_up` | `MouseRegionEvent` | Primary press or release over the leaf |
+| `on_mouse_move` | `MouseMoveEvent` | Pointer moves over the leaf |
+| `on_key` | `KeyHandler` | Focused key dispatch |
+| `on_focus`, `on_blur` | `()` | Focus enters or leaves |
 
 ### Toast
 

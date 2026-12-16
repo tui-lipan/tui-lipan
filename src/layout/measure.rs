@@ -573,6 +573,7 @@ fn min_size_unconstrained_constrained(
         ElementKind::BigText(t) => measure_big_text(t),
         ElementKind::AsciiCanvas(canvas) => measure_ascii_canvas(canvas, max_w, max_h),
         ElementKind::Button(b) => measure_button(b),
+        ElementKind::CustomWidget(widget) => widget.intrinsic(max_w, max_h),
         ElementKind::Input(i) => measure_input(i),
         ElementKind::HexArea(h) => measure_hex_area(h),
         #[cfg(feature = "image")]

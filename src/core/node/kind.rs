@@ -198,6 +198,7 @@ macro_rules! node_kind_delegate_match {
             Self::Canvas(n) => n.$method($($arg),*),
             #[cfg(feature = "image")]
             Self::Image(n) => n.$method($($arg),*),
+            Self::CustomWidget(n) => n.$method($($arg),*),
             Self::Sparkline(n) => n.$method($($arg),*),
             Self::Chart(n) => n.$method($($arg),*),
             Self::Graph(n) => n.$method($($arg),*),
@@ -248,6 +249,8 @@ pub(crate) enum NodeKind {
 
     /// Button node.
     Button(crate::widgets::internal::ButtonNode),
+    /// An application-defined cell surface.
+    CustomWidget(Box<crate::widgets::internal::CustomWidgetNode>),
 
     /// Input node.
     Input(Box<crate::widgets::internal::InputNode>),

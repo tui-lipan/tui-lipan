@@ -104,6 +104,9 @@ before.
 
 ### Per-cell style assertions
 
+For a [custom leaf](widgets/custom.md), use `capture_frame()` to check the cells
+and `capture_ui_snapshot()` to check the label and redacted value separately.
+
 ```rust
 let frame = backend.capture_frame();
 let cell = frame.cell(0, 0);

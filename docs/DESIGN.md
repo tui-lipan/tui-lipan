@@ -425,7 +425,7 @@ redesigned:
   realized node tree.
 - Overlay focus/pointer capture and dismiss behavior are explicit runtime policy.
 - Primitive widget variants are closed and framework-owned; application-level
-  extension happens through composition.
+  extension uses composition and the built-in `CustomWidget` leaf.
 
 ### Closed primitive widgets
 
@@ -436,6 +436,9 @@ crate-owned types.
 
 Apps and external crates extend tui-lipan by composing existing primitives in
 `Component`s, view helpers, or composite widget structs that return `Element`.
+[`CustomWidget`](widgets/custom.md) accepts application measurement and drawing
+callbacks within that closed set. Its scoped canvas writes through the shared
+cell renderer. Optional drawing reuse stays local to the reconciled node.
 Adding a new primitive is a framework-contributor task and should follow the
 triage criteria and wiring checklist in [Widget authoring](widget-authoring.md).
 

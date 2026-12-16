@@ -3,6 +3,8 @@
 This page covers the **`keymap.conf` file** (text widgets and global actions), **`TextArea` newline** configuration, and the public **`tui_lipan::input`** helpers for parsing, formatting, and matching shortcuts-including **multi-key chords**.
 
 For how keyboard events flow through the component tree (`on_key`, bubbling), see [Keyboard bubbling](focus.md#keyboard-bubbling).
+A [custom leaf](widgets/custom.md) defines its own bindings in `on_key`. Return
+false for unhandled keys so shortcuts and focus traversal can continue.
 
 ---
 

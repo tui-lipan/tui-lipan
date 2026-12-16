@@ -15,17 +15,18 @@ set. Choose this when you need:
 - Custom measurement logic
 
 **Composite widget** - composes existing primitives and returns an `Element` tree.
-This is the public extension model for applications and external crates. Choose
+This is the usual extension model for applications and external crates. Choose
 this when you can express the widget entirely in terms of existing widgets
 (`VStack`, `HStack`, `Frame`, `Text`, `Button`, etc.).
 
 > Most new widgets start as composites. Only promote to a primitive when you hit
 > a limitation that requires custom node/renderer behavior.
 
-tui-lipan does not expose or promise a public primitive-widget plugin API, custom
-`ElementKind`/`NodeKind` variants, or public render-canvas hooks. The public
-integration point is returning `Element` from components, helpers, and composite
-widget structs.
+For application-defined measurement and cell painting, use
+[`CustomWidget`](widgets/custom.md). It provides a clipped local surface with
+input, focus, accessible semantics and optional revision-based drawing reuse.
+The framework owns the primitive variants and rendering internals. The wiring
+checklist below applies to contributors adding a new built-in primitive.
 
 ### Primitive acceptance criteria
 

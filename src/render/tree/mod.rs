@@ -2008,6 +2008,9 @@ fn render_node(
         NodeKind::Button(node) => {
             render_button_node(state, node_id, node, rect, rrect, clip_bounds);
         }
+        NodeKind::CustomWidget(custom) => {
+            crate::render::renderers::custom::render_custom_widget(state, node, custom, rect, rrect)
+        }
         NodeKind::ZStack(node) => {
             render_zstack_center(
                 state.f,

@@ -98,6 +98,10 @@ fn describe_node(
         NodeKind::Text(text) => {
             desc.label = Some(spans_plain(&text.spans));
         }
+        NodeKind::CustomWidget(custom) => {
+            desc.label = node.semantic_name.as_deref().map(str::to_owned);
+            desc.value = custom.widget.value.as_deref().map(str::to_owned);
+        }
         NodeKind::Button(button) => {
             desc.label = Some(button.label.to_string());
             if let Some(shortcut) = &button.shortcut {

@@ -12,6 +12,7 @@ pub enum UiWidgetKind {
     BigText,
     AsciiCanvas,
     Button,
+    CustomWidget,
     Input,
     #[cfg(feature = "image")]
     Image,
@@ -79,6 +80,7 @@ impl UiWidgetKind {
             Self::BigText => "BigText",
             Self::AsciiCanvas => "AsciiCanvas",
             Self::Button => "Button",
+            Self::CustomWidget => "CustomWidget",
             Self::Input => "Input",
             #[cfg(feature = "image")]
             Self::Image => "Image",
@@ -139,6 +141,7 @@ impl UiWidgetKind {
             NodeKind::BigText(_) => Self::BigText,
             NodeKind::AsciiCanvas(_) => Self::AsciiCanvas,
             NodeKind::Button(_) => Self::Button,
+            NodeKind::CustomWidget(_) => Self::CustomWidget,
             NodeKind::Input(_) => Self::Input,
             #[cfg(feature = "image")]
             NodeKind::Image(_) => Self::Image,

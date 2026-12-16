@@ -162,6 +162,7 @@ export default defineConfig({
           { text: "Display", link: "/widgets/display" },
           { text: "Diagrams", link: "/widgets/diagrams" },
           { text: "Input", link: "/widgets/input" },
+          { text: "Custom Widget", link: "/widgets/custom" },
           { text: "Data", link: "/widgets/data" },
           { text: "Feedback & Status", link: "/widgets/feedback" },
           { text: "Overlays & Navigation", link: "/widgets/overlays" },
