@@ -18,6 +18,10 @@ pub fn reconcile_sequence_diagram_with_width(
 ) -> bool {
     let cache_key = SequenceCacheKey::new(diagram);
     let widget_key = SequenceWidgetKey::new(diagram);
+    let mut focus = diagram.focus.clone();
+    focus.target = focus.target.or_else(|| node.focus.target.clone());
+    let focus_changed = focus != node.focus;
+    node.focus = focus;
     let callbacks_changed = node.on_context_menu != diagram.on_context_menu
         || node.on_item_click != diagram.on_item_click
         || node.on_item_hover != diagram.on_item_hover;
@@ -25,7 +29,10 @@ pub fn reconcile_sequence_diagram_with_width(
     node.on_item_click = diagram.on_item_click.clone();
     node.on_item_hover = diagram.on_item_hover.clone();
     if widget_key == node.widget_key && content_width == node.output_content_width {
-        return callbacks_changed;
+        if focus_changed {
+            node.normalize_focus();
+        }
+        return callbacks_changed || focus_changed;
     }
 
     let output = if cache_key == node.cache_key && content_width == node.output_content_width {
@@ -63,6 +70,7 @@ pub fn reconcile_sequence_diagram_with_width(
     node.autonumber = diagram.autonumber;
     node.repeat_participants_at_bottom = diagram.repeat_participants_at_bottom;
     node.output = output;
+    node.normalize_focus();
     node.output_content_width = content_width;
     node.cache_key = cache_key;
     node.widget_key = widget_key;

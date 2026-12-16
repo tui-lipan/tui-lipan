@@ -1,3 +1,4 @@
+use crate::widgets::common::diagram_focus::DiagramFocus;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -131,6 +132,7 @@ pub(crate) struct SequenceRenderOutput {
 /// Runtime node for the [`crate::widgets::SequenceDiagram`] widget.
 #[derive(Clone)]
 pub struct SequenceDiagramNode {
+    pub(crate) focus: DiagramFocus<SequenceItemPath, SequenceItemEvent>,
     pub(crate) participants: Vec<ParticipantSpec>,
     pub(crate) steps: Vec<SequenceStep>,
     pub(crate) variant: SequenceDiagramVariant,
@@ -174,6 +176,7 @@ impl Default for SequenceDiagramNode {
             message_label_overflow: Overflow::Ellipsis,
             autonumber: false,
             repeat_participants_at_bottom: false,
+            focus: DiagramFocus::default(),
             on_item_click: None,
             on_context_menu: None,
             on_item_hover: None,
@@ -194,6 +197,40 @@ impl From<SequenceDiagram> for SequenceDiagramNode {
 }
 
 impl SequenceDiagramNode {
+    pub(super) fn normalize_focus(&mut self) {
+        if self
+            .focus
+            .target
+            .as_ref()
+            .and_then(|path| self.item_rect(path))
+            .is_none()
+        {
+            self.focus.target = self
+                .output
+                .participants
+                .first()
+                .map(|p| p.path.clone())
+                .or_else(|| self.output.messages.first().map(|m| m.path.clone()))
+                .or_else(|| self.output.notes.first().map(|n| n.path.clone()))
+                .or_else(|| self.output.fragments.first().map(|f| f.path.clone()))
+                .or_else(|| self.output.dividers.first().map(|d| d.path.clone()));
+        }
+    }
+
+    pub(crate) fn item_rect(&self, path: &SequenceItemPath) -> Option<Rect> {
+        use SequenceItemPath::*;
+        Some(match *path {
+            Participant(i) => self.output.participants.get(i)?.rect,
+            Message(i) | SelfMessage(i) => {
+                let message = self.output.messages.get(i).filter(|m| &m.path == path)?;
+                message.label_rect.bounding(&message.line_rect)
+            }
+            Note(i) => self.output.notes.get(i)?.rect,
+            Fragment(i) => self.output.fragments.get(i)?.label_rect,
+            Divider(i) => self.output.dividers.get(i)?.rect,
+        })
+    }
+
     fn contains_item_at(&self, rect: Rect, x: i16, y: i16) -> bool {
         self.local_content_point(rect, x, y)
             .and_then(|(local_x, local_y)| self.hit_test(local_x, local_y))
@@ -228,6 +265,19 @@ impl SequenceDiagramNode {
 }
 
 impl WidgetNode for SequenceDiagramNode {
+    fn is_focusable(&self) -> bool {
+        self.focus.focusable()
+    }
+    fn is_tab_stop(&self) -> bool {
+        self.is_focusable() && self.focus.tab_stop
+    }
+    fn on_focus_callback(&self) -> Option<&Callback<()>> {
+        self.focus.on_focus.as_ref()
+    }
+    fn on_blur_callback(&self) -> Option<&Callback<()>> {
+        self.focus.on_blur.as_ref()
+    }
+
     fn secondary_hit_test_refinement(&self, press: SecondaryPress) -> Option<bool> {
         Some(self.contains_item_at(press.rect, press.mouse.x as i16, press.mouse.y as i16))
     }
@@ -270,7 +320,7 @@ impl WidgetNode for SequenceDiagramNode {
     }
 
     fn hit_test_refinement(&self, x: i16, y: i16, rect: Rect) -> Option<bool> {
-        if !self.has_on_click() {
+        if !(self.has_on_click() || self.is_focusable()) {
             return None;
         }
         Some(self.contains_item_at(rect, x, y))

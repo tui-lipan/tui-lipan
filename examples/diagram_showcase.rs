@@ -1,6 +1,6 @@
 use tui_lipan::prelude::*;
 use tui_lipan::{
-    ActorKind, ErAttribute, ErEntity, FragmentKind, MessageStyle, NotePlacement,
+    ActorKind, ClassDiagramTheme, ClassRelation, ErDiagramTheme, StateNodeEvent, StateDiagramTheme, ErAttribute, ErEntity, FragmentKind, MessageStyle, NotePlacement,
     SequenceDiagramTheme, SequenceItemEvent, SequenceStep,
 };
 
@@ -9,12 +9,14 @@ struct DiagramShowcase;
 enum AppMsg {
     TabChanged(TabsEvent),
     ItemClicked(SequenceItemEvent),
+    EnterState(StateNodeEvent),
     ItemHovered(SequenceItemEvent),
 }
 
 #[derive(Default)]
 struct State {
     active_tab: usize,
+    current_state: Option<StateNodeEvent>,
     last_clicked: Option<SequenceItemEvent>,
     last_hovered: Option<SequenceItemEvent>,
 }
@@ -42,7 +44,7 @@ impl Component for DiagramShowcase {
             0 => sequence_tab(ctx),
             1 => class_tab(),
             2 => er_tab(),
-            3 => state_tab(),
+            3 => state_tab(ctx),
             _ => gantt_tab(),
         };
 
@@ -58,6 +60,7 @@ impl Component for DiagramShowcase {
     fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
         match msg {
             AppMsg::TabChanged(event) => ctx.state.active_tab = event.index.min(4),
+            AppMsg::EnterState(event) => ctx.state.current_state = Some(event),
             AppMsg::ItemClicked(event) => ctx.state.last_clicked = Some(event),
             AppMsg::ItemHovered(event) => ctx.state.last_hovered = Some(event),
         }
@@ -82,6 +85,7 @@ fn sequence_tab(ctx: &Context<DiagramShowcase>) -> Element {
         .message(SequenceMessage::reply("API", "Browser", "201 Created").deactivate_source(true))
         .autonumber(true)
         .item_hover_style(hover_style)
+        .on_item_activate(click.clone())
         .on_item_click(click.clone())
         .on_item_hover(hover.clone())
         .padding(1)
@@ -381,7 +385,7 @@ fn sequence_tab(ctx: &Context<DiagramShowcase>) -> Element {
         .width(Length::Flex(1))
         .height(Length::Auto);
 
-    let clicked = describe_event("clicked", ctx.state.last_clicked.as_ref());
+    let clicked = describe_event("activated", ctx.state.last_clicked.as_ref());
     let hovered = describe_event("hovered", ctx.state.last_hovered.as_ref());
 
     VStack::new()
@@ -395,7 +399,7 @@ fn sequence_tab(ctx: &Context<DiagramShowcase>) -> Element {
                     VStack::new()
                         .gap(1)
                         .child(section(
-                            "Sync request/reply with activations",
+                            "Request and reply · Tab, arrows, Enter",
                             request_reply,
                         ))
                         .child(section(
@@ -444,22 +448,10 @@ fn class_tab() -> Element {
         .attribute("Dog", ClassVisibility::Private, "breed", "String")
         .method("Dog", ClassVisibility::Public, "speak", "()")
         .class("Owner")
-        .relation(
-            "Animal",
-            "Dog",
-            ClassRelationKind::Inheritance,
-            None::<std::sync::Arc<str>>,
-            None::<std::sync::Arc<str>>,
-            None::<std::sync::Arc<str>>,
-        )
-        .relation(
-            "Owner",
-            "Dog",
-            ClassRelationKind::Association,
-            Some("1".into()),
-            Some("0..*".into()),
-            Some("owns".into()),
-        )
+        .theme(ClassDiagramTheme { protected: '*', ..Default::default() })
+        .add_relation(ClassRelation::new("Dog", "Animal", ClassRelationKind::Inheritance))
+        .add_relation(ClassRelation::new("Owner", "Dog", ClassRelationKind::Association)
+            .multiplicity_from("1").multiplicity_to("0..*").label("owns"))
         .class_style(Style::new().fg(Color::LightCyan))
         .edge_style(Style::new().fg(Color::Gray))
         .padding(1);
@@ -489,6 +481,9 @@ fn er_tab() -> Element {
             ErCardinality::ZeroOrMore,
             Some("places".into()),
         )
+        .theme(ErDiagramTheme { fk: "REF", ..Default::default() })
+        .emphasize_entity("ORDER", Style::new().fg(Color::LightCyan))
+        .emphasize_attribute("ORDER", "customer_id", Style::new().bold().underline())
         .entity_style(Style::new().fg(Color::LightYellow))
         .edge_style(Style::new().fg(Color::Gray))
         .padding(1);
@@ -501,7 +496,7 @@ fn er_tab() -> Element {
         .into()
 }
 
-fn state_tab() -> Element {
+fn state_tab(ctx: &Context<DiagramShowcase>) -> Element {
     let diagram = StateDiagram::new()
         .start_to("Idle")
         .state("Idle")
@@ -511,19 +506,26 @@ fn state_tab() -> Element {
         .transition("Processing", "Retry?", Some("done".into()))
         .transition("Retry?", "Processing", Some("retry".into()))
         .end_from("Retry?")
+        .theme(StateDiagramTheme { choice: '?', ..Default::default() })
+        .current_state(ctx.state.current_state.as_ref().map_or("Idle", |s| s.id.as_ref()))
+        .on_state_activate(ctx.link().callback(AppMsg::EnterState))
         .state_style(Style::new().fg(Color::LightGreen))
         .edge_style(Style::new().fg(Color::Gray))
         .padding(1);
 
     Frame::new()
-        .title("StateDiagram")
+        .title("States · arrows to move, Enter to mark current")
         .border(true)
         .padding(1)
-        .child(diagram)
+        .child(PanView::new().child(diagram.key("machine").automation_id("machine")))
         .into()
 }
 
 fn gantt_tab() -> Element {
+    let design = match GanttTask::new("Design").try_start_date("2026-05-01") {
+        Ok(task) => task,
+        Err(error) => return Text::new(error.to_string()).into(),
+    };
     let sample_schedule = GanttDiagram::new()
         .title("Sample Schedule")
         .section(

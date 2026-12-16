@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind, Key};
 use crate::core::event::{KeyCode, KeyEvent};
-use crate::style::Length;
+use crate::style::{Length, Rect};
 
 /// Pan viewport metrics for a single axis pair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -108,6 +108,7 @@ impl Default for PanKeymap {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PanAction {
     Delta(i16, i16),
+    Reveal(Rect),
 }
 
 fn signed_step(step: u16) -> i16 {
@@ -198,6 +199,29 @@ pub(crate) fn apply_pan_delta(
     bound_pan_offset((next_x, next_y), metrics, clamp, free_pan_margin)
 }
 
+impl PanMetrics {
+    /// Minimal signed offset to reveal a content rectangle from the current offset.
+    /// Leaves a cell of context where possible. Apply viewport bounds separately.
+    pub fn reveal_offset(self, offset: (i32, i32), rect: Rect) -> (i32, i32) {
+        fn axis(old: i32, start: i16, length: u16, viewport: u16) -> i32 {
+            let start = i32::from(start);
+            let spare = i32::from(viewport) - i32::from(length);
+            if spare <= 0 {
+                return start;
+            }
+            let margin = (spare / 2).min(1);
+            old.clamp(start - spare + margin, start - margin)
+        }
+        if rect.is_empty() || self.viewport_w == 0 || self.viewport_h == 0 {
+            return offset;
+        }
+        (
+            axis(offset.0, rect.x, rect.w, self.viewport_w),
+            axis(offset.1, rect.y, rect.h, self.viewport_h),
+        )
+    }
+}
+
 pub(crate) fn apply_pan_action(
     offset: (i32, i32),
     action: PanAction,
@@ -206,6 +230,12 @@ pub(crate) fn apply_pan_action(
     free_pan_margin: Option<(u16, u16)>,
 ) -> (i32, i32) {
     match action {
+        PanAction::Reveal(rect) => bound_pan_offset(
+            metrics.reveal_offset(offset, rect),
+            metrics,
+            clamp,
+            free_pan_margin,
+        ),
         PanAction::Delta(dx, dy) => {
             apply_pan_delta(offset, dx, dy, metrics, clamp, free_pan_margin)
         }
@@ -218,6 +248,7 @@ pub struct PanView {
     pub(crate) width: Length,
     pub(crate) height: Length,
     pub(crate) offset: Option<(i32, i32)>,
+    pub(crate) reveal: Option<Rect>,
     pub(crate) on_pan: Option<Callback<PanEvent>>,
     pub(crate) clamp: bool,
     pub(crate) center_content: bool,
@@ -242,6 +273,7 @@ impl Default for PanView {
             width: Length::Flex(1),
             height: Length::Flex(1),
             offset: None,
+            reveal: None,
             on_pan: None,
             clamp: true,
             center_content: false,
@@ -266,6 +298,14 @@ impl PanView {
     /// Create an empty pan view.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Reveal a rectangle in child coordinates at layout time. Applies after
+    /// the requested or remembered offset, respecting clamp and free-pan bounds.
+    /// Omit on subsequent renders to allow unrestricted manual panning.
+    pub fn reveal_rect(mut self, rect: Rect) -> Self {
+        self.reveal = Some(rect);
+        self
     }
 
     /// Set the single child element.

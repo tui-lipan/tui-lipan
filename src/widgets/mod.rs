@@ -231,7 +231,7 @@ pub use frame::{
 };
 pub use gantt_diagram::{
     GanttDate, GanttDate as DiagramGanttDate, GanttDiagram, GanttDiagramTheme, GanttDuration,
-    GanttDuration as DiagramGanttDuration, GanttRenderRole, GanttSection,
+    GanttDuration as DiagramGanttDuration, GanttError, GanttRenderRole, GanttSection,
     GanttSection as DiagramGanttSection, GanttSpec, GanttSpec as DiagramGanttSpec, GanttTask,
     GanttTask as DiagramGanttTask, GanttTaskStart, GanttTaskStart as DiagramGanttTaskStart,
     GanttTaskStatus, GanttTaskStatus as DiagramGanttTaskStatus,
@@ -308,7 +308,9 @@ pub use sparkline::{
 };
 pub use spinner::{Spinner, SpinnerSpeed, SpinnerStyle};
 pub use splitter::{Splitter, SplitterHandleMode, SplitterPaneLimits, SplitterResizeEvent};
-pub use state_diagram::{StateDiagram, StateDiagramTheme, StateKind, StateSpec, StateTransition};
+pub use state_diagram::{
+    StateDiagram, StateDiagramTheme, StateKind, StateNodeEvent, StateSpec, StateTransition,
+};
 pub use status_bar::{StatusBar, StatusBarItemSize};
 pub use table::{
     ColumnWidth, Table, TableCell, TableDisclosureState, TableEvent, TableRow, TableRowRole,

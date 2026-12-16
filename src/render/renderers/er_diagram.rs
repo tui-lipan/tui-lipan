@@ -14,6 +14,8 @@ pub(crate) fn render_er_diagram(
         rect,
         clip_rect,
         SimpleDiagramRenderCtx {
+            focus: None,
+            row_styles: Some(&node.row_styles),
             style: node.style,
             padding: node.padding,
             node_padding: node.node_padding,

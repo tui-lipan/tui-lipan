@@ -10,6 +10,8 @@ mod cursor_occlusion;
 mod custom_widget;
 #[path = "suites/widget_behavior/data_overflow_indicator_clicks.rs"]
 mod data_overflow_indicator_clicks;
+#[path = "suites/widget_behavior/diagrams.rs"]
+mod diagrams;
 #[path = "suites/widget_behavior/disabled_focus.rs"]
 mod disabled_focus;
 #[cfg(feature = "markdown")]

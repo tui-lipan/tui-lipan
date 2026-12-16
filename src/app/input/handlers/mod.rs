@@ -23,6 +23,7 @@ use crate::text::input::TextInput;
 
 pub mod button;
 pub mod checkbox;
+pub mod diagram;
 pub mod document_view;
 pub mod graph;
 pub mod hex_area;
@@ -87,6 +88,7 @@ pub(crate) enum InteractiveTag {
     Button,
     CustomWidget,
     Checkbox,
+    Diagram,
     Graph,
     Input,
     HexArea,
@@ -112,6 +114,9 @@ pub(crate) fn classify_interactive(kind: &NodeKind) -> InteractiveTag {
         NodeKind::Button(_) => InteractiveTag::Button,
         NodeKind::CustomWidget(_) => InteractiveTag::CustomWidget,
         NodeKind::Checkbox(_) => InteractiveTag::Checkbox,
+        NodeKind::Flowchart(_) | NodeKind::SequenceDiagram(_) | NodeKind::StateDiagram(_) => {
+            InteractiveTag::Diagram
+        }
         NodeKind::Graph(_) => InteractiveTag::Graph,
         NodeKind::Input(_) => InteractiveTag::Input,
         NodeKind::HexArea(_) => InteractiveTag::HexArea,

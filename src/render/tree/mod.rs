@@ -1931,6 +1931,7 @@ fn render_node(
                 state.ctx.tree.node(node_id).active_theme(),
                 rect,
                 clip_bounds.unwrap_or(rect),
+                state.focus_chain.contains(&node_id),
                 (state.ctx.hovered == Some(node_id))
                     .then_some(())
                     .and(state.ctx.mouse_pos),
@@ -1943,6 +1944,7 @@ fn render_node(
                 state.ctx.tree.node(node_id).active_theme(),
                 rect,
                 clip_bounds.unwrap_or(rect),
+                state.focus_chain.contains(&node_id),
                 (state.ctx.hovered == Some(node_id))
                     .then_some(())
                     .and(state.ctx.mouse_pos),
@@ -1964,6 +1966,7 @@ fn render_node(
                 state.ctx.tree.node(node_id).active_theme(),
                 rect,
                 clip_bounds.unwrap_or(rect),
+                state.focus_chain.contains(&node_id),
             );
         }
         NodeKind::ErDiagram(node) => {

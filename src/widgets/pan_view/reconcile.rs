@@ -72,6 +72,9 @@ pub(crate) fn reconcile_pan_view(ctx: &mut ReconcileCtx<'_>, args: PanViewReconc
                 (0, 0)
             }
         });
+    let raw_offset = pan
+        .reveal
+        .map_or(raw_offset, |rect| metrics.reveal_offset(raw_offset, rect));
     let offset = bound_pan_offset(raw_offset, metrics, pan.clamp, pan.free_pan_margin);
 
     {
@@ -95,7 +98,7 @@ pub(crate) fn reconcile_pan_view(ctx: &mut ReconcileCtx<'_>, args: PanViewReconc
             on_focus: pan.on_focus.clone(),
             on_blur: pan.on_blur.clone(),
             key_step: pan.key_step,
-            input_override: pan.offset.or(old_override),
+            input_override: pan.reveal.map(|_| offset).or(pan.offset).or(old_override),
             input_dirty: false,
             state_key: pan_key.clone(),
             on_pan: pan.on_pan.clone(),

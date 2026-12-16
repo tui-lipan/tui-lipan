@@ -17,7 +17,9 @@ use std::sync::Arc;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
+use crate::style::StyleSlot;
 use crate::style::{BorderStyle, Length, Padding, Style};
+use crate::widgets::common::diagram_focus::DiagramFocus;
 
 /// Direction used to lay out a [`Flowchart`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -317,6 +319,7 @@ pub(crate) struct FlowchartSubgraphSpec {
 /// Direct-paint Mermaid-style flowchart visualization.
 #[derive(Clone)]
 pub struct Flowchart {
+    pub(crate) focus: DiagramFocus<FlowchartNodeId, FlowchartNodeEvent>,
     pub(crate) direction: FlowDirection,
     pub(crate) nodes: Arc<[FlowchartNodeSpec]>,
     pub(crate) edges: Arc<[FlowchartEdge]>,
@@ -354,6 +357,7 @@ pub struct Flowchart {
 impl Default for Flowchart {
     fn default() -> Self {
         Self {
+            focus: DiagramFocus::default(),
             direction: FlowDirection::TopDown,
             nodes: Arc::new([]),
             edges: Arc::new([]),
@@ -388,6 +392,69 @@ impl Default for Flowchart {
 }
 
 impl Flowchart {
+    /// Opt into keyboard navigation. Movement and activation callbacks also enable it.
+    pub fn focusable(mut self, enabled: bool) -> Self {
+        self.focus.enabled = enabled;
+        self
+    }
+
+    /// Include this focusable diagram in Tab traversal (default true).
+    pub fn tab_stop(mut self, enabled: bool) -> Self {
+        self.focus.tab_stop = enabled;
+        self
+    }
+
+    /// Set the active node. Omit for an internally managed cursor.
+    pub fn focus_node(mut self, target: impl Into<FlowchartNodeId>) -> Self {
+        self.focus.target = Some(target.into());
+        self
+    }
+
+    /// Report internal cursor changes from keyboard or pointer input.
+    pub fn on_node_focus(mut self, cb: Callback<FlowchartNodeEvent>) -> Self {
+        self.focus.on_move = Some(cb);
+        self
+    }
+
+    /// Activate the current node with Enter or Space.
+    pub fn on_node_activate(mut self, cb: Callback<FlowchartNodeEvent>) -> Self {
+        self.focus.on_activate = Some(cb);
+        self
+    }
+
+    /// Handle focus entering this widget.
+    pub fn on_focus(mut self, cb: Callback<()>) -> Self {
+        self.focus.on_focus = Some(cb);
+        self
+    }
+
+    /// Handle focus leaving this widget.
+    pub fn on_blur(mut self, cb: Callback<()>) -> Self {
+        self.focus.on_blur = Some(cb);
+        self
+    }
+
+    /// Replace the focus overlay on the active node.
+    pub fn node_focus_style(self, style: Style) -> Self {
+        self.node_focus_style_slot(StyleSlot::Replace(style))
+    }
+
+    /// Extend the theme focus overlay.
+    pub fn extend_node_focus_style(self, style: Style) -> Self {
+        self.node_focus_style_slot(StyleSlot::Extend(style))
+    }
+
+    /// Restore the theme focus overlay.
+    pub fn inherit_node_focus_style(self) -> Self {
+        self.node_focus_style_slot(StyleSlot::Inherit)
+    }
+
+    /// Set the focus overlay slot directly.
+    pub fn node_focus_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.focus.style = slot;
+        self
+    }
+
     /// Create an empty flowchart in the given direction.
     pub fn new(direction: FlowDirection) -> Self {
         Self {

@@ -8,6 +8,8 @@ use crate::widgets::common::simple_diagram::{
 use unicode_width::UnicodeWidthChar;
 
 pub(crate) struct SimpleDiagramRenderCtx<'a> {
+    pub focus: Option<(&'a str, Style)>,
+    pub row_styles: Option<&'a std::collections::HashMap<(usize, usize), Style>>,
     pub style: Style,
     pub padding: Padding,
     pub node_padding: Padding,
@@ -24,6 +26,8 @@ pub(crate) fn render_simple_diagram(
     ctx: SimpleDiagramRenderCtx<'_>,
 ) {
     let SimpleDiagramRenderCtx {
+        focus,
+        row_styles,
         style,
         padding,
         node_padding,
@@ -91,16 +95,20 @@ pub(crate) fn render_simple_diagram(
         let Some(spec) = boxes.get(node.spec_index) else {
             continue;
         };
-        let fill_style = base_style.patch(spec.fill_style);
-        let border_style = fill_style.patch(spec.border_style_fg);
-        let label_style = fill_style.patch(spec.label_style);
+        let overlay = focus
+            .filter(|(id, _)| *id == spec.id.as_ref())
+            .map(|(_, style)| style)
+            .unwrap_or_default();
+        let fill_style = base_style.patch(spec.fill_style).patch(overlay);
+        let border_style = fill_style.patch(spec.border_style_fg).patch(overlay);
+        let label_style = fill_style.patch(spec.label_style).patch(overlay);
         let r = Rect {
             x: inner.x.saturating_add(node.rect.x),
             y: inner.y.saturating_add(node.rect.y),
             w: node.rect.w,
             h: node.rect.h,
         };
-        if style_paints_bg(spec.fill_style) {
+        if style_paints_bg(spec.fill_style) || style_paints_bg(overlay) {
             fill_rect(f, &clip, r, fill_style);
         }
         draw_box(f, &clip, &bounds, r, spec.border_style, border_style);
@@ -121,7 +129,9 @@ pub(crate) fn render_simple_diagram(
                     .saturating_add(row_idx as i16)
                     .saturating_add(consumed_dividers),
                 row,
-                label_style,
+                row_styles
+                    .and_then(|styles| styles.get(&(node.spec_index, row_idx)))
+                    .map_or(label_style, |s| label_style.patch(*s)),
             );
         }
         for (divider_idx, divider) in dividers.iter().enumerate() {

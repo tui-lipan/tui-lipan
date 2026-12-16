@@ -18,8 +18,10 @@ use std::sync::Arc;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
+use crate::style::StyleSlot;
 use crate::style::{BorderStyle, Length, Padding, Style};
 use crate::widgets::Overflow;
+use crate::widgets::common::diagram_focus::DiagramFocus;
 
 /// Stable actor key used by messages and notes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -453,6 +455,7 @@ pub(crate) struct ParticipantSpec {
 /// Direct-paint UML sequence diagram widget.
 #[derive(Clone)]
 pub struct SequenceDiagram {
+    pub(crate) focus: DiagramFocus<SequenceItemPath, SequenceItemEvent>,
     pub(crate) participants: Vec<ParticipantSpec>,
     pub(crate) steps: Vec<SequenceStep>,
     pub(crate) variant: SequenceDiagramVariant,
@@ -477,6 +480,7 @@ pub struct SequenceDiagram {
 impl Default for SequenceDiagram {
     fn default() -> Self {
         Self {
+            focus: DiagramFocus::default(),
             participants: Vec::new(),
             steps: Vec::new(),
             variant: SequenceDiagramVariant::Boxed,
@@ -500,6 +504,69 @@ impl Default for SequenceDiagram {
 }
 
 impl SequenceDiagram {
+    /// Opt into keyboard navigation. Movement and activation callbacks also enable it.
+    pub fn focusable(mut self, enabled: bool) -> Self {
+        self.focus.enabled = enabled;
+        self
+    }
+
+    /// Include this focusable diagram in Tab traversal (default true).
+    pub fn tab_stop(mut self, enabled: bool) -> Self {
+        self.focus.tab_stop = enabled;
+        self
+    }
+
+    /// Set the active item. Omit for an internally managed cursor.
+    pub fn focus_item(mut self, target: SequenceItemPath) -> Self {
+        self.focus.target = Some(target);
+        self
+    }
+
+    /// Report internal cursor changes from keyboard or pointer input.
+    pub fn on_item_focus(mut self, cb: Callback<SequenceItemEvent>) -> Self {
+        self.focus.on_move = Some(cb);
+        self
+    }
+
+    /// Activate the current item with Enter or Space.
+    pub fn on_item_activate(mut self, cb: Callback<SequenceItemEvent>) -> Self {
+        self.focus.on_activate = Some(cb);
+        self
+    }
+
+    /// Handle focus entering this widget.
+    pub fn on_focus(mut self, cb: Callback<()>) -> Self {
+        self.focus.on_focus = Some(cb);
+        self
+    }
+
+    /// Handle focus leaving this widget.
+    pub fn on_blur(mut self, cb: Callback<()>) -> Self {
+        self.focus.on_blur = Some(cb);
+        self
+    }
+
+    /// Replace the focus overlay on the active item.
+    pub fn item_focus_style(self, style: Style) -> Self {
+        self.item_focus_style_slot(StyleSlot::Replace(style))
+    }
+
+    /// Extend the theme focus overlay.
+    pub fn extend_item_focus_style(self, style: Style) -> Self {
+        self.item_focus_style_slot(StyleSlot::Extend(style))
+    }
+
+    /// Restore the theme focus overlay.
+    pub fn inherit_item_focus_style(self) -> Self {
+        self.item_focus_style_slot(StyleSlot::Inherit)
+    }
+
+    /// Set the focus overlay slot directly.
+    pub fn item_focus_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.focus.style = slot;
+        self
+    }
+
     /// Creates an empty diagram with the default (boxed/classic) theme.
     pub fn new() -> Self {
         Self::default()

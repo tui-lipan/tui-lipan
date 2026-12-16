@@ -24,10 +24,26 @@ pub(crate) fn build_er_diagram_output(diagram: &ErDiagram) -> SimpleDiagramOutpu
     )
 }
 pub(crate) fn er_boxes(diagram: &ErDiagram) -> Vec<SimpleDiagramBox> {
+    styled_boxes(diagram, &mut Default::default())
+}
+
+pub(crate) fn styled_boxes(
+    diagram: &ErDiagram,
+    styles: &mut std::collections::HashMap<(usize, usize), crate::Style>,
+) -> Vec<SimpleDiagramBox> {
     diagram
         .entities
         .iter()
-        .map(|entity| {
+        .enumerate()
+        .map(|(index, entity)| {
+            let style = diagram.entity_style.patch(
+                diagram
+                    .emphasis
+                    .get(&entity.name)
+                    .copied()
+                    .unwrap_or_default(),
+            );
+            let attributes = diagram.attribute_styles.get(&entity.name);
             let mut rows = Vec::new();
             push_wrapped(&mut rows, &entity.name, diagram.max_node_width);
             let title_last = rows.len().saturating_sub(1);
@@ -47,15 +63,21 @@ pub(crate) fn er_boxes(diagram: &ErDiagram) -> Vec<SimpleDiagramBox> {
                 } else {
                     format!("{} {} {}", attribute.ty, attribute.name, keys.join(","))
                 };
+                let start = rows.len();
                 push_wrapped(&mut rows, &formatted, diagram.max_node_width);
+                if let Some(style) = attributes.and_then(|a| a.get(&attribute.name)) {
+                    for row in start..rows.len() {
+                        styles.insert((index, row), *style);
+                    }
+                }
             }
             SimpleDiagramBox {
                 id: entity.name.clone(),
                 rows,
                 divider_after: vec![title_last],
-                fill_style: diagram.entity_style,
-                border_style_fg: diagram.entity_style,
-                label_style: diagram.entity_style,
+                fill_style: style,
+                border_style_fg: style,
+                label_style: style,
                 border_style: diagram.border_style,
                 shape: SimpleDiagramBoxShape::Rect,
             }

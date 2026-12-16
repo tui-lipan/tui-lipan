@@ -31,6 +31,7 @@ pub struct GanttDate {
 }
 
 impl GanttDate {
+    /// Unchecked literal constructor. Use [Self::try_new] for input.
     pub const fn new(year: i32, month: u8, day: u8) -> Self {
         Self { year, month, day }
     }
@@ -95,6 +96,13 @@ impl GanttTask {
         self
     }
 
+    /// Parse an untrusted date without invoking the literal conversion.
+    pub fn try_start_date(self, date: impl AsRef<str>) -> Result<Self, GanttError> {
+        Ok(self.start_date(GanttDate::parse_ymd(date.as_ref())?))
+    }
+
+    /// Set a date or a known-valid date literal. Invalid strings panic.
+    /// Use [Self::try_start_date] for user input.
     pub fn start_date(mut self, date: impl Into<GanttDate>) -> Self {
         self.start = Some(GanttTaskStart::Date(date.into()));
         self
@@ -174,6 +182,11 @@ pub struct GanttSpec {
 }
 
 impl GanttSpec {
+    /// Check all dates, durations, task identifiers and dependency chains.
+    pub fn validate(&self) -> Result<(), GanttError> {
+        timeline::resolve_gantt_spec(self).map(|_| ())
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -223,6 +236,11 @@ impl Default for GanttDiagram {
 }
 
 impl GanttDiagram {
+    /// Check the schedule before mounting. Invalid schedules also render an error row.
+    pub fn validate(&self) -> Result<(), GanttError> {
+        self.spec.validate()
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

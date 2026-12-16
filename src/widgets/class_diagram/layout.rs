@@ -18,7 +18,18 @@ pub fn measure_class_diagram(diagram: &ClassDiagram) -> (u16, u16) {
 
 pub(crate) fn build_class_diagram_output(diagram: &ClassDiagram) -> SimpleDiagramOutput {
     let boxes = class_boxes(diagram);
-    let edges = diagram
+    let edges = class_edges(diagram);
+    build_simple_diagram_output(
+        &boxes,
+        &edges,
+        diagram.node_padding,
+        diagram.layer_gap,
+        diagram.node_gap,
+    )
+}
+
+pub(crate) fn class_edges(diagram: &ClassDiagram) -> Vec<SimpleDiagramEdge> {
+    diagram
         .relations
         .iter()
         .map(|relation| {
@@ -37,14 +48,7 @@ pub(crate) fn build_class_diagram_output(diagram: &ClassDiagram) -> SimpleDiagra
                 prefer_vertical_backedge_labels: false,
             }
         })
-        .collect::<Vec<_>>();
-    build_simple_diagram_output(
-        &boxes,
-        &edges,
-        diagram.node_padding,
-        diagram.layer_gap,
-        diagram.node_gap,
-    )
+        .collect()
 }
 
 pub(crate) fn class_boxes(diagram: &ClassDiagram) -> Vec<SimpleDiagramBox> {

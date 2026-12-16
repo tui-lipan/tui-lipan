@@ -721,12 +721,19 @@ pub(crate) fn transition_widget_up<C: Component, T: MouseDispatchCtx<C>>(
             return Some(ctx.handle_graph_node_click(click));
         }
 
+        let moved =
+            crate::app::input::handlers::diagram::focus_at(ctx.tree_mut(), hit, x as i16, y as i16);
+
         if let Some(click) = actions.sequence_item_click {
             return Some(ctx.handle_sequence_item_click(click));
         }
 
         if let Some(click) = actions.flowchart_item_click {
             return Some(ctx.handle_flowchart_item_click(click));
+        }
+
+        if moved {
+            return Some(true);
         }
 
         if let Some(change) = actions.textarea_change.as_ref()

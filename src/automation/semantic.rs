@@ -1,3 +1,5 @@
+mod diagrams;
+
 use std::collections::HashSet;
 
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree, WidgetNode};
@@ -726,9 +728,13 @@ fn project_node(
     let value = value_for_node(node);
     let range = range_for_node(node);
     let text = text_for_node(node);
-    let live = node
-        .semantic_live
-        .unwrap_or_else(|| default_live_for_role(role));
+    let live = node.semantic_live.unwrap_or_else(|| {
+        if focused == Some(id) && diagrams::interactive(&node.kind) {
+            SemanticLive::Polite
+        } else {
+            default_live_for_role(role)
+        }
+    });
     let read_only = is_read_only_node(node);
     let invalid = is_invalid_node(node);
     let busy = matches!(node.kind, NodeKind::Spinner(_));
@@ -1314,6 +1320,13 @@ fn default_live_for_role(role: SemanticRole) -> SemanticLive {
 
 fn role_for_node(node: &Node) -> SemanticRole {
     match &node.kind {
+        NodeKind::Graph(_)
+        | NodeKind::Flowchart(_)
+        | NodeKind::SequenceDiagram(_)
+        | NodeKind::StateDiagram(_)
+        | NodeKind::ClassDiagram(_)
+        | NodeKind::ErDiagram(_)
+        | NodeKind::GanttDiagram(_) => SemanticRole::Image,
         NodeKind::Text(_) => SemanticRole::Text,
         #[cfg(feature = "big-text")]
         NodeKind::BigText(_) => SemanticRole::Heading,
@@ -1359,6 +1372,13 @@ fn role_for_node(node: &Node) -> SemanticRole {
 
 fn name_for_node(node: &Node) -> Option<String> {
     match &node.kind {
+        NodeKind::Graph(_) => Some("Rooted tree".into()),
+        NodeKind::Flowchart(_) => Some("Flowchart".into()),
+        NodeKind::SequenceDiagram(_) => Some("Sequence diagram".into()),
+        NodeKind::StateDiagram(_) => Some("State diagram".into()),
+        NodeKind::ClassDiagram(_) => Some("Class diagram".into()),
+        NodeKind::ErDiagram(_) => Some("Entity relationship diagram".into()),
+        NodeKind::GanttDiagram(_) => Some("Gantt chart".into()),
         NodeKind::Text(text) => Some(
             text.spans
                 .iter()
@@ -1394,6 +1414,12 @@ fn description_for_node(node: &Node) -> Option<String> {
     match &node.kind {
         NodeKind::CustomWidget(custom) => custom.widget.description.as_deref().map(str::to_owned),
         NodeKind::Input(input) => input.error.as_ref().map(ToString::to_string),
+        kind if !node.semantic_value_sensitive
+            && node.is_focusable()
+            && diagrams::interactive(kind) =>
+        {
+            diagrams::summary(kind, false)
+        }
         _ => None,
     }
 }
@@ -1411,6 +1437,7 @@ fn is_read_only_node(node: &Node) -> bool {
 
 fn is_invalid_node(node: &Node) -> bool {
     match &node.kind {
+        NodeKind::GanttDiagram(chart) => chart.render_rows.is_err(),
         NodeKind::Input(input) => input.error.is_some(),
         _ => false,
     }
@@ -1449,7 +1476,7 @@ fn value_for_node(node: &Node) -> Option<SemanticValue> {
         NodeKind::ProgressBar(progress) => {
             Some(SemanticValue::public(progress.progress.to_string()))
         }
-        _ => None,
+        kind => diagrams::summary(kind, node.is_focusable()).map(SemanticValue::public),
     }
 }
 
