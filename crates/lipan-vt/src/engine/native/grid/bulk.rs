@@ -1,7 +1,8 @@
 //! Printable CRLF records that scroll out during one read never need a
-//! live row. Visible records expand into cells on demand.
+//! live row. For visible Unicode rows, a recent viewport read favors
+//! decoding directly into recycled cells over deferred expansion.
 use super::super::{ModeFlags, State, independent};
-use super::{CONTINUATION, Content, Grid, NO_EDITS, Record, Run, Saved, reflow};
+use super::{CONTINUATION, Content, Grid, NO_EDITS, Record, Run, Saved, decode_text, reflow};
 use std::ops::Range;
 
 use unicode_width::UnicodeWidthChar;
@@ -705,6 +706,7 @@ impl State {
         let live = batch[split..].iter().enumerate().flat_map(|(i, row)| {
             std::iter::repeat_n(row, row.count() - if i == 0 { partial } else { 0 })
         });
+        let expand = grid.live_rows_read.replace(false);
         for (y, saved) in (self.bottom - 1 - visible..).zip(live) {
             let row = &mut grid.live[y];
             let cached = row.cached.get_or_insert_default();
@@ -720,7 +722,11 @@ impl State {
                     cached.used = usize::from(*used);
                     cached.text.clear();
                     cached.text.append_encoded(text);
-                    cached.deferred = Some(Default::default());
+                    if expand {
+                        decode_text(text, &mut row.cells);
+                    } else {
+                        cached.deferred = Some(Default::default());
+                    }
                     continue;
                 }
             };

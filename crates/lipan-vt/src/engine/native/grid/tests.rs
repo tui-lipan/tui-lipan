@@ -666,8 +666,12 @@ fn batched_unicode_survives_cursor_motion_editing_and_reflow() {
     use crate::Terminal;
 
     let input = format!("{}café\r\n日本語\r\nélève\r\n", "old line\r\n".repeat(80));
-    for read_first in [false, true] {
+    for (observed, read_first) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut term = Terminal::new(4, 12, 2);
+        if observed {
+            // A live viewport read makes the next batch expand in place.
+            assert_eq!(term.row(0).unwrap().cells().len(), 12);
+        }
         term.feed(input.as_bytes());
         if read_first {
             assert_eq!(term.text(), "old line\nold line\ncafé\n日本語\nélève\n");

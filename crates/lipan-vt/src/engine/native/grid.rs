@@ -31,6 +31,9 @@ pub(super) struct Grid {
     // blank live row. Invalidate it on any other change to the back.
     predictor: Option<Line>,
     hydration_cache: Option<snapshot::HydrationCache>,
+    // A renderer reading each batch benefits from decoding straight
+    // into the recycled cell buffers. This hint affects storage only.
+    live_rows_read: std::cell::Cell<bool>,
 }
 
 #[derive(Default)]
@@ -953,6 +956,7 @@ impl Grid {
             dictionary: glyphs::Dictionary::default(),
             predictor: None,
             hydration_cache: None,
+            live_rows_read: std::cell::Cell::new(false),
         }
     }
 
@@ -964,6 +968,7 @@ impl Grid {
         if let Some(row) = self.history.get(absolute) {
             return Cow::Owned(row.decode(self.cols, &self.dictionary).cells);
         }
+        self.live_rows_read.set(true);
         Cow::Borrowed(self.line(absolute - self.history.len()))
     }
 
