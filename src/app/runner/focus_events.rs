@@ -6,6 +6,8 @@ use super::AppRunner;
 
 impl<C: Component> AppRunner<C> {
     pub(crate) fn notify_focus_change(&mut self) {
+        self.drag
+            .reconcile_keyboard_drag(&mut self.core.tree, self.focus.focused);
         if let Some(change) = focus_service::notify_focus_change(
             &self.core.tree,
             self.focus.focused,

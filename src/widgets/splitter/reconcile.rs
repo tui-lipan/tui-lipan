@@ -58,6 +58,19 @@ pub(crate) fn reconcile_splitter(
         }
         _ => (resolve_weights(&splitter.weights, len), None),
     };
+    let mut selected_handle = 0;
+    let reset_weights = splitter.focusable.then(|| {
+        if let NodeKind::Splitter(existing) = &ctx.tree.node(parent).kind {
+            selected_handle = existing.selected_handle.min(len.saturating_sub(2));
+            if let Some(seed) = &existing.reset_weights
+                && seed.len() == len
+                && existing.weights_nonce == weights_nonce
+            {
+                return seed.clone();
+            }
+        }
+        weights.as_slice().into()
+    });
     let layout = layout_splitter(splitter, &weights, rect);
 
     for (child, (reuse_id, child_rect)) in splitter
@@ -80,6 +93,12 @@ pub(crate) fn reconcile_splitter(
     let node = ctx.tree.node_mut(parent);
     node.rect = rect;
     node.kind = NodeKind::Splitter(SplitterNode {
+        focusable: splitter.focusable,
+        tab_stop: splitter.tab_stop,
+        on_focus: splitter.on_focus.clone(),
+        on_blur: splitter.on_blur.clone(),
+        selected_handle,
+        reset_weights,
         orientation: splitter.orientation,
         weights,
         weights_nonce,

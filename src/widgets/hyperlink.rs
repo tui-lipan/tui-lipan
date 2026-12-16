@@ -167,7 +167,7 @@ impl Hyperlink {
         self
     }
 
-    /// Control focus traversal participation.
+    /// Enable keyboard focus and Enter/Space activation (default false).
     pub fn focusable(mut self, focusable: bool) -> Self {
         self.focusable = focusable;
         self
@@ -213,7 +213,7 @@ impl Hyperlink {
 
     /// Set keyboard handler.
     ///
-    /// The custom handler runs when activation keys are not handled.
+    /// The custom handler runs first. Return false to allow Enter or Space activation.
     pub fn on_key(mut self, cb: KeyHandler) -> Self {
         self.on_key = Some(cb);
         self
@@ -306,15 +306,11 @@ impl From<Hyperlink> for Element {
 }
 
 fn is_activation_key(key: KeyEvent) -> bool {
-    if has_non_shift_modifiers(key.mods) {
+    if !matches!(key.mods, KeyMods::NONE | KeyMods::SHIFT) {
         return false;
     }
 
     matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
-}
-
-fn has_non_shift_modifiers(mods: KeyMods) -> bool {
-    mods.ctrl || mods.alt || mods.super_key
 }
 
 fn apply_visited_style(style: Style, visited: bool, visited_style: Option<Style>) -> Style {

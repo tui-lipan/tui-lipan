@@ -47,6 +47,12 @@ impl<C: Component> AppRunner<C> {
                 if button == MouseButton::Left
                     && let Some(callback) = &overlay.on_click
                 {
+                    if overlay.layer == crate::overlay::OverlayLayer::Toast
+                        && let Some(id) = overlay.overlay_id
+                    {
+                        self.core.ctx.toast().activate(id);
+                        return true;
+                    }
                     if overlay.dismiss_policy.dismiss_on_click_inside()
                         && !self.dismiss_overlay(overlay)
                     {

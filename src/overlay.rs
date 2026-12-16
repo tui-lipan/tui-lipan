@@ -71,6 +71,7 @@ pub enum DismissPolicy {
     ClickOutside,
     ClickInside,
     ClickOutsideOrEscape,
+    Escape,
     ClickOutsidePassthroughEscape,
     PassthroughEscape,
 }
@@ -88,7 +89,7 @@ impl DismissPolicy {
     }
 
     pub(crate) fn dismiss_on_escape(self) -> bool {
-        matches!(self, Self::ClickOutsideOrEscape)
+        matches!(self, Self::Escape | Self::ClickOutsideOrEscape)
     }
 
     pub(crate) fn escape_passthrough(self) -> bool {
@@ -731,6 +732,44 @@ impl ToastHandle {
         self.manager.borrow_mut().push_toast(toast)
     }
 
+    /// Invoke a live toast's click action from an app shortcut or command.
+    /// Honors `dismiss_on_click`. Returns false for a missing, closing or passive toast.
+    pub fn activate(&self, id: OverlayId) -> bool {
+        let callback = {
+            let mut manager = self.manager.borrow_mut();
+            let Some(entry) = manager
+                .entries()
+                .iter()
+                .find(|e| e.id == id && e.layer == OverlayLayer::Toast && !e.pending_dismiss)
+            else {
+                return false;
+            };
+            let Some(callback) = entry.on_click.clone() else {
+                return false;
+            };
+            if entry.dismiss_policy.dismiss_on_click_inside() {
+                manager.dismiss(id);
+            }
+            callback
+        };
+        callback.emit(());
+        true
+    }
+
+    /// Invoke the newest live actionable toast, skipping passive notifications.
+    /// Bind this in `Component::on_key` to leave normal focus traversal intact.
+    pub fn activate_latest(&self) -> bool {
+        let id = self
+            .manager
+            .borrow()
+            .entries()
+            .iter()
+            .rev()
+            .find(|e| e.layer == OverlayLayer::Toast && !e.pending_dismiss && e.on_click.is_some())
+            .map(|e| e.id);
+        id.is_some_and(|id| self.activate(id))
+    }
+
     /// Dismiss a specific toast by ID.
     pub fn dismiss(&self, id: OverlayId) {
         let _ = self.manager.borrow_mut().dismiss(id);
@@ -829,6 +868,35 @@ mod tests {
             }
             crate::core::component::Update::full()
         }
+    }
+
+    #[test]
+    fn shortcut_skips_passive_and_closing_toasts_and_releases_the_manager_before_callbacks() {
+        let handle = ToastHandle::new(Rc::new(RefCell::new(OverlayManager::new())));
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let action = |name| {
+            let handle = handle.clone();
+            let calls = calls.clone();
+            Callback::new(move |_| {
+                calls.borrow_mut().push(name);
+                handle.push(Toast::new("Updated"));
+            })
+        };
+        let pinned = handle.push(
+            Toast::new("Details")
+                .dismiss_on_click(false)
+                .on_click(action("details")),
+        );
+        let undo = handle.push(Toast::new("Undo").on_click(action("undo")));
+        let info = handle.push(Toast::new("Ready"));
+        assert!(!handle.activate(info));
+        assert!(handle.activate_latest());
+        assert!(!handle.activate(undo));
+        assert!(handle.activate_latest());
+        assert!(handle.activate(pinned));
+        assert_eq!(*calls.borrow(), ["undo", "details", "details"]);
+        handle.dismiss_immediately(pinned);
+        assert!(!handle.activate_latest());
     }
 
     #[test]

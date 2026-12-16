@@ -1006,7 +1006,7 @@ fn render_subtree_skipping(
             Option<BufferSnapshot>,
         ),
         SplitterPost(NodeId, Option<crate::style::Rect>, RenderOffset),
-        DropTargetPost(NodeId, Option<crate::style::Rect>, RenderOffset),
+        DragFeedback(NodeId, Option<crate::style::Rect>, RenderOffset),
         MouseRegionPost(NodeId, Option<crate::style::Rect>, RenderOffset),
     }
 
@@ -1025,7 +1025,7 @@ fn render_subtree_skipping(
                 | RenderStackItem::EffectScopePost(id, clip, offset, ..)
                 | RenderStackItem::AnimatedPost(id, clip, offset, _)
                 | RenderStackItem::SplitterPost(id, clip, offset)
-                | RenderStackItem::DropTargetPost(id, clip, offset)
+                | RenderStackItem::DragFeedback(id, clip, offset)
                 | RenderStackItem::MouseRegionPost(id, clip, offset) => (*id, *clip, *offset),
             };
             let (offset, clip) = match (&item, tree.is_valid(id).then(|| &tree.node(id).kind)) {
@@ -1080,7 +1080,7 @@ fn render_subtree_skipping(
                     defer_effect_scope_render,
                     defer_animated_render,
                     defer_splitter_render,
-                    defer_drop_overlay,
+                    defer_drag_feedback,
                     defer_mouse_region_post,
                 ) = render_node(state, node, node_clip, node_offset);
                 #[cfg(feature = "image")]
@@ -1146,8 +1146,8 @@ fn render_subtree_skipping(
                 if defer_splitter_render {
                     stack.push(RenderStackItem::SplitterPost(id, node_clip, node_offset));
                 }
-                if defer_drop_overlay {
-                    stack.push(RenderStackItem::DropTargetPost(id, node_clip, node_offset));
+                if defer_drag_feedback {
+                    stack.push(RenderStackItem::DragFeedback(id, node_clip, node_offset));
                 }
                 if defer_mouse_region_post {
                     stack.push(RenderStackItem::MouseRegionPost(id, node_clip, node_offset));
@@ -1306,17 +1306,35 @@ fn render_subtree_skipping(
                 rect.y = rect.y.saturating_add(state.content.y as i16);
                 render_splitter_node(state, id, splitter, rect, current_clip);
             }
-            RenderStackItem::DropTargetPost(id, current_clip, node_offset) => {
+            RenderStackItem::DragFeedback(id, current_clip, node_offset) => {
                 if !tree.is_valid(id) {
                     continue;
                 }
                 let node = tree.node(id);
-                let NodeKind::DropTarget(target) = &node.kind else {
-                    continue;
+                // Apply focus after children, so opaque labels and frames cannot hide it.
+                let highlight_style = match &node.kind {
+                    NodeKind::DragSource(source) if source.keyboard_dragging => resolve_slot(
+                        node.active_theme(),
+                        ThemeRole::DragSource,
+                        &source.dragging_style,
+                    )
+                    .bold()
+                    .underline(),
+                    NodeKind::DragSource(_) => crate::Style::new().reverse(),
+                    NodeKind::DropTarget(target) => {
+                        let style = resolve_slot(
+                            node.active_theme(),
+                            ThemeRole::DropTargetActive,
+                            &target.highlight_style,
+                        );
+                        match target.keyboard_insertion {
+                            Some(crate::DropInsertion::Before) => style.reverse().bold(),
+                            Some(crate::DropInsertion::After) => style.reverse().underline(),
+                            None => style,
+                        }
+                    }
+                    _ => continue,
                 };
-                if !target.dnd_highlighted || target.highlight != DropHighlight::Overlay {
-                    continue;
-                }
                 let mut rect = node_offset.apply_to_rect(node.rect);
                 rect.x = rect.x.saturating_add(state.content.x as i16);
                 rect.y = rect.y.saturating_add(state.content.y as i16);
@@ -1329,11 +1347,6 @@ fn render_subtree_skipping(
                 } else {
                     (rect, to_buffer_rect(rect))
                 };
-                let highlight_style = resolve_slot(
-                    node.active_theme(),
-                    ThemeRole::DropTargetActive,
-                    &target.highlight_style,
-                );
                 if !highlight_style.is_empty() {
                     state.f.render_widget(
                         Block::default().style(to_cell_style(highlight_style)),
@@ -1616,7 +1629,7 @@ fn render_node(
     let mut defer_effect_scope_render = false;
     let mut defer_animated_render = false;
     let mut defer_splitter_render = false;
-    let mut defer_drop_target_overlay = false;
+    let mut defer_drag_feedback = false;
     let mut defer_mouse_region_post = false;
     let intersect_clip =
         |target: crate::style::Rect| clip_rect.map(|c| c.intersection(&target)).unwrap_or(target);
@@ -2085,6 +2098,7 @@ fn render_node(
             defer_mouse_region_post = is_hovered && !region.hover_effects.is_empty();
         }
         NodeKind::DragSource(source) => {
+            defer_drag_feedback = state.ctx.focused == Some(node_id) && !source.is_dragging;
             let dragging_style = resolve_slot(
                 state.ctx.tree.node(node_id).active_theme(),
                 ThemeRole::DragSource,
@@ -2131,7 +2145,9 @@ fn render_node(
                 ThemeRole::DropTargetActive,
                 &target.highlight_style,
             );
-            if target.dnd_highlighted {
+            if target.keyboard_insertion.is_some() {
+                defer_drag_feedback = true;
+            } else if target.dnd_highlighted {
                 match target.highlight {
                     DropHighlight::None => {}
                     DropHighlight::Fill if !highlight_style.is_empty() => {
@@ -2149,7 +2165,7 @@ fn render_node(
                         );
                     }
                     DropHighlight::Overlay if !highlight_style.is_empty() => {
-                        defer_drop_target_overlay = true;
+                        defer_drag_feedback = true;
                     }
                     _ => {}
                 }
@@ -2217,7 +2233,7 @@ fn render_node(
         defer_effect_scope_render,
         defer_animated_render,
         defer_splitter_render,
-        defer_drop_target_overlay,
+        defer_drag_feedback,
         defer_mouse_region_post,
     )
 }

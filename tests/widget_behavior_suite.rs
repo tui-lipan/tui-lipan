@@ -190,6 +190,8 @@ mod command_palette_ranking;
 #[path = "suites/widget_behavior/search_palette_items.rs"]
 mod search_palette_items;
 
+#[path = "suites/widget_behavior/keyboard_access.rs"]
+mod keyboard_access;
 #[cfg(feature = "terminal-core")]
 #[path = "suites/widget_behavior/terminal_corpus.rs"]
 mod terminal_corpus;

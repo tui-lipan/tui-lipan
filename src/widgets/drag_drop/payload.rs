@@ -39,7 +39,7 @@ impl dyn DragPayload {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-/// Event emitted when drag activation threshold is exceeded.
+/// Drag activation. Keyboard pickup uses the center cell for both positions.
 #[non_exhaustive]
 pub struct DragStartEvent {
     /// Pointer x coordinate when the drag activated (threshold exceeded).
@@ -56,6 +56,38 @@ pub struct DragStartEvent {
     pub from_local_x: u16,
     /// Press y relative to the drag source's top edge, captured when the button went down.
     pub from_local_y: u16,
+}
+
+/// Side of an item at which to insert the dragged value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DropInsertion {
+    /// Insert ahead of the target.
+    #[default]
+    Before,
+    /// Insert behind the target.
+    After,
+}
+
+impl DropInsertion {
+    /// Split a target at its midpoint. The middle cell of an odd extent goes after.
+    pub fn from_cell(offset: u16, extent: u16) -> Self {
+        if offset < extent / 2 {
+            Self::Before
+        } else {
+            Self::After
+        }
+    }
+
+    /// Insertion slot in the original sequence.
+    pub fn index(self, target: usize) -> usize {
+        target.saturating_add(usize::from(self == Self::After))
+    }
+
+    /// Insertion slot after removing `source` from the same sequence.
+    pub fn move_index(self, source: usize, target: usize) -> usize {
+        let slot = self.index(target);
+        slot - usize::from(source < slot)
+    }
 }
 
 #[derive(Clone)]
@@ -76,6 +108,18 @@ pub struct DragOverEvent {
     pub local_height: u16,
     /// Active drag payload.
     pub payload: Arc<dyn DragPayload>,
+    /// Explicit keyboard choice, including for one-cell targets. None for pointer input.
+    pub keyboard_insertion: Option<DropInsertion>,
+}
+
+impl DragOverEvent {
+    /// Use the keyboard choice or split the target along the list's main axis.
+    pub fn insertion(&self, axis: DragSlotAxis) -> DropInsertion {
+        self.keyboard_insertion.unwrap_or_else(|| match axis {
+            DragSlotAxis::Vertical => DropInsertion::from_cell(self.local_y, self.local_height),
+            DragSlotAxis::Horizontal => DropInsertion::from_cell(self.local_x, self.local_width),
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -104,6 +148,18 @@ pub struct DropEvent {
     pub local_height: u16,
     /// Active drag payload.
     pub payload: Arc<dyn DragPayload>,
+    /// Explicit keyboard choice, including for one-cell targets. None for pointer input.
+    pub keyboard_insertion: Option<DropInsertion>,
+}
+
+impl DropEvent {
+    /// Use the keyboard choice or split the target along the list's main axis.
+    pub fn insertion(&self, axis: DragSlotAxis) -> DropInsertion {
+        self.keyboard_insertion.unwrap_or_else(|| match axis {
+            DragSlotAxis::Vertical => DropInsertion::from_cell(self.local_y, self.local_height),
+            DragSlotAxis::Horizontal => DropInsertion::from_cell(self.local_x, self.local_width),
+        })
+    }
 }
 
 #[derive(Clone)]

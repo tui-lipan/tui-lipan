@@ -1176,6 +1176,7 @@ impl Component for DragDropSmoke {
     fn view(&self, _ctx: &Context<Self>) -> Element {
         let log = self.log.clone();
         let mut source = DragSource::new()
+            .focusable(true)
             .child(
                 Frame::new()
                     .title("Source")
@@ -3833,6 +3834,53 @@ fn drag_drop_does_not_start_before_threshold() {
 
     assert_eq!(runner.handle_drag_release(sx.saturating_add(1), sy), None);
     assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn keyboard_drag_routes_native_keys_and_announces_the_destination_without_pointer_capture() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let component = DragDropSmoke {
+        log: log.clone(),
+        source_group: None,
+        left_group: None,
+        right_group: None,
+    };
+    let mut runner = AppRunner::new(App::new().mouse(false), component.clone(), ());
+    init_runner(
+        &mut runner,
+        component,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 10,
+        },
+    );
+    runner.focus.focused = Some(node_id_by_key(&runner.core.tree, "source"));
+    let mut dirty = DirtyTracker::default();
+    for code in [KeyCode::Char(' '), KeyCode::Right, KeyCode::End] {
+        runner.handle_key(key(code), &mut dirty);
+    }
+    assert!(!runner.drag.is_active());
+    let tree = runner.core.semantic_tree(runner.focus.focused);
+    assert!(
+        tree.nodes()
+            .any(|node| node.live == crate::automation::SemanticLive::Polite
+                && node.value.as_ref().and_then(|v| v.text.as_deref()) == Some("Insert after"))
+    );
+    runner.handle_key(key(KeyCode::Enter), &mut dirty);
+    assert_eq!(
+        *log.borrow(),
+        [
+            "start",
+            "over:left",
+            "leave:left",
+            "over:right",
+            "over:right",
+            "drop:right:Card A",
+            "leave:right"
+        ]
+    );
 }
 
 #[test]

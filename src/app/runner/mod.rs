@@ -1254,6 +1254,9 @@ impl<C: Component> AppRunner<C> {
 
         self.focus.window_focused = focused;
         if !focused {
+            if self.drag.cancel_keyboard_drag(&mut self.core.tree) {
+                dirty.mark_full();
+            }
             self.apply_pointer_leave(dirty);
         }
         self.core

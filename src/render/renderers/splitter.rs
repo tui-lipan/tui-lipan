@@ -373,6 +373,7 @@ pub(crate) fn render_splitter_node(
                 .iter()
                 .position(|rect| rect.contains(mx as i16, my as i16))
         });
+    let focused = state.ctx.focused == Some(node_id) && splitter.active_handle.is_none();
     let junctions = splitter_junctions(
         state.ctx.tree,
         node_id,
@@ -396,10 +397,16 @@ pub(crate) fn render_splitter_node(
             ),
             active_style: resolve_splitter_active_style(
                 state.ctx.tree.node(node_id).active_theme(),
-                splitter.handle_active_style,
+                if focused {
+                    splitter.handle_active_style.reverse()
+                } else {
+                    splitter.handle_active_style
+                },
             ),
             hovered_handle,
-            active_handle: splitter.active_handle,
+            active_handle: splitter
+                .active_handle
+                .or(focused.then_some(splitter.selected_handle)),
             junctions: &junctions,
             preserve_existing_symbols: splitter.rides_border(),
             clip_rect: clip_bounds,

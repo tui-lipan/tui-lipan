@@ -23,5 +23,5 @@ pub(crate) use self::drop_target_reconcile::reconcile_drop_target;
 pub use self::payload::{
     DEFAULT_PREVIEW_MAX_HEIGHT, DEFAULT_PREVIEW_MAX_WIDTH, DragCancelEvent, DragLeaveEvent,
     DragOverEvent, DragPayload, DragPreview, DragPreviewAnchor, DragSlot, DragSlotAxis,
-    DragStartEvent, DragStartedEvent, DropEvent, DropSlot,
+    DragStartEvent, DragStartedEvent, DropEvent, DropInsertion, DropSlot,
 };

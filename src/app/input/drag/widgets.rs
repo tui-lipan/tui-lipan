@@ -223,6 +223,7 @@ pub(crate) fn handle_draggable_tab_bar_drag(
             let rect = tree.node(target_id).rect;
             let (local_x, local_y) = rect.local_point(x, y);
             cb.emit(DragOverEvent {
+                keyboard_insertion: None,
                 x,
                 y,
                 local_x,
@@ -624,6 +625,7 @@ fn deliver_resolved_tab_drop(
     target.dnd_highlighted = false;
     if let Some(cb) = &target.on_drop {
         cb.emit(DropEvent {
+            keyboard_insertion: None,
             x,
             y,
             local_x,

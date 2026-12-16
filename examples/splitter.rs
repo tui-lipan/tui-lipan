@@ -100,6 +100,7 @@ impl Component for SplitterDemo {
             .on_select(ctx.link().callback(Msg::TableSelect));
 
         let right = Splitter::horizontal()
+            .focusable(true)
             .handle_pointer_shape(PointerShape::NsResize)
             .handle_mode(handle_mode)
             .weights(vec![0.65, 0.35])
@@ -121,6 +122,7 @@ impl Component for SplitterDemo {
             );
 
         let root = Splitter::vertical()
+            .focusable(true)
             .handle_pointer_shape(PointerShape::EwResize)
             .handle_mode(handle_mode)
             .weights(vec![0.3, 0.7])
@@ -141,6 +143,7 @@ impl Component for SplitterDemo {
 
         Frame::new()
             .title("Splitter Demo")
+            .footer_left("Tab to handle · Arrows resize · Home resets")
             .border(true)
             .padding(1)
             .child(VStack::new().gap(1).child(tabs).child(root))

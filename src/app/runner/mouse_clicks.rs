@@ -301,6 +301,7 @@ impl<C: Component> AppRunner<C> {
                 crate::widgets::Orientation::Vertical => x as i16,
                 crate::widgets::Orientation::Horizontal => y as i16,
             };
+            node.selected_handle = grab.handle;
             node.active_handle = Some(grab.handle);
             (start_pos, node.pane_sizes.clone(), node.orientation)
         };
@@ -1441,6 +1442,7 @@ impl<C: Component> AppRunner<C> {
                             target.dnd_highlighted = false;
                             if let Some(cb) = &target.on_drop {
                                 cb.emit(crate::widgets::DropEvent {
+                                    keyboard_insertion: None,
                                     x,
                                     y,
                                     local_x,

@@ -19,6 +19,7 @@ pub struct DropTargetNode {
     pub drop_slot: DropSlot,
     pub enabled: bool,
     pub dnd_highlighted: bool,
+    pub keyboard_insertion: Option<crate::DropInsertion>,
 }
 
 impl Default for DropTargetNode {
@@ -34,11 +35,15 @@ impl Default for DropTargetNode {
             drop_slot: DropSlot::Child,
             enabled: true,
             dnd_highlighted: false,
+            keyboard_insertion: None,
         }
     }
 }
 
 impl WidgetNode for DropTargetNode {
+    fn is_disabled(&self) -> bool {
+        !self.enabled
+    }
     fn has_on_click(&self) -> bool {
         self.enabled
             && (self.on_drop.is_some()
@@ -70,6 +75,7 @@ impl From<DropTarget> for DropTargetNode {
             drop_slot: value.drop_slot,
             enabled: value.enabled,
             dnd_highlighted: false,
+            keyboard_insertion: None,
         }
     }
 }

@@ -669,7 +669,9 @@ impl<C: Component> AppRunner<C> {
 
     pub(crate) fn dispatch_mouse(&mut self, mouse: MouseEvent) -> bool {
         self.note_pointer_for_trail(mouse);
-        let handled = mouse_dispatch::dispatch_mouse_runner(self, mouse);
+        let cancelled = matches!(mouse.kind, crate::core::event::MouseKind::Down(_))
+            && self.drag.cancel_keyboard_drag(&mut self.core.tree);
+        let handled = mouse_dispatch::dispatch_mouse_runner(self, mouse) || cancelled;
         self.notify_focus_change();
         handled
     }

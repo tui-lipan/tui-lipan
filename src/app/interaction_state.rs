@@ -357,6 +357,7 @@ impl ActiveDrag {
 
 #[derive(Default)]
 pub(crate) struct DragState {
+    pub keyboard: Option<crate::app::input::handlers::keyboard_drag::KeyboardDrag>,
     clock: Option<crate::core::runtime_env::SessionClock>,
     /// The currently active drag operation.
     pub active: ActiveDrag,

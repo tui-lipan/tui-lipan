@@ -29,10 +29,12 @@ pub mod graph;
 pub mod hex_area;
 pub mod input_widget;
 pub mod key_capture;
+pub mod keyboard_drag;
 pub mod list_table;
 pub mod pan_view;
 pub mod scroll_view;
 pub mod slider;
+pub mod splitter;
 pub mod tabs;
 #[cfg(feature = "terminal-core")]
 pub mod terminal;
@@ -97,6 +99,7 @@ pub(crate) enum InteractiveTag {
     Table,
     TextArea,
     Slider,
+    Splitter,
     #[cfg(feature = "terminal-core")]
     Terminal,
     PanView,
@@ -125,6 +128,7 @@ pub(crate) fn classify_interactive(kind: &NodeKind) -> InteractiveTag {
         NodeKind::Table(_) => InteractiveTag::Table,
         NodeKind::TextArea(_) => InteractiveTag::TextArea,
         NodeKind::Slider(_) => InteractiveTag::Slider,
+        NodeKind::Splitter(_) => InteractiveTag::Splitter,
         #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(_) => InteractiveTag::Terminal,
         NodeKind::PanView(_) => InteractiveTag::PanView,

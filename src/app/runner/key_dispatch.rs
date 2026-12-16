@@ -274,6 +274,7 @@ impl<C: Component> AppRunner<C> {
 
         let mut bubble = BubbleKeyResult::default();
         let mut ops = RunnerDispatchOps {
+            drag: &mut self.drag,
             core,
             bubble: &mut bubble,
             focused: &mut focus_state.focused,
@@ -342,6 +343,7 @@ impl<C: Component> AppRunner<C> {
 
 struct RunnerDispatchOps<'a, 'b, C: Component> {
     core: &'a mut crate::runtime::RuntimeCore<C>,
+    drag: &'a mut crate::app::interaction_state::DragState,
     bubble: &'a mut BubbleKeyResult,
     focused: &'a mut Option<NodeId>,
     focused_key: &'a mut Option<Key>,
@@ -566,6 +568,14 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
 
     fn dispatch_widget(&mut self, key: KeyEvent) -> bool {
         use crate::app::input::runtime_dispatch::dispatch_widget_with_policy;
+        if crate::app::input::handlers::keyboard_drag::pickup(
+            &mut self.core.tree,
+            self.drag,
+            *self.focused,
+            key,
+        ) {
+            return true;
+        }
         dispatch_widget_with_policy(
             &mut self.core.tree,
             *self.focused,

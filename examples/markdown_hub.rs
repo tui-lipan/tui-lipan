@@ -299,6 +299,7 @@ impl MarkdownHub {
                     .gap(2)
                     .child(
                         Hyperlink::new("Open docs")
+                            .focusable(true)
                             .href("https://docs.rs/tui-lipan")
                             .visited(ctx.state.docs_visited)
                             .visited_style(Style::new().fg(Color::Magenta).underline())
@@ -306,6 +307,7 @@ impl MarkdownHub {
                     )
                     .child(
                         Hyperlink::new("crates.io")
+                            .focusable(true)
                             .href("https://crates.io/crates/tui-lipan")
                             .on_activate(tui_lipan::callbacks::open_hyperlink()),
                     )

@@ -100,8 +100,11 @@ impl<C: Component> AppRunner<C> {
                 component_update: false,
             };
         }
-        if matches!(key.code, KeyCode::Esc)
-            && (self.cancel_drag_drop() || self.cancel_draggable_tab_bar_drag())
+        if self
+            .drag
+            .handle_keyboard_drag(&mut self.core.tree, self.focus.focused, key)
+            || matches!(key.code, KeyCode::Esc)
+                && (self.cancel_drag_drop() || self.cancel_draggable_tab_bar_drag())
         {
             self.animation.reset_blink();
             dirty.mark_full();

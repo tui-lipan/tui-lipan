@@ -19,11 +19,12 @@ pub(crate) fn reconcile_drop_target(
 ) -> NodeId {
     let old_children = {
         let node = tree.node_mut(id);
-        let dnd_highlighted = if let NodeKind::DropTarget(existing) = &node.kind {
-            existing.dnd_highlighted
-        } else {
-            false
-        };
+        let (dnd_highlighted, keyboard_insertion) =
+            if let NodeKind::DropTarget(existing) = &node.kind {
+                (existing.dnd_highlighted, existing.keyboard_insertion)
+            } else {
+                (false, None)
+            };
         node.rect = rect;
         node.kind = NodeKind::DropTarget(DropTargetNode {
             on_drag_over: target.on_drag_over.clone(),
@@ -36,6 +37,7 @@ pub(crate) fn reconcile_drop_target(
             drop_slot: target.drop_slot,
             enabled: target.enabled,
             dnd_highlighted,
+            keyboard_insertion,
         });
         std::mem::take(&mut node.children)
     };
