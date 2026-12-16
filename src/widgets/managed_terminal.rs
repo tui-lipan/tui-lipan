@@ -79,6 +79,11 @@ impl ManagedTerminalHandle {
 
 const STARTING: &str = "Starting terminal...";
 
+/// How long a failed write or resize waits for the reader to report an exit. A program that
+/// has just exited fails writes before its exit arrives, and that exit is the real outcome.
+const IO_FAILURE_GRACE: Duration =
+    crate::widgets::terminal::EXIT_DRAIN_GRACE.saturating_add(Duration::from_secs(1));
+
 /// Properties for configuring a managed terminal.
 ///
 /// Build these with [`ManagedTerminal`]'s builder methods, or start from
@@ -107,7 +112,8 @@ pub struct ManagedTerminalProps {
     /// Whether to auto-start the PTY on component init.
     /// Default: `true`.
     pub auto_start: bool,
-    /// Placeholder to show before PTY is ready
+    /// Text shown before the program starts and, with the error, when it fails to start.
+    /// `None` always shows the terminal.
     pub placeholder: Option<Arc<str>>,
     /// Enable mouse forwarding to PTY.
     /// Default: `true`.
@@ -203,7 +209,8 @@ pub enum ManagedTerminalStatus {
     Ready,
     /// Shell exited with status code, `128` plus the signal number when a signal ended it
     Exited(i32),
-    /// Error occurred (contains error message)
+    /// The program could not start or its PTY failed while it was running.
+    /// A failure after start keeps the program's output on screen.
     Error(Arc<str>),
 }
 
@@ -270,7 +277,7 @@ impl ManagedTerminal {
         self
     }
 
-    /// Set placeholder text to show before PTY is ready.
+    /// Set the text shown before the program starts and, with the error, when it fails to start.
     pub fn placeholder(mut self, text: impl Into<Arc<str>>) -> Self {
         self.props.placeholder = Some(text.into());
         self
@@ -474,6 +481,8 @@ pub enum ManagedTerminalMsg {
     },
     Start,
     Restart,
+    /// A failed write or resize of this launch got no exit in time.
+    IoFailed(u64),
 }
 
 /// Internal state for the managed terminal component.
@@ -492,6 +501,10 @@ pub struct ManagedTerminalState {
     // None is idle. Keep the public status enum exhaustive for existing applications.
     status: Option<ManagedTerminalStatus>,
     launch: u64,
+    /// The launch reached `Ready`, so its screen holds the program's output.
+    ran: bool,
+    /// A write or resize failed and waits for the reader to report an exit.
+    io_error: Option<Arc<str>>,
     control: Option<Rc<Link<ManagedTerminalMsg>>>,
 }
 
@@ -515,6 +528,8 @@ impl Component for ManagedTerminal {
             resize_apply_count: 0,
             status: None,
             launch: 0,
+            ran: false,
+            io_error: None,
             control: None,
         }
     }
@@ -560,11 +575,14 @@ impl Component for ManagedTerminal {
                 Self::launch(ctx)
             }
             PtyReady(id, pty) if id == current && matches!(ctx.state.status, Some(Starting)) => {
-                if let Err(err) = pty.resize(ctx.state.cols, ctx.state.rows) {
-                    return Self::fail(ctx, format!("pty resize failed: {err}"));
-                }
+                let resized = pty.resize(ctx.state.cols, ctx.state.rows);
                 ctx.state.pty = Some(pty);
-                Self::notify(ctx, Ready)
+                ctx.state.ran = true;
+                let update = Self::notify(ctx, Ready);
+                match resized {
+                    Ok(()) => update,
+                    Err(err) => update.merge(Self::io_failed(ctx, "pty resize", &err)),
+                }
             }
             PtyOutput(id) if id == current && matches!(ctx.state.status, Some(Ready)) => {
                 Self::take_output(ctx)
@@ -586,7 +604,7 @@ impl Component for ManagedTerminal {
             TerminalInput(id, input) if id == current => {
                 if let Some(pty) = &ctx.state.pty {
                     if let Err(err) = pty.write(&input.bytes) {
-                        return Self::fail(ctx, format!("stdin write failed: {err}"));
+                        return Self::io_failed(ctx, "stdin write", &err);
                     }
                     // Snap to live view when user types
                     if ctx.state.screen.borrow().scrollback_offset() > 0 {
@@ -600,7 +618,7 @@ impl Component for ManagedTerminal {
                 if let Some(pty) = &ctx.state.pty
                     && let Err(err) = pty.write(&bytes)
                 {
-                    return Self::fail(ctx, format!("mouse write failed: {err}"));
+                    return Self::io_failed(ctx, "mouse write", &err);
                 }
                 Update::none()
             }
@@ -648,6 +666,12 @@ impl Component for ManagedTerminal {
                 };
                 Self::apply_resize(ctx, cols, rows)
             }
+            IoFailed(id) if id == current && matches!(ctx.state.status, Some(Ready)) => {
+                match ctx.state.io_error.take() {
+                    Some(message) => Self::finish(ctx, Error(message)),
+                    None => Update::none(),
+                }
+            }
             // A replaced process may still report ready, output, failure or exit.
             _ => Update::none(),
         }
@@ -659,9 +683,11 @@ impl Component for ManagedTerminal {
                 Some(Arc::from("Terminal idle"))
             }
             None | Some(ManagedTerminalStatus::Starting) => ctx.props.placeholder.clone(),
-            Some(ManagedTerminalStatus::Error(message)) => {
-                Some(Arc::from(format!("Terminal error: {message}")))
-            }
+            Some(ManagedTerminalStatus::Error(message)) if !ctx.state.ran => ctx
+                .props
+                .placeholder
+                .as_ref()
+                .map(|_| Arc::from(format!("Terminal error: {message}"))),
             _ => None,
         };
         if let Some(text) = placeholder {
@@ -750,6 +776,8 @@ impl ManagedTerminal {
 
     fn launch(ctx: &mut Context<Self>) -> Update {
         ctx.state.launch = ctx.state.launch.wrapping_add(1);
+        ctx.state.ran = false;
+        ctx.state.io_error = None;
         let id = ctx.state.launch;
         let config = spawn_config(ctx).size(ctx.state.cols, ctx.state.rows);
         let output = ctx.state.output.output();
@@ -777,8 +805,18 @@ impl ManagedTerminal {
         Self::notify(ctx, status)
     }
 
-    fn fail(ctx: &mut Context<Self>, message: String) -> Update {
-        Self::finish(ctx, ManagedTerminalStatus::Error(message.into()))
+    /// Record a failed write or resize without ending the session yet. A program that has
+    /// just exited fails writes before the reader reports its exit, so the exit gets a grace
+    /// period to arrive first. Only a program still running after it has a broken PTY.
+    fn io_failed(ctx: &mut Context<Self>, what: &str, err: &std::io::Error) -> Update {
+        if ctx.state.io_error.is_some() {
+            return Update::none();
+        }
+        ctx.state.io_error = Some(format!("{what} failed: {err}").into());
+        let id = ctx.state.launch;
+        Update::command_only(ctx.link().command_after(IO_FAILURE_GRACE, move |link| {
+            link.send(ManagedTerminalMsg::IoFailed(id));
+        }))
     }
 
     fn take_output(ctx: &mut Context<Self>) -> Update {
@@ -804,14 +842,16 @@ impl ManagedTerminal {
             }
         }
         drop(screen);
-        if let Some(pty) = &ctx.state.pty {
-            for response in responses {
-                if let Err(err) = pty.write(&response) {
-                    return Self::fail(ctx, format!("pty response write failed: {err}"));
-                }
+        let update = Self::mutation_update(&mutation);
+        let Some(pty) = &ctx.state.pty else {
+            return update;
+        };
+        for response in responses {
+            if let Err(err) = pty.write(&response) {
+                return update.merge(Self::io_failed(ctx, "pty response write", &err));
             }
         }
-        Self::mutation_update(&mutation)
+        update
     }
 
     fn mutation_update(mutation: &super::terminal::TerminalMutation) -> Update {
@@ -837,14 +877,15 @@ impl ManagedTerminal {
         }
 
         // Resize PTY first so the child process learns the new dimensions.
-        if let Some(pty) = &ctx.state.pty
-            && let Err(err) = pty.resize(cols, rows)
-        {
-            return Self::fail(ctx, format!("pty resize failed: {err}"));
-        }
-
+        let resized = match &ctx.state.pty {
+            Some(pty) => pty.resize(cols, rows),
+            None => Ok(()),
+        };
         ctx.state.screen.borrow_mut().resize(rows, cols);
-        Update::full()
+        match resized {
+            Ok(()) => Update::full(),
+            Err(err) => Update::full().merge(Self::io_failed(ctx, "pty resize", &err)),
+        }
     }
 }
 
@@ -1146,6 +1187,63 @@ mod tests {
         assert_eq!(
             *statuses.borrow(),
             [Starting, Ready, Starting, Ready, Exited(0)]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_write_waits_for_the_exit_and_a_live_failure_keeps_the_output() {
+        use ManagedTerminalMsg::*;
+        use ManagedTerminalStatus::*;
+        let statuses = Rc::new(RefCell::new(Vec::new()));
+        let seen = statuses.clone();
+        let terminal = ManagedTerminal::new()
+            .config(
+                TerminalPtyConfig::new("/bin/sh")
+                    .arg("-c")
+                    .arg("printf kept; read line"),
+            )
+            .on_status(Callback::new(move |status| seen.borrow_mut().push(status)));
+        let props = terminal.props.clone();
+        let mut backend = crate::TestBackend::new_with_props(terminal, props);
+        let input = || TerminalInputEvent {
+            kind: crate::widgets::terminal::TerminalInputKind::Text,
+            key: None,
+            bytes: Arc::from(&b"x"[..]),
+        };
+        // A handed-off PTY refuses writes while its child runs, as one does while a child exits.
+        let fail_writes = |backend: &mut crate::TestBackend<ManagedTerminal>| {
+            wait_until(backend, |state| {
+                state.screen.borrow_mut().snapshot().contains("kept")
+            });
+            let id = backend.state().launch;
+            let handoff = backend.state().pty.as_ref().unwrap().handoff().unwrap();
+            backend.dispatch(TerminalInput(id, input())).unwrap();
+            (id, handoff)
+        };
+
+        let (id, _handoff) = fail_writes(&mut backend);
+        backend
+            .dispatch(PtyEvent(id, TerminalPtyEvent::Exited(0)))
+            .unwrap();
+        backend.advance(IO_FAILURE_GRACE);
+        backend.pump().unwrap();
+        assert_eq!(*statuses.borrow(), [Starting, Ready, Exited(0)]);
+
+        backend.dispatch(Restart).unwrap();
+        let _handoff = fail_writes(&mut backend);
+        assert_eq!(statuses.borrow().last(), Some(&Ready));
+        backend.advance(IO_FAILURE_GRACE);
+        backend.pump().unwrap();
+        assert!(
+            matches!(statuses.borrow().as_slice(), [.., Starting, Ready, Error(message)] if message.starts_with("stdin write failed")),
+            "{:?}",
+            statuses.borrow()
+        );
+        let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+        assert!(
+            frame.contains("kept") && !frame.contains("Terminal error"),
+            "{frame}"
         );
     }
 
