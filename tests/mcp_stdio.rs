@@ -162,6 +162,13 @@ impl Drop for AppChild {
     }
 }
 
+fn private_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap()
+}
+
 fn start(dir: &Path, mode: &str) -> AppChild {
     let mut child = AppChild(
         Command::new(std::env::current_exe().unwrap())
@@ -170,6 +177,9 @@ fn start(dir: &Path, mode: &str) -> AppChild {
             .current_dir(dir)
             .env("HOME", dir)
             .env("XDG_RUNTIME_DIR", dir)
+            .env("XDG_STATE_HOME", dir)
+            .env("XDG_CONFIG_HOME", dir)
+            .env("XDG_CACHE_HOME", dir)
             .env("TUI_LIPAN_CONTROL", dir.join("app.sock"))
             .env("TUI_LIPAN_AUTOMATION_HEADLESS", "1")
             .env("MCP_TEST_CHILD", mode)
@@ -243,9 +253,11 @@ fn live_mcp() {
     if let Ok(mode) = std::env::var("MCP_TEST_CHILD") {
         return run_app(&mode);
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join("app.sock");
     let _app = start(dir.path(), "restricted");
+    // Wait for the first reply, including the chmod after bind, before checking the mode.
+    assert!(raw(&path, "ping").0.contains(" ok "));
     assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
     for command in [
         "keys",
@@ -254,6 +266,12 @@ fn live_mcp() {
         "snapshot png",
         "highlight internal",
         "act click:#internal",
+        "act click:@button=Private",
+        "act click:1,1",
+        "mcp act []",
+        r#"mcp act {"id":"save","name":"Private","action":"click"}"#,
+        r#"mcp act {"id":"save","action":"click","text":"undeclared"}"#,
+        r#"mcp act {"id":"draft","action":"set_text","text":"ok\nquit"}"#,
         "act key:enter",
         "act checkpoint:leak",
         "quit",
@@ -317,6 +335,11 @@ fn live_mcp() {
         assert_eq!(control(&before, id), &json!({"id":id,"redacted":true}));
     }
     assert_eq!(control(&before, "draft")["value"], "");
+    assert_eq!(control(&before, "draft")["actions"], json!(["set_text"]));
+    assert_eq!(control(&before, "save")["actions"], json!(["click"]));
+    for id in ["log", "wrapper", "disabled"] {
+        assert_eq!(control(&before, id)["actions"], json!([]));
+    }
     for reply in &replies[4..8] {
         assert_eq!(reply["result"]["isError"], false, "{reply} {before}");
     }
@@ -331,7 +354,7 @@ fn live_mcp() {
     assert_eq!(control(&after, "mark")["focused"], true);
 
     for mode in ["empty", "developer"] {
-        let private = tempfile::tempdir().unwrap();
+        let private = private_dir();
         let _child = start(private.path(), mode);
         let socket = private.path().join("app.sock");
         let replies = bridge(

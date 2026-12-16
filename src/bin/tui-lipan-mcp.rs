@@ -35,7 +35,7 @@ mod server {
     }
 
     impl Socket {
-        fn connect(path: &PathBuf) -> Option<Self> {
+        fn connect(path: &std::path::Path) -> Option<Self> {
             let stream = UnixStream::connect(path).ok()?;
             let timeout = Some(Duration::from_secs(6));
             stream.set_read_timeout(timeout).ok()?;
@@ -212,11 +212,9 @@ mod server {
             let Ok(msg) = serde_json::from_slice::<Value>(line) else {
                 return Some(error(Value::Null, -32700, "Parse error"));
             };
-            let method = msg["method"].as_str();
-            if msg["jsonrpc"] != "2.0" || method.is_none() {
+            let Some(method) = msg["method"].as_str().filter(|_| msg["jsonrpc"] == "2.0") else {
                 return Some(error(Value::Null, -32600, "Invalid request"));
-            }
-            let method = method?;
+            };
             let Some(id) = msg.get("id") else {
                 if method == "notifications/initialized" && self.phase == Phase::Negotiated {
                     self.phase = Phase::Ready;
@@ -265,6 +263,8 @@ mod server {
                     input.skip_until(b'\n')?;
                 }
                 Some(error(Value::Null, -32600, "Request too large"))
+            } else if !line.ends_with(b"\n") {
+                Some(error(Value::Null, -32700, "Incomplete message"))
             } else {
                 server.handle(&line)
             };
@@ -274,5 +274,29 @@ mod server {
                 output.flush()?;
             }
         }
+    }
+
+    #[test]
+    fn framing_discards_a_whole_oversized_request_and_never_acts_on_notifications() {
+        let ping = r#"{"jsonrpc":"2.0","id":"echo","method":"ping"}"#;
+        let notification =
+            r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lipan_act"}}"#;
+        let input = format!(
+            "{}{}\n{notification}\n{ping}\n{ping}",
+            "x".repeat(MAX_LINE),
+            ping
+        );
+        let mut output = Vec::new();
+        serve(PathBuf::new(), input.as_bytes(), &mut output).unwrap();
+        let replies: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(replies.len(), 3);
+        assert_eq!(replies[0]["error"]["code"], -32600);
+        assert_eq!(replies[1]["id"], "echo");
+        assert_eq!(replies[1]["result"], json!({}));
+        assert_eq!(replies[2]["error"]["code"], -32700);
     }
 }

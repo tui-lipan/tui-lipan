@@ -9,6 +9,8 @@ Keep UI state single-threaded (`Rc`/`RefCell`). Background work sends messages t
 
 - Headless apps can still write real user data. Isolate stateful captures in a child
   process as described in the visual skill. Use a private socket for control sessions.
+  If `hello` reports `"mcp":1`, use the [restricted MCP tools](docs/automation.md#live-mcp)
+  and respect local approval. The visual skill's developer commands are unavailable.
 - CI has no TTY. Paint offscreen with a native `Buffer` and `Frame` without terminal queries.
   See `render_inline_element_commit_buffer` in `src/app/runner/render_service/inline.rs`.
 - Regenerate vendored Ghostty sources with `scripts/package-ghostty-src.sh`.

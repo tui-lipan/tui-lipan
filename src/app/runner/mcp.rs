@@ -131,6 +131,42 @@ impl Target<'_> {
         supported.then_some(id)
     }
 
+    fn authorize(
+        &self,
+        tree: &NodeTree,
+        policy: &McpPolicy,
+        args: &Action,
+    ) -> Result<(NodeId, SemanticAction), &'static str> {
+        let action = self
+            .grants
+            .iter()
+            .copied()
+            .find(|&action| verb(action) == Some(args.action.as_str()))
+            .ok_or("DENIED")?;
+        let id = self.resolve(tree, action).ok_or("UNAVAILABLE")?;
+        if (action == SemanticAction::SetValue) != args.text.is_some()
+            || args.text.as_ref().is_some_and(|text| {
+                let multiline = matches!(tree.node(id).kind, NodeKind::TextArea(_));
+                text.chars()
+                    .any(|c| c.is_control() && !(multiline && matches!(c, '\n' | '\t')))
+            })
+        {
+            return Err("INVALID_ARGUMENTS");
+        }
+        match policy.approve(&McpRequest {
+            id: self.id,
+            name: self.node.name.as_deref(),
+            role: self.node.role,
+            action,
+            text: args.text.as_deref(),
+        }) {
+            McpDecision::Deny => return Err("DENIED"),
+            McpDecision::RequireApproval => return Err("APPROVAL_REQUIRED"),
+            McpDecision::Allow => {}
+        }
+        Ok((id, action))
+    }
+
     fn inspect(&self, tree: &NodeTree) -> Value {
         if self.redacted {
             return json!({"id": self.id.as_ref(), "redacted": true});
@@ -214,76 +250,15 @@ impl<C: Component> AppRunner<C> {
         if matches.next().is_some() {
             return Err("AMBIGUOUS_NAME");
         }
-        let action = target
-            .grants
-            .iter()
-            .copied()
-            .find(|&action| verb(action) == Some(args.action.as_str()))
-            .ok_or("DENIED")?;
-        let id = target
-            .resolve(&self.core.tree, action)
-            .ok_or("UNAVAILABLE")?;
-        if (action == SemanticAction::SetValue) != args.text.is_some()
-            || args.text.as_ref().is_some_and(|text| {
-                let multiline = matches!(self.core.tree.node(id).kind, NodeKind::TextArea(_));
-                text.chars()
-                    .any(|c| c.is_control() && !(multiline && matches!(c, '\n' | '\t')))
-            })
-        {
-            return Err("INVALID_ARGUMENTS");
-        }
-        match policy.approve(&McpRequest {
-            id: target.id,
-            name: target.node.name.as_deref(),
-            role: target.node.role,
-            action,
-            text: args.text.as_deref(),
-        }) {
-            McpDecision::Deny => return Err("DENIED"),
-            McpDecision::RequireApproval => return Err("APPROVAL_REQUIRED"),
-            McpDecision::Allow => {}
-        }
+        let (id, action) = target.authorize(&self.core.tree, policy, &args)?;
         if request.cancelled.load(Ordering::Acquire)
             || std::time::Instant::now() >= request.deadline
         {
             return Err("EXPIRED");
         }
         let applied = target.id.clone();
-        {
-            let _origin = AgentScope::enter(self.core.ctx.env().runtime_id);
-            let mut changes = DirtyTracker::default();
-            match (&self.core.tree.node(id).kind, action) {
-                (NodeKind::Button(button), SemanticAction::Click) => {
-                    let (x, y) = click_point(target.node.clipped_bounds);
-                    button
-                        .on_click
-                        .as_ref()
-                        .ok_or("UNAVAILABLE")?
-                        .emit(MouseEvent {
-                            kind: MouseKind::Up(MouseButton::Left),
-                            x: x as u16,
-                            y: y as u16,
-                            mods: KeyMods::NONE,
-                        });
-                }
-                (NodeKind::Checkbox(checkbox), SemanticAction::Toggle) => {
-                    checkbox
-                        .on_toggle
-                        .as_ref()
-                        .ok_or("UNAVAILABLE")?
-                        .emit(crate::CheckboxEvent {
-                            state: checkbox.state.toggle(),
-                        });
-                }
-                (_, SemanticAction::Focus) => self.focus_semantic_node(id, &mut changes),
-                (_, SemanticAction::SetValue) => self.set_semantic_text_value(
-                    id,
-                    args.text.ok_or("INVALID_ARGUMENTS")?,
-                    &mut changes,
-                ),
-                _ => return Err("DENIED"),
-            }
-        }
+        let bounds = target.node.clipped_bounds;
+        self.dispatch_mcp(id, bounds, action, args.text)?;
         *dirty = true;
         self.control_action(
             &drain,
@@ -297,5 +272,46 @@ impl<C: Component> AppRunner<C> {
                 .to_string()
                 .into_bytes(),
         ))
+    }
+
+    fn dispatch_mcp(
+        &mut self,
+        id: NodeId,
+        bounds: crate::Rect,
+        action: SemanticAction,
+        text: Option<String>,
+    ) -> Result<(), &'static str> {
+        let _origin = AgentScope::enter(self.core.ctx.env().runtime_id);
+        let mut changes = DirtyTracker::default();
+        match (&self.core.tree.node(id).kind, action) {
+            (NodeKind::Button(button), SemanticAction::Click) => {
+                let (x, y) = click_point(bounds);
+                button
+                    .on_click
+                    .as_ref()
+                    .ok_or("UNAVAILABLE")?
+                    .emit(MouseEvent {
+                        kind: MouseKind::Up(MouseButton::Left),
+                        x: x as u16,
+                        y: y as u16,
+                        mods: KeyMods::NONE,
+                    });
+            }
+            (NodeKind::Checkbox(checkbox), SemanticAction::Toggle) => {
+                checkbox
+                    .on_toggle
+                    .as_ref()
+                    .ok_or("UNAVAILABLE")?
+                    .emit(crate::CheckboxEvent {
+                        state: checkbox.state.toggle(),
+                    });
+            }
+            (_, SemanticAction::Focus) => self.focus_semantic_node(id, &mut changes),
+            (_, SemanticAction::SetValue) => {
+                self.set_semantic_text_value(id, text.ok_or("INVALID_ARGUMENTS")?, &mut changes)
+            }
+            _ => return Err("DENIED"),
+        }
+        Ok(())
     }
 }

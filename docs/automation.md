@@ -280,7 +280,7 @@ on its own. You need both `App::mcp(policy)` and `TUI_LIPAN_CONTROL`.
 
 ### Try the counter
 
-Build both binaries and start the [example](../examples/mcp.rs) in a terminal.
+From the framework checkout, build both binaries and start `examples/mcp.rs` in a terminal.
 
 ```sh
 cargo build --features mcp --bin tui-lipan-mcp --example mcp
@@ -303,9 +303,9 @@ client's stdio server configuration. For example, replace both paths here.
 }
 ```
 
-For a quick check without an MCP client, run the printed server command in
-another terminal and send these lines on stdin. Each request has one response.
-The initialized notification has none.
+For a quick check without an MCP client, open a second terminal and run
+the first printed path with the second as its argument. Send these lines on
+stdin. Each request has one response. The initialized notification has none.
 
 ```jsonl
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}
@@ -328,7 +328,10 @@ when finished. Always use a new private directory for a new session.
 
 ### Opt in from an app
 
-Enable the `mcp` Cargo feature. Import the policy types from the crate root.
+Enable the `mcp` Cargo feature on the app's tui-lipan dependency. Build the
+bridge from the same framework version. From the framework checkout,
+`cargo install --path . --no-default-features --features mcp --bin tui-lipan-mcp`
+installs just the server. Import the policy types from the crate root.
 Give each control a stable `.automation_id(...)`. A button labeled Save can
 use `Button::new("Save").on_click(callback).automation_id("save")`.
 
