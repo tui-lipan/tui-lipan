@@ -9,6 +9,7 @@ Visual progress indicator with multiple styles and optional drag interaction.
 | `progress` | `f64` | **Constructor** - progress 0.0–1.0 |
 | `progress_style` | `ProgressStyle` | Visual style variant |
 | `show_percentage` | `bool` | Show percentage text |
+| `precision` | `u8` | Decimal places (0–15). Defaults to whole percentages or the precision of the drag step in percentage points. Call last because this returns an `Element` |
 | `percentage_position` | `ProgressTextPosition` | Where to show percentage |
 | `label` | `String` | Custom label text shown in addition to percentage |
 | `label_position` | `ProgressTextPosition` | Where to show label text |
@@ -29,12 +30,12 @@ Visual progress indicator with multiple styles and optional drag interaction.
 | `step` | `f64` | Drag step increment |
 | `inverted` | `bool` | Flip fill direction |
 | `focusable` | `bool` | Accept focus |
-| `target` | `Option<f64>` | Optional marker position |
+| `target` | `f64` | Optional marker position |
 | `target_style` | `Style` | Marker style |
 | `target_symbol` | `char` | Marker character |
 | `zones` | `Vec<ProgressZone>` | Threshold zones with custom styles |
-| `on_change` | `Callback<f64>` | Value changed (when draggable) |
-| `on_click` | `Callback<f64>` | Clicked position |
+| `on_change` | `Callback<ProgressEvent>` | Value changed (when draggable) |
+| `on_click` | `Callback<MouseEvent>` | Pointer click |
 
 **Progress styles**: `Block` (default), `Line`, `LineDotted`, `Dots`, `Arrow`, `Rect`, `Braille`, `Custom { filled: char, empty: char }`.
 
@@ -70,7 +71,7 @@ Animated loading indicator.
 |------|------|-------------|
 | `spinner_style` | `SpinnerStyle` | Animation style variant |
 | `speed` | `SpinnerSpeed` | Animation speed |
-| `frame` | `Option<usize>` | Manual frame index (controlled mode) |
+| `frame` | `usize` | Manual frame index (controlled mode) |
 | `label` | `String` | Label text next to spinner |
 | `gap` | `u16` | Space between spinner and label |
 | `style` | `Style` | Spinner style |

@@ -63,9 +63,9 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `BigText` | `big-text` | Large text via FIGlet/pixel fonts |
 | `Image` | `image` | Protocol-aware image (Kitty, iTerm2, Sixel, halfblocks) |
 | `QrCode` | `qr-code` | Scannable QR symbol rendered as terminal cells |
-| `Sparkline` | - | Inline time-series chart |
-| `Chart` | - | Multi-series chart with axes and legend |
-| `Heatmap` | - | 2D matrix with gradient-colored cells |
+| `Sparkline` | - | Inline trend chart for integer, signed or fractional samples |
+| `Chart` | - | Multi-series chart with a shared domain, axis titles and legend |
+| `Heatmap` | - | 2D matrix with gradient-colored cells, precision and missing-value markers |
 
 ## Diagrams → [diagrams.md](diagrams.md)
 
@@ -98,7 +98,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `ComboBox` | Searchable dropdown that resizes as you type |
 | `MultiSelect` | List with multi-row selection via space toggle |
 | `HexArea` | Hex/ASCII binary data viewer with cursor navigation |
-| `Slider` | Numeric slider with gradient support |
+| `Slider` | Numeric slider with step-aware precision and gradients |
 | `DatePicker` | Calendar date picker |
 
 ## Data → [data.md](data.md)
@@ -115,7 +115,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
-| `ProgressBar` | Progress indicator with zones, gradients, drag |
+| `ProgressBar` | Progress indicator with zones, gradients, drag and configurable percentage precision |
 | `Spinner` | Animated loading indicator |
 | `StatusBar` | Application status line (left/center/right slots) |
 | `PaginationBar` | Composed pagination controls with styled nav buttons |

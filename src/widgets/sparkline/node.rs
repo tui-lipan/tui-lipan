@@ -15,23 +15,36 @@ use super::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SparklineCacheKey {
     pub(crate) hash: u64,
+    data_hash: u64,
 }
 
 impl SparklineCacheKey {
     /// Cache key that accounts for the prepared-data plan derived from the
     /// allocated rect (target sample count + slicing strategy).
-    pub(crate) fn new_with_plan(spark: &Sparkline, plan: PreparePlan) -> Self {
+    pub(crate) fn new_with_plan(
+        spark: &Sparkline,
+        plan: PreparePlan,
+        previous: &SparklineNode,
+    ) -> Self {
         let mut hasher = DefaultHasher::new();
+        let data_hash = if Arc::ptr_eq(&spark.data, &previous.data) {
+            previous.cache_key.data_hash
+        } else {
+            let mut data_hasher = DefaultHasher::new();
+            spark.data.hash(&mut data_hasher);
+            data_hasher.finish()
+        };
+        data_hash.hash(&mut hasher);
         render_hash_into(&mut hasher, spark);
         plan.hash(&mut hasher);
         Self {
             hash: hasher.finish(),
+            data_hash,
         }
     }
 }
 
 fn render_hash_into(hasher: &mut DefaultHasher, spark: &Sparkline) {
-    spark.data.hash(hasher);
     spark.min.hash(hasher);
     spark.max.hash(hasher);
     spark.bars.hash(hasher);
@@ -135,9 +148,15 @@ impl Default for SparklineNode {
             height: Length::Auto,
             overflow: Overflow::Auto,
             output: Arc::new(SparklineRenderOutput { rows: Vec::new() }),
-            cache_key: SparklineCacheKey { hash: 0 },
+            cache_key: SparklineCacheKey {
+                hash: 0,
+                data_hash: 0,
+            },
             widget_key: SparklineWidgetKey {
-                render_key: SparklineCacheKey { hash: 0 },
+                render_key: SparklineCacheKey {
+                    hash: 0,
+                    data_hash: 0,
+                },
                 width: Length::Auto,
                 height: Length::Auto,
             },

@@ -8,6 +8,7 @@ use super::{ProgressBar, ProgressEvent, ProgressStyle, ProgressTextPosition, Pro
 
 #[derive(Clone)]
 pub struct ProgressNode {
+    pub(crate) format: crate::widgets::common::number::NumberFormat,
     pub progress: f64,
     pub progress_style: ProgressStyle,
     pub show_percentage: bool,
@@ -63,9 +64,11 @@ impl WidgetNode for ProgressNode {
     }
 }
 
-impl From<ProgressBar> for ProgressNode {
-    fn from(value: ProgressBar) -> Self {
+impl From<crate::widgets::common::number::Numeric<ProgressBar>> for ProgressNode {
+    fn from(input: crate::widgets::common::number::Numeric<ProgressBar>) -> Self {
+        let value = input.widget;
         Self {
+            format: input.format,
             progress: value.progress,
             progress_style: value.progress_style,
             show_percentage: value.show_percentage,
@@ -98,5 +101,14 @@ impl From<ProgressBar> for ProgressNode {
 impl From<ProgressNode> for NodeKind {
     fn from(node: ProgressNode) -> Self {
         NodeKind::ProgressBar(node)
+    }
+}
+
+impl From<ProgressBar> for ProgressNode {
+    fn from(widget: ProgressBar) -> Self {
+        Self::from(crate::widgets::common::number::Numeric {
+            format: widget.automatic_format(),
+            widget,
+        })
     }
 }

@@ -193,6 +193,7 @@ fn compute_progress_track_cells(
 
 pub(crate) struct ProgressBarRenderCtx<'a> {
     pub show_percentage: bool,
+    pub format: crate::widgets::common::number::NumberFormat,
     pub percentage_position: ProgressTextPosition,
     pub label: Option<&'a str>,
     pub label_position: ProgressTextPosition,
@@ -228,6 +229,7 @@ pub(crate) fn render_progress_bar(
 ) {
     let ProgressBarRenderCtx {
         show_percentage,
+        format,
         percentage_position,
         label,
         label_position,
@@ -281,28 +283,11 @@ pub(crate) fn render_progress_bar(
     }
 
     let is_block_mode = matches!(progress_style, ProgressStyle::Block);
-    let mut pct_position = normalized_text_position(percentage_position, is_block_mode);
-    let mut label_position = normalized_text_position(label_position, is_block_mode);
-    if inner.h < 2
-        && matches!(
-            pct_position,
-            ProgressTextPosition::Above | ProgressTextPosition::Below
-        )
-    {
-        pct_position = ProgressTextPosition::Right;
-    }
-    if inner.h < 2
-        && matches!(
-            label_position,
-            ProgressTextPosition::Above | ProgressTextPosition::Below
-        )
-    {
-        label_position = ProgressTextPosition::Right;
-    }
+    let pct_position = percentage_position.resolved(progress_style, inner.h);
+    let label_position = label_position.resolved(progress_style, inner.h);
 
     let percentage_text = if show_percentage {
-        // Always 4 chars wide ("100%", " 50%", "  0%") so bar track width stays constant.
-        Some(format!("{:>3}%", (progress * 100.0).round() as u8))
+        Some(format.percentage(progress))
     } else {
         None
     };
@@ -593,17 +578,6 @@ fn zone_for(zones: &[ProgressZone], t: f64) -> Option<&ProgressZone> {
     zones.last()
 }
 
-fn normalized_text_position(
-    position: ProgressTextPosition,
-    is_block_mode: bool,
-) -> ProgressTextPosition {
-    if is_block_mode || !matches!(position, ProgressTextPosition::Middle) {
-        position
-    } else {
-        ProgressTextPosition::Right
-    }
-}
-
 fn merged_position_text(
     percentage_text: Option<&str>,
     percentage_position: ProgressTextPosition,
@@ -733,6 +707,7 @@ pub(crate) fn render_progress_bar_node(
         rrect,
         ProgressBarRenderCtx {
             show_percentage: node.show_percentage,
+            format: node.format,
             percentage_position: node.percentage_position,
             label: node.label.as_deref(),
             label_position: node.label_position,

@@ -1,5 +1,3 @@
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use crate::callback::Callback;
@@ -10,41 +8,12 @@ use crate::style::{BorderStyle, Length, Padding, Rect, Style, StyleSlot, Theme};
 
 use super::{Graph, GraphDirection, GraphLayout, GraphNode, GraphNodeEvent, GraphNodePath};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct GraphCacheKey {
-    pub(crate) hash: u64,
-}
-
-impl GraphCacheKey {
-    pub(crate) fn new(graph: &Graph) -> Self {
-        Self {
-            hash: structural_hash(graph),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct GraphWidgetKey {
-    pub(crate) hash: u64,
-}
-
-impl GraphWidgetKey {
-    pub(crate) fn new(graph: &Graph) -> Self {
-        Self {
-            hash: widget_hash(graph),
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct PositionedGraphNode {
     pub(crate) rect: Rect,
     pub(crate) path: GraphNodePath,
     pub(crate) label: Arc<str>,
     pub(crate) label_lines: Arc<[Arc<str>]>,
-    pub(crate) style: Style,
-    pub(crate) hover_style: Style,
-    pub(crate) focus_style: StyleSlot,
     pub(crate) border: bool,
 }
 
@@ -94,8 +63,6 @@ pub struct GraphRenderNode {
     pub(crate) width: Length,
     pub(crate) height: Length,
     pub(crate) output: Arc<GraphRenderOutput>,
-    pub(crate) cache_key: GraphCacheKey,
-    pub(crate) widget_key: GraphWidgetKey,
 }
 
 impl Default for GraphRenderNode {
@@ -129,8 +96,6 @@ impl Default for GraphRenderNode {
             width: Length::Auto,
             height: Length::Auto,
             output: Arc::new(GraphRenderOutput::default()),
-            cache_key: GraphCacheKey { hash: 0 },
-            widget_key: GraphWidgetKey { hash: 0 },
         }
     }
 }
@@ -144,6 +109,13 @@ impl From<Graph> for GraphRenderNode {
 }
 
 impl GraphRenderNode {
+    /// Resolve presentation from the current input, even on a geometry cache hit.
+    pub(crate) fn node_at_path(&self, path: &GraphNodePath) -> Option<&GraphNode> {
+        path.segments()
+            .iter()
+            .try_fold(self.root.as_ref()?, |node, &i| node.children.get(i))
+    }
+
     fn contains_item_at(&self, rect: Rect, x: i16, y: i16) -> bool {
         self.local_content_point(rect, x, y)
             .and_then(|(local_x, local_y)| self.hit_test(local_x, local_y))
@@ -324,11 +296,7 @@ impl WidgetNode for GraphRenderNode {
         self.has_on_click()
             || self.on_node_hover.is_some()
             || !self.node_hover_style.is_empty()
-            || self
-                .output
-                .nodes
-                .iter()
-                .any(|node| !node.hover_style.is_empty())
+            || self.root.as_ref().is_some_and(has_hover_style)
     }
 
     fn is_hoverable_for_theme(&self, _theme: &Theme) -> bool {
@@ -374,62 +342,6 @@ pub(crate) fn graph_local_content_point(
     ))
 }
 
-fn structural_hash(graph: &Graph) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    graph.direction.hash(&mut hasher);
-    graph.layout.hash(&mut hasher);
-    graph.gap_x.hash(&mut hasher);
-    graph.gap_y.hash(&mut hasher);
-    graph.max_node_width.hash(&mut hasher);
-    graph.node_padding.hash(&mut hasher);
-    graph.node_border.hash(&mut hasher);
-    graph.edge_border_style.hash(&mut hasher);
-    hash_graph_node(graph.root.as_ref(), &mut hasher);
-    hasher.finish()
-}
-
-fn widget_hash(graph: &Graph) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    structural_hash(graph).hash(&mut hasher);
-    hash_graph_node_styles(graph.root.as_ref(), &mut hasher);
-    graph.style.hash(&mut hasher);
-    graph.node_style.hash(&mut hasher);
-    graph.node_hover_style.hash(&mut hasher);
-    graph.focusable.hash(&mut hasher);
-    graph.focused_path.hash(&mut hasher);
-    graph.node_focus_style.hash(&mut hasher);
-    graph.node_border_style.hash(&mut hasher);
-    graph.edge_style.hash(&mut hasher);
-    graph.padding.hash(&mut hasher);
-    graph.border.hash(&mut hasher);
-    graph.border_style.hash(&mut hasher);
-    graph.width.hash(&mut hasher);
-    graph.height.hash(&mut hasher);
-    hasher.finish()
-}
-
-fn hash_graph_node(node: Option<&GraphNode>, hasher: &mut impl Hasher) {
-    match node {
-        Some(node) => {
-            true.hash(hasher);
-            node.label.hash(hasher);
-            node.border.hash(hasher);
-            node.children.len().hash(hasher);
-            for child in node.children.iter() {
-                hash_graph_node(Some(child), hasher);
-            }
-        }
-        None => false.hash(hasher),
-    }
-}
-
-fn hash_graph_node_styles(node: Option<&GraphNode>, hasher: &mut impl Hasher) {
-    if let Some(node) = node {
-        node.style.hash(hasher);
-        node.hover_style.hash(hasher);
-        node.focus_style.hash(hasher);
-        for child in node.children.iter() {
-            hash_graph_node_styles(Some(child), hasher);
-        }
-    }
+fn has_hover_style(node: &GraphNode) -> bool {
+    !node.hover_style.is_empty() || node.children.iter().any(has_hover_style)
 }

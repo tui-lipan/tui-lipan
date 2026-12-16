@@ -11,7 +11,7 @@ Renders styled text.
 | Prop | Type | Description |
 |------|------|-------------|
 | `content` | `impl Into<String>` | **Constructor** - text content |
-| `spans` | `impl IntoIterator<Item = Span>` | Construct from styled spans |
+| `from_spans` | `impl IntoIterator<Item = Span>` | Construct from styled spans |
 | `from_source` | `TextSource` | Construct a live label, defaulting to flexible width and one-row height |
 | `from_ansi` | `&str` | Construct from ANSI-escaped string (SGR sequences → styled spans) |
 | `style` | `Style` | Text style |
@@ -429,7 +429,10 @@ AsciiCanvas::from_cells(width, height, cells)
 AsciiCanvas::blank(width, height)
 
 // Generated grid
-AsciiCanvas::with_cell_fn(width, height, |x, y| AsciiCanvasCell { ch, fg, bg })
+AsciiCanvas::with_cell_fn(6, 3, |x, y| {
+    let ch = if x == y { '*' } else { '.' };
+    tui_lipan::AsciiCell::new(ch).style(Style::new().fg(Color::Cyan))
+})
 
 // Multi-frame sprite sheet
 AsciiCanvas::from_sequence(Arc::new(frame_sequence))
@@ -624,7 +627,7 @@ Otherwise, pixels with alpha below 128 stay transparent and the rest are opaque.
 | `alt` | `String` | Alt text shown when protocol fails |
 | `playback` | `ImagePlayback` | `Playing`, `Paused` |
 | `repeat` | `ImageRepeat` | `Loop`, `Once` |
-| `speed_percent` | `u32` | Animation speed percentage |
+| `speed_percent` | `u16` | Animation speed percentage |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 
@@ -712,35 +715,37 @@ Minimal inline chart for time-series data.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `data` | `Arc<[u64]>` / `data_arc` | **Constructor** - data points (`data(...)` collects into `Arc`; prefer `data_arc` when sharing) |
+| `data` | `impl IntoIterator<Item = u64>` | **Constructor** for integer samples. Use `data_arc(Arc<[u64]>)` for shared data |
+| `from_f64` | `impl IntoIterator<Item = f64>` | **Constructor** for signed or fractional samples, scaled to their full extent |
+| `from_f64_range` | `(impl IntoIterator<Item = f64>, f64, f64)` | **Constructor** with fixed lower and upper bounds |
 | `variant` | `SparklineVariant` | `Bars` (default), `Braille`, `Line` |
-| `min` | `Option<u64>` | Data minimum (auto if None) |
-| `max` | `Option<u64>` | Data maximum (auto if None) |
-| `chart_height` | `u16` | Multi-row height for Bars/Braille/Line |
-| `mirror_x` | `bool` | Reverse sample order (time axis) |
-| `mirror_y` | `bool` | Flip vertical direction |
-| `max_points` | `Option<usize>` | Cap rendered width (enables downsampling) |
+| `min` / `max` | `u64` | Lower and upper bounds in integer units |
+| `chart_height` | `u16` | Multi-row height for all variants |
+| `mirror_x` / `mirror_y` | `bool` | Reverse samples or flip the vertical direction |
+| `max_points` | `usize` | Cap the sample count by downsampling |
 | `aggregation` | `SparklineAggregation` | `Average`, `Min`, `Max`, `First`, `Last` |
-| `zero_policy` | `SparklineZeroPolicy` | `MinGlyph` for baseline on zeros |
-| `gradient` | `ColorGradient` | Map values → RGB colors |
-| `height_gradient` | `ColorGradient` | Map row position → RGB colors |
-| `gradient_range` | `GradientRange` | Normalize gradient range |
+| `zero_policy` | `SparklineZeroPolicy` | `MinGlyph` for a visible baseline at zero |
+| `gradient` / `height_gradient` | `ColorGradient` | Map values or row positions to colors |
+| `gradient_range` | `(u64, u64)` | Gradient range in integer units |
 | `style` | `Style` | Base style |
-| `rising_style` | `Style` | Style for rising values |
-| `falling_style` | `Style` | Style for falling values |
-| `overflow` | `Overflow` | Default: `Ellipsis`; use `ClipStart` for live charts |
-| `width` | `Length` | Width |
-| `height` | `Length` | Height |
+| `rising_style` / `falling_style` / `flat_style` / `turn_style` | `Style` | Styles for each trend |
+| `overflow` | `Overflow` | Default `Auto`. With flexible width, `ClipStart` and `Auto` retain the latest samples, `Wrap` downsamples the whole buffer |
+| `width` / `height` | `Length` | Widget dimensions |
+
+The floating-point constructors omit non-finite samples. They map the finite
+range to integer units from 0 to 2⁵² before downsampling. Values outside a
+fixed range saturate at its edges. The zero policy applies to the low end
+of that range. For a live graph, use a fixed range so the same value keeps
+the same height and color across updates.
 
 ```rust
-Sparkline::new(metrics.clone())
+use tui_lipan::prelude::*;
+
+let trend = Sparkline::from_f64_range([-0.5, 0.25, 0.0, 0.75], -1.0, 1.0)
     .variant(SparklineVariant::Braille)
     .chart_height(4)
-    .overflow(Overflow::ClipStart)   // Keep newest data visible
-    .gradient(ColorGradient::new(vec![
-        (0.0, Color::Green),
-        (1.0, Color::Red),
-    ]))
+    .overflow(Overflow::ClipStart)
+    .gradient(ColorGradient::new(Color::Green, Color::Red));
 ```
 
 ---
@@ -758,13 +763,13 @@ grid, and `Bars` draws vertical columns. Custom `point_char` and `line_char` app
 | `x_axis` | `ChartAxis` | X axis configuration |
 | `y_axis` | `ChartAxis` | Y axis configuration |
 | `thresholds` | `Vec<ChartThreshold>` | Horizontal threshold lines |
-| `viewport_start` | `Option<usize>` | Start sample index for zoom |
+| `viewport_start` | `usize` | Start sample index for zoom |
 | `viewport_len` | `Option<usize>` | Number of samples to show |
 | `show_legend` | `bool` | Show series legend |
 | `show_grid` | `bool` | Show background grid |
 | `legend_style` | `Style` | Legend style |
 | `grid_style` | `Style` | Grid style |
-| `legend_separator` | `char` | Legend entry separator |
+| `legend_separator` | `impl Into<Arc<str>>` | Legend entry separator |
 | `border` | `bool` | Draw border |
 | `border_style` | `BorderStyle` | Border appearance |
 | `padding` | `impl Into<Padding>` | Inner padding |
@@ -785,9 +790,29 @@ Chart::new()
     .thresholds(vec![ChartThreshold::new(80.0).style(Style::new().fg(Color::Red))])
 ```
 
+### Domain and axis labels
+
+All series share the sample indices of the longest series. A shorter series
+ends at its own last index. NaN and infinite samples leave gaps in lines,
+Braille traces and bars. To keep independent horizontal scales, use separate
+charts. The X range maps the first and last indices before windowing. With
+five samples and `range(100.0, 200.0)`, a viewport starting at 1 with length
+3 spans 125 through 175. An empty window has no numeric X labels and a single
+sample has one. The Y range defaults to the finite values in the window.
+
+| `ChartAxis` prop | Type | Description |
+|---|---|---|
+| `show` | `bool` | Show the axis and its labels |
+| `label` | `impl Into<Arc<str>>` | Axis title. Reserve one extra row per title, above the plot for Y and below the ticks for X |
+| `range` | `(f64, f64)` | Low and high values across the full domain |
+| `precision` | `u8` | Fixed decimal places, capped at 15. Y defaults to two places and X trims trailing zeros |
+| `ticks` | `u16` | Grid tick count |
+| `tick_labels` | `impl IntoIterator<Item = impl Into<Arc<str>>>` | Replace numeric labels across the visible window |
+| `style` | `Style` | Label style |
+
 ### Axis tick labels
 
-An axis labels its ends with sample indices by default (`0` … `59`). When the samples stand for
+The X axis labels its ends with sample indices by default (`0` … `59`). When the samples stand for
 something else — clock times, dates, bucket names — pass the labels explicitly:
 
 ```rust
@@ -812,7 +837,9 @@ right-aligned in the axis gutter.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `data` | `Vec<Vec<f64>>` | **Constructor** - 2D matrix of values |
+| `data` | `impl IntoIterator<Item = impl IntoIterator<Item = f64>>` | **Constructor** for a matrix of values |
+| `from_shared` | `Arc<[Vec<f64>]>` | **Constructor** for a shared immutable matrix |
+| `precision` | `u8` | Fixed decimal places for cell and legend values, capped at 15 |
 | `row_labels` | `Vec<impl Into<Arc<str>>>` | Labels on the left side |
 | `column_labels` | `Vec<impl Into<Arc<str>>>` | Labels on top |
 | `gradient` | `ColorGradient` | Color gradient for value mapping |
@@ -834,6 +861,12 @@ right-aligned in the axis gutter.
 | `border_style` | `BorderStyle` | Border appearance |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
+
+With `show_values(true)` in background mode, a number wider than the cell
+displays `…`. Increase `cell_width` or reduce precision to show the number.
+A missing entry in a short row or a non-finite value displays `—` without a
+gradient color. Supply an explicit zero for a measured zero. Legend values
+are hidden when both labels and one swatch cannot fit.
 
 Use `HeatmapCellMode::Glyph(...)` when you want a repeated glyph texture with colored tile
 backgrounds, or `HeatmapCellMode::GlyphForeground(...)` when you want only the glyph colored and

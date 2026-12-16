@@ -578,9 +578,9 @@ pub(crate) enum ElementKind {
     /// Checkbox toggle.
     Checkbox(Box<Checkbox>),
     /// Progress bar.
-    ProgressBar(Box<ProgressBar>),
+    ProgressBar(Box<crate::widgets::common::number::Numeric<ProgressBar>>),
     /// Slider.
-    Slider(Box<crate::widgets::Slider>),
+    Slider(Box<crate::widgets::common::number::Numeric<crate::widgets::Slider>>),
     /// Loading spinner.
     Spinner(Spinner),
     /// Resizable splitter container.

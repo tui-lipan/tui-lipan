@@ -1,5 +1,6 @@
 //! ProgressBar widget.
 
+use crate::widgets::common::number::{NumberFormat, Numeric};
 mod layout;
 mod node;
 mod reconcile;
@@ -456,7 +457,27 @@ impl ProgressBar {
 
 impl From<ProgressBar> for Element {
     fn from(value: ProgressBar) -> Self {
-        Element::new(ElementKind::ProgressBar(Box::new(value)))
+        let format = value.automatic_format();
+        value.formatted(format)
+    }
+}
+
+impl ProgressBar {
+    /// Finish the bar with fixed decimal places (0–15) for its percentage.
+    /// The default follows the step in percentage points, or whole percent.
+    pub fn precision(self, digits: u8) -> Element {
+        self.formatted(NumberFormat::fixed(digits))
+    }
+
+    fn automatic_format(&self) -> NumberFormat {
+        NumberFormat::for_steps(0, self.step.map(|s| s * 100.0))
+    }
+
+    fn formatted(self, format: NumberFormat) -> Element {
+        Element::new(ElementKind::ProgressBar(Box::new(Numeric {
+            widget: self,
+            format,
+        })))
     }
 }
 
@@ -470,10 +491,21 @@ impl crate::layout::hash::LayoutHash for ProgressBar {
         self.width.hash(hasher);
         self.height.hash(hasher);
         self.show_percentage.hash(hasher);
+        self.progress_style.hash(hasher);
         self.percentage_position.hash(hasher);
         self.label_position.hash(hasher);
         self.padding.hash(hasher);
         self.label.hash(hasher);
         Some(())
+    }
+}
+
+impl ProgressTextPosition {
+    pub(crate) fn resolved(self, style: ProgressStyle, rows: u16) -> Self {
+        match self {
+            Self::Above | Self::Below if rows < 2 => Self::Right,
+            Self::Middle if !matches!(style, ProgressStyle::Block) => Self::Right,
+            _ => self,
+        }
     }
 }

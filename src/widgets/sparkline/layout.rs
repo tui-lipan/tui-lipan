@@ -14,8 +14,8 @@ pub fn measure_sparkline(spark: &Sparkline) -> (u16, u16) {
     };
 
     let width = match spark.variant {
-        SparklineVariant::Bars | SparklineVariant::Line => points as u16,
-        SparklineVariant::Braille => points.div_ceil(2) as u16,
+        SparklineVariant::Bars | SparklineVariant::Line => points.min(u16::MAX as usize) as u16,
+        SparklineVariant::Braille => points.div_ceil(2).min(u16::MAX as usize) as u16,
     };
 
     let height = spark.chart_height;

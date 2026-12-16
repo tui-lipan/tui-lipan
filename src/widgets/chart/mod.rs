@@ -95,6 +95,7 @@ pub struct ChartAxis {
     pub(crate) min: Option<f64>,
     pub(crate) max: Option<f64>,
     pub(crate) ticks: u16,
+    pub(crate) precision: Option<u8>,
     pub(crate) tick_labels: Arc<[Arc<str>]>,
     pub(crate) label: Option<Arc<str>>,
     pub(crate) style: Style,
@@ -107,6 +108,7 @@ impl Default for ChartAxis {
             min: None,
             max: None,
             ticks: 4,
+            precision: None,
             tick_labels: Arc::from([]),
             label: None,
             style: Style::default(),
@@ -115,6 +117,10 @@ impl Default for ChartAxis {
 }
 
 impl ChartAxis {
+    pub(crate) fn gutter_width(&self) -> u16 {
+        8.max(u16::from(self.precision.unwrap_or(2)) + 4)
+    }
+
     /// Create default axis configuration.
     pub fn new() -> Self {
         Self::default()
@@ -126,7 +132,15 @@ impl ChartAxis {
         self
     }
 
-    /// Set explicit numeric range.
+    /// Set decimal places (0–15) for numeric labels on this axis.
+    /// Custom tick labels always take precedence.
+    pub fn precision(mut self, digits: u8) -> Self {
+        self.precision = Some(digits.min(15));
+        self
+    }
+
+    /// Set explicit numeric range. For X this maps the first and last sample
+    /// of the longest series before applying any viewport window.
     pub fn range(mut self, min: f64, max: f64) -> Self {
         self.min = Some(min);
         self.max = Some(max);

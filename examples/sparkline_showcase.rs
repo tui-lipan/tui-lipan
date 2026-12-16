@@ -94,6 +94,16 @@ impl Component for SparklineShowcase {
             .child(
                 VStack::new()
                     .gap(1)
+                    .child(Text::new("Temperature change (°C)").style(Style::new().bold()))
+                    .child(
+                        Sparkline::from_f64_range(
+                            [-1.0, -0.5, 0.0, 0.25, 0.75, 1.0, 0.5],
+                            -1.0,
+                            1.0,
+                        )
+                        .chart_height(3)
+                        .gradient(ColorGradient::new(Color::Cyan, Color::Red)),
+                    )
                     .child(Text::new("Blocks + Height Gradient").style(Style::new().bold()))
                     .child(
                         Sparkline::new(cpu.clone())

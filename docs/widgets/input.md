@@ -1511,6 +1511,7 @@ Numeric selection slider.
 | `max` | `f64` | Maximum value |
 | `step` | `f64` | Step increment; drags snap to it |
 | `key_step` | `f64` | Arrow-key increment (default: `step`) |
+| `precision` | `u8` | Decimal places (0–15). Defaults to at least one, accounting for range bounds and both steps. Call last because this returns an `Element` |
 | `label` | `String` | Label text |
 | `show_value` | `bool` | Show current value |
 | `thumb_symbol` | `char` | Thumb character |

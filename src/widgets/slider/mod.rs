@@ -1,5 +1,6 @@
 //! Slider widget.
 
+use crate::widgets::common::number::{NumberFormat, Numeric};
 mod layout;
 mod node;
 mod reconcile;
@@ -7,8 +8,6 @@ mod reconcile;
 pub use layout::measure_slider;
 pub use node::SliderNode;
 pub use reconcile::reconcile_slider;
-
-use unicode_width::UnicodeWidthStr;
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::Element;
@@ -391,7 +390,39 @@ impl Slider {
 }
 
 impl From<Slider> for Element {
-    fn from(mut slider: Slider) -> Self {
+    fn from(slider: Slider) -> Self {
+        let format = slider.automatic_format();
+        slider.formatted(format)
+    }
+}
+
+impl Slider {
+    /// Finish the slider with fixed decimal places (0–15). By default the
+    /// value uses at least one place and respects both drag and key steps.
+    pub fn precision(self, digits: u8) -> Element {
+        self.formatted(NumberFormat::fixed(digits))
+    }
+
+    fn automatic_format(&self) -> NumberFormat {
+        NumberFormat::for_steps(
+            1,
+            [
+                self.min,
+                self.max,
+                self.step,
+                self.key_step.unwrap_or(self.step),
+            ],
+        )
+    }
+
+    fn formatted(self, format: NumberFormat) -> Element {
+        let mut slider = self;
+        if !slider.min.is_finite() {
+            slider.min = 0.0;
+        }
+        if !slider.max.is_finite() {
+            slider.max = 100.0;
+        }
         // Validate and fix inverted ranges to prevent NaN/Inf in layout and rendering.
         if slider.min > slider.max {
             std::mem::swap(&mut slider.min, &mut slider.max);
@@ -402,17 +433,13 @@ impl From<Slider> for Element {
         }
         // Clamp value to valid range.
         slider.value = slider.value.clamp(slider.min, slider.max);
-        Element::new(crate::core::element::ElementKind::Slider(Box::new(slider)))
+        Element::new(crate::core::element::ElementKind::Slider(Box::new(
+            Numeric {
+                widget: slider,
+                format,
+            },
+        )))
     }
-}
-
-pub(crate) fn value_slot_width(min: f64, max: f64) -> u16 {
-    let min_text = format!("{:.1}", min);
-    let max_text = format!("{:.1}", max);
-    let width = UnicodeWidthStr::width(min_text.as_str())
-        .max(UnicodeWidthStr::width(max_text.as_str()))
-        .min(u16::MAX as usize) as u16;
-    width.max(1)
 }
 
 impl crate::layout::hash::LayoutHash for Slider {
@@ -425,6 +452,9 @@ impl crate::layout::hash::LayoutHash for Slider {
         self.width.hash(hasher);
         self.height.hash(hasher);
         self.label.hash(hasher);
+        self.show_value.hash(hasher);
+        self.min.to_bits().hash(hasher);
+        self.max.to_bits().hash(hasher);
         self.padding.hash(hasher);
         Some(())
     }

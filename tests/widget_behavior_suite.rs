@@ -140,6 +140,8 @@ mod tooltip_trigger_gestures;
 mod tooltip_warmup_groups;
 #[path = "suites/widget_behavior/uncontrolled_text_cursor.rs"]
 mod uncontrolled_text_cursor;
+#[path = "suites/widget_behavior/visual_updates.rs"]
+mod visual_updates;
 
 #[path = "suites/widget_behavior/modal_animation.rs"]
 mod modal_animation;

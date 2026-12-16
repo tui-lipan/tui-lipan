@@ -18,7 +18,7 @@ pub fn reconcile_sparkline(
     allocated_width: Option<u16>,
 ) -> bool {
     let plan = plan_data_preparation(spark, allocated_width);
-    let cache_key = SparklineCacheKey::new_with_plan(spark, plan);
+    let cache_key = SparklineCacheKey::new_with_plan(spark, plan, node);
     let widget_key = SparklineWidgetKey::new(spark, cache_key);
     if widget_key == node.widget_key {
         return false;
