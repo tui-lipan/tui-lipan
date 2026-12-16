@@ -61,35 +61,19 @@ def snippets(path: Path):
         raise ValueError(f"{path}: no Rust fences found")
 
 
-def check_examples(features, examples, media):
-    # Read artifacts from this exact Cargo invocation. Looking up the most
-    # recent .rmeta can accidentally enable unrelated cached features.
-    cmd = [
-        "cargo", "check", "--message-format=json-render-diagnostics",
-        "--lib", "-p", "tui-lipan",
-    ]
-    if media:
-        cmd.extend(["-p", "lipan-media"])
+def check_examples(features, examples):
+    cmd = ["cargo", "check", "-p", "tui-lipan"]
     if features:
         cmd.extend(["--features", ",".join(features)])
     for name in sorted(examples):
         cmd.extend(["--example", name])
-    output = subprocess.check_output(cmd, text=True)
-    libs = {}
-    for line in output.splitlines():
-        artifact = json.loads(line)
-        if artifact["reason"] != "compiler-artifact":
-            continue
-        name = artifact["target"]["name"]
-        if name in {"tui_lipan", "lipan_media"} and "lib" in artifact["target"]["kind"]:
-            libs[name] = next(Path(f) for f in artifact["filenames"] if f.endswith(".rmeta"))
-    return libs
+    subprocess.run(cmd, check=True)
 
 
-def check_code(samples, libs):
-    # A single metadata-only rustc invocation per feature combination. Each
-    # sample has isolated imports and can end in a builder expression.
-    source = []
+def check_code(samples, features, target):
+    # Compile a consumer package so Cargo resolves the whole dependency graph,
+    # including procedural macros, for the current toolchain and feature set.
+    source = ["#![allow(unused)]"]
     locations = {}
     for index, sample in enumerate(samples):
         source.append(f"fn snippet_{index}() {{ use tui_lipan::prelude::*; let _ = {{")
@@ -98,18 +82,34 @@ def check_code(samples, libs):
             locations[len(source)] = f"{sample.path}:{line}"
         source.append("}; }")
         locations[len(source)] = f"{sample.path}:{line}"
-    cmd = [
-        os.environ.get("RUSTC", "rustc"), "--edition=2024", "--crate-type=lib",
-        "--emit=metadata", "--error-format=short", "-A", "unused",
-        "-L", f"dependency={libs['tui_lipan'].parent}",
+    manifest = [
+        "[workspace]",
+        "[package]",
+        'name = "lipan-widget-snippets"',
+        'version = "0.0.0"',
+        'edition = "2024"',
+        "[profile.dev]",
+        "debug = 0",
+        "[lib]",
+        'path = "widget_snippets.rs"',
+        "[dependencies.tui-lipan]",
+        f"path = {json.dumps(str(ROOT))}",
+        f"features = {json.dumps(features)}",
     ]
-    for name, path in libs.items():
-        cmd.extend(["--extern", f"{name}={path}"])
+    if any("lipan_media::" in sample.code for sample in samples):
+        manifest += ["[dependencies.lipan-media]", f"path = {json.dumps(str(ROOT / 'crates/lipan-media'))}"]
+
     with tempfile.TemporaryDirectory() as output:
+        package = Path(output)
+        (package / "Cargo.toml").write_text("\n".join(manifest), encoding="utf-8")
+        (package / "widget_snippets.rs").write_text("\n".join(source), encoding="utf-8")
+        lock = ROOT / "Cargo.lock"
+        if lock.is_file():
+            (package / "Cargo.lock").write_bytes(lock.read_bytes())
         result = subprocess.run(
-            [*cmd, "--out-dir", output, "-"],
+            ["cargo", "check", "--quiet", "--message-format=short",
+             "--manifest-path", package / "Cargo.toml", "--target-dir", target],
             text=True,
-            input="\n".join(source),
             stderr=subprocess.PIPE,
         )
 
@@ -117,7 +117,7 @@ def check_code(samples, libs):
         return locations.get(int(match[1]), match[0])
 
     for diagnostic in result.stderr.splitlines():
-        print(re.sub(r"^<anon>:(\d+)", location, diagnostic), file=sys.stderr)
+        print(re.sub(r"^(?:.*[/\\])?widget_snippets\.rs:(\d+)", location, diagnostic), file=sys.stderr)
     return result.returncode == 0
 
 
@@ -139,14 +139,19 @@ def main():
                 features.update(required.get(sample.example, ()))
             groups[tuple(sorted(features))].append(sample)
 
+    metadata = subprocess.check_output(
+        ["cargo", "metadata", "--no-deps", "--format-version=1"], text=True
+    )
+    target = json.loads(metadata)["target_directory"]
     ok = True
     for features, samples in sorted(groups.items()):
         complete = [s for s in samples if not s.example]
         examples = {s.example for s in samples if s.example}
         label = ",".join(features) or "default"
         print(f"{label}: {len(complete)} snippets, {len(examples)} examples", flush=True)
-        libs = check_examples(features, examples, any("lipan_media::" in s.code for s in complete))
-        if complete and not check_code(complete, libs):
+        if examples:
+            check_examples(features, examples)
+        if complete and not check_code(complete, features, target):
             ok = False
     if not ok:
         return 1
