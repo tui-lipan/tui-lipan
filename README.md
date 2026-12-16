@@ -46,7 +46,7 @@ does not have to be a fight.
   focus capture and dismissal policies.
 - **Async without threads in your UI**: background work runs as a `Command` and
   comes back as a typed message.
-- **Over 70 widgets**: forms, tables, trees, file tree, log view, diff view, charts,
+- **Over 80 widgets**: forms, tables, trees, file tree, log view, diff view, charts,
   diagrams, images, and an embedded PTY terminal.
 - **Themes and motion**: presets, custom TOML themes with live reload, animated
   geometry, easing transitions, and per-cell effect shaders.
