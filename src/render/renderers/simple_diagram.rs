@@ -99,7 +99,7 @@ pub(crate) fn render_simple_diagram(
             .filter(|(id, _)| *id == spec.id.as_ref())
             .map(|(_, style)| style)
             .unwrap_or_default();
-        let fill_style = base_style.patch(spec.fill_style).patch(overlay);
+        let fill_style = base_style.patch(spec.fill_style);
         let border_style = fill_style.patch(spec.border_style_fg).patch(overlay);
         let label_style = fill_style.patch(spec.label_style).patch(overlay);
         let r = Rect {
@@ -109,7 +109,7 @@ pub(crate) fn render_simple_diagram(
             h: node.rect.h,
         };
         if style_paints_bg(spec.fill_style) || style_paints_bg(overlay) {
-            fill_rect(f, &clip, r, fill_style);
+            fill_rect(f, &clip, r, fill_style.patch(overlay));
         }
         draw_box(f, &clip, &bounds, r, spec.border_style, border_style);
         let content = r.inner(true, node_padding);

@@ -550,6 +550,7 @@ fn position_participants(
                 }
             };
             PositionedParticipant {
+                actor: column.spec.actor.clone(),
                 rect,
                 bottom_rect,
                 label_rect: centered_rect(

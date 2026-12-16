@@ -1058,6 +1058,10 @@ diagram-local chrome.
 
 ### Gantt diagram enums
 
+`GanttError` reports `InvalidDate`, `DateOverflow`, `InvalidDuration`, `InvalidTaskId`,
+`DuplicateTaskId`, `UnresolvedStart`, `MissingDependency` or `CyclicDependency`.
+See [validating schedules](widgets/diagrams.md#ganttdiagram).
+
 | Type | Variants |
 |------|----------|
 | `GanttTaskStatus` | `Pending` **(default)**, `Active`, `Done`, `Critical` |

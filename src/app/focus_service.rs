@@ -77,6 +77,7 @@ pub(crate) struct FocusStackEntry {
 pub(crate) struct NotifiedFocus {
     pub id: NodeId,
     pub entry: FocusEntry,
+    pub diagram_cursor: Option<crate::app::input::handlers::diagram::Cursor>,
     pub on_blur: Option<Callback<()>>,
 }
 
@@ -595,6 +596,7 @@ fn notified_focus(tree: &NodeTree, id: NodeId, previous: Option<&NotifiedFocus>)
     NotifiedFocus {
         id,
         entry: FocusEntry::with_keys(key, tag_of_node(node), keys),
+        diagram_cursor: crate::app::input::handlers::diagram::cursor(&node.kind),
         on_blur: node.on_blur_callback().cloned(),
     }
 }

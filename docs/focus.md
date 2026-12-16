@@ -277,8 +277,8 @@ The results accept pointer input and stay out of Tab traversal. Use the input’
 
 ## Widget Focus Controls
 
-`Accordion`, `Button`, `Checkbox`, `CustomWidget`, `DocumentView`, `DraggableTabBar`, `FileTree`, `HexArea`,
-`Hyperlink`, `Input`, `List`, `ManagedTerminal`, `PanView`, `SearchPalette`, `Slider`, `Table`,
+`Accordion`, `Button`, `Checkbox`, `CustomWidget`, `DocumentView`, `DraggableTabBar`, `FileTree`, `Flowchart`, `HexArea`,
+`Hyperlink`, `Input`, `List`, `ManagedTerminal`, `PanView`, `SearchPalette`, `SequenceDiagram`, `Slider`, `StateDiagram`, `Table`,
 `Tabs`, `Terminal`, `TextArea`, and `Tree` expose `tab_stop`, `on_focus`, and `on_blur`.
 `ScrollView` exposes `tab_stop` for focusable scrolling surfaces. Every element supports the
 last-in-chain `.pointer_focus(...)` control.

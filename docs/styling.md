@@ -1035,6 +1035,13 @@ instead of state slots such as hover/focus/selected. As a result,
 theme-only unless the specific widget or formatter exposes an explicit override
 such as `diff_style(...)`, document styles, or syntax/document palette overrides.
 
+## Diagram styling
+
+[Diagram themes](widgets/diagrams.md#classdiagram-statediagram-and-erdiagram)
+control visibility glyphs, pseudo-state symbols and key labels. Use
+`emphasize_state`, `emphasize_entity` and `emphasize_attribute` for persistent
+styles. The keyboard cursor adds its focus overlay only while the widget owns focus.
+
 ## Color Contrast
 
 Available in `tui_lipan::utils::color_contrast`:

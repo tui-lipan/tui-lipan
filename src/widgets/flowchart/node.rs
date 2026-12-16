@@ -197,7 +197,8 @@ impl FlowchartNode {
     }
 
     pub(crate) fn node_event(&self, id: &FlowchartNodeId) -> Option<FlowchartNodeEvent> {
-        self.nodes
+        self.output
+            .nodes
             .iter()
             .find(|n| &n.id == id)
             .map(|n| FlowchartNodeEvent {

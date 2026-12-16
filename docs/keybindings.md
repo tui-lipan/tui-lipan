@@ -409,6 +409,13 @@ Bindings that cannot be expressed as discrete events fail with `KeyEventExpansio
 
 ---
 
+## Diagram navigation
+
+[Diagram navigation](widgets/diagrams.md#keyboard-navigation) uses one tab stop per
+interactive diagram. Arrows move its cursor, Home and End jump to the endpoints,
+and Enter or Space activates the cursor. In sequences PageUp and PageDown also
+visit annotations.
+
 ## Dropdown navigation
 
 In a `ComboBox`, plain `Up` and `Down` move the result highlight and leave the

@@ -38,6 +38,7 @@ impl Component for DiagramShowcase {
             .tab("ER")
             .tab("State")
             .tab("Gantt")
+            .focusable(true)
             .selected(ctx.state.active_tab.min(4))
             .on_select(ctx.link().callback(AppMsg::TabChanged));
 
@@ -553,13 +554,7 @@ fn gantt_tab() -> Element {
         .title("Sample Schedule")
         .section(
             GanttSection::new("Build")
-                .task(
-                    GanttTask::new("Design")
-                        .id("a1")
-                        .start_date("2026-05-01")
-                        .duration_days(3)
-                        .done(),
-                )
+                .task(design.id("a1").duration_days(3).done())
                 .task(
                     GanttTask::new("Implement")
                         .id("a2")

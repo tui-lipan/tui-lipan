@@ -6,6 +6,26 @@ use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::widgets::internal::SequenceDiagramNode;
 use crate::widgets::{FlowchartItemPath, SequenceItemPath};
 
+/// Keep controlled cursor changes distinct from ordinary repaints and
+/// manual panning. A cursor move is not a widget blur/focus transition.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Cursor {
+    Graph(crate::GraphNodePath),
+    Flow(crate::FlowchartNodeId),
+    State(std::sync::Arc<str>),
+    Sequence(SequenceItemPath),
+}
+
+pub(crate) fn cursor(kind: &NodeKind) -> Option<Cursor> {
+    match kind {
+        NodeKind::Graph(graph) => graph.focused_path.clone().map(Cursor::Graph),
+        NodeKind::Flowchart(flow) => flow.focus.target.clone().map(Cursor::Flow),
+        NodeKind::StateDiagram(state) => state.focus.target.clone().map(Cursor::State),
+        NodeKind::SequenceDiagram(seq) => seq.focus.target.clone().map(Cursor::Sequence),
+        _ => None,
+    }
+}
+
 pub(crate) fn handle_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) -> bool {
     if key.mods != KeyMods::default() || !tree.node(id).is_focusable() {
         return false;
@@ -228,6 +248,10 @@ pub(crate) fn reveal_focus(tree: &mut NodeTree, id: NodeId) {
         _ => return,
     };
     if let Some(item) = item {
-        super::pan_view::reveal(tree, id, origin, item);
+        let label = match &node.kind {
+            NodeKind::SequenceDiagram(seq) => seq.focus_label(),
+            _ => None,
+        };
+        super::pan_view::reveal(tree, id, origin, item, label);
     }
 }

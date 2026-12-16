@@ -45,6 +45,14 @@ breaking change.
 
 ## Semantic tree
 
+Diagram widgets expose the Image role and a text value with named relationships.
+On focusable diagrams the value follows the cursor, and the description retains
+the full relationship summary. Sequence messages include the sender, recipient and
+full label. Focused diagrams default to polite live updates. Explicit semantic
+names, roles and live settings take precedence. `.sensitive_value(true)` redacts
+the value and suppresses the generated description. To navigate, focus the
+diagram's automation ID, then send [diagram keys](widgets/diagrams.md#keyboard-navigation).
+
 For a [custom leaf](widgets/custom.md) set a semantic name and role explicitly.
 The semantic tree includes supplied state and derives focus and click actions
 from the enabled control. Mark private values with `sensitive_value(true)`.

@@ -243,7 +243,7 @@ impl FlowchartEdge {
     }
 }
 
-/// Event payload for node pointer interactions.
+/// Event payload for node pointer and keyboard interactions.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct FlowchartNodeEvent {

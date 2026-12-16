@@ -66,11 +66,27 @@ fn commit_pan(tree: &mut NodeTree, node_id: NodeId, action: PanAction) -> bool {
 }
 
 /// Translate a diagram-local rectangle into its nearest viewport's content space.
-pub(crate) fn reveal(tree: &mut NodeTree, id: NodeId, origin: crate::Rect, mut item: crate::Rect) {
+pub(crate) fn reveal(
+    tree: &mut NodeTree,
+    id: NodeId,
+    origin: crate::Rect,
+    mut item: crate::Rect,
+    label: Option<crate::Rect>,
+) {
     let mut parent = tree.node(id).parent;
     while let Some(ancestor) = parent {
         let node = tree.node(ancestor);
         if let NodeKind::PanView(pan) = &node.kind {
+            if let Some(label) = label {
+                if item.w > pan.viewport_w {
+                    item.x = label.x;
+                    item.w = label.w;
+                }
+                if item.h > pan.viewport_h {
+                    item.y = label.y;
+                    item.h = label.h;
+                }
+            }
             let local = |start: i16, origin: i16, viewport: i16, offset: i32| {
                 let position = i32::from(start) + i32::from(origin) - i32::from(viewport);
                 position

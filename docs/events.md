@@ -459,9 +459,16 @@ impl GraphNodePath {
 }
 ```
 
+### `StateNodeEvent`
+
+`StateDiagram::on_state_focus` reports cursor changes. Enter and Space emit
+`on_state_activate`. Both callbacks receive a `StateNodeEvent` with `id: Arc<str>`,
+`label: Arc<str>` and `kind: StateKind`, including for pseudo-states.
+
 ### `SequenceItemEvent`
 
-Emitted by: `SequenceDiagram::on_item_click`, `SequenceDiagram::on_item_hover`
+Emitted by: `SequenceDiagram::on_item_click`, `SequenceDiagram::on_item_hover`,
+`SequenceDiagram::on_item_focus` and `SequenceDiagram::on_item_activate`
 
 ```rust
 pub struct SequenceItemEvent {
@@ -489,6 +496,7 @@ external data.
 
 Emitted by: `Flowchart::on_node_click`, `Flowchart::on_edge_click`,
 `Flowchart::on_subgraph_click` and their `*_hover` siblings.
+`on_node_focus` and `on_node_activate` also receive `FlowchartNodeEvent`.
 
 ```rust
 pub struct FlowchartNodeEvent {

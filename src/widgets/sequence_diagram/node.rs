@@ -42,6 +42,7 @@ impl SequenceWidgetKey {
 
 #[derive(Clone, Debug)]
 pub(crate) struct PositionedParticipant {
+    pub(crate) actor: super::ActorRef,
     pub(crate) rect: Rect,
     pub(crate) bottom_rect: Option<Rect>,
     pub(crate) label_rect: Rect,
@@ -229,6 +230,19 @@ impl SequenceDiagramNode {
             Fragment(i) => self.output.fragments.get(i)?.label_rect,
             Divider(i) => self.output.dividers.get(i)?.rect,
         })
+    }
+
+    /// On a narrow viewport the middle of a long arrow can be many
+    /// columns away from either endpoint. Prefer its readable label.
+    pub(crate) fn focus_label(&self) -> Option<Rect> {
+        use SequenceItemPath::*;
+        let label = match *self.focus.target.as_ref()? {
+            Message(i) | SelfMessage(i) => self.output.messages.get(i)?.label_rect,
+            Divider(i) => self.output.dividers.get(i)?.label_rect,
+            Participant(i) => self.output.participants.get(i)?.label_rect,
+            _ => return None,
+        };
+        (!label.is_empty()).then_some(label)
     }
 
     fn contains_item_at(&self, rect: Rect, x: i16, y: i16) -> bool {

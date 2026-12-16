@@ -35,7 +35,7 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `Flow` | Wrapping rows with optional row limit and hidden count |
 | `ScrollView` | Scrollable container with optional retained offscreen children for forms |
 | `Scrollbar` | Detached track for ScrollView, List, Table, TextArea or DocumentView |
-| `PanView` | Single-child 2D panning viewport for diagrams and oversized content |
+| `PanView` | Single-child 2D panning viewport with rectangle reveal |
 | `Center` | Centers a single child |
 | `CenterPin` | Centers a child between independent top and bottom zones |
 | `EffectScope` | Applies style and `VisualEffect` post-processing to a rendered subtree |
@@ -71,13 +71,13 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
-| `Graph` | Node-edge structural visualization with clickable, focusable tree nodes |
-| `Flowchart` | Mermaid-style directed flowcharts with shapes, edge labels, subgraphs, classes, and item callbacks |
-| `SequenceDiagram` | Mermaid-style participant/message timelines with fragments, notes, and item callbacks |
+| `Graph` | Rooted trees with keyboard traversal and activation |
+| `Flowchart` | Directed graphs with cycles, keyboard traversal and named edges |
+| `SequenceDiagram` | Participant and message stepping with notes and fragments |
 | `ClassDiagram` | Static UML class diagrams with compartments and relation glyphs |
-| `StateDiagram` | Static UML state diagrams with transitions and pseudo-state glyphs |
+| `StateDiagram` | Navigable state diagrams with current-state emphasis |
 | `ErDiagram` | Static entity-relationship diagrams with crow's-foot cardinality glyphs |
-| `GanttDiagram` | Static timeline schedules with sections, task bars, dependencies, and milestones |
+| `GanttDiagram` | Validated schedules with dependencies and milestones |
 
 ## Input → [input.md](input.md)
 

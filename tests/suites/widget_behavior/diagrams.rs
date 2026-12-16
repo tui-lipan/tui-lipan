@@ -404,3 +404,176 @@ fn schedule_checks_input_and_revalidates_public_fields_before_paint() {
     assert!(app.snapshot().frame.plain_text().contains("2026-13-01"));
     assert!(app.snapshot().semantics.nodes().any(|n| n.invalid));
 }
+
+#[test]
+fn traversal_skips_passive_and_empty_diagrams_and_recovers_removed_ids() {
+    let (events, activate) = recorder::<FlowchartNodeEvent>();
+    let screen = |chart: Flowchart| {
+        VStack::new()
+            .child(Button::new("first").key("before"))
+            .child(flow().on_node_click(Callback::new(|_| {})))
+            .child(StateDiagram::new().focusable(true))
+            .child(
+                SequenceDiagram::new()
+                    .participant("hidden")
+                    .focusable(true)
+                    .tab_stop(false)
+                    .key("explicit"),
+            )
+            .child(chart.on_node_activate(activate.clone()).key("active"))
+            .child(Button::new("last").key("after"))
+            .into()
+    };
+    let mut app = TestBackend::new_with_viewport(
+        View(screen(flow())),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 80,
+            h: 60,
+        },
+    );
+    app.render();
+    assert!(app.focus_key(&"before".into()));
+    app.focus_next();
+    assert!(app.has_focus_within_key("active"));
+    app.send_key(key(KeyCode::End)).unwrap();
+    app.component_mut().0 =
+        screen(Flowchart::new(FlowDirection::TopDown).node("new", "Replaced", NodeShape::Rect));
+    app.dispatch(()).unwrap();
+    app.send_key(key(KeyCode::Enter)).unwrap();
+    assert_eq!(events.borrow()[0].label.as_ref(), "Replaced");
+    app.focus_next();
+    assert!(app.has_focus_within_key("after"));
+    assert!(app.focus_key(&"explicit".into()));
+}
+
+#[test]
+fn repeated_message_navigation_reveals_the_label_in_a_short_viewport() {
+    let diagram = SequenceDiagram::new()
+        .self_msg("A", "first")
+        .self_msg("A", "second")
+        .self_msg("A", "third")
+        .focusable(true)
+        .item_focus_style(Style::new().bg(Color::Blue))
+        .key("sequence");
+    let mut app = TestBackend::new_with_viewport(
+        View(PanView::new().child(diagram).into()),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 24,
+            h: 4,
+        },
+    );
+    app.render();
+    assert!(app.focus_key(&"sequence".into()));
+    for (code, expected) in [
+        (KeyCode::Down, "first"),
+        (KeyCode::End, "third"),
+        (KeyCode::Up, "second"),
+        (KeyCode::Home, "A"),
+    ] {
+        assert!(app.send_key(key(code)).unwrap());
+        let frame = app.capture_frame();
+        let focused_text = frame
+            .cells
+            .iter()
+            .filter(|cell| cell.bg == Color::Blue)
+            .map(|c| c.symbol.as_str())
+            .collect::<String>();
+        assert!(
+            focused_text.contains(expected),
+            "{focused_text} / {}",
+            frame.plain_text()
+        );
+    }
+}
+
+#[test]
+fn imported_dependency_chains_are_stack_safe_and_overflow_is_reported() {
+    let mut section = GanttSection::new("Chain");
+    for i in (1..=4096).rev() {
+        section.tasks.push(
+            GanttTask::new("Step")
+                .id(i.to_string())
+                .after((i - 1).to_string()),
+        );
+    }
+    section
+        .tasks
+        .push(GanttTask::new("First").id("0").start_date("2024-01-01"));
+    assert!(GanttSpec::new().section(section).validate().is_ok());
+    let last = GanttTask::new("Last")
+        .id("last")
+        .start_date(GanttDate::new(i32::MAX, 12, 31));
+    let invalid = GanttSpec::new().section(
+        GanttSection::new("Boundary")
+            .task(last)
+            .task(GanttTask::new("Next").after("last")),
+    );
+    assert!(
+        matches!(invalid.validate(),Err(GanttError::DateOverflow(name)) if name.as_ref()=="Next")
+    );
+}
+
+#[test]
+fn an_arrow_wider_than_the_viewport_reveals_its_label() {
+    let diagram = SequenceDiagram::new()
+        .participant("A")
+        .participant("Long intermediate actor")
+        .participant("B")
+        .message(SequenceMessage::sync("A", "B", "fetch"))
+        .focusable(true)
+        .key("trace");
+    let mut app = TestBackend::new_with_viewport(
+        View(PanView::new().child(diagram).into()),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 6,
+        },
+    );
+    app.render();
+    assert!(app.focus_key(&"trace".into()));
+    assert!(app.send_key(key(KeyCode::Down)).unwrap());
+    assert!(app.capture_frame().plain_text().contains("fetch"));
+}
+
+#[test]
+fn replacing_a_controlled_cursor_reveals_once_without_refocusing() {
+    let (pans, pan) = recorder::<PanEvent>();
+    let (focuses, focus) = recorder::<()>();
+    let view = |target: &str| {
+        PanView::new()
+            .on_pan(pan.clone())
+            .child(
+                flow()
+                    .layer_gap(25)
+                    .focusable(true)
+                    .focus_node(target)
+                    .on_focus(focus.clone())
+                    .key("chart"),
+            )
+            .into()
+    };
+    let mut app = TestBackend::new_with_viewport(
+        View(view("a")),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 14,
+            h: 10,
+        },
+    );
+    app.render();
+    assert!(app.focus_key(&"chart".into()));
+    pans.borrow_mut().clear();
+    app.component_mut().0 = view("b");
+    app.dispatch(()).unwrap();
+    app.dispatch(()).unwrap();
+    assert!(app.capture_frame().plain_text().contains("Beta"));
+    assert_eq!(pans.borrow().len(), 1);
+    assert_eq!(focuses.borrow().len(), 1);
+}

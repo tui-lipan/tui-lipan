@@ -699,7 +699,8 @@ Single-child two-dimensional viewport for wide/tall content such as diagrams.
 | `fill_content` | `bool` | Give the child at least the viewport width and height (default `false`) |
 | `fit_content` | `bool` | Give the child exactly the viewport width and height, so the view only clips and offsets it (default `false`) |
 | `offset` | `(i32, i32)` | Controlled `(x, y)` pan offset; negative offsets are allowed when unclamped |
-| `on_pan` | `Callback<PanEvent>` | Fired after drag or keyboard panning changes the offset |
+| `reveal_rect` | `Rect` | Reveal a child-local cell rectangle during layout, after applying the supplied or remembered offset |
+| `on_pan` | `Callback<PanEvent>` | Fires on input-driven movement, including diagram navigation |
 | `clamp` | `bool` | Clamp offsets to content bounds (default `true`) |
 | `center_content` | `bool` | Start uncontrolled views centered until input or remembered state takes over (default `false`) |
 | `free_pan_margin` | `u16` | With `clamp(false)`, limit movement so at least this many cells of content remain reachable |
@@ -728,6 +729,14 @@ PanView::new()
 ```
 
 Dragging right/down decreases the offset; dragging left/up increases it. Keyboard panning defaults to a wider horizontal step than vertical step because terminal cells are taller than they are wide.
+
+Use `.reveal_rect(Rect { x: 18, y: 7, w: 6, h: 2 })` to bring a target into view.
+The view leaves one cell of context where it fits, aligns oversized targets at
+the leading edge, ignores empty rectangles and honors clamp or free-pan limits.
+The prop applies on each layout without emitting `on_pan`. Omit it on later renders
+to resume manual panning. For controlled views, `PanMetrics::reveal_offset((x, y), rect)`
+returns the signed target before bounds are applied. [Diagram keyboard navigation](diagrams.md#keyboard-navigation)
+automatically pans only the nearest enclosing view.
 
 **Wheel panning**: the mouse wheel pans vertically and shift+wheel horizontally, each tick moving one `key_step` in that axis, so wheel and keyboard panning share one step size and the horizontal step stays wider for the same reason. With the default `clamp(true)`, a tick that cannot move the viewport is left unhandled and bubbles to an ancestor, so a `PanView` sitting inside a scrolling page releases the wheel once it reaches its edge. An unclamped free canvas has no edge and therefore keeps consuming the wheel, which is what an infinite surface should do; bound it with `.free_pan_margin(...)` if you want it to release. Set `.wheel_to_pan(false)` to opt out entirely. With the default `clamp(true)`, offsets stay within `0..=max` for each axis. Use `.clamp(false)` for free-canvas previews where the child can be pulled past the viewport edges; add `.free_pan_margin(...)` when you want that free movement bounded instead of infinite. The child rect is translated by the negative offset and clipped to the viewport, so child hit-testing stays aligned with visible content.
 

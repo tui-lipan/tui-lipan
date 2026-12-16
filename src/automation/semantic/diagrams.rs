@@ -174,8 +174,8 @@ pub(super) fn summary(kind: &NodeKind, cursor: bool) -> Option<String> {
                 let dest = actors.get(to).copied().unwrap_or(&to.0);
                 let include = match current {
                     Some(SequenceItemPath::Participant(i)) => {
-                        let name = &seq.output.participants.get(*i)?.label;
-                        name == source || name == dest
+                        let actor = &seq.output.participants.get(*i)?.actor;
+                        actor == from || actor == to
                     }
                     Some(SequenceItemPath::Message(i) | SequenceItemPath::SelfMessage(i)) => {
                         index == *i
