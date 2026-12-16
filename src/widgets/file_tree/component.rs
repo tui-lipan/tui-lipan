@@ -1498,7 +1498,7 @@ fn provided_directory_load(
         let kind = provided_entry_kind(entry);
         selection.offer(kind, entry.name.as_ref(), || super::fs::LoadedEntry {
             name: entry.name.clone(),
-            path: Arc::from(directory.join_name(entry.name.as_ref()).as_str()),
+            path: Arc::from(directory.join(entry.name.as_ref()).as_str()),
             kind,
         });
     }
@@ -1542,7 +1542,7 @@ fn provided_entry_snapshot(props: &FileTreeProps) -> GitStatusSnapshot {
                 continue;
             }
 
-            let full_path = directory.join_name(entry.name.as_ref());
+            let full_path = directory.join(entry.name.as_ref());
             let path = Arc::<str>::from(full_path.as_str());
             snapshot.changed_paths.push(path.clone());
             snapshot.kinds.insert(path, provided_entry_kind(entry));
@@ -2444,7 +2444,7 @@ fn collect_provided_symlink_targets(
             if !entry.is_symlink || !directory.is_valid_name(entry.name.as_ref()) {
                 continue;
             }
-            let path = directory.join_name(entry.name.as_ref());
+            let path = directory.join(entry.name.as_ref());
             targets.insert(
                 Arc::from(path.as_str()),
                 SymlinkInfo {
@@ -2920,7 +2920,7 @@ fn ignored_paths<'a>(
         };
         for entry in entries.iter() {
             if entry.ignored && root.is_valid_name(entry.name.as_ref()) {
-                let path = directory.join_name(entry.name.as_ref());
+                let path = directory.join(entry.name.as_ref());
                 ignored.insert(Arc::from(path.as_str()));
             }
         }
@@ -3538,15 +3538,10 @@ fn insert_provided_changed_path(
 ) {
     let mut node = root;
     let mut full_path = root_path.clone();
-    let components: Vec<_> = relative.components().collect();
-
-    for (index, component) in components.iter().enumerate() {
-        if !component.is_normal() {
-            continue;
-        }
-        let name = component.as_normal_str().unwrap_or_default();
-        full_path = full_path.join_name(name);
-        let is_leaf = index + 1 == components.len();
+    let mut components = relative.components().peekable();
+    while let Some(name) = components.next() {
+        full_path = full_path.join(name);
+        let is_leaf = components.peek().is_none();
         let path = Arc::<str>::from(full_path.as_str());
         let existing_index = node.children.iter().position(|child| child.path == path);
         let child_index = if let Some(existing_index) = existing_index {
@@ -3579,13 +3574,8 @@ fn provided_hidden_under_root(
     if show_hidden {
         return false;
     }
-    path.strip_prefix(root_path).is_some_and(|relative| {
-        relative.components().any(|component| {
-            component
-                .as_normal_str()
-                .is_some_and(|name| name.starts_with('.'))
-        })
-    })
+    path.strip_prefix(root_path)
+        .is_some_and(|relative| relative.components().any(|name| name.starts_with('.')))
 }
 
 fn insert_changed_path(
@@ -3730,7 +3720,7 @@ fn provided_entry_search_candidates(
         };
         for entry in entries.iter() {
             if entry.ignored && directory.is_valid_name(entry.name.as_ref()) {
-                let path = directory.join_name(entry.name.as_ref());
+                let path = directory.join(entry.name.as_ref());
                 ignored.insert(Arc::<str>::from(path.as_str()));
             }
         }
