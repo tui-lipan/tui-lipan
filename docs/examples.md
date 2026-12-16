@@ -1,10 +1,16 @@
 # Example Catalog
 
-All examples live in `examples/` and can be run with:
+Run framework examples in `examples/` from the repository root.
 
 ```bash
 cargo run --example <name>
 ```
+
+The optional `lipan-game` package includes **Night Ferry**, a sailing game
+in `crates/lipan-game/examples/night_ferry/`. Run
+`cargo run -p lipan-game --example night_ferry`. Use the arrows or WASD
+to gather three lights and dock at the tower. Press M for untimed play,
+P to pause, R to restart and Q to quit.
 
 Web/WASM examples live under `examples/web/` and are standalone crates:
 

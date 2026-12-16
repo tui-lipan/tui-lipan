@@ -320,6 +320,10 @@ cargo run --example lazygit
 cargo run --example diff_hub --features diff-view
 ```
 
+Play Night Ferry with `cargo run -p lipan-game --example night_ferry`.
+The optional [lipan-game companion](crates/lipan-game/README.md) provides
+cell sprites, scrolling tile maps, collision checks and fixed-step timing.
+
 Interactive WASM demos (whack-a-mole, a lazygit clone, ghost canvas) run in the
 browser at **[tui-lipan.dev](https://tui-lipan.dev)**. Every runnable example and
 the features it needs are listed in [`docs/examples.md`](docs/examples.md).
