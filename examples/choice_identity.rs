@@ -96,10 +96,11 @@ impl Component for Trip {
                 .disabled(id == "uk")
         }))
         .selected_id(pick.clone())
+        .selection_symbol(Some("> "))
         .focus_key("route")
         .on_select(link.callback(|e: TreeEvent| Msg::Pick(e.id)));
         VStack::new()
-            .gap(1)
+            .gap(u16::from(ctx.viewport().h >= 30))
             .child(Text::new(format!("Trip planner   /   stop ID {current}")))
             .child(
                 HStack::new()
@@ -112,6 +113,7 @@ impl Component for Trip {
                     )
                     .child(
                         Select::new()
+                            .button_variant(ButtonVariant::Bracket)
                             .choices(choices())
                             .selected_id(pick.clone())
                             .expanded(state.expanded)
@@ -154,12 +156,13 @@ impl Component for Trip {
                         MultiSelect::new()
                             .choices(choices())
                             .selected_ids(state.checks.iter().cloned())
+                            .selection_symbol(Some("[>] "))
                             .highlighted_id(state.cursor.clone())
                             .on_highlight_id(link.callback(Msg::Move))
                             .on_change(link.callback(Msg::Check)),
                     ),
             )
-            .child(Text::new("Tab to move · arrows to browse · Esc to exit"))
+            .child(Text::new("Tab · arrows · Space · Esc to exit"))
             .into()
     }
 

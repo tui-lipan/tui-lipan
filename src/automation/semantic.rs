@@ -821,7 +821,8 @@ fn project_node(
         range,
         text,
         live,
-        focused: focused == Some(id),
+        focused: focused == Some(id)
+            || (role == SemanticRole::ComboBox && focused.is_some() && focused == runtime_node),
         enabled,
         read_only,
         invalid,
@@ -891,6 +892,19 @@ fn resolve_semantic_actions(
         } else {
             SemanticAction::Expand
         });
+    }
+    // The popup owns expansion and the committed value. The trigger owns
+    // keyboard focus, including when automation targets the composite's ID.
+    if node.semantic_role == Some(SemanticRole::ComboBox)
+        && let NodeKind::Popover(popup) = &node.kind
+        && children.iter().any(|child| {
+            child.runtime_node == Some(*popup.trigger)
+                && child.enabled
+                && child.actions.contains(&SemanticAction::Focus)
+        })
+    {
+        actions.push(SemanticAction::Focus);
+        return Some(*popup.trigger);
     }
     if node.semantic_role.is_some()
         && actions.is_empty()

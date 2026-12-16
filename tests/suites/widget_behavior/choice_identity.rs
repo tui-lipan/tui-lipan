@@ -247,7 +247,7 @@ fn radio_skips_disabled_rows_and_keeps_a_single_focus_target() {
 #[test]
 fn combo_exposes_commit_separately_from_query_and_active_suggestion() {
     for open in [true, false] {
-        let session = AutomationSession::new(
+        let mut session = AutomationSession::new(
             Mockup::new(move || {
                 ComboBox::new()
                     .choices(choices())
@@ -261,6 +261,7 @@ fn combo_exposes_commit_separately_from_query_and_active_suggestion() {
             Default::default(),
         )
         .unwrap();
+        session.execute_script("focus:#town").unwrap();
         let tree = &session.snapshot().semantics;
         let combo = tree
             .nodes()
@@ -270,6 +271,7 @@ fn combo_exposes_commit_separately_from_query_and_active_suggestion() {
             combo.automation_id.as_ref().map(AsRef::as_ref),
             Some("town")
         );
+        assert!(combo.focused);
         assert_eq!(combo.expanded, Some(open));
         assert_eq!(combo.value.as_ref().unwrap().text.as_deref(), Some("Café"));
         assert!(combo.description.is_some());
