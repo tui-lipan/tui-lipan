@@ -1,5 +1,11 @@
 # Snapshot / Visual Testing
 
+The [widget coverage inventory](https://github.com/tui-lipan/tui-lipan/blob/main/tests/widget-coverage.md)
+lists reviewed update, interaction, accessibility, cost and documentation checks
+for every widget in the [index](widgets/index.md). It also names open cases.
+Run `python3 scripts/check-widget-coverage.py Grid` to locate the exact tests
+for a widget. Omit the name to check all references without running Cargo.
+
 `TestBackend` supports headless snapshot testing via `capture_frame()`. After a `render()` (or `dispatch()` / `send_key()` which implicitly re-render), call `capture_frame()` to get a `CapturedFrame` containing the full rendered buffer as crate-owned types.
 
 For repeated captures, keep the first frame and call `backend.capture_frame_into(&mut frame)`.
