@@ -9,21 +9,35 @@ use crate::widgets::{FlowchartItemPath, SequenceItemPath};
 /// Keep controlled cursor changes distinct from ordinary repaints and
 /// manual panning. A cursor move is not a widget blur/focus transition.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) enum Cursor {
+pub(crate) struct Cursor {
+    target: Target,
+    // Resizing a viewport can hide an unchanged target. Exclude its position
+    // and scroll offsets so moving or manually panning it does not snap back.
+    viewport_size: Option<(u16, u16)>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Target {
     Graph(crate::GraphNodePath),
     Flow(crate::FlowchartNodeId),
     State(std::sync::Arc<str>),
     Sequence(SequenceItemPath),
 }
 
-pub(crate) fn cursor(kind: &NodeKind) -> Option<Cursor> {
-    match kind {
-        NodeKind::Graph(graph) => graph.focused_path.clone().map(Cursor::Graph),
-        NodeKind::Flowchart(flow) => flow.focus.target.clone().map(Cursor::Flow),
-        NodeKind::StateDiagram(state) => state.focus.target.clone().map(Cursor::State),
-        NodeKind::SequenceDiagram(seq) => seq.focus.target.clone().map(Cursor::Sequence),
+pub(crate) fn cursor(tree: &NodeTree, id: NodeId) -> Option<Cursor> {
+    let target = match &tree.node(id).kind {
+        NodeKind::Graph(graph) => graph.focused_path.clone().map(Target::Graph),
+        NodeKind::Flowchart(flow) => flow.focus.target.clone().map(Target::Flow),
+        NodeKind::StateDiagram(state) => state.focus.target.clone().map(Target::State),
+        NodeKind::SequenceDiagram(seq) => seq.focus.target.clone().map(Target::Sequence),
         _ => None,
-    }
+    }?;
+    let viewport_size =
+        super::pan_view::nearest(tree, id).map(|(_, pan)| (pan.viewport_w, pan.viewport_h));
+    Some(Cursor {
+        target,
+        viewport_size,
+    })
 }
 
 pub(crate) fn handle_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) -> bool {

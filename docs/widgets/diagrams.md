@@ -37,9 +37,10 @@ callback. Right-click context menus preserve the cursor.
 
 Use PageUp and PageDown in a sequence to include notes, dividers and fragment
 headers in visual reading order. Place a diagram inside a [PanView](layout.md#panview)
-to reveal the cursor on focus, keyboard movement, or a change to the controlled
-cursor. When controlling the offset,
-store the `on_pan` result and feed it back on the next render.
+to reveal the cursor on focus, keyboard movement, a change to the controlled
+cursor, or a resize of the nearest viewport. Ordinary redraws preserve manual
+panning. When controlling the offset, store the `on_pan` result and feed it
+back on the next render.
 
 Flowchart, StateDiagram and SequenceDiagram share these controls.
 

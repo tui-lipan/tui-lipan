@@ -596,7 +596,7 @@ fn notified_focus(tree: &NodeTree, id: NodeId, previous: Option<&NotifiedFocus>)
     NotifiedFocus {
         id,
         entry: FocusEntry::with_keys(key, tag_of_node(node), keys),
-        diagram_cursor: crate::app::input::handlers::diagram::cursor(&node.kind),
+        diagram_cursor: crate::app::input::handlers::diagram::cursor(tree, id),
         on_blur: node.on_blur_callback().cloned(),
     }
 }

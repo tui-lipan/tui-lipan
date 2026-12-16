@@ -4,7 +4,7 @@ use crate::core::event::KeyEvent;
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::widgets::PanEvent;
 use crate::widgets::internal::{
-    PanAction, ScrollAction, apply_pan_action, pan_action_from_key, pan_metrics,
+    PanAction, PanViewNode, ScrollAction, apply_pan_action, pan_action_from_key, pan_metrics,
 };
 
 #[cfg(feature = "image")]
@@ -65,6 +65,18 @@ fn commit_pan(tree: &mut NodeTree, node_id: NodeId, action: PanAction) -> bool {
     true
 }
 
+pub(super) fn nearest(tree: &NodeTree, id: NodeId) -> Option<(NodeId, &PanViewNode)> {
+    let mut parent = tree.node(id).parent;
+    while let Some(ancestor) = parent {
+        let node = tree.node(ancestor);
+        if let NodeKind::PanView(pan) = &node.kind {
+            return Some((ancestor, pan));
+        }
+        parent = node.parent;
+    }
+    None
+}
+
 /// Translate a diagram-local rectangle into its nearest viewport's content space.
 pub(crate) fn reveal(
     tree: &mut NodeTree,
@@ -73,33 +85,29 @@ pub(crate) fn reveal(
     mut item: crate::Rect,
     label: Option<crate::Rect>,
 ) {
-    let mut parent = tree.node(id).parent;
-    while let Some(ancestor) = parent {
-        let node = tree.node(ancestor);
-        if let NodeKind::PanView(pan) = &node.kind {
-            if let Some(label) = label {
-                if item.w > pan.viewport_w {
-                    item.x = label.x;
-                    item.w = label.w;
-                }
-                if item.h > pan.viewport_h {
-                    item.y = label.y;
-                    item.h = label.h;
-                }
-            }
-            let local = |start: i16, origin: i16, viewport: i16, offset: i32| {
-                let position = i32::from(start) + i32::from(origin) - i32::from(viewport);
-                position
-                    .saturating_add(offset)
-                    .clamp(i16::MIN.into(), i16::MAX.into()) as i16
-            };
-            item.x = local(item.x, origin.x, node.rect.x, pan.offset_x);
-            item.y = local(item.y, origin.y, node.rect.y, pan.offset_y);
-            commit_pan(tree, ancestor, PanAction::Reveal(item));
-            return;
+    let Some((ancestor, pan)) = nearest(tree, id) else {
+        return;
+    };
+    let node = tree.node(ancestor);
+    if let Some(label) = label {
+        if item.w > pan.viewport_w {
+            item.x = label.x;
+            item.w = label.w;
         }
-        parent = node.parent;
+        if item.h > pan.viewport_h {
+            item.y = label.y;
+            item.h = label.h;
+        }
     }
+    let local = |start: i16, origin: i16, viewport: i16, offset: i32| {
+        let position = i32::from(start) + i32::from(origin) - i32::from(viewport);
+        position
+            .saturating_add(offset)
+            .clamp(i16::MIN.into(), i16::MAX.into()) as i16
+    };
+    item.x = local(item.x, origin.x, node.rect.x, pan.offset_x);
+    item.y = local(item.y, origin.y, node.rect.y, pan.offset_y);
+    commit_pan(tree, ancestor, PanAction::Reveal(item));
 }
 
 fn scroll_to_pan_action(

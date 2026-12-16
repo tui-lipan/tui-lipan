@@ -585,3 +585,45 @@ fn replacing_a_controlled_cursor_reveals_once_without_refocusing() {
     assert_eq!(pans.borrow().len(), 1);
     assert_eq!(focuses.borrow().len(), 1);
 }
+
+#[test]
+fn resizing_the_viewport_reveals_an_unchanged_cursor_without_repeating_focus() {
+    let (pans, pan) = recorder::<PanEvent>();
+    let (focuses, focus) = recorder::<()>();
+    let chart = flow()
+        .layer_gap(25)
+        .focusable(true)
+        .focus_node("b")
+        .on_focus(focus)
+        .key("chart");
+    let view = PanView::new().on_pan(pan).child(chart);
+    let wide = Rect {
+        x: 0,
+        y: 0,
+        w: 96,
+        h: 12,
+    };
+    let narrow = Rect { w: 14, ..wide };
+    let mut app = TestBackend::new_with_viewport(View(view.clone().into()), wide);
+    app.render();
+    assert!(app.focus_key(&"chart".into()));
+    assert!(app.capture_frame().plain_text().contains("Beta"));
+    assert!(pans.borrow().is_empty());
+
+    app.set_viewport(narrow);
+    app.render();
+    assert!(app.capture_frame().plain_text().contains("Beta"));
+    assert_eq!(pans.borrow().len(), 1);
+    assert!(pans.borrow()[0].x > 0);
+
+    // An app can still pan to the origin at the same size without a fight.
+    app.component_mut().0 = view.offset((0, 0)).into();
+    app.dispatch(()).unwrap();
+    assert!(!app.capture_frame().plain_text().contains("Beta"));
+    assert_eq!(pans.borrow().len(), 1);
+
+    app.set_viewport(wide);
+    app.render();
+    assert!(app.capture_frame().plain_text().contains("Beta"));
+    assert_eq!(focuses.borrow().len(), 1);
+}
