@@ -85,7 +85,12 @@ fn scrolled_clip_keeps_local_origin_and_whole_graphemes() {
                     canvas.cell(0, u16::MAX, '!', Style::new());
                 })
                 .on_click(Callback::new(move |event: MouseRegionEvent| {
-                    record.set(Some((event.local_x, event.local_y, event.target_w, event.target_h)));
+                    record.set(Some((
+                        event.local_x,
+                        event.local_y,
+                        event.target_w,
+                        event.target_h,
+                    )));
                 }))
                 .width(Length::Px(9))
                 .height(Length::Px(3)),
@@ -102,8 +107,18 @@ fn scrolled_clip_keeps_local_origin_and_whole_graphemes() {
             .iter()
             .all(|cell| cell.bg == Color::Rgb(3, 6, 9))
     );
-    for kind in [MouseKind::Down(MouseButton::Left), MouseKind::Up(MouseButton::Left)] {
-        backend.send_mouse(MouseEvent { kind, x: 1, y: 0, mods: KeyMods::NONE }).unwrap();
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        backend
+            .send_mouse(MouseEvent {
+                kind,
+                x: 1,
+                y: 0,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
     }
     assert_eq!(hit.get(), Some((2, 1, 9, 3)));
 }
