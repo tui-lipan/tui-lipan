@@ -125,25 +125,40 @@ impl TableGeometry {
     pub fn column_at(&self, x: i16) -> Option<usize> {
         self.columns.iter().position(|col| col.contains(x, col.y))
     }
+    pub fn resize_handle(&self, table: &TableNode, i: usize) -> Option<Rect> {
+        let col = self.columns.get(i)?;
+        if col.w == 0 || !table.grid.resize_enabled(i) {
+            return None;
+        }
+        let edge = col.x.saturating_add_unsigned(col.w);
+        let gap = table.column_spacing > 0
+            && self.header.contains(edge, self.header.y)
+            && self.columns.get(i + 1).is_none_or(|next| next.x != edge);
+        let x = if gap {
+            edge
+        } else if col.w > 2 || table.grid.on_header.is_none() {
+            edge.saturating_sub(1)
+        } else {
+            // Keep at least the center of a narrow header available for activation.
+            return None;
+        };
+        Some(Rect {
+            x,
+            w: 1,
+            ..self.header
+        })
+    }
+
     pub fn handle_at(&self, table: &TableNode, x: i16, y: i16) -> Option<usize> {
         if !self.header.contains(x, y) {
             return None;
         }
-        self.columns.iter().enumerate().find_map(|(i, col)| {
-            let edge = col.x.saturating_add_unsigned(col.w);
-            let handle = if table.column_spacing == 0
-                || !self.header.contains(edge, y)
-                || self.columns[i + 1..]
-                    .iter()
-                    .any(|next| next.x == edge && next.w > 0)
-            {
-                edge.saturating_sub(1)
-            } else {
-                edge
-            };
-            (col.w > 0 && handle == x && table.grid.resize_enabled(i)).then_some(i)
+        (0..self.columns.len()).find(|&i| {
+            self.resize_handle(table, i)
+                .is_some_and(|rect| rect.contains(x, y))
         })
     }
+
     pub fn rows<'a>(
         &self,
         table: &'a TableNode,

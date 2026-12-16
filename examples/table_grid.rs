@@ -234,6 +234,34 @@ mod tests {
         b.render();
     }
     #[test]
+    fn editor_tracks_visible_cell_bounds_and_closes_if_hidden() {
+        let mut b = TestBackend::new(Roster);
+        b.render();
+        press(&mut b, KeyCode::Enter);
+        let initial = b.rect_of_key(&Key::from("editor")).unwrap();
+        assert_eq!(initial.w, 18);
+        assert!(initial.x >= 5);
+        b.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 12,
+        });
+        b.render();
+        let narrow = b.rect_of_key(&Key::from("editor")).unwrap();
+        assert!(narrow.w < initial.w && narrow.w > 0);
+        assert!(i32::from(narrow.x) + i32::from(narrow.w) <= 12);
+
+        // A remote filter can remove the active record while the editor is open.
+        b.state_mut().rows.remove(0);
+        b.render();
+        b.pump().unwrap();
+        b.render();
+        assert!(b.state().draft.is_none());
+        assert_eq!(b.focused_key(), Some(&Key::from("roster")));
+    }
+
+    #[test]
     fn editor_validates_commits_and_restores_focus() {
         let mut b = TestBackend::new(Roster);
         b.render();

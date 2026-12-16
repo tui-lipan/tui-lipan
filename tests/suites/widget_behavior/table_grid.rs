@@ -321,6 +321,9 @@ fn semantic_cell_identity_survives_sorting() {
         (n.id, info.row, n.bounds.y)
     };
     let (id, _, _) = selected(&session);
+    let handle = session.discover(&Selector::point(14, 0));
+    assert_eq!(handle[0].role, SemanticRole::Separator);
+    assert_eq!(handle[0].name.as_deref(), Some("Resize Name"));
     session
         .execute(AutomationStep::click(
             Selector::role(SemanticRole::ColumnHeader).name("Name"),

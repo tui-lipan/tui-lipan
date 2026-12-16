@@ -182,7 +182,17 @@ impl Table {
         let cols: Arc<[TableColumn]> = columns.into_iter().collect();
         let style = self.header.as_ref().map(|h| h.style).unwrap_or_default();
         self.header = Some(TableRow::new(cols.iter().map(|c| c.label.clone())).style(style));
-        self.widths = cols.iter().map(|c| c.width).collect();
+        // Feed hard constraints into the shared solver so flexible peers can
+        // give up space before horizontal reveal becomes necessary.
+        self.widths = cols
+            .iter()
+            .map(|c| match c.width {
+                ColumnWidth::Fixed(w) => ColumnWidth::Fixed(c.clamp(w)),
+                ColumnWidth::Min(w) => ColumnWidth::Min(c.clamp(w)),
+                ColumnWidth::Fill(1) if c.min_width > 1 => ColumnWidth::Min(c.min_width),
+                width => width,
+            })
+            .collect();
         self.grid.column_ids = Some(Arc::new(IdIndex::new(
             "columns",
             cols.iter().map(|c| Some(&c.id)),

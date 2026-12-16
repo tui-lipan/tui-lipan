@@ -108,6 +108,7 @@ impl ListSelect {
     }
 }
 
+#[derive(Debug)]
 pub(crate) enum TableSelect {
     Indicator {
         offset: usize,

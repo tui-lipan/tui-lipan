@@ -96,11 +96,10 @@ pub(super) fn project(
             } else if header {
                 let mut actions = semantic_actions(node);
                 actions.retain(|a| *a != SemanticAction::Click);
-                if col.is_some() && table.grid.on_header.is_some() {
+                if col.is_some_and(|c| table.grid.column_index(&c.id) == Some(i))
+                    && table.grid.on_header.is_some()
+                {
                     actions.push(SemanticAction::Click);
-                }
-                if table.grid.resize_enabled(i) {
-                    actions.push(SemanticAction::Drag);
                 }
                 actions
             } else {
@@ -130,7 +129,36 @@ pub(super) fn project(
                 },
                 ..info.clone()
             }));
+            let handle = if header && enabled {
+                layout.resize_handle(table, i)
+            } else {
+                None
+            };
             cells.push(projected);
+            if let Some(bounds) = handle
+                && (!windowed || !bounds.intersection(&row_clip).is_empty())
+            {
+                let mut handle = synthetic_node(
+                    synthetic_semantic_id(node.id, SYNTHETIC_TABLE_RESIZE, row_key, col_key, used),
+                    SemanticRole::Separator,
+                    Some(format!("Resize {}", cell.content)),
+                    None,
+                    bounds,
+                    row_clip,
+                    viewport,
+                    true,
+                    vec![SemanticAction::Drag],
+                    node.id,
+                    overlay_order,
+                    Vec::new(),
+                );
+                handle.table = Some(Box::new(SemanticTable {
+                    column: Some(i),
+                    column_id: col.map(|c| c.id.clone()),
+                    ..info.clone()
+                }));
+                cells.push(handle);
+            }
         }
         let row_tag = if header {
             SYNTHETIC_TABLE_HEADER_ROW
