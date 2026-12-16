@@ -52,6 +52,7 @@ fn sail_the_entire_route_in_a_small_viewport_then_replay() {
     }
     let frame = backend.capture_frame().plain_text();
     assert!(frame.contains("Home safe!"), "{frame}");
+    assert!(frame.contains("*--[*]--*"), "{frame}");
     press(&mut backend, 'r');
     assert_eq!(backend.state().voyage.boat, START);
     assert!(backend.capture_frame().plain_text().contains("0/3"));
@@ -74,6 +75,9 @@ fn timer_respects_pause_restart_and_calm_even_with_a_pending_wakeup() {
     backend.advance(Duration::from_millis(100));
     backend.pump().unwrap();
     assert_eq!(backend.state().voyage.ticks, 1);
+    backend.advance(Duration::from_millis(800));
+    backend.pump().unwrap();
+    assert!(backend.capture_frame().plain_text().contains("89s"));
     press(&mut backend, 'r');
     press(&mut backend, 'm');
     press(&mut backend, 'w');

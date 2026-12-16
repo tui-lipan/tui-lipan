@@ -9,3 +9,7 @@ repository = "https://github.com/tui-lipan/tui-lipan"
 
 [dependencies]
 tui-lipan = { path = "../..", default-features = false }
+
+[[example]]
+name = "night_ferry"
+test = true

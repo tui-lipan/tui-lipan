@@ -127,6 +127,13 @@ struct State {
 
 struct Tick;
 
+enum Action {
+    Sail(Point),
+    Restart,
+    ToggleMode,
+    Pause,
+}
+
 fn refresh(ctx: &mut Context<NightFerry>) -> Update {
     let voyage = &ctx.state.voyage;
     if !voyage.running() || ctx.state.pending {
@@ -142,12 +149,16 @@ fn too_small(view: Rect) -> bool {
 }
 
 fn pause(ctx: &mut Context<NightFerry>) -> Update {
-    if ctx.state.voyage.phase == Phase::Sailing {
-        ctx.state.voyage.phase = Phase::Paused;
-        Update::render()
-    } else {
-        Update::none()
+    if ctx.state.voyage.phase != Phase::Sailing {
+        return Update::none();
     }
+    let now = ctx.elapsed();
+    let game = &mut ctx.state.voyage;
+    game.advance_to(now);
+    if game.phase == Phase::Sailing {
+        game.phase = Phase::Paused;
+    }
+    Update::render()
 }
 
 impl Component for NightFerry {
@@ -162,7 +173,7 @@ impl Component for NightFerry {
         }
     }
 
-    fn update(&mut self, Tick: Tick, ctx: &mut Context<Self>) -> Update {
+    fn update(&mut self, _: Tick, ctx: &mut Context<Self>) -> Update {
         ctx.state.pending = false;
         if !ctx.state.voyage.running() {
             return Update::none();
@@ -197,30 +208,31 @@ impl Component for NightFerry {
         if too_small(ctx.viewport()) {
             return KeyUpdate::unhandled(Update::none());
         }
-        let now = ctx.elapsed();
-        let game = &mut ctx.state.voyage;
-        let direction = match key.code {
-            KeyCode::Up | KeyCode::Char('w') => Point::new(0, -1),
-            KeyCode::Down | KeyCode::Char('s') => Point::new(0, 1),
-            KeyCode::Left | KeyCode::Char('a') => Point::new(-2, 0),
-            KeyCode::Right | KeyCode::Char('d') => Point::new(2, 0),
-            KeyCode::Char('p' | ' ' | 'm' | 'r') if key.kind == KeyEventKind::Press => {
-                Point::default()
-            }
+        let pressed = key.kind == KeyEventKind::Press;
+        let action = match key.code {
+            KeyCode::Up | KeyCode::Char('w') => Action::Sail(Point::new(0, -1)),
+            KeyCode::Down | KeyCode::Char('s') => Action::Sail(Point::new(0, 1)),
+            KeyCode::Left | KeyCode::Char('a') => Action::Sail(Point::new(-2, 0)),
+            KeyCode::Right | KeyCode::Char('d') => Action::Sail(Point::new(2, 0)),
+            KeyCode::Char('p' | ' ') if pressed => Action::Pause,
+            KeyCode::Char('r') if pressed => Action::Restart,
+            KeyCode::Char('m') if pressed => Action::ToggleMode,
             _ => return KeyUpdate::unhandled(Update::none()),
         };
+        let now = ctx.elapsed();
+        let game = &mut ctx.state.voyage;
         game.advance_to(now);
-        match key.code {
-            KeyCode::Char('r') => *game = Voyage::new(game.calm),
-            KeyCode::Char('m') => game.calm = !game.calm,
-            KeyCode::Char('p' | ' ') => {
+        match action {
+            Action::Sail(delta) => game.sail(&self.chart, delta),
+            Action::Restart => *game = Voyage::new(game.calm),
+            Action::ToggleMode => game.calm = !game.calm,
+            Action::Pause => {
                 game.phase = match game.phase {
                     Phase::Paused => Phase::Sailing,
                     Phase::Sailing => Phase::Paused,
                     other => other,
                 };
             }
-            _ => game.sail(&self.chart, direction),
         }
         KeyUpdate::handled(refresh(ctx))
     }

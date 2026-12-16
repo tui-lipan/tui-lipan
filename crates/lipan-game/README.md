@@ -79,5 +79,5 @@ See `examples/night_ferry/main.rs` for the timer and keyboard loop and
 `examples/night_ferry/chart.rs` for the responsive chart. A browser app
 should enable tui-lipan's `web` feature for session timers.
 
-Run `cargo test -p lipan-game --all-targets` for the library and playable
-example tests and `cargo test -p lipan-game --doc` for the snippets.
+Run `cargo test -p lipan-game` for the library, keyboard playthrough,
+hosted cell output, accessibility and documentation tests.

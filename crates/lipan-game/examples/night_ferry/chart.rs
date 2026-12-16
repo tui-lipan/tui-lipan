@@ -106,7 +106,7 @@ fn art(rows: &[&str]) -> Sprite {
     Sprite::from_rows(rows, |ch| {
         let color = match ch {
             ' ' => return None,
-            '*' | '-' | '+' | '.' => GOLD,
+            '*' | '-' | '+' | '.' | 'O' => GOLD,
             '>' | '=' | '#' => CORAL,
             _ => FOAM,
         };
@@ -119,6 +119,7 @@ pub(super) struct Chart {
     pub(super) map: TileMap<Tile>,
     boat: Sprite,
     tower: Sprite,
+    lit_tower: Sprite,
     light: [Sprite; 2],
 }
 
@@ -127,7 +128,8 @@ impl Chart {
         Self {
             map: TileMap::from_fn(WIDTH, HEIGHT, Tile::at),
             boat: art(&["  |> ", r" /|\ ", r"\===/"]),
-            tower: art(&["  ^  ", " [*] ", " |#| ", "/___\\"]),
+            tower: art(&["  ^  ", " [O] ", " |#| ", "/___\\"]),
+            lit_tower: art(&["    ^    ", "*--[*]--*", "   |#|   ", "  /___\\  "]),
             light: [
                 art(&["  +  ", "- * -", "  +  "]),
                 art(&["  .  ", " +*+ ", "  .  "]),
@@ -136,26 +138,41 @@ impl Chart {
     }
 
     fn water(&self, game: &Voyage, w: u16, h: u16) -> Element {
-        let camera = Camera::new(w, h).follow(game.boat, self.map.bounds());
+        let target = if game.phase == Phase::Docked {
+            PORT
+        } else {
+            game.boat
+        };
+        let camera = Camera::new(w, h).follow(target, self.map.bounds());
         let mut scene = Scene::new(camera);
         scene.tiles(&self.map, |p, tile| Some(tile.paint(p, game.ticks)));
-        scene.sprite(&self.tower, Point::new(PORT.x - 2, PORT.y - 2));
-        for &p in &game.lights {
-            let frame = (game.ticks as usize / 2 + p.y as usize) % 2;
-            scene.sprite(&self.light[frame], Point::new(p.x - 2, p.y - 1));
+        // Once docked, show the three lights installed in the tower.
+        if game.phase == Phase::Docked {
+            scene.sprite(&self.lit_tower, Point::new(PORT.x - 4, PORT.y - 2));
+        } else {
+            scene.sprite(&self.tower, Point::new(PORT.x - 2, PORT.y - 2));
+            for &p in &game.lights {
+                let frame = (game.ticks as usize / 2 + p.y as usize) % 2;
+                scene.sprite(&self.light[frame], Point::new(p.x - 2, p.y - 1));
+            }
+            scene.sprite(&self.boat, Point::new(game.boat.x - 2, game.boat.y - 1));
         }
-        scene.sprite(&self.boat, Point::new(game.boat.x - 2, game.boat.y - 1));
-        Element::from(scene.into_canvas())
-            .automation_id("chart")
-            .semantic_role(SemanticRole::Image)
-            .semantic_name(format!(
+        let description = if game.phase == Phase::Docked {
+            "The boat has docked. All three lights shine from the tower.".to_string()
+        } else {
+            format!(
                 "Boat at column {}, row {}. {} lights left. Port at {}, {}.",
                 game.boat.x,
                 game.boat.y,
                 game.lights.len(),
                 PORT.x,
                 PORT.y
-            ))
+            )
+        };
+        Element::from(scene.into_canvas())
+            .automation_id("chart")
+            .semantic_role(SemanticRole::Image)
+            .semantic_name(description)
     }
 
     pub(super) fn view(&self, game: &Voyage, viewport: Rect) -> Element {
@@ -170,88 +187,25 @@ impl Chart {
         let rows = if compact { 4 } else { 3 };
         let h = (viewport.h - rows).min(HEIGHT);
         let progress = LIGHTS.len() - game.lights.len();
-        let seconds = (STEP * FOG_TICK.saturating_sub(game.ticks))
-            .as_millis()
-            .div_ceil(1000);
-        let time = if game.calm {
-            "CALM".to_string()
-        } else {
-            format!("{seconds}s")
-        };
-        let score = if compact {
-            format!("* {progress}/3")
-        } else {
-            format!("LIGHTS  {progress} / 3")
-        };
-        let title = " NIGHT FERRY ";
-        let fog = if game.calm || compact { "" } else { "FOG IN " };
-        let stats = format!("{score}    {fog}{time} ");
-        let gap = " ".repeat(usize::from(w) - title.len() - stats.len());
-        let header = Text::from_spans([
-            Span::new(title).fg(INK).bg(MINT).bold(),
-            Span::new(gap),
-            Span::new(stats)
-                .fg(if seconds <= 15 && !game.calm {
-                    CORAL
-                } else {
-                    GOLD
-                })
-                .bold(),
-        ])
-        .style(Style::new().bg(INK));
-        let target = if game.lights.is_empty() {
-            "Port"
-        } else {
-            "Light"
-        };
-        let bearing = game.bearing();
-        let guide = if matches!(game.phase, Phase::Ready | Phase::Sailing) {
-            if compact {
-                bearing.clone()
-            } else {
-                format!("{target}  /  {bearing}")
-            }
-        } else {
-            String::new()
-        };
-        let status = if !game.calm && !compact && game.phase == Phase::Ready {
-            "Gather the lights (*) and dock before fog"
-        } else {
-            game.status()
-        };
-        let gap = " ".repeat(usize::from(w).saturating_sub(2 + status.len() + guide.len()));
-        let notice = Text::from_spans([
-            Span::new(format!(" {status}"))
-                .fg(if game.grounded || game.phase == Phase::Fog {
-                    CORAL
-                } else {
-                    FOAM
-                })
-                .bold(),
-            Span::new(gap),
-            Span::new(format!("{guide} ")).fg(MINT),
-        ])
-        .style(Style::new().bg(PANEL));
-        let notice = Element::from(notice)
-            .semantic_role(SemanticRole::Status)
-            .semantic_live(SemanticLive::Polite)
-            .semantic_name(format!(
-                "{status}. {progress} of 3 lights. {target} {bearing}"
-            ));
         let mut layout = VStack::new()
             .gap(0)
             .style(Style::new().bg(INK))
-            .child(header)
+            .child(header(game, w, compact, progress))
             .child(self.water(game, w, h))
-            .child(notice);
+            .child(notice(game, w, compact, progress));
+        let pause_key = if game.phase == Phase::Paused {
+            "resume"
+        } else {
+            "pause"
+        };
         let toggle = if game.calm { "timed" } else { "calm" };
         let keys = if compact {
-            layout = layout.child(keys(&[("Arrows", "sail"), ("P", "pause")]));
+            layout = layout.child(keys(&[("Arrows", "sail"), ("P", pause_key)]));
             keys(&[("M", toggle), ("R", "reset"), ("Q", "quit")])
         } else {
             keys(&[
                 ("Arrows/WASD", "sail"),
-                ("P", "pause"),
+                ("P", pause_key),
                 ("M", toggle),
                 ("R", "reset"),
                 ("Q", "quit"),
@@ -272,4 +226,84 @@ fn keys(items: &[(&str, &str)]) -> Text {
             Span::new(format!("{action}  ")).fg(FOAM),
         ]
     }))
+}
+
+fn header(game: &Voyage, w: u16, compact: bool, progress: usize) -> Text {
+    let seconds = (STEP * FOG_TICK.saturating_sub(game.ticks))
+        .as_millis()
+        .div_ceil(1000);
+    let time = if game.calm {
+        "CALM".to_string()
+    } else {
+        format!("{seconds}s")
+    };
+    let score = if compact {
+        format!("* {progress}/3")
+    } else {
+        format!("LIGHTS  {progress} / 3")
+    };
+    let title = " NIGHT FERRY ";
+    let fog = if game.calm || compact || game.phase == Phase::Fog {
+        ""
+    } else if game.phase == Phase::Docked {
+        "REMAINING "
+    } else {
+        "FOG IN "
+    };
+    let stats = format!("{score}    {fog}{time} ");
+    let gap = " ".repeat(usize::from(w).saturating_sub(title.len() + stats.len()));
+    Text::from_spans([
+        Span::new(title).fg(INK).bg(MINT).bold(),
+        Span::new(gap),
+        Span::new(stats)
+            .fg(if seconds <= 15 && !game.calm {
+                CORAL
+            } else {
+                GOLD
+            })
+            .bold(),
+    ])
+    .style(Style::new().bg(INK))
+}
+
+fn notice(game: &Voyage, w: u16, compact: bool, progress: usize) -> Element {
+    let target = if game.lights.is_empty() {
+        "Port"
+    } else {
+        "Light"
+    };
+    let bearing = game.bearing();
+    let guide = if matches!(game.phase, Phase::Ready | Phase::Sailing) {
+        if compact {
+            bearing.clone()
+        } else {
+            format!("{target}  /  {bearing}")
+        }
+    } else {
+        String::new()
+    };
+    let status = if !game.calm && !compact && game.phase == Phase::Ready {
+        "Gather the lights (*) and dock before fog"
+    } else {
+        game.status()
+    };
+    let gap = " ".repeat(usize::from(w).saturating_sub(2 + status.len() + guide.len()));
+    let notice = Text::from_spans([
+        Span::new(format!(" {status}"))
+            .fg(if game.grounded || game.phase == Phase::Fog {
+                CORAL
+            } else {
+                FOAM
+            })
+            .bold(),
+        Span::new(gap),
+        Span::new(format!("{guide} ")).fg(MINT),
+    ])
+    .style(Style::new().bg(PANEL));
+    Element::from(notice)
+        .semantic_role(SemanticRole::Status)
+        .semantic_live(SemanticLive::Polite)
+        .semantic_name(format!(
+            "{status}. {progress} of 3 lights. {target} {bearing}"
+        ))
 }
