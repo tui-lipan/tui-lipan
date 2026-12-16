@@ -122,6 +122,21 @@ cargo run --profile dev-fast --example scroll_view_opencode_repro \
     --features "markdown diff-view syntax-syntect"
 ```
 
+### Widget guide examples
+
+Run `python3 scripts/check-widget-snippets.py` for the six guides listed in
+`GUIDES`, or pass a guide path to check a single file. Each Rust block gets
+`use tui_lipan::prelude::*;` in an isolated function. Import any other types
+explicitly. A plain `rust` fence uses default features. Add the required
+features to its opening line, for example `rust features=markdown,image`.
+
+If a fragment depends on surrounding application state, put
+`// Fragment. See examples/showcase.rs.` on the first line of the block,
+substituting the relevant example name. CI type-checks that example with its
+Cargo features. The fragment itself is excluded. Prefer complete snippets
+whenever the example can stand alone. Use a `text` fence for event diagrams
+or field listings.
+
 ## Release notes
 
 [GitHub Releases](https://github.com/tui-lipan/tui-lipan/releases) is the

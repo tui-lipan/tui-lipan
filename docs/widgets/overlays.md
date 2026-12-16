@@ -57,6 +57,7 @@ controlled overlay closed.
 | `title_style` | `Style` | Title style |
 
 ```rust
+// Fragment. See examples/modal_animation.rs.
 if ctx.state.show_confirm {
     Modal::new().title("Confirm Delete")
         .dismiss_on_click_outside(false)
@@ -91,7 +92,7 @@ Modal::new().title("Commands")
     .reserve_height(Length::Percent(50)) // center a 50%-tall band; top-align in it
     .max_height(Length::Percent(75))   // ...but never grow past 75% of the viewport
     .padding(0)
-    .child(palette)
+    .child(SearchPalette::<String>::new())
 ```
 
 Without `reserve_height`, the modal re-centers by its actual height, so a
@@ -168,6 +169,7 @@ Toasts use `ctx.toast()` - no view tree setup required.
 **App configuration:**
 
 ```rust
+// Fragment. See examples/showcase.rs.
 App::new()
     .toast_placement(ToastPlacement::BottomEnd)  // default
     .toast_gap(1)
@@ -178,6 +180,7 @@ App::new()
 **Showing toasts:**
 
 ```rust
+// Fragment. See examples/showcase.rs.
 fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
     match msg {
         Msg::SaveSuccess => {
@@ -399,7 +402,7 @@ Only a tooltip that waited for its delay fades in.
 Popover::new()
     .trigger(Button::new("Options"))
     .content(Text::new("Popup content"))
-    .open(show_options)
+    .open(true)
     .animation(VisibilityAnimation::new())
 ```
 
@@ -442,6 +445,8 @@ does not open the small tooltips of nearby controls at once. With a zero `skip_d
 card in a list waits for its delay:
 
 ```rust
+use std::time::Duration;
+
 let cards = TooltipConfig::new()
     .delay(Duration::from_secs(1))
     .warmup_group("hover-cards")
@@ -477,6 +482,7 @@ and to widgets that show tooltips for parts of themselves, such as
 [`DocumentView::tooltips`](display.md#tooltips), so they all open and look alike.
 
 ```rust
+// Fragment. See examples/showcase.rs.
 Tooltip::new("This button saves your work")
     .auto(true)
     .delay(Duration::from_millis(800))
@@ -504,6 +510,7 @@ Here the trigger opens it with click, Enter or Space. Handle `Msg::Help(false)`
 by clearing `help_open` on either dismissal path.
 
 ```rust
+// Fragment. See examples/search_palette_hub.rs.
 Popover::new()
     .trigger(Button::new("Help").on_click(ctx.link().callback(|_| Msg::Help(true))))
     .open(ctx.state.help_open)
@@ -619,6 +626,7 @@ description or keybinding hint.
 | `title_alignment` | `Align` | Title alignment |
 
 ```rust
+// Fragment. See examples/command_palette.rs.
 fn init(&mut self, ctx: &mut Context<Self>) -> Update {
     let link = ctx.link().clone();
     ctx.register_command(
@@ -732,13 +740,16 @@ Scores are zero and match highlights are empty. Group chrome follows the usual
 `preserve_groups` rule; set it to `true` to retain headers with a non-empty query.
 The caller must discard stale server responses.
 
-```rust,ignore
+```rust
+use std::sync::Arc;
 use tui_lipan::SearchMatchMode;
 
-SearchPalette::new()
-    .items(results)
-    .match_mode(SearchMatchMode::External)
-    .on_query_change(start_search)
+fn remote(results: Vec<SearchItem<u64>>, start_search: Callback<Arc<str>>) -> SearchPalette<u64> {
+    SearchPalette::new()
+        .items(results)
+        .match_mode(SearchMatchMode::External)
+        .on_query_change(start_search)
+}
 ```
 
 You can also add hidden aliases with `SearchItem::alias(...)` or
@@ -912,7 +923,7 @@ for rows whose work is still running:
 ```rust
 use tui_lipan::{ItemDescription, ListSymbolPosition};
 
-SearchItem::new("Deploy", value).description(
+SearchItem::new("Deploy", 1).description(
     ItemDescription::new()
         .left("building")
         .spinner(Spinner::new())
@@ -938,10 +949,12 @@ Use `item_status(...)` for symbol-column status indicators without replacing the
 default renderer:
 
 ```rust
+use std::sync::Arc;
+
 SearchPalette::new()
-    .items(items)
+    .items([SearchItem::new("Upload", true)])
     .item_status(Arc::new(|item, _highlight| {
-        is_working(&item.value).then(|| Spinner::new().into())
+        item.value.then(|| Spinner::new().into())
     }))
 ```
 
@@ -949,10 +962,12 @@ Use `item_gutter(...)` when a row-local leading adornment needs its own extra
 column instead of the selection/status symbol column:
 
 ```rust
+use std::sync::Arc;
+
 SearchPalette::new()
-    .items(items)
+    .items([SearchItem::new("Upload", true)])
     .item_gutter(Arc::new(|item, _highlight| {
-        is_working(&item.value).then(|| Spinner::new().into())
+        item.value.then(|| Spinner::new().into())
     }))
 ```
 
@@ -1051,7 +1066,7 @@ Review any fixed thresholds in custom scoring callbacks when upgrading.
   use tui_lipan::SearchMatchMode;
 
   SearchPalette::new()
-      .items(items)
+      .items([SearchItem::new("Open", 1)])
       .match_mode(SearchMatchMode::Hybrid)
   ```
 
@@ -1070,6 +1085,7 @@ layout meets your needs.
 **As a modal overlay** - wrap in `Modal` and set `on_close`/size there:
 
 ```rust
+// Fragment. See examples/search_palette_hub.rs.
 use std::sync::Arc;
 use tui_lipan::SearchEntry;
 
@@ -1106,7 +1122,7 @@ if ctx.state.show_palette {
 Frame::new()
     .title("Search")
     .border(true)
-    .child(SearchPalette::<Arc<str>>::new().items(my_items))
+    .child(SearchPalette::new().items([SearchItem::new("Open", 1)]))
 ```
 
 ---
@@ -1118,6 +1134,7 @@ The trigger owns opening. Store the open flag in app state, set it from a
 button or context-click callback and clear it in `on_close`.
 
 ```rust
+// Fragment. See examples/showcase.rs.
 ContextMenu::new(
     Button::new("Options").on_click(ctx.link().callback(|_| Msg::ToggleMenu))
 )

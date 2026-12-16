@@ -208,6 +208,13 @@ The callback should start application work through a `Command`. Deliver the resu
 the widget with a matching `FileTreeDirectoryListing`; the widget displays its loading row while
 the path remains absent.
 
+### `ProgressEvent`
+
+A draggable [ProgressBar](widgets/feedback.md#progressbar) sends its normalized
+value in `event.progress` through `on_change`. The field is an `f64` from
+`0.0` to `1.0`, regardless of how the percentage is formatted.
+Use `on_click` to read pointer coordinates and modifiers.
+
 ### `CheckboxEvent`
 
 Emitted by: `Checkbox::on_toggle`
@@ -244,7 +251,8 @@ pub struct SelectEvent {
 
 ### `TabsEvent`
 
-Emitted by: `Tabs::on_select`, `DraggableTabBar::on_select`, `VStack::on_tab_change`
+`Tabs::on_select`, `DraggableTabBar::on_select`, `VStack::on_tab_change` and
+`Frame::on_tab_change` emit this event.
 
 ```rust
 pub struct TabsEvent {
@@ -1272,6 +1280,13 @@ Quick lookup - which callbacks does each widget support?
 | `on_commit` | `MultiSelectCommitEvent` | Enter pressed |
 | `on_focus` / `on_blur` | `()` | Focus gained / lost |
 | `on_key` | `KeyHandler` | Key while focused |
+
+### ProgressBar
+
+| Callback | Payload | When |
+|----------|---------|------|
+| `on_change` | [`ProgressEvent`](#progressevent) | A drag sets the progress value |
+| `on_click` | [`MouseEvent`](#mouseevent) | Pointer click |
 
 ### Slider
 

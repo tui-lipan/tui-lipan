@@ -42,6 +42,7 @@ Interactive button. To run a registered command, build the button in `view`
 from the same registry used by [CommandPalette](overlays.md#commandpalette).
 
 ```rust
+// Fragment. See examples/command_palette.rs.
 Button::command(&ctx.command_registry(), "editor.save")
     .variant(ButtonVariant::Filled)
     .shortcut_style(Style::new().bold())
@@ -92,11 +93,13 @@ Focused buttons invoke `on_click` for mouse activation and for unmodified
 consume the key without also firing `on_click`.
 
 ```rust
-Button::new("Save")
-    .style(Style::new().fg(Color::White).bg(Color::Blue))
-    .shortcut_bindings("ctrl+s, super+s".parse().unwrap())
-    .focus_style(Style::new().fg(Color::White).bg(Color::DarkBlue).bold())
-    .on_click(ctx.link().callback(|_| Msg::Save))
+fn save_button(save: Callback<MouseEvent>) -> Button {
+    Button::new("Save")
+        .style(Style::new().fg(Color::White).bg(Color::Blue))
+        .shortcut_bindings("ctrl+s, super+s".parse().unwrap())
+        .focus_style(Style::new().fg(Color::White).bg(Color::rgb(0, 0, 128)).bold())
+        .on_click(save)
+}
 ```
 
 ---
@@ -194,6 +197,7 @@ Wrapper that marks a single child as a generic drop zone.
 `on_drag_over` is emitted on **every** pointer move while a compatible drag hovers this target (not only on enter). Use `DragOverEvent::local_y` (offset from the drop target’s top edge) with a row-height estimate to place a single insertion line; `local_x`/`local_width` give the horizontal position, e.g. for nesting depth in a tree. `DropEvent` uses the same conventions. Local coordinates are measured from the target's true origin, so they stay correct when the target is scrolled partially out of a `ScrollView`.
 
 ```rust
+// Fragment. See examples/drag_drop_kanban.rs.
 DropTarget::new()
     .child(Text::new("Drop here"))
     .accept_group("files")
@@ -246,6 +250,7 @@ press observation and hover across child controls.
 | `capture_click` | `bool` | Capture clicks over interactive descendants |
 | `capture_requires_mods` | `KeyMods` | Capture pointer handling over descendants while modifiers are held |
 | `hover_style` | `Style` | Style underlay while hovered |
+| `hover_effect` | `VisualEffect` | Append a post-processing effect. Repeat to combine effects |
 | `disabled` | `bool` | Disable pointer behavior (default: `false`) |
 
 Hover covers the full wrapped subtree, including interactive descendants.
@@ -263,6 +268,7 @@ around terminals or text widgets so Alt-click/Alt-drag does not start child
 selection or forward a terminal mouse report.
 
 ```rust
+// Fragment. See examples/paint.rs.
 MouseRegion::new()
     .on_drag_start(ctx.link().callback(|ev: MouseDragEvent| Msg::Begin(ev.local_x, ev.local_y)))
     .on_drag(ctx.link().callback(|ev: MouseDragEvent| Msg::Draw(ev.local_x, ev.local_y)))
@@ -301,6 +307,7 @@ inside the card it serves; a capturing overlay gives it focus automatically when
 overlay's first tab stop.
 
 ```rust
+// Fragment. See examples/keyboard_workspace.rs.
 KeyCapture::new()
     .on_key(ctx.link().key_handler(|key| Some(Msg::Recorded(KeyBinding::from_key_event(key)))))
     .key("recorder")
@@ -339,6 +346,7 @@ key. Other modifiers leave the key available to shortcuts.
 | `on_key` | `KeyHandler` | Caller-first key handler (returning `true` skips activation) |
 
 ```rust
+// Fragment. See examples/keyboard_workspace.rs.
 Hyperlink::new("Open docs")
     .focusable(true)
     .href("https://example.com/docs")
@@ -354,6 +362,7 @@ Hyperlink::new("Open docs")
 Open the destination explicitly from component logic:
 
 ```rust
+// Fragment. See examples/keyboard_workspace.rs.
 if let Some(url) = ev.href.as_deref() {
     let _ = tui_lipan::utils::open_url(url);
 }
@@ -410,6 +419,7 @@ setter is used.
 **Standard pattern** — store a `String` in component state and use `Input::new`:
 
 ```rust
+// Fragment. See examples/inputs.rs.
 struct State {
     query: String,
 }
@@ -426,6 +436,7 @@ fn view(&self, ctx: &Context<Self>) -> Element {
 **Controlled cursor/selection** — store a `TextInput` in component state and use `Input::bound` when your app needs to inspect or drive the cursor/selection:
 
 ```rust
+// Fragment. See examples/inputs.rs.
 struct State {
     query: TextInput,
 }
@@ -572,6 +583,7 @@ that key. Clear emits the normal `on_change` and `on_edit` callbacks with a
 replace edit.
 
 ```rust
+// Fragment. See examples/text_area.rs.
 // Standard path: runtime preserves cursor & selection across rerenders
 TextArea::new(ctx.state.content.clone())
     .line_numbers(true)
@@ -591,6 +603,14 @@ frame, missing keys, and unkeyed text areas return `None`.
 `TextAreaDecoration`s. `Range`, `WholeLine`, and `Underline` styles render
 through the normal overlay path before selection; `Underline` also enables the
 underline modifier automatically. Virtual text has its own builders.
+
+```rust
+use tui_lipan::TextAreaVirtualText;
+
+TextArea::new("compute(42)")
+    .virtual_text(TextAreaVirtualText::inline(8, vec![Span::new("x: ")]))
+    .virtual_texts([TextAreaVirtualText::eol(11, vec![Span::new(" → i32")])])
+```
 
 `TextArea::virtual_text` / `virtual_texts` accept `TextAreaVirtualText` for
 non-editable inlay hints and diagnostics. `VirtualTextPlacement::Inline` inserts
@@ -706,6 +726,7 @@ search bar style, search-match/current-match styles, current-line highlighting,
 or the current line number/custom gutter style:
 
 ```rust
+// Fragment. See examples/text_area.rs.
 use tui_lipan::{TextAreaVimConfig, TextAreaVimCurrentLineHighlight};
 
 TextArea::bound(&ctx.state.editor)
@@ -728,10 +749,10 @@ widget-local aliases to canonical Vim command characters:
 use tui_lipan::TextAreaVimKeymap;
 
 let vim_keymap = TextAreaVimKeymap::new()
-    .bind(KeyBindings::from_str("ctrl+n")?, 'j')
-    .bind(KeyBindings::from_str("ctrl+p")?, 'k');
+    .bind("ctrl+n".parse().unwrap(), 'j')
+    .bind("ctrl+p".parse().unwrap(), 'k');
 
-TextArea::bound(&ctx.state.editor)
+TextArea::new("First\nSecond")
     .vim_motions(true)
     .vim_keymap(vim_keymap)
 ```
@@ -766,7 +787,7 @@ Prefer `on_sentinel_event` for cleanup keyed by stable id; keep `on_sentinels_ch
 
 With `syntax-lipan`, use the app's syntax palette and supply a language hint.
 
-```rust
+```rust features=syntax-lipan
 use tui_lipan::{LipanSyntax, TextArea};
 
 let editor = TextArea::new("let count = 42;")
@@ -782,25 +803,24 @@ and palette overrides.
 Enable `syntax-syntect` for `.with_syntax(...)`, `.language_from_path(...)`
 and named or custom Syntect themes.
 
-```rust
-TextArea::new(code.clone())
-    .with_syntax("rust", "base16-ocean.dark")
+```rust features=syntax-syntect
+use tui_lipan::SyntectStrategy;
 
-// With background colors
-    .with_syntax_bg("rust", "one-dark")
+let code = "fn main() {}";
+let area = TextArea::new(code).with_syntax("rust", "base16-ocean.dark");
+let colored = TextArea::new(code).with_syntax_bg("rust", "one-dark");
 
-// Auto-detect language from file path (extension/filename matching, no I/O)
-TextArea::new(code.clone())
-    .language_from_path("src/main.rs")   // resolves to "Rust"
-    .with_syntax_strategy(SyntectStrategy::default(), "Rust", "base16-ocean.dark")
-
-// Or use the free function to get the language string yourself
-if let Some(lang) = tui_lipan::language_from_path(&file_path) {
-    area = area.language(lang);
+// Resolve the language from a path without reading the file.
+let mut editor = TextArea::new(code)
+    .language_from_path("src/main.rs")
+    .with_syntax_strategy(SyntectStrategy::default(), "Rust", "base16-ocean.dark");
+if let Some(language) = tui_lipan::language_from_path("src/main.rs") {
+    editor = editor.language(language);
 }
 
-// Custom theme from file
-    .with_syntax_custom_theme_from_file("rust", "MyTheme", "/path/to/theme.tmTheme")
+let custom = editor.with_syntax_custom_theme_from_file(
+    "rust", "MyTheme", "/path/to/theme.tmTheme",
+);
 ```
 
 Built-in themes: `Catppuccin Frappe`, `Catppuccin Latte`, `Catppuccin Macchiato`, `Catppuccin Mocha`, `Dracula`, `InspiredGitHub`, `Monokai Extended`, `One Dark (Atom)`, `Solarized (dark)`, `Solarized (light)`, `base16-eighties.dark`, `base16-mocha.dark`, `base16-ocean.dark`, `base16-ocean.light`.
@@ -822,6 +842,7 @@ still using the selected syntect theme for tokenization and base styling.
 **Inline mode** (images embedded as Unicode PUA sentinels in text value):
 
 ```rust
+// Fragment. See examples/image_modes.rs.
 use tui_lipan::TextAreaImageMode;
 
 TextArea::new(self.input.clone())
@@ -839,6 +860,7 @@ Inline image placeholders can be made interactive with `on_sentinel_click`; the 
 **Attachment mode** (images in separate list, text value unchanged):
 
 ```rust
+// Fragment. See examples/messenger.rs.
 use tui_lipan::TextAreaImageMode;
 
 VStack::new()
@@ -987,6 +1009,7 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `on_scroll` | `Callback<DiffScrollEvent>` | Pane-aware scroll callback (`pane`, `ScrollEvent`, and the top line's `anchor`) |
 
 ```rust
+// Fragment. See examples/diff_hub.rs.
 let diff = DiffView::with_content(before, after)
     .mode(DiffViewMode::Split)
     .document_view(DocumentView::new("")) // backend inferred
@@ -1019,6 +1042,7 @@ soft-wrapped visual rows back into their original diff line.
 Inline review controls use stable source anchors returned by `on_line_click`:
 
 ```rust
+// Fragment. See examples/diff_inline_comments.rs.
 use tui_lipan::DiffInlineBlock;
 
 DiffView::with_content(before, after)
@@ -1082,7 +1106,7 @@ when its horizontal scrollbar is below the viewport. Dragging the scrollbar
 also leaves the other pane and inline comments in place. Set
 `DiffView::h_scrollbar(false)` before conversion to hide the bars.
 
-```rust
+```rust features=diff-view
 use tui_lipan::prelude::*;
 use tui_lipan::{DiffData, DiffInlineBlock, DiffPane};
 
@@ -1101,6 +1125,7 @@ complete click, gutter-drag range selection, focus, multiline edit, save, and
 delete flow using a real `TextArea`.
 
 ```rust
+// Fragment. See examples/diff_hub.rs.
 use tui_lipan::{DiffData, DiffPalette, DiffScrollEvent};
 
 // Efficient: build DiffData once, reuse across renders
@@ -1189,7 +1214,7 @@ TypeScript/TSX grammar.
 With `diff-view` and `syntax-lipan`, use the same strategy for both sides
 of the diff. The diff palette still controls additions and removals.
 
-```rust
+```rust features=diff-view,syntax-lipan
 use tui_lipan::{DiffView, LipanSyntax};
 
 let diff = DiffView::with_content("count = 1", "count = 2")
@@ -1203,10 +1228,10 @@ baseline and working copy. Apply edits in the update handler, then build one
 `DiffData` snapshot for the new revision. Reuse that snapshot while scrolling
 or changing the layout.
 
-```rust
+```rust features=diff-view
 use tui_lipan::{DiffData, DiffDataConfig, DiffDocument, DiffView, InvalidDiffRange};
 
-fn apply_edits(doc: &mut DiffDocument) -> Result<DiffData, InvalidDiffRange> {
+fn apply_edits(doc: &mut DiffDocument) -> std::result::Result<DiffData, InvalidDiffRange> {
     // The working copy initially contains "red\nblue\n".
     doc.replace_range(0..3, "RED")?;
     doc.replace_ranges(&[(4..8, "green"), (0..3, "gold")])?;
@@ -1330,6 +1355,7 @@ labels. Give groups with changing or identical labels distinct stable keys,
 such as `.focus_key("billing")` and `.focus_key("shipping")`.
 
 ```rust
+// Fragment. See examples/forms.rs.
 Radio::new(vec!["Option A".into(), "Option B".into(), "Option C".into()])
     .selected(self.choice)
     .layout(RadioLayout::Horizontal)
@@ -1573,8 +1599,13 @@ Interaction notes:
 `MultiSelectItem` supports optional descriptions:
 
 ```rust
-MultiSelectItem::new("Cargo.toml")
-    .description("Workspace manifest")
+use tui_lipan::{MultiSelect, MultiSelectItem};
+
+MultiSelect::new()
+    .items([MultiSelectItem::new("Cargo.toml").description("Workspace manifest")])
+    .active_symbol(Some("[x] "))
+    .unselected_symbol(Some("[ ] "))
+    .selection_symbol(Some("> "))
 ```
 
 `description_selection(false)` only affects `Above`/`Below` description lines.

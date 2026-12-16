@@ -92,11 +92,13 @@ For a changing description, let the label measure its current spans. Return
 together. A retained label reads the latest source during measurement.
 
 ```rust
-// In view()
-Text::from_source_auto(ctx.state.description.clone()).overflow(Overflow::Wrap)
+use tui_lipan::TextSource;
+
+let description = TextSource::new([Span::new("Loading…")]);
+let label = Text::from_source_auto(description.clone()).overflow(Overflow::Wrap);
 
 // In update()
-if ctx.state.description.set([Span::new("Ready\nThree files changed")]) {
+if description.set([Span::new("Ready\nThree files changed")]) {
     Update::render()
 } else {
     Update::none()
@@ -207,7 +209,7 @@ Selection and copy include the label once. The image contributes no extra text o
 
 This helper uses `markdown` and works with or without `image`.
 
-```rust
+```rust features=image,markdown
 use tui_lipan::{DocumentImage, DocumentImageResolver, DocumentView};
 
 fn article(bytes: &'static [u8]) -> DocumentView {
@@ -241,15 +243,15 @@ previews. Remove `image` to exercise the link-only build, where `p` toggles line
 
 With feature `markdown`, you can use `MarkdownFormatter`:
 
-```rust
+```rust features=markdown
 use tui_lipan::MarkdownSpacing;
 
 DocumentView::new("# Hello\n\n| A | B |\n|---|---|\n| 1 | 2 |")
     .markdown()
     .line_numbers(true)
-    .wrap(true)
+    .wrap(true);
 
-DocumentView::new(text)
+DocumentView::new("# Header\nBody")
     .markdown_spacing(MarkdownSpacing::COMPACT)
 ```
 
@@ -274,10 +276,10 @@ ships three presets:
 Override single rules with struct update syntax, for example headings that sit
 directly on their body:
 
-```rust
+```rust features=markdown
 use tui_lipan::{MarkdownSpacing, SourceSpacing};
 
-DocumentView::new(text).markdown_spacing(MarkdownSpacing {
+DocumentView::new("# Header\nBody").markdown_spacing(MarkdownSpacing {
     heading_after: SourceSpacing::Never,
     ..MarkdownSpacing::BALANCED
 })
@@ -324,8 +326,8 @@ To render mermaid fences as plain code blocks instead of diagrams, call
 `MarkdownFormatter::render_diagrams(bool)` for callers wiring a custom
 formatter. Default is `true`.
 
-```rust
-DocumentView::new(markdown_source)
+```rust features=markdown
+DocumentView::new("# Example")
     .markdown()
     .render_diagrams(false)
 ```
@@ -381,14 +383,17 @@ names its language, and a link whose text is not its URL shows the URL. The
 `TooltipConfig` sets the delay, surface and placement, so the document's
 tooltips can match the app's other `Tooltip`s:
 
-```rust
+```rust features=markdown
+use std::time::Duration;
+use tui_lipan::CodeBlockHeader;
+
 let tips = TooltipConfig::new()
     .delay(Duration::from_secs(1))
     .placement(PopoverPlacement::AboveStart)
     .container_style(Style::new().bg(Color::rgb(0x2A, 0x2A, 0x2E)))
     .padding((0, 1));
 
-DocumentView::new(text)
+DocumentView::new("# Header\nBody")
     .markdown()
     .code_block_header(CodeBlockHeader::Icon)
     .tooltips(tips)
@@ -401,11 +406,11 @@ Element styles come from `Theme::document`. Shortcuts such as
 the theme. `.doc_styles(...)` replaces every element style exactly, so empty
 fields stay empty.
 
-```rust
-use tui_lipan::DocumentStyles;
+```rust features=markdown
+use tui_lipan::{DocumentStyles, MarkdownFormatter};
 
 // Via DocumentView::doc_styles - applies to any formatter
-DocumentView::new(text)
+DocumentView::new("# Header\nBody")
     .markdown()
     .doc_styles(DocumentStyles {
         heading_styles: [
@@ -425,7 +430,7 @@ DocumentView::new(text)
     });
 
 // Via MarkdownFormatter::styles - same effect, explicit formatter path
-DocumentView::new(text)
+DocumentView::new("# Header\nBody")
     .formatter(MarkdownFormatter::default().styles(DocumentStyles {
         strong_style: Style::new().bold().fg(Color::Yellow),
         ..DocumentStyles::default()  // theme fills in the rest automatically
@@ -437,7 +442,7 @@ DocumentView::new(text)
 For a read-only source file, enable `syntax-lipan` and use `LipanSyntax` as
 the formatter for the entire document.
 
-```rust
+```rust features=syntax-lipan
 use tui_lipan::{DocumentView, LipanSyntax};
 
 let source = DocumentView::new("print(42)")
@@ -450,7 +455,7 @@ tag on each code fence. With `syntax-syntect` enabled, including when both
 features are on, `.markdown()` defaults to Syntect's `One Dark (Atom)`.
 Choose a strategy explicitly to override that default.
 
-```rust
+```rust features=markdown,syntax-lipan
 use tui_lipan::{DocumentView, LipanSyntax};
 
 let preview = DocumentView::new("```rust\nfn main() {}\n```")
@@ -472,26 +477,23 @@ Renders ASCII art as text lines, cell grids, or multi-frame sprite sheets.
 
 ### Constructors
 
-Builder fragments for each input mode follow.
+Choose the constructor that matches your input.
 
 ```rust
-// Line-based content
-AsciiCanvas::new(["Line 1", "Line 2"])
+use std::sync::Arc;
+use tui_lipan::{AsciiCanvas, AsciiCell, FrameSequence};
 
-// Cell grid
-AsciiCanvas::from_cells(width, height, cells)
-
-// Blank grid for programmatic fill
-AsciiCanvas::blank(width, height)
-
-// Generated grid
-AsciiCanvas::with_cell_fn(6, 3, |x, y| {
+let lines = AsciiCanvas::new(["Line 1", "Line 2"]);
+let cells = AsciiCanvas::from_cells(2, 1, [AsciiCell::new('A'), AsciiCell::new('B')]);
+let blank = AsciiCanvas::blank(6, 3);
+let diagonal = AsciiCanvas::with_cell_fn(6, 3, |x, y| {
     let ch = if x == y { '*' } else { '.' };
-    tui_lipan::AsciiCell::new(ch).style(Style::new().fg(Color::Cyan))
-})
+    AsciiCell::new(ch).style(Style::new().fg(Color::Cyan))
+});
 
-// Multi-frame sprite sheet
-AsciiCanvas::from_sequence(Arc::new(frame_sequence))
+fn sprite(sequence: FrameSequence) -> AsciiCanvas {
+    AsciiCanvas::from_sequence(Arc::new(sequence))
+}
 ```
 
 ### Frame Sequence API
@@ -521,20 +523,22 @@ header in `examples/rich_document.rs`.
 ### Color Remapping
 
 ```rust
-// Unified map (both fg and bg)
-let colors = seq.collect_colors();         // All unique colors, fg+bg merged
-let canvas = AsciiCanvas::from_sequence(seq)
-    .color_map(vec![
-        (colors[0], theme.highlight.fg.unwrap_or(Color::White)),
-        (colors[1], Color::hex("#3A3A3A")),
-    ]);
+use std::sync::Arc;
+use tui_lipan::{AsciiCanvas, FrameSequence};
 
-// Per-channel maps (when same hex appears in both fg and bg)
-let fg_colors = seq.collect_fg_colors();   // Unique foreground colors
-let bg_colors = seq.collect_bg_colors();   // Unique background colors
-let canvas = AsciiCanvas::from_sequence(seq)
-    .fg_color_map(vec![(fg_colors[0], Color::White)])
-    .bg_color_map(vec![(bg_colors[0], Color::Black)]);
+fn recolor(seq: Arc<FrameSequence>) -> AsciiCanvas {
+    let mut canvas = AsciiCanvas::from_sequence(seq.clone());
+    if let Some(&first) = seq.collect_colors().first() {
+        canvas = canvas.color_map(vec![(first, Color::Cyan)]);
+    }
+    if let Some(&fg) = seq.collect_fg_colors().first() {
+        canvas = canvas.fg_color_map(vec![(fg, Color::White)]);
+    }
+    if let Some(&bg) = seq.collect_bg_colors().first() {
+        canvas = canvas.bg_color_map(vec![(bg, Color::Black)]);
+    }
+    canvas
+}
 ```
 
 Per-channel maps take precedence over the unified map for their respective channel.
@@ -589,11 +593,11 @@ its measured height. By default oversized art clips.
 
 **Pixel fonts**: `Pixel` (8x8 half blocks), `PixelBold`, `Quadrant` (2×2 block mapping)
 
-```rust
+```rust features=big-text
 BigText::new()
     .text("Hello")
     .font(BigFont::AnsiShadow)
-    .style(Style::new().fg(Color::Cyan))
+    .style(Style::new().fg(Color::Cyan));
 
 // Multicolor via spans
 BigText::new()
@@ -601,7 +605,7 @@ BigText::new()
         Span::new("open").fg(Color::Cyan),
         Span::new("code").fg(Color::White),
     ])
-    .font(BigFont::Standard)
+    .font(BigFont::Standard);
 
 // Render-time gradients
 BigText::new()
@@ -641,7 +645,7 @@ the symbol width in modules, and `size()` gives the `(width, height)` cell
 footprint including the quiet zone. Both return `None` when the payload is too
 long to encode.
 
-```rust
+```rust features=qr-code
 use tui_lipan::QrEcc;
 
 QrCode::new("https://tui-lipan.dev")
@@ -665,7 +669,7 @@ all options, and falls back to empty space if no fallback was supplied. Omitting
 the budget preserves the previous encoding-only fallback. A larger declared
 budget than the actual allocation can still clip the symbol.
 
-```rust
+```rust features=qr-code
 use tui_lipan::{QrCode, Text};
 
 fn handoff(room: (u16, u16)) -> QrCode {
@@ -712,17 +716,18 @@ Otherwise, pixels with alpha below 128 stay transparent and the rest are opaque.
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 
-```rust
+```rust features=image
+use std::sync::Arc;
 use tui_lipan::ImageProtocol;
 
 Image::new("logo.png")
     .fit(ImageFit::Contain)
-    .alt("Company Logo")
+    .alt("Company Logo");
 
 // From memory
-let bytes: Arc<[u8]> = load_image_bytes();
-Image::from_bytes(bytes)
-    .protocol(ImageProtocol::Auto)
+fn logo(bytes: Arc<[u8]>) -> Image {
+    Image::from_bytes(bytes).protocol(ImageProtocol::Auto)
+}
 ```
 
 **Animation** (GIF, animated WebP, APNG): advance automatically.
@@ -773,7 +778,7 @@ composes `Image`, `AsciiCanvas` or `Text` and has no focus or input handlers.
 | `alt` | `impl Into<Arc<str>>` | Accessible name and placeholder, defaults to “Video” |
 | `cells` | `bool` | Force colored half blocks, automatic on wasm. Native text capture otherwise uses the alt label |
 
-```rust
+```rust features=image
 use lipan_media::{VideoFrame, VideoView};
 use tui_lipan::Element;
 
@@ -872,6 +877,7 @@ let chart = Chart::new()
     .viewport_start(1)
     .viewport_len(Some(3))
     .show_legend(true)
+    .legend_separator(" | ")
     .show_grid(true)
     .thresholds([ChartThreshold::new(80.0).style(Style::new().fg(Color::Red))]);
 ```

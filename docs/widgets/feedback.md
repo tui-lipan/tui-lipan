@@ -45,16 +45,21 @@ For a value the user must also adjust with the keyboard, use a [Slider](input.md
 ```rust
 use tui_lipan::ProgressZone;
 
-ProgressBar::new(0.67)
-    .progress_style(ProgressStyle::Block)
-    .show_percentage(true)
-    .filled_style(Style::new().fg(Color::Green))
-    .target(0.8)
-    .target_style(Style::new().fg(Color::Yellow))
-    .zones(vec![
-        ProgressZone::new(0.75).style(Style::new().fg(Color::Yellow)),
-        ProgressZone::new(0.90).style(Style::new().fg(Color::Red)),
-    ])
+fn upload(changed: Callback<ProgressEvent>, clicked: Callback<MouseEvent>) -> ProgressBar {
+    ProgressBar::new(0.67)
+        .progress_style(ProgressStyle::Block)
+        .show_percentage(true)
+        .filled_style(Style::new().fg(Color::Green))
+        .target(0.8)
+        .target_style(Style::new().fg(Color::Yellow))
+        .draggable(true)
+        .on_change(changed)
+        .on_click(clicked)
+        .zones(vec![
+            ProgressZone::new(0.75).style(Style::new().fg(Color::Yellow)),
+            ProgressZone::new(0.90).style(Style::new().fg(Color::Red)),
+        ])
+}
 ```
 
 ---
@@ -178,14 +183,14 @@ StatusBar::new()
     .style(Style::new().bg(Color::DarkGray))
     .left_style(Style::new().fg(Color::Green))
     .left(Text::new("MODE: NORMAL"))
-    .right(Text::new("ln 42, col 8"))
+    .right(Text::new("ln 42, col 8"));
 
 // RSX
 rsx! {
     StatusBar {
         style: Style::new().bg(Color::DarkGray),
-        left: Text { content: "Mode: Normal" }
-        right: Badge { content: "v1.0" }
+        left: Text::new("Mode: Normal"),
+        right: Badge::new("v1.0"),
     }
 }
 ```
@@ -219,6 +224,7 @@ Composable pagination controls for `PaginationState` with button-style personali
 | `on_action` | `Callback<PaginationAction>` | Emits `First/Prev/Next/Last` |
 
 ```rust
+// Fragment. See examples/pagination_composed.rs.
 use std::sync::Arc;
 use tui_lipan::PaginationButtonOverrides;
 
@@ -247,6 +253,7 @@ PaginationBar::new(self.pagination)
 For a narrow row, use the built-in page field alongside the navigation buttons.
 
 ```rust
+// Fragment. See examples/compact_navigation.rs.
 PaginationBar::new(ctx.state.pages)
     .compact(true)
     .on_action(ctx.link().callback(Msg::Navigate))
@@ -272,6 +279,7 @@ on each render to collapse a long path. For a nested trail use the space inside
 its parent. With enough room the complete path returns.
 
 ```rust
+// Fragment. See examples/compact_navigation.rs.
 Breadcrumb::new()
     .segments(["Home", "Projects", "Archives", "Research", "Notes"])
     .overflow_menu(ctx.viewport().w)
@@ -342,7 +350,7 @@ Badge::new("New")
     .cap(CapStyle::Round)
     .cap_behind(Color::DarkGray)
     .position(BadgePosition::TopEnd)
-    .child(button_element)
+    .child(Button::new("Inbox"))
 ```
 
 `Round` and `Arrow` require a Powerline/Nerd Font. Call `CapStyle::Round.font_safe()` or `CapStyle::Arrow.font_safe()` to
