@@ -60,7 +60,7 @@ fn rasterize_gantt_contains_labels_bars_and_milestone() {
             .task(
                 GanttTask::new("Design")
                     .id("design")
-                    .start_date("2026-01-01")
+                    .start_date(crate::GanttDate::new(2026, 1, 1))
                     .duration_days(2)
                     .done(),
             )
@@ -92,7 +92,7 @@ fn rasterize_gantt_uses_distinct_theme_derived_status_shades() {
             .task(
                 GanttTask::new("Pending")
                     .id("pending")
-                    .start_date("2026-01-01")
+                    .start_date(crate::GanttDate::new(2026, 1, 1))
                     .duration_days(1),
             )
             .task(

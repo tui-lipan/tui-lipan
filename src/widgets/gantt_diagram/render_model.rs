@@ -258,7 +258,7 @@ mod tests {
                 .task(
                     GanttTask::new("Design")
                         .id("design")
-                        .start_date("2026-01-01")
+                        .start_date(crate::GanttDate::new(2026, 1, 1))
                         .duration_days(2)
                         .done(),
                 )

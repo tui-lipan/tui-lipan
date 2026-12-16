@@ -96,15 +96,14 @@ impl GanttTask {
         self
     }
 
-    /// Parse an untrusted date without invoking the literal conversion.
+    /// Parse and set a date from text, returning an error for invalid dates.
     pub fn try_start_date(self, date: impl AsRef<str>) -> Result<Self, GanttError> {
         Ok(self.start_date(GanttDate::parse_ymd(date.as_ref())?))
     }
 
-    /// Set a date or a known-valid date literal. Invalid strings panic.
-    /// Use [Self::try_start_date] for user input.
-    pub fn start_date(mut self, date: impl Into<GanttDate>) -> Self {
-        self.start = Some(GanttTaskStart::Date(date.into()));
+    /// Set a typed start date. Use [Self::try_start_date] to parse text.
+    pub fn start_date(mut self, date: GanttDate) -> Self {
+        self.start = Some(GanttTaskStart::Date(date));
         self
     }
 

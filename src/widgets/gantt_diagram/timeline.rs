@@ -8,6 +8,7 @@ use std::sync::Arc;
 use super::{GanttDate, GanttSpec, GanttTask, GanttTaskStart};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GanttError {
     InvalidDate(String),
     InvalidTaskId(Arc<str>),
@@ -142,11 +143,11 @@ impl FromStr for GanttDate {
     }
 }
 
-impl From<&str> for GanttDate {
-    fn from(value: &str) -> Self {
-        value
-            .parse()
-            .unwrap_or_else(|_| panic!("invalid Gantt date literal '{value}'"))
+impl TryFrom<&str> for GanttDate {
+    type Error = GanttError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::parse_ymd(value)
     }
 }
 
@@ -348,7 +349,7 @@ mod tests {
                 .task(
                     GanttTask::new("Design")
                         .id("design")
-                        .start_date("2026-01-01")
+                        .start_date(crate::GanttDate::new(2026, 1, 1))
                         .duration_days(3),
                 )
                 .task(

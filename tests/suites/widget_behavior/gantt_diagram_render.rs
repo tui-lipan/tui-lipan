@@ -22,7 +22,7 @@ impl Component for SampleGanttDiagram {
                     .task(
                         GanttTask::new("Design")
                             .id("a1")
-                            .start_date("2026-05-01")
+                            .start_date(tui_lipan::GanttDate::new(2026, 5, 1))
                             .duration_days(3)
                             .done(),
                     )

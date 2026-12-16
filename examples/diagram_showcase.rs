@@ -576,7 +576,7 @@ fn gantt_tab() -> Element {
                 .task(
                     GanttTask::new("Research")
                         .id("research")
-                        .start_date("2026-06-01")
+                        .start_date(tui_lipan::GanttDate::new(2026, 6, 1))
                         .duration_days(4)
                         .done(),
                 )
@@ -635,7 +635,7 @@ fn gantt_tab() -> Element {
                 .task(
                     GanttTask::new("Prototype")
                         .id("prototype")
-                        .start_date("2026-07-01")
+                        .start_date(tui_lipan::GanttDate::new(2026, 7, 1))
                         .duration_days(14)
                         .done(),
                 )

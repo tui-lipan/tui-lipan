@@ -399,6 +399,14 @@ fn themes_and_named_relationships_reach_cells_and_semantics() {
 #[test]
 fn schedule_checks_input_and_revalidates_public_fields_before_paint() {
     assert!(GanttDate::try_new(2000, 2, 29).is_ok());
+    assert_eq!(
+        GanttDate::try_from("2000-02-29").unwrap(),
+        GanttDate::new(2000, 2, 29)
+    );
+    assert!(matches!(
+        GanttDate::try_from("1900-02-29"),
+        Err(GanttError::InvalidDate(_))
+    ));
     assert!(GanttDate::try_new(1900, 2, 29).is_err());
     assert!(GanttTask::new("x").try_start_date("garbage").is_err());
     let spec = |task| GanttSpec::new().section(GanttSection::new("Team").task(task));
@@ -528,9 +536,11 @@ fn imported_dependency_chains_are_stack_safe_and_overflow_is_reported() {
                 .after((i - 1).to_string()),
         );
     }
-    section
-        .tasks
-        .push(GanttTask::new("First").id("0").start_date("2024-01-01"));
+    section.tasks.push(
+        GanttTask::new("First")
+            .id("0")
+            .start_date(tui_lipan::GanttDate::new(2024, 1, 1)),
+    );
     assert!(GanttSpec::new().section(section).validate().is_ok());
     let last = GanttTask::new("Last")
         .id("last")

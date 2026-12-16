@@ -483,7 +483,7 @@ GanttDiagram::new()
             .task(
                 GanttTask::new("Design")
                     .id("a1")
-                    .start_date("2026-05-01")
+                    .start_date(tui_lipan::GanttDate::new(2026, 5, 1))
                     .duration_days(3)
                     .done(),
             )
@@ -502,9 +502,11 @@ GanttDiagram::new()
 
 `GanttTask::after(id)` starts a task at the exclusive end of the referenced task.
 Use `GanttDate::try_new(year, month, day)` for numbers, `GanttDate::parse_ymd(text)`
-or `GanttTask::try_start_date(text)` for user input. The existing `start_date("2026-05-01")`
-literal conversion panics on malformed strings. The const `GanttDate::new` is
-unchecked. Call `date.validate()` after editing public fields.
+or `GanttTask::try_start_date(text)` for user input.
+When upgrading, replace `task.start_date(text)` with `task.try_start_date(text)?`
+and `GanttDate::from(text)` with `GanttDate::try_from(text)?`. Handle invalid
+task IDs, durations and overflow in matches on `GanttError` and add a wildcard
+arm for future errors. The const `GanttDate::new` is unchecked. Call `date.validate()` after editing public fields.
 
 ```rust
 use tui_lipan::{GanttDiagram, GanttError, GanttSection, GanttTask};
