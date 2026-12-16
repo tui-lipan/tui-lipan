@@ -12,7 +12,9 @@ use std::{
 use serde_json::{Value, json};
 use tui_lipan::{McpDecision, McpPolicy, McpRequest, SemanticAction, prelude::*};
 
-struct Demo;
+struct Demo {
+    private_dialogs: bool,
+}
 
 #[derive(Default)]
 struct State {
@@ -56,6 +58,24 @@ impl Component for Demo {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
+        if self.private_dialogs {
+            return VStack::new()
+                .child(
+                    Modal::new()
+                        .title("secret title")
+                        .child(Text::new("secret body").automation_id("body"))
+                        .automation_id("dialog")
+                        .sensitive_value(true),
+                )
+                .child(
+                    Modal::new()
+                        .title("hidden title")
+                        .child(Text::new("hidden body").automation_id("hidden-body"))
+                        .automation_id("hidden")
+                        .semantic_hidden(),
+                )
+                .into();
+        }
         let forbidden = ctx.link().callback(|_| Msg::Forbidden);
         VStack::new()
             .child(Text::new(ctx.state.log.clone()).automation_id("log"))
@@ -148,10 +168,21 @@ fn run_app(mode: &str) {
         .approve_with(approve);
     let app = match mode {
         "empty" => App::new().mcp(McpPolicy::default()),
+        "dialogs" => App::new().mcp(
+            McpPolicy::new()
+                .expose("dialog")
+                .expose("body")
+                .expose("hidden")
+                .expose("hidden-body"),
+        ),
         "developer" => App::new(),
         _ => App::new().mcp(policy),
     };
-    app.mount(Demo).run().unwrap();
+    app.mount(Demo {
+        private_dialogs: mode == "dialogs",
+    })
+    .run()
+    .unwrap();
 }
 
 struct AppChild(Child);
@@ -208,14 +239,18 @@ fn raw(path: &Path, command: &str) -> (String, String) {
     (header, String::from_utf8(data).unwrap())
 }
 
-fn bridge(path: &Path, messages: &[Value]) -> Vec<Value> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tui-lipan-mcp"))
+fn open_bridge(path: &Path) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_tui-lipan-mcp"))
         .env_clear()
         .arg(path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .unwrap();
+        .unwrap()
+}
+
+fn bridge(path: &Path, messages: &[Value]) -> Vec<Value> {
+    let mut child = open_bridge(path);
     let mut stdin = child.stdin.take().unwrap();
     for message in messages {
         writeln!(stdin, "{message}").unwrap();
@@ -255,7 +290,7 @@ fn live_mcp() {
     }
     let dir = private_dir();
     let path = dir.path().join("app.sock");
-    let _app = start(dir.path(), "restricted");
+    let app = start(dir.path(), "restricted");
     // Wait for the first reply, including the chmod after bind, before checking the mode.
     assert!(raw(&path, "ping").0.contains(" ok "));
     assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
@@ -353,7 +388,28 @@ fn live_mcp() {
     assert_eq!(control(&after, "mark")["checked"], "True");
     assert_eq!(control(&after, "mark")["focused"], true);
 
-    for mode in ["empty", "developer"] {
+    // Keep a client alive across a restart. A failed action has an unknown
+    // outcome, so only a new request may open and negotiate a new connection.
+    let mut live = AppChild(open_bridge(&path));
+    let mut input = live.0.stdin.take().unwrap();
+    let mut output = BufReader::new(live.0.stdout.take().unwrap()).lines();
+    writeln!(input, "{init}\n{ready}").unwrap();
+    assert!(output.next().unwrap().unwrap().contains("serverInfo"));
+    let mut send = |request: Value| -> Value {
+        writeln!(input, "{request}").unwrap();
+        serde_json::from_str(&output.next().unwrap().unwrap()).unwrap()
+    };
+    inspect(&send(call(1, "lipan_inspect", json!({}))));
+    drop(app);
+    std::fs::remove_file(&path).unwrap();
+    let _fresh = start(dir.path(), "restricted");
+    let failed = send(call(2, "lipan_act", json!({"action":"click","id":"save"})));
+    assert_eq!(failed["result"]["isError"], true);
+    let fresh = inspect(&send(call(3, "lipan_inspect", json!({}))));
+    assert_eq!(control(&fresh, "log")["name"], "");
+    drop(live);
+
+    for mode in ["empty", "dialogs", "developer"] {
         let private = private_dir();
         let _child = start(private.path(), mode);
         let socket = private.path().join("app.sock");
@@ -367,6 +423,11 @@ fn live_mcp() {
         );
         if mode == "empty" {
             assert_eq!(inspect(&replies[1])["controls"], json!([]));
+        } else if mode == "dialogs" {
+            assert_eq!(
+                inspect(&replies[1])["controls"],
+                json!([{"id":"dialog", "redacted":true}])
+            );
         } else {
             assert_eq!(replies[1]["result"]["isError"], true);
             assert!(raw(&socket, "keys").1.contains("internal"));

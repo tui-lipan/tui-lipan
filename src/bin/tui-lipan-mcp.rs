@@ -29,6 +29,11 @@ mod server {
     const MAX_LINE: usize = 65536;
     const VERSION: &str = "2025-11-25";
 
+    enum ExchangeError {
+        Disconnected,
+        Rejected(&'static str),
+    }
+
     struct Socket {
         stream: BufReader<UnixStream>,
         sequence: u64,
@@ -44,53 +49,58 @@ mod server {
                 stream: BufReader::new(stream),
                 sequence: 0,
             };
-            let hello: Value = serde_json::from_slice(&socket.exchange("hello").ok()?).ok()?;
+            let hello: Value = serde_json::from_str(&socket.exchange("hello").ok()?).ok()?;
             (hello["protocol"] == 1 && hello["mcp"] == 1).then_some(socket)
         }
 
-        fn exchange(&mut self, command: &str) -> Result<Vec<u8>, &'static str> {
-            const UNKNOWN: &str = "Control connection failed. Check the app before retrying.";
+        fn exchange(&mut self, command: &str) -> Result<String, ExchangeError> {
+            use ExchangeError::{Disconnected, Rejected};
             self.sequence += 1;
             let id = format!("mcp-{}-{}", std::process::id(), self.sequence);
             let request = format!("tui-lipan/1 {id} 5000 {command}\n");
             if request.len() > MAX_LINE {
-                return Err("Request too large");
+                return Err(Rejected("Request too large"));
             }
             self.stream
                 .get_mut()
                 .write_all(request.as_bytes())
-                .map_err(|_| UNKNOWN)?;
+                .map_err(|_| Disconnected)?;
             let mut header = String::new();
             self.stream
                 .by_ref()
                 .take(256)
                 .read_line(&mut header)
-                .map_err(|_| UNKNOWN)?;
+                .map_err(|_| Disconnected)?;
             let parts: Vec<_> = header.split_whitespace().collect();
             let ["tui-lipan/1", reply_id, status, code, size] = parts.as_slice() else {
-                return Err(UNKNOWN);
+                return Err(Disconnected);
             };
             if !header.ends_with('\n') || *reply_id != id {
-                return Err(UNKNOWN);
+                return Err(Disconnected);
             }
             let size = size
                 .parse::<usize>()
                 .ok()
                 .filter(|n| *n <= 16 * 1024 * 1024)
-                .ok_or(UNKNOWN)?;
+                .ok_or(Disconnected)?;
             let mut data = vec![0; size];
-            self.stream.read_exact(&mut data).map_err(|_| UNKNOWN)?;
+            self.stream
+                .read_exact(&mut data)
+                .map_err(|_| Disconnected)?;
             match (*status, *code) {
-                ("ok", "-") => Ok(data),
-                ("err", "APPROVAL_REQUIRED") => {
-                    Err("Local approval required. Ask the operator before retrying.")
-                }
-                ("err", "DENIED") => Err("Action denied by the application"),
-                ("err", "UNAVAILABLE") => Err("Target or operation unavailable"),
-                ("err", "AMBIGUOUS_NAME") => Err("Ambiguous name. Use the exposed id."),
-                ("err", "INVALID_ARGUMENTS") => Err("Invalid action arguments"),
-                ("err", "RESPONSE_TOO_LARGE") => Err("Inspection exceeds the response limit"),
-                _ => Err(UNKNOWN),
+                ("ok", "-") => String::from_utf8(data).map_err(|_| Disconnected),
+                ("err", code) => Err(Rejected(match code {
+                    "APPROVAL_REQUIRED" => {
+                        "Local approval required. Ask the operator before retrying."
+                    }
+                    "DENIED" => "Action denied by the application",
+                    "UNAVAILABLE" => "Target or operation unavailable",
+                    "AMBIGUOUS_NAME" => "Ambiguous name. Use the exposed id.",
+                    "INVALID_ARGUMENTS" => "Invalid action arguments",
+                    "RESPONSE_TOO_LARGE" => "Inspection exceeds the response limit",
+                    _ => "Control request failed. Check the app before retrying.",
+                })),
+                _ => Err(Disconnected),
             }
         }
     }
@@ -172,7 +182,16 @@ mod server {
                 .socket
                 .as_mut()
                 .ok_or("No restricted MCP socket. Check App::mcp and the path.")?;
-            String::from_utf8(socket.exchange(command)?).map_err(|_| "Invalid control response")
+            match socket.exchange(command) {
+                Ok(data) => Ok(data),
+                Err(ExchangeError::Rejected(message)) => Err(message),
+                Err(ExchangeError::Disconnected) => {
+                    // The app may already have processed this action. Never replay it.
+                    // Negotiate a fresh restricted connection on the next request.
+                    self.socket = None;
+                    Err("Control connection failed. Check the app before retrying.")
+                }
+            }
         }
 
         fn request(&mut self, method: &str, params: &Value) -> Result<Value, (i32, &'static str)> {

@@ -356,7 +356,9 @@ Unlisted IDs, unnamed internal children, announcements and other UI stay
 private. Use `.expose` for read-only access. The caller sees the accessible
 name, role, public value, state and available actions. A masked control or
 one marked `.sensitive_value(true)` reports only its ID and `redacted: true`.
-It accepts no actions and its semantic descendants are omitted. Use public
+It accepts no actions and its semantic descendants are omitted. A modal keeps
+these protections when it moves into an overlay. A `semantic_hidden()` modal
+and its contents stay out of the inspection result. Use public
 IDs and labels. Keep secrets out of other exposed text, including status
 messages. Omitting a control from the policy preserves local accessibility.
 
@@ -402,7 +404,9 @@ It handles one request at a time. The bridge negotiates `hello` on the
 existing control socket and requires `"mcp":1`. Its only app requests are
 `mcp inspect` and `mcp act <JSON>`, with a five-second deadline. Stdio lines
 and socket requests are limited to 64 KiB, socket replies to 16 MiB. Check the
-app before retrying an action after a timeout or connection failure.
+app before retrying an action after a timeout or connection failure. The bridge
+never retries an action automatically. After a disconnect, the next request
+opens a new connection and checks that the socket still runs in restricted mode.
 
 The runner enforces the policy for every connection, including direct socket
 clients. Scripts, key injection, highlights, snapshots, checkpoints and quit

@@ -524,7 +524,19 @@ pub(crate) fn project_semantic_tree(
     {
         children.push(root);
     }
-    for overlay in tree.overlay_roots() {
+    'overlays: for overlay in tree.overlay_roots() {
+        // Hoisting removes the placeholder and its ancestors from the semantic path.
+        // Keep their privacy flags even when the overlay supplies its own identity.
+        let mut parent = tree.node(overlay.id).parent;
+        let mut sensitive = false;
+        while let Some(id) = parent.filter(|&id| tree.is_valid(id)) {
+            let ancestor = tree.node(id);
+            if ancestor.semantic_hidden {
+                continue 'overlays;
+            }
+            sensitive |= ancestor.semantic_value_sensitive;
+            parent = ancestor.parent;
+        }
         if let Some(mut node) = project_node(
             tree,
             overlay.id,
@@ -538,6 +550,10 @@ pub(crate) fn project_semantic_tree(
         ) {
             if let Some(placeholder) = hoisted_portal_placeholder(tree, overlay.id) {
                 inherit_portal_semantics(&mut node, tree.node(overlay.id), tree.node(placeholder));
+            }
+            if sensitive {
+                node.value = Some(SemanticValue::redacted(ValueSensitivity::Sensitive));
+                node.text = None;
             }
             children.push(node);
         }
