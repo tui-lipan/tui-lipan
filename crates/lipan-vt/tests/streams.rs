@@ -56,12 +56,13 @@ fn synchronized_output_and_alternate_screen_survive_host_timeout() {
     let mut term = Terminal::new(2, 8, 2);
     term.feed(b"one\r\ntwo\r\nthree");
     assert_eq!(term.history_size(), 1);
-    term.feed(b"\x1b[?1049h\x1b[H\x1b[?2026hhello\x1b[6n");
+    term.feed(b"\x1b[?1049h\x1b[H\x1b[?2026hhello\x1b[6n\x1b[?2026$p");
     assert!(term.is_alternate_screen());
     assert!(term.sync_pending());
     let mut replies = Vec::new();
     term.flush_sync(|reply| replies.extend_from_slice(reply));
-    assert_eq!(replies, b"\x1b[1;6R");
+    assert_eq!(replies, b"\x1b[1;6R\x1b[?2026;1$y");
+    assert!(!term.sync_pending());
     assert_eq!(term.text(), "hello\n");
     term.feed(b"\x1b[?1049l");
     assert_eq!(term.text(), "one\ntwo\nthree");
@@ -154,6 +155,80 @@ fn split_colors_survive_an_edit_and_unicode_reflow() {
         assert_eq!(cells[3].foreground(), CellColor::Indexed(42));
         assert_eq!(cells[3].background(), CellColor::Rgb(1, 2, 3));
         assert!(cells[5].attributes().contains(CellAttrs::WIDE_CHAR_SPACER));
+    }
+}
+
+#[test]
+fn synchronized_output_ends_at_the_first_reset_containing_mode_2026() {
+    for end in [
+        b"\x1b[?2026;25l".as_slice(),
+        b"\x1b[?25;02026l",
+        b"\x1b[?25;2026;7l",
+    ] {
+        let input = [
+            b"\x1b[?2026hA\x1b[?2026$p".as_slice(),
+            end,
+            b"B\x1b[6n\x1b[?2026$p",
+        ]
+        .concat();
+        for chunk in 1..=input.len() {
+            let mut term = Terminal::new(4, 4, 0);
+            let mut replies = Vec::new();
+            for part in input.chunks(chunk) {
+                term.feed_with(part, |r| replies.extend_from_slice(r));
+            }
+            assert!(!term.sync_pending(), "end={end:?}, chunk={chunk}");
+            assert_eq!(term.text(), "AB\n\n\n");
+            assert!(!term.cursor().visible);
+            assert_eq!(replies, b"\x1b[?2026;1$y\x1b[1;3R\x1b[?2026;2$y");
+        }
+    }
+}
+
+#[test]
+fn reset_discards_the_held_screen_and_releases_later_input() {
+    let input = b"\x1b[?2026hArchived\x1bcB\x1b[6n";
+    for cut in 0..=input.len() {
+        let mut term = Terminal::new(1, 10, 0);
+        let mut replies = Vec::new();
+        for part in [&input[..cut], &input[cut..]] {
+            term.feed_with(part, |r| replies.extend_from_slice(r));
+        }
+        assert!(!term.sync_pending(), "cut {cut}");
+        assert_eq!(term.text(), "B");
+        assert_eq!(replies, b"\x1b[1;2R");
+    }
+}
+
+#[test]
+fn unrelated_and_cancelled_resets_leave_synchronized_output_pending() {
+    let mut term = Terminal::new(1, 8, 0);
+    term.feed(b"\x1b[?2026hA\x1b[?12026;25l\x1b[2026l\x1b[?2026;25\x18l");
+    assert!(term.sync_pending());
+    assert_eq!(term.text(), "");
+    let mut replies = Vec::new();
+    term.feed_with(b"\x1b[?2026$p\x1b[?2026l", |r| replies.extend_from_slice(r));
+    assert_eq!(replies, b"\x1b[?2026;1$y");
+    assert_eq!(term.text(), "Al");
+}
+
+#[test]
+fn cursor_color_changes_damage_the_visible_cursor_cell() {
+    let mut term = Terminal::new(2, 6, 0);
+    term.feed(b"abc");
+    term.take_damage();
+    for change in [b"\x1b]12;#12ab34\x07".as_slice(), b"\x1b]112\x07"] {
+        term.feed(change);
+        assert_eq!(
+            term.take_damage(),
+            TerminalDamage::Rows(vec![lipan_vt::DamagedRow {
+                row: 0,
+                left: 3,
+                right: 3
+            }])
+        );
+        term.feed(change);
+        assert_eq!(term.take_damage(), TerminalDamage::None);
     }
 }
 

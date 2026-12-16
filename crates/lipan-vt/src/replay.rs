@@ -26,10 +26,12 @@ pub fn write_grid_repaint<E: TerminalEngine, W: Write>(
     let start = if include_scrollback { 0 } else { history };
     let end = history + engine.screen_lines();
     writer.write_all(b"\x1b[0m\x1b[H")?;
-    if include_scrollback {
+    if include_scrollback || !engine.modes().contains(ModeFlags::ALT_SCREEN) {
+        // Tab stops belong to the terminal, including viewport-only replay.
         write_tabs(engine, writer)?;
-    }
-    if !include_scrollback && engine.modes().contains(ModeFlags::ALT_SCREEN) {
+    } else {
+        // Switching screens can copy the primary pen. SGR 0 does not close OSC 8.
+        write_replay_hyperlink::<_, E::Link>(writer, None)?;
         // The receiving engine may fill the alternate grid with the primary
         // cursor's background on DECSET 1049, whichever engine exported it.
         // Clear it after SGR 0 so omitted blanks keep the default background,
@@ -87,7 +89,8 @@ pub fn write_grid_repaint<E: TerminalEngine, W: Write>(
         let row = engine.row(absolute);
         let cells = row.cells();
         let wrapline = row.wrapped();
-        let erased_wrap = pending_padding && commit_erased_wrap(writer, cells, &mut style)?;
+        let erased_wrap =
+            pending_padding && commit_edited_wrap(writer, cells, &mut style, hyperlink.as_ref())?;
         pending_padding = false;
         // Columns to print again after the row to recreate its wrap flag.
         let mut rewrap = 0;
@@ -119,15 +122,7 @@ pub fn write_grid_repaint<E: TerminalEngine, W: Write>(
                 write!(writer, "\x1b[1;{}r\x1b[{y};1H", y - 1)?;
             } else if absolute + 1 < end {
                 // A leading spacer is padding, not the end of a cluster.
-                finish_cluster = cells
-                    .iter()
-                    .rev()
-                    .find(|c| !c.attrs().contains(CellAttrs::WIDE_CHAR_SPACER))
-                    .is_some_and(|c| {
-                        c.zerowidth().last() == Some(&'\u{200d}')
-                            || matches!(c.ch(), '\u{1f1e6}'..='\u{1f1ff}')
-                                && c.zerowidth().is_empty()
-                    });
+                finish_cluster = ends_open_cluster(cells);
             }
         }
         // Autowrap at the bottom creates a new row using the background of
@@ -156,7 +151,10 @@ pub fn write_grid_repaint<E: TerminalEngine, W: Write>(
                     col + 1
                 })
         };
-        for col in (0..end_col).chain(0..rewrap) {
+        for (col, row) in (0..end_col)
+            .map(|col| (col, cells))
+            .chain((rewrap > 0).then_some((0, &cells[..rewrap])))
+        {
             let cell = &cells[col];
             if cell.attrs().contains(CellAttrs::WIDE_CHAR_SPACER) {
                 continue;
@@ -198,10 +196,11 @@ pub fn write_grid_repaint<E: TerminalEngine, W: Write>(
             if narrow_margin {
                 writer.write_all(b"\x1b[?7l")?;
             }
-            write_row_cell(
+            used_saved_cursor |= write_row_cell(
                 writer,
-                cell,
-                clustered == Some(true) && follows_joiner(&cells[..col]),
+                row,
+                col,
+                clustered == Some(true),
                 erased_wrap && col == 0,
             )?;
             if narrow_margin {
@@ -333,17 +332,11 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
         let row = source.row(absolute);
         let cells = row.cells();
         let wrapline = row.wrapped();
-        let erased_wrap = pending_padding && commit_erased_wrap(writer, cells, &mut style)?;
+        let erased_wrap =
+            pending_padding && commit_edited_wrap(writer, cells, &mut style, hyperlink.as_ref())?;
         pending_padding = false;
         if wrapline {
-            finish_cluster = cells
-                .iter()
-                .rev()
-                .find(|c| !c.attrs().contains(CellAttrs::WIDE_CHAR_SPACER))
-                .is_some_and(|c| {
-                    c.zerowidth().last() == Some(&'\u{200d}')
-                        || matches!(c.ch(), '\u{1f1e6}'..='\u{1f1ff}') && c.zerowidth().is_empty()
-                });
+            finish_cluster = ends_open_cluster(cells);
         }
         // On a 1-row scratch receiver every row after row 0 wraps at the bottom row, creating a
         // new row filled with its first glyph's background color.
@@ -403,8 +396,9 @@ pub(super) fn write_history_repaint<S: HistoryReplaySource, W: Write>(
             }
             write_row_cell(
                 writer,
-                cell,
-                clustered == Some(true) && follows_joiner(&cells[..col]),
+                cells,
+                col,
+                clustered == Some(true),
                 erased_wrap && col == 0,
             )?;
             if narrow_margin {
@@ -628,6 +622,11 @@ pub fn write_cursor<E: TerminalEngine, W: Write>(
         }
         saved.charsets.reset(writer)?;
     }
+    if engine.alt_keeps_saved() && engine.saved_cursor().is_none() {
+        // The compatibility 1049 after mode 47 saved a copy of the
+        // primary cursor. An untouched alternate DECRC must go home.
+        writer.write_all(b"\x1b[H\x1b7")?;
+    }
     // Avoid restricting or shifting the alternate grid during its repaint.
     let active_modes = state.as_ref().filter(|_| visible);
     if let Some(s) = active_modes {
@@ -705,6 +704,10 @@ fn write_pending<W: Write>(
     // Preserve structural padding and HT annotations that printing a space
     // would destroy. Never write an orphaned wide lead at the final column.
     if cell.attrs().intersects(CellAttrs::SPACERS) || cell.ch() == '\t' || (wide && start == last) {
+        return Ok(false);
+    }
+    // Redrawing this indicator would join it to the previous one.
+    if modes.is_some() && wide_indicator(cell) && follows_indicator(cells, start) {
         return Ok(false);
     }
     let width_mismatch = (cell.ch().width() == Some(2)) != (start != last);
@@ -1036,17 +1039,21 @@ fn follows_joiner(before: &[impl CellRead]) -> bool {
         .is_some_and(|c| c.zerowidth().last() == Some(&'\u{200d}'))
 }
 
-// After erasing the first glyph of a continuation, its previous row may
-// still end one column short. Recreate that wrap using the padding's pen,
-// then erase the temporary glyph and any background from scrolling.
-fn commit_erased_wrap(
+// A later edit can replace the glyph that produced the previous
+// row's padding. Recreate that wrap using the padding's original pen
+// and link before changing either for the replacement glyph.
+fn commit_edited_wrap<C: CellRead>(
     writer: &mut impl Write,
-    cells: &[impl CellRead],
+    cells: &[C],
     style: &mut ReplayStyle,
+    hyperlink: Option<&C::Link>,
 ) -> io::Result<bool> {
-    if cells
-        .first()
-        .is_none_or(|cell| cell.attrs().contains(CellAttrs::WIDE_CHAR))
+    let Some(first) = cells.first() else {
+        return Ok(false);
+    };
+    if first.attrs().contains(CellAttrs::WIDE_CHAR)
+        && first.hyperlink().as_ref() == hyperlink
+        && ReplayStyle::of_cell(first) == *style
     {
         return Ok(false);
     }
@@ -1059,19 +1066,72 @@ fn commit_erased_wrap(
     Ok(true)
 }
 
+fn ends_open_cluster(cells: &[impl CellRead]) -> bool {
+    cells
+        .iter()
+        .rev()
+        .find(|c| !c.attrs().contains(CellAttrs::WIDE_CHAR_SPACER))
+        .is_some_and(|c| c.zerowidth().last() == Some(&'\u{200d}') || unpaired_indicator(c))
+}
+
+fn wide_indicator(cell: &impl CellRead) -> bool {
+    matches!(cell.ch(), '\u{1f1e6}'..='\u{1f1ff}') && cell.attrs().contains(CellAttrs::WIDE_CHAR)
+}
+
+pub(super) fn unpaired_indicator(cell: &impl CellRead) -> bool {
+    wide_indicator(cell) && cell.zerowidth().is_empty()
+}
+
+fn follows_indicator(cells: &[impl CellRead], col: usize) -> bool {
+    col >= 2 && unpaired_indicator(&cells[col - 2])
+}
+
+/// Returns whether painting this cell used the saved cursor.
 fn write_row_cell<W: Write>(
     writer: &mut W,
-    cell: &impl CellRead,
-    separate: bool,
+    cells: &[impl CellRead],
+    col: usize,
+    clustered: bool,
     erased_wrap: bool,
-) -> io::Result<()> {
+) -> io::Result<bool> {
+    let cell = &cells[col];
     let ch = if cell.ch() == '\t' { ' ' } else { cell.ch() };
     if erased_wrap && ch == ' ' && cell.zerowidth().is_empty() {
         // Restore the erase background without printing a replacement
         // space, which would turn the preceding padding into a real cell.
-        return writer.write_all(b"\x1b[X\x1b[C");
+        writer.write_all(b"\x1b[X\x1b[C")?;
+        return Ok(false);
     }
-    write_cell_text(writer, cell, ch, separate)
+    // Each independent indicator needs mode 2027 for its two columns,
+    // but two successive indicators in that mode would form one flag.
+    let indicator = clustered && wide_indicator(cell);
+    if indicator && cell.zerowidth().is_empty() && cells.get(col + 2).is_some_and(wide_indicator) {
+        writer.write_all("界".as_bytes())?;
+        return Ok(false);
+    }
+    write_cell_text(writer, cell, ch, clustered && follows_joiner(&cells[..col]))?;
+    if !indicator || !follows_indicator(cells, col) {
+        return Ok(false);
+    }
+    // Fill the reserved columns from right to left, saving the final
+    // pen and pending wrap. A real flag stays together in one cell.
+    writer.write_all(b"\x1b7")?;
+    let mut style = ReplayStyle::of_cell(cell);
+    let mut pos = col;
+    while follows_indicator(cells, pos) {
+        pos -= 2;
+        let earlier = &cells[pos];
+        write!(writer, "\x1b[{}G", pos + 1)?;
+        let next = ReplayStyle::of_cell(earlier);
+        if next != style {
+            next.transition(style, writer)?;
+            style = next;
+        }
+        write_replay_hyperlink(writer, earlier.hyperlink().as_ref())?;
+        write_cell_text(writer, earlier, earlier.ch(), false)?;
+    }
+    writer.write_all(b"\x1b8")?;
+    Ok(true)
 }
 
 fn write_cell_text<W: Write>(

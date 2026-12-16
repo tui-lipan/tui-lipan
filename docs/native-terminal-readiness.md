@@ -7,7 +7,9 @@ selectable for comparison and rollback. A change to the default affects
 applications that never select a specific engine.
 
 The [independent audit of Native](terminal/experiments/native-correctness-audit.md)
-includes failing reconnect, resize and redraw probes for the next candidate.
+records the original reconnect, resize and redraw failures. See the
+[repair results](terminal/experiments/native-replay-repairs.md) for the same
+inputs on the corrected implementation and the remaining limits.
 
 ## Proposed release gates
 

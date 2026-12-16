@@ -133,6 +133,10 @@ impl ProgramModes {
         self.modify_other_keys
     }
 
+    pub(super) fn saved_tracking(self) -> Option<u16> {
+        self.saved
+    }
+
     /// The mouse mode in effect as its [`ModeFlags`] bit, or none.
     pub fn flags(self) -> ModeFlags {
         match self.mode {

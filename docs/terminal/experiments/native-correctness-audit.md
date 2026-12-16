@@ -13,6 +13,8 @@ Linux with Rust 1.96.1 and compared their output. Live tests used the
 This audit covers correctness and memory. It does not qualify performance
 or other platforms.
 
+The [repair report](native-replay-repairs.md) reruns these probes on the corrected implementation.
+
 ## Reproduce the differences
 
 Sizes below are **rows × columns**. Use a fresh Native `TerminalScreen` with

@@ -998,8 +998,15 @@ keyboard flags. Replay preserves G0/G1 line drawing designations and the active 
 the current cursor and the cursor saved with DECSC. A child can continue drawing a border after
 the client reconnects or restores the saved cursor with DECRC.
 
-The receiver lands on the live view. Cursor style, exact Kitty keyboard stack depth, and the
-display offset are outside the replay contract. Cross-engine restoration can lose tab stops or
+When both ends use the updated Native engine, replay also preserves the last graphic
+used by REP, saved private modes, the Kitty keyboard stack and retained mode 47
+contents. This applies to both full and viewport replay. A private, bounded DCS
+restores the REP register and origin flag after painting. Older receivers and
+other engines may ignore it. Keep both ends on the same revision when the
+first command after reconnect depends on this state.
+
+The receiver lands on the live view. Cursor style, exact Kitty keyboard stack depth
+across engines, and the display offset are outside the replay contract. Cross-engine restoration can lose tab stops or
 custom scrolling regions (Native restores both). This is the seeding mechanism a terminal host uses
 to bring a newly attached client up to date with a live terminal it does not own directly.
 
@@ -1812,10 +1819,13 @@ Native accepts a limited [DEC cursor restore](https://vt100.net/docs/vt510-rm/DE
 for session replay. It supports the page-one [cursor report](https://vt100.net/docs/vt510-rm/DECCIR.html)
 with default rendition and protection, ASCII G sets, GL 0, GR 2 and no
 single shifts. It restores position, origin mode and pending autowrap.
-Other
-DCS commands and character sets beyond ASCII and DEC line drawing remain
-unsupported. Clearing an
-already blank primary screen with ED 2 adds no history row. When a wide
+Native also accepts the private replay sequence
+`DCS =1p LIPAN;<hex>;<origin> ST` (omit the spaces). The hexadecimal
+Unicode scalar is the last graphic before character-set mapping. Zero
+clears the register. The final digit is 0 or 1. This restores origin mode
+without moving a cursor that DECRC left outside the margins.
+Character sets beyond ASCII and DEC line drawing remain unsupported.
+Clearing an already blank primary screen with ED 2 adds no history row. When a wide
 glyph wraps during resize, the cursor follows the glyph past its spacer.
 These details can change line counts or cursor positions relative to
 Alacritty. Use the same engine throughout a session when exact replay matters.

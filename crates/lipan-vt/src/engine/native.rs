@@ -157,6 +157,7 @@ mod edit;
 mod grid;
 mod parser;
 mod pens;
+mod resume;
 mod style;
 
 #[derive(Clone, Default)]
@@ -251,6 +252,7 @@ struct State {
     newline: bool,
     tabs: Vec<bool>,
     last: Option<char>,
+    width_recovery: Option<Box<grid::recovery::Recovery>>,
     damage: DamageAccumulator,
     step: GridStep,
     shape: Option<EngineCursorShape>,
@@ -299,6 +301,7 @@ impl State {
             newline: false,
             tabs: (0..config.cols).map(|i| i % 8 == 0).collect(),
             last: None,
+            width_recovery: None,
             damage: DamageAccumulator::default(),
             step: GridStep::default(),
             shape: None,
@@ -411,10 +414,13 @@ pub struct NativeEngine {
     // The held frame began in vte's Ground state.
     held_ground: bool,
     painted_cursor: Option<GridPoint>,
+    painted_cursor_style: EngineCursorStyle,
+    painted_cursor_color: Option<(u8, u8, u8)>,
 }
 
 impl NativeEngine {
     pub fn set_default_grapheme_clustering(&mut self, enabled: bool) {
+        self.state.width_recovery = None;
         self.state.default_grapheme_clustering = enabled;
         self.state.grapheme_clustering = enabled;
     }
@@ -435,16 +441,13 @@ impl NativeEngine {
         // Keep a partial synchronized frame out of snapshots. Bound the
         // buffer even for a child that never closes the update.
         const START: &[u8] = b"\x1b[?2026h";
-        const END: &[u8] = b"\x1b[?2026l";
         const LIMIT: usize = 2 * 1024 * 1024;
-        static SYNC_END: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
-            std::sync::LazyLock::new(|| memchr::memmem::Finder::new(END));
         // A synchronized update can span many short reads. Even a
-        // terminator split between reads must end with 'l' in this one.
+        // split terminator must end in 'l' (DECRST) or 'c' (RIS).
         if self.state.sync
             && bytes.len() <= 256
             && self.held.len() + bytes.len() < LIMIT
-            && memchr::memchr(b'l', bytes).is_none()
+            && memchr::memchr2(b'l', b'c', bytes).is_none()
         {
             self.held.extend_from_slice(bytes);
             let step = std::mem::take(&mut self.state.step);
@@ -570,14 +573,7 @@ impl NativeEngine {
                 // short frames in one read. Copying the whole unread suffix
                 // on each iteration used to make these reads quadratic.
                 let input = &bytes[..bytes.len().min(LIMIT - self.held.len())];
-                // END has a single ESC, so only the last ESC in the retained
-                // tail can begin a terminator split across the read boundary.
-                let tail = &self.held[self.held.len().saturating_sub(END.len() - 1)..];
-                let split = memchr::memrchr(0x1b, tail)
-                    .and_then(|i| END.strip_prefix(&tail[i..]))
-                    .filter(|remaining| input.starts_with(remaining))
-                    .map(<[u8]>::len);
-                let end = split.or_else(|| SYNC_END.find(input).map(|i| i + END.len()));
+                let end = parser::sync_end(&self.held, input);
                 let take = end.unwrap_or(input.len());
                 if end.is_none() && self.held.len() + take < LIMIT {
                     self.held.extend_from_slice(input);
@@ -585,7 +581,6 @@ impl NativeEngine {
                 }
                 let (frame, remaining) = bytes.split_at(take);
                 bytes = remaining;
-                d.state.sync = false;
                 // Borrow a complete frame directly. Only a fragmented frame
                 // needs contiguous storage for the run parser.
                 let mut rest = if self.held.is_empty() {
@@ -602,7 +597,10 @@ impl NativeEngine {
                     self.parser.advance(&mut d, rest);
                 }
                 self.held.clear();
-                if !d.state.sync && !bytes.is_empty() {
+                // A forced commit at LIMIT also ends the mode, after any
+                // queries in the buffered bytes have observed it set.
+                d.state.sync = false;
+                if !bytes.is_empty() {
                     if self.parser.in_ground() {
                         if let Some(after) = bytes.strip_prefix(START) {
                             d.print_pending();
@@ -736,6 +734,8 @@ impl TerminalEngine for NativeEngine {
             held: Vec::new(),
             held_ground: false,
             painted_cursor: Some(GridPoint { line: 0, column: 0 }),
+            painted_cursor_color: None,
+            painted_cursor_style: config.default_cursor_style,
         }
     }
     fn reset(&mut self) {
@@ -817,7 +817,6 @@ impl TerminalEngine for NativeEngine {
         self.state.sync
     }
     fn commit_sync<O: EngineObserver>(&mut self, observer: &mut O) -> GridStep {
-        self.state.sync = false;
         let mut d = Dispatch {
             state: &mut self.state,
             observer,
@@ -860,7 +859,13 @@ impl TerminalEngine for NativeEngine {
             .flags
             .contains(ModeFlags::SHOW_CURSOR)
             .then(|| self.display_cursor());
-        if self.painted_cursor != current {
+        let style = self.cursor_style();
+        if self.painted_cursor != current
+            || self.painted_cursor_color != self.state.cursor_color
+            || self.painted_cursor_style != style
+        {
+            self.painted_cursor_style = style;
+            self.painted_cursor_color = self.state.cursor_color;
             let g = &self.state.screen.grid;
             for p in [self.painted_cursor, current].into_iter().flatten() {
                 self.state
@@ -873,6 +878,7 @@ impl TerminalEngine for NativeEngine {
     }
     fn resize(&mut self, request: ResizeRequest<'_>) -> ResizeOutcome {
         let s = &mut self.state;
+        s.width_recovery = None;
         let (primary, alt) = if s.alt() {
             (&mut s.other, &mut s.screen)
         } else {
@@ -967,6 +973,11 @@ impl TerminalEngine for NativeEngine {
     }
     fn cursor_template(&self) -> CursorTemplate<Self::Link> {
         self.state.screen.pen.cursor_pen()
+    }
+
+    fn write_keyboard_stack(&self, writer: &mut impl std::io::Write) -> std::io::Result<bool> {
+        self.write_key_stack(writer)?;
+        Ok(true)
     }
 
     fn alt_keeps_saved(&self) -> bool {

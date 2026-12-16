@@ -130,6 +130,125 @@ impl Utf8Tail {
 #[cfg(test)]
 mod tests {
 
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_replay_preserves_independent_indicators_and_history() {
+        use super::super::{TerminalEngineKind, TerminalHistorySnapshot, TerminalScreen};
+
+        for (cols, prefix) in [
+            // Two wide indicators written out of order. Joining them would pull X up a row.
+            (4, "\x1b[?2027h  🇦X\x1b[H🇧"),
+            // Both the saved and live cursors hold a pending wrap at the second indicator.
+            (4, "\x1b[?2027h  🇦\x1b7\r\x1b[31m🇧\x1b8"),
+            // Independent indicators next to an intact flag, on a packed history row.
+            (10, "\x1b[?2027he\u{301}    🇵🇱\x1b[4G🇧\x1b[2G🇦"),
+        ] {
+            let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 2, cols, 100);
+            let mut original = new();
+            original.process_bytes(prefix.as_bytes());
+            for scroll in [false, true] {
+                if scroll {
+                    original.process_bytes(b"\r\n\r\n\r\n");
+                    assert_eq!(original.total_scrollback_rows(), 2);
+                }
+                let mut full = new();
+                full.process_bytes(&original.export_replay_bytes());
+                let mut viewport = new();
+                let mut bytes = Vec::new();
+                assert!(original.write_viewport_replay_bytes(&mut bytes).unwrap());
+                viewport.process_bytes(&bytes);
+                if scroll {
+                    bytes.clear();
+                    assert!(original.write_history_snapshot(&mut bytes).unwrap());
+                    let mut history = TerminalHistorySnapshot::decode(&bytes).unwrap();
+                    assert_eq!(
+                        viewport
+                            .prepend_history_snapshot(&mut history, None)
+                            .unwrap(),
+                        2
+                    );
+                }
+                for restored in [&mut full, &mut viewport] {
+                    assert_eq!(
+                        restored.total_scrollback_rows(),
+                        original.total_scrollback_rows()
+                    );
+                    assert_eq!(restored.text_lines(0, 4), original.text_lines(0, 4));
+                    if scroll {
+                        restored.set_scrollback(2);
+                        original.set_scrollback(2);
+                    }
+                    assert_eq!(restored.capture_frame(), original.capture_frame());
+                    assert_eq!(
+                        restored.render_snapshot().wrapped_rows,
+                        original.render_snapshot().wrapped_rows
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_replay_preserves_alternate_link_boundaries() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        for viewport in [false, true] {
+            let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 12, 100);
+            let mut source = new();
+            source.process_bytes(b"\x1b]8;;https://example.test/\x07A\x1b[?1049h\x1b]8;;\x07X");
+            let mut bytes = Vec::new();
+            if viewport {
+                assert!(source.write_viewport_replay_bytes(&mut bytes).unwrap());
+            } else {
+                source.write_replay_bytes(&mut bytes).unwrap();
+            }
+            let mut restored = new();
+            restored.process_bytes(&bytes);
+            assert!(restored.render_snapshot().hyperlinks.is_empty());
+            restored.process_bytes(b"\x1b[?1049lB");
+            source.process_bytes(b"\x1b[?1049lB");
+            assert_eq!(
+                restored.render_snapshot().hyperlinks,
+                source.render_snapshot().hyperlinks
+            );
+        }
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_replay_preserves_link_on_replaced_wide_wrap_padding() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 3, 20);
+        let mut source = new();
+        source.process_bytes("\x1b]8;;https://example.test/\x07猫猫\x1b8\n中".as_bytes());
+        let mut restored = new();
+        restored.process_bytes(&source.export_replay_bytes());
+        let before = source.render_snapshot();
+        let after = restored.render_snapshot();
+        assert_eq!(before.hyperlinks[0].end_col, 3);
+        assert_eq!(after.hyperlinks, before.hyperlinks);
+        assert_eq!(after.text, before.text);
+        assert_eq!(after.wrapped_rows, before.wrapped_rows);
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_replay_preserves_viewport_tab_stops() {
+        use super::super::{TerminalEngineKind, TerminalScreen};
+
+        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 12, 100);
+        let mut source = new();
+        source.process_bytes(b"\x1b[3g\x1b[4G\x1bH\r");
+        let mut bytes = Vec::new();
+        assert!(source.write_viewport_replay_bytes(&mut bytes).unwrap());
+        let mut restored = new();
+        restored.process_bytes(&bytes);
+        restored.process_bytes(b"\tX");
+        assert_eq!(restored.render_snapshot().cursor_col, 4);
+    }
+
     #[cfg(feature = "terminal-rust")]
     #[test]
     fn plain_history_replay_keeps_patches_tabs_and_link_boundaries() {
@@ -1171,11 +1290,12 @@ mod tests {
                 }
             }
 
-            // Plain trailing blanks remain trimmed.
+            // Keep the following graphic identical so the REP register also matches.
+            // Plain trailing blanks on the first row must still be trimmed.
             let mut trimmed = TerminalScreen::with_engine(kind, 3, 8, 16);
-            trimmed.process_bytes(b"ok\r\n");
+            trimmed.process_bytes(b"ok\r\n!");
             let mut spaced = TerminalScreen::with_engine(kind, 3, 8, 16);
-            spaced.process_bytes(b"ok   \r\n");
+            spaced.process_bytes(b"ok   \r\n!");
             assert_eq!(
                 spaced.export_replay_bytes(),
                 trimmed.export_replay_bytes(),

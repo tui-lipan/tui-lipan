@@ -34,6 +34,58 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
         .map_or(previous, |b| b == 0x1b)
 }
 
+// Check RIS and DECRST. Stop looking back at the previous final
+// byte, even across a read boundary, so each byte is scanned at most once.
+pub(super) fn sync_end(held: &[u8], input: &[u8]) -> Option<usize> {
+    memchr::memchr2_iter(b'l', b'c', input)
+        .find(|&at| {
+            let previous = input[..at].last().or_else(|| held.last()).copied();
+            if input[at] == b'c' {
+                return previous == Some(0x1b);
+            }
+            // In ordinary prose most occurrences of l cannot finish a
+            // private mode reset. Avoid searching for an introducer then.
+            if !matches!(
+                previous,
+                Some(b'0'..=b'9' | b';' | b':' | 0..=0x1f | 0x7f..=0xff)
+            ) {
+                return false;
+            }
+            if input[..at].ends_with(b"\x1b[?2026") {
+                return true;
+            }
+            let mut tail = held.iter().chain(&input[..at]).rev().copied().enumerate();
+            if !matches!(
+                tail.find(|&(_, b)| matches!(b, 0x1b | 0x40..=0x7e)),
+                Some((_, b'['))
+            ) {
+                return false;
+            }
+            let Some((offset, 0x1b)) = tail.find(|&(_, b)| matches!(b, 0x1b | 0x20..=0x7e)) else {
+                return false;
+            };
+            // Let vte handle combined resets, parameter overflow, subparameters
+            // and cancellation exactly as in the actual control dispatch.
+            let len = offset + 1;
+            let mut parser = Parser::new();
+            let mut reset = SyncReset(false);
+            if len > at {
+                parser.advance(&mut reset, &held[held.len() - (len - at)..]);
+            }
+            parser.advance(&mut reset, &input[at.saturating_sub(len)..=at]);
+            reset.0
+        })
+        .map(|at| at + 1)
+}
+
+struct SyncReset(bool);
+
+impl Perform for SyncReset {
+    fn csi_dispatch(&mut self, params: &vte::Params, inter: &[u8], ignore: bool, action: char) {
+        self.0 = !ignore && inter == b"?" && action == 'l' && params.iter().any(|p| p[0] == 2026);
+    }
+}
+
 fn backspaces(bytes: &[u8]) -> usize {
     let mut n = 0;
     for &word in bytes.as_chunks::<8>().0 {
@@ -411,6 +463,9 @@ impl BoundedParser {
         self.needs_probe = false;
         // Finish text buffered by vte before handling any complete runs.
         p.print_pending();
+        // When applying a held frame, mode 2026 must still be set for
+        // queries. Only a *new* frame should stop normal input processing.
+        let stop_at_sync = !p.state.sync;
         // Bytes and logical row number at the start of a printable
         // record on a freshly scrolled bottom row.
         let mut line: Option<(&[u8], usize)> = None;
@@ -484,6 +539,7 @@ impl BoundedParser {
                 // Readline moves back a word one column at a time.
                 // No cells or observer events change between moves.
                 let count = backspaces(bytes);
+                p.state.width_recovery = None;
                 p.print_pending();
                 p.state.dcs.cancel_pending();
                 let grid = &mut p.state.screen.grid;
@@ -515,9 +571,10 @@ impl BoundedParser {
                     p.print_pending();
                     p.state.dcs.cancel_pending();
                     p.anchor();
+                    p.state.width_recovery = None;
                     p.state.sync = bytes[7] == b'h';
                     bytes = &bytes[8..];
-                    if p.state.sync {
+                    if stop_at_sync && p.state.sync {
                         return bytes;
                     }
                     continue;
@@ -534,7 +591,7 @@ impl BoundedParser {
                     seq => self.vt.advance(p, seq),
                 }
                 bytes = &bytes[len..];
-                if p.state.sync {
+                if stop_at_sync && p.state.sync {
                     return bytes;
                 }
             } else {

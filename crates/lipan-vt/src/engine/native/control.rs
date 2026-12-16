@@ -42,6 +42,36 @@ impl Default for SavedModes {
     }
 }
 
+impl SavedModes {
+    pub(super) fn write(&self, writer: &mut impl std::io::Write) -> std::io::Result<()> {
+        let defaults = Self::default();
+        let mut save = |code, enabled| {
+            crate::replay::write_dec_mode(writer, code, enabled)?;
+            write!(writer, "\x1b[?{code}s")?;
+            crate::replay::write_dec_mode(writer, code, !enabled)
+        };
+        for code in [1, 7, 25, 66, 1004, 1005, 1006, 1015, 1016, 2004] {
+            let Some(flag) = private_flag(code) else {
+                continue;
+            };
+            if self.flags.contains(flag) != defaults.flags.contains(flag) {
+                save(code, self.flags.contains(flag))?;
+            }
+        }
+        if self.origin {
+            save(6, true)?;
+        }
+        if !self.alternate_scroll {
+            save(1007, false)?;
+        }
+        if let Some(blink) = self.blink {
+            save(12, blink)?;
+            writer.write_all(b"\x1b[0 q")?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn no_params(params: &Params) -> bool {
     let mut iter = params.iter();
     match iter.next() {
@@ -415,6 +445,7 @@ impl<O: EngineObserver> Dispatch<'_, O> {
             // Cursor visibility alone has no program-mode or pointer
             // side effects. Preserve private CSI anchor ordering.
             self.anchor();
+            self.state.width_recovery = None;
             self.state.private(25, *action == b'h');
             return true;
         }
@@ -447,6 +478,7 @@ impl<O: EngineObserver> Dispatch<'_, O> {
         };
         self.print_pending();
         self.state.dcs.cancel_pending();
+        self.state.width_recovery = None;
         self.state.edit(char::from(*action), a, b);
         true
     }
@@ -486,6 +518,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
 
     fn hook(&mut self, params: &Params, inter: &[u8], ignore: bool, action: char) {
         self.print_pending();
+        self.state.width_recovery = None;
         self.state.dcs.hook(params, inter, ignore, action);
     }
 
@@ -501,6 +534,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
         self.print_pending();
         self.state.dcs.cancel_pending();
         let s = &mut *self.state;
+        s.width_recovery = None;
         match byte {
             7 => s.bells = s.bells.saturating_add(1),
             8 => s.relative(0, -1),
@@ -524,6 +558,7 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
         }
         self.semantic().esc_dispatch(inter, false, b);
         let s = &mut *self.state;
+        s.width_recovery = None;
         match (inter, b) {
             (b"", b'7') => s.save(),
             (b"", b'8') => s.restore(),
@@ -588,6 +623,9 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             self.anchor();
         }
         let s = &mut *self.state;
+        if action != 'm' {
+            s.width_recovery = None;
+        }
         let mut args = params.iter().map(|p| p[0]);
         let a = args.next().unwrap_or(0);
         let b = args.next().unwrap_or(0);

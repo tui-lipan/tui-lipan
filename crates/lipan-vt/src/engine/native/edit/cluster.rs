@@ -1,11 +1,23 @@
 //! Mode 2027 joins a new scalar to the glyph just before the cursor.
-//! The live cell is the context, so reads, byte splits and cursor edits need
-//! no pending-text buffer or separate invalidation protocol.
+//! The live cell supplies the context. A base that VS15 can narrow
+//! also remembers displacement beyond the final one-column glyph.
 use super::*;
 use unicode_segmentation::GraphemeCursor;
 use unicode_width::UnicodeWidthStr;
 
 const CONTEXT: usize = 32;
+
+// Avoid measuring ordinary CJK letters and regional indicators again.
+// Only emoji symbols can shrink with the text presentation selector.
+pub(super) fn can_shrink(c: char) -> bool {
+    if !matches!(c, '\u{2300}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}') || regional(c) {
+        return false;
+    }
+    let mut bytes = [0; 7];
+    let len = c.encode_utf8(&mut bytes).len();
+    let end = len + '\u{fe0e}'.encode_utf8(&mut bytes[len..]).len();
+    str::from_utf8(&bytes[..end]).is_ok_and(|s| s.width() == 1)
+}
 
 // GB9 attaches these marks to printable bases. Only skip remeasurement
 // when the width cannot change. VS15, and VS16 after a narrow base,
@@ -184,7 +196,7 @@ impl Boundaries {
 }
 
 impl State {
-    pub(super) fn extend_cluster(&mut self, c: char, previous: Option<char>) -> bool {
+    pub(super) fn extend_cluster(&mut self, c: char) -> bool {
         let grid = &self.screen.grid;
         if grid.x == 0 && !grid.pending_wrap {
             return false;
@@ -221,21 +233,7 @@ impl State {
             return true;
         }
 
-        // A wide base at a non-wrapping margin was suppressed, or replaced
-        // on a one-column grid. VS15 can still make it fit. Use the same
-        // preceding scalar as REP, including across reads split before VS15.
-        let base = if c == '\u{fe0e}'
-            && grid.pending_wrap
-            && !wide
-            && marks.is_empty()
-            && (grid.cols == 1 || !self.flags.contains(ModeFlags::LINE_WRAP))
-        {
-            previous
-                .filter(|ch| ch.width() == Some(2))
-                .unwrap_or(cell.c)
-        } else {
-            cell.c
-        };
+        let base = cell.c;
         let wants_wide = if let Some(result) = self.boundaries.get(base, marks, c) {
             result
         } else {
@@ -274,13 +272,6 @@ impl State {
             }
         }
 
-        if base != cell.c {
-            if grid.cols == 1 {
-                self.screen.grid.line_mut(y)[x].c = base;
-            } else {
-                self.write(base, CellAttrs::empty());
-            }
-        }
         self.combine(c, x);
         match (wide, wants_wide) {
             (false, true) => self.widen(x, y),

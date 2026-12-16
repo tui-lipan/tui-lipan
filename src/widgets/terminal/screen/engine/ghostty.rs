@@ -259,6 +259,8 @@ pub(in super::super) struct GhosttyEngine {
     /// Brought up to date when damage is taken; libghostty keeps the dirty rows until then.
     render: RenderState,
     damage: DamageAccumulator,
+    painted_cursor_style: EngineCursorStyle,
+    painted_cursor_color: Option<(u8, u8, u8)>,
     effects: Rc<Effects>,
     semantic_parser: SemanticVteParser,
     cursor_requests: CursorRequests,
@@ -679,6 +681,8 @@ impl TerminalEngine for GhosttyEngine {
             terminal,
             render,
             damage: DamageAccumulator::default(),
+            painted_cursor_color: None,
+            painted_cursor_style: config.default_cursor_style,
             effects,
             semantic_parser: SemanticVteParser::new(),
             cursor_requests: CursorRequests::default(),
@@ -816,6 +820,22 @@ impl TerminalEngine for GhosttyEngine {
 
     fn take_damage(&mut self) -> TerminalDamage {
         self.collect_damage();
+        // Cursor color and shape can change without dirtying the grid in libghostty.
+        let color = self.cursor_color();
+        let style = self.cursor_style();
+        if self.painted_cursor_color != color || self.painted_cursor_style != style {
+            self.painted_cursor_style = style;
+            self.painted_cursor_color = color;
+            if self.modes().contains(ModeFlags::SHOW_CURSOR) {
+                let p = self.display_cursor();
+                self.damage.add_row(
+                    p.line as usize,
+                    p.column,
+                    p.column,
+                    usize::from(self.terminal.rows()),
+                );
+            }
+        }
         let damage = self.damage.take();
         // libghostty's dirty rows are rows of the live screen; a scrolled view shows others.
         if self.display_offset > 0 && damage != TerminalDamage::None {
@@ -1185,6 +1205,8 @@ impl TerminalEngine for GhosttyEngine {
             terminal,
             render,
             damage: DamageAccumulator::default(),
+            painted_cursor_color: None,
+            painted_cursor_style: self.default_cursor_style,
             // The live title, bells and geometry: `read` only gets `&Self`, and the copy has no
             // callbacks of its own that could write to them.
             effects: Rc::clone(&self.effects),

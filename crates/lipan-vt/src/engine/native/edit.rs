@@ -132,6 +132,7 @@ impl State {
     }
 
     pub(super) fn line_feed(&mut self) {
+        self.width_recovery = None;
         self.index(true);
         if self.newline {
             self.carriage_return();
@@ -139,6 +140,7 @@ impl State {
     }
 
     pub(super) fn carriage_return(&mut self) {
+        self.width_recovery = None;
         self.screen.grid.x = 0;
         self.screen.grid.pending_wrap = false;
     }
@@ -267,6 +269,7 @@ impl State {
             && self.screen.pen.style.is_none()
             && let Some(end) = grid.append_letters(text)
         {
+            self.width_recovery = None;
             self.last = text.chars().next_back();
             let (x, y) = (grid.x, grid.y);
             self.end_run(end);
@@ -299,6 +302,7 @@ impl State {
             let mut end = x;
             let mut fallback = None;
             if !grid.pending_wrap {
+                let wrapped = grid.wrapped(grid.history_size() + y);
                 let cells = grid.line_mut(y);
                 while let Some(c) = chars.next() {
                     let width = if c.is_ascii() {
@@ -370,6 +374,11 @@ impl State {
                         || end + width > cells.len()
                         || cells[end].flags & WIDE != 0
                         || width == 2 && cells[end + 1].flags & WIDE != 0
+                        // A width change on a blank needs only the live
+                        // cell. Save overwritten content on the scalar path.
+                        || width == 2 && clustered
+                            && (cells[end + 1] != Cell::default() || wrapped && end + 2 == cells.len())
+                            && cluster::can_shrink(c)
                     {
                         fallback = Some(c);
                         break;
@@ -391,8 +400,7 @@ impl State {
                     end += width;
                 }
                 if clustered && end > x {
-                    // A following VS15 may need the preceding scalar
-                    // when the last cell has no combining suffix.
+                    self.width_recovery = None;
                     self.last = Some(cells[head].c);
                 }
             } else {
@@ -447,6 +455,7 @@ impl State {
     // A contiguous overwrite needs only one row lookup and one damage
     // span. Fall back to the scalar path at either half of a wide glyph.
     pub(super) fn print_ascii(&mut self, mut bytes: &[u8]) {
+        self.width_recovery = None;
         if self.screen.charsets[self.screen.charset] {
             for &b in bytes {
                 self.put(char::from(b));
@@ -493,13 +502,25 @@ impl State {
 
     #[inline]
     pub(super) fn put(&mut self, mut c: char) {
-        let previous = self.last.replace(c);
-        let mut width = if c.is_ascii() {
+        self.last = Some(c);
+        if let Some(recovery) = self.width_recovery.take()
+            && c == '\u{fe0e}'
+            && self.grapheme_clustering
+        {
+            let (base, pen) = self.restore_wide(*recovery);
+            // An intervening SGR or OSC 8 changes the next glyph's pen.
+            let next_pen = std::mem::replace(&mut self.screen.pen, pen);
+            self.place(base, 1);
+            self.combine(c, self.previous_column());
+            self.screen.pen = next_pen;
+            return;
+        }
+        let width = if c.is_ascii() {
             1
         } else {
             let Some(mut w) = c.width() else { return };
             if self.grapheme_clustering {
-                if self.extend_cluster(c, previous) || w == 0 {
+                if self.extend_cluster(c) || w == 0 {
                     return;
                 }
                 // A regional indicator begins a two-column flag, even
@@ -519,6 +540,13 @@ impl State {
         if self.screen.charsets[self.screen.charset] {
             c = vte::ansi::StandardCharset::SpecialCharacterAndLineDrawing.map(c);
         }
+        if width == 2 && self.grapheme_clustering && cluster::can_shrink(c) {
+            self.remember_wide(c);
+        }
+        self.place(c, width);
+    }
+
+    fn place(&mut self, mut c: char, mut width: usize) {
         // Insert mode shifts the input row only. A wide glyph forced to
         // the next row must not shift a second row of application text.
         if self.insert && self.screen.grid.x + width < self.screen.grid.cols {

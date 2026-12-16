@@ -531,6 +531,10 @@ pub trait TerminalEngine: Sized {
     fn alt_keeps_saved(&self) -> bool {
         false
     }
+    /// Return true when the engine serialized its own keyboard stack.
+    fn write_keyboard_stack(&self, _writer: &mut impl std::io::Write) -> std::io::Result<bool> {
+        Ok(false)
+    }
     fn insert_mode(&self) -> bool;
     fn newline_mode(&self) -> bool;
     fn pending_wrap(&self) -> bool;

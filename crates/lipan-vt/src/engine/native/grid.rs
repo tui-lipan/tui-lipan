@@ -9,6 +9,7 @@ use super::{Cell, CellAttrs, CellColor, PromptAnchor, ResizeOutcome, ResizeReque
 
 mod bulk;
 mod glyphs;
+pub(super) mod recovery;
 mod reflow;
 pub(super) mod snapshot;
 
