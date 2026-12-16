@@ -1,7 +1,12 @@
 # Terminal Widgets *(`terminal` or `terminal-rust`)*
 
+This guide covers `main`, where [Native](#native-engine) is the default.
+The published `0.55.0` crate defaults to Alacritty and lacks the Native
+features. To try the current code from an app beside a tui-lipan checkout,
+use a local dependency.
+
 ```toml
-tui-lipan = { version = "*", features = ["terminal"] }
+tui-lipan = { path = "../tui-lipan", features = ["terminal"] }
 ```
 
 Choose the owner of the process first.
@@ -1623,10 +1628,11 @@ forwards acknowledgements should return `Update::none()`.
 
 Session transports can call `screen.set_output_transaction_recording(true)` before feeding output,
 then drain `screen.take_output_transactions()` after parsing. Recording is optional and disabled
-by default. Each `TerminalOutputTransaction` contains the exact original bytes and a
-`TerminalOutputClass` established by the same parser that changes the retained scene. The one
-exception is [inline image relay](terminal-images.md#relay-out-of-band-frames-inline): with it on, a
-single out-of-band image transmission is recorded as the inline transmission it stands for.
+by default. Each `TerminalOutputTransaction` contains the original bytes and a
+`TerminalOutputClass` established by the same parser that changes the retained scene.
+[Image relay](terminal-images.md#relay-out-of-band-frames) can replace an out-of-band
+source with inline pixels or a reference to an immutable file. For file references,
+keep the transaction's `media` handles until readers acquire or discard the output.
 
 `Ordered` segments must retain their order and bytes. `Graphics` segments include the stable source
 key, its revision, and `GraphicsDependency`. Only `Independent` transactions can supersede earlier
@@ -1837,7 +1843,7 @@ To use Kitty images and serialize terminal data in a Native-only application,
 enable the shared capabilities directly. Each is optional.
 
 ```toml
-tui-lipan = { version = "0.55", features = ["terminal-rust", "terminal-core-images", "terminal-core-serde"] }
+tui-lipan = { path = "../tui-lipan", features = ["terminal-rust", "terminal-core-images", "terminal-core-serde"] }
 ```
 
 These capabilities expose the same graphics and serialization APIs as
@@ -1852,14 +1858,15 @@ through `terminal-images`, `terminal-serde`, `terminal-ghostty` or
 Existing calls to `TerminalScreen::new` now select Native. Applications
 that rely on Alacritty's exact device replies, cursor behavior or replay
 semantics can keep the `terminal` feature and choose Alacritty per screen.
-`ManagedTerminal::engine(TerminalEngineKind::Alacritty)` selects it for a
-managed session.
+For managed sessions, the builder sets the engine for the next launch.
+Changing it leaves a running PTY alone.
 
 ```rust
-use tui_lipan::{TerminalEngineKind, TerminalScreen};
+use tui_lipan::{ManagedTerminal, TerminalEngineKind, TerminalScreen};
 
 let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Alacritty, 24, 80, 50_000);
 screen.process_bytes(b"building\r\n");
+let managed = ManagedTerminal::new().engine(TerminalEngineKind::Alacritty);
 ```
 
 ### Native behavior and limits

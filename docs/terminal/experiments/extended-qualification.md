@@ -125,22 +125,23 @@ passed in isolation. Keep this failure in the record. The cross-engine
 corpus has an [explicit Ghostty exception](../../../tests/fixtures/terminal-corpus/unicode-text.toml)
 for one Unicode fixture. The Native comparison has no such exemption.
 
-## Scope of a default change
+## What changed after qualification
 
-The tested release binary selected Native explicitly. The framework's
-`terminal` feature still selects Alacritty. A default change also needs
-to compile Native for that feature, preserve explicit engine choices
-and check the constructors used by managed PTYs. Consumers that want
-to keep the previous behavior can explicitly call
-`TerminalScreen::with_engine(TerminalEngineKind::Alacritty, rows, cols, history)`
-with `terminal` enabled. [Native-only builds](../../widgets/terminal.md)
-already use Native.
+The benchmark binary selected Native explicitly. At the measured revision,
+the framework's `terminal` feature still selected Alacritty.
+[tui-lipan #716](https://github.com/tui-lipan/tui-lipan/pull/716) made Native
+the default for new screens and managed PTYs on `main`. All nine
+[post-merge checks](https://github.com/tui-lipan/tui-lipan/actions/runs/49883042513)
+passed. The [migration guide](../../widgets/terminal.md#migrating-from-alacritty)
+shows how to keep Alacritty.
 
 [Rozi selects its engine independently](https://github.com/tui-lipan/rozi/blob/02fdccf7cf5939db7f82b7373a34fef80f8f20bc/src/pane/engine.rs).
-A framework default change alone leaves that selection in place.
-Test the actual default build and mixed-engine reconnects on the
-integration commit before release. This qualification changed no
-production defaults or scheduler policy.
+[Rozi #582](https://github.com/tui-lipan/rozi/pull/582) tested the switch
+against the merged framework revision. Its [CI matrix](https://github.com/tui-lipan/rozi/actions/runs/49883198377)
+passed on Linux, macOS and Windows. Live Linux sessions also reattached
+in both directions between Native and each reference engine. The Rozi
+change remains a draft pending a tui-lipan release. Repeat the checks
+with the published crate before merging it.
 
 ## Measurement pitfalls
 

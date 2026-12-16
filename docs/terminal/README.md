@@ -6,8 +6,10 @@ below or [read the logs in order](#experiment-logs).
 
 **Native passed the [extended qualification](experiments/extended-qualification.md)**
 on tui-lipan `849ffe5` and Rozi `02fdccf`. The framework now uses
-[Native by default](../widgets/terminal.md#native-engine). See the
-[release criteria](../native-terminal-readiness.md) for how to evaluate a candidate.
+[Native by default](../widgets/terminal.md#native-engine) on `main`.
+[Rozi chooses its engine separately](experiments/extended-qualification.md#what-changed-after-qualification).
+Earlier logs describe the defaults at the revisions they measured.
+See the [release criteria](../native-terminal-readiness.md) for how to evaluate a candidate.
 
 The [independent Native audit](experiments/native-correctness-audit.md) shows where a restored
 screen diverged from a running session. The [repair results](experiments/native-replay-repairs.md)
@@ -131,6 +133,10 @@ Keep the history fixed to distinguish client allocations from server eviction.
 
 ## Correctness and compatibility
 
+The [four-engine audit](experiments/default-engine-audit.md) shows how a restored
+screen could look correct until the next keystroke. The [replay fixes](experiments/native-replay-and-throughput.md#what-went-missing-on-reconnect)
+cover line drawing, copied tabs and selective erase.
+
 The [36,330 byte splits](experiments/unicode-and-scrollback.md#reproducing-the-byte-cuts-codex)
 check that Native produces the same result whether it receives a trace whole or in two parts.
 Agreement with the other engines is a separate question. See [cross-platform reconnection with images](experiments/production-qualification.md#live-reconnect-with-images-across-platforms),
@@ -168,6 +174,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Qualifying Native for production](experiments/production-qualification.md) | vt4–vt7 | How does it behave in real applications across platforms? |
 | [Unicode, scrollback and replay](experiments/unicode-and-scrollback.md) | vt8–vt10 | What can we share or skip when storing and replaying history? |
 | [Native parsing and Rozi session transport](experiments/parser-and-session-transport.md) | vt11 | How quickly can a reattached user see output and type? |
+| [Four-engine audit before the Native replay fixes](experiments/default-engine-audit.md) | Independent audit | Which defects did the first write after reconnect expose? |
 | [Reconnecting mid-character and speeding up Native](experiments/native-replay-and-throughput.md) | Audit follow-up | What happens when the next byte arrives, and how much does repeated input matter? |
 | [Reattachment and redraw](experiments/reattach-and-redraw.md) | Reconnect | What survives when a session reconnects mid-update? |
 | [Scrolling and Unicode replay](experiments/scrolling-and-unicode-replay.md) | Scrolling | What limits throughput and loaded key latency? |

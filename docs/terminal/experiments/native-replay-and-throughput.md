@@ -161,8 +161,9 @@ baseline, Native and Ghostty preserved all text.
 
 ## Live sessions and limits
 
-Rozi used an isolated Linux test build of `9bfc6e6d` with the audit's compatibility
-edits and engine selector. Vim, Neovim, less and nested tmux reached both file markers,
+Rozi used an isolated Linux test build of `9bfc6e6d` with the
+[four-engine audit's compatibility edits and engine selector](default-engine-audit.md#candidate-and-scope).
+Vim, Neovim, less and nested tmux reached both file markers,
 resized and recovered the bottom marker on the next G. The pagers moved off that
 marker during resize. All three sessions detached and reattached with animations disabled. An earlier
 probe with animations enabled timed out looking for the raw marker on Alacritty.
