@@ -129,6 +129,7 @@ export default defineConfig({
     ],
     sidebar: [
       { text: "Introduction", link: "/" },
+      { text: "Roadmap to 1.0", link: "/roadmap" },
       {
         text: "Getting Started",
         collapsed: false,

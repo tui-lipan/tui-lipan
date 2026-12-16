@@ -21,6 +21,7 @@ does not have to be a fight.
 [Website](https://tui-lipan.dev) ·
 [Documentation](https://docs.tui-lipan.dev) ·
 [Examples](examples/) ·
+[Roadmap](docs/roadmap.md) ·
 [Releases](https://github.com/tui-lipan/tui-lipan/releases)
 
 </div>
