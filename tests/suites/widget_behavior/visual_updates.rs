@@ -321,6 +321,8 @@ fn precision_for_both_steps_and_explicit_override() {
                 Slider {
                     value: 0.02,
                     precision: 3,
+                    step: 0.1,
+                    key: "fixed",
                 }
             })
             .child(ProgressBar::new(0.1234).step(0.0001).show_percentage(true))

@@ -804,17 +804,22 @@ grid, and `Bars` draws vertical columns. Custom `point_char` and `line_char` app
 | `height` | `Length` | Height |
 
 ```rust
+use tui_lipan::prelude::*;
 use tui_lipan::ChartThreshold;
 
-let series = ChartSeries::new("CPU", cpu_data)
+let series = ChartSeries::new("CPU", [20.0, 80.0, 92.0, 51.0, 39.0])
     .mode(ChartSeriesMode::Braille)
     .style(Style::new().fg(Color::Cyan));
 
-Chart::new()
-    .series(vec![series])
+let chart = Chart::new()
+    .series([series])
+    .x_axis(ChartAxis::new().label("Time").range(100.0, 200.0))
+    .y_axis(ChartAxis::new().label("CPU %").precision(1))
+    .viewport_start(1)
+    .viewport_len(Some(3))
     .show_legend(true)
     .show_grid(true)
-    .thresholds(vec![ChartThreshold::new(80.0).style(Style::new().fg(Color::Red))])
+    .thresholds([ChartThreshold::new(80.0).style(Style::new().fg(Color::Red))]);
 ```
 
 ### Domain and axis labels
@@ -843,11 +848,14 @@ The X axis labels its ends with sample indices by default (`0` … `59`). When t
 something else — clock times, dates, bucket names — pass the labels explicitly:
 
 ```rust
-Chart::new()
-    .series(vec![series])
+use tui_lipan::prelude::*;
+
+let series = ChartSeries::new("CPU", [20.0, 80.0, 92.0, 51.0, 39.0]);
+let chart = Chart::new()
+    .series([series])
     .x_axis(ChartAxis::new().tick_labels([
         "22:40:00", "22:40:15", "22:40:30", "22:40:45", "22:40:59",
-    ]))
+    ]));
 ```
 
 Labels spread evenly across the axis: the first sits flush at the low end, the last flush at the
@@ -904,7 +912,8 @@ the heatmap grid and the legend itself, and `legend_width(HeatmapLegendWidth::Fu
 legend ignore the row-label gutter and stretch across the full inner width.
 
 ```rust
-use tui_lipan::{HeatmapCellMode, HeatmapLegendWidth};
+use tui_lipan::prelude::*;
+use tui_lipan::{Heatmap, HeatmapCellMode, HeatmapLegendWidth};
 
 let data = vec![
     vec![10.0, 25.0, 40.0, 55.0],
@@ -912,7 +921,7 @@ let data = vec![
     vec![30.0, 45.0, 60.0, 75.0],
 ];
 
-Heatmap::new(data)
+let heatmap = Heatmap::new(data)
     .row_labels(["Low", "Med", "High"])
     .column_labels(["Q1", "Q2", "Q3", "Q4"])
     .gradient(ColorGradient::new(Color::Rgb(60, 179, 113), Color::Rgb(226, 82, 87)))
@@ -924,5 +933,5 @@ Heatmap::new(data)
     .legend_spacing(1)
     .legend_width(HeatmapLegendWidth::Full)
     .show_legend(true)
-    .border(true)
+    .border(true);
 ```

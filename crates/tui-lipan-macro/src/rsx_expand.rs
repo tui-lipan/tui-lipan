@@ -45,6 +45,7 @@ impl Node {
             .find_map(|&(widget, key)| (widget == ty).then_some(key));
 
         let mut constructor_arg = None;
+        let mut finish_builder = None;
         let mut key_expr: Option<(Ident, Expr)> = None;
         let mut constraint_exprs: Vec<(Ident, Expr)> = Vec::new();
 
@@ -83,6 +84,13 @@ impl Node {
                     let value = value.expand_value(lipan);
                     if constructor_key == Some(name_str.as_str()) && constructor_arg.is_none() {
                         constructor_arg = Some(value);
+                    } else if name_str == "precision"
+                        && matches!(ty.as_str(), "Slider" | "ProgressBar")
+                    {
+                        // This terminal builder returns Element. Apply it after widget
+                        // properties, before Element constraints and the key.
+                        finish_builder =
+                            Some(quote! { let #node_ident = #node_ident.#name(#value); });
                     } else {
                         stmts.push(quote! { #node_ident = #node_ident.#name(#value); });
                     }
@@ -111,6 +119,7 @@ impl Node {
         Ok(quote! {{
             let mut #node_ident = #builder;
             #(#stmts)*
+            #finish_builder
             #finish
         }})
     }
