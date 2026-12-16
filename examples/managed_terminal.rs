@@ -30,8 +30,19 @@ impl Component for Demo {
 
     fn update(&mut self, message: Msg, ctx: &mut Context<Self>) -> Update {
         match message {
-            Msg::Mounted(handle) => ctx.state.control = Some(handle),
-            Msg::Status(status) => ctx.state.status = Some(status),
+            Msg::Mounted(handle) => {
+                ctx.state.control = Some(handle);
+                ctx.request_focus("launch");
+            }
+            Msg::Status(status) => {
+                if matches!(
+                    status,
+                    ManagedTerminalStatus::Exited(_) | ManagedTerminalStatus::Error(_)
+                ) {
+                    ctx.request_focus("launch");
+                }
+                ctx.state.status = Some(status);
+            }
             Msg::Launch => {
                 if let Some(handle) = &ctx.state.control {
                     if ctx.state.status == Some(ManagedTerminalStatus::Ready) {

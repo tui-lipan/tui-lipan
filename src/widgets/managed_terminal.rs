@@ -875,11 +875,16 @@ impl ManagedTerminal {
         config: TerminalPtyConfig,
         output: Arc<output::Output>,
     ) {
+        // A queued command can outlive its mount.
+        if output.is_closed() {
+            return;
+        }
         // spawn starts the reader before returning. Publish the handle first, even
         // for an immediate exit or a query in the very first bytes of output.
         let ready = Arc::new(OnceLock::new());
         let published = ready.clone();
         let event_link = link.clone();
+        let consumer = output.clone();
         let result = TerminalPty::spawn(config, move |event| {
             published.wait();
             match event {
@@ -888,15 +893,21 @@ impl ManagedTerminal {
                         event_link.send(ManagedTerminalMsg::PtyOutput(id));
                     }
                 }
-                event => event_link.send(ManagedTerminalMsg::PtyEvent(id, event)),
+                event if !output.is_closed() => {
+                    event_link.send(ManagedTerminalMsg::PtyEvent(id, event))
+                }
+                _ => {}
             }
         });
-        link.send(match result {
-            Ok(pty) => ManagedTerminalMsg::PtyReady(id, pty),
-            Err(err) => {
-                ManagedTerminalMsg::PtyEvent(id, TerminalPtyEvent::Error(err.to_string().into()))
-            }
-        });
+        if !consumer.is_closed() {
+            link.send(match result {
+                Ok(pty) => ManagedTerminalMsg::PtyReady(id, pty),
+                Err(err) => ManagedTerminalMsg::PtyEvent(
+                    id,
+                    TerminalPtyEvent::Error(err.to_string().into()),
+                ),
+            });
+        }
         let _ = ready.set(());
     }
 }
@@ -950,9 +961,9 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn wait_until(
-        backend: &mut crate::TestBackend<ManagedTerminal>,
-        done: impl Fn(&ManagedTerminalState) -> bool,
+    fn wait_until<C: Component>(
+        backend: &mut crate::TestBackend<C>,
+        done: impl Fn(&C::State) -> bool,
     ) {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
@@ -1086,7 +1097,7 @@ mod tests {
 
         // Hold one delivery at the real queue limit while resizing and replacing the PTY.
         let old_output = backend.state().output.output();
-        old_output.push(&[b'x'; 65536]);
+        old_output.push(&[b'x'; output::LIMIT]);
         let blocked = std::thread::spawn(move || old_output.push(b"stale"));
         backend.set_viewport(crate::Rect {
             w: 60,
@@ -1136,6 +1147,68 @@ mod tests {
             *statuses.borrow(),
             [Starting, Ready, Starting, Ready, Exited(0)]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn old_controls_and_callbacks_do_not_follow_a_remounted_pane() {
+        use ManagedTerminalStatus::*;
+
+        struct Parent {
+            handle: Rc<RefCell<Option<ManagedTerminalHandle>>>,
+            statuses: Rc<RefCell<Vec<ManagedTerminalStatus>>>,
+        }
+
+        impl Component for Parent {
+            type Properties = ();
+            type State = bool;
+            type Message = bool;
+
+            fn create_state(&self, _: &()) -> bool {
+                true
+            }
+
+            fn update(&mut self, visible: bool, ctx: &mut Context<Self>) -> Update {
+                ctx.state = visible;
+                Update::render()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                if !ctx.state {
+                    return Text::new("closed").into();
+                }
+                let handle = self.handle.clone();
+                let statuses = self.statuses.clone();
+                ManagedTerminal::new()
+                    .config(TerminalPtyConfig::new("/bin/sh").arg("-c").arg("read line"))
+                    .auto_start(false)
+                    .on_handle(Callback::new(move |h| *handle.borrow_mut() = Some(h)))
+                    .on_status(Callback::new(move |status| {
+                        statuses.borrow_mut().push(status)
+                    }))
+                    .into()
+            }
+        }
+
+        let handle = Rc::new(RefCell::new(None));
+        let statuses = Rc::new(RefCell::new(Vec::new()));
+        let mut backend = crate::TestBackend::new(Parent {
+            handle: handle.clone(),
+            statuses: statuses.clone(),
+        });
+        backend.render();
+        let old = handle.borrow_mut().take().unwrap();
+        old.start();
+        wait_until(&mut backend, |_| statuses.borrow().last() == Some(&Ready));
+        backend.dispatch(false).unwrap();
+        backend.dispatch(true).unwrap();
+        old.restart();
+        backend.pump().unwrap();
+        assert_eq!(*statuses.borrow(), [Starting, Ready]);
+
+        handle.borrow().as_ref().unwrap().start();
+        wait_until(&mut backend, |_| statuses.borrow().len() >= 4);
+        assert_eq!(*statuses.borrow(), [Starting, Ready, Starting, Ready]);
     }
 
     #[cfg(all(feature = "terminal", feature = "terminal-rust"))]
