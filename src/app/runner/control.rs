@@ -209,7 +209,7 @@ pub(crate) fn spawn(
     queue: ControlQueue,
     wake: impl Fn() -> bool + Clone + Send + 'static,
 ) -> crate::Result<ControlGuard> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     use std::os::unix::net::UnixListener;
 
     // Preserve the developer socket's restart behavior. A restricted
@@ -219,8 +219,18 @@ pub(crate) fn spawn(
     if !restricted {
         let _ = std::fs::remove_file(&path);
     }
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(parent)?;
+    // The socket takes its mode from the umask until the chmod below, and a client that
+    // connects in between keeps its connection. Only a private directory closes that gap.
+    if restricted {
+        require_private_dir(parent)?;
     }
 
     let listener = UnixListener::bind(&path)?;
@@ -242,6 +252,28 @@ pub(crate) fn spawn(
         })?;
 
     Ok(ControlGuard { path })
+}
+
+/// Refuse a directory that another user owns or can enter.
+#[cfg(unix)]
+fn require_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::metadata(dir)?;
+    // SAFETY: geteuid has no preconditions.
+    #[allow(unsafe_code)]
+    let uid = unsafe { libc::geteuid() };
+    if metadata.uid() == uid && metadata.mode() & 0o077 == 0 {
+        return Ok(());
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        format!(
+            "restricted control socket needs a private directory owned by this user, \
+             not {} with mode {:o}",
+            dir.display(),
+            metadata.mode() & 0o777
+        ),
+    ))
 }
 
 /// Control channel needs Unix sockets; other platforms report that plainly.
@@ -656,5 +688,29 @@ mod tests {
                 .contains("expected")
         );
         assert!(parse_command("act").unwrap_err().contains("needs a script"));
+    }
+
+    #[cfg(all(unix, feature = "mcp"))]
+    #[test]
+    fn a_restricted_socket_is_bound_only_inside_a_private_directory() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = tempfile::tempdir().unwrap();
+        let shared = root.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let open = |path: std::path::PathBuf| spawn(path, true, ControlQueue::default(), || true);
+
+        let refused = open(shared.join("app.sock")).err().unwrap();
+        assert!(
+            refused.to_string().contains("private directory"),
+            "{refused}"
+        );
+        assert!(!shared.join("app.sock").exists());
+
+        let private = root.path().join("new/private");
+        let _guard = open(private.join("app.sock")).unwrap();
+        for (path, mode) in [(&private, 0o700), (&private.join("app.sock"), 0o600)] {
+            assert_eq!(std::fs::metadata(path).unwrap().mode() & 0o777, mode);
+        }
     }
 }

@@ -411,7 +411,8 @@ opens a new connection and checks that the socket still runs in restricted mode.
 The runner enforces the policy for every connection, including direct socket
 clients. Scripts, key injection, highlights, snapshots, checkpoints and quit
 are unavailable. Developer control without `App::mcp` retains full access and
-the bridge refuses to use it. Keep the 0600 socket inside a private directory.
+the bridge refuses to use it. The app creates the socket as 0600 and missing
+directories as 0700. It refuses a directory that another user owns or can enter.
 Anyone able to connect can use the granted actions. The app requires an unused
 path. Restrict access to the terminal, app environment and developer tooling
 separately. Treat inspected text as data from the app.
