@@ -66,9 +66,13 @@ fn intrinsic_rows_reflow_on_first_resize_inside_scroll_view() {
 
 #[test]
 fn scrolled_clip_keeps_local_origin_and_whole_graphemes() {
-    let mut backend = TestBackend::new(Scene(|| {
+    let hit = Rc::new(Cell::new(None));
+    let record = hit.clone();
+    let mut backend = TestBackend::new(Scene(move || {
+        let record = record.clone();
         PanView::new()
             .offset((1, 1))
+            .drag_to_pan(false)
             .child(
                 CustomWidget::new(|canvas: &mut CustomCanvas<'_>| {
                     assert_eq!((canvas.width(), canvas.height()), (9, 3));
@@ -80,6 +84,9 @@ fn scrolled_clip_keeps_local_origin_and_whole_graphemes() {
                     canvas.cell(u16::MAX, 1, '!', Style::new());
                     canvas.cell(0, u16::MAX, '!', Style::new());
                 })
+                .on_click(Callback::new(move |event: MouseRegionEvent| {
+                    record.set(Some((event.local_x, event.local_y, event.target_w, event.target_h)));
+                }))
                 .width(Length::Px(9))
                 .height(Length::Px(3)),
             )
@@ -95,6 +102,48 @@ fn scrolled_clip_keeps_local_origin_and_whole_graphemes() {
             .iter()
             .all(|cell| cell.bg == Color::Rgb(3, 6, 9))
     );
+    for kind in [MouseKind::Down(MouseButton::Left), MouseKind::Up(MouseButton::Left)] {
+        backend.send_mouse(MouseEvent { kind, x: 1, y: 0, mods: KeyMods::NONE }).unwrap();
+    }
+    assert_eq!(hit.get(), Some((2, 1, 9, 3)));
+}
+
+#[test]
+fn keyed_drawings_move_independently_and_repaint_when_the_clip_moves() {
+    let swapped = Rc::new(Cell::new(false));
+    let offset = Rc::new(Cell::new(0));
+    let mut backend = TestBackend::new(Scene({
+        let (swapped, offset) = (swapped.clone(), offset.clone());
+        move || {
+            let item = |label: &'static str| {
+                CustomWidget::new(move |canvas| canvas.text(0, 0, label, Style::new()))
+                    .measure(move |_, _| (label.len() as u16, 1))
+                    .revision(0)
+                    .key(label)
+            };
+            let items = if swapped.get() {
+                ["xyz", "abcd"]
+            } else {
+                ["abcd", "xyz"]
+            };
+            PanView::new()
+                .offset((offset.get(), 0))
+                .child(HStack::new().children(items.map(item)))
+                .into()
+        }
+    }));
+    backend.set_viewport(viewport(6, 1));
+    for (reverse, scroll, expected) in [
+        (false, 0, "abcdxy"),
+        (false, 1, "bcdxyz"),
+        (true, 1, "yzabcd"),
+        (true, 0, "xyzabc"),
+    ] {
+        swapped.set(reverse);
+        offset.set(scroll);
+        backend.render();
+        assert_eq!(backend.capture_frame().plain_text(), expected);
+    }
 }
 
 #[test]

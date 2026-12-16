@@ -13,7 +13,9 @@ use super::{CustomArea, CustomWidget};
 pub(crate) struct Drawing {
     pub area: CustomArea,
     pub theme: Rc<Theme>,
-    pub writes: Vec<(u16, u16, Box<str>, Style)>,
+    // A single backing string keeps cell-by-cell drawing from allocating per glyph.
+    pub text: String,
+    pub writes: Vec<(u16, u16, std::ops::Range<usize>, Style)>,
 }
 
 #[derive(Clone)]

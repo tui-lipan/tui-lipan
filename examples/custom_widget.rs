@@ -60,6 +60,7 @@ impl Swatch {
     fn draw(self, canvas: &mut CustomCanvas<'_>) {
         let w = canvas.width();
         let h = canvas.height();
+        let blank = " ".repeat(usize::from(w.div_ceil(8)));
         let marker = if canvas.focused() && canvas.theme().focus_decoration {
             "◆"
         } else {
@@ -67,18 +68,21 @@ impl Swatch {
         };
         for y in canvas.visible_rows() {
             let row = y * 4 / h;
-            for x in canvas.visible_columns() {
-                let column = x * 8 / w;
+            for column in 0..8 {
+                let start = (column * w).div_ceil(8);
+                let end = ((column + 1) * w).div_ceil(8);
+                if start == end {
+                    continue;
+                }
                 let here = Self { column, row };
                 let [r, g, b] = here.rgb();
                 let style = Style::new().bg(Color::Rgb(r, g, b));
-                let center_x = (column * w).div_ceil(8) + w / 16;
+                canvas.text(start, y, &blank[..usize::from(end - start)], style);
+                let center_x = start + (end - start) / 2;
                 let center_y = (row * h).div_ceil(4) + h / 8;
-                if here == self && (x, y) == (center_x, center_y) {
+                if here == self && y == center_y {
                     let fg = if row < 2 { INK } else { PAPER };
-                    canvas.text(x, y, marker, style.fg(fg).bold());
-                } else {
-                    canvas.cell(x, y, ' ', style);
+                    canvas.text(center_x, y, marker, style.fg(fg).bold());
                 }
             }
         }

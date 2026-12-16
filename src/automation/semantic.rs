@@ -798,7 +798,10 @@ fn resolve_semantic_actions(
     children: &[SemanticNode],
     actions: &mut Vec<SemanticAction>,
 ) -> Option<NodeId> {
-    if let Some(expanded) = expanded {
+    if let Some(expanded) = expanded
+        && (!matches!(node.kind, NodeKind::CustomWidget(_))
+            || actions.contains(&SemanticAction::Click))
+    {
         actions.push(if expanded {
             SemanticAction::Collapse
         } else {

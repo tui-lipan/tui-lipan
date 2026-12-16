@@ -32,7 +32,7 @@ pub(crate) fn render_custom_widget(
         hovered: state.ctx.hovered == Some(node.id),
         disabled: custom.widget.disabled,
     };
-    let theme = node.active_theme();
+    let theme = node.shared_active_theme();
     let policy = state.ctx.contrast_policy;
     let buffer = state.f.buffer_mut();
     let mut paint = |x: u16, y: u16, text: &str, style: Style| {
@@ -48,35 +48,44 @@ pub(crate) fn render_custom_widget(
 
     if let Some(saved) = custom.drawing.borrow().as_ref()
         && saved.area == area
-        && saved.theme.as_ref() == theme
+        && &saved.theme == theme
     {
-        for (x, y, text, style) in &saved.writes {
-            paint(*x, *y, text, *style);
+        for (x, y, range, style) in &saved.writes {
+            paint(*x, *y, &saved.text[range.clone()], *style);
         }
         return;
     }
 
-    let mut writes = custom.widget.revision.map(|_| Vec::new());
+    let mut drawing = custom.widget.revision.map(|_| Drawing {
+        area: area.clone(),
+        theme: Rc::clone(theme),
+        text: String::new(),
+        writes: Vec::new(),
+    });
     (custom.widget.draw)(&mut CustomCanvas {
         area: &area,
         theme,
         write: &mut |x, y, text, style| {
+            // The buffer clips the right edge itself. Only scan the line here
+            // if skipping a prefix or retaining a bounded copy.
+            if drawing.is_none() && x >= left {
+                paint(x, y, text, style);
+                return;
+            }
             let (x, text) = clip_line(x, text, left, area.columns.end);
             if text.is_empty() {
                 return;
             }
             paint(x, y, text, style);
-            if let Some(writes) = &mut writes {
-                writes.push((x, y, Box::from(text), style));
+            if let Some(saved) = &mut drawing {
+                let start = saved.text.len();
+                saved.text.push_str(text);
+                saved.writes.push((x, y, start..saved.text.len(), style));
             }
         },
     });
-    if let Some(writes) = writes {
-        custom.drawing.replace(Some(Drawing {
-            area,
-            theme: Rc::new(theme.clone()),
-            writes,
-        }));
+    if drawing.is_some() {
+        custom.drawing.replace(drawing);
     }
 }
 

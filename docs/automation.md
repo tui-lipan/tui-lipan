@@ -23,10 +23,6 @@ and inline transcript presentation stay outside the engine.
 
 `AutomationId` and `Key` have different jobs.
 
-For a [custom leaf](widgets/custom.md) set a semantic name and role explicitly.
-The semantic tree includes supplied state and derives focus and click actions
-from the enabled control. Mark private values with `sensitive_value(true)`.
-
 ```rust
 Button::new("Save").automation_id("save")
 ```
@@ -48,6 +44,10 @@ The script spelling `#save` refers to `AutomationId("save")`. Scripts that used
 breaking change.
 
 ## Semantic tree
+
+For a [custom leaf](widgets/custom.md) set a semantic name and role explicitly.
+The semantic tree includes supplied state and derives focus and click actions
+from the enabled control. Mark private values with `sensitive_value(true)`.
 
 Each committed generation has one hierarchical `SemanticTree`. It starts with a
 synthetic root. Application content appears first, followed by overlay roots in
