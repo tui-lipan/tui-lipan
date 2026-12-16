@@ -24,6 +24,14 @@ Before opening a PR:
 Opening the PR fills in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)
 automatically - keep its checklist.
 
+### Documentation-only pull requests
+
+For prose and docs site changes, CI runs `./scripts/check-format --docs-only`
+and skips the Rust jobs. The docs site build, DCO and PR description checks
+keep their usual triggers. [Path selection](scripts/ci_scope.py) keeps full
+CI for Markdown used by Rust, including widget guides and crate READMEs.
+Mixed changes, pushes to `main` and manual CI runs also get the full suite.
+
 ## Visual baselines
 
 `tests/visual_baseline.rs` renders core widget chrome - frame borders and
