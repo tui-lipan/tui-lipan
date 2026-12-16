@@ -28,6 +28,9 @@ fn topics() -> impl Iterator<Item = SearchItem<&'static str>> {
     GUIDES
         .iter()
         .flat_map(|guide| guide.split("\n## ").skip(1))
+        .chain(std::iter::once(
+            include_str!("../../../docs/widgets/custom.md").trim_start_matches("# "),
+        ))
         .filter_map(|section| {
             let (title, _) = section.split_once('\n')?;
             let label = title.split(" *(").next()?.split(" →").next()?;
@@ -44,6 +47,9 @@ pub fn search(ctx: &Context<Playground>) -> Element {
         .child(
             SearchPalette::new()
                 .input_key("topic")
+                // All topics are short, bundled headings. Keep even a rapid
+                // Enter on the current query as the guide grows past 100.
+                .sync_match_limit(usize::MAX)
                 .items(topics())
                 .placeholder("Search widgets and guides")
                 .on_activate(
