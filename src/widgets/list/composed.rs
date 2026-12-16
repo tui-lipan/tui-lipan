@@ -23,8 +23,12 @@ use crate::widgets::{
 use super::utils::list_item_height;
 
 /// What a row renderer knows about the row it draws.
-pub(crate) struct RowView<'a> {
+pub struct RowView<'a> {
+    /// Whether this row is selected.
+    pub selected: bool,
+    /// Original zero-based index.
     pub index: usize,
+    /// Source row before rendering.
     pub item: &'a ListItem,
     /// The pointer is over a row that paints hover.
     pub hovered: bool,
@@ -463,6 +467,7 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
     let style = row_style(ctx, item, hovered, selected);
     let content = match &props.render {
         Some(render) => (render.0)(RowView {
+            selected,
             index,
             item,
             hovered,

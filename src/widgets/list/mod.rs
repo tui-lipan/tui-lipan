@@ -3070,6 +3070,37 @@ mod tests {
 }
 
 pub(crate) mod composed;
+pub use composed::RowView as ListRowView;
+
+impl ListRowView<'_> {
+    /// Styled runs of the primary label.
+    pub fn label(&self) -> &[crate::Span] {
+        &self.item.spans
+    }
+
+    /// Styled runs of the description.
+    pub fn description(&self) -> &[crate::Span] {
+        &self.item.description_spans
+    }
+
+    /// Whether this row is disabled.
+    pub fn disabled(&self) -> bool {
+        self.item.disabled
+    }
+}
+
+impl List {
+    /// Finish this list with a custom content renderer for each row.
+    ///
+    /// The list owns navigation, pointer dispatch, scrolling and selection.
+    /// The callback draws the row body, including decorations, in the space
+    /// reserved by the source item. Use a single line for ordinary text items.
+    pub fn render_rows(self, render: impl Fn(ListRowView<'_>) -> Element + 'static) -> Element {
+        let mut props = composed::ComposedListProps::new(self);
+        props.render = Some(composed::RowRenderer::new(render));
+        props.into_element()
+    }
+}
 pub(crate) mod layout;
 pub(crate) mod node;
 pub(crate) mod reconcile;

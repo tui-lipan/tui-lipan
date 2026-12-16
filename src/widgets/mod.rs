@@ -248,7 +248,7 @@ pub use input::{Input, InputEvent};
 pub use key_capture::KeyCapture;
 pub use list::{
     List, ListConfig, ListEvent, ListHoverEvent, ListItem, ListItemGutter, ListItemLine,
-    ListItemRole, ListItemStatus, ListSymbolPosition, ListTruncation,
+    ListItemRole, ListItemStatus, ListRowView, ListSymbolPosition, ListTruncation,
 };
 pub use log_view::{LogBuffer, LogEntry, LogFilterMode, LogLevel, LogView, LogViewEvent};
 #[cfg(feature = "terminal-core")]

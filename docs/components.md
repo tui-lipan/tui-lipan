@@ -743,3 +743,30 @@ mouse paste. Updates and commands returned by the hook run in the receiving
 component's scope, just as for `on_key`. Return `KeyUpdate::unhandled` to let a
 parent handle the text. An editable child that accepts the paste prevents the
 component hook from running.
+
+## Plugin slots
+
+Give a trusted extension a named insertion point with `tui_lipan::SlotRegistry<C>`.
+Keep the registry on the component instance. Pass only the data and callbacks
+needed for this frame in `C`. Return `None` to skip an item.
+
+```rust
+use tui_lipan::{HStack, SlotRegistry, Text};
+
+let mut slots = SlotRegistry::<usize>::new();
+slots.register("toolbar", "diagnostics", 10, |count| {
+    (*count > 0).then(|| Text::new(format!("{count} warnings")).into())
+});
+let toolbar = HStack::new().children(slots.render("toolbar", &3));
+```
+
+A plugin can contribute in several slots. Registering the same plugin in the
+same slot replaces that contribution. Lower orders appear first. Equal orders
+preserve registration order. A generated key keeps each contribution stable
+when adjacent plugins appear or disappear. Explicit element keys take
+precedence and must be unique among siblings.
+
+Call `slots.remove("diagnostics")` in an update and return `Update::render()`
+to unload that plugin everywhere. Callbacks run in process on the UI thread.
+Use a component command for asynchronous work. The playground in
+`crates/lipan-cli/src/playground.rs` adds its page counter through a slot.

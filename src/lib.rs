@@ -69,6 +69,8 @@ mod overlay;
 mod render;
 mod runtime;
 mod session;
+mod slots;
+pub use slots::SlotRegistry;
 mod ui;
 
 pub mod style;
@@ -347,10 +349,10 @@ pub use crate::widgets::{
     HexAreaChangeEvent, HexAreaCursorEvent, HexAreaEditEvent, HexAreaEditKind, Hyperlink,
     HyperlinkEvent, IMAGE_SENTINEL_BASE, IndentStyle, Input, InputEvent, ItemDescription,
     KeyCapture, LabelPresentation, LifelineTheme, List, ListConfig, ListEvent, ListHoverEvent,
-    ListItem, ListItemGutter, ListItemLine, ListItemRole, ListItemStatus, ListSymbolPosition,
-    ListTruncation, LogBuffer, LogEntry, LogFilterMode, LogLevel, LogView, LogViewEvent, Marquee,
-    MarqueeDirection, MarqueeRepeat, MarqueeTrigger, MessageGlyphs, MessageStyle, Modal,
-    MouseRegion, MultiSelect, MultiSelectChangeEvent, MultiSelectCommitEvent,
+    ListItem, ListItemGutter, ListItemLine, ListItemRole, ListItemStatus, ListRowView,
+    ListSymbolPosition, ListTruncation, LogBuffer, LogEntry, LogFilterMode, LogLevel, LogView,
+    LogViewEvent, Marquee, MarqueeDirection, MarqueeRepeat, MarqueeTrigger, MessageGlyphs,
+    MessageStyle, Modal, MouseRegion, MultiSelect, MultiSelectChangeEvent, MultiSelectCommitEvent,
     MultiSelectDescriptionOverflow, MultiSelectDescriptionPlacement, MultiSelectItem,
     MultiSelectToggleEvent, NodeShape, NotePlacement, Orientation, Overflow, PaginationAction,
     PaginationBar, PaginationButtonOverrides, PaginationInfo, PaginationLabels, PaginationState,
