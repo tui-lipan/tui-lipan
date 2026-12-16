@@ -1,0 +1,183 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+
+export function column(children, { gap = 0, padding = 0, border = false } = {}) {
+  return { kind: "stack", horizontal: false, children, gap, padding, border };
+}
+
+export function row(children, { gap = 1, padding = 0, border = false } = {}) {
+  return { kind: "stack", horizontal: true, children, gap, padding, border };
+}
+
+export function text(value, { bold = false, color } = {}) {
+  return { kind: "text", value, bold, color };
+}
+
+export function button(id, label, onPress, { disabled = false } = {}) {
+  return { kind: "button", id, label, disabled, handlers: { press: onPress } };
+}
+
+export function checkbox(id, label, checked, onToggle, { disabled = false } = {}) {
+  return { kind: "checkbox", id, label, checked, disabled, handlers: { toggle: onToggle } };
+}
+
+export function inputField(id, label, value, onChange,
+    { onSubmit, placeholder = "", masked = false, disabled = false } = {}) {
+  return {
+    kind: "input", id, label, value, placeholder, masked, disabled,
+    submit: onSubmit !== undefined, handlers: { change: onChange, submit: onSubmit },
+  };
+}
+
+export const focus = (id) => ({ focus: id });
+export const quit = () => ({ quit: true });
+export class BridgeError extends Error {}
+
+function send(stream, message) {
+  stream.write(JSON.stringify(message) + "\n");
+}
+
+class Mount {
+  handlers = new Map();
+
+  constructor(view) {
+    this.view = view;
+  }
+
+  encode({ handlers, children, ...node }) {
+    if (handlers) this.handlers.set(node.id, handlers);
+    if (children) node.children = children.map((child) => this.encode(child));
+    return node;
+  }
+
+  respond(stream, event) {
+    let effect;
+    if (event) {
+      const handler = this.handlers.get(event.id)[event.event];
+      effect = event.event === "press" ? handler() : handler(event.value);
+      if (typeof effect?.then === "function") {
+        throw new BridgeError("event handlers must be synchronous");
+      }
+    }
+    if (effect?.quit) {
+      send(stream, { op: "quit" });
+      return;
+    }
+    this.handlers.clear();
+    send(stream, { op: "view", root: this.encode(this.view()), focus: effect?.focus });
+  }
+}
+
+export async function run(view) {
+  if (process.env.LIPAN_BRIDGE_NATIVE !== "1") {
+    throw new BridgeError("launch with lipan-bridge run node app.mjs");
+  }
+  const app = new Mount(view);
+  const input = createInterface({ input: process.stdin });
+  try {
+    app.respond(process.stdout);
+    for await (const line of input) app.respond(process.stdout, JSON.parse(line));
+  } finally {
+    input.close();
+  }
+}
+
+class Frame {
+  constructor(reply) {
+    Object.assign(this, reply);
+  }
+
+  control(id) {
+    const control = this.controls.find((item) => item.id === id);
+    if (!control) throw new BridgeError("unknown control " + id);
+    return control;
+  }
+}
+
+export class Session {
+  #app;
+  #child;
+  #lines;
+  #exit;
+  #busy = false;
+  #closed = false;
+  #frame;
+
+  static async open(view, width = 80, height = 24) {
+    const child = spawn(process.env.LIPAN_BRIDGE || "lipan-bridge", ["offscreen"], {
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    await once(child, "spawn");
+    const session = new Session(view, child);
+    await session.#step({ width, height });
+    return session;
+  }
+
+  constructor(view, child) {
+    this.#app = new Mount(view);
+    this.#child = child;
+    this.#exit = once(child, "close");
+    this.#lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    // A rejected request can close the read end while a view is flushing.
+    // The response or EOF reports the error through the awaited operation.
+    child.stdin.on("error", () => child.stdin.destroy());
+  }
+
+  get frame() { return this.#frame; }
+  get closed() { return this.#closed; }
+
+  async close() {
+    if (!this.#closed) {
+      this.#closed = true;
+      this.#child.stdin.end('{"op":"close"}\n');
+    }
+    await this.#exit;
+  }
+
+  async #step(action) {
+    if (this.#closed || this.#busy) {
+      throw new BridgeError("session is closed or already processing an action");
+    }
+    this.#busy = true;
+    const writer = this.#child.stdin;
+    try {
+      send(writer, action);
+      if (!action.op) this.#app.respond(writer);
+      for (;;) {
+        const { value, done } = await this.#lines.next();
+        if (done) throw new BridgeError("unexpected end of bridge output");
+        const reply = JSON.parse(value);
+        if (reply.event) {
+          this.#app.respond(writer, reply);
+        } else if (reply.error) {
+          throw new BridgeError(reply.error);
+        } else if (reply.quit) {
+          await this.close();
+          return this.frame;
+        } else {
+          this.#frame = new Frame(reply);
+          return this.frame;
+        }
+      }
+    } catch (error) {
+      await this.close();
+      throw error;
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  focus(id) { return this.#step({ op: "focus", id }); }
+  click(id) { return this.#step({ op: "click", id }); }
+  hover(id) { return this.#step({ op: "hover", id }); }
+  key(key) { return this.#step({ op: "key", key }); }
+  typeText(text) { return this.#step({ op: "type", text }); }
+  resize(width, height) { return this.#step({ op: "resize", width, height }); }
+}
+
+export async function render(view, width, height) {
+  const session = await Session.open(view, width, height);
+  await session.close();
+  return session.frame;
+}

@@ -715,6 +715,9 @@ pub(crate) fn dispatch_key(
 
     let handled = match tag {
         handlers::InteractiveTag::Button => handlers::button::handle_key(tree, id, key),
+        handlers::InteractiveTag::CustomWidget => matches!(&tree.node(id).kind,
+            NodeKind::CustomWidget(custom) if !custom.widget.disabled &&
+            custom.widget.on_key.as_ref().is_some_and(|handler| handler.handle(key))),
         handlers::InteractiveTag::Checkbox => handlers::checkbox::handle_key(tree, id, key),
         handlers::InteractiveTag::Graph => handlers::graph::handle_key(tree, id, key),
         handlers::InteractiveTag::Input => handlers::input_widget::handle_key(tree, id, key, ctx),

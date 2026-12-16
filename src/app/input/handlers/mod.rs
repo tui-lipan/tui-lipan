@@ -85,6 +85,7 @@ pub(crate) fn handle_key_interceptor(interceptor: Option<&KeyHandler>, key: KeyE
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InteractiveTag {
     Button,
+    CustomWidget,
     Checkbox,
     Graph,
     Input,
@@ -109,6 +110,7 @@ pub(crate) enum InteractiveTag {
 pub(crate) fn classify_interactive(kind: &NodeKind) -> InteractiveTag {
     match kind {
         NodeKind::Button(_) => InteractiveTag::Button,
+        NodeKind::CustomWidget(_) => InteractiveTag::CustomWidget,
         NodeKind::Checkbox(_) => InteractiveTag::Checkbox,
         NodeKind::Graph(_) => InteractiveTag::Graph,
         NodeKind::Input(_) => InteractiveTag::Input,

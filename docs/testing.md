@@ -104,6 +104,9 @@ before.
 
 ### Per-cell style assertions
 
+For a [custom leaf](widgets/custom.md), use `capture_frame()` to check the cells
+and `capture_ui_snapshot()` to check the label and redacted value separately.
+
 ```rust
 let frame = backend.capture_frame();
 let cell = frame.cell(0, 0);
@@ -755,12 +758,19 @@ remains the shorthand for the typing-only case.
 
 ### Live control channel
 
+The commands below give a trusted developer full control. An app using
+[`App::mcp`](automation.md#live-mcp) restricts the whole socket. Its `hello`
+reply contains `"mcp":1`, and only the restricted tools, ping and transport
+cancellation are available. Run `cargo test --features mcp --test mcp_stdio`
+on Unix to exercise both modes with separate app and stdio processes.
+
 `TUI_LIPAN_CONTROL=<path>` makes a running app listen on a Unix socket, so an
 agent can inspect and drive a live TUI the way a browser tool drives a page:
 snapshot, pick a widget by automation ID, act, look again.
 
 ```sh
-TUI_LIPAN_CONTROL=/tmp/app.sock cargo run --example todo
+out=$(mktemp -d)
+TUI_LIPAN_CONTROL="$out/app.sock" cargo run --example todo
 ```
 
 Add `TUI_LIPAN_AUTOMATION_HEADLESS=1` to run the same control loop off-screen

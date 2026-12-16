@@ -89,6 +89,7 @@ pub use osc::{
     TerminalCommandPhase, TerminalSemanticEvent, TerminalSemanticState, TerminalWorkingDirectory,
     TerminalWorkingDirectorySource,
 };
+pub(crate) use pty::EXIT_DRAIN_GRACE;
 #[cfg(unix)]
 pub use pty::TerminalPtyHandoff;
 pub use pty::{TerminalPty, TerminalPtyConfig, TerminalPtyError, TerminalPtyEvent};

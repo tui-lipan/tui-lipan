@@ -627,9 +627,13 @@ impl<C: Component> AppRunner<C> {
         self.lay_out(bounds);
 
         let (event_tx, event_rx) = mpsc::channel();
-        let _control_guard = control::spawn(path, self.control_queue.clone(), move || {
-            event_tx.send(RunnerEvent::Control).is_ok()
-        })?;
+        let _control_guard = control::spawn(
+            path,
+            #[cfg(feature = "mcp")]
+            self.mcp.is_some(),
+            self.control_queue.clone(),
+            move || event_tx.send(RunnerEvent::Control).is_ok(),
+        )?;
         while !self.core.ctx.env().quit.get() {
             match event_rx.recv_timeout(Duration::from_millis(10)) {
                 Ok(RunnerEvent::Control) => {

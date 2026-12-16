@@ -424,6 +424,11 @@ pub(crate) fn gather_hit_actions(
     let _ = mods;
 
     let on_click = match &node.kind {
+        NodeKind::CustomWidget(custom) if !custom.widget.disabled => custom
+            .widget
+            .on_click
+            .as_ref()
+            .map(|cb| region_mouse_callback(cb, node.rect)),
         NodeKind::Button(btn) => btn.on_click.clone(),
         NodeKind::Input(node) => node.on_click.clone(),
         NodeKind::List(list_node) => list_node.on_click.clone(),
@@ -439,6 +444,11 @@ pub(crate) fn gather_hit_actions(
     };
 
     let on_mouse_down = match &node.kind {
+        NodeKind::CustomWidget(custom) if !custom.widget.disabled => custom
+            .widget
+            .on_mouse_down
+            .as_ref()
+            .map(|cb| region_mouse_callback(cb, node.rect)),
         NodeKind::MouseRegion(region) => region
             .on_mouse_down
             .as_ref()
@@ -447,6 +457,11 @@ pub(crate) fn gather_hit_actions(
     };
 
     let on_mouse_up = match &node.kind {
+        NodeKind::CustomWidget(custom) if !custom.widget.disabled => custom
+            .widget
+            .on_mouse_up
+            .as_ref()
+            .map(|cb| region_mouse_callback(cb, node.rect)),
         NodeKind::MouseRegion(region) => region
             .on_mouse_up
             .as_ref()

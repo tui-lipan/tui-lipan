@@ -42,6 +42,7 @@ constructor_examples! {
     Checkbox { checked: true };
     ContextMenu { trigger: Button::new("Menu") };
     ContextProvider { value: 42u32 };
+    CustomWidget { draw: |canvas| canvas.cell(0, 0, '*', Style::new()) };
     Divider { orientation: Orientation::Horizontal };
     Scrollbar { target: "log" };
     DocumentView { value: "Document" };

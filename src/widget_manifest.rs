@@ -78,6 +78,7 @@ macro_rules! for_all_widget_variants {
             ]
             // ── direct_no_hash: w.width, w.height · layout_hash None ──
             @direct_no_hash [
+                CustomWidget,
                 Sparkline,
                 Chart,
                 Graph,

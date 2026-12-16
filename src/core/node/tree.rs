@@ -275,6 +275,11 @@ impl Node {
         &self.active_theme
     }
 
+    /// Retain the scoped theme as a cache input without copying its palette.
+    pub(crate) fn shared_active_theme(&self) -> &Rc<Theme> {
+        &self.active_theme
+    }
+
     pub(crate) fn set_active_theme(&mut self, theme: Rc<Theme>) {
         self.active_theme = theme;
     }

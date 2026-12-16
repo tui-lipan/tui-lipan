@@ -115,6 +115,7 @@ Choose the abstraction level by behavior:
 - **Helper function returning `Element`** - best for simple reusable shells
 - **Composite widget struct** - best for reusable builder-style UI with several options
 - **`Component` with `Properties`** - best when the reusable panel has its own state or events
+- **[`CustomWidget`](widgets/custom.md)** lets the application measure and paint a single interactive leaf in cells.
 
 ---
 

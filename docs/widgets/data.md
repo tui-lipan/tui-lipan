@@ -206,6 +206,30 @@ or render.
 
 ### Composed rows
 
+To replace the body of every row with a renderer, finish the list with
+`render_rows(impl Fn(ListRowView<'_>) -> Element + 'static) -> Element`.
+The list handles keys, scrolling, clicks and hover. Each callback receives
+the source item, index, selected and hovered flags, and resolved row style.
+Use `label()` and `description()` for styled runs or `disabled()` to show an
+unavailable action. The renderer owns the decorations. Keep the output
+within the source item's row height. For very long plain lists, the built-in
+text renderer avoids building a child tree for each item.
+
+```rust
+use tui_lipan::prelude::*;
+
+let rows = List::new()
+    .items(["Inbox", "Sent"].map(ListItem::new))
+    .selected(0)
+    .render_rows(|row| {
+        let marker = if row.selected { ">" } else { " " };
+        HStack::new()
+            .child(Text::new(marker))
+            .child(Text::from_spans(row.label().iter().cloned()).style(row.style))
+            .into()
+    });
+```
+
 `ListItem::content(element)` draws an element in place of the row's label, so a row can hold
 buttons, badges, tooltips, or anything else with its own clicks and hover. The label stays the
 row's accessible name, and the list still owns selection, activation, Ctrl activation, context

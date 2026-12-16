@@ -6,6 +6,8 @@ mod chart_axis_tick_labels;
 mod closing_modal_focus;
 #[path = "suites/widget_behavior/cursor_occlusion.rs"]
 mod cursor_occlusion;
+#[path = "suites/widget_behavior/custom_widget.rs"]
+mod custom_widget;
 #[path = "suites/widget_behavior/data_overflow_indicator_clicks.rs"]
 mod data_overflow_indicator_clicks;
 #[path = "suites/widget_behavior/disabled_focus.rs"]

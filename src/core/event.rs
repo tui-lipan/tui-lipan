@@ -62,8 +62,8 @@ pub struct MouseMoveEvent {
     pub mods: KeyMods,
 }
 
-/// A button press, release, or click on a `MouseRegion`, with global and region-local
-/// coordinates.
+/// A button press, release, or click on a `MouseRegion` or `CustomWidget`, with global
+/// and target-local coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MouseRegionEvent {
     /// Global X coordinate (column) in content-space.

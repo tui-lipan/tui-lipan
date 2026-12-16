@@ -23,8 +23,12 @@ use crate::widgets::{
 use super::utils::list_item_height;
 
 /// What a row renderer knows about the row it draws.
-pub(crate) struct RowView<'a> {
+pub struct RowView<'a> {
+    /// Whether this row is selected.
+    pub selected: bool,
+    /// Original zero-based index.
     pub index: usize,
+    /// Source row before rendering.
     pub item: &'a ListItem,
     /// The pointer is over a row that paints hover.
     pub hovered: bool,
@@ -463,6 +467,7 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
     let style = row_style(ctx, item, hovered, selected);
     let content = match &props.render {
         Some(render) => (render.0)(RowView {
+            selected,
             index,
             item,
             hovered,
@@ -520,6 +525,14 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
         region = region.hover_effect(effect.clone());
     }
     let mut element: Element = region.into();
+    if props.render.is_some() && item.semantic.is_none() {
+        element = element
+            .semantic_role(crate::automation::SemanticRole::ListItem)
+            .semantic_name(item.plain_content());
+        if item.is_selectable() {
+            element = element.semantic_selected(selected);
+        }
+    }
     // Only rows a text list would let you drag: selectable ones, in an enabled list.
     if let Some(drag) = list
         .host_drag
@@ -529,4 +542,34 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
         element = element.host_drag(crate::dnd::HostDragSource::new(move |_| drag.offer(index)));
     }
     element.key(row_key(index, item))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{AutomationSession, List, ListItem, Mockup, SemanticRole, Text};
+
+    #[test]
+    fn custom_body_keeps_source_label_and_selection() {
+        let session = AutomationSession::new(
+            Mockup::new(|| {
+                List::new()
+                    .items(["Inbox", "Sent"].map(ListItem::new))
+                    .selected(1)
+                    .render_rows(|_| Text::new("●").into())
+            }),
+            Default::default(),
+        )
+        .unwrap();
+        let snapshot = session.snapshot();
+        let rows: Vec<_> = snapshot
+            .semantics
+            .nodes()
+            .filter(|node| node.role == SemanticRole::ListItem)
+            .map(|node| (node.name.as_deref(), node.selected))
+            .collect();
+        assert_eq!(
+            rows,
+            [(Some("Inbox"), Some(false)), (Some("Sent"), Some(true))]
+        );
+    }
 }

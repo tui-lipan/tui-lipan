@@ -1,7 +1,69 @@
 # Hosting
 
-A host shows a tui-lipan app somewhere other than a terminal. `tui_lipan::host` holds the types
-it works with.
+For a remote terminal, use the native runner [over SSH](#openssh-forced-command).
+For a window or another environment that provides its own event loop, use
+`tui_lipan::host` and [drive the app](#driving-an-app) yourself.
+
+## OpenSSH forced command
+
+[The SSH example](../examples/ssh_host.rs) runs one session counter per login.
+OpenSSH owns authentication, encryption, PTY allocation and window changes.
+The program uses `App::new().mount(Session).run()` on stdin and stdout.
+It starts no listener or embedded shell and needs no `terminal` feature.
+Enter increments the session's counter. Resize the window to see the cell dimensions
+change. Press **q** or **Esc** to exit. Reconnecting starts a fresh process.
+
+Build and try the program locally from the workspace root.
+
+```bash
+cargo build --no-default-features --example ssh_host
+python3 scripts/smoke-ssh-host.py
+# For an interactive run in a terminal
+target/debug/examples/ssh_host
+```
+
+The Unix smoke test needs Python 3.9+ and a local PTY. It exercises key input,
+resize, exit, terminal mode restoration and rejected requests without an SSH
+server or network access. Pass a different binary path as its first argument
+when using a custom target directory.
+
+### Deployment example for an OpenSSH administrator
+
+Build with `cargo build --release --no-default-features --example ssh_host`.
+Use a dedicated unprivileged account, for example `lipan-demo`, with normal
+OpenSSH authentication and a working login shell. Install the release binary
+at an absolute path such as `/usr/local/libexec/lipan-ssh-host`. Keep the
+binary, its parent directories and shell startup files under administrator
+control. An example block for the end of `sshd_config` follows.
+
+```text
+Match User lipan-demo
+    ForceCommand /usr/local/libexec/lipan-ssh-host
+    PermitTTY yes
+    DisableForwarding yes
+    PermitUserRC no
+```
+
+Review the effective policy for the account before enabling it.
+[ForceCommand](https://man.openbsd.org/sshd_config#ForceCommand) runs through
+the account's login shell and applies to subsystem requests too.
+[DisableForwarding](https://man.openbsd.org/sshd_config#DisableForwarding)
+separately closes forwarding channels. Restrict client-provided environment
+variables, including loader, shell startup, tracing and `TUI_LIPAN_*` settings.
+A forced command alone does not sandbox an app. Keep shell escapes, file
+browsers and external command execution out of a restricted session.
+
+Connect from an interactive terminal with [`ssh -t`](https://man.openbsd.org/ssh#t).
+
+```bash
+ssh -t lipan-demo@example.org
+```
+
+Use a terminal type the client supports. The example rejects missing input or
+output TTYs, extra arguments and any `SSH_ORIGINAL_COMMAND` before UI startup.
+It never evaluates or displays client commands. Noninteractive commands, SCP
+and SFTP are outside this account's purpose. A dropped connection can end
+the process abruptly, so keep durable data outside per-connection UI state.
 
 ## Driving an app
 
@@ -336,9 +398,15 @@ can use the process-wide debug output via `TUI_LIPAN_DEBUG`.
 
 ## Accessibility
 
+[Live MCP](automation.md#live-mcp) is an optional Unix runner transport.
+Its allowlist only affects the control socket. A hosted app keeps its normal
+accessibility tree and does not start a listener.
+
 A host can project `HostedApp::semantics()` to its accessibility API. Set `Element::semantic_name`
 and `semantic_role` for custom controls. Use `semantic_hidden` for decorative or exiting elements
 with no accessible action, and `DraggableTab::semantic_description` for a tab's status.
+[`CustomWidget`](widgets/custom.md) supplies a single accessible node with
+app-defined state. Its local drawing reaches the host through ordinary frame cells.
 
 Refresh the projection when a presented frame changes the tree, and after `HostedApp::advance`
 whenever `HostedApp::take_semantics_changed()` is `true`. An app's `Context::announce` changes

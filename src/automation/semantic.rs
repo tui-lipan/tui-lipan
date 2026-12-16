@@ -524,7 +524,19 @@ pub(crate) fn project_semantic_tree(
     {
         children.push(root);
     }
-    for overlay in tree.overlay_roots() {
+    'overlays: for overlay in tree.overlay_roots() {
+        // Hoisting removes the placeholder and its ancestors from the semantic path.
+        // Keep their privacy flags even when the overlay supplies its own identity.
+        let mut parent = tree.node(overlay.id).parent;
+        let mut sensitive = false;
+        while let Some(id) = parent.filter(|&id| tree.is_valid(id)) {
+            let ancestor = tree.node(id);
+            if ancestor.semantic_hidden {
+                continue 'overlays;
+            }
+            sensitive |= ancestor.semantic_value_sensitive;
+            parent = ancestor.parent;
+        }
         if let Some(mut node) = project_node(
             tree,
             overlay.id,
@@ -538,6 +550,10 @@ pub(crate) fn project_semantic_tree(
         ) {
             if let Some(placeholder) = hoisted_portal_placeholder(tree, overlay.id) {
                 inherit_portal_semantics(&mut node, tree.node(overlay.id), tree.node(placeholder));
+            }
+            if sensitive {
+                node.value = Some(SemanticValue::redacted(ValueSensitivity::Sensitive));
+                node.text = None;
             }
             children.push(node);
         }
@@ -798,7 +814,10 @@ fn resolve_semantic_actions(
     children: &[SemanticNode],
     actions: &mut Vec<SemanticAction>,
 ) -> Option<NodeId> {
-    if let Some(expanded) = expanded {
+    if let Some(expanded) = expanded
+        && (!matches!(node.kind, NodeKind::CustomWidget(_))
+            || actions.contains(&SemanticAction::Click))
+    {
         actions.push(if expanded {
             SemanticAction::Collapse
         } else {
@@ -1373,6 +1392,7 @@ fn name_for_node(node: &Node) -> Option<String> {
 
 fn description_for_node(node: &Node) -> Option<String> {
     match &node.kind {
+        NodeKind::CustomWidget(custom) => custom.widget.description.as_deref().map(str::to_owned),
         NodeKind::Input(input) => input.error.as_ref().map(ToString::to_string),
         _ => None,
     }
@@ -1423,6 +1443,7 @@ fn value_for_node(node: &Node) -> Option<SemanticValue> {
             Some(SemanticValue::redacted(ValueSensitivity::Masked))
         }
         NodeKind::Input(input) => Some(SemanticValue::public(input.value.to_string())),
+        NodeKind::CustomWidget(custom) => custom.widget.value.as_deref().map(SemanticValue::public),
         NodeKind::TextArea(text_area) => Some(SemanticValue::public(text_area.value.to_string())),
         NodeKind::Slider(slider) => Some(SemanticValue::public(slider.value.to_string())),
         NodeKind::ProgressBar(progress) => {
@@ -1814,6 +1835,7 @@ fn terminal_semantic_text(
 
 fn states_for_node(node: &Node) -> (Option<bool>, Option<bool>, Option<SemanticChecked>) {
     match &node.kind {
+        NodeKind::CustomWidget(custom) => (None, None, custom.widget.checked),
         NodeKind::Checkbox(checkbox) => {
             let checked = match checkbox.state {
                 crate::widgets::CheckboxState::Unchecked => SemanticChecked::False,
@@ -1892,6 +1914,9 @@ fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
 
 fn supports_semantic_click(node: &Node) -> bool {
     match &node.kind {
+        NodeKind::CustomWidget(custom) => {
+            !custom.widget.disabled && custom.widget.on_click.is_some()
+        }
         NodeKind::List(list) => {
             list.on_select.is_some()
                 || list.on_item_click.is_some()

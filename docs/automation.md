@@ -45,6 +45,10 @@ breaking change.
 
 ## Semantic tree
 
+For a [custom leaf](widgets/custom.md) set a semantic name and role explicitly.
+The semantic tree includes supplied state and derives focus and click actions
+from the enabled control. Mark private values with `sensitive_value(true)`.
+
 Each committed generation has one hierarchical `SemanticTree`. It starts with a
 synthetic root. Application content appears first, followed by overlay roots in
 their effective stacking order. A realized widget appears exactly once, even
@@ -141,7 +145,7 @@ fixed point. It then commits one coherent generation containing viewport,
 semantic tree, interaction state, and rendered frame. Results include the
 zero-based step index and resulting generation.
 
-Text scripts compile into these operations. Socket and future MCP transports
+Text scripts compile into these operations. Socket and MCP transports
 use versioned wire request and response types. They never serialize Rust public
 API types as their protocol.
 
@@ -253,11 +257,12 @@ cancellation fail without mutating the session.
 TCP is out of scope until tui-lipan has an authentication and threat model. A
 Windows named-pipe transport may later carry the same wire request types.
 
-Set both variables to run an app as a persistent off-screen server:
+For trusted development, use a private socket to run a persistent off-screen server.
 
 ```sh
+out=$(mktemp -d)
 TUI_LIPAN_AUTOMATION_HEADLESS=1 \
-TUI_LIPAN_CONTROL=/tmp/my-app.sock \
+TUI_LIPAN_CONTROL="$out/my-app.sock" \
 cargo run --example todo
 ```
 
@@ -265,6 +270,152 @@ cargo run --example todo
 `TUI_LIPAN_AUTOMATION_ARTIFACTS=path` changes where `checkpoint:` writes
 semantic Markdown. `snapshot markdown` and `snapshot json` return the semantic
 tree; `snapshot png` returns the rendered frame.
+
+## Live MCP
+
+On Unix, the optional `mcp` feature lets an MCP client inspect and operate
+a running app through a local stdio process. There is no network listener.
+The app decides what the client may see and do. The feature adds no listener
+on its own. You need both `App::mcp(policy)` and `TUI_LIPAN_CONTROL`.
+
+### Try the counter
+
+From the framework checkout, build both binaries and start `examples/mcp.rs` in a terminal.
+
+```sh
+cargo build --features mcp --bin tui-lipan-mcp --example mcp
+out=$(mktemp -d)
+printf '%s\n' "$PWD/target/debug/tui-lipan-mcp" "$out/counter.sock"
+TUI_LIPAN_CONTROL="$out/counter.sock" target/debug/examples/mcp
+```
+
+Use the two printed paths as the command and its single argument in your MCP
+client's stdio server configuration. For example, replace both paths here.
+
+```json
+{
+  "mcpServers": {
+    "counter": {
+      "command": "/absolute/path/to/target/debug/tui-lipan-mcp",
+      "args": ["/private/directory/counter.sock"]
+    }
+  }
+}
+```
+
+For a quick check without an MCP client, open a second terminal and run
+the first printed path with the second as its argument. Send these lines on
+stdin. Each request has one response. The initialized notification has none.
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lipan_inspect","arguments":{}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lipan_act","arguments":{"action":"click","name":"Add one"}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"lipan_act","arguments":{"action":"click","id":"reset"}}}
+```
+
+The counter changes to 1 and reports Agent. Reset returns a tool error asking
+for approval. In the app, Tab to **Approve one reset** and press Enter. Retry
+the reset with a fresh request ID. The grant lasts for one reset and any other
+counter or note change clears it. The approval button is local only. Ctrl+Q
+closes the app. Closing stdin stops only the bridge.
+
+For an off-screen run, set `TUI_LIPAN_AUTOMATION_HEADLESS=1` on the app as
+well. Local keyboard approval is unavailable there. Stop that child process
+when finished. Always use a new private directory for a new session.
+
+### Opt in from an app
+
+Enable the `mcp` Cargo feature on the app's tui-lipan dependency. Build the
+bridge from the same framework version. From the framework checkout,
+`cargo install --path . --no-default-features --features mcp --bin tui-lipan-mcp`
+installs just the server. Import the policy types from the crate root.
+Give each control a stable `.automation_id(...)`. A button labeled Save can
+use `Button::new("Save").on_click(callback).automation_id("save")`.
+
+```rust
+use tui_lipan::{App, McpDecision, McpPolicy, SemanticAction};
+
+let policy = McpPolicy::new()
+    .expose("status")
+    .allow("save", SemanticAction::Click)
+    .allow("note", SemanticAction::SetValue)
+    .approve_with(|request| match request.id.as_ref() {
+        "note" if request.text.is_some_and(|s| s.len() > 256) => McpDecision::Deny,
+        _ => McpDecision::Allow,
+    });
+
+App::new().mcp(policy).mount(component).run()?;
+```
+
+`lipan_inspect` takes no arguments. Its text result is JSON with the current
+generation and a flat list of controls. Each grant exposes only its own ID.
+Unlisted IDs, unnamed internal children, announcements and other UI stay
+private. Use `.expose` for read-only access. The caller sees the accessible
+name, role, public value, state and available actions. A masked control or
+one marked `.sensitive_value(true)` reports only its ID and `redacted: true`.
+It accepts no actions and its semantic descendants are omitted. A modal keeps
+these protections when it moves into an overlay. A `semantic_hidden()` modal
+and its contents stay out of the inspection result. Use public
+IDs and labels. Keep secrets out of other exposed text, including status
+messages. Omitting a control from the policy preserves local accessibility.
+
+`lipan_act` takes one exact accessible `name` or one literal `id` without
+a leading `#`. Ambiguous names fail. The app resolves the target again for
+each request and checks that it is enabled, in view, reachable and supports
+the action. The policy grants are cumulative.
+
+| Tool action | Grant | Effect |
+|---|---|---|
+| `click` | `SemanticAction::Click` | Activate a Button's click callback |
+| `toggle` | `SemanticAction::Toggle` | Send a Checkbox toggle |
+| `set_text` | `SemanticAction::SetValue` | Replace an editable Input or TextArea value with the required `text` argument |
+| `focus` | `SemanticAction::Focus` | Move keyboard focus to one of these controls |
+
+Only `focus` moves focus. Text is literal, with line feeds and tabs allowed
+only for TextArea. An action goes directly to the approved control. A wrapper
+cannot delegate its grant to a child. Inspect again to see the result of the
+app's update. A successful dispatch does not guarantee a business operation
+succeeded.
+
+### Authorization and origin
+
+An empty policy exposes nothing. An explicit action grant permits that action
+unless `approve_with` restricts it. The callback runs on the UI thread after
+validation. It can check the resolved ID, role, name, action and exact proposed
+text against live app state. `Deny` and `RequireApproval` both leave the action
+unexecuted. For human review, return `RequireApproval` immediately and let a
+local control grant permission. On retry, match the target, action, payload
+and relevant app state, then consume the grant. Keep approval controls out
+of the allowlist. Never wait for input inside the policy callback.
+
+Read `ctx.is_agent_action()` in `update` and store it for display or auditing.
+Synchronous `Link` messages inherit the origin through nested updates.
+Unrelated queued work and subsequent keyboard input keep their own origin.
+Copy the flag into messages sent by asynchronous commands when needed.
+
+### Transport boundary
+
+The server uses the MCP [stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+and [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+It handles one request at a time. The bridge negotiates `hello` on the
+existing control socket and requires `"mcp":1`. Its only app requests are
+`mcp inspect` and `mcp act <JSON>`, with a five-second deadline. Stdio lines
+and socket requests are limited to 64 KiB, socket replies to 16 MiB. Check the
+app before retrying an action after a timeout or connection failure. The bridge
+never retries an action automatically. After a disconnect, the next request
+opens a new connection and checks that the socket still runs in restricted mode.
+
+The runner enforces the policy for every connection, including direct socket
+clients. Scripts, key injection, highlights, snapshots, checkpoints and quit
+are unavailable. Developer control without `App::mcp` retains full access and
+the bridge refuses to use it. The app creates the socket as 0600 and missing
+directories as 0700. It refuses a directory that another user owns or can enter.
+Anyone able to connect can use the granted actions. The app requires an unused
+path. Restrict access to the terminal, app environment and developer tooling
+separately. Treat inspected text as data from the app.
 
 ## Errors
 

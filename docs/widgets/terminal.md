@@ -4,25 +4,31 @@
 tui-lipan = { version = "*", features = ["terminal"] }
 ```
 
----
+Choose the owner of the process first.
+
+| Goal | API and example |
+|------|-----------------|
+| Embed a local program that should close with its pane | [ManagedTerminal](#managedterminal) owns the PTY, input routing and screen. Try [manual launch](../../examples/managed_terminal.rs) or [automatic launch](../../examples/terminal_filetree_devtools.rs). |
+| Keep a session alive across views, replay a stream or route input yourself | The app owns the bytes and [TerminalScreen](#terminalscreen). Pass a live screen or snapshot to [Terminal](#terminal-low-level). Use [TerminalPty](#terminalpty) for a local process. See [copy mode](../../examples/terminal_copy_mode.rs). |
+| Serve the app itself over SSH | Run the [OpenSSH forced command](../hosting.md#openssh-forced-command) on the login PTY. No embedded emulator is required. |
 
 ## ManagedTerminal
 
-PTY output reaches a retained live screen. Completed parser mutations select graphics-only,
-terminal-cell or invisible updates instead of rebuilding the component for every output event.
-The PTY reader pushes messages to the runner; quiet managed terminals do not impose frame-rate
-polling. Lifecycle, status and resize changes retain their normal component updates.
-
-The recommended starting point: a complete PTY terminal with automatic lifecycle management. No manual wiring needed.
+The widget starts a program in a background command, feeds its output into a
+live screen and forwards input. Output wakes the runner only when needed.
+Parser changes can repaint cells or graphics without rebuilding the component.
+Lifecycle and resize changes still update the view.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `config` | `TerminalPtyConfig` | Shell/cwd/env configuration |
+| `config` | `TerminalPtyConfig` | Command, working directory and environment for the next launch |
+| `engine` | `TerminalEngineKind` | Emulator for the next launch. Omit for [Native](#native-engine) |
+| `on_handle` | `Callback<ManagedTerminalHandle>` | Receive launch controls once at mount |
 | `scrollback` | `usize` | Scrollback buffer size in lines (default: 2000) |
 | `initial_cols` | `u16` | Initial columns (default: 120) |
 | `initial_rows` | `u16` | Initial rows (default: 24) |
 | `auto_start` | `bool` | Start PTY on init (default: true) |
-| `placeholder` | `Option<Arc<str>>` | Text shown before PTY is ready |
+| `placeholder` | `Option<Arc<str>>` | Text shown while idle or starting |
 | `forward_mouse` | `bool` | Forward mouse events to PTY (default: true) |
 | `scroll_wheel` | `bool` | Mouse wheel for scrollback (default: true) |
 | `scroll_wheel_multiplier` | `Option<u16>` | Scrollback rows per wheel tick, overriding the app-wide multiplier (default: `None`) |
@@ -32,7 +38,7 @@ The recommended starting point: a complete PTY terminal with automatic lifecycle
 | `on_link_hover` | `Callback<Option<TerminalLinkEvent>>` | Fires when the modifier-hovered link changes (`None` on leave) |
 | `link_paths` | `TerminalPathFilter` | Treat detected file paths the filter accepts as links (default: paths are not links) |
 | `link_pattern` / `link_patterns` | `(u16, HintScanner)` / `IntoIterator<Item = TerminalLinkPattern>` | Register custom plain-text link matchers reported as `TerminalLinkKind::Custom(tag)` |
-| `resize_debounce` | `Duration` | Trailing-edge PTY/screen resize delay (default: 16ms; zero is immediate) |
+| `resize_debounce` | `Duration` | PTY/screen resize coalescing window (default: 16ms; zero is immediate) |
 | `style` | `Style` | Terminal content style |
 | `focusable` | `bool` | Accept focus (default: true) |
 | `tab_stop` | `bool` | Include in sequential Tab traversal (default: `true`) |
@@ -44,44 +50,83 @@ The recommended starting point: a complete PTY terminal with automatic lifecycle
 ```rust
 use tui_lipan::prelude::*;
 
-// Simple usage - starts shell in current directory
-ManagedTerminal::new()
-    .on_status(ctx.link().callback(Msg::TerminalStatus))
-
-// Custom shell and working directory
-ManagedTerminal::new()
-    .config(
-        TerminalPtyConfig::new("/bin/bash")
-            .cwd("/home/user/projects")
-            .env("MY_VAR", "value")
-    )
+let terminal = ManagedTerminal::new()
+    .config(TerminalPtyConfig::default().term("xterm-256color"))
     .scrollback(5000)
-    .initial_size(120, 40)
-    .resize_debounce(std::time::Duration::from_millis(16))
-    .on_status(ctx.link().callback(Msg::TerminalStatus))
+    .initial_size(120, 40);
 ```
 
-`ManagedTerminal` coalesces rapid viewport changes at the trailing edge of this delay so the PTY
-and screen emulator are resized once at the settled dimensions. Set it to `Duration::ZERO` to
-apply each resize immediately.
+`initial_size(cols, rows)` sizes both the initial PTY and screen. Viewport
+changes take over once measured. The first resize of a burst starts a timer.
+When it fires the latest size applies, even during a continuous drag. Set
+`resize_debounce(Duration::ZERO)` for immediate resizing.
 
-**Status events (`ManagedTerminalStatus`):**
+### Manual start and restart
 
-| Variant | Meaning |
-|---------|---------|
-| `Starting` | PTY is being initialized |
-| `Ready` | PTY is ready and accepting input |
-| `Exited(i32)` | Shell exited with status code; `128` plus the signal number when a signal ended it, as a shell reports it |
-| `Error(Arc<str>)` | Error occurred |
+Run `cargo run --example managed_terminal --features terminal-rust`. Select
+**Start** with Enter or a click. **Restart** replaces the child while it is
+running. Focus the pane and press Enter to let the child finish. The example
+runs a copy of itself so it works without a particular shell.
 
-```rust
-match status {
-    ManagedTerminalStatus::Ready => ctx.state.terminal_ready = true,
-    ManagedTerminalStatus::Exited(code) => { /* handle exit */ }
-    ManagedTerminalStatus::Error(msg) => { /* handle error */ }
-    _ => {}
+In a parent component, keep the handle and latest status in separate
+`Option` fields, both initially `None`. These fragments are from the
+[complete example](../../examples/managed_terminal.rs).
+
+```rust,ignore
+// In view(), with Msg::Mounted(ManagedTerminalHandle) and Msg::Status(ManagedTerminalStatus)
+ManagedTerminal::new()
+    .auto_start(false)
+    .config(self.0.clone())
+    .on_handle(ctx.link().callback(Msg::Mounted))
+    .on_status(ctx.link().callback(Msg::Status))
+```
+
+```rust,ignore
+// In update(), store the handle once per mount and use it in a button or shortcut handler.
+match message {
+    Msg::Mounted(handle) => ctx.state.control = Some(handle),
+    Msg::Status(status) => ctx.state.status = Some(status),
+    Msg::Launch => {
+        if let Some(handle) = &ctx.state.control {
+            if ctx.state.status == Some(ManagedTerminalStatus::Ready) {
+                handle.restart();
+            } else {
+                handle.start();
+            }
+        }
+    }
+    Msg::Quit => ctx.quit(),
 }
 ```
+
+Import `tui_lipan::ManagedTerminalHandle` alongside the prelude. The cloneable
+handle is local to the UI thread. It queues requests to one mounted component.
+Keep its reconciliation key stable when rearranging panes. A new mount
+receives a new handle. Old handles become inert and do not keep the PTY alive.
+
+| Current status | `start()` | `restart()` |
+|----------------|-----------|-------------|
+| Idle (no event), `Exited(code)` or `Error(message)` | Launch | Launch |
+| `Starting` | Keep the pending launch | Keep the pending launch |
+| `Ready` | Keep the current process | Close the old PTY and launch with a fresh screen and scrollback |
+
+`auto_start` is read at mount. With `false`, the default placeholder says
+“Terminal idle” and **no status is emitted**. Apps that assumed an initial
+`Starting` should initialize their status to `None`. The exhaustive
+`ManagedTerminalStatus` enum is unchanged.
+
+Each launch reads the current command, engine and scrollback props. Changing
+those props alone leaves a running child alone. Let changed props reach the
+child before requesting a restart. The widget reports `Starting` when it
+schedules a launch, then `Ready` when it can accept input. A failed spawn
+goes directly from `Starting` to `Error(Arc<str>)`. Runtime I/O errors also end
+the session and allow retry. A normal exit drains the output and leaves the
+final screen visible for selection and scrolling. `Exited(i32)` carries the
+exit code, 128 plus the signal number on Unix, or -1 if unavailable.
+
+Replacement and unmount discard queued output, wake a blocked reader and
+release the old PTY. Late events from an old child cannot overwrite the new
+screen or report a stale exit. See [shutdown](#shutdown) for platform limits.
 
 ---
 
@@ -546,8 +591,40 @@ buffer at that moment is discarded and the exit is reported as soon as the child
 id (`tcgetpgrp(3)`) without exposing the underlying master file descriptor - a building block for a
 native foreground-process fallback when no shell integration/OSC 133 metadata is available.
 
-Cloning a `TerminalPty` shares the same child process; dropping one clone only kills the child once
-every clone has been dropped, not on the first one.
+### Shutdown
+
+`TerminalPty` clones share a child. Dropping the last handle requests
+shutdown. To stop explicitly while other clones exist, call `pty.kill()?`.
+Unix requests a hangup, which a program may ignore. Windows terminates the
+session job. Shutdown is asynchronous. Observe `Exited` if you need to know
+when the child was reaped. For graceful completion, use the program's normal
+quit protocol and drain through `Exited` before dropping the handle.
+
+If a bounded channel holds the reader in a blocking send, **drop its
+receiver first** or otherwise wake the callback. Killing a PTY cannot
+interrupt app code already running inside a callback. For example, in
+an app-owned session that intentionally discards pending output on close:
+
+```rust,no_run
+use tui_lipan::{TerminalPty, TerminalPtyConfig, TerminalPtyEvent};
+
+fn session() -> Result<(), Box<dyn std::error::Error>> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let pty = TerminalPty::spawn(TerminalPtyConfig::default(), move |event| {
+        if let TerminalPtyEvent::Output(bytes) = event {
+            let _ = tx.send(bytes);
+        }
+    })?;
+    // The app consumes rx while mounted. On close, unblock any pending send.
+    drop(rx);
+    pty.kill()?;
+    Ok(())
+}
+```
+
+`ManagedTerminal` handles this ordering internally. A replacement can start
+before the OS finishes reaping the previous child. Use an app-owned PTY if
+two programs must never overlap while holding an exclusive resource.
 
 ### Unix PTY handoff
 
@@ -1775,8 +1852,8 @@ through `terminal-images`, `terminal-serde`, `terminal-ghostty` or
 Existing calls to `TerminalScreen::new` now select Native. Applications
 that rely on Alacritty's exact device replies, cursor behavior or replay
 semantics can keep the `terminal` feature and choose Alacritty per screen.
-For an explicit engine with a PTY, use `TerminalPty` and a screen you
-construct yourself. `ManagedTerminal` creates its own default screen.
+`ManagedTerminal::engine(TerminalEngineKind::Alacritty)` selects it for a
+managed session.
 
 ```rust
 use tui_lipan::{TerminalEngineKind, TerminalScreen};

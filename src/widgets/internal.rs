@@ -27,6 +27,7 @@ pub(crate) use super::containers::node::StackNode;
 pub(crate) use super::containers::reconcile::{
     HStackReconcile, VStackReconcile, reconcile_hstack, reconcile_vstack,
 };
+pub(crate) use super::custom::{CustomArea, CustomWidgetNode, Drawing, reconcile_custom_widget};
 pub(crate) use super::divider::{
     DividerNode, DividerReconcile, measure_divider, reconcile_divider,
 };

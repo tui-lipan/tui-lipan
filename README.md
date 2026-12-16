@@ -212,11 +212,16 @@ Capture an existing app without writing code:
 TUI_LIPAN_SNAPSHOT=/tmp/app.png cargo snap todo
 ```
 
-Drive a long-lived off-screen app over a Unix socket, with semantic selectors,
+For a live agent session on Unix, the optional [MCP integration](docs/automation.md#live-mcp)
+lets the app choose which controls to show and which actions to approve.
+Try the [counter example](examples/mcp.rs) with the `tui-lipan-mcp` stdio server.
+
+For trusted development, drive an off-screen app over a Unix socket with semantic selectors,
 a controllable clock, waits, resize, and Markdown, JSON, or PNG snapshots:
 
 ```sh
-TUI_LIPAN_AUTOMATION_HEADLESS=1 TUI_LIPAN_CONTROL=/tmp/todo.sock \
+out=$(mktemp -d)
+TUI_LIPAN_AUTOMATION_HEADLESS=1 TUI_LIPAN_CONTROL="$out/todo.sock" \
   cargo run --example todo
 ```
 
@@ -243,11 +248,27 @@ More: [`docs/testing.md`](docs/testing.md) · [`docs/automation.md`](docs/automa
 
 ---
 
+## Tools and extensions
+
+Run `cargo run -p lipan-cli -- playground` from the repository to try six live
+examples. Change a value to see the builder code update, or press `/` to
+search the bundled guides. The [CLI](docs/quick-start.md) also scaffolds,
+checks and runs apps.
+
+- Draw a [custom widget](docs/widgets/custom.md) or register components in
+  [named slots](docs/components.md#plugin-slots).
+- Connect an agent to [approved live actions](docs/automation.md#live-mcp)
+  or serve an app through [OpenSSH](docs/hosting.md#openssh-forced-command).
+- Use [Python, JavaScript or TypeScript](crates/lipan-bridge/README.md)
+  to drive a subset of the widgets through a local process.
+- Play [local video and audio](crates/lipan-media/README.md) or explore
+  sprites and maps in [Night Ferry](crates/lipan-game/README.md).
+
 ## Widgets
 
 | Category | Widgets |
 |----------|---------|
-| Layout & composition | `VStack`, `HStack`, `ZStack`, `Canvas`, `Frame`, `Grid`, `Flow`, `ScrollView`, `Scrollbar`, `PanView`, `Center`, `CenterPin`, `Spacer`, `Divider`, `Splitter`, `MouseRegion`, `EffectScope`, `Animated`, `ThemeProvider`, `ContextProvider` |
+| Layout & composition | `CustomWidget`, `VStack`, `HStack`, `ZStack`, `Canvas`, `Frame`, `Grid`, `Flow`, `ScrollView`, `Scrollbar`, `PanView`, `Center`, `CenterPin`, `Spacer`, `Divider`, `Splitter`, `MouseRegion`, `EffectScope`, `Animated`, `ThemeProvider`, `ContextProvider` |
 | Text, media & charts | `Text`, `DocumentView`, `AsciiCanvas`, `BigText`*, `Image`*, `QrCode`*, `Sparkline`, `Chart`, `Heatmap` |
 | Diagrams | `Graph`, `Flowchart`, `SequenceDiagram`, `ClassDiagram`, `StateDiagram`, `ErDiagram`, `GanttDiagram` |
 | Input | `Button`, `Input`, `TextArea`, `DiffView`*, `Checkbox`, `Radio`, `Select`, `ComboBox`, `MultiSelect`, `Slider`, `DatePicker`, `HexArea`, `Hyperlink`, `KeyCapture`, `DragSource`, `DropTarget` |
@@ -270,6 +291,7 @@ paints the same cell grid for terminals, desktop hosts, the browser and headless
 |---------|-------------|
 | `clipboard` | System clipboard - **enabled by default** |
 | `devtools` | In-app DevTools overlay (`F12`) with frame stats and debug log console; configurable via `DevToolsConfig` |
+| `mcp` | Opt-in stdio MCP server and app policy for Unix control sockets |
 | `ui-snapshot-json` | JSON export for agent snapshots and semantic automation checkpoints |
 | `ui-snapshot-png` | PNG snapshots, checkpoints, recording frames, and visual baselines |
 | `clipboard-images` | Image clipboard read/write (without the `Image` rendering widget) |
@@ -320,6 +342,10 @@ cargo run --example lazygit
 cargo run --example diff_hub --features diff-view
 ```
 
+Play Night Ferry with `cargo run -p lipan-game --example night_ferry`.
+The optional [lipan-game companion](crates/lipan-game/README.md) provides
+cell sprites, scrolling tile maps, collision checks and fixed-step timing.
+
 Interactive WASM demos (whack-a-mole, a lazygit clone, ghost canvas) run in the
 browser at **[tui-lipan.dev](https://tui-lipan.dev)**. Every runnable example and
 the features it needs are listed in [`docs/examples.md`](docs/examples.md).
@@ -334,7 +360,7 @@ reference on [docs.rs](https://docs.rs/tui-lipan). Good starting points:
 - [Components](docs/components.md): lifecycle, commands, async
 - [Widgets](docs/widgets/index.md): per-category reference with typed props
 - [Patterns](docs/patterns.md): common patterns and anti-patterns
-- [Hosting](docs/hosting.md): show an app somewhere other than a terminal
+- [Hosting](docs/hosting.md) covers custom hosts and [running over SSH](docs/hosting.md#openssh-forced-command)
 - [Design](docs/DESIGN.md): runtime architecture and internals
 - [Rendering experiments](docs/rendering/README.md) cover the native renderer and its tradeoffs
 

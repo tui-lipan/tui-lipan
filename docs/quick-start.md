@@ -13,6 +13,31 @@ cargo add tui-lipan
 
 `tui-lipan` needs Rust 1.96 or newer.
 
+## Try the CLI
+
+From the repository root, run `cargo run -p lipan-cli -- playground` or
+install the command locally.
+
+```bash
+cargo install --path crates/lipan-cli
+lipan doctor
+lipan playground
+lipan new my-counter
+cd my-counter
+lipan check
+lipan run
+```
+
+The playground shows six live examples with builder calls. Choose with
+1–6, change the value with + or -, toggle the variant with v, or use Tab and
+the mouse. Press / to search the bundled widget reference, Enter to read a
+topic, and Esc to return. Press q in the playground to quit.
+
+`doctor` reports the Rust tools, terminal streams and color settings.
+`new` creates a fresh Cargo project using the published 0.55 series.
+It refuses to overwrite an existing directory. `check` and `run` invoke
+Cargo in the current directory. Use them only in projects you trust.
+
 ## Write your first app
 
 Replace `src/main.rs` with a counter: a component with state, two messages, and a view.
@@ -166,6 +191,7 @@ tui-lipan = { version = "*", features = ["image", "big-text"] }
 |---------|---------|-----------------|
 | `clipboard` | **Yes** | System clipboard (X11/Wayland/macOS/Windows) |
 | `devtools` | No | In-app DevTools overlay (`F12` by default, rebindable) with frame stats and debug log console; controllable from `Context` and configurable via `DevToolsConfig` |
+| `mcp` | No | [Live MCP](automation.md#live-mcp) over stdio and a restricted Unix control socket |
 | `ui-snapshot-json` | No | JSON export for `UiSnapshot` and semantic automation checkpoints |
 | `ui-snapshot-png` | No | PNG capture, automation checkpoint, recording-frame, and visual-baseline support |
 | `clipboard-images` | No | Image clipboard read/write (without `Image` rendering widget) |

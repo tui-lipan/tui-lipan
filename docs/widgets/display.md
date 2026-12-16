@@ -675,6 +675,37 @@ still use the separate layout stabilization pause above when their geometry chan
 
 ---
 
+## VideoView
+
+The optional `lipan-media` companion crate exports `VideoView`, `VideoFrame`
+and, on native targets, `MediaPlayer`, `PlaybackState` and `AudioMix`. Add a
+path dependency on `crates/lipan-media` in a framework checkout. The widget
+composes `Image`, `AsciiCanvas` or `Text` and has no focus or input handlers.
+
+| Builder | Type | Behavior |
+|---------|------|----------|
+| `VideoView::new(frame)` | `Option<&VideoFrame>` | Display a shared picture or the placeholder |
+| `size(columns, rows)` | `u16`, `u16` | Fit inside 40 × 12 cells by default, clamped to 1–1024 columns and 1–512 rows |
+| `alt` | `impl Into<Arc<str>>` | Accessible name and placeholder, defaults to “Video” |
+| `cells` | `bool` | Force colored half blocks, automatic on wasm. Native text capture otherwise uses the alt label |
+
+```rust
+use lipan_media::{VideoFrame, VideoView};
+use tui_lipan::Element;
+
+fn camera(frame: Option<&VideoFrame>) -> Element {
+    VideoView::new(frame).size(48, 14).alt("Stage camera").into()
+}
+```
+
+Use `VideoFrame::from_rgb` for host-supplied pixels. Native file playback
+requires FFmpeg and ffprobe on PATH. Sound is opt-in and requires ffplay.
+From the checkout run `cargo run -p lipan-media --example player -- movie.mkv`.
+Press Space to pause, arrows to seek, L to loop and M to toggle audio.
+See `crates/lipan-media/README.md` for the worker loop, mixing and limits.
+
+---
+
 ## Sparkline
 
 Minimal inline chart for time-series data.

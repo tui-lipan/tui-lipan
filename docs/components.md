@@ -158,6 +158,7 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.state` | Mutable access to component state |
 | `ctx.props` | Read-only access to current properties |
 | `ctx.link()` | Build callbacks and commands |
+| `ctx.is_agent_action()` | True during an [MCP action](automation.md#live-mcp) and updates sent through its synchronous `Link` chain (Unix, `mcp`). Store it in state for display or carry it into a background command. |
 | `ctx.viewport()` | Root viewport bounds in cells, including in nested components |
 | `ctx.breakpoint(medium, large)` | Classify the viewport width. For a container, use [`Breakpoint::for_width`](widgets/layout.md#splitter) with its allocated width |
 | `ctx.request_focus(key)` | Move focus to a keyed widget, including before mount or inside an excluded scope |
@@ -743,3 +744,30 @@ mouse paste. Updates and commands returned by the hook run in the receiving
 component's scope, just as for `on_key`. Return `KeyUpdate::unhandled` to let a
 parent handle the text. An editable child that accepts the paste prevents the
 component hook from running.
+
+## Plugin slots
+
+Give a trusted extension a named insertion point with `tui_lipan::SlotRegistry<C>`.
+Keep the registry on the component instance. Pass only the data and callbacks
+needed for this frame in `C`. Return `None` to skip an item.
+
+```rust
+use tui_lipan::{HStack, SlotRegistry, Text};
+
+let mut slots = SlotRegistry::<usize>::new();
+slots.register("toolbar", "diagnostics", 10, |count| {
+    (*count > 0).then(|| Text::new(format!("{count} warnings")).into())
+});
+let toolbar = HStack::new().children(slots.render("toolbar", &3));
+```
+
+A plugin can contribute in several slots. Registering the same plugin in the
+same slot replaces that contribution. Lower orders appear first. Equal orders
+preserve registration order. A generated key keeps each contribution stable
+when adjacent plugins appear or disappear. Explicit element keys take
+precedence and must be unique among siblings.
+
+Call `slots.remove("diagnostics")` in an update and return `Update::render()`
+to unload that plugin everywhere. Callbacks run in process on the UI thread.
+Use a component command for asynchronous work. The playground in
+`crates/lipan-cli/src/playground.rs` adds its page counter through a slot.

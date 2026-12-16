@@ -77,6 +77,35 @@ Source: `src/widgets/button/mod.rs` (`Button`).
 | `on_focus` | `None` |
 | `on_blur` | `None` |
 
+## CustomWidget
+
+Source: `src/widgets/custom/mod.rs` (`CustomWidget`).
+
+| Field | Default initializer |
+|---|---|
+| `width` | `Length::Auto` |
+| `height` | `Length::Auto` |
+| `measure` | `None` |
+| `draw` | `Rc::new(draw)` |
+| `revision` | `None` |
+| `focusable` | `None` |
+| `tab_stop` | `true` |
+| `disabled` | `false` |
+| `on_focus` | `None` |
+| `on_blur` | `None` |
+| `on_key` | `None` |
+| `on_click` | `None` |
+| `on_mouse_down` | `None` |
+| `on_mouse_up` | `None` |
+| `on_mouse_move` | `None` |
+| `role` | `None` |
+| `name` | `None` |
+| `description` | `None` |
+| `value` | `None` |
+| `checked` | `None` |
+| `selected` | `None` |
+| `expanded` | `None` |
+
 ## Checkbox
 
 Source: `src/widgets/checkbox/mod.rs` (`Checkbox`).
@@ -1507,12 +1536,14 @@ Note: `ManagedTerminal` is a component; defaults come from `ManagedTerminalProps
 | Field | Default initializer |
 |---|---|
 | `config` | `TerminalPtyConfig::default()` |
+| `engine` | `None` |
+| `on_handle` | `None` |
 | `scrollback` | `2000` |
 | `initial_cols` | `120` |
 | `initial_rows` | `24` |
 | `on_status` | `None` |
 | `auto_start` | `true` |
-| `placeholder` | `Some(Arc::from("Starting terminal..."))` |
+| `placeholder` | `Some(Arc::from(STARTING))` |
 | `forward_mouse` | `true` |
 | `scroll_wheel` | `true` |
 | `scroll_wheel_multiplier` | `None` |

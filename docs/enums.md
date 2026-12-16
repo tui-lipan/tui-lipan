@@ -10,9 +10,11 @@ Quick reference for all public enums and types used in widget props and API call
 
 | Type | Variants / purpose |
 |------|--------------------|
+| `McpDecision` | `Allow`, `Deny` (default), `RequireApproval` for one [MCP action](automation.md#live-mcp) on Unix with `mcp` |
 | `ClockMode` | `Realtime`, `Controlled` (default) |
 | `SemanticRole` | Stable roles such as `Button`, `TextBox`, `Dialog`, `List`, `Tree`, and `Terminal` |
 | `SemanticChecked` | `False`, `True`, `Mixed` |
+| `UiWidgetKind::CustomWidget` | Snapshot kind of a [custom leaf](widgets/custom.md) |
 | `SemanticAction` | `Click`, `Focus`, `SetValue`, `Toggle`, `Scroll`, `Drag`, `Expand`, `Collapse` |
 | `ValueSensitivity` | `Public`, `Sensitive`, `Masked` |
 | `Selector` | Explicit `Id`, `Role`, `TextContains`, or unstable `Point` strategy |
@@ -636,10 +638,17 @@ default cursor. Pass it to `TerminalScreen::set_default_cursor_style` to overrid
 without replacing explicit cursor requests from the child program. It is exported from the crate
 root and `tui_lipan::style`.
 
+### `ManagedTerminalStatus`
+
+`Starting` begins a launch, `Ready` means the PTY accepts input, `Exited(i32)`
+carries the exit code and `Error(Arc<str>)` reports a launch or runtime failure.
+Use `Option<ManagedTerminalStatus>` with `None` for an idle manual mount.
+See [start and restart](widgets/terminal.md#manual-start-and-restart).
+
 ### `TerminalEngineKind`
 
 The emulator behind a `TerminalScreen` (feature `terminal` or `terminal-rust`). `#[non_exhaustive]`. Pass it to
-`TerminalScreen::with_engine`; `TerminalScreen::new` always uses the default.
+`TerminalScreen::with_engine` or `ManagedTerminal::engine`. `TerminalScreen::new` always uses the default.
 
 | Variant | Description |
 |---------|-------------|

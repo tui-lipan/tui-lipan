@@ -268,11 +268,12 @@ The results accept pointer input and stay out of Tab traversal. Use the input’
 
 ## Widget Focus Controls
 
-`Accordion`, `Button`, `Checkbox`, `DocumentView`, `DraggableTabBar`, `FileTree`, `HexArea`,
+`Accordion`, `Button`, `Checkbox`, `CustomWidget`, `DocumentView`, `DraggableTabBar`, `FileTree`, `HexArea`,
 `Hyperlink`, `Input`, `List`, `ManagedTerminal`, `PanView`, `SearchPalette`, `Slider`, `Table`,
 `Tabs`, `Terminal`, `TextArea`, and `Tree` expose `tab_stop`, `on_focus`, and `on_blur`.
 `ScrollView` exposes `tab_stop` for focusable scrolling surfaces. Every element supports the
 last-in-chain `.pointer_focus(...)` control.
+A [custom leaf](widgets/custom.md) becomes focusable with `on_key` unless `focusable` overrides it.
 `DatePicker` and `Radio` also expose them, but use roving focus: only the selected day /
 active option is a tab stop (see [`widgets/input.md`](widgets/input.md)).
 

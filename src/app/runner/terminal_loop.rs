@@ -511,6 +511,8 @@ impl<C: Component> AppRunner<C> {
                     Some(sender) => {
                         _control_guard = Some(control::spawn(
                             path.clone(),
+                            #[cfg(feature = "mcp")]
+                            self.mcp.is_some(),
                             self.control_queue.clone(),
                             move || sender.send(RunnerEvent::Control).is_ok(),
                         )?);

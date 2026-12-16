@@ -69,6 +69,8 @@ mod overlay;
 mod render;
 mod runtime;
 mod session;
+mod slots;
+pub use slots::SlotRegistry;
 mod ui;
 
 pub mod style;
@@ -216,6 +218,8 @@ pub use crate::automation::{
     SemanticRole, SemanticText, SemanticTextLine, SemanticTextPosition, SemanticTree,
     SemanticValue, ValueSensitivity, WaitCondition,
 };
+#[cfg(all(unix, feature = "mcp"))]
+pub use crate::automation::{McpDecision, McpPolicy, McpRequest};
 pub use crate::callback::{BusyGuard, Callback, CancellationToken, CommandLink, KeyHandler, Link};
 pub use crate::capture::{
     CapturedCell, CapturedFrame, CapturedImage, CastRecording, CellModifiers, CellRun, CursorShape,
@@ -347,10 +351,10 @@ pub use crate::widgets::{
     HexAreaChangeEvent, HexAreaCursorEvent, HexAreaEditEvent, HexAreaEditKind, Hyperlink,
     HyperlinkEvent, IMAGE_SENTINEL_BASE, IndentStyle, Input, InputEvent, ItemDescription,
     KeyCapture, LabelPresentation, LifelineTheme, List, ListConfig, ListEvent, ListHoverEvent,
-    ListItem, ListItemGutter, ListItemLine, ListItemRole, ListItemStatus, ListSymbolPosition,
-    ListTruncation, LogBuffer, LogEntry, LogFilterMode, LogLevel, LogView, LogViewEvent, Marquee,
-    MarqueeDirection, MarqueeRepeat, MarqueeTrigger, MessageGlyphs, MessageStyle, Modal,
-    MouseRegion, MultiSelect, MultiSelectChangeEvent, MultiSelectCommitEvent,
+    ListItem, ListItemGutter, ListItemLine, ListItemRole, ListItemStatus, ListRowView,
+    ListSymbolPosition, ListTruncation, LogBuffer, LogEntry, LogFilterMode, LogLevel, LogView,
+    LogViewEvent, Marquee, MarqueeDirection, MarqueeRepeat, MarqueeTrigger, MessageGlyphs,
+    MessageStyle, Modal, MouseRegion, MultiSelect, MultiSelectChangeEvent, MultiSelectCommitEvent,
     MultiSelectDescriptionOverflow, MultiSelectDescriptionPlacement, MultiSelectItem,
     MultiSelectToggleEvent, NodeShape, NotePlacement, Orientation, Overflow, PaginationAction,
     PaginationBar, PaginationButtonOverrides, PaginationInfo, PaginationLabels, PaginationState,
@@ -388,9 +392,9 @@ pub use crate::widgets::{
 pub use crate::widgets::{
     AltScreenHistoryReader, CopyModeAction, CopyModeGrid, CopyModeViewport, DamagedRow,
     ForwardedMouseEvent, GraphicsDamage, HistoryRead, HistoryReadError, HistoryReadFrame,
-    HistoryReadRow, HistoryReadStep, KittyKeyboardFlags, ManagedTerminal, ManagedTerminalProps,
-    ManagedTerminalStatus, ModifyOtherKeys, MouseEncoding, MouseMode, MouseModeState,
-    MouseReportError, MouseReportGeometry, PresentedTerminal, ProgramResumeEvent,
+    HistoryReadRow, HistoryReadStep, KittyKeyboardFlags, ManagedTerminal, ManagedTerminalHandle,
+    ManagedTerminalProps, ManagedTerminalStatus, ModifyOtherKeys, MouseEncoding, MouseMode,
+    MouseModeState, MouseReportError, MouseReportGeometry, PresentedTerminal, ProgramResumeEvent,
     ProgramStatusCause, ProgramStatusEvent, ProgramStatusRecord, ProgramStatusSnapshot,
     ProgramStatusState, ScrollbackLineage, SemanticMark, SemanticMarkKind, Terminal,
     TerminalBuffer, TerminalCellSize, TerminalClipboardEvent, TerminalClipboardTarget,
@@ -411,6 +415,7 @@ pub use crate::widgets::{
 #[cfg(feature = "big-text")]
 pub use crate::widgets::{BigFont, BigText, GlyphLayout, Shadow};
 pub use crate::widgets::{CaseMatching, CheckPlacement, Normalization};
+pub use crate::widgets::{CustomCanvas, CustomWidget};
 #[cfg(feature = "diff-view")]
 pub use crate::widgets::{
     DiffContextExpansion, DiffContextRange, DiffContextSeparatorDirection,

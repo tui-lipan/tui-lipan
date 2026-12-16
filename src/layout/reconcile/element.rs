@@ -211,6 +211,13 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         ElementKind::Button(button) => {
             reconcile_button(ctx.tree, id, button, rect, &resolved_layout)
         }
+        ElementKind::CustomWidget(widget) => crate::widgets::internal::reconcile_custom_widget(
+            ctx.tree,
+            id,
+            widget,
+            rect,
+            &resolved_layout,
+        ),
         #[cfg(feature = "image")]
         ElementKind::Image(image) => reconcile_image(ctx.tree, id, image, rect, &resolved_layout),
 

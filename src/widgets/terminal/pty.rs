@@ -357,7 +357,7 @@ impl Clone for TerminalPty {
 /// drained, so this elapses only when the reader can neither reach end-of-stream nor observe an
 /// idle master - a child that exited while a grandchild still holds the PTY open on a platform
 /// without readiness polling. Generous on purpose, because expiring early is what truncates output.
-const EXIT_DRAIN_GRACE: Duration = Duration::from_secs(2);
+pub(crate) const EXIT_DRAIN_GRACE: Duration = Duration::from_secs(2);
 
 /// More than a PTY holds of what a child wrote before it exited. Output beyond it is someone else's.
 const UNREAD_LIMIT: usize = 1024 * 1024;

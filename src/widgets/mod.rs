@@ -41,6 +41,7 @@ pub(crate) mod common;
 pub(crate) mod containers;
 mod context_menu;
 mod context_provider;
+mod custom;
 mod date_picker;
 #[cfg(feature = "diff-view")]
 mod diff_view;
@@ -157,6 +158,7 @@ pub use context_menu::{
     CheckPlacement, ContextMenu, ContextMenuEntry, ContextMenuItem, ContextMenuSubmenu,
 };
 pub use context_provider::ContextProvider;
+pub use custom::{CustomCanvas, CustomWidget};
 pub use date_picker::{DateEvent, DatePicker};
 #[cfg(feature = "diff-view")]
 pub(crate) use diff_view::{
@@ -248,11 +250,13 @@ pub use input::{Input, InputEvent};
 pub use key_capture::KeyCapture;
 pub use list::{
     List, ListConfig, ListEvent, ListHoverEvent, ListItem, ListItemGutter, ListItemLine,
-    ListItemRole, ListItemStatus, ListSymbolPosition, ListTruncation,
+    ListItemRole, ListItemStatus, ListRowView, ListSymbolPosition, ListTruncation,
 };
 pub use log_view::{LogBuffer, LogEntry, LogFilterMode, LogLevel, LogView, LogViewEvent};
 #[cfg(feature = "terminal-core")]
-pub use managed_terminal::{ManagedTerminal, ManagedTerminalProps, ManagedTerminalStatus};
+pub use managed_terminal::{
+    ManagedTerminal, ManagedTerminalHandle, ManagedTerminalProps, ManagedTerminalStatus,
+};
 pub use modal::Modal;
 pub use mouse_region::{DEFAULT_DRAG_THRESHOLD, MouseRegion};
 pub use multi_select::{

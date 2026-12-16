@@ -2,6 +2,8 @@
 
 Every widget entry point below is available via `use tui_lipan::prelude::*;` along with a small set of high-frequency companion types; specialised companion types import from the crate root (`tui_lipan::*`).
 
+For video and mixed audio, the optional `lipan-media` companion exports [`VideoView`](display.md#videoview) and a native file player.
+
 ## Selection & Highlight Contract
 
 List-like and choice widgets share one vocabulary:
@@ -82,6 +84,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | Widget | Description |
 |--------|-------------|
 | `Button` | Interactive button with icon/shortcut support |
+| `CustomWidget` | [Application-defined measurement, cell drawing and input](custom.md) |
 | `DragSource` | Wrapper that initiates generic drag-and-drop |
 | `DropTarget` | Wrapper that receives generic drag-and-drop payloads |
 | `KeyCapture` | Invisible focus target that hands every key to one handler |
@@ -143,7 +146,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
-| `ManagedTerminal` | Full PTY terminal (recommended) |
+| `ManagedTerminal` | Widget-owned PTY with automatic or manual launch, restart and engine selection |
 | `Terminal` | Low-level terminal viewport with hardware caret controls and configurable context-menu routing |
 | `TerminalPty` | PTY spawner and I/O bridge |
 | `TerminalScreen` | VT100/VT220 screen emulator |

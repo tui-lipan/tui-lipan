@@ -204,6 +204,7 @@ For `ListItem`, use `label`: its `content:` key sets a composed row element
 |--------|-----|---------|
 | `Text` | `content` | `Text { content: "Hello" }` |
 | `Button` | `label` | `Button { label: "OK" }` |
+| `CustomWidget` | `draw` | `CustomWidget { draw: draw_palette }` |
 | `Input` | `value` | `Input { value: self.text.clone() }` |
 | `TextArea` | `value` | `TextArea { value: self.text.clone() }` |
 | `DocumentView` | `value` | `DocumentView { value: text.clone() }` |

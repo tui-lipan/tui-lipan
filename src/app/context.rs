@@ -496,6 +496,8 @@ fn sanitize_scroll_factor(value: f32) -> f32 {
 
 /// Application builder.
 pub struct App {
+    #[cfg(all(unix, feature = "mcp"))]
+    pub(crate) mcp: Option<crate::McpPolicy>,
     pub(crate) title: Option<String>,
     pub(crate) surface_mode: SurfaceMode,
     pub(crate) mouse_enabled: Option<bool>,
@@ -539,6 +541,8 @@ impl Default for App {
     fn default() -> Self {
         let theme = Theme::default();
         Self {
+            #[cfg(all(unix, feature = "mcp"))]
+            mcp: None,
             title: None,
             surface_mode: SurfaceMode::default(),
             mouse_enabled: None,
@@ -584,6 +588,17 @@ impl App {
     /// Create a new app.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Restrict the entire live control socket to the supplied MCP policy.
+    ///
+    /// The native runner only opens a socket when TUI_LIPAN_CONTROL is set.
+    /// Use a fresh path inside a private directory. This replaces unrestricted
+    /// developer commands, including scripts, captures and quit.
+    #[cfg(all(unix, feature = "mcp"))]
+    pub fn mcp(mut self, policy: crate::McpPolicy) -> Self {
+        self.mcp = Some(policy);
+        self
     }
 
     /// Set the terminal window title (via OSC 2 escape sequence).

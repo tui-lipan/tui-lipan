@@ -3,7 +3,7 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// How much may wait to be taken. It is taken whole, so this is also what one update parses.
-const LIMIT: usize = 64 * 1024;
+pub(super) const LIMIT: usize = 64 * 1024;
 
 /// Output that was read and not yet taken. Reading waits while there is much of it.
 #[derive(Default)]
@@ -19,6 +19,10 @@ struct Waiting {
 }
 
 impl Output {
+    pub(super) fn is_closed(&self) -> bool {
+        self.lock().closed
+    }
+
     /// Add what was read, once there is room. Returns whether someone has to be told: nothing was
     /// waiting before.
     pub(super) fn push(&self, read: &[u8]) -> bool {

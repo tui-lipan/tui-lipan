@@ -28,6 +28,7 @@ class WidgetSpec:
 WIDGETS: tuple[WidgetSpec, ...] = (
     WidgetSpec("Accordion", "Accordion", "src/widgets/accordion/mod.rs", "default"),
     WidgetSpec("Button", "Button", "src/widgets/button/mod.rs", "new"),
+    WidgetSpec("CustomWidget", "CustomWidget", "src/widgets/custom/mod.rs", "new"),
     WidgetSpec("Checkbox", "Checkbox", "src/widgets/checkbox/mod.rs", "new"),
     WidgetSpec("Input", "Input", "src/widgets/input/mod.rs", "new"),
     WidgetSpec("TextArea", "TextArea", "src/widgets/text_area/mod.rs", "new"),

@@ -6,6 +6,7 @@ pub(crate) mod button;
 pub(crate) mod chart;
 pub(crate) mod checkbox;
 pub(crate) mod class_diagram;
+pub(crate) mod custom;
 pub(crate) mod divider;
 pub(crate) mod document_view;
 pub(crate) mod draggable_tab_bar;

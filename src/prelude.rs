@@ -93,6 +93,7 @@ pub use crate::text::input::TextInput;
 // (themes, specs, layouts, git/cache/internal sub-types) import from the crate root.
 // ─────────────────────────────────────────────────────────────────────────────
 
+pub use crate::widgets::CustomWidget;
 pub use crate::widgets::{
     Accordion, AccordionItem, Animated, AsciiCanvas, Badge, BadgePosition, BorderLabels,
     BorderMergeMode, Breadcrumb, Button, ButtonVariant, Canvas, Center, CenterPin, Chart,
