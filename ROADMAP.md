@@ -1,17 +1,42 @@
-# Roadmap to tui-lipan 1.0
+# tui-lipan roadmap
 
-Our goal is to make a terminal application as easy to inspect and test as it is
-to build. A developer should be able to trace a keystroke to a state change,
-see why a widget moved and turn a rendering bug into a repeatable test.
+For 1.0, our priorities are a stable Rust API, accessible controls and
+predictable performance as applications grow. One component tree should work
+across terminals, web, embedded hosts and headless tests.
 
-**[Read the full roadmap](docs/roadmap.md)**
+## Now
 
-| Horizon | Focus |
-| --- | --- |
-| [Now](docs/roadmap.md#now) | Reliable interactions, accessibility and consistent public APIs |
-| [Next](docs/roadmap.md#next) | Developer tools, large data sets and performance diagnostics |
-| [Later](docs/roadmap.md#later) | Editor workflows, language bindings and browser examples |
-| [Exploring](docs/roadmap.md#exploring) | Session hosting, UI adapters and richer media |
+- **API consistency.** Align builders, callbacks, validation and styling across
+  widgets. Keep [`ui!` and `rsx!`](docs/macros.md) equivalent to the builder API.
+- **Reliable interaction.** Preserve focus, selection and edits as data changes.
+  Keep the active item consistent across keyboard, pointer and screen reader use.
+- **Performance.** Add [regression checks](docs/perf.md) for allocations,
+  redraws and input latency.
 
-See [what has landed](docs/roadmap.md#completed-milestones) or
-[choose a contribution](docs/roadmap.md#how-to-help).
+## Next
+
+- **[Developer tools](docs/design/developer-tools.md).** Expand the widget
+  playground, inspect layout and focus, and trace input through to paint.
+- **[Large collections](docs/design/large-collections.md).** Load table data
+  on demand, share unchanged log entries and update trees incrementally.
+
+## Later
+
+- Improve [large-file editing](docs/text-editing.md) with folding and multiple cursors.
+- Expand [Python, JavaScript and TypeScript bindings](crates/lipan-bridge/README.md) with
+  shared behavior tests.
+- Make browser examples editable and shareable.
+
+## Exploring
+
+These ideas are open for discussion and carry no commitment.
+
+- Hot reload with state preservation and a debugger that can replay input.
+- Language server integration, React and Solid adapters, and a widget registry.
+- Reconnectable SSH sessions and richer audio, video and game tooling.
+
+## Contribute
+
+Pick an **Open** case in the [widget coverage inventory](tests/widget-coverage.md)
+or [propose a use case](CONTRIBUTING.md#filing-issues). See
+[GitHub Releases](https://github.com/tui-lipan/tui-lipan/releases) for shipped work.

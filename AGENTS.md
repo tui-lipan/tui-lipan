@@ -50,6 +50,7 @@ check the matching local source and docs.
 
 | When working on | Read |
 | --- | --- |
+| Project priorities and proposed designs | [Roadmap](ROADMAP.md) |
 | API, behavior, feature flags or compatibility | [API and documentation](.agents/instructions/api.md) |
 | Adding, changing or removing tests, including inline unit tests | [Test policy](tests/AGENTS.md) |
 | Runtime or host boundaries | [Design](docs/DESIGN.md), [hosting](docs/hosting.md) |
