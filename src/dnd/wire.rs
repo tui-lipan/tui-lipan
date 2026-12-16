@@ -5,7 +5,7 @@
 //! receiver takes the metadata of the first. [`FrameReader`] undoes that split without holding a
 //! whole message in memory, so a transfer of any size streams through it.
 
-use std::fmt::Write as _;
+use std::io::Write as _;
 
 /// The OSC number of the drag-and-drop protocol.
 pub const OSC_CODE: u32 = 72;
@@ -89,11 +89,12 @@ impl Metadata {
         self
     }
 
-    fn write(&self, out: &mut String) {
-        out.push_str("t=");
-        out.push(char::from(self.kind()));
+    fn write_header(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(PREFIX);
+        out.extend_from_slice(b"t=");
+        out.extend_from_slice(char::from(self.kind()).encode_utf8(&mut [0; 4]).as_bytes());
         if self.more {
-            out.push_str(":m=1");
+            out.extend_from_slice(b":m=1");
         }
         let numbers = [
             ('i', self.i.map(i64::from)),
@@ -198,10 +199,7 @@ fn parse_i32(value: &[u8]) -> Result<i64, FrameError> {
 }
 
 fn write_frame(out: &mut Vec<u8>, meta: &Metadata, payload: &[u8]) {
-    let mut header = String::with_capacity(48);
-    meta.write(&mut header);
-    out.extend_from_slice(PREFIX);
-    out.extend_from_slice(header.as_bytes());
+    meta.write_header(out);
     if !payload.is_empty() {
         out.push(b';');
         // A control byte would end the escape code early and let the rest of the payload act as
@@ -243,26 +241,42 @@ pub fn write_message(out: &mut Vec<u8>, meta: Metadata, payload: &[u8], binary: 
         );
         return;
     }
-    let step = if binary { RAW_CHUNK } else { MAX_PAYLOAD };
-    let payload = if binary {
-        payload.into()
-    } else {
-        clean_text(payload)
-    };
-    let mut chunks = payload.chunks(step).peekable();
-    let mut encoded = Vec::new();
+    if binary {
+        write_binary(out, meta, None, payload);
+        return;
+    }
+    let payload = clean_text(payload);
+    let mut chunks = payload.chunks(MAX_PAYLOAD).peekable();
     while let Some(chunk) = chunks.next() {
         let meta = Metadata {
             more: chunks.peek().is_some(),
             ..meta
         };
-        if binary {
-            encoded.clear();
-            super::base64::encode_into(chunk, &mut encoded);
-            write_frame(out, &meta, &encoded);
-        } else {
-            write_frame(out, &meta, chunk);
+        write_frame(out, &meta, chunk);
+    }
+}
+
+/// A carried group is exactly three bytes, so it encodes independently
+/// without padding. Keep it in the first frame of the same message.
+pub(super) fn write_binary(
+    out: &mut Vec<u8>,
+    mut meta: Metadata,
+    mut first: Option<[u8; 3]>,
+    mut bytes: &[u8],
+) {
+    while first.is_some() || !bytes.is_empty() {
+        let space = RAW_CHUNK - if first.is_some() { 3 } else { 0 };
+        let (chunk, tail) = bytes.split_at(bytes.len().min(space));
+        meta.more = !tail.is_empty();
+        meta.write_header(out);
+        out.push(b';');
+        // The base64 alphabet contains no OSC control bytes.
+        if let Some(group) = first.take() {
+            super::base64::encode_into(&group, out);
         }
+        super::base64::encode_into(chunk, out);
+        out.extend_from_slice(ST);
+        bytes = tail;
     }
 }
 
