@@ -54,7 +54,7 @@ struct Cached {
     text: LiveText,
     runs: Vec<Run>,
     used: usize,
-    // An ASCII run on a blank line can go straight to history. Until
+    // An encoded run on a blank line can go straight to history. Until
     // somebody reads or edits it, the backing cells remain blank.
     deferred: Option<OnceCell<Vec<Cell>>>,
 }
@@ -163,6 +163,8 @@ impl Cached {
         };
         if let Some(view) = view.into_inner() {
             *cells = view;
+        } else if let LiveText::Encoded(text) = &self.text {
+            decode_text(text, cells);
         } else {
             // The recycled backing cells are still blank.
             for (cell, b) in cells.iter_mut().zip(self.text.bytes().iter().copied()) {
@@ -191,10 +193,33 @@ impl Line {
         if let Some(record) = &self.cached
             && let Some(view) = &record.deferred
         {
-            return view
-                .get_or_init(|| ascii_cells(record.text.bytes(), &record.runs, self.cells.len()));
+            return view.get_or_init(|| match &record.text {
+                LiveText::Ascii(bytes) => ascii_cells(bytes, &record.runs, self.cells.len()),
+                LiveText::Encoded(text) => {
+                    let mut cells = vec![Cell::default(); self.cells.len()];
+                    decode_text(text, &mut cells);
+                    cells
+                }
+            });
         }
         &self.cells
+    }
+
+    // Deferred ASCII cannot contain wide cells. Avoid expanding it for
+    // cursor damage on every read. Encoded rows can contain wide pairs.
+    fn width_cells(&self) -> &[Cell] {
+        if matches!(
+            &self.cached,
+            Some(Cached {
+                text: LiveText::Encoded(_),
+                deferred: Some(_),
+                ..
+            })
+        ) {
+            self.view()
+        } else {
+            &self.cells
+        }
     }
 
     fn edit(&mut self) -> &mut Vec<Cell> {
@@ -1211,15 +1236,12 @@ impl Grid {
     }
 
     pub(super) fn starts_wide(&self, y: usize) -> bool {
-        // Deferred ASCII cannot carry either half of a wide glyph.
-        self.live[y].cells[0].flags & CellAttrs::WIDE_CHAR.bits() != 0
+        self.live[y].width_cells()[0].flags & CellAttrs::WIDE_CHAR.bits() != 0
     }
 
     #[inline]
     pub(super) fn cursor_on_spacer(&self) -> bool {
-        // Deferred rows are ASCII. Reading cursor damage should not
-        // materialize their cells on every PTY read.
-        self.live[self.y].cells[self.x].flags & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
+        self.live[self.y].width_cells()[self.x].flags & CellAttrs::WIDE_CHAR_SPACER.bits() != 0
     }
 
     pub(super) fn line_has_content(&self, y: usize) -> bool {

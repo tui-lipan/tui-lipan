@@ -1,7 +1,7 @@
 //! Printable CRLF records that scroll out during one read never need a
-//! live row. Visible ASCII records expand into cells on demand.
+//! live row. Visible records expand into cells on demand.
 use super::super::{ModeFlags, State, independent};
-use super::{CONTINUATION, Content, Grid, NO_EDITS, Record, Run, Saved, decode_text, reflow};
+use super::{CONTINUATION, Content, Grid, NO_EDITS, Record, Run, Saved, reflow};
 use std::ops::Range;
 
 use unicode_width::UnicodeWidthChar;
@@ -720,7 +720,7 @@ impl State {
                     cached.used = usize::from(*used);
                     cached.text.clear();
                     cached.text.append_encoded(text);
-                    decode_text(text, &mut row.cells);
+                    cached.deferred = Some(Default::default());
                     continue;
                 }
             };

@@ -660,3 +660,26 @@ fn ascii_rows_survive_unicode_appends_and_reflow_with_or_without_a_read() {
         );
     }
 }
+
+#[test]
+fn batched_unicode_survives_cursor_motion_editing_and_reflow() {
+    use crate::Terminal;
+
+    let input = format!("{}café\r\n日本語\r\nélève\r\n", "old line\r\n".repeat(80));
+    for read_first in [false, true] {
+        let mut term = Terminal::new(4, 12, 2);
+        term.feed(input.as_bytes());
+        if read_first {
+            assert_eq!(term.text(), "old line\nold line\ncafé\n日本語\nélève\n");
+        }
+        // Paint the cursor on the leading cell, even before a row read.
+        term.feed(b"\x1b[2;4H");
+        assert_eq!(term.cursor().column, 2);
+        // An edit on the second half must clear both halves of 本.
+        term.feed(b"X\x1b[1;5H!");
+        term.resize(4, 15);
+        assert_eq!(term.text(), "old line\nold line\ncafé!\n日 X語\nélève\n");
+        term.feed(b"\x1b[4;1H1\r\n2\r\n3");
+        assert_eq!(term.text(), "café!\n日 X語\nélève\n1\n2\n3");
+    }
+}
