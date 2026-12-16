@@ -358,7 +358,7 @@ pub use crate::widgets::{
 pub use crate::widgets::{BigFont, BigText, GlyphLayout, Shadow};
 pub use crate::widgets::{CustomCanvas, CustomWidget};
 pub use crate::widgets::{
-    CaseMatching, CheckPlacement, Choice, ChoiceEvent, ComboBoxCustomValue, Normalization,
+    CaseMatching, CheckPlacement, Normalization,
 };
 #[cfg(feature = "diff-view")]
 pub use crate::widgets::{
