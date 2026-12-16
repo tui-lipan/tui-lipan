@@ -687,7 +687,7 @@ composes `Image`, `AsciiCanvas` or `Text` and has no focus or input handlers.
 | `VideoView::new(frame)` | `Option<&VideoFrame>` | Display a shared picture or the placeholder |
 | `size(columns, rows)` | `u16`, `u16` | Fit inside 40 × 12 cells by default, clamped to 1–1024 columns and 1–512 rows |
 | `alt` | `impl Into<Arc<str>>` | Accessible name and placeholder, defaults to “Video” |
-| `cells` | `bool` | Force colored half blocks, automatic on wasm |
+| `cells` | `bool` | Force colored half blocks, automatic on wasm. Native text capture otherwise uses the alt label |
 
 ```rust
 use lipan_media::{VideoFrame, VideoView};

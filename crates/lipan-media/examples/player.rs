@@ -90,16 +90,15 @@ fn playback(
             dirty = false;
         }
         let step = Duration::from_secs(5);
-        let action = loop {
-            match actions.recv_timeout(Duration::from_millis(32)) {
-                Ok(Action::Presented) => ready = true,
-                other => break other,
-            }
-        };
+        let interval = Duration::from_millis(if player.needs_tick() { 32 } else { 250 });
+        let mut action = actions.recv_timeout(interval);
+        if matches!(action, Ok(Action::Presented)) {
+            ready = true;
+            action = actions.recv_timeout(interval);
+        }
         match action {
             Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => continue,
-            Ok(Action::Presented) => continue,
+            Err(RecvTimeoutError::Timeout) | Ok(Action::Presented) => continue,
             Ok(Action::Toggle) if player.state() == PlaybackState::Playing => player.pause(),
             Ok(Action::Toggle) => player.play()?,
             Ok(Action::Loop) => player.set_looping(!player.looping()),

@@ -1,8 +1,6 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-
-//! Present RGB frames with [`VideoView`]. Native players use external FFmpeg
-//! tools so applications that only display frames need no executables.
+#![doc = include_str!("../README.md")]
 
 use std::sync::Arc;
 

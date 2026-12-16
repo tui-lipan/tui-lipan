@@ -73,16 +73,15 @@ fn image_and_placeholder_keep_the_authored_accessible_name_and_id() {
 }
 
 #[test]
-fn hosted_image_and_capture_replace_pixels_at_constant_geometry() {
+fn hosted_image_replaces_pixels_and_text_capture_uses_the_label() {
     let mut ui = TestBackend::new(Picture(VideoView::new(None)));
     for rgb in [[220, 0, 0], [0, 30, 200]] {
         let frame = VideoFrame::from_rgb(2, 2, rgb.repeat(4)).unwrap();
-        ui.dispatch(VideoView::new(Some(&frame)).size(6, 3))
+        ui.dispatch(VideoView::new(Some(&frame)).size(6, 3).alt("Stage"))
             .unwrap();
         ui.render();
         let shot = ui.capture_frame();
-        assert!(shot.plain_text().contains('▀'));
-        assert_eq!(&shot.images[0].rgba[..3], &rgb);
+        assert!(shot.plain_text().contains("Stage"));
         assert!(ui.present(
             PixelSize {
                 width: 8,

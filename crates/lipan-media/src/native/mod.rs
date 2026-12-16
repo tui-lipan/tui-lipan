@@ -163,7 +163,7 @@ pub enum PlaybackState {
 pub struct MediaPlayer {
     source: Source,
     position: Duration,
-    started: Option<Instant>,
+    last_tick: Option<Instant>,
     looping: bool,
     mix: Option<AudioMix>,
     audio: Option<Audio>,
@@ -177,7 +177,7 @@ impl MediaPlayer {
         Ok(Self {
             source: Source::probe(path.as_ref())?,
             position: Duration::ZERO,
-            started: None,
+            last_tick: None,
             looping: false,
             mix: None,
             audio: None,
@@ -208,13 +208,18 @@ impl MediaPlayer {
 
     /// Current transport state.
     pub fn state(&self) -> PlaybackState {
-        if self.started.is_some() {
+        if self.last_tick.is_some() {
             PlaybackState::Playing
         } else if self.position == self.duration() {
             PlaybackState::Ended
         } else {
             PlaybackState::Paused
         }
+    }
+
+    /// Keep ticking while the timeline is playing or a picture is still due.
+    pub fn needs_tick(&self) -> bool {
+        self.last_tick.is_some() || self.video.is_some()
     }
 
     /// The latest frame, if available.
@@ -236,55 +241,64 @@ impl MediaPlayer {
     /// A playing timeline keeps its video decoder when the mix changes.
     pub fn set_audio(&mut self, mix: Option<AudioMix>) -> Result<()> {
         self.audio = None;
-        self.mix = mix;
-        if self.started.is_some() {
-            self.start_audio()?;
+        self.mix = None;
+        if self.last_tick.is_some() && mix.is_some() {
+            // The caller can change the mix between ticks. Seek the new
+            // soundtrack to the current time, including any loop boundary.
+            self.tick()?;
+            if self.last_tick.is_some() {
+                self.audio = self.start_audio(mix.as_ref())?;
+            }
         }
+        self.mix = mix;
         Ok(())
     }
 
-    fn start_audio(&mut self) -> Result<()> {
-        if let Some(mix) = &self.mix {
-            self.audio = Audio::start(mix, &self.source, self.position)?;
+    fn start_audio(&self, mix: Option<&AudioMix>) -> Result<Option<Audio>> {
+        match mix {
+            Some(mix) => Audio::start(mix, &self.source, self.position),
+            None => Ok(None),
         }
-        Ok(())
     }
 
     /// Start, resume, or replay from the beginning after reaching the end.
     pub fn play(&mut self) -> Result<()> {
-        if self.started.is_some() {
+        if self.last_tick.is_some() {
             return Ok(());
         }
         if self.position == self.duration() {
             self.position = Duration::ZERO;
             self.frame = None;
         }
+        self.video = None;
         let video = Video::start(&self.source, self.position, false)?;
-        self.start_audio()?;
+        self.audio = self.start_audio(self.mix.as_ref())?;
         self.video = video;
-        self.started = Some(Instant::now());
+        self.last_tick = Some(Instant::now());
         Ok(())
     }
 
-    /// Freeze the current frame and release all active processes.
+    /// Stop sound and freeze the picture. If the first picture is still
+    /// decoding, continue calling [`Self::tick`] until [`Self::needs_tick`] is false.
     pub fn pause(&mut self) {
-        if let Some(started) = self.started.take() {
+        if let Some(last_tick) = self.last_tick.take() {
             self.position = self
                 .position
-                .saturating_add(started.elapsed())
+                .saturating_add(last_tick.elapsed())
                 .min(self.duration());
         }
         self.audio = None;
-        self.video = None;
+        if self.frame.is_some() {
+            self.video = None;
+        }
     }
 
     /// Seek on all tracks, preserving play/pause. A paused seek requests one
     /// preview. Positions past the end clamp to the end.
     pub fn seek(&mut self, position: Duration) -> Result<()> {
-        let playing = self.started.is_some();
-        self.pause();
+        let playing = self.last_tick.is_some();
+        self.stop();
         self.position = position.min(self.duration());
-        self.frame = None;
         if playing && self.position < self.duration() {
             self.play()
         } else {
@@ -296,6 +310,7 @@ impl MediaPlayer {
     /// Stop, clear the frame and rewind.
     pub fn stop(&mut self) {
         self.pause();
+        self.video = None;
         self.frame = None;
         self.position = Duration::ZERO;
     }
@@ -306,14 +321,15 @@ impl MediaPlayer {
         let result = self.tick_at(Instant::now());
         if result.is_err() {
             self.pause();
+            self.video = None;
         }
         result
     }
 
     fn tick_at(&mut self, now: Instant) -> Result<()> {
-        if let Some(started) = self.started.as_mut() {
-            let elapsed = now.saturating_duration_since(*started);
-            *started = now;
+        if let Some(last_tick) = self.last_tick.as_mut() {
+            let elapsed = now.saturating_duration_since(*last_tick);
+            *last_tick = now;
             self.position = self.position.saturating_add(elapsed);
         }
         if let Some(audio) = &mut self.audio {
@@ -321,14 +337,13 @@ impl MediaPlayer {
         }
         if let Some(video) = &mut self.video
             && (video.poll(self.position, &mut self.frame)?
-                || (self.started.is_none() && self.frame.is_some()))
+                || (self.last_tick.is_none() && self.frame.is_some()))
         {
             self.video = None;
         }
-        if self.started.is_some() && self.position >= self.duration() {
-            self.started = None;
+        if self.last_tick.is_some() && self.position >= self.duration() {
+            self.last_tick = None;
             self.audio = None;
-            self.video = None;
             if self.looping {
                 let remainder = self.position.as_nanos() % self.duration().as_nanos();
                 self.position = Duration::new(
@@ -339,6 +354,7 @@ impl MediaPlayer {
                 self.play()?;
             } else {
                 self.position = self.duration();
+                self.pause();
             }
         }
         Ok(())

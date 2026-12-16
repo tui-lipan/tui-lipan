@@ -52,7 +52,9 @@ Construct a frame with `VideoFrame::from_rgb(width, height, bytes)` from
 packed RGB24 with no padding. A clone shares the immutable picture. Native
 builds prepare PNG bytes once per picture for the framework's `Image` and
 host image scene. Web builds draw colored half blocks through `AsciiCanvas`.
-Use `.cells(true)` to request this projection on every host. It assumes
+Inline output and text captures of a native `Image` use the alt label.
+Use `.cells(true)` to include the picture in text captures or request the
+half-block projection on every host. It assumes
 two square samples per cell, preserves aspect ratio and pads with black.
 The label is visible when the frame is absent and names the image for
 assistive technology. Give playback status and actions their own controls.
@@ -82,7 +84,7 @@ fn play(mut present: impl FnMut(Option<VideoFrame>) -> bool) -> Result<(), Media
 Own the player in a background command. See [the player example](examples/player.rs)
 for the control channel, cancellation and at most one outstanding UI update.
 Call `tick()` about every 20–40 ms during playback and while awaiting a paused
-preview. It reads a monotonic wall clock. Late ticks skip past due pictures
+preview. `needs_tick()` covers both states. The player reads a monotonic wall clock. Late ticks skip past due pictures
 and carry elapsed time across loops. The UI can keep its own refresh rate.
 `position()` returns the last sampled time.
 
@@ -97,8 +99,8 @@ and carry elapsed time across loops. The UI can keep its own refresh rate.
   clip, so leave headroom. `AudioMix::new(0)` omits the original soundtrack.
   The first audio stream of each additional file starts at time zero. Short
   tracks become silent and long tracks end with the primary file.
-- `MediaError` reports probe, launch, I/O and playback failures. Drop, pause
-  and stop release child processes. A failed tick pauses the player.
+- `MediaError` reports probe, launch, I/O and playback failures. Drop and stop release all child processes. Pausing
+  before a first picture lets it finish decoding on subsequent ticks. A failed tick pauses the player.
   Missing programs are reported when the operation first needs them.
 
 Native playback samples the first non-cover video stream at 24 fps up to
