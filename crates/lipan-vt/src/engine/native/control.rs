@@ -365,8 +365,21 @@ impl State {
             }
             'b' => {
                 if let Some(c) = self.last {
-                    for _ in 0..n {
-                        self.put(c);
+                    // REP is commonly used to fill a row. A printable ASCII
+                    // run can use the same style, wrap and damage handling as
+                    // literal text, without allocating for the repeat count.
+                    if n >= 8 && matches!(c, ' '..='~') {
+                        let block = [c as u8; 256];
+                        let mut remaining = n;
+                        while remaining > 0 {
+                            let len = remaining.min(block.len());
+                            self.print_ascii(&block[..len]);
+                            remaining -= len;
+                        }
+                    } else {
+                        for _ in 0..n {
+                            self.put(c);
+                        }
                     }
                 }
             }
@@ -405,7 +418,10 @@ impl<O: EngineObserver> Dispatch<'_, O> {
             self.state.private(25, *action == b'h');
             return true;
         }
-        if !matches!(action, b'A'..=b'M' | b'X' | b'f' | b'r') {
+        if !matches!(
+            action,
+            b'A'..=b'M' | b'S' | b'T' | b'X' | b'b' | b'f' | b'r'
+        ) {
             return false;
         }
         // Match vte's zero defaults and saturating numeric parameters.

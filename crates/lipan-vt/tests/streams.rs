@@ -197,3 +197,69 @@ fn short_reads_preserve_line_feed_columns_and_carriage_returns() {
         }
     }
 }
+
+#[test]
+fn repeated_text_crosses_wraps_and_scrolls_like_literal_input() {
+    // Change style after printing the base. REP must use the current pen.
+    for prefix in [b"\x1b[34m".as_slice(), b"\x1b[4h", b"\x1b[?7l", b"\x1b(0"] {
+        let mut rep = Terminal::new(4, 13, 8);
+        let mut plain = Terminal::new(4, 13, 8);
+        for term in [&mut rep, &mut plain] {
+            term.feed("界abcdef\r\nxxq".as_bytes());
+            term.feed(prefix);
+            term.take_damage();
+        }
+        rep.feed(b"\x1b[26");
+        rep.feed(b"3b");
+        plain.feed(&[b'q'; 263]);
+        for update in [
+            b"".as_slice(),
+            b"\x1b[H\x1bM!\x1b[2T",
+            b"\x1b[2;4r\x1b[2;1H\x1bM",
+        ] {
+            rep.feed(update);
+            plain.feed(update);
+            assert_eq!(rep.text(), plain.text());
+            assert_eq!(rep.cursor(), plain.cursor());
+            assert_eq!(rep.take_damage(), plain.take_damage());
+            for i in 0..rep.total_lines() {
+                let (a, b) = (rep.row(i).unwrap(), plain.row(i).unwrap());
+                assert_eq!(a.wrapped(), b.wrapped());
+                assert_eq!(a.cells(), b.cells());
+            }
+        }
+    }
+}
+
+#[test]
+fn split_clusters_keep_their_width_and_current_style() {
+    let mut t = Terminal::new(2, 24, 1);
+    t.feed(b"\x1b[?2027h");
+    for color in [3, 5] {
+        t.feed(format!("\r\x1b[38;5;{color}m").as_bytes());
+        for byte in "🇵🇱🧑🏽‍🚀❤️z".as_bytes() {
+            t.feed(&[*byte]);
+        }
+        let row = t.row(0).unwrap();
+        let cells = row.cells();
+        assert_eq!(t.cursor().column, 7);
+        assert_eq!(cells[0].combining(), &['🇱']);
+        assert_eq!(cells[2].combining(), &['🏽', '\u{200d}', '🚀']);
+        assert_eq!(cells[4].combining(), &['\u{fe0f}']);
+        for x in [0, 2, 4] {
+            assert_eq!(cells[x].foreground(), CellColor::Indexed(color));
+            assert!(
+                cells[x + 1]
+                    .attributes()
+                    .contains(CellAttrs::WIDE_CHAR_SPACER)
+            );
+        }
+    }
+    t.feed(b"\xf0\x9f");
+    t.feed(b"\x1b[32m!");
+    assert_eq!(t.text(), "🇵🇱🧑🏽‍🚀❤️z�!\n");
+    assert_eq!(
+        t.row(0).unwrap().cells()[8].foreground(),
+        CellColor::Named(lipan_vt::NamedColor::Green)
+    );
+}
