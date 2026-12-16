@@ -414,9 +414,10 @@ pub use crate::widgets::{CaseMatching, CheckPlacement, Normalization};
 #[cfg(feature = "diff-view")]
 pub use crate::widgets::{
     DiffContextExpansion, DiffContextRange, DiffContextSeparatorDirection,
-    DiffContextSeparatorEvent, DiffData, DiffDataConfig, DiffHunkAnchor, DiffInlineBlock,
-    DiffLineAnchor, DiffLineClickEvent, DiffLineRange, DiffLineRangeEvent, DiffLineSide, DiffPane,
-    DiffPrefixes, DiffScrollEvent, DiffSourceLine, DiffView, DiffViewBackend, DiffViewMode,
+    DiffContextSeparatorEvent, DiffData, DiffDataConfig, DiffDocument, DiffEdit, DiffHunkAnchor,
+    DiffInlineBlock, DiffLineAnchor, DiffLineClickEvent, DiffLineRange, DiffLineRangeEvent,
+    DiffLineSide, DiffPane, DiffPrefixes, DiffScrollEvent, DiffSourceLine, DiffView,
+    DiffViewBackend, DiffViewMode, InvalidDiffRange,
 };
 #[cfg(feature = "terminal-core-images")]
 pub use crate::widgets::{
