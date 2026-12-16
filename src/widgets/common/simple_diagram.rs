@@ -425,10 +425,18 @@ fn label_position(
         .copied()
         .or_else(|| fallback.first().copied())?;
     if segment.is_vertical() {
-        Some((
-            segment.start.x.saturating_add(2),
-            signed_midpoint(segment.start.y, segment.end.y),
-        ))
+        let y = signed_midpoint(segment.start.y, segment.end.y);
+        // A short transition can share its only row with a return arrow.
+        // Grow the left margin before overwriting that arrow. The final
+        // bounds pass translates negative positions back into the canvas.
+        let left = segment.start.x.saturating_sub(slot_width).saturating_sub(1);
+        if (0..slot_width).all(|dx| {
+            let cell = (left.saturating_add(dx), y);
+            !occupied.contains(&cell) && !route_cells.contains(&cell)
+        }) {
+            return Some((left.saturating_add(1), y));
+        }
+        Some((segment.start.x.saturating_add(2), y))
     } else {
         let slot_x = signed_midpoint(segment.start.x, segment.end.x).saturating_sub(slot_width / 2);
         Some((slot_x.saturating_add(1), segment.start.y))

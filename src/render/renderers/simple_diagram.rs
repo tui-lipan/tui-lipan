@@ -69,36 +69,6 @@ pub(crate) fn render_simple_diagram(
         }
     }
 
-    // Routes end on the box border. Paint the marker one cell out along
-    // the stem, after all lines, so neither the border nor a crossing
-    // erases the direction of a transition.
-    for edge in &output.edges {
-        let Some(spec) = edges.get(edge.spec_index) else {
-            continue;
-        };
-        for (port, glyph) in [
-            (edge.from_pos, spec.from_glyph),
-            (edge.to_pos, spec.to_glyph),
-        ] {
-            if glyph == EndpointGlyph::None {
-                continue;
-            }
-            let Some(cell) = edge.cells.iter().find(|c| Some((c.x, c.y)) == port) else {
-                continue;
-            };
-            let (dx, dy, text) = endpoint_marker(glyph, cell.bits);
-            draw_text(
-                f,
-                &clip,
-                &bounds,
-                inner.x.saturating_add(cell.x).saturating_add(dx),
-                inner.y.saturating_add(cell.y).saturating_add(dy),
-                text,
-                base_style.patch(line_style).patch(spec.line_style),
-            );
-        }
-    }
-
     for node in &output.boxes {
         let Some(spec) = boxes.get(node.spec_index) else {
             continue;
@@ -236,6 +206,36 @@ pub(crate) fn render_simple_diagram(
                 inner.y.saturating_add(y),
                 label,
                 base_style.patch(spec.label_style),
+            );
+        }
+    }
+
+    // Routes end on the box border. Paint the marker one cell out along
+    // the stem. Layout reserves these cells. Paint them last because clearing
+    // the space around a nearby label can otherwise erase a return arrow.
+    for edge in &output.edges {
+        let Some(spec) = edges.get(edge.spec_index) else {
+            continue;
+        };
+        for (port, glyph) in [
+            (edge.from_pos, spec.from_glyph),
+            (edge.to_pos, spec.to_glyph),
+        ] {
+            if glyph == EndpointGlyph::None {
+                continue;
+            }
+            let Some(cell) = edge.cells.iter().find(|c| Some((c.x, c.y)) == port) else {
+                continue;
+            };
+            let (dx, dy, text) = endpoint_marker(glyph, cell.bits);
+            draw_text(
+                f,
+                &clip,
+                &bounds,
+                inner.x.saturating_add(cell.x).saturating_add(dx),
+                inner.y.saturating_add(cell.y).saturating_add(dy),
+                text,
+                base_style.patch(line_style).patch(spec.line_style),
             );
         }
     }

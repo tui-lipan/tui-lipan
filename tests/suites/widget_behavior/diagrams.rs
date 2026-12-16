@@ -191,6 +191,26 @@ fn state_focus_survives_relayout_and_is_independent_of_current_state() {
 }
 
 #[test]
+fn state_return_arrow_survives_adjacent_transition_labels() {
+    let chart = StateDiagram::new()
+        .start_to("Idle")
+        .state("Idle")
+        .state("Processing")
+        .choice("Retry?")
+        .transition("Idle", "Processing", Some("submit".into()))
+        .transition("Processing", "Retry?", Some("done".into()))
+        .transition("Retry?", "Processing", Some("retry".into()))
+        .end_from("Retry?");
+    let frame = session(chart).snapshot().frame.plain_text();
+    let arrows = frame.matches(['▼', '▲', '◀', '▶']).count();
+    assert_eq!(arrows, 5, "{frame}");
+    assert!(
+        frame.contains("submit") && frame.contains("retry"),
+        "{frame}"
+    );
+}
+
+#[test]
 fn keyboard_reveals_only_the_nearest_pan_view_and_keeps_hits_aligned() {
     let (pans, pan) = recorder::<PanEvent>();
     let (outer, outer_pan) = recorder::<PanEvent>();
