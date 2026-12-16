@@ -51,6 +51,10 @@ error on wasm32: `image`, `terminal` (and features that include it, such as
 `terminal-ghostty`, whose native `ghostty-vt-sys` dependency is not even
 resolved for wasm32).
 
+The `syntax-lipan` feature uses the same pure-Rust lexer on native and
+`wasm32` targets. See [Syntax highlighting](text-editing.md#syntax-highlighting)
+for language selection and palette overrides.
+
 When `syntax-syntect` is enabled, native builds use Syntect's Oniguruma backend,
 while `wasm32` builds use the pure-Rust `fancy-regex` backend, so syntax
 highlighting does not pull C Oniguruma into browser builds. The optional

@@ -47,6 +47,8 @@ pub(crate) struct TextAreaColorKey {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextAreaColorCache {
     pub key: Option<TextAreaColorKey>,
+    #[cfg(feature = "syntax-lipan")]
+    pub(super) lipan: Option<Box<lipan_syntax::Document>>,
     #[cfg(feature = "syntax-syntect")]
     pub(super) syntax: Option<Box<super::color_syntect::EditorCache>>,
     pub lines: TextAreaColorLines,
@@ -86,11 +88,25 @@ impl TextAreaColorCache {
             language,
             theme,
         };
+        let _old_key = self.key.replace(key);
+
+        #[cfg(feature = "syntax-lipan")]
+        {
+            if let Some(native) =
+                (strategy.as_ref() as &dyn Any).downcast_ref::<super::LipanSyntax>()
+            {
+                #[cfg(feature = "syntax-syntect")]
+                {
+                    self.syntax = None;
+                }
+                native.update_editor(self, _old_key, value, input);
+                return;
+            }
+            self.lipan = None;
+        }
         let (starts, lengths) = line_meta(value);
         let _prior_starts = std::mem::replace(&mut self.line_starts, starts);
         self.line_lengths = lengths;
-        let _old_key = self.key.replace(key);
-
         #[cfg(feature = "syntax-syntect")]
         {
             // Only a direct SyntectStrategy can reuse the node's styled rows.

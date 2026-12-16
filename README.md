@@ -282,7 +282,8 @@ paints the same cell grid for terminals, desktop hosts, the browser and headless
 | `qr-code` | `QrCode` widget: scannable QR symbols rendered as terminal cells |
 | `profiling-tracing` | `tracing` spans/events for render loop and `DocumentView` hot paths |
 | `alloc-probe` | Counting allocator that attributes a frame's allocations to render phases; investigation scaffolding, not an API |
-| `syntax-syntect` | Lightweight syntax highlighting in `TextArea`, `DocumentView`, and `DiffView`; native uses Oniguruma and WASM uses pure-Rust `fancy-regex` |
+| `syntax-lipan` | [`LipanSyntax`](docs/text-editing.md#syntax-highlighting) for incremental editor highlighting, read-only source, Markdown fences and diffs in pure Rust |
+| `syntax-syntect` | Syntect grammars and themes for `TextArea`, `DocumentView`, and `DiffView`. Native uses Oniguruma and WASM uses `fancy-regex` |
 | `syntax-extra` | Opt-in bat-curated grammar set for broad language coverage; adds about 0.6 MiB to the binary and includes `syntax-syntect` |
 | `terminal` | `Terminal` and `ManagedTerminal`: embedded PTY terminal viewport |
 | `terminal-images` | Kitty graphics protocol in terminal panes: the program running in a pane can draw images, whatever the host terminal supports (includes `terminal` and `image`) |

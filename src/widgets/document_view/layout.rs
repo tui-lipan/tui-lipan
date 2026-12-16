@@ -962,7 +962,7 @@ mod tests {
                 code_block_header: dv.code_block_header,
                 code_block_inset: dv.code_block_inset,
                 doc_styles: &styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -1017,7 +1017,7 @@ mod tests {
                 code_block_header: dv.code_block_header,
                 code_block_inset: dv.code_block_inset,
                 doc_styles: &styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );

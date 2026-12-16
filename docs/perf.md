@@ -343,6 +343,12 @@ Do not add app-side list virtualization until measurement shows that
 
 ### Incremental editor highlighting
 
+With `syntax-lipan`, a `TextArea` using [`LipanSyntax`](text-editing.md#syntax-highlighting)
+directly keeps a document on the mounted node. Edits update the affected
+lines until the lexer can reuse the unchanged tail. A change to a multiline
+string or comment can affect subsequent lines. Changing the language or
+palette rebuilds the styled lines.
+
 With `syntax-syntect`, a `TextArea` using `SyntectStrategy` directly keeps
 parser checkpoints and styled lines on the mounted node. Keep that node's
 identity stable as the value changes. After an edit, highlighting resumes

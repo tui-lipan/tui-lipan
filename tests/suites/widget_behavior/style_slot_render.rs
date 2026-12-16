@@ -11,6 +11,8 @@ const EXTEND_FG: Color = Color::Rgb(80, 81, 82);
 
 #[derive(Clone, Copy)]
 enum StaticCase {
+    #[cfg(feature = "syntax-lipan")]
+    SyntaxColors(fn() -> Element),
     ReplaceSelection,
     ExtendSelection,
     InheritSelection,
@@ -46,6 +48,16 @@ impl Component for StaticCase {
 
     fn view(&self, _ctx: &Context<Self>) -> Element {
         match self {
+            #[cfg(feature = "syntax-lipan")]
+            Self::SyntaxColors(content) => {
+                let palette = tui_lipan::SyntaxPalette {
+                    keyword: Style::new().fg(THEME_FG),
+                    ..Default::default()
+                };
+                ThemeProvider::new(Theme::default().syntax(palette))
+                    .child(content())
+                    .into()
+            }
             Self::ReplaceSelection => themed_list(
                 theme_with_selection(selection_style(THEME_FG, THEME_BG).bold()),
                 base_list().selection_style(Style::new().fg(REPLACE_FG)),
@@ -538,4 +550,61 @@ fn top_level_theme_provider_change_refreshes_selection_style() {
     assert_eq!(before.bg, THEME_BG);
     assert_eq!(after.fg, ALT_THEME_FG);
     assert_eq!(after.bg, ALT_THEME_BG);
+}
+
+#[cfg(feature = "syntax-lipan")]
+#[test]
+fn syntax_colors_reach_editors_and_documents_without_overriding_explicit_palettes() {
+    use tui_lipan::{LipanSyntax, SyntaxPalette};
+
+    let keyword = |widget: fn() -> Element| {
+        render_first_symbol_cell(StaticCase::SyntaxColors(widget), false, "f").fg
+    };
+    assert_eq!(
+        keyword(|| TextArea::new("fn")
+            .language("rs")
+            .color_strategy(LipanSyntax::default())
+            .into()),
+        THEME_FG
+    );
+    assert_eq!(
+        keyword(|| DocumentView::new("fn")
+            .formatter(LipanSyntax::new("rs"))
+            .into()),
+        THEME_FG
+    );
+    assert_eq!(
+        keyword(|| {
+            let custom = SyntaxPalette {
+                keyword: Style::new().fg(REPLACE_FG),
+                ..Default::default()
+            };
+            TextArea::new("fn")
+                .color_strategy(LipanSyntax::new("rs").palette(custom))
+                .into()
+        }),
+        REPLACE_FG
+    );
+    #[cfg(feature = "markdown")]
+    assert_eq!(
+        keyword(|| {
+            let view = DocumentView::new("```rust\nfn main() {}\n```")
+                .markdown()
+                .border(false);
+            #[cfg(feature = "syntax-syntect")]
+            let view = view.code_syntax_strategy(LipanSyntax::default());
+            view.into()
+        }),
+        THEME_FG
+    );
+    #[cfg(feature = "diff-view")]
+    assert_eq!(
+        keyword(|| {
+            DiffView::with_content("fn", "fn")
+                .mode(DiffViewMode::Unified)
+                .base_color_strategy(LipanSyntax::new("rust"))
+                .into()
+        }),
+        THEME_FG
+    );
 }

@@ -366,6 +366,8 @@ pub(crate) use text_area::{
 };
 pub use theme_provider::ThemeProvider;
 
+#[cfg(feature = "syntax-lipan")]
+pub use text_area::LipanSyntax;
 #[cfg(feature = "syntax-syntect")]
 pub use text_area::{
     SyntectDocumentFormatter, SyntectStrategy, apply_syntect_strategy_app_theme, language_from_path,
