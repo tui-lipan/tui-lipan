@@ -20,6 +20,8 @@ For small reads and output sent to a client, see
 The follow-up measures standalone parsing, recording and live sessions separately.
 [Split reads and repeat commands](experiments/split-reads-and-repeats.md) compares
 tiny variable reads and measures the same progress bar sent two ways.
+[Insert mode and line redraws](experiments/insert-and-redraw.md) follows the two
+small-read losses and compares Bash editing under VT102 and xterm.
 
 Why did an editor run slowly when a colorful build log was fast? In the original recordings,
 96–98% of Neovim's bytes went through the parser one byte at a time.
@@ -140,6 +142,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Standalone ingestion](experiments/standalone-ingestion.md) | Standalone crate | Where does lipan-vt gain or lose against rio-vt? |
 | [Fragmented reads and output recording](experiments/fragmented-reads-and-recording.md) | vt-boost | How much of a parser improvement reaches an attached Rozi client? |
 | [Split reads and repeat commands](experiments/split-reads-and-repeats.md) | vt-boost-next | Which streams benefit from batching, and where does Rio still lead? |
+| [Insert mode and line redraws](experiments/insert-and-redraw.md) | vt-boost-runs | When can moving text once per row speed up an attached client? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the

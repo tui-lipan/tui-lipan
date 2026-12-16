@@ -683,6 +683,9 @@ the final text. [Fragmented reads and output recording](terminal/experiments/fra
 shows how linking all engines changed the cost of a long byte comparison.
 Compare [repeat commands and literal output](terminal/experiments/split-reads-and-repeats.md)
 when a benchmark spends most of its time filling rows.
+For [insertion and redraw benchmarks](terminal/experiments/insert-and-redraw.md),
+check the emitted bytes. Bash Readline can choose different commands for the same
+edit depending on `TERM`.
 
 ### Terminal history and replay
 
