@@ -487,7 +487,7 @@ pub(crate) enum ListItemStatusKind {
 /// Keep the two styles out of the four optional slots in every ListItem.
 /// Wrapped rows share them while their animation frames advance independently.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ListSpinnerFramess {
+pub(crate) struct ListSpinnerStyles {
     pub glyph: Style,
     pub label: Style,
 }
@@ -502,7 +502,7 @@ pub(crate) struct ListItemSpinnerSlot {
     pub gap: u16,
     /// Blank cells before the glyph, so a 1-cell frame can match text markers like `" ●"`.
     pub leading: u16,
-    pub styles: Option<Arc<ListSpinnerFramess>>,
+    pub styles: Option<Arc<ListSpinnerStyles>>,
     /// Keep semantic foregrounds when the row selection supplies its own colour.
     pub preserve_foreground: bool,
 }
@@ -519,7 +519,7 @@ impl ListItemSpinnerSlot {
             gap: spinner.gap,
             leading: 0,
             styles: (!spinner.style.is_empty() || !spinner.label_style.is_empty()).then(|| {
-                Arc::new(ListSpinnerFramess {
+                Arc::new(ListSpinnerStyles {
                     glyph: spinner.style,
                     label: spinner.label_style,
                 })
@@ -540,6 +540,10 @@ impl ListItemSpinnerSlot {
             .as_ref()
             .map(|styles| styles.label)
             .unwrap_or_default()
+    }
+
+    pub(crate) fn animated(&self) -> bool {
+        self.auto_frame && self.spinner_style.animated()
     }
 
     /// Columns the spinner itself occupies, including its own label and leading inset.
@@ -603,8 +607,8 @@ impl ListItemGutter {
         }
     }
 
-    pub(crate) fn has_spinner(&self) -> bool {
-        matches!(self.kind, ListItemGutterKind::Spinner(_))
+    pub(crate) fn has_animated_spinner(&self) -> bool {
+        matches!(&self.kind, ListItemGutterKind::Spinner(slot) if slot.animated())
     }
 
     pub(crate) fn spinner_mut(&mut self) -> Option<&mut ListItemSpinnerSlot> {
@@ -652,8 +656,8 @@ impl ListItemStatus {
         }
     }
 
-    pub(crate) fn has_spinner(&self) -> bool {
-        matches!(self.kind, ListItemStatusKind::Spinner(_))
+    pub(crate) fn has_animated_spinner(&self) -> bool {
+        matches!(&self.kind, ListItemStatusKind::Spinner(slot) if slot.animated())
     }
 
     pub(crate) fn spinner_mut(&mut self) -> Option<&mut ListItemSpinnerSlot> {

@@ -116,7 +116,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | Widget | Description |
 |--------|-------------|
 | `ProgressBar` | Progress indicator with zones, gradients, drag and configurable percentage precision |
-| `Spinner` | Animated loading indicator |
+| `Spinner` | Loading indicator with preset or custom frames and a static label under reduced motion |
 | `StatusBar` | Left, center and right slots with optional item priorities |
 | `PaginationBar` | Styled page controls with optional compact layout and page jump |
 | `Breadcrumb` | Navigation trail with a keyboard-accessible ancestor menu |

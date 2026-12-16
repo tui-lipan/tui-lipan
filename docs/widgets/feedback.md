@@ -66,14 +66,17 @@ determines frame deadlines on a shared 50 ms clock; unchanged frames do not
 request a repaint. Fullscreen rendering reuses the retained screen outside
 affected widget rows when partial painting is safe. See [Performance](../perf.md).
 
-Animated loading indicator.
+Use a meaningful label. With [reduced motion or motion off](../components.md#motion-preference)
+the automatic frame stays still and the label remains the accessible name of a busy status.
+An explicit frame always wins, including in static mode.
 
 | Prop | Type | Description |
 |------|------|-------------|
 | `spinner_style` | `SpinnerStyle` | Animation style variant |
 | `speed` | `SpinnerSpeed` | Animation speed |
-| `frame` | `usize` | Manual frame index (controlled mode) |
-| `label` | `String` | Label text next to spinner |
+| `frames` | `impl IntoIterator<Item = impl AsRef<str>>` | Custom single-line sequence, measured at its widest frame in cells |
+| `frame` | `usize` | Manual frame index, wrapped to the sequence length |
+| `label` | `impl Into<Arc<str>>` | Label text next to spinner |
 | `gap` | `u16` | Space between spinner and label |
 | `style` | `Style` | Spinner style |
 | `label_style` | `Style` | Label style |
@@ -85,15 +88,23 @@ Animated loading indicator.
 **Speeds**: `Slow`, `Normal` (default), `Fast`, `Custom { frame_ms }`.
 
 ```rust
-Spinner::new()
-    .spinner_style(SpinnerStyle::Dots)
-    .speed(SpinnerSpeed::Normal)
-    .label("Loading...")
-    .style(Style::new().fg(Color::Cyan))
+use tui_lipan::{Spinner, SpinnerSpeed};
 
-// Controlled mode with an app-owned index
-Spinner::new().frame(ctx.state.spinner_frame)
+let loading = Spinner::new()
+    .frames([".", "界", "..."])
+    .speed(SpinnerSpeed::Normal)
+    .label("Loading");
+
+let mut manual = loading.clone().frame(1);
+assert_eq!(manual.current_frame(), "界");
+manual.tick();
+assert_eq!(manual.current_frame(), "...");
 ```
+
+`frames` returns `Spinner<SpinnerFrames>`. The sequence is shared on clone. Use it directly
+in a view, list row or draggable tab. Shorter frames leave the label at the same column.
+An empty sequence falls back to dots. Control characters become spaces.
+Calling `spinner_style` again selects a preset. Both `frame` and `tick` select manual playback.
 
 ---
 

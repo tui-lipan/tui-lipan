@@ -119,6 +119,10 @@ fn drive<C: Component<Properties = ()>>(
 - With `ClockMode::Controlled`, time passes by `advance_clock` alone: nothing moves, and no held
   frame comes due, until the host lets it.
 
+Pass [`App::motion`](components.md#motion-preference) to `HostedApp::new` through its `App`
+argument. The preference is local to that app. With motion off, spinners and continuous
+effects allow `Wait::Idle`. A timed toast requests a wake at expiration.
+
 ## Services
 
 `HostServices` is what a host can do besides showing frames: clipboard, title, pointer shape, the area

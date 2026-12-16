@@ -744,6 +744,12 @@ child leaves the viewport.
 | `ScrollChildExitDirection::Below` | The child is now fully below the viewport |
 | `ScrollChildExitDirection::Removed` | The child identity is gone or no longer has measurable geometry |
 
+### `MotionPreference`
+
+`App::motion` accepts `MotionPreference::Full` (default), `MotionPreference::Reduced` or
+`MotionPreference::Off`. Read the active value with `ctx.motion()`. See
+[Motion preference](components.md#motion-preference) for timing and callback behavior.
+
 ### `Easing`
 
 Built-in transition curves used by `TransitionConfig` and animated widgets.

@@ -692,6 +692,40 @@ The runtime widens it when the native presentation plan cannot reproduce the sce
 Adding `UpdateLevel::TerminalGraphics` is a breaking enum change: exhaustive matches must handle
 it below `TerminalPaint` and above `None`.
 
+## Motion preference
+
+Set `App::motion` once before mounting. Every component, including nested views, can read
+`ctx.motion()`. Run `cargo run --example motion -- reduced` and press Space to complete a backup.
+Try `full` and `off` with the same keys.
+
+```rust
+use tui_lipan::{App, MotionPreference};
+
+let app = App::new().motion(MotionPreference::Reduced);
+```
+
+| Preference | Behavior |
+| --- | --- |
+| `Full` (default) | Uses the requested durations, automatic frames and effect intervals. |
+| `Reduced` | Keeps color transitions and ordinary opacity fades up to 100 ms. Size, position, visibility, overlay changes, collapse and scrolling settle immediately. |
+| `Off` | Also snaps colors and opacity to the requested target. |
+
+Both quieter settings keep automatic spinners on a static frame with their labels, leave
+marquees at rest, and freeze animated cell effects at phase and elapsed time zero. Pulses use
+their starting amount. Static effects still apply. The framework skips cursor trails,
+software caret blinking and automatic image playback. Animated copy feedback becomes a
+steady highlight until its normal deadline.
+
+Arbitrary numeric transitions can drive geometry, so they snap too. Completion callbacks
+can run during reconciliation. Send a message through `ctx.link().callback(...)` as usual
+and keep the receiver mounted. Keyed automatic exits release removed children immediately.
+Modal focus capture and restoration, scroll callbacks, toast lifetimes and command timers
+still work. The app clock (`ctx.elapsed()`) keeps advancing.
+
+For animation driven by your own commands, honor `ctx.motion()` when scheduling the next
+frame. Keep essential information in text or discrete state changes, such as a labelled
+[Spinner](widgets/feedback.md#spinner) and a completion message.
+
 ## Restarting and snapping keyed transitions
 
 Ordinary `ctx.transition`, `ctx.animated_color`, and `ctx.animated_amount` calls keep their

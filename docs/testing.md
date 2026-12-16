@@ -217,6 +217,12 @@ not share ticker fidelity:
 | `TestBackend` | `advance(dt)` / `advance_frame(dt)`, script `wait:` | Tree animations, ASCII sequence playback, property transitions, overlays, copy-feedback, chord reveal. Not blink, spinner frames, or image frames. Captures force the cursor visible |
 | `Sketch` | `.advance(dt)` | The `TestBackend` path |
 
+Use `TestBackend::new_with_app(App::new().motion(MotionPreference::Off), component, props)`
+to assert the settled state in the first frame. In reduced and off modes, advancing
+an idle clock leaves the view untouched. Call `render()` to explicitly rebuild a view
+after changing shared data outside the runtime. For scheduling tests, use a controlled
+`HostedApp` and check its next `Wait` after presenting a frame.
+
 Sharing the runner ticker with `TestBackend` is not a small change: that cycle
 is coupled to `AppRunner` (animation state, drag autoscroll, DevTools, image
 suspension). Photographing a specific spinner or blink phase belongs on the

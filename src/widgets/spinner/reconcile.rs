@@ -23,7 +23,12 @@ pub fn reconcile_spinner(
     // If spinner frame is None (auto), preserve existing frame if reusing.
     let next_frame = if let Some(frame) = spinner.frame {
         frame
-    } else if let NodeKind::Spinner(SpinnerNode { frame, .. }) = &node.kind {
+    } else if let NodeKind::Spinner(SpinnerNode {
+        frame,
+        auto_frame: true,
+        ..
+    }) = &node.kind
+    {
         *frame
     } else {
         0

@@ -34,6 +34,9 @@ ui! {
 - Write leaf widgets as expressions without a children block.
 - Items are separated by `,` or `;`.
 
+Setters can change the builder type. For example, `rsx! { Spinner { frames: [".", ".."], label: "Saving" } }`
+and `ui! { Spinner::new().frames([".", ".."]).label("Saving") }` both use a custom frame sequence.
+
 ### Nesting
 
 Nest `=> { }` blocks for deep trees:

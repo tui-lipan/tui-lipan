@@ -1,5 +1,9 @@
 # Overlays & Navigation Widgets
 
+With [reduced motion or motion off](../components.md#motion-preference), modals and popovers
+open and close immediately. A toast still observes its timeout and hover pause. Dismissal
+and restacking need no animation frames.
+
 ## Overlay Z-Ordering
 
 Overlays are rendered above the main content at the root level:

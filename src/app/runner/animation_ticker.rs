@@ -62,7 +62,7 @@ impl<C: Component> AppRunner<C> {
     ///
     /// Read off the state [`Self::advance_timers`] leaves, which moves everything due by `now` past
     /// it: a deadline that has passed is one no tick would clear.
-    pub(super) fn next_deadline(&self, now: Instant) -> Option<Instant> {
+    pub(crate) fn next_deadline(&self, now: Instant) -> Option<Instant> {
         // An interval too long to count to never ends.
         let after = |since: Instant, interval: Duration| since.checked_add(interval);
         let animation = &self.animation;
@@ -233,7 +233,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Move everything the app does on its own up to now: animations, carets, spinners, overlays.
-    pub(super) fn advance_timers(&mut self, dirty: &mut DirtyTracker) {
+    pub(crate) fn advance_timers(&mut self, dirty: &mut DirtyTracker) {
         // Suppress framework-internal debug_log! entries (cursor blink, spinner
         // tick, etc.) from appearing in the devtools panel — they are not useful
         // to the application developer and would pollute the log view.

@@ -1172,6 +1172,35 @@ mod tests {
     }
 
     #[test]
+    fn motion_preference_delivers_one_callback_per_dismissal() {
+        for motion in [
+            crate::MotionPreference::Reduced,
+            crate::MotionPreference::Off,
+        ] {
+            let mut manager = OverlayManager::new();
+            manager.motion = motion;
+            let dismissed = Rc::new(RefCell::new(Vec::new()));
+            let first = manager.push_toast(Toast::new("one").duration(1.0));
+            let second = manager.push_toast(Toast::new("two").duration(2.0));
+            let third = manager.push_toast(Toast::new("three").duration(3.0));
+            for entry in &mut manager.entries {
+                let dismissed = dismissed.clone();
+                let id = entry.id;
+                entry.on_dismiss = Some(Callback::new(move |()| dismissed.borrow_mut().push(id)));
+            }
+            manager.set_hovered_toast(Some(first));
+            assert!(manager.dismiss(second));
+            assert!(!manager.dismiss(second));
+            assert!(manager.tick_at(manager.next_expiration().unwrap()).dirty);
+            assert!(manager.next_expiration().is_none());
+            manager.dismiss_toasts();
+            manager.dismiss_toasts();
+            assert!(manager.entries().is_empty());
+            assert_eq!(dismissed.borrow().as_slice(), [second, third, first]);
+        }
+    }
+
+    #[test]
     fn immediate_dismiss_removes_toast_without_an_exit_transition() {
         let mut manager = OverlayManager::new();
         let first = manager.push_toast(Toast::new("first"));

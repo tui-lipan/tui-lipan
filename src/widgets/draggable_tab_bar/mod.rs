@@ -253,21 +253,20 @@ impl TabLeadingContent {
 
     pub(crate) fn spinner_frame(&self) -> Option<usize> {
         match self {
-            Self::Spinner(spinner) => spinner.spinner.frame,
+            Self::Spinner(spinner) => spinner.spinner.frame.filter(|_| spinner.auto_frame),
             Self::Text(_) => None,
         }
     }
 
-    pub(crate) fn has_spinner(&self) -> bool {
-        matches!(self, Self::Spinner(_))
+    pub(crate) fn has_animated_spinner(&self) -> bool {
+        matches!(self, Self::Spinner(slot) if slot.auto_frame && slot.spinner.spinner_style.animated())
     }
 
     pub(crate) fn to_span(&self) -> Span {
         match self {
             Self::Spinner(spinner) => {
                 let frame_str = spinner.spinner.current_frame();
-                let width = usize::from(spinner.spinner.spinner_style.width());
-                let pad = width.saturating_sub(unicode_width::UnicodeWidthStr::width(frame_str));
+                let pad = spinner.spinner.spinner_style.inline_padding(frame_str);
                 let mut span = if pad == 0 {
                     Span::new(frame_str)
                 } else {

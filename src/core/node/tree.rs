@@ -39,26 +39,31 @@ fn kind_forwards_pixel_mouse(kind: &NodeKind) -> bool {
 
 fn node_kind_has_spinners(kind: &NodeKind) -> bool {
     match kind {
-        NodeKind::Spinner(_) => true,
+        NodeKind::Spinner(node) => node.auto_frame && node.spinner_style.animated(),
         NodeKind::DraggableTabBar(tab_bar) => tab_bar.tabs.iter().any(|tab| {
             tab.leading
                 .as_ref()
-                .is_some_and(|leading| leading.has_spinner())
+                .is_some_and(|leading| leading.has_animated_spinner())
         }),
         NodeKind::List(list) => list.items.iter().any(|item| {
             item.status
                 .as_ref()
-                .is_some_and(|status| status.has_spinner())
+                .is_some_and(|status| status.has_animated_spinner())
                 || item
                     .gutter
                     .as_ref()
-                    .is_some_and(|gutter| gutter.has_spinner())
-                || item.description_spinner.is_some()
-                || item.label_spinner.is_some()
+                    .is_some_and(|gutter| gutter.has_animated_spinner())
                 || item
-                    .extra_lines
-                    .iter()
-                    .any(|line| line.description_spinner.is_some() || line.label_spinner.is_some())
+                    .description_spinner
+                    .as_ref()
+                    .is_some_and(|s| s.animated())
+                || item.label_spinner.as_ref().is_some_and(|s| s.animated())
+                || item.extra_lines.iter().any(|line| {
+                    line.description_spinner
+                        .as_ref()
+                        .is_some_and(|s| s.animated())
+                        || line.label_spinner.as_ref().is_some_and(|s| s.animated())
+                })
         }),
         _ => false,
     }
@@ -641,7 +646,7 @@ impl NodeTree {
 
     /// Returns true if any spinner glyphs exist in the tree.
     pub fn has_spinners(&self) -> bool {
-        self.motion.full() && self.has_spinners
+        self.has_spinners
     }
 
     pub fn spinner_ids(&self) -> &[NodeId] {
@@ -781,9 +786,6 @@ impl NodeTree {
 
     /// Returns the smallest requested animation interval among animated effect scopes and items.
     pub fn animated_effect_scope_interval(&self) -> Option<std::time::Duration> {
-        if !self.motion.full() {
-            return None;
-        }
         self.animated_effect_scope_ids
             .iter()
             .filter_map(|id| {
@@ -1857,7 +1859,7 @@ impl NodeTree {
         if matches!(&node.kind, NodeKind::Text(text) if text.source.is_some()) {
             self.live_text_ids.push(id);
         }
-        let has_spinner = node_kind_has_spinners(&node.kind);
+        let has_spinner = self.motion.full() && node_kind_has_spinners(&node.kind);
         if !self.has_spinners && has_spinner {
             self.has_spinners = true;
         }
@@ -1876,7 +1878,8 @@ impl NodeTree {
                 self.animated_scroll_ids.push(id);
             }
         }
-        if node_kind_tracks_animated_effects(&node.kind)
+        if self.motion.full()
+            && node_kind_tracks_animated_effects(&node.kind)
             && !self.animated_effect_scope_ids.contains(&id)
         {
             self.animated_effect_scope_ids.push(id);
@@ -2327,7 +2330,7 @@ impl NodeTree {
             if matches!(&node.kind, NodeKind::Text(text) if text.source.is_some()) {
                 full_live_text_ids.push(node.id);
             }
-            if node_kind_has_spinners(&node.kind) {
+            if self.motion.full() && node_kind_has_spinners(&node.kind) {
                 full_spinners = true;
                 full_spinner_ids.push(node.id);
             }
@@ -2339,7 +2342,7 @@ impl NodeTree {
                 full_animated_scrolls = true;
                 full_animated_scroll_ids.push(node.id);
             }
-            if node_kind_tracks_animated_effects(&node.kind) {
+            if self.motion.full() && node_kind_tracks_animated_effects(&node.kind) {
                 full_animated_effect_scope_ids.push(node.id);
             }
             #[cfg(feature = "image")]

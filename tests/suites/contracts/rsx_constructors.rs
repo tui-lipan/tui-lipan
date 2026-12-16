@@ -91,6 +91,26 @@ fn constructor_compile_tests_cover_the_documented_keys() {
 }
 
 #[test]
+fn spinner_sequences_work_between_ordinary_setters_in_both_macros() {
+    let rsx = rsx! {
+        Spinner {
+            label: "Saving",
+            frames: [".", "界"],
+            frame: 1,
+        }
+    };
+    let ui = ui! { Spinner::new().label("Saving").frames([".", "界"]).frame(1) };
+    for element in [rsx, ui] {
+        let view = Mockup::new(move || element.clone());
+        let backend = tui_lipan::TestBackend::new(view);
+        let frame = backend.capture_frame();
+        assert_eq!(frame.cells[0].symbol, "界");
+        assert_eq!(frame.cells[3].symbol, "S");
+        assert!(frame.plain_text().contains("Saving"));
+    }
+}
+
+#[test]
 fn grid_uses_its_uniform_columns_builder_in_rsx() {
     let _ = rsx! {
         Grid {

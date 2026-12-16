@@ -92,7 +92,9 @@ impl Node {
                         finish_builder =
                             Some(quote! { let #node_ident = #node_ident.#name(#value); });
                     } else {
-                        stmts.push(quote! { #node_ident = #node_ident.#name(#value); });
+                        // A builder can change its type (e.g. Spinner::frames). Shadowing
+                        // preserves the same left-to-right evaluation as a method chain.
+                        stmts.push(quote! { let mut #node_ident = #node_ident.#name(#value); });
                     }
                 }
                 Entry::Child(child) => stmts.push(child.expand_apply(&mut block)),

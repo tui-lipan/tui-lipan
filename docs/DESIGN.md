@@ -370,6 +370,13 @@ another app on that thread.
 | Identity counters and deferred callbacks | Runtime, terminal stream, file and text sentinel counters assign unique IDs. Deferred text metadata callbacks are looked up by their operation's token. |
 | Diagnostic counters | Mouse, terminal graphics, allocation and cache counters are deliberate aggregates at process or thread level. The runner does not use them to schedule a window. |
 
+## Motion
+
+The [motion preference](components.md#motion-preference) belongs to one app. The tree
+resolves movement before layout and tracks which clocks can request a frame. The animation
+registry applies the same preference to keyed values and the scoped render clock. Session
+time remains available to commands and overlay expiration.
+
 ## Overlays
 
 Overlay primitives are implemented as portal-style roots plus centralized overlay

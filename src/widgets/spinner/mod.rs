@@ -137,6 +137,17 @@ mod tests {
     use super::{Spinner, SpinnerStyle};
 
     #[test]
+    fn custom_spinner_wraps_manual_frames_and_keeps_each_on_one_line() {
+        let mut spinner = Spinner::new().frames(["界界", "a\nb"]).frame(usize::MAX);
+        assert_eq!(spinner.current_frame(), "a b");
+        assert_eq!(spinner.spinner_style.width(), 4);
+        spinner.tick();
+        assert_eq!(spinner.current_frame(), "界界");
+        let empty = Spinner::new().frames(std::iter::empty::<String>());
+        assert_eq!(empty.current_frame(), Spinner::new().current_frame());
+    }
+
+    #[test]
     fn claude_spinner_uses_requested_mirrored_sequence() {
         assert_eq!(
             SpinnerStyle::Claude.frames(),
@@ -150,7 +161,8 @@ mod tests {
         for _ in 0..SpinnerStyle::Claude.frames().len() {
             spinner.tick();
         }
-        assert_eq!(spinner.current_frame(), "·");
+        let frame: &'static str = Spinner::current_frame(&spinner);
+        assert_eq!(frame, "·");
     }
 }
 
@@ -220,6 +232,13 @@ impl SpinnerFrames {
             .map_or_else(|| self.preset.width(), |c| c.width)
     }
 
+    // Tabs render the preset's plain fallback glyph, even for procedural styles.
+    pub(crate) fn inline_padding(&self, frame: &str) -> usize {
+        self.custom.as_ref().map_or(0, |c| {
+            usize::from(c.width).saturating_sub(unicode_width::UnicodeWidthStr::width(frame))
+        })
+    }
+
     pub(crate) fn animated(&self) -> bool {
         self.custom.as_ref().is_none_or(|c| c.animated)
     }
@@ -287,18 +306,37 @@ impl Spinner {
     pub fn new() -> Self {
         Self::default()
     }
+}
 
-    /// Get the current frame character.
-    pub fn current_frame(&self) -> &'static str {
-        let frames = self.spinner_style.frames();
-        frames[self.frame.unwrap_or(0) % frames.len()]
+// Keep Spinner::current_frame callable as a function returning &'static str for
+// presets. Only frames from an owned sequence need to borrow the spinner.
+#[doc(hidden)]
+pub trait FrameSource: 'static {
+    type Frame<'a>;
+    fn frame_at(&self, index: usize) -> Self::Frame<'_>;
+}
+
+impl FrameSource for SpinnerStyle {
+    type Frame<'a> = &'static str;
+
+    fn frame_at(&self, index: usize) -> &'static str {
+        let frames = self.frames();
+        frames[index % frames.len()]
     }
 }
 
-impl Spinner<SpinnerFrames> {
-    /// Get the current frame of a custom sequence.
-    pub fn current_frame(&self) -> &str {
-        self.spinner_style.at(self.frame.unwrap_or(0))
+impl FrameSource for SpinnerFrames {
+    type Frame<'a> = &'a str;
+
+    fn frame_at(&self, index: usize) -> &str {
+        self.at(index)
+    }
+}
+
+impl<S: FrameSource> Spinner<S> {
+    /// Get the current frame as a string slice. Presets return a static slice.
+    pub fn current_frame(&self) -> S::Frame<'_> {
+        self.spinner_style.frame_at(self.frame.unwrap_or(0))
     }
 }
 

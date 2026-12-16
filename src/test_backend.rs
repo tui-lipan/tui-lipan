@@ -684,7 +684,11 @@ where
             self.advance_frame_step(tick);
             remaining = remaining.saturating_sub(tick);
         }
-        self.render();
+        // Full motion also samples clock-driven visuals on the final render. In
+        // static modes only the state changes handled above need a fresh view.
+        if self.runner.core.tree.motion.full() {
+            self.render();
+        }
     }
 
     /// Wait `dt` of *real* time, pumping messages, so asynchronous work can land.
@@ -6847,7 +6851,10 @@ mod tests {
             crate::MotionPreference::Reduced,
             crate::MotionPreference::Off,
         ] {
-            let view = crate::Mockup::new(|| {
+            let views = Rc::new(Cell::new(0));
+            let count = views.clone();
+            let view = crate::Mockup::new(move || {
+                count.set(count.get() + 1);
                 VStack::new()
                     .child(
                         Spinner::new()
@@ -6873,7 +6880,9 @@ mod tests {
                     && before.contains("abc…"),
                 "{before}"
             );
+            let initial_views = views.get();
             backend.advance(Duration::from_secs(3));
+            assert_eq!(views.get(), initial_views);
             assert_eq!(before, backend.capture_frame().plain_text());
             assert!(
                 backend

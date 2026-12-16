@@ -901,6 +901,9 @@ MouseRegion::new()
 
 ## EffectScope
 
+[Motion preference](../components.md#motion-preference) freezes continuous effects in reduced
+and off modes. Custom effects should use the supplied phase and elapsed time.
+
 Wraps any subtree and post-processes the rendered cells inside its bounds.
 
 Use it when you want to dim an inactive pane, tint a whole section, quantize a subtree to a retro palette, or animate a composed `ZStack` after it has already rendered.
@@ -1197,6 +1200,10 @@ both axes simultaneously, like a tiling window manager corner. This is automatic
 
 ## Animated
 
+[Motion preference](../components.md#motion-preference) controls transitions across the app.
+Reduced motion keeps short color and opacity changes. Both reduced and off apply geometry
+immediately and release departing content without retaining it for a later tick.
+
 Wrapper for opacity, fg/bg color, height, and opt-in x/y position transitions. `height` sets the **animation target**; stacks measure that value for layout and gap math.
 
 | Prop | Type | Description |
@@ -1219,7 +1226,7 @@ Wrapper for opacity, fg/bg color, height, and opt-in x/y position transitions. `
 | `transition` | `TransitionConfig` | Duration and easing |
 | `opacity_transition` | `TransitionConfig` | Times `opacity` changes on their own; without it they use `transition` |
 | `exit` | `(bool, u64)` | Sets opacity, animated height, and duration for an app-driven appear/disappear |
-| `on_exit_complete` | `Callback<()>` | Alias for `on_height_transition_end`; the safe point to drop the item from state |
+| `on_exit_complete` | `Callback<()>` | Shares the height callback slot and fires on collapse to zero, including an immediate exit |
 | `auto_exit` | `impl Into<ExitAnimation>` | Animates out and drops the element automatically when a keyed child is removed from its container. A bare `u64` means "fade over this many ms" |
 
 `opacity` applies a post-pass alpha transform. Without `opacity_target` it composites over whatever was rendered beneath the wrapper: backgrounds blend, and glyphs crossfade. Each side keeps its share of ink, so text beneath shows through the wrapper's blank cells and fades as the wrapper fades in. Where both sides draw a glyph, the stronger one is shown, so they trade places at half opacity. With `opacity_fg_only` the wrapper's backgrounds stay opaque and hide the glyphs beneath. At `opacity(0.0)`, the wrapper restores the cells that were already rendered underneath it, so fully faded content does not leave invisible glyphs or blank cells blocking lower `ZStack`/overlay layers. With `opacity_target`, fades go to a chosen color (fade-to-black, flash-to-accent) instead of the host backdrop. `fg` and `bg` are explicit color targets that lerp with the same transition timing. You can combine them (for example, fade + tint) in one `Animated` wrapper.
