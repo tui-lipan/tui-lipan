@@ -94,6 +94,8 @@ impl<T: Into<Arc<str>>> From<T> for TableCell {
 /// A row in a table.
 #[derive(Clone, Debug, Default)]
 pub struct TableRow {
+    pub(crate) id: Option<crate::ItemId>,
+    pub(crate) disabled: bool,
     pub(crate) cells: Vec<TableCell>,
     pub(crate) style: Style,
     pub(crate) height: u16,
@@ -108,6 +110,8 @@ impl TableRow {
     /// Create a new table row.
     pub fn new(cells: impl IntoIterator<Item = impl Into<TableCell>>) -> Self {
         Self {
+            id: None,
+            disabled: false,
             cells: cells.into_iter().map(Into::into).collect(),
             style: Style::default(),
             height: 1,
@@ -246,7 +250,7 @@ pub(crate) fn row_index_at_visual_offset(
     for (index, row) in rows.iter().enumerate().skip(offset) {
         let row_h = resolved_row_total_height(row).max(1);
         if remaining < row_h {
-            return Some(index);
+            return (remaining < resolved_row_height(row)).then_some(index);
         }
         remaining = remaining.saturating_sub(row_h);
 
@@ -259,36 +263,6 @@ pub(crate) fn row_index_at_visual_offset(
     }
 
     None
-}
-
-/// Number of data rows in the bottom-aligned viewport. Unlike the number
-/// visible at the current offset this gives a stable range for unequal rows.
-pub(crate) fn bottom_window_rows(
-    rows: &[TableRow],
-    height: u16,
-    gap: u16,
-    indicators: bool,
-) -> usize {
-    if height == 0 {
-        return 0;
-    }
-    let mut remaining = height;
-    let mut count = 0;
-    for (index, row) in rows.iter().enumerate().rev() {
-        let needed = resolved_row_total_height(row)
-            .max(1)
-            .saturating_add(if count > 0 { gap } else { 0 });
-        if needed > remaining {
-            break;
-        }
-        remaining -= needed;
-        count += 1;
-        if indicators && index >= 2 && remaining == 0 {
-            count -= 1;
-            break;
-        }
-    }
-    count.max(1).min(rows.len())
 }
 
 pub(crate) fn visible_rows_for_height(
@@ -349,6 +323,7 @@ pub enum ColumnWidth {
 /// A table widget.
 #[derive(Clone)]
 pub struct Table {
+    pub(crate) grid: grid::Grid,
     pub(crate) rows: Arc<[TableRow]>,
     pub(crate) header: Option<TableRow>,
     pub(crate) widths: Vec<ColumnWidth>,
@@ -412,6 +387,7 @@ pub struct Table {
 impl Default for Table {
     fn default() -> Self {
         Self {
+            grid: grid::Grid::default(),
             rows: Arc::new([]),
             header: None,
             widths: Vec::new(),
@@ -573,6 +549,7 @@ impl Table {
     /// Pass `None` for no current row (no selection highlight). Bare integers
     /// still work via `From<T> for Option<T>` (`table.selected(0)`).
     pub fn selected(mut self, selected: impl Into<Option<usize>>) -> Self {
+        self.grid.index_controlled = true;
         self.selected = selected.into();
         self
     }
@@ -713,6 +690,12 @@ impl Table {
     /// Set scrollbar configuration.
     pub fn scrollbar_config(mut self, config: ScrollbarConfig) -> Self {
         self.scrollbar_config = config;
+        self
+    }
+
+    /// Allow wheel scrolling in the table body. Enabled by default.
+    pub fn scroll_wheel(mut self, enabled: bool) -> Self {
+        self.scroll_wheel = enabled;
         self
     }
 
@@ -913,11 +896,11 @@ impl crate::layout::hash::LayoutHash for Table {
         if needs_content {
             self.rows.len().hash(hasher);
             if let Some(header) = &self.header {
-                header.height.hash(hasher);
+                resolved_row_height(header).hash(hasher);
                 header.bottom_margin.hash(hasher);
             }
             for row in self.rows.iter() {
-                row.height.hash(hasher);
+                resolved_row_height(row).hash(hasher);
                 row.bottom_margin.hash(hasher);
             }
         }
@@ -929,6 +912,10 @@ impl crate::layout::hash::LayoutHash for Table {
         self.show_scroll_indicators.hash(hasher);
         if matches!(self.width, Length::Auto) {
             layout::resolved_table_widths(self).hash(hasher);
+            for column in self.grid.columns.iter() {
+                column.min_width.hash(hasher);
+                column.max_width.hash(hasher);
+            }
             layout::widest_spanning_row_width(self).hash(hasher);
         } else {
             self.widths.hash(hasher);
@@ -944,6 +931,12 @@ impl crate::layout::hash::LayoutHash for Table {
     }
 }
 
+mod geometry;
+mod grid;
+pub use grid::{
+    TableCellEvent, TableColumn, TableHeaderEvent, TableResizeEvent, TableRowEvent, TableSort,
+    TableSortDirection,
+};
 mod layout;
 mod node;
 mod reconcile;

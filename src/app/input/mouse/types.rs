@@ -7,7 +7,7 @@ use crate::widgets::{
     CheckboxEvent, CheckboxState, DocumentClickEvent, DragReorderMode, DraggableTabActionEvent,
     DraggableTabCloseEvent, DraggableTabDragEndEvent, DraggableTabDragStartEvent,
     DraggableTabTransferEvent, FlowchartEdgeEvent, FlowchartNodeEvent, FlowchartSubgraphEvent,
-    InputEvent, ListEvent, ProgressEvent, TableRow, TabsEvent, TextAreaSentinelClickEvent,
+    InputEvent, ListEvent, ProgressEvent, TabsEvent, TextAreaSentinelClickEvent,
 };
 #[cfg(feature = "diff-view")]
 use crate::widgets::{DiffContextSeparatorEvent, DiffLineClickEvent, DiffLineRangeEvent};
@@ -108,18 +108,20 @@ impl ListSelect {
     }
 }
 
-pub(crate) struct TableSelect {
-    pub on_select: Option<Callback<crate::widgets::TableEvent>>,
-    pub on_activate: Option<Callback<crate::widgets::TableEvent>>,
-    pub on_scroll_to: Option<Callback<usize>>,
-    pub rows: Arc<[TableRow]>,
-    pub offset: usize,
-    pub header_height: u16,
-    pub row_gap: u16,
-    pub rect: Rect,
-    pub show_scroll_indicators: bool,
-    pub top_indicator: bool,
-    pub bottom_indicator: bool,
+pub(crate) enum TableSelect {
+    Indicator {
+        offset: usize,
+        height: u16,
+    },
+    Resize {
+        column: usize,
+        width: u16,
+    },
+    Header(usize),
+    Row {
+        index: usize,
+        cell: Option<(usize, Rect)>,
+    },
 }
 
 pub(crate) struct TabsChange {

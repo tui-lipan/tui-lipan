@@ -120,8 +120,8 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
+| `Table` | Structured rows, heatmaps, inspector presets and a [controlled grid](data.md#controlled-data-grid) with sorting, cell navigation and column resizing |
 | `List` | Selectable list with headers, gutters and mixed text and interactive rows |
-| `Table` | Structured table with heatmaps, inspector presets |
 | `Tree` | Hierarchical tree or forest with text or composed rows and expand/collapse |
 | `FileTree` | Lazy local/async-provided filesystem explorer with git status, ignore state, and changed-only view |
 | `LogView` | High-throughput log stream with fuzzy, substring and exact filtering |

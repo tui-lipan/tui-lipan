@@ -1751,6 +1751,39 @@ impl<C: Component> AppRunner<C> {
         }
 
         match &self.drag.active {
+            ActiveDrag::TableResize {
+                id,
+                column_id,
+                origin,
+                width,
+                last,
+            } => {
+                let tree = &self.core.tree;
+                if !tree.is_valid(*id) {
+                    self.drag.clear();
+                    return Some(false);
+                }
+                let NodeKind::Table(table) = &tree.node(*id).kind else {
+                    self.drag.clear();
+                    return Some(false);
+                };
+                let Some(column) = table
+                    .grid
+                    .column_index(column_id)
+                    .filter(|&i| !table.disabled && table.grid.resize_enabled(i))
+                else {
+                    self.drag.clear();
+                    return Some(false);
+                };
+                let raw = (i32::from(*width) + i32::from(x) - i32::from(*origin))
+                    .clamp(0, i32::from(u16::MAX)) as u16;
+                let proposed = table.grid.columns[column].clamp(raw);
+                table.grid.resize(column, *last, proposed);
+                if let ActiveDrag::TableResize { last, .. } = &mut self.drag.active {
+                    *last = proposed;
+                }
+                Some(true)
+            }
             ActiveDrag::Slider(drag) => {
                 let id = drag.id;
                 if !self.core.tree.is_valid(id) {

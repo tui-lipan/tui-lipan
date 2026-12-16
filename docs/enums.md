@@ -320,6 +320,11 @@ figures above show what it would take to drop it.
 
 Bitflag-style key set for `PanView`: `NONE`, `ARROWS`, `VIM`, and `DEFAULT` (`ARROWS | VIM`). Combine sets with `|` and test with `.contains(...)`. `VIM` includes `h/j/k/l` cardinal panning.
 
+### `TableSortDirection`
+
+Use `Ascending` or `Descending` with `TableSort::new(column_id, direction)` for the
+[controlled table header](widgets/data.md#controlled-data-grid).
+
 ### `ScrollKeymap`
 
 Bitflag-style key set for `scroll_keys(...)` on `ScrollView`, `List`, `Table`, `Tree`, and `FileTree`. Selection widgets move their selection with these keys; `ScrollView` moves its viewport. Ctrl, Alt, and Super chords never match.

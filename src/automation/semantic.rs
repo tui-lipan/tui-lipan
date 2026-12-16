@@ -6,6 +6,8 @@ use crate::core::node::{Node, NodeId, NodeKind, NodeTree, WidgetNode};
 use crate::style::Rect;
 
 use super::AutomationId;
+mod table;
+pub use table::SemanticTable;
 
 /// Stable semantic role exposed to automation and accessibility-oriented tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -316,6 +318,8 @@ pub enum SemanticAction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SemanticNode {
+    /// Logical table size and position for tables, rows, headers and cells.
+    pub table: Option<Box<SemanticTable>>,
     /// Stable node identifier within this tree and across frames.
     pub id: SemanticNodeId,
     /// App-authored automation identity.
@@ -499,6 +503,17 @@ pub(crate) fn project_semantic_tree(
     generation: u64,
     announcement: Option<&(String, SemanticLive)>,
 ) -> SemanticTree {
+    project_table_semantics(tree, viewport, focused, generation, announcement, false)
+}
+
+pub(crate) fn project_table_semantics(
+    tree: &NodeTree,
+    viewport: Rect,
+    focused: Option<NodeId>,
+    generation: u64,
+    announcement: Option<&(String, SemanticLive)>,
+    windowed: bool,
+) -> SemanticTree {
     let mut seen = HashSet::new();
     let mut used_ids = HashSet::new();
     used_ids.insert(SemanticNodeId::ROOT.raw());
@@ -523,6 +538,7 @@ pub(crate) fn project_semantic_tree(
             &skipped,
             &mut seen,
             &mut used_ids,
+            windowed,
             None,
         )
     {
@@ -550,6 +566,7 @@ pub(crate) fn project_semantic_tree(
             &HashSet::new(),
             &mut seen,
             &mut used_ids,
+            windowed,
             Some(overlay.order),
         ) {
             if let Some(placeholder) = hoisted_portal_placeholder(tree, overlay.id) {
@@ -605,6 +622,7 @@ pub(crate) fn project_semantic_tree(
         generation,
         viewport,
         root: SemanticNode {
+            table: None,
             id: SemanticNodeId::ROOT,
             automation_id: None,
             role: SemanticRole::Application,
@@ -699,6 +717,7 @@ fn project_node(
     skipped_overlay_roots: &HashSet<NodeId>,
     seen: &mut HashSet<NodeId>,
     used_ids: &mut HashSet<u64>,
+    windowed: bool,
     overlay_order: Option<u64>,
 ) -> Option<SemanticNode> {
     if !tree.is_valid(id) || !seen.insert(id) {
@@ -743,9 +762,12 @@ fn project_node(
         skipped_overlay_roots,
         seen,
         used_ids,
+        windowed,
         overlay_order,
     );
     children.extend(synthetic_semantic_children(
+        tree,
+        windowed,
         node,
         clipped_bounds,
         viewport,
@@ -786,6 +808,10 @@ fn project_node(
     let actionable = enabled && in_view && !actions.is_empty();
 
     Some(SemanticNode {
+        table: match &node.kind {
+            NodeKind::Table(t) => Some(Box::new(SemanticTable::for_table(t))),
+            _ => None,
+        },
         id: semantic_id,
         automation_id: node.automation_id.clone(),
         role,
@@ -826,6 +852,7 @@ fn project_children(
     skipped_overlay_roots: &HashSet<NodeId>,
     seen: &mut HashSet<NodeId>,
     used_ids: &mut HashSet<u64>,
+    windowed: bool,
     overlay_order: Option<u64>,
 ) -> Vec<SemanticNode> {
     node.children
@@ -841,6 +868,7 @@ fn project_children(
                 skipped_overlay_roots,
                 seen,
                 used_ids,
+                windowed,
                 overlay_order,
             )
         })
@@ -955,7 +983,10 @@ const SYNTHETIC_TABLE_CELL: u8 = 5;
 const SYNTHETIC_TAB: u8 = 6;
 const SYNTHETIC_ANNOUNCEMENT: u8 = 7;
 
+#[allow(clippy::too_many_arguments)]
 fn synthetic_semantic_children(
+    tree: &NodeTree,
+    windowed: bool,
     node: &Node,
     clipped_bounds: Rect,
     viewport: Rect,
@@ -1042,158 +1073,17 @@ fn synthetic_semantic_children(
                 })
                 .collect()
         }
-        NodeKind::Table(table) => {
-            let content = node.rect.inner(table.border, table.padding);
-            let mut rows = Vec::new();
-            let mut line = 0u16;
-            if let Some(header) = &table.header {
-                let row_height = header.height.max(1);
-                let bounds = Rect {
-                    x: content.x,
-                    y: content.y,
-                    w: content.w,
-                    h: row_height,
-                };
-                let cell_width = if header.cells.is_empty() {
-                    bounds.w
-                } else {
-                    bounds.w / u16::try_from(header.cells.len()).unwrap_or(u16::MAX).max(1)
-                };
-                let cells = header
-                    .cells
-                    .iter()
-                    .enumerate()
-                    .map(|(cell_index, cell)| {
-                        let x_offset = u16::try_from(cell_index)
-                            .unwrap_or(u16::MAX)
-                            .saturating_mul(cell_width);
-                        let id = synthetic_semantic_id(
-                            node.id,
-                            SYNTHETIC_TABLE_HEADER_CELL,
-                            0,
-                            cell_index,
-                            used_ids,
-                        );
-                        synthetic_node(
-                            id,
-                            SemanticRole::ColumnHeader,
-                            Some(cell.content.to_string()),
-                            None,
-                            Rect {
-                                x: bounds
-                                    .x
-                                    .saturating_add(i16::try_from(x_offset).unwrap_or(i16::MAX)),
-                                y: bounds.y,
-                                w: cell_width,
-                                h: bounds.h,
-                            },
-                            clipped_bounds,
-                            viewport,
-                            enabled,
-                            Vec::new(),
-                            node.id,
-                            overlay_order,
-                            Vec::new(),
-                        )
-                    })
-                    .collect();
-                let header_id =
-                    synthetic_semantic_id(node.id, SYNTHETIC_TABLE_HEADER_ROW, 0, 0, used_ids);
-                rows.push(synthetic_node(
-                    header_id,
-                    SemanticRole::Row,
-                    None,
-                    None,
-                    bounds,
-                    clipped_bounds,
-                    viewport,
-                    enabled,
-                    Vec::new(),
-                    node.id,
-                    overlay_order,
-                    cells,
-                ));
-                line = header
-                    .height
-                    .saturating_add(header.bottom_margin)
-                    .saturating_add(table.row_gap);
-            }
-            for (index, row) in table.rows.iter().enumerate().skip(table.offset) {
-                let row_height = row.height.max(1);
-                let bounds = Rect {
-                    x: content.x,
-                    y: content
-                        .y
-                        .saturating_add(i16::try_from(line).unwrap_or(i16::MAX)),
-                    w: content.w,
-                    h: row_height,
-                };
-                line = line
-                    .saturating_add(row_height)
-                    .saturating_add(row.bottom_margin)
-                    .saturating_add(table.row_gap);
-                let cell_width = if row.cells.is_empty() {
-                    bounds.w
-                } else {
-                    bounds.w / u16::try_from(row.cells.len()).unwrap_or(u16::MAX).max(1)
-                };
-                let cells = row
-                    .cells
-                    .iter()
-                    .enumerate()
-                    .map(|(cell_index, cell)| {
-                        let x_offset = u16::try_from(cell_index)
-                            .unwrap_or(u16::MAX)
-                            .saturating_mul(cell_width);
-                        let id = synthetic_semantic_id(
-                            node.id,
-                            SYNTHETIC_TABLE_CELL,
-                            index,
-                            cell_index,
-                            used_ids,
-                        );
-                        synthetic_node(
-                            id,
-                            SemanticRole::Cell,
-                            Some(cell.content.to_string()),
-                            None,
-                            Rect {
-                                x: bounds
-                                    .x
-                                    .saturating_add(i16::try_from(x_offset).unwrap_or(i16::MAX)),
-                                y: bounds.y,
-                                w: cell_width,
-                                h: bounds.h,
-                            },
-                            clipped_bounds,
-                            viewport,
-                            enabled,
-                            semantic_actions(node),
-                            node.id,
-                            overlay_order,
-                            Vec::new(),
-                        )
-                    })
-                    .collect();
-                let row_id =
-                    synthetic_semantic_id(node.id, SYNTHETIC_TABLE_ROW, index, 0, used_ids);
-                rows.push(synthetic_node(
-                    row_id,
-                    SemanticRole::Row,
-                    None,
-                    table.selected.map(|selected| selected == index),
-                    bounds,
-                    clipped_bounds,
-                    viewport,
-                    enabled,
-                    semantic_actions(node),
-                    node.id,
-                    overlay_order,
-                    cells,
-                ));
-            }
-            rows
-        }
+        NodeKind::Table(table) => table::project(
+            node,
+            table,
+            tree.ancestor_frame_integrated_vscrollbar_x(node.parent),
+            clipped_bounds,
+            viewport,
+            enabled,
+            overlay_order,
+            used_ids,
+            windowed,
+        ),
         NodeKind::Tabs(tabs) => {
             let content = node.rect.inner(tabs.border, tabs.padding);
             let spans = crate::widgets::Tabs::tab_spans(
@@ -1335,6 +1225,7 @@ fn synthetic_node(
     let clipped_bounds = bounds.intersection(&ancestor_clip).intersection(&viewport);
     let in_view = clipped_bounds.w > 0 && clipped_bounds.h > 0;
     SemanticNode {
+        table: None,
         id,
         automation_id: None,
         role,
@@ -2083,7 +1974,7 @@ fn supports_semantic_click(node: &Node) -> bool {
                 || list.on_click.is_some()
         }
         NodeKind::Table(table) => {
-            table.on_select.is_some() || table.on_activate.is_some() || table.on_click.is_some()
+            table.can_select() || table.can_activate() || table.on_click.is_some()
         }
         NodeKind::Tabs(tabs) => tabs.on_select.is_some() || tabs.on_click.is_some(),
         NodeKind::DraggableTabBar(tabs) => {

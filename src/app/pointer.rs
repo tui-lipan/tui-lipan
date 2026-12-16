@@ -77,6 +77,7 @@ fn held_pointer(
     use crate::app::interaction_state::ActiveDrag;
     match &drag.active {
         ActiveDrag::Splitter(drag) => control_pointer(tree, drag.id, mode),
+        ActiveDrag::TableResize { id, .. } => control_pointer(tree, *id, mode),
         ActiveDrag::Slider(drag) => control_pointer(tree, drag.id, mode),
         ActiveDrag::Progress(drag) => control_pointer(tree, drag.id, mode),
         ActiveDrag::Scrollbar(drag) => control_pointer(tree, drag.id, mode),
@@ -149,7 +150,7 @@ fn interactive_drag_shape(kind: &NodeKind) -> PointerShape {
             crate::widgets::Orientation::Horizontal => PointerShape::NsResize,
             crate::widgets::Orientation::Vertical => PointerShape::EwResize,
         },
-        NodeKind::Slider(_) => PointerShape::EwResize,
+        NodeKind::Slider(_) | NodeKind::Table(_) => PointerShape::EwResize,
         NodeKind::ProgressBar(_) => PointerShape::Pointer,
         _ => PointerShape::Grabbing,
     }

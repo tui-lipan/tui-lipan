@@ -538,6 +538,24 @@ impl<C: Component> SessionEngine<C> {
         self.generation
     }
 
+    pub(crate) fn table_projection(
+        &self,
+        focused: Option<NodeId>,
+        windowed: bool,
+    ) -> crate::automation::SemanticTree {
+        if !windowed {
+            return self.semantic_tree(focused);
+        }
+        crate::automation::project_table_semantics(
+            &self.core.tree,
+            self.viewport,
+            focused,
+            self.generation,
+            self.core.ctx.env().announcement.borrow().as_ref(),
+            true,
+        )
+    }
+
     pub(crate) fn semantic_tree(&self, focused: Option<NodeId>) -> crate::automation::SemanticTree {
         crate::automation::project_semantic_tree(
             &self.core.tree,

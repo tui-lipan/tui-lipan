@@ -724,6 +724,7 @@ Source: `src/widgets/popover/mod.rs` (`Popover`).
 | `max_width` | `None` |
 | `anchor` | `None` |
 | `anchor_area` | `None` |
+| `anchor_table_cursor` | `false` |
 | `anchor_list_item` | `None` |
 | `on_anchor_hidden` | `None` |
 | `capture_focus` | `true` |
@@ -872,6 +873,7 @@ Source: `src/widgets/table/mod.rs` (`Table`).
 
 | Field | Default initializer |
 |---|---|
+| `grid` | `grid::Grid::default()` |
 | `rows` | `Arc::new([])` |
 | `header` | `None` |
 | `widths` | `Vec::new()` |

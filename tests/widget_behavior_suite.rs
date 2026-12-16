@@ -124,6 +124,8 @@ mod splitter_drag_test_backend;
 mod style_slot_render;
 #[path = "suites/widget_behavior/table_default_columns_render.rs"]
 mod table_default_columns_render;
+#[path = "suites/widget_behavior/table_grid.rs"]
+mod table_grid;
 #[path = "suites/widget_behavior/table_row_gap_render.rs"]
 mod table_row_gap_render;
 #[path = "suites/widget_behavior/table_styles_render.rs"]

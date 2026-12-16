@@ -322,6 +322,14 @@ pub(crate) enum ActiveDrag {
     Scrollbar(ScrollbarDrag),
     /// Progress bar drag.
     Progress(ProgressDrag),
+    /// Controlled column width, tracked by ID while the grid can reorder.
+    TableResize {
+        id: NodeId,
+        column_id: crate::ItemId,
+        origin: u16,
+        width: u16,
+        last: u16,
+    },
     /// Slider drag.
     Slider(SliderDrag),
     /// Draggable tab bar drag.

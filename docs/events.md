@@ -110,6 +110,22 @@ pub struct ListHoverEvent {
 }
 ```
 
+### Table events
+
+Existing `TableEvent` callbacks receive the zero-based row `index`.
+The [controlled grid](widgets/data.md#controlled-data-grid) offers these additional payloads.
+
+| Event | Fields |
+|-------|--------|
+| `TableRowEvent` | `index: usize`, `id: Option<ItemId>` |
+| `TableCellEvent` | `row: TableRowEvent`, `column: usize`, `column_id: ItemId`, `value: Arc<str>`, `bounds: Rect` |
+| `TableHeaderEvent` | `column: usize`, `column_id: ItemId`, `sort: Option<TableSort>` |
+| `TableResizeEvent` | `column: usize`, `column_id: ItemId`, `width: u16` |
+
+`bounds` covers the portion visible in the table when input arrived. It can be
+empty for a keyboard move pending reveal. `width` is measured in terminal cells
+and respects the column's minimum and maximum.
+
 ### Context-menu requests
 
 `on_context_menu` is an opt-in callback. The application builds and opens its own

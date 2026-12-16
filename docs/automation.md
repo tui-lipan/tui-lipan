@@ -19,6 +19,22 @@ host interface. They retain their renderer and platform-specific interaction
 state. Terminal setup, raw mode, native input readers, PTY presentation caches,
 and inline transcript presentation stay outside the engine.
 
+## Large tables
+
+`AutomationSession::new` keeps the standard table projection, including
+offscreen rows after the visible window. Use
+`AutomationSession::with_windowed_tables(app, component, props, options)`
+for visible and active items only. Scroll the table with
+`AutomationStep::scroll` and discover newly visible rows in the next snapshot.
+An offscreen selected row or cursor cell can remain discoverable with
+`in_view == false`.
+
+In either projection, `SemanticNode::table` exposes logical row and column
+counts, zero-based indices, application IDs when supplied and the sort
+direction on a sorted header. A unique `ItemId` preserves the corresponding
+synthetic node identity across reordering within a mounted table. Business
+IDs are scoped to this table and are separate from automation IDs.
+
 ## Identity
 
 `AutomationId` and `Key` have different jobs.

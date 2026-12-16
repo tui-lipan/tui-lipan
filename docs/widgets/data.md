@@ -369,9 +369,19 @@ Structured data with rows, columns, and optional scrollbar.
 | `rows` | `Arc<[TableRow]>` / `rows_arc` | Data rows (`rows(...)` collects into `Arc`; prefer `rows_arc` when sharing) |
 | `widths` | `Vec<ColumnWidth>` | Column widths |
 | `selected` | `Option<usize>` | Selected row index |
+| `selected_id` | `impl Into<Option<ItemId>>` | Controlled row identity, including an explicit empty selection |
+| `columns` | `impl IntoIterator<Item = TableColumn>` | Set header labels, widths and stable column IDs |
+| `sort` | `impl Into<Option<TableSort>>` | Mark the sorted header |
+| `pinned_columns` | `usize` | Number of leading columns to keep in view |
+| `cursor_column` | `impl Into<ItemId>` | Reveal and highlight the selected row's current cell |
+| `cursor_style` | `Style` | Current cell style, default underline |
+| `on_select_id` / `on_activate_id` | `Callback<TableRowEvent>` | Row position and identity |
+| `on_cell_select` / `on_cell_activate` | `Callback<TableCellEvent>` | Cursor movement or activation |
+| `on_header_activate` | `Callback<TableHeaderEvent>` | Header click or Ctrl+Enter |
+| `on_column_resize` | `Callback<TableResizeEvent>` | Header drag or Ctrl+Left/Right |
 | `column_spacing` | `u16` | Space between columns |
 | `row_gap` | `u16` | Blank terminal rows between rendered table rows |
-| `scroll_keys` | `bool` | Keyboard scroll |
+| `scroll_keys` | `ScrollKeymap` | Keyboard navigation |
 | `scroll_wheel` | `bool` | Mouse wheel |
 | `scrollbar` | `bool` | Scrollbar |
 | `scrollbar_config` | `ScrollbarConfig` | Full scrollbar configuration (variant, gap, thumb, thumb styles) |
@@ -408,6 +418,44 @@ state styles such as hover/selection/disabled. Header cells use header styling
 plus column and cell styles; indexed row styles only target data rows. Full-row
 backgrounds from `row_style_full_width(true)` use row-level styles, not column
 or cell styles.
+
+### Controlled data grid
+
+Set `TableRow::id(impl Into<ItemId>)` to identify a record through sorting,
+filtering and replacement. Adding IDs preserves index selection. Calling
+`selected_id` takes precedence over `selected` in either builder order. A missing,
+duplicate or empty ID selection leaves no current row and emits no change.
+In this mode, supply a unique ID for each selectable row. A row marked
+`disabled(true)` can remain selected but skips user selection and activation.
+
+```rust
+Table::new()
+    .columns([
+        TableColumn::new("id", "ID").width(ColumnWidth::Fixed(5)),
+        TableColumn::new("name", "Name")
+            .min_width(10).max_width(30).sortable(true).resizable(true),
+    ])
+    .rows([TableRow::new(["24", "Bao"]).id(24usize)])
+    .selected_id(ItemId::from(24usize))
+    .cursor_column("name")
+    .pinned_columns(1)
+```
+
+Columns default to `Fill(1)` with a one-cell minimum. Give each column a unique ID.
+To enable navigation, handle `on_cell_select` and feed the proposed row and column
+back to `selected_id` and `cursor_column`. Left and Right reveal whole columns.
+If the viewport cannot fit the pinned prefix and active cell, the active cell
+takes priority. Use Enter or double-click for `on_cell_activate`.
+
+Click a header or press Ctrl+Enter to call `on_header_activate`. A sortable
+column proposes ascending order first, then toggles the direction. Apply the
+order locally or request remote data, then supply the updated rows and `sort`.
+Drag a resizable header's right edge or press Ctrl+Left/Right to request a
+width. Store `ColumnWidth::Fixed(event.width)` on that column to accept it.
+
+Run `cargo run --example table_grid` for a [working editor](../../examples/table_grid.rs).
+It anchors a focus-capturing `Popover` to the current cell, validates a draft
+in an `Input` and restores table focus on save or cancel.
 
 ### Column Widths
 

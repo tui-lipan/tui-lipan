@@ -23,15 +23,11 @@ use crate::render::tree::{FrameIntegratedVTrack, RenderState, ancestor_frame_int
 use crate::style::resolve::{Durability, StateLayer, resolve_state_cascade};
 use crate::style::{BorderStyle, Padding, Rect, ScrollbarVariant, Style, ThemeRole, resolve_slot};
 use crate::utils::scrollbar::ScrollbarMetricsCache;
-use crate::widgets::table::{
-    bottom_window_rows, resolved_row_height, resolved_row_total_height, row_index_at_visual_offset,
-    table_header_reserved_height,
-};
-use crate::widgets::{ColumnWidth, TableDisclosureState, TableRow, TableRowRole};
+use crate::widgets::table::{TableNode, resolved_row_height, table_header_reserved_height};
+use crate::widgets::{TableDisclosureState, TableRow, TableRowRole, TableSortDirection};
 
 pub(crate) struct TableLayoutCtx {
     pub selected: Option<usize>,
-    pub column_spacing: u16,
     pub row_gap: u16,
     pub border: bool,
     pub border_style: BorderStyle,
@@ -57,7 +53,6 @@ pub(crate) struct TableStyleCtx<'a> {
 pub(crate) struct TableScrollbarCtx<'a> {
     pub scrollbar: bool,
     pub scrollbar_variant: ScrollbarVariant,
-    pub scrollbar_gap: u16,
     pub scrollbar_thumb: Option<char>,
     pub scrollbar_thumb_style: Option<Style>,
     pub scrollbar_thumb_focus_style: Option<Style>,
@@ -114,9 +109,8 @@ pub(crate) struct TableRenderParts<'a> {
 
 pub(crate) fn render_table(
     f: &mut crate::render::Frame<'_>,
-    rows: &[TableRow],
+    table: &TableNode,
     header: Option<&TableRow>,
-    widths: &[ColumnWidth],
     parts: TableRenderParts<'_>,
     ctx: TableRenderCtx,
 ) {
@@ -128,7 +122,6 @@ pub(crate) fn render_table(
     } = parts;
     let TableLayoutCtx {
         selected,
-        column_spacing,
         row_gap,
         border,
         border_style,
@@ -152,7 +145,6 @@ pub(crate) fn render_table(
     let TableScrollbarCtx {
         scrollbar,
         scrollbar_variant,
-        scrollbar_gap,
         scrollbar_thumb,
         scrollbar_thumb_style,
         scrollbar_thumb_focus_style,
@@ -241,16 +233,9 @@ pub(crate) fn render_table(
         && matches!(scrollbar_variant, ScrollbarVariant::Integrated);
     let use_standalone = scrollbar && !use_integrated;
 
-    // For standalone scrollbar, reserve space from content.
-    let content_inner = crate::utils::scrollbar::vertical_scrollbar_content_rect(
-        inner,
-        scrollbar,
-        border,
-        scrollbar_variant,
-        scrollbar_gap,
-        parent_integrated_v.is_some(),
-    );
-
+    let rows = &table.rows;
+    let geometry = table.geometry(rect, parent_integrated_v.map(|track| track.track_x));
+    let content_inner = geometry.content;
     let inner_rrect = to_buffer_rect(content_inner);
     let effective_rrect = inner_rrect.intersection(rrect);
     if effective_rrect.width == 0 || effective_rrect.height == 0 {
@@ -259,44 +244,19 @@ pub(crate) fn render_table(
     let bottom_indicator = show_scroll_indicators && bottom_indicator;
 
     let header_height = table_header_reserved_height(header, rows.len(), row_gap);
-    let hovered_row = if disabled || !is_hovered {
-        None
-    } else {
-        mouse_pos.and_then(|(mx, my)| {
-            let within_x = (mx as i16) >= content_inner.x
-                && (mx as i16) < content_inner.x.saturating_add(content_inner.w as i16);
-            let within_y = (my as i16) >= content_inner.y
-                && (my as i16) < content_inner.y.saturating_add(content_inner.h as i16);
-            if !within_x || !within_y {
-                return None;
-            }
-            let top_reserved = if show_scroll_indicators && top_indicator {
-                1
-            } else {
-                0
-            };
-            let row_start_y = content_inner
-                .y
-                .saturating_add(top_reserved as i16)
-                .saturating_add(header_height as i16);
-            if (my as i16) < row_start_y {
-                return None;
-            }
-            let y = (my as i16).saturating_sub(row_start_y) as u16;
-            row_index_at_visual_offset(rows, offset, y, row_gap)
-        })
-    };
-
-    let col_rects =
-        crate::render::columns::resolve(widths, column_spacing, to_buffer_rect(content_inner));
-
-    let mut y_offset = 0u16;
+    let hovered_row = mouse_pos
+        .filter(|_| is_hovered && !disabled)
+        .and_then(|(x, y)| geometry.row_at(table, x as i16, y as i16));
+    let cursor = table.grid.cursor();
     let mut row_effects: Vec<(Rect, &[crate::style::VisualEffect])> = Vec::new();
 
-    if show_scroll_indicators && top_indicator {
+    if show_scroll_indicators
+        && top_indicator
+        && i32::from(content_inner.y) == i32::from(effective_rrect.y)
+    {
         let indicator_rect = BufferRect {
             x: effective_rrect.x,
-            y: effective_rrect.y.saturating_add(y_offset),
+            y: content_inner.y.max(0) as u16,
             width: effective_rrect.width,
             height: 1,
         };
@@ -313,25 +273,15 @@ pub(crate) fn render_table(
             );
             f.render_widget(Paragraph::new(line), indicator_rect);
         }
-        y_offset = y_offset.saturating_add(1);
     }
 
     if let Some(h) = header {
         let row_height = resolved_row_height(h);
-        let total_row_height = resolved_row_total_height(h);
-
-        if y_offset < content_inner.h {
-            let row_y = content_inner.y.saturating_add(y_offset as i16);
-
+        if !geometry.header.is_empty() {
+            let row_y = geometry.header.y;
             for (col_idx, cell) in h.cells.iter().enumerate() {
-                if col_idx >= col_rects.len() {
-                    break;
-                }
-                let mut col_rect = col_rects[col_idx];
-                col_rect.y = row_y.max(0) as u16;
-                col_rect.height = row_height;
-
-                let effective_cell = col_rect.intersection(rrect);
+                let col_rect = geometry.cell(geometry.header, col_idx);
+                let effective_cell = to_buffer_rect(col_rect).intersection(rrect);
                 if effective_cell.width > 0 && effective_cell.height > 0 {
                     let column_style = column_styles.get(col_idx).copied().unwrap_or_default();
                     let mut s = h.style.patch(column_style).patch(cell.style);
@@ -341,10 +291,10 @@ pub(crate) fn render_table(
                     let cell_style = finalize_style(s, style_backdrop(h.style), contrast_policy);
 
                     let dx = (effective_cell.x as i32)
-                        .saturating_sub(col_rect.x as i32)
+                        .saturating_sub(i32::from(col_rect.x))
                         .max(0) as u16;
                     let dy = (effective_cell.y as i32)
-                        .saturating_sub(col_rect.y as i32)
+                        .saturating_sub(i32::from(col_rect.y))
                         .max(0) as u16;
 
                     let symbol = if col_idx == 0 {
@@ -358,10 +308,15 @@ pub(crate) fn render_table(
                         strikethrough: Some(false),
                         ..cell_style
                     };
+                    let marker = match table.grid.direction(col_idx) {
+                        Some(TableSortDirection::Ascending) => Some("↑ "),
+                        Some(TableSortDirection::Descending) => Some("↓ "),
+                        None => None,
+                    };
                     let text = build_cell_text(
-                        None,
+                        marker,
                         cell.content.as_ref(),
-                        col_rect.width,
+                        col_rect.w,
                         row_height,
                         symbol,
                         cell_style,
@@ -383,13 +338,9 @@ pub(crate) fn render_table(
                 ));
             }
         }
-        y_offset = y_offset.saturating_add(total_row_height);
-        if !rows.is_empty() {
-            y_offset = y_offset.saturating_add(row_gap);
-        }
     }
 
-    let table_row_state = |hovered: bool, selected: bool| TableStateStyleCtx {
+    let table_row_state = |hovered: bool, selected: bool, disabled: bool| TableStateStyleCtx {
         hover_style: &item_hover_style,
         selection_style: &hl_style,
         disabled_style: &disabled_style,
@@ -398,15 +349,14 @@ pub(crate) fn render_table(
         disabled,
     };
 
-    for (idx, row) in rows.iter().enumerate().skip(offset) {
-        if y_offset >= content_inner.h {
-            break;
+    for (idx, row, row_bounds) in geometry.visible_rows(table) {
+        let row_height = row_bounds.h;
+        let row_y = row_bounds.y;
+        let disabled = disabled || !table.row_enabled(idx);
+        let row_rect = to_buffer_rect(row_bounds.intersection(&geometry.body)).intersection(rrect);
+        if row_rect.area() == 0 {
+            continue;
         }
-
-        let row_height = resolved_row_height(row);
-        let total_row_height = resolved_row_total_height(row);
-
-        let row_y = content_inner.y.saturating_add(y_offset as i16);
         if !row.effects.is_empty() && row_height > 0 {
             row_effects.push((
                 Rect {
@@ -419,7 +369,7 @@ pub(crate) fn render_table(
             ));
         }
         let row_hovered = hovered_row == Some(idx);
-        let is_selected = selected == Some(idx) && is_focused && !disabled;
+        let is_selected = selected == Some(idx) && is_focused;
 
         let row_raw_style = if matches!(row.role, TableRowRole::Normal) && idx % 2 == 1 {
             alternating_row_style.unwrap_or_default()
@@ -429,20 +379,15 @@ pub(crate) fn render_table(
         .patch(row.style)
         .patch(row_styles.get(idx).copied().unwrap_or_default());
         let row_base_style = finalize_style(
-            resolve_table_state_style(row_raw_style, table_row_state(row_hovered, is_selected)),
+            resolve_table_state_style(
+                row_raw_style,
+                table_row_state(row_hovered, is_selected, disabled),
+            ),
             style_backdrop(base_style),
             contrast_policy,
         );
 
         if row_style_full_width {
-            let row_rect = BufferRect {
-                x: content_inner.x.max(0) as u16,
-                y: row_y.max(0) as u16,
-                width: content_inner.w,
-                height: row_height,
-            }
-            .intersection(rrect);
-
             if row_rect.width > 0 && row_rect.height > 0 {
                 let row_bg = Block::default().style(to_cell_style(row_base_style));
                 f.render_widget(row_bg, row_rect);
@@ -463,21 +408,13 @@ pub(crate) fn render_table(
         if matches!(row.role, TableRowRole::Separator) {
             let mut separator_style = resolve_table_state_style(
                 row_raw_style.patch(inspector_separator_style),
-                table_row_state(row_hovered, is_selected),
+                table_row_state(row_hovered, is_selected, disabled),
             );
             separator_style = finalize_style(
                 separator_style,
                 style_backdrop(row_base_style),
                 contrast_policy,
             );
-
-            let row_rect = BufferRect {
-                x: content_inner.x.max(0) as u16,
-                y: row_y.max(0) as u16,
-                width: content_inner.w,
-                height: row_height,
-            }
-            .intersection(rrect);
 
             if row_rect.width > 0 && row_rect.height > 0 {
                 let line = inspector_separator_char
@@ -490,17 +427,13 @@ pub(crate) fn render_table(
                 f.render_widget(paragraph, row_rect);
             }
 
-            y_offset = y_offset.saturating_add(total_row_height);
-            if idx + 1 < rows.len() {
-                y_offset = y_offset.saturating_add(row_gap);
-            }
             continue;
         }
 
         if matches!(row.role, TableRowRole::Section) {
             let mut section_style = resolve_table_state_style(
                 row_raw_style.patch(inspector_section_style),
-                table_row_state(row_hovered, is_selected),
+                table_row_state(row_hovered, is_selected, disabled),
             );
             section_style = finalize_style(
                 section_style,
@@ -524,14 +457,6 @@ pub(crate) fn render_table(
                 section_style
             };
 
-            let row_rect = BufferRect {
-                x: content_inner.x.max(0) as u16,
-                y: row_y.max(0) as u16,
-                width: content_inner.w,
-                height: row_height,
-            }
-            .intersection(rrect);
-
             if row_rect.width > 0 && row_rect.height > 0 {
                 let text = build_cell_text(
                     Some(inspector_prefix.as_str()),
@@ -545,27 +470,18 @@ pub(crate) fn render_table(
                 f.render_widget(Paragraph::new(text), row_rect);
             }
 
-            y_offset = y_offset.saturating_add(total_row_height);
-            if idx + 1 < rows.len() {
-                y_offset = y_offset.saturating_add(row_gap);
-            }
             continue;
         }
 
         for (col_idx, cell) in row.cells.iter().enumerate() {
-            if col_idx >= col_rects.len() {
-                break;
-            }
-            let mut col_rect = col_rects[col_idx];
-            col_rect.y = row_y as u16;
-            col_rect.height = row_height;
-
-            let effective_cell = col_rect.intersection(rrect);
+            let col_rect = geometry.cell(row_bounds, col_idx);
+            let effective_cell =
+                to_buffer_rect(col_rect.intersection(&geometry.body)).intersection(rrect);
             if effective_cell.width > 0 && effective_cell.height > 0 {
                 let column_style = column_styles.get(col_idx).copied().unwrap_or_default();
                 let mut final_style = resolve_table_state_style(
                     row_raw_style.patch(column_style).patch(cell.style),
-                    table_row_state(row_hovered, is_selected),
+                    table_row_state(row_hovered, is_selected, disabled),
                 );
                 if inspector {
                     if col_idx == 0 {
@@ -574,14 +490,22 @@ pub(crate) fn render_table(
                         final_style = final_style.patch(inspector_value_style);
                     }
                 }
+                if is_selected && cursor == Some(col_idx) {
+                    final_style = final_style.patch(
+                        table
+                            .grid
+                            .cursor_style
+                            .unwrap_or_else(|| Style::new().underline()),
+                    );
+                }
                 final_style =
                     finalize_style(final_style, style_backdrop(row_base_style), contrast_policy);
 
                 let dx = (effective_cell.x as i32)
-                    .saturating_sub(col_rect.x as i32)
+                    .saturating_sub(i32::from(col_rect.x))
                     .max(0) as u16;
                 let dy = (effective_cell.y as i32)
-                    .saturating_sub(col_rect.y as i32)
+                    .saturating_sub(i32::from(col_rect.y))
                     .max(0) as u16;
 
                 let symbol = if col_idx == 0 {
@@ -605,7 +529,7 @@ pub(crate) fn render_table(
                         None
                     },
                     cell.content.as_ref(),
-                    col_rect.width,
+                    col_rect.w,
                     row_height,
                     symbol,
                     final_style,
@@ -614,11 +538,6 @@ pub(crate) fn render_table(
                 let p = Paragraph::new(text).scroll((dy, dx));
                 f.render_widget(p, effective_cell);
             }
-        }
-
-        y_offset = y_offset.saturating_add(total_row_height);
-        if idx + 1 < rows.len() {
-            y_offset = y_offset.saturating_add(row_gap);
         }
     }
 
@@ -646,8 +565,7 @@ pub(crate) fn render_table(
 
     let len = rows.len();
     let available_height = inner.h.saturating_sub(header_height);
-    let scrollbar_visible =
-        bottom_window_rows(rows, available_height, row_gap, show_scroll_indicators);
+    let scrollbar_visible = len.saturating_sub(table.max_offset(available_height));
 
     if use_integrated {
         let border_x = parent_integrated_v
@@ -741,7 +659,10 @@ pub(crate) fn render_table(
         }
     }
 
-    if bottom_indicator {
+    if bottom_indicator
+        && i32::from(content_inner.y) + i32::from(content_inner.h)
+            == i32::from(effective_rrect.bottom())
+    {
         let indicator_rect = BufferRect {
             x: effective_rrect.x,
             y: effective_rrect
@@ -781,11 +702,7 @@ fn resolve_table_state_style(base: Style, ctx: TableStateStyleCtx<'_>) -> Style 
     } else {
         &empty
     };
-    let selection_style = if selected && !disabled {
-        selection_style
-    } else {
-        &empty
-    };
+    let selection_style = if selected { selection_style } else { &empty };
     let disabled_style = if disabled { disabled_style } else { &empty };
 
     resolve_state_cascade(
@@ -967,13 +884,11 @@ pub(crate) fn render_table_node(
     let f = &mut *state.f;
     render_table(
         f,
-        &table_node.rows,
+        table_node,
         header.as_ref(),
-        table_node.effective_widths(),
         TableRenderParts {
             layout: TableLayoutCtx {
                 selected: table_node.selected,
-                column_spacing: table_node.column_spacing,
                 row_gap: table_node.row_gap,
                 border: table_node.border,
                 border_style: table_node.border_style,
@@ -1003,7 +918,6 @@ pub(crate) fn render_table_node(
             scrollbar: TableScrollbarCtx {
                 scrollbar: table_node.scrollbar,
                 scrollbar_variant: table_node.scrollbar_variant,
-                scrollbar_gap: table_node.scrollbar_gap,
                 scrollbar_thumb: table_node.scrollbar_thumb,
                 scrollbar_thumb_style,
                 scrollbar_thumb_focus_style,

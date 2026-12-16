@@ -75,72 +75,41 @@ pub(crate) fn reconcile_table(
             table.row_gap,
         );
         let available_h = max_display.saturating_sub(header_h as usize) as u16;
-        let limit = len.saturating_sub(super::bottom_window_rows(
+        let resolved_widths = cached_resolved_widths.unwrap_or_else(|| derived_table_widths(table));
+        let mut value = table.clone();
+        if value.grid.selected_id.is_some()
+            && let NodeKind::Table(old) = &node.kind
+            && Arc::ptr_eq(&old.rows, &value.rows)
+        {
+            value.grid.row_ids = old.grid.row_ids.clone();
+        }
+        let mut next = TableNode::from_table_with_resolved_widths(value, resolved_widths);
+        // Selection changes own the viewport again after manual scrolling.
+        let scroll_override = scroll_override.filter(|_| {
+            matches!(&node.kind, NodeKind::Table(old)
+                if old.selected == next.selected && old.grid.cursor == next.grid.cursor)
+        });
+        let visible = crate::widgets::table::visible_rows_for_height(
             &table.rows,
-            available_h,
-            table.row_gap,
-            table.show_scroll_indicators,
-        ));
-        let scroll_override = scroll_override.map(|offset| offset.min(limit));
-        let old_offset = old_offset.min(limit);
-        let offset_for_measure = scroll_override.unwrap_or(old_offset);
-        let max_display_rows = crate::widgets::table::visible_rows_for_height(
-            &table.rows,
-            offset_for_measure,
+            old_offset.min(len.saturating_sub(1)),
             available_h,
             table.row_gap,
         );
-
-        let (new_offset, top_indicator, bottom_indicator, bottom_count) = if max_display_rows == 0
-            || len == 0
-        {
-            (0, false, false, 0)
-        } else if let Some(forced) = scroll_override {
-            let (start, end, top, bot) =
-                crate::widgets::list::utils::calc_list_window(forced, len, max_display_rows);
-            (start, top, bot, len.saturating_sub(end))
-        } else if let Some(selected) = table.selected {
-            if table.show_scroll_indicators {
-                let smart_off = crate::widgets::scroll::smart_list_offset_with_indicators(
-                    old_offset,
-                    selected,
-                    len,
-                    max_display_rows,
-                );
-                let (start, end, top, bot) =
-                    crate::widgets::list::utils::calc_list_window(smart_off, len, max_display_rows);
-                (start, top, bot, len.saturating_sub(end))
-            } else {
-                (
-                    crate::widgets::scroll::smart_list_offset(
-                        old_offset,
-                        selected,
-                        len,
-                        max_display_rows as u16,
-                    ),
-                    false,
-                    false,
-                    0,
+        let reveal = next.selected.filter(|_| scroll_override.is_none());
+        let target = match (scroll_override, reveal) {
+            (Some(forced), _) => forced,
+            (_, Some(selected)) if table.show_scroll_indicators => {
+                crate::widgets::scroll::smart_list_offset_with_indicators(
+                    old_offset, selected, len, visible,
                 )
             }
-        } else if table.show_scroll_indicators {
-            // No selection: keep the previous offset, but still derive the
-            // overflow indicators from it so a read-only table keeps its
-            // "N more" affordance.
-            let (start, end, top, bot) =
-                crate::widgets::list::utils::calc_list_window(old_offset, len, max_display_rows);
-            (start, top, bot, len.saturating_sub(end))
-        } else {
-            // No selection: keep the previous offset (clamped below).
-            (old_offset, false, false, 0)
+            (_, Some(selected)) => {
+                crate::widgets::scroll::smart_list_offset(old_offset, selected, len, visible as u16)
+            }
+            _ => old_offset,
         };
-
-        let new_offset = new_offset.min(len.saturating_sub(1));
-
-        let mut next_scroll_override = None;
-        if scroll_override.is_some() {
-            next_scroll_override = Some(new_offset);
-        }
+        next.update_window(target, available_h, reveal);
+        next.scroll_override = scroll_override.map(|_| next.offset);
 
         let is_standalone = table.scrollbar
             && (!table.border
@@ -150,31 +119,12 @@ pub(crate) fn reconcile_table(
                 ));
 
         // Determine if we actually need a scrollbar (adaptive).
-        let scrollable = limit > 0 && available_h > 0;
-        let actual_scrollbar = if is_standalone {
-            scrollable
-        } else {
-            table.scrollbar
-        };
-
-        let resolved_widths = cached_resolved_widths.unwrap_or_else(|| derived_table_widths(table));
-
+        if is_standalone {
+            next.scrollbar = next.max_offset(available_h) > 0;
+        }
         node.rect = rect;
         node.children.clear();
-        node.kind
-            .set_table(TableNode::from_table_with_resolved_widths(
-                table.clone(),
-                resolved_widths,
-            ));
-
-        if let NodeKind::Table(node) = &mut node.kind {
-            node.offset = new_offset;
-            node.top_indicator = top_indicator;
-            node.bottom_indicator = bottom_indicator;
-            node.bottom_count = bottom_count;
-            node.scroll_override = next_scroll_override;
-            node.scrollbar = actual_scrollbar;
-        }
+        node.kind.set_table(next);
     }
 
     tree.register_scrollbar_zone(id);

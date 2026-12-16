@@ -282,6 +282,11 @@ explicit focus requests are applied normally rather than deferred.
 The results accept pointer input and stay out of Tab traversal. Use the input’s
 `on_key` to override [dropdown navigation](keybindings.md#dropdown-navigation).
 
+To edit a table cell, anchor a capturing popover with
+`Popover::anchor_table_cursor(true)`. The [table grid example](../examples/table_grid.rs)
+requests focus by key for its editor and returns focus to the table after
+save, Escape or anchor dismissal.
+
 ## Widget Focus Controls
 
 `Accordion`, `Button`, `Checkbox`, `CustomWidget`, `DocumentView`, `DragSource`, `DraggableTabBar`, `FileTree`, `Flowchart`, `HexArea`, `Hyperlink`, `Input`, `KeyCapture`, `List`, `ManagedTerminal`, `PanView`, `SearchPalette`, `SequenceDiagram`, `Slider`, `Splitter`, `StateDiagram`, `Table`,

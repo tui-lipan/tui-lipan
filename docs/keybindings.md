@@ -8,6 +8,13 @@ false for unhandled keys so shortcuts and focus traversal can continue.
 
 ---
 
+## Table cell navigation
+
+A [controlled grid](widgets/data.md#controlled-data-grid) uses Left and Right
+for column navigation, Ctrl+Enter for header activation and Ctrl+Left or
+Ctrl+Right for column resizing. These bindings require the corresponding
+callbacks and a cursor column. Enter activates the selected cell.
+
 ## `keymap.conf` (text input & app actions)
 
 Text widgets and global actions use the same shortcut syntax as `KeyBinding`. Load bindings from a file with `App::keymap_path`.

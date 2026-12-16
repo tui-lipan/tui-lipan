@@ -234,6 +234,12 @@ drop a hover on a node that is gone and prune the per-node widget caches
 or changed kind. A test therefore sees the same state after a rerender as the
 live runner would, and a stale `NodeId` never survives into a later dispatch.
 
+### Table coordinates
+
+Check a cell with `Selector::point(x, y)` against the corresponding captured
+frame. The [windowed table projection](automation.md#large-tables) is useful
+for asserting a bounded number of nodes while scrolling large tables.
+
 ### Viewport resize
 
 ```rust

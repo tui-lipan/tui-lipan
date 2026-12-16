@@ -495,116 +495,52 @@ impl<C: Component> AppRunner<C> {
         x: u16,
         y: u16,
     ) -> bool {
-        if select.rows.is_empty() {
-            return false;
-        }
-
-        let parent_border_x = self
-            .core
-            .tree
-            .ancestor_frame_integrated_vscrollbar_x(self.core.tree.node(hit).parent);
-        let NodeKind::Table(table) = &self.core.tree.node(hit).kind else {
+        let now = self.core.ctx.env().now();
+        let NodeKind::Table(table) = &mut self.core.tree.node_mut(hit).kind else {
             return false;
         };
-        let inner = table.content_rect(select.rect, parent_border_x);
-
-        if inner.contains(x as i16, y as i16) {
-            if select.show_scroll_indicators && select.top_indicator && (y as i16) == inner.y {
-                if let NodeKind::Table(table_node) = &mut self.core.tree.node_mut(hit).kind {
-                    let next = table_node.offset.saturating_sub(1);
-                    if next != table_node.offset {
-                        table_node.offset = next;
-                        table_node.scroll_override = Some(next);
-                        if let Some(callback) = &select.on_scroll_to {
-                            callback.emit(next);
-                        }
-                    }
+        match select {
+            TableSelect::Indicator { offset, height } => {
+                let old = table.offset;
+                table.update_window(offset, height, None);
+                table.scroll_override = Some(table.offset);
+                if old != table.offset
+                    && let Some(cb) = &table.on_scroll_to
+                {
+                    cb.emit(table.offset);
                 }
-                return true;
             }
-
-            if select.show_scroll_indicators
-                && select.bottom_indicator
-                && (y as i16) == inner.y.saturating_add(inner.h.saturating_sub(1) as i16)
-            {
-                if let NodeKind::Table(table_node) = &mut self.core.tree.node_mut(hit).kind {
-                    let available_h = inner.h.saturating_sub(select.header_height);
-                    let visible_rows = crate::widgets::table::visible_rows_for_height(
-                        &table_node.rows,
-                        table_node.offset,
-                        available_h,
-                        table_node.row_gap,
-                    );
-                    let visible_for_scroll = if select.show_scroll_indicators
-                        && table_node.rows.len() > visible_rows
-                        && visible_rows > 0
-                    {
-                        visible_rows.saturating_sub(1)
-                    } else {
-                        visible_rows
-                    };
-                    let max_offset = table_node
-                        .rows
-                        .len()
-                        .saturating_sub(visible_for_scroll.max(1));
-                    let next = (table_node.offset + 1).min(max_offset);
-                    if next != table_node.offset {
-                        table_node.offset = next;
-                        table_node.scroll_override = Some(next);
-                        if let Some(callback) = &select.on_scroll_to {
-                            callback.emit(next);
-                        }
-                    }
+            TableSelect::Resize { column, width } => {
+                let Some(col) = table.grid.columns.get(column) else {
+                    return false;
+                };
+                self.drag.active = ActiveDrag::TableResize {
+                    id: hit,
+                    column_id: col.id.clone(),
+                    origin: x,
+                    width,
+                    last: width,
+                };
+            }
+            TableSelect::Header(column) => return table.grid.header(column),
+            TableSelect::Row { index, cell } => {
+                table.scroll_override = Some(table.offset);
+                let double =
+                    mouse::click_count_at(&mut self.mouse.last_click, x, y, true, now) == 2;
+                self.mouse.pointer_driven_item_hover_selection.insert(hit);
+                table.emit_row(index, false);
+                if let Some((column, bounds)) = cell {
+                    table.emit_cell(index, column, bounds, false);
                 }
-                return true;
-            }
-
-            let top_reserved = if select.show_scroll_indicators && select.top_indicator {
-                1
-            } else {
-                0
-            };
-            let content_y = inner
-                .y
-                .saturating_add(top_reserved as i16)
-                .saturating_add(select.header_height as i16);
-
-            if (y as i16) >= content_y {
-                let rel_y = (y as i32).saturating_sub(content_y as i32) as u16;
-                let found = crate::widgets::table::row_index_at_visual_offset(
-                    &select.rows,
-                    select.offset,
-                    rel_y,
-                    select.row_gap,
-                );
-
-                if let Some(index) = found {
-                    if select.on_select.is_none() && select.on_activate.is_none() {
-                        return false;
+                if double {
+                    table.emit_row(index, true);
+                    if let Some((column, bounds)) = cell {
+                        table.emit_cell(index, column, bounds, true);
                     }
-                    if let NodeKind::Table(table_node) = &mut self.core.tree.node_mut(hit).kind {
-                        table_node.scroll_override = Some(table_node.offset);
-                    }
-                    let click_count = mouse::click_count_at(
-                        &mut self.mouse.last_click,
-                        x,
-                        y,
-                        true,
-                        self.core.ctx.env().now(),
-                    );
-                    let is_double = click_count == 2;
-                    self.mouse.pointer_driven_item_hover_selection.insert(hit);
-                    if let Some(cb) = &select.on_select {
-                        cb.emit(crate::widgets::TableEvent { index });
-                    }
-                    if is_double && let Some(cb) = &select.on_activate {
-                        cb.emit(crate::widgets::TableEvent { index });
-                    }
-                    return true;
                 }
             }
         }
-        false
+        true
     }
 
     /// Handle left-click on a Terminal widget.
@@ -1394,6 +1330,11 @@ impl<C: Component> AppRunner<C> {
     /// continue with other mouse-up handling.
     pub(crate) fn handle_drag_release(&mut self, x: u16, y: u16) -> Option<bool> {
         match &self.drag.active {
+            ActiveDrag::TableResize { .. } => {
+                self.dispatch_active_drag(x, y);
+                self.drag.clear();
+                Some(true)
+            }
             ActiveDrag::Slider(_) => {
                 self.drag.clear();
                 Some(true)
