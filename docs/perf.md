@@ -804,6 +804,11 @@ the starting cursor position and row contents. Test a fresh row and a row after
 a resize or Unicode prompt. Clear the previous timing marker before measuring
 a specific prompt. Keep an uninterrupted stream as a separate workload.
 
+For [Unicode rows](terminal/experiments/unicode-rows-and-latency.md), vary how often
+the consumer reads the viewport. A loop that only feeds bytes can miss work
+deferred until the first frame. For end-to-end input use the
+[paired latency gate](native-terminal-readiness.md#paired-latency-gate).
+
 ### Terminal history and replay
 
 See [Native replay and throughput](terminal/experiments/native-replay-and-throughput.md) for

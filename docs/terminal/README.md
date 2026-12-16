@@ -17,6 +17,9 @@ explains the next two cursor fixes and why the loaded input check still blocks a
 [Wrapping over occupied text](experiments/occupied-margin-and-input.md)
 covers the lost character at the edge, a comparison with xterm on 492
 streams and the effect of sending a keystroke in one socket write.
+[Unicode rows and paired input latency](experiments/unicode-rows-and-latency.md)
+compares reading the viewport after every batch with letting rows scroll
+straight into history. It measures latency against each reference separately.
 
 “Adopted” means the idea ran in the cited revision. [#689](https://github.com/tui-lipan/tui-lipan/pull/689)
 restored review fixes that the original integration missed. The [before-and-after probes](experiments/production-qualification.md#what-reached-main-codex)
@@ -95,6 +98,9 @@ would require a client that still holds the previous session state.
 
 ## Input latency
 
+Use the [paired latency gate](../native-terminal-readiness.md#paired-latency-gate)
+to collect a new run or [check the recorded results](experiments/unicode-rows-and-latency.md#input-latency).
+
 For periodic stalls, see the [process discovery experiment](experiments/production-qualification.md#isolating-host-latency-codex)
 and the [recovered scan-window measurements](experiments/production-qualification.md#a-scan-window-peak-and-a-session-percentile-answer-different-questions).
 For bursts of keys, compare the [reader pause experiment](experiments/production-qualification.md#burst-attribution-and-the-pty-reader-pause)
@@ -168,6 +174,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Unicode recovery and loaded input](experiments/continuation-and-latency.md) | Qualification follow-up | Does a character survive reconnect if its width changes, and can the latency test distinguish engines? |
 | [Right-margin motion and input on lipan-pty](experiments/margin-and-pty-qualification.md) | Cross-platform qualification | Does Native agree with xterm after indexing, and does it meet the input target on the new PTY stack? |
 | [Wrapping over occupied text](experiments/occupied-margin-and-input.md) | Compatibility and latency | Does a character survive a wide wrap, and how much does a smaller number of socket writes help? |
+| [Unicode rows and paired input latency](experiments/unicode-rows-and-latency.md) | Throughput and latency | When should Native expand Unicode rows, and how reliably can we measure a 10% latency gap? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the
