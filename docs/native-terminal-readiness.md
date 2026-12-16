@@ -10,6 +10,9 @@ The [independent audit of Native](terminal/experiments/native-correctness-audit.
 records the original reconnect, resize and redraw failures. See the
 [repair results](terminal/experiments/native-replay-repairs.md) for the same
 inputs on the corrected implementation and the remaining limits.
+The [qualification of af4cf10](terminal/experiments/default-engine-qualification.md)
+adds cross-platform checks, paired latency under compilation and an
+additional Unicode replay case.
 
 ## Proposed release gates
 

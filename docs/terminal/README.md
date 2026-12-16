@@ -8,6 +8,9 @@ For a decision about making Native the default, use the [release criteria](../na
 The [independent Native audit](experiments/native-correctness-audit.md) shows where a restored
 screen diverged from a running session. The [repair results](experiments/native-replay-repairs.md)
 cover the fixes, the Rozi memory check and the remaining performance costs.
+The [default engine decision](experiments/default-engine-qualification.md)
+compares the repaired build on three platforms and shows how to reproduce
+the remaining loss on reconnect.
 
 “Adopted” means the idea ran in the cited revision. [#689](https://github.com/tui-lipan/tui-lipan/pull/689)
 restored review fixes that the original integration missed. The [before-and-after probes](experiments/production-qualification.md#what-reached-main-codex)
@@ -155,6 +158,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Rozi output and terminal row edits](experiments/output-pipeline.md) | vt-boost-pipeline | Why did the same Bash output run faster on a fresh line? |
 | [Native correctness audit](experiments/native-correctness-audit.md) | Independent review | What changes on the first input after reconnecting? |
 | [Replay, reflow and full captures](experiments/native-replay-repairs.md) | Audit follow-up | Does a reattached client match the original after the next command? |
+| [Default engine decision](experiments/default-engine-qualification.md) | Qualification | Which checks still block the switch after the replay repairs? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the
