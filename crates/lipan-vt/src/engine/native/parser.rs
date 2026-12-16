@@ -20,7 +20,7 @@ pub(super) struct BoundedParser {
     needs_probe: bool,
     escape: bool,
     osc: Option<usize>,
-    // An escape sequence cut by the end of a read, never shown to vte.
+    // A scalar or escape sequence cut by the end of a read, never shown to vte.
     pub(super) stash: Vec<u8>,
 }
 
@@ -41,13 +41,14 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
 #[inline]
 fn ascii_prefix(bytes: &[u8]) -> usize {
     let mut i = 0;
-    if bytes.len() >= 16 && (32..127).contains(&bytes[0]) {
+    if bytes.len() >= 8 && (32..127).contains(&bytes[0]) {
         for &chunk in bytes.as_chunks::<8>().0 {
-            let b = u64::from_ne_bytes(chunk);
+            let b = u64::from_le_bytes(chunk);
             let invalid =
                 b | b.wrapping_add(0x0101010101010101) | !b.wrapping_add(0x6060606060606060);
-            if invalid & 0x8080808080808080 != 0 {
-                break;
+            let mask = invalid & 0x8080808080808080;
+            if mask != 0 {
+                return i + (mask.trailing_zeros() / 8) as usize;
             }
             i += 8;
         }
@@ -81,9 +82,12 @@ pub(super) fn short_ascii<'a>(mut bytes: &[u8], runs: &'a mut [u16]) -> Option<&
     }
 }
 
-/// A proper prefix of a sequence that `ground_step` accepts, other than OSC.
+/// A truncated UTF-8 scalar or a prefix of a ground control other than OSC.
 pub(super) fn partial(bytes: &[u8]) -> bool {
     match bytes {
+        [0xc2..=0xf4, ..] if bytes.len() <= 3 => {
+            str::from_utf8(bytes).is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+        }
         [0x1b] => true,
         [0x1b, b' '..=b'/'] => true,
         [0x1b, b'[', rest @ ..] => {
@@ -198,7 +202,43 @@ impl BoundedParser {
         self.feed(p, input, false);
     }
 
-    /// Complete an escape sequence that the previous read cut short and
+    // Keep a split scalar with the printable bytes following it. This
+    // gives the cluster logic the same context as an uninterrupted read.
+    fn join_scalar<'b, O: EngineObserver>(
+        &mut self,
+        d: &mut Dispatch<'_, O>,
+        bytes: &'b [u8],
+    ) -> &'b [u8] {
+        let old = self.stash.len();
+        let prefix = &bytes[..bytes.len().min(STASH)];
+        let take = prefix
+            .iter()
+            .position(|&b| b < 32 || b == 127)
+            .unwrap_or(prefix.len());
+        self.stash.extend_from_slice(&bytes[..take]);
+        let valid = match str::from_utf8(&self.stash) {
+            Ok(text) => Some(text),
+            Err(e) if e.valid_up_to() != 0 => str::from_utf8(&self.stash[..e.valid_up_to()]).ok(),
+            Err(e) if e.error_len().is_none() && take == bytes.len() => return &[],
+            _ => None,
+        };
+        if let Some(text) = valid
+            && !(text.as_bytes().contains(&0xc2) && text.chars().any(char::is_control))
+        {
+            d.state.print_unicode(text);
+            let consumed = text.len() - old;
+            self.stash.clear();
+            return &bytes[consumed..];
+        }
+        // Keep vte's cancellation and malformed-input behavior.
+        let mut prefix = std::mem::take(&mut self.stash);
+        self.advance_until_terminated(d, &prefix[..old]);
+        prefix.clear();
+        self.stash = prefix;
+        bytes
+    }
+
+    /// Complete a scalar or escape sequence cut by the previous read and
     /// return the rest of `bytes`. vte never saw the stash, so it is still
     /// in Ground. Reuse its capacity across fragmented escape sequences.
     #[inline]
@@ -208,6 +248,9 @@ impl BoundedParser {
         bytes: &'b [u8],
     ) -> &'b [u8] {
         let old = self.stash.len();
+        if self.stash[0] >= 0xc2 {
+            return self.join_scalar(d, bytes);
+        }
         self.stash
             .extend_from_slice(&bytes[..bytes.len().min(STASH)]);
         // A stashed CSI has an optional private marker, parameters,

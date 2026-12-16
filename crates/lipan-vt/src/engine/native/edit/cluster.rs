@@ -140,6 +140,49 @@ impl Cache {
     }
 }
 
+// A short cluster split between PTY reads lacks a contiguous UTF-8
+// slice. Reuse an exact, previously measured extension across reads.
+// Never cache the placement decision, which depends on the margins.
+#[derive(Default)]
+pub(in super::super) struct Boundaries(Vec<Option<Extension>>);
+
+struct Extension {
+    base: char,
+    marks: [char; 3],
+    count: usize,
+    next: char,
+    wide: bool,
+}
+
+impl Boundaries {
+    fn slot(base: char, next: char) -> usize {
+        ((base as usize * 17) ^ next as usize) % 32
+    }
+
+    fn get(&self, base: char, marks: &[char], next: char) -> Option<bool> {
+        let e = self.0.get(Self::slot(base, next))?.as_ref()?;
+        (e.base == base && e.next == next && e.marks[..e.count] == *marks).then_some(e.wide)
+    }
+
+    fn remember(&mut self, base: char, marks: &[char], next: char, wide: bool) {
+        if marks.len() > 3 {
+            return;
+        }
+        let mut e = Extension {
+            base,
+            marks: ['\0'; 3],
+            count: marks.len(),
+            next,
+            wide,
+        };
+        e.marks[..marks.len()].copy_from_slice(marks);
+        if self.0.is_empty() {
+            self.0.resize_with(32, || None);
+        }
+        self.0[Self::slot(base, next)] = Some(e);
+    }
+}
+
 impl State {
     pub(super) fn extend_cluster(&mut self, c: char, previous: Option<char>) -> bool {
         let grid = &self.screen.grid;
@@ -160,9 +203,13 @@ impl State {
             return false;
         }
 
-        // Bound the lookback and stack space for arbitrarily long runs of
-        // combining marks. The retention limit is applied separately in combine.
         let marks = cell.zerowidth();
+        // The second regional indicator completes a flag without changing
+        // its width, just as in extension_width for an uninterrupted run.
+        if wide && marks.is_empty() && regional(c) && regional(cell.c) {
+            self.combine(c, x);
+            return true;
+        }
         // A cell from a previous read may have been edited or reflowed.
         // Confirm its stored width before applying the same GB9 shortcut.
         if marks.is_empty()
@@ -174,7 +221,6 @@ impl State {
             return true;
         }
 
-        let mut bytes = [0; 4 * (CONTEXT + 2)];
         // A wide base at a non-wrapping margin was suppressed, or replaced
         // on a one-column grid. VS15 can still make it fit. Use the same
         // preceding scalar as REP, including across reads split before VS15.
@@ -190,25 +236,33 @@ impl State {
         } else {
             cell.c
         };
-        let mut len = base.encode_utf8(&mut bytes).len();
-        for ch in &marks[marks.len().saturating_sub(CONTEXT)..] {
-            len += ch.encode_utf8(&mut bytes[len..]).len();
-        }
-        let boundary = len;
-        len += c.encode_utf8(&mut bytes[len..]).len();
-        let Ok(text) = str::from_utf8(&bytes[..len]) else {
-            return false;
-        };
-        // Only the break before the final scalar matters. Avoid a
-        // second pass looking for the start of the entire grapheme.
-        if GraphemeCursor::new(boundary, len, true).is_boundary(text, 0) != Ok(false) {
-            return false;
-        }
-
-        let wants_wide = if marks.len() > CONTEXT {
-            wide
+        let wants_wide = if let Some(result) = self.boundaries.get(base, marks, c) {
+            result
         } else {
-            text.width() >= 2 || regional(cell.c)
+            // Bound lookback separately from the cell's retention limit.
+            let mut bytes = [0; 4 * (CONTEXT + 2)];
+            let mut len = base.encode_utf8(&mut bytes).len();
+            for ch in &marks[marks.len().saturating_sub(CONTEXT)..] {
+                len += ch.encode_utf8(&mut bytes[len..]).len();
+            }
+            let boundary = len;
+            len += c.encode_utf8(&mut bytes[len..]).len();
+            let Ok(text) = str::from_utf8(&bytes[..len]) else {
+                return false;
+            };
+            // Only the break before the final scalar matters. Avoid a
+            // second pass looking for the start of the entire grapheme.
+            if GraphemeCursor::new(boundary, len, true).is_boundary(text, 0) != Ok(false) {
+                return false;
+            }
+
+            let wants_wide = if marks.len() > CONTEXT {
+                wide
+            } else {
+                text.width() >= 2 || regional(cell.c)
+            };
+            self.boundaries.remember(base, marks, c, wants_wide);
+            wants_wide
         };
         if !wide && wants_wide && x + 1 == grid.cols {
             if grid.cols == 1 {
