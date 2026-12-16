@@ -8,6 +8,10 @@ use crate::style::Style;
 use crate::widgets::ScrollEvent;
 use std::sync::Arc;
 
+pub use lipan_diff::{
+    Document as DiffDocument, Edit as DiffEdit, InvalidRange as InvalidDiffRange,
+};
+
 /// Diff presentation mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DiffViewMode {
@@ -628,6 +632,34 @@ impl DiffData {
     /// Build diff data with a custom config.
     pub fn with_config(before: &str, after: &str, config: DiffDataConfig) -> Self {
         build_diff_data(before, after, config)
+    }
+
+    /// Snapshot an editor's existing line alignment without comparing the files again.
+    /// Keep the document between edits and reuse this data between frames.
+    ///
+    /// ```
+    /// use tui_lipan::{DiffData, DiffDocument, DiffView, InvalidDiffRange};
+    ///
+    /// let original = "red\nblue\n";
+    /// let mut doc = DiffDocument::new(original, original);
+    /// doc.replace_range(0..3, "RED")?;
+    /// // Disjoint UTF-8 byte ranges in the pre-batch text, last position first.
+    /// doc.replace_ranges(&[(4..8, "green"), (0..3, "gold")])?;
+    /// let data = DiffData::from_document(&doc);
+    /// let view = DiffView::new().with_diff(data);
+    /// # Ok::<(), InvalidDiffRange>(())
+    /// ```
+    pub fn from_document(document: &DiffDocument) -> Self {
+        Self::from_document_with_config(document, DiffDataConfig::default())
+    }
+
+    /// Snapshot an editor's alignment with custom prefixes, highlights and context.
+    ///
+    /// Set [`DiffDataConfig::context_lines`] to skip building hidden rows. For
+    /// interactive expansion, keep the full snapshot and set the context on
+    /// [`DiffView`](super::DiffView) instead.
+    pub fn from_document_with_config(document: &DiffDocument, config: DiffDataConfig) -> Self {
+        super::render::build_document_data(document, config)
     }
 
     /// Build diff data from a raw unified diff (patch) string.

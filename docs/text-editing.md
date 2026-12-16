@@ -20,6 +20,11 @@ let mut editor = TextEditor::new("Hello\nWorld");
 let editor = TextEditor::default(); // empty text, cursor at 0
 ```
 
+To show changes against a saved revision, keep a
+[`DiffDocument` alongside the editor](widgets/input.md#live-diffs-in-an-editor)
+with the `diff-view` feature. Send the document byte edits when available
+or use `doc.update(editor.text())` after the text changes.
+
 ### Accessors
 
 | Method | Returns | Description |
