@@ -77,6 +77,18 @@ impl NativeEngine {
             writer,
             "\x1bP=1pLIPAN;{last:x};{}\x1b\\",
             u8::from(s.origin)
-        )
+        )?;
+        if let Some(r) = &s.width_recovery {
+            let current = s.screen.pen.cursor_pen();
+            let original = r.pen.cursor_pen();
+            if s.screen.pen != r.pen {
+                crate::replay::change_pen(writer, &current, &original)?;
+            }
+            write!(writer, "{}", r.base)?;
+            if s.screen.pen != r.pen {
+                crate::replay::change_pen(writer, &original, &current)?;
+            }
+        }
+        Ok(())
     }
 }

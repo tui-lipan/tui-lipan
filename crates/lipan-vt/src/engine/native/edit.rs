@@ -133,6 +133,9 @@ impl State {
 
     pub(super) fn line_feed(&mut self) {
         self.width_recovery = None;
+        // LF, VT and FF advance exactly once. Keep the column, but do
+        // not let the next print apply a second advance at the margin.
+        self.screen.grid.pending_wrap = false;
         self.index(true);
         if self.newline {
             self.carriage_return();

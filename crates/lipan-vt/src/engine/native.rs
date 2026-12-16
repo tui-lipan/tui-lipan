@@ -389,7 +389,7 @@ impl<O: EngineObserver> Dispatch<'_, O> {
 
     fn flush(&mut self) {
         self.print_pending();
-        let step = std::mem::take(&mut self.state.step);
+        let step = self.state.take_step();
         self.observer.grid_step(step);
         self.total.merge(step);
     }
@@ -450,7 +450,7 @@ impl NativeEngine {
             && memchr::memchr2(b'l', b'c', bytes).is_none()
         {
             self.held.extend_from_slice(bytes);
-            let step = std::mem::take(&mut self.state.step);
+            let step = self.state.take_step();
             observer.grid_step(step);
             return step;
         }
@@ -647,6 +647,9 @@ impl NativeEngine {
         &self,
         writer: &mut W,
     ) -> std::io::Result<bool> {
+        if self.replay_requires_history() {
+            return Ok(false);
+        }
         let grid = self.primary_grid();
         let source = PrimaryHistoryView {
             grid,
@@ -808,7 +811,7 @@ impl TerminalEngine for NativeEngine {
                 return self.drive(bytes, observer);
             }
         }
-        let step = std::mem::take(&mut self.state.step);
+        let step = self.state.take_step();
         observer.grid_step(step);
         step
     }
@@ -884,7 +887,9 @@ impl TerminalEngine for NativeEngine {
         } else {
             (&mut s.screen, &mut s.other)
         };
-        let out = primary.grid.resize(&request, false);
+        let mut out = primary.grid.resize(&request, false);
+        // A resize commits a provisional scroll without another feed.
+        out.evicted += std::mem::take(&mut s.step.evicted);
         alt.grid.resize(&request, true);
         let (rows, cols) = (usize::from(request.rows), usize::from(request.cols));
         if s.alt_saved_primary {
@@ -1098,6 +1103,13 @@ impl TerminalEngine for NativeEngine {
     }
     fn row_wrapped(&self, i: usize) -> bool {
         self.state.screen.grid.wrapped(i)
+    }
+    fn with_replay_screen<R>(&mut self, primary: bool, read: impl FnOnce(&Self) -> R) -> R {
+        if primary && self.state.alt() {
+            self.with_primary_screen(read)
+        } else {
+            self.before_provisional_glyph(read)
+        }
     }
     fn with_primary_screen<R>(&mut self, read: impl FnOnce(&Self) -> R) -> R {
         let alt = self.state.alt();

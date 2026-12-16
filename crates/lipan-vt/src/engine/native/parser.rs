@@ -37,6 +37,37 @@ fn escaped(bytes: &[u8], previous: bool) -> bool {
 // Check RIS and DECRST. Stop looking back at the previous final
 // byte, even across a read boundary, so each byte is scanned at most once.
 pub(super) fn sync_end(held: &[u8], input: &[u8]) -> Option<usize> {
+    // A private reset needs '?' and RIS needs ESC c. Skip prose and
+    // ordinary SGR runs in bulk instead of visiting every 'l' and 'c'.
+    // A split reset may have its '?' in the previous read, so check the
+    // prefix before the first fresh escape with the full scanner.
+    if input.len() >= 128 {
+        let start = if held.is_empty() {
+            0
+        } else {
+            let at = memchr::memchr(0x1b, input).unwrap_or(input.len());
+            if let Some(end) = scan_reset(held, &input[..at]) {
+                return Some(end);
+            }
+            at
+        };
+        let rest = &input[start..];
+        let private = memchr::memchr(b'?', rest).unwrap_or(rest.len());
+        if let Some(at) = memchr::memmem::find(&rest[..private], b"\x1bc") {
+            return Some(start + at + 2);
+        }
+        if private == rest.len() {
+            return None;
+        }
+        // Keep ESC [ together with the common single-mode reset. A
+        // combined or fragmented reset still needs the full dispatch.
+        let offset = start + private.saturating_sub(2);
+        return scan_reset(&input[start..offset], &input[offset..]).map(|end| offset + end);
+    }
+    scan_reset(held, input)
+}
+
+fn scan_reset(held: &[u8], input: &[u8]) -> Option<usize> {
     memchr::memchr2_iter(b'l', b'c', input)
         .find(|&at| {
             let previous = input[..at].last().or_else(|| held.last()).copied();

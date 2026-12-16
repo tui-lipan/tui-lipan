@@ -1005,6 +1005,12 @@ restores the REP register and origin flag after painting. Older receivers and
 other engines may ignore it. Keep both ends on the same revision when the
 first command after reconnect depends on this state.
 
+When a wide glyph might still shrink, Native can repaint the displaced
+cells and print the base character last. A text presentation selector
+(U+FE0E) arriving after reconnect then restores the same cells as an
+uninterrupted stream. If the glyph provisionally evicts a history row,
+Native delays the eviction notice until more input or a resize confirms it.
+
 The receiver lands on the live view. Cursor style, exact Kitty keyboard stack depth
 across engines, and the display offset are outside the replay contract. Cross-engine restoration can lose tab stops or
 custom scrolling regions (Native restores both). This is the seeding mechanism a terminal host uses
@@ -1017,14 +1023,16 @@ scrollback history asynchronously using two-phase seeding:
 
 - `TerminalScreen::write_viewport_replay_bytes(&mut writer)` writes a VT replay of the visible
   primary/alternate screen state without emitting scrollback history. It returns `Ok(false)` (writing
-  no bytes) when the screen retains Kitty graphics — even if scrollback is empty — so callers fall
-  back to `write_replay_bytes()` to preserve image transmissions and placements.
+  no bytes) when the screen retains Kitty graphics, even with empty scrollback, or a provisional
+  glyph has scrolled a row into Native history. Use `write_replay_bytes()` in either case so the
+  client receives the image placements and any row a later selector could restore.
 - `TerminalScreen::write_history_snapshot(&mut writer)` exports the scrollback history of a
   `TerminalEngineKind::Native` screen in an opaque, versioned snapshot format, automatically
   choosing binary `TLNH` v1 when it is more than 10% smaller than plain VT history (dense SGR,
   repetitive wide, emoji) and compact VT history `TLVH` v1 otherwise (avoiding wire bloat on
   non-repetitive Latin/CJK). It returns `Ok(false)` (writing no bytes) on non-Native engines, when
-  Kitty graphics are retained, or when a safety cap is exceeded; callers fall back to
+  Kitty graphics are retained, when a provisional glyph has scrolled a row into history, or
+  when a safety cap is exceeded. Callers fall back to
   `write_replay_bytes()`. Screens with empty scrollback can skip the history snapshot altogether.
 - `TerminalHistorySnapshot::decode(bytes)` validates the entire binary payload atomically and
   returns an opaque `Send` value suitable for decoding off the UI thread. Builds compiled without

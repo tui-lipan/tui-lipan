@@ -73,7 +73,7 @@ codegen-units = 16
 # ─── Required ────────────────────────────────────────────────────────────────
 
 [dependencies]
-lipan-vt = { version = "=0.1.0", path = "crates/lipan-vt", optional = true }
+lipan-vt = { version = "=0.1.1", path = "crates/lipan-vt", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 tempfile = { version = "3.27.0", optional = true }
 

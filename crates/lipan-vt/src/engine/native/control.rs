@@ -534,7 +534,11 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
         self.print_pending();
         self.state.dcs.cancel_pending();
         let s = &mut *self.state;
-        s.width_recovery = None;
+        // The image scanner can inject CAN after a held OSC terminator.
+        // Cancelling that escape does not move or commit the last glyph.
+        if byte != 0x18 {
+            s.width_recovery = None;
+        }
         match byte {
             7 => s.bells = s.bells.saturating_add(1),
             8 => s.relative(0, -1),

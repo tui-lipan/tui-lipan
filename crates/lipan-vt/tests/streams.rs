@@ -186,6 +186,23 @@ fn synchronized_output_ends_at_the_first_reset_containing_mode_2026() {
 }
 
 #[test]
+fn long_synchronized_frames_stop_at_the_first_real_boundary() {
+    // Split the introducer, parameters and final byte before a long read.
+    // The following frame must remain pending at every cut.
+    for (end, expected) in [("\x1b[?2026l", "A"), ("\x1b[?25;2026l", "A"), ("\x1bc", "")] {
+        let start = format!("\x1b[?2026h{}\rA{end}", "\x1b[0m".repeat(80));
+        let input = format!("{start}B\x1b[?2026h{}", "cl".repeat(128));
+        for cut in 0..=start.len() {
+            let mut term = Terminal::new(1, 8, 2);
+            term.feed(&input.as_bytes()[..cut]);
+            term.feed(&input.as_bytes()[cut..]);
+            assert!(term.sync_pending());
+            assert_eq!(term.text(), format!("{expected}B"), "end={end:?} cut={cut}");
+        }
+    }
+}
+
+#[test]
 fn reset_discards_the_held_screen_and_releases_later_input() {
     let input = b"\x1b[?2026hArchived\x1bcB\x1b[6n";
     for cut in 0..=input.len() {
@@ -252,6 +269,20 @@ fn split_synchronized_update_releases_replies_before_the_next_short_run() {
 fn short_reads_preserve_line_feed_columns_and_carriage_returns() {
     // CR cancels a pending wrap. LF alone keeps the current column
     // unless newline mode is set. Consecutive CRLFs must scroll a blank.
+    for motion in [b'\n', 0x0b, 0x0c] {
+        let input = [b'a', b'b', motion, b'X'];
+        for chunk in 1..=input.len() {
+            for rows in [1, 2] {
+                let mut term = Terminal::new(rows, 2, 8);
+                for part in input.chunks(chunk) {
+                    term.feed(part);
+                }
+                assert_eq!(term.text(), "ab\n X", "motion={motion} chunk={chunk}");
+                assert!(!term.row(0).unwrap().wrapped());
+            }
+        }
+    }
+
     let bytes = b"12345678\rAB\nCD\r\nEF\r\n\r\nGH";
     for chunk in 1..=bytes.len() {
         for (newline, second) in [(false, "  CD"), (true, "CD")] {

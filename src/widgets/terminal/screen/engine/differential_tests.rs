@@ -1062,6 +1062,28 @@ fn widening_a_replacement_after_erase_matches_split_reads_and_replay() {
     }
 }
 
+#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn wide_glyph_over_a_previous_wide_half_does_not_copy_the_wrap_padding() {
+    // Seeds 25573 and 33803. The new glyph needs the last column
+    // for wrap padding even though it also bisects an old wide pair.
+    for (width, input, first, joined) in [
+        (4, "xyzab中\x1bM中", "xyz", "xyz中"),
+        (5, "\r\n 文AB\x1b[H文文猫猫", "文文", "文文猫猫B"),
+    ] {
+        let make = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, width, 20);
+        let mut live = make();
+        live.process_bytes(input.as_bytes());
+        let mut restored = make();
+        restored.process_bytes(&live.export_replay_bytes());
+        for screen in [&mut live, &mut restored] {
+            assert_eq!(screen.text_lines(0, 1)[0], first);
+            screen.resize(4, 16);
+            assert_eq!(screen.text_lines(0, 1)[0], joined);
+        }
+    }
+}
+
 /// Overwriting a wide glyph also changes the previous row's last cell:
 /// it is now an ordinary space needed to keep the replacement on its row.
 #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]

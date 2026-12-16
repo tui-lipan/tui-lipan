@@ -2816,10 +2816,18 @@ impl TerminalScreen {
     /// cursor, title, pointer stack, and modes) without emitting scrollback history.
     ///
     /// Returns `Ok(true)` when the viewport replay was written. Returns `Ok(false)` (writing no
-    /// bytes) when the screen retains Kitty graphics, even with empty scrollback, so callers fall
-    /// back to [`Self::write_replay_bytes`] to preserve image transmissions and placements.
+    /// bytes) when the screen retains Kitty graphics, even with empty scrollback, or a provisional
+    /// glyph has scrolled a row into Native history. Fall back to [`Self::write_replay_bytes`] so
+    /// the client receives image placements and any row a later selector could restore.
     pub fn write_viewport_replay_bytes<W: Write>(&mut self, writer: &mut W) -> io::Result<bool> {
         if self.screen_has_images() {
+            return Ok(false);
+        }
+        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+        #[allow(irrefutable_let_patterns)]
+        if let Engine::Native(native) = &self.engine
+            && native.replay_requires_history()
+        {
             return Ok(false);
         }
         self.write_replay_bytes_inner(writer, false)?;
@@ -2850,8 +2858,9 @@ impl TerminalScreen {
     /// VT history, e.g. dense SGR, wide, or emoji scrollback) and compact VT history `TLVH` v1
     /// (for non-repetitive Latin/CJK where plain UTF-8 is smaller). Returns `Ok(false)` (writing
     /// no bytes) when the screen is not backed by [`TerminalEngineKind::Native`], retains Kitty
-    /// graphics, or exceeds the snapshot's safety caps (callers should fall back to
-    /// [`Self::write_replay_bytes`]).
+    /// graphics, has a provisional glyph that scrolled a row into history, or exceeds the
+    /// snapshot's safety caps. In those cases callers should fall back to
+    /// [`Self::write_replay_bytes`].
     pub fn write_history_snapshot<W: Write>(&self, writer: &mut W) -> io::Result<bool> {
         if self.screen_has_images() {
             return Ok(false);
@@ -2943,8 +2952,14 @@ impl TerminalScreen {
                 if !was_alt {
                     return Ok(());
                 }
-                let replay = self.replay_context();
-                with_engine!(&self.engine, engine => {
+                let replay = ReplayContext {
+                    pointer: &self.semantic.pointer,
+                    #[cfg(feature = "terminal-core-images")]
+                    graphics: &self.graphics,
+                    rows: self.rows,
+                    cols: self.cols,
+                };
+                with_engine!(&mut self.engine, engine => engine.with_replay_screen(false, |engine| {
                     // DECSET 1049 would overwrite the primary saved cursor
                     // that write_primary_replay installed. Mode 47 keeps it,
                     // and a following 1049 then saves only the alternate
@@ -2964,7 +2979,7 @@ impl TerminalScreen {
                     replay.write_active_grid_repaint(engine, writer, false, Some(true))?;
                     replay::write_cursor(engine, writer, replay.rows, replay.cols, true)?;
                     write_modes(engine, writer)
-                })
+                }))
             });
 
         self.responses = responses;
@@ -3914,16 +3929,6 @@ impl TerminalScreen {
         self.engine.title()
     }
 
-    fn replay_context(&self) -> ReplayContext<'_> {
-        ReplayContext {
-            pointer: &self.semantic.pointer,
-            #[cfg(feature = "terminal-core-images")]
-            graphics: &self.graphics,
-            rows: self.rows,
-            cols: self.cols,
-        }
-    }
-
     /// Write the primary screen's replay, reading it even while the alternate screen is active.
     fn write_primary_replay<W: Write>(
         &mut self,
@@ -3952,7 +3957,7 @@ impl TerminalScreen {
             native.write_saved_modes(writer)?;
         }
         with_engine!(&mut self.engine, engine => {
-            engine.with_primary_screen(|engine| {
+            engine.with_replay_screen(true, |engine| {
                 replay.write_primary_replay(engine, writer, visible, include_scrollback)?;
                 Ok(!visible && engine.cursor_template().attrs.contains(CellAttrs::PROTECTED))
             })
@@ -7031,9 +7036,79 @@ mod tests {
 
     #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
+    fn native_reconnect_before_text_presentation_preserves_displaced_cells() {
+        for (rows, cols, history, prefix, expected) in [
+            (40, 120, 2000, "abcd\x1b[H", "⚡\u{fe0e}bcd"),
+            (3, 4, 0, "abcd\x1b[H\x1b[4h", "⚡\u{fe0e}abc"),
+            (1, 4, 0, "abc", "abc⚡\u{fe0e}"),
+            (1, 4, 1, "prev\r\nabc", "prev\nabc⚡\u{fe0e}"),
+            (2, 4, 8, "abc", "abc⚡\u{fe0e}"),
+            (2, 4, 0, "top\r\nabc", "top\nabc⚡\u{fe0e}"),
+            (2, 4, 0, "abc\x1b[?7l", "abc⚡\u{fe0e}"),
+        ] {
+            let make =
+                || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, history);
+            let mut source = make();
+            source.process_bytes(format!("\x1b[?2027h{prefix}⚡").as_bytes());
+            assert!(!source.replay_pending());
+            let before = source.capture_frame();
+            let bytes = source.export_replay_bytes();
+            assert_eq!(source.capture_frame(), before);
+            assert_eq!(bytes, source.export_replay_bytes());
+            let mut restored = make();
+            for byte in bytes {
+                restored.process_bytes(&[byte]);
+            }
+            assert_eq!(restored.capture_frame(), before, "{prefix:?}");
+            for screen in [&mut source, &mut restored] {
+                screen.process_bytes("\u{fe0e}".as_bytes());
+                assert_eq!(
+                    screen.export_text(0, screen.total_text_lines()).trim_end(),
+                    expected,
+                    "{prefix:?}"
+                );
+            }
+            assert_eq!(source.scrollback_lineage().evicted_lines, 0);
+            assert_eq!(source.capture_frame(), restored.capture_frame());
+        }
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
+    fn native_provisional_scroll_commits_once_or_rolls_back() {
+        for suffix in ["!", "\u{fe0e}"] {
+            let make = || TerminalScreen::with_engine(TerminalEngineKind::Native, 1, 4, 1);
+            let mut s = make();
+            s.process_bytes("\x1b[?2027hprev\r\nabc⚡".as_bytes());
+            let mut buf = Vec::new();
+            assert!(!s.write_viewport_replay_bytes(&mut buf).unwrap());
+            assert!(!s.write_history_snapshot(&mut buf).unwrap());
+            assert!(buf.is_empty());
+            assert_eq!(s.scrollback_lineage().evicted_lines, 0);
+            let mut restored = make();
+            restored.process_bytes(&s.export_replay_bytes());
+            for screen in [&mut s, &mut restored] {
+                screen.process_bytes(suffix.as_bytes());
+                assert_eq!(
+                    screen.scrollback_lineage().evicted_lines,
+                    u64::from(suffix == "!")
+                );
+                assert!(screen.write_viewport_replay_bytes(&mut buf).unwrap());
+            }
+        }
+    }
+
+    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+    #[test]
     fn native_reconnect_preserves_the_next_command_on_both_screens() {
         let make = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 8, 20);
         for (setup, next) in [
+            ("\x1b[?2027habcd\x1b[H\x1b[31m⚡\x1b[32m", "\u{fe0e}\x1b[CX"),
+            (
+                "\x1b[?2027habcd\x1b[H\x1b]8;;https://example.org\x1b\\⚡\x1b]8;;\x1b\\",
+                "\u{fe0e}",
+            ),
+            ("\x1b[?2027h\x1b[?1049habcd\x1b[H⚡", "\u{fe0e}"),
             ("A\x1b[?47h", "\x1b8!"),
             (
                 "\x1b[?1002h\x1b[?1002s\x1b[?1002l",

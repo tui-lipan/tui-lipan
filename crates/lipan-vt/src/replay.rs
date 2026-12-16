@@ -1158,6 +1158,18 @@ fn write_cell_text<W: Write>(
     Ok(())
 }
 
+pub(crate) fn change_pen<W: Write, L: LinkRead>(
+    writer: &mut W,
+    from: &CursorTemplate<L>,
+    to: &CursorTemplate<L>,
+) -> io::Result<()> {
+    ReplayStyle::of_template(to).transition(ReplayStyle::of_template(from), writer)?;
+    if from.hyperlink.is_some() || to.hyperlink.is_some() {
+        write_replay_hyperlink(writer, to.hyperlink.as_ref())?;
+    }
+    Ok(())
+}
+
 fn write_replay_hyperlink<W: Write, L: LinkRead>(
     writer: &mut W,
     hyperlink: Option<&L>,

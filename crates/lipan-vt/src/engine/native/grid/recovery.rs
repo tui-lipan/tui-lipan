@@ -1,13 +1,14 @@
 //! A wide base must be visible immediately, but the next scalar may
 //! request text presentation. Keep only the cells a provisional second
 //! column can displace. A scroll can lose at most one row.
+use super::super::{GridStep, NativeEngine};
 use super::super::{ModeFlags, State};
 use super::{Cell, CellAttrs, Grid, Prefix, Saved};
 use smallvec::SmallVec;
 
 pub(in super::super) struct Recovery {
-    base: char,
-    pen: Cell,
+    pub(in super::super) base: char,
+    pub(in super::super) pen: Cell,
     x: usize,
     y: usize,
     before: Before,
@@ -151,8 +152,7 @@ impl State {
                 padding,
             } => {
                 if self.top == 0 && lost.is_some() && !self.flags.contains(ModeFlags::ALT_SCREEN) {
-                    // Retract an eviction still in this dispatch. An
-                    // observer may already have consumed an earlier one.
+                    // take_step kept this eviction provisional across reads.
                     self.step.evicted = self.step.evicted.saturating_sub(1);
                 }
                 grid.undo_scroll(self.top, self.bottom, lost);
@@ -169,5 +169,141 @@ impl State {
         grid.y = y;
         grid.pending_wrap = false;
         (base, pen)
+    }
+}
+
+impl State {
+    // An observer cannot retract an eviction delivered in an earlier read.
+    // Keep at most one pending until VS15 undoes it or another input commits it.
+    #[inline]
+    pub(in super::super) fn take_step(&mut self) -> GridStep {
+        let mut step = std::mem::take(&mut self.step);
+        if step.evicted != 0 && self.provisional_eviction() {
+            step.evicted -= 1;
+            self.step.evicted = 1;
+        }
+        step
+    }
+
+    fn provisional_eviction(&self) -> bool {
+        self.top == 0
+            && !self.alt()
+            && self
+                .width_recovery
+                .as_ref()
+                .is_some_and(|r| matches!(r.before, Before::Scroll { lost: Some(_), .. }))
+    }
+}
+
+impl Recovery {
+    // Both halves of a split replay must describe the same history boundary.
+    pub(in super::super) fn scrolls(&self) -> bool {
+        matches!(self.before, Before::Scroll { .. })
+    }
+}
+
+impl NativeEngine {
+    pub fn replay_requires_history(&self) -> bool {
+        let s = &self.state;
+        s.top == 0
+            && !s.alt()
+            && s.config.scrollback > 0
+            && s.width_recovery.as_ref().is_some_and(|r| r.scrolls())
+    }
+
+    /// The repaint cannot recover cells hidden by a provisional glyph. Expose
+    /// the pre-write grid for the duration of the read and emit the base last.
+    /// Only the displaced cells or a single archived row need to move.
+    pub(in super::super) fn before_provisional_glyph<R>(
+        &mut self,
+        read: impl FnOnce(&Self) -> R,
+    ) -> R {
+        let s = &mut self.state;
+        let Some(r) = s.width_recovery.as_mut() else {
+            return read(self);
+        };
+        let grid = &mut s.screen.grid;
+        let cursor = (grid.x, grid.y, grid.pending_wrap);
+        (grid.x, grid.y, grid.pending_wrap) = (r.x, r.y, false);
+        let mut scroll = None;
+        match &mut r.before {
+            Before::Suppressed => {}
+            Before::Cells {
+                y,
+                start,
+                cells,
+                wrapped,
+            } => {
+                grid.exchange_cells(*y, *start, cells, wrapped);
+            }
+            Before::Scroll { lost, .. } => {
+                let archived = if s.top == 0 && grid.limit > 0 {
+                    let row = grid.history.pop_back();
+                    if let Some(first) = lost.take() {
+                        grid.history.push_front(first);
+                    }
+                    row
+                } else {
+                    None
+                };
+                let original = archived
+                    .as_ref()
+                    .or(lost.as_ref())
+                    .expect("scroll retained the displaced row");
+                let row = original.decode(grid.cols, &grid.dictionary);
+                let bottom = grid
+                    .live
+                    .remove(s.bottom - 1)
+                    .expect("scroll region is nonempty");
+                grid.live.insert(s.top, row);
+                scroll = Some((bottom, archived));
+            }
+        }
+        // A wrap already wrote padding into the last column. Do not let
+        // the repaint commit another soft wrap before printing the base.
+        let margin = if r.x + 1 == grid.cols && !matches!(r.before, Before::Suppressed) {
+            let cell = std::mem::take(&mut grid.line_mut(r.y)[r.x]);
+            Some((cell, std::mem::take(&mut grid.live[r.y].wrapped)))
+        } else {
+            None
+        };
+        let result = read(self);
+        let s = &mut self.state;
+        let grid = &mut s.screen.grid;
+        let r = s.width_recovery.as_mut().expect("read-only replay");
+        if let Some((cell, wrapped)) = margin {
+            grid.line_mut(r.y)[r.x] = cell;
+            grid.live[r.y].wrapped = wrapped;
+        }
+        if let Before::Cells {
+            y,
+            start,
+            cells,
+            wrapped,
+        } = &mut r.before
+        {
+            grid.exchange_cells(*y, *start, cells, wrapped);
+        }
+        if let Some((bottom, archived)) = scroll {
+            grid.live.remove(s.top);
+            grid.live.insert(s.bottom - 1, bottom);
+            if let Some(row) = archived {
+                if let Before::Scroll { lost, .. } = &mut r.before
+                    && grid.history.len() == grid.limit
+                {
+                    *lost = grid.history.pop_front();
+                }
+                grid.history.push_back(row);
+            }
+        }
+        (grid.x, grid.y, grid.pending_wrap) = cursor;
+        result
+    }
+}
+
+impl Grid {
+    fn exchange_cells(&mut self, y: usize, start: usize, cells: &mut [Cell], wrapped: &mut bool) {
+        self.line_mut(y)[start..start + cells.len()].swap_with_slice(cells);
+        std::mem::swap(&mut self.live[y].wrapped, wrapped);
     }
 }
