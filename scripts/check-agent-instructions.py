@@ -28,7 +28,13 @@ for path in [*instructions, *skills.glob("*/SKILL.md")]:
 # Check literal paths only. Skip example placeholders and generated output.
 source_path = re.compile(r"`((?:src|examples|tests|docs|crates|scripts)/[\w./-]+)`")
 local_link = re.compile(r"\[[^\]\n]*\]\((?![a-z]+:)([^#)\s]+)(?:#[^)]*)?\)")
-for path in [root, Path("tests/AGENTS.md"), *instructions, *skills.rglob("*.md")]:
+for path in [
+    root,
+    Path("tests/AGENTS.md"),
+    *Path("crates").glob("*/AGENTS.md"),
+    *instructions,
+    *skills.rglob("*.md"),
+]:
     text = path.read_text(encoding="utf-8")
     for name in source_path.findall(text):
         if not Path(name).exists():
