@@ -304,6 +304,18 @@ fn vim_jumps_skip_disabled_endpoints_in_the_same_direction_as_home_and_end() {
 }
 
 #[test]
+fn a_missing_cursor_column_starts_cell_navigation_in_the_first_column() {
+    let mut b = grid(32);
+    b.state_mut().cursor = "removed".into();
+    b.render();
+    press(&mut b, KeyCode::Down, KeyMods::NONE);
+    assert_eq!(b.state().current, Some(2usize.into()));
+    assert_eq!(b.state().cursor, ItemId::from("id"));
+    press(&mut b, KeyCode::Right, KeyMods::NONE);
+    assert_eq!(b.state().cursor, ItemId::from("name"));
+}
+
+#[test]
 fn header_drag_and_keyboard_emit_bounded_widths_and_release_outside_grid() {
     let mut b = grid(32);
     press(&mut b, KeyCode::Right, KeyMods::CTRL);

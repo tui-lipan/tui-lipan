@@ -99,49 +99,55 @@ pub(crate) fn handle_table_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent, r
         return false;
     }
     let cursor = node.grid.cursor();
+    // A cursor column that is unset or no longer exists starts cell navigation in the
+    // first column, so the keyboard can still reach a cell and report it to the app.
+    let cell_column = cursor.or_else(|| {
+        (node.grid.on_cell_select.is_some() && !node.grid.columns.is_empty()).then_some(0)
+    });
     // Preserve index navigation when the rows shrink. Unresolved IDs already
     // have no selection, so they never activate the last row as a fallback.
     let selected = node
         .selected
         .zip(node.rows.len().checked_sub(1))
         .map(|(index, last)| index.min(last));
-    if let Some(column) = cursor {
-        if key.mods == KeyMods::CTRL {
-            match key.code {
-                KeyCode::Enter if node.grid.header(column) => return true,
-                KeyCode::Left | KeyCode::Right if node.grid.resize_enabled(column) => {
-                    let geometry = node.geometry(rect, parent);
-                    let Some(width) = geometry.column_width(column) else {
-                        return false;
-                    };
-                    let next = if key.code == KeyCode::Right {
-                        width.saturating_add(1)
-                    } else {
-                        width.saturating_sub(1)
-                    };
-                    return node.grid.resize(column, width, next);
-                }
-                _ => {}
+    if let Some(column) = cursor
+        && key.mods == KeyMods::CTRL
+    {
+        match key.code {
+            KeyCode::Enter if node.grid.header(column) => return true,
+            KeyCode::Left | KeyCode::Right if node.grid.resize_enabled(column) => {
+                let geometry = node.geometry(rect, parent);
+                let Some(width) = geometry.column_width(column) else {
+                    return false;
+                };
+                let next = if key.code == KeyCode::Right {
+                    width.saturating_add(1)
+                } else {
+                    width.saturating_sub(1)
+                };
+                return node.grid.resize(column, width, next);
+            }
+            _ => {}
+        }
+    }
+    if let Some(column) = cell_column
+        && let Some(index) = selected
+        && key.mods == KeyMods::NONE
+        && matches!(key.code, KeyCode::Left | KeyCode::Right)
+        && node.grid.on_cell_select.is_some()
+    {
+        let next = if key.code == KeyCode::Right {
+            column + 1
+        } else {
+            column.saturating_sub(1)
+        };
+        if next != column && next < node.grid.columns.len() {
+            let bounds = node.geometry(rect, parent).visible_cell(node, index, next);
+            if node.emit_cell(index, next, bounds, false) {
+                node.scroll_override = None;
             }
         }
-        if let Some(index) = selected
-            && key.mods == KeyMods::NONE
-            && matches!(key.code, KeyCode::Left | KeyCode::Right)
-            && node.grid.on_cell_select.is_some()
-        {
-            let next = if key.code == KeyCode::Right {
-                column + 1
-            } else {
-                column.saturating_sub(1)
-            };
-            if next != column && next < node.grid.columns.len() {
-                let bounds = node.geometry(rect, parent).visible_cell(node, index, next);
-                if node.emit_cell(index, next, bounds, false) {
-                    node.scroll_override = None;
-                }
-            }
-            return true;
-        }
+        return true;
     }
     if node.can_select() && !node.rows.is_empty() {
         let len = node.rows.len();
@@ -174,10 +180,9 @@ pub(crate) fn handle_table_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent, r
             let valid = |&i: &usize| {
                 let row = &node.rows[i];
                 node.row_enabled(i)
-                    && (node.grid.on_cell_select.is_none()
-                        || cursor.is_some_and(|c| {
-                            c < row.cells.len() && row.role == crate::TableRowRole::Normal
-                        }))
+                    && cell_column.is_none_or(|c| {
+                        c < row.cells.len() && row.role == crate::TableRowRole::Normal
+                    })
             };
             let eligible = if forward {
                 (next..len).find(valid)
@@ -188,7 +193,7 @@ pub(crate) fn handle_table_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent, r
                 && Some(next) != selected
             {
                 node.emit_row(next, false);
-                if let Some(column) = cursor {
+                if let Some(column) = cell_column {
                     let bounds = node.geometry(rect, parent).visible_cell(node, next, column);
                     node.emit_cell(next, column, bounds, false);
                 }
