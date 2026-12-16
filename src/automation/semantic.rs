@@ -1401,6 +1401,12 @@ fn name_for_node(node: &Node) -> Option<String> {
         ),
         #[cfg(feature = "big-text")]
         NodeKind::BigText(big) => Some(big.text.plain_content().into_owned()),
+        #[cfg(feature = "image")]
+        NodeKind::Image(image) => image
+            .alt
+            .as_deref()
+            .filter(|alt| !alt.trim().is_empty())
+            .map(str::to_owned),
         NodeKind::Button(button) => Some(button.label.to_string()),
         NodeKind::Input(input) => input.placeholder.as_ref().map(ToString::to_string),
         NodeKind::TextArea(text_area) => text_area.placeholder.as_ref().map(ToString::to_string),

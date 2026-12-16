@@ -1648,10 +1648,11 @@ pub(crate) fn reserved_gutter_width_for_items(
 
 /// Shared by every row in one measurement or wrapping pass. Derive these
 /// widths from the current items once, including rows outside the viewport.
-struct ListColumns {
-    symbol: u16,
-    gutter: u16,
-    numbered_prefix: u16,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ListColumns {
+    pub symbol: u16,
+    pub gutter: u16,
+    pub numbered_prefix: u16,
 }
 
 struct ListLeadingMetrics {
@@ -1665,6 +1666,9 @@ struct ListLeadingMetrics {
 
 impl ListColumns {
     fn new(list: &List) -> Self {
+        if let Some(row) = list.composed_row {
+            return row.columns;
+        }
         Self {
             symbol: reserved_symbol_width_for_items(
                 &list.items,
@@ -1767,9 +1771,19 @@ pub(crate) fn effective_extra_line_indent_for_width(
     }
 }
 
+/// The outer composed row owns interaction. Its inner one-item list only
+/// measures and paints, using the whole list's column widths and focus state.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ComposedTextRow {
+    pub columns: ListColumns,
+    pub focused: bool,
+    pub hovered: bool,
+}
+
 /// A vertically scrolling list.
 #[derive(Clone, PartialEq)]
 pub struct List {
+    composed_row: Option<ComposedTextRow>,
     pub(crate) items: Rc<[ListItem]>,
     pub(crate) selected: Option<usize>,
     pub(crate) scroll_keys: ScrollKeymap,
@@ -1835,6 +1849,7 @@ pub struct List {
 impl Default for List {
     fn default() -> Self {
         Self {
+            composed_row: None,
             items: Rc::new([]),
             selected: Some(0),
             scroll_keys: ScrollKeymap::default(),
@@ -2760,6 +2775,7 @@ impl crate::layout::hash::LayoutHash for List {
         use crate::layout::hash::hash_spans_content;
         use std::hash::Hash;
 
+        self.composed_row.map(|row| row.columns).hash(hasher);
         self.width.hash(hasher);
         self.height.hash(hasher);
         self.border.hash(hasher);

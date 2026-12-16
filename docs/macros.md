@@ -214,6 +214,7 @@ For `ListItem`, use `label`: its `content:` key sets a composed row element
 | `ListItem` | `label` | `ListItem { label: "Item 1" }` |
 | `Checkbox` | `checked` | `Checkbox { checked: true }` |
 | `ProgressBar` | `progress` | `ProgressBar { progress: 0.75 }` |
+| `QrCode` | `data` | `QrCode { data: "hello", fit_within: (36, 18) }` (feature `qr-code`) |
 | `Radio` | `options` | `Radio { options: ["A", "B"] }` |
 | `Heatmap` | `data` | `Heatmap { data: values.clone() }` |
 | `Sparkline` | `data` | `Sparkline { data: [1, 2, 3] }` |

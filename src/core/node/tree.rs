@@ -92,6 +92,7 @@ fn node_kind_animated_effect_interval(kind: &NodeKind) -> Option<std::time::Dura
             .into_iter()
             .chain(bar.label_clocks.interval())
             .min(),
+        NodeKind::AsciiCanvas(canvas) => canvas.clock.as_ref()?.interval.get(),
         NodeKind::Text(text) => text.label_clock.interval(),
         NodeKind::Tabs(tabs) => tabs.animated_effect_interval(),
         NodeKind::List(list) => list.animated_effect_interval(),
@@ -104,6 +105,7 @@ fn node_kind_tracks_animated_effects(kind: &NodeKind) -> bool {
     match kind {
         // Marquees can start or stop during a paint without reconciling the widget.
         NodeKind::DraggableTabBar(bar) if bar.label_presentation.tracks_animation() => true,
+        NodeKind::AsciiCanvas(canvas) => canvas.clock.is_some(),
         NodeKind::Text(text) => text.presentation.tracks_animation(),
         _ => node_kind_animated_effect_interval(kind).is_some(),
     }
@@ -792,15 +794,20 @@ impl NodeTree {
             .min()
     }
 
-    /// Track which marquee clocks were visited by a full paint. Region paints can omit
+    /// Track which animation clocks were visited by a full paint. Region paints can omit
     /// still-visible nodes, so they must not invalidate clocks they didn't visit.
-    pub(crate) fn marquee_full_paint(&self, phase: crate::widgets::label::FullPaint) {
+    pub(crate) fn animation_full_paint(&self, phase: crate::widgets::label::FullPaint) {
         for &id in &self.animated_effect_scope_ids {
             if !self.is_valid(id) {
                 continue;
             }
             match &self.node(id).kind {
                 NodeKind::DraggableTabBar(bar) => bar.label_clocks.full_paint(phase),
+                NodeKind::AsciiCanvas(canvas) => {
+                    if let Some(clock) = &canvas.clock {
+                        clock.full_paint(phase);
+                    }
+                }
                 NodeKind::Text(text) => text.label_clock.full_paint(phase),
                 _ => {}
             }

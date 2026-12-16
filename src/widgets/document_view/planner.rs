@@ -44,6 +44,12 @@ fn flatten_visual_lines(
         },
     );
 
+    let (visual_lines, max_line_width) = if let Some(resolver) = &dv_node.image_resolver {
+        resolver.insert_previews(visual_lines, content_w, max_line_width)
+    } else {
+        (visual_lines, max_line_width)
+    };
+
     #[cfg(feature = "diff-view")]
     let mut visual_lines = visual_lines;
 
@@ -158,7 +164,7 @@ pub(crate) fn build_document_visual_metrics(
     let visual_renumber =
         dv_node.line_numbers && matches!(dv_node.line_number_mode, DocumentLineNumberMode::Visual);
 
-    if !visual_renumber {
+    if !visual_renumber && dv_node.image_resolver.is_none() {
         let source_line_count = dv_node.value.split('\n').count().max(1);
         let gutter = super::layout::resolved_gutter_base_width(
             source_line_count,

@@ -208,6 +208,7 @@ const CONSTRUCTOR_KEYS: &[(&str, &str)] = &[
     ("ListItem", "label"),
     ("PaginationBar", "state"),
     ("ProgressBar", "progress"),
+    ("QrCode", "data"),
     ("Radio", "options"),
     ("Scrollbar", "target"),
     ("Slider", "value"),

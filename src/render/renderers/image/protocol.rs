@@ -239,7 +239,7 @@ impl EncodedProtocol {
 }
 
 // Use the brighter channel for the ink, so thin gaps between cells stay dark.
-fn block(upper: Rgb<u8>, lower: Rgb<u8>) -> (char, Color, Color) {
+pub(super) fn block(upper: Rgb<u8>, lower: Rgb<u8>) -> (char, Color, Color) {
     let luma =
         |Rgb([r, g, b]): Rgb<u8>| 2126 * u32::from(r) + 7152 * u32::from(g) + 722 * u32::from(b);
     let rgb = |Rgb([r, g, b])| Color::Rgb(r, g, b);

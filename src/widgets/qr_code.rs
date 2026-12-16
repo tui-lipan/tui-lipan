@@ -74,9 +74,8 @@ pub enum QrRender {
 ///
 /// Unlike every other widget, a QR symbol cannot reflow: its size is fixed by
 /// the payload length and error correction level. A symbol that gets clipped
-/// still *looks* like a QR code but will not scan, so check [`QrCode::size`]
-/// against the viewport and substitute a fallback when the terminal is too
-/// small:
+/// still *looks* like a QR code but will not scan, so give [`QrCode::fit_within`]
+/// the space available after subtracting borders, padding and sibling widgets.
 ///
 /// ```no_run
 /// # use tui_lipan::prelude::*;
@@ -84,10 +83,9 @@ pub enum QrRender {
 /// let qr = QrCode::new("https://tui-lipan.dev");
 /// let viewport = ctx.viewport();
 ///
-/// match qr.size() {
-///     Some((w, h)) if w <= viewport.w && h <= viewport.h => qr.into(),
-///     _ => Text::new("https://tui-lipan.dev").into(),
-/// }
+/// qr.fit_within((viewport.w, viewport.h))
+///     .fallback(Text::new("https://tui-lipan.dev"))
+///     .into()
 /// # }
 /// ```
 ///
@@ -115,6 +113,7 @@ pub struct QrCode {
     dark: Color,
     light: Color,
     fallback: Option<Element>,
+    budget: Option<(u16, u16)>,
 }
 
 impl QrCode {
@@ -128,6 +127,7 @@ impl QrCode {
             dark: Color::Black,
             light: Color::White,
             fallback: None,
+            budget: None,
         }
     }
 
@@ -171,7 +171,14 @@ impl QrCode {
         self
     }
 
-    /// Set the element rendered when the payload is too long to encode.
+    /// Limit the symbol to an available (columns, rows) budget, including the quiet zone.
+    /// Recompute this budget on resize. Without a budget, only encoding failure triggers fallback.
+    pub fn fit_within(mut self, size: (u16, u16)) -> Self {
+        self.budget = Some(size);
+        self
+    }
+
+    /// Set the element rendered when encoding fails or the symbol exceeds [`Self::fit_within`].
     ///
     /// Without one, a payload that exceeds the largest QR version renders
     /// nothing.
@@ -193,11 +200,15 @@ impl QrCode {
     /// against the available space before rendering — a clipped symbol does not
     /// scan.
     pub fn size(&self) -> Option<(u16, u16)> {
-        let total = self.module_count()?.saturating_add(self.quiet_zone * 2);
-        Some(match self.render {
+        Some(self.footprint(self.module_count()?))
+    }
+
+    fn footprint(&self, modules: u16) -> (u16, u16) {
+        let total = modules.saturating_add(self.quiet_zone * 2);
+        match self.render {
             QrRender::HalfBlock => (total, total.div_ceil(2)),
             QrRender::Wide => (total.saturating_mul(2), total),
-        })
+        }
     }
 
     fn fallback_element(self) -> Element {
@@ -284,6 +295,13 @@ impl From<QrCode> for Element {
         let Some((modules, dark)) = encode(&qr.data, qr.ecc) else {
             return qr.fallback_element();
         };
+
+        if let Some((cols, rows)) = qr.budget {
+            let (w, h) = qr.footprint(modules);
+            if w > cols || h > rows {
+                return qr.fallback_element();
+            }
+        }
 
         let content = paint(modules, &dark, qr.quiet_zone, qr.render);
 

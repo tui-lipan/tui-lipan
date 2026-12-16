@@ -71,7 +71,7 @@ pub(crate) fn document_view_selected_text_from_node(
     let mut emitted_diagram_ranges = Vec::<(usize, usize)>::new();
 
     for (index, line) in doc.visual_cache.lines.iter().enumerate() {
-        if matches!(line.kind, VisualLineKind::CodeBlockChrome { .. }) {
+        if line.kind.is_chrome() {
             continue;
         }
         let line_start = *doc.visual_cache.line_starts.get(index)?;

@@ -369,6 +369,7 @@ pub fn reconcile_document_view(
                 .as_deref()
                 .map(crate::widgets::TextAreaColorStrategy::cache_key)
                 .hash(&mut h);
+            dv_node.image_resolver.as_ref().map(|r| r.id).hash(&mut h);
             dv_node.wrap.hash(&mut h);
             dv_node.line_numbers.hash(&mut h);
             dv_node.line_number_mode.hash(&mut h);
@@ -514,10 +515,7 @@ pub fn reconcile_document_view(
                 .visual_cache
                 .lines
                 .iter()
-                .position(|vl| {
-                    vl.source_line >= target_source
-                        && !matches!(vl.kind, super::node::VisualLineKind::CodeBlockChrome { .. })
-                })
+                .position(|vl| vl.source_line >= target_source && !vl.kind.is_chrome())
                 .unwrap_or(0),
         )
     } else {

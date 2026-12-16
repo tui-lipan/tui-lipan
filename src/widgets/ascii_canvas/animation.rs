@@ -1,6 +1,7 @@
 //! Animation frame types for AsciiCanvas.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::{AsciiCanvasBuffer, AsciiCell};
 use crate::style::{Color, Style};
@@ -49,10 +50,23 @@ impl AnimationFrame {
     }
 }
 
+/// How an ASCII frame sequence advances on the app clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AsciiPlayback {
+    /// Display only the frame selected by the app.
+    #[default]
+    Manual,
+    /// Play from the selected frame to the end and hold.
+    Once,
+    /// Play from the selected frame, wrapping to frame zero.
+    Loop,
+}
+
 /// A sequence of frames for animation or interactive display.
 #[derive(Clone, Debug)]
 pub struct FrameSequence {
-    frames: Vec<AnimationFrame>,
+    pub(super) playback: AsciiPlayback,
+    pub(super) frames: Arc<Vec<AnimationFrame>>,
     width: u16,
     height: u16,
 }
@@ -61,7 +75,8 @@ impl FrameSequence {
     /// Create an empty sequence.
     pub fn new() -> Self {
         Self {
-            frames: Vec::new(),
+            playback: AsciiPlayback::Manual,
+            frames: Arc::default(),
             width: 0,
             height: 0,
         }
@@ -73,7 +88,7 @@ impl FrameSequence {
             self.width = frame.width();
             self.height = frame.height();
         }
-        self.frames.push(frame);
+        Arc::make_mut(&mut self.frames).push(frame);
     }
 
     /// Get frame by index.
@@ -83,7 +98,7 @@ impl FrameSequence {
 
     /// Get mutable frame by index.
     pub fn get_mut(&mut self, idx: usize) -> Option<&mut AnimationFrame> {
-        self.frames.get_mut(idx)
+        Arc::make_mut(&mut self.frames).get_mut(idx)
     }
 
     /// Find first frame index with matching tag.
@@ -142,7 +157,7 @@ impl FrameSequence {
     pub fn collect_colors(&self) -> Vec<Color> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
-        for frame in &self.frames {
+        for frame in self.iter() {
             for cell in frame.buffer.cells() {
                 for color in [cell.style.fg, cell.style.bg]
                     .into_iter()
@@ -166,7 +181,7 @@ impl FrameSequence {
     pub fn collect_fg_colors(&self) -> Vec<Color> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
-        for frame in &self.frames {
+        for frame in self.iter() {
             for cell in frame.buffer.cells() {
                 if let Some(color) = cell.style.fg.map(crate::style::Paint::color)
                     && seen.insert(color)
@@ -186,7 +201,7 @@ impl FrameSequence {
     pub fn collect_bg_colors(&self) -> Vec<Color> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
-        for frame in &self.frames {
+        for frame in self.iter() {
             for cell in frame.buffer.cells() {
                 if let Some(color) = cell.style.bg.map(crate::style::Paint::color)
                     && seen.insert(color)

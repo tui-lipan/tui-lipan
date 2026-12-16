@@ -635,7 +635,15 @@ fn resolve_list_row_state_style(input: ListRowStateStyleInput<'_>) -> Style {
     resolve_state_cascade(base, &layers)
 }
 
-pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
+#[cfg(test)]
+fn render_list(params: ListRenderParams<'_, '_, '_>) {
+    render_list_with_columns(params, None)
+}
+
+fn render_list_with_columns(
+    params: ListRenderParams<'_, '_, '_>,
+    columns: Option<crate::widgets::list::ListColumns>,
+) {
     let ListRenderParams {
         f,
         items,
@@ -837,9 +845,14 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
         .max(0) as u16;
 
     let max_text_w = content_inner.w;
-    let numbered_prefix_width = max_numbered_prefix_width_for_items(items);
-    let reserved_gutter_width =
-        reserved_gutter_width_for_items(items, gutter_gap, gutter_for_non_selectable) as usize;
+    let numbered_prefix_width = columns.map_or_else(
+        || max_numbered_prefix_width_for_items(items),
+        |c| c.numbered_prefix,
+    );
+    let reserved_gutter_width = columns.map_or_else(
+        || reserved_gutter_width_for_items(items, gutter_gap, gutter_for_non_selectable),
+        |c| c.gutter,
+    ) as usize;
 
     let mut lines = Vec::new();
     let mut spinner_draws = Vec::new();
@@ -903,13 +916,18 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
     } else {
         0
     };
-    let reserved_symbol_width = reserved_symbol_width_for_items(
-        items,
-        symbol_column,
-        active_symbol_position,
-        active_symbol,
-        selection_symbol,
-        unselected_symbol,
+    let reserved_symbol_width = columns.map_or_else(
+        || {
+            reserved_symbol_width_for_items(
+                items,
+                symbol_column,
+                active_symbol_position,
+                active_symbol,
+                selection_symbol,
+                unselected_symbol,
+            )
+        },
+        |c| c.symbol,
     ) as usize;
 
     // Render items
@@ -1784,8 +1802,14 @@ fn render_list_node_inner(
     clip_bounds: Option<Rect>,
     content_only_offset: Option<usize>,
 ) {
-    let is_focused = Some(node_id) == state.ctx.focused && !list_node.disabled;
-    let is_hovered = Some(node_id) == state.ctx.hovered && !list_node.disabled;
+    let is_focused = list_node
+        .composed_row
+        .map_or(Some(node_id) == state.ctx.focused, |row| row.focused)
+        && !list_node.disabled;
+    let is_hovered = list_node
+        .composed_row
+        .map_or(Some(node_id) == state.ctx.hovered, |row| row.hovered)
+        && !list_node.disabled;
     let pointer_item_hover_mouse = if state
         .ctx
         .suppress_pointer_item_hover_nodes
@@ -1829,73 +1853,76 @@ fn render_list_node_inner(
 
     use crate::widgets::list::ListBorderColor;
     let content_only = content_only_offset.is_some();
-    render_list(ListRenderParams {
-        f: state.f,
-        items: &list_node.items,
-        selected: list_node.selected,
-        offset: content_only_offset.unwrap_or(list_node.offset),
-        style: with_theme_primary(theme, list_node.style),
-        hover_style,
-        item_hover_style,
-        active_style,
-        selection_style,
-        active_symbol: list_node.active_symbol.as_deref(),
-        active_symbol_position: list_node.active_symbol_position,
-        active_symbol_style: with_theme_optional_primary(theme, list_node.active_symbol_style),
-        selection_symbol: list_node.selection_symbol.as_deref(),
-        selection_symbol_right: list_node.selection_symbol_right.as_deref(),
-        selection_symbol_style: with_theme_optional_primary(theme, selection_symbol_style),
-        unselected_symbol: list_node.unselected_symbol.as_deref(),
-        symbol_column: list_node.symbol_column,
-        gutter_gap: list_node.gutter_gap,
-        gutter_for_non_selectable: list_node.gutter_for_non_selectable,
-        selection_full_width: list_node.selection_full_width,
-        item_horizontal_padding: list_node.item_horizontal_padding,
-        header_horizontal_padding: list_node.header_horizontal_padding,
-        border: !content_only && list_node.border,
-        border_style: list_node.border_style,
-        border_color: match list_node.border_color {
-            ListBorderColor::Text => None,
-            ListBorderColor::Theme => theme.border.fg,
-            ListBorderColor::Custom(color) => Some(color),
+    render_list_with_columns(
+        ListRenderParams {
+            f: state.f,
+            items: &list_node.items,
+            selected: list_node.selected,
+            offset: content_only_offset.unwrap_or(list_node.offset),
+            style: with_theme_primary(theme, list_node.style),
+            hover_style,
+            item_hover_style,
+            active_style,
+            selection_style,
+            active_symbol: list_node.active_symbol.as_deref(),
+            active_symbol_position: list_node.active_symbol_position,
+            active_symbol_style: with_theme_optional_primary(theme, list_node.active_symbol_style),
+            selection_symbol: list_node.selection_symbol.as_deref(),
+            selection_symbol_right: list_node.selection_symbol_right.as_deref(),
+            selection_symbol_style: with_theme_optional_primary(theme, selection_symbol_style),
+            unselected_symbol: list_node.unselected_symbol.as_deref(),
+            symbol_column: list_node.symbol_column,
+            gutter_gap: list_node.gutter_gap,
+            gutter_for_non_selectable: list_node.gutter_for_non_selectable,
+            selection_full_width: list_node.selection_full_width,
+            item_horizontal_padding: list_node.item_horizontal_padding,
+            header_horizontal_padding: list_node.header_horizontal_padding,
+            border: !content_only && list_node.border,
+            border_style: list_node.border_style,
+            border_color: match list_node.border_color {
+                ListBorderColor::Text => None,
+                ListBorderColor::Theme => theme.border.fg,
+                ListBorderColor::Custom(color) => Some(color),
+            },
+            title: (!content_only)
+                .then_some(list_node.title.as_deref())
+                .flatten(),
+            title_style: with_theme_primary(theme, list_node.title_style),
+            padding: if content_only {
+                Padding::default()
+            } else {
+                list_node.padding
+            },
+            scrollbar: !content_only && list_node.scrollbar,
+            scrollbar_variant: list_node.scrollbar_variant,
+            scrollbar_gap: list_node.scrollbar_gap,
+            scrollbar_thumb: list_node.scrollbar_thumb,
+            scrollbar_thumb_style,
+            scrollbar_thumb_focus_style,
+            scrollbar_track_style,
+            show_scroll_indicators: !content_only && list_node.show_scroll_indicators,
+            scroll_indicator_style: with_theme_muted(theme, list_node.scroll_indicator_style),
+            top_indicator: !content_only && list_node.top_indicator,
+            bottom_indicator: !content_only && list_node.bottom_indicator,
+            bottom_count: list_node.bottom_count,
+            empty_text: list_node.empty_text.as_deref(),
+            empty_text_style: with_theme_muted(theme, list_node.empty_text_style),
+            empty_text_padding: list_node.empty_text_padding,
+            is_focused,
+            is_hovered,
+            mouse_pos: pointer_item_hover_mouse,
+            disabled: list_node.disabled,
+            disabled_style: with_theme_muted(theme, list_node.disabled_style),
+            rect,
+            rrect,
+            parent_integrated_v,
+            clip_rect: clip_bounds,
+            contrast_policy,
+            effect_phase: state.ctx.effect_phase,
+            terminal_bg: state.ctx.terminal_bg,
         },
-        title: (!content_only)
-            .then_some(list_node.title.as_deref())
-            .flatten(),
-        title_style: with_theme_primary(theme, list_node.title_style),
-        padding: if content_only {
-            Padding::default()
-        } else {
-            list_node.padding
-        },
-        scrollbar: !content_only && list_node.scrollbar,
-        scrollbar_variant: list_node.scrollbar_variant,
-        scrollbar_gap: list_node.scrollbar_gap,
-        scrollbar_thumb: list_node.scrollbar_thumb,
-        scrollbar_thumb_style,
-        scrollbar_thumb_focus_style,
-        scrollbar_track_style,
-        show_scroll_indicators: !content_only && list_node.show_scroll_indicators,
-        scroll_indicator_style: with_theme_muted(theme, list_node.scroll_indicator_style),
-        top_indicator: !content_only && list_node.top_indicator,
-        bottom_indicator: !content_only && list_node.bottom_indicator,
-        bottom_count: list_node.bottom_count,
-        empty_text: list_node.empty_text.as_deref(),
-        empty_text_style: with_theme_muted(theme, list_node.empty_text_style),
-        empty_text_padding: list_node.empty_text_padding,
-        is_focused,
-        is_hovered,
-        mouse_pos: pointer_item_hover_mouse,
-        disabled: list_node.disabled,
-        disabled_style: with_theme_muted(theme, list_node.disabled_style),
-        rect,
-        rrect,
-        parent_integrated_v,
-        clip_rect: clip_bounds,
-        contrast_policy,
-        effect_phase: state.ctx.effect_phase,
-        terminal_bg: state.ctx.terminal_bg,
-    });
+        list_node.composed_row.map(|row| row.columns),
+    );
 }
 
 /// How a list description is cut down to the width it is given.

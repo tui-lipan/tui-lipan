@@ -50,6 +50,11 @@ pub(crate) struct DocumentViewContentOverride {
 }
 
 pub(crate) struct DocumentViewRenderCtx<'a> {
+    #[cfg(feature = "image")]
+    pub images: Option<(
+        crate::core::node::NodeId,
+        &'a mut super::image::ImagePaintState,
+    )>,
     pub rect: Rect,
     pub clip_bounds: Option<Rect>,
     pub is_focused: bool,
@@ -74,6 +79,8 @@ pub(crate) fn render_document_view(
     ctx: DocumentViewRenderCtx<'_>,
 ) {
     let DocumentViewRenderCtx {
+        #[cfg(feature = "image")]
+        mut images,
         rect,
         clip_bounds,
         is_focused,
@@ -263,6 +270,7 @@ pub(crate) fn render_document_view(
                         continuation: true,
                         ..
                     } | VisualLineKind::CodeBlockChrome { .. }
+                        | VisualLineKind::ImageRow { .. }
                 );
                 let is_synthetic_padding_line = matches!(
                     vline.kind,
@@ -331,6 +339,49 @@ pub(crate) fn render_document_view(
             );
             crate::render::primitives::Paragraph::new(Line::from(vec![gutter_span]))
                 .render(gutter_area, f.buffer_mut());
+        }
+
+        #[cfg(feature = "image")]
+        if let VisualLineKind::ImageRow {
+            preview,
+            row: image_row,
+        } = &vline.kind
+        {
+            // Paint once, even when the image starts above the viewport or ancestor clip.
+            let viewport = Rect {
+                x: content_x,
+                y: inner.y,
+                w: content_w,
+                h: viewport_h as u16,
+            }
+            .intersection(&clip);
+            if *image_row == 0 || y == viewport.y {
+                let shift = if node.wrap {
+                    0
+                } else {
+                    h_offset.min(i16::MAX as usize) as i16
+                };
+                let bounds = Rect {
+                    x: content_x.saturating_sub(shift),
+                    y: y.saturating_sub_unsigned(*image_row),
+                    w: preview.width,
+                    h: preview.height,
+                };
+                if let Some((owner, paint)) = &mut images {
+                    super::image::render_image(
+                        f,
+                        *owner,
+                        &preview.image.node,
+                        theme,
+                        bounds,
+                        Some(viewport),
+                        paint,
+                    );
+                } else {
+                    super::image::render_document_cells(f, preview, bounds, viewport);
+                }
+            }
+            continue;
         }
 
         // Content
@@ -690,14 +741,13 @@ fn is_source_mode_continuation(
         return false;
     };
     // Code-block chrome shares its source line with the code but never shows it.
-    if matches!(curr.kind, VisualLineKind::CodeBlockChrome { .. }) {
+    if curr.kind.is_chrome() {
         return true;
     }
     visual_idx > first_visible_idx
-        && vis_lines.get(visual_idx - 1).is_some_and(|prev| {
-            prev.source_line == curr.source_line
-                && !matches!(prev.kind, VisualLineKind::CodeBlockChrome { .. })
-        })
+        && vis_lines
+            .get(visual_idx - 1)
+            .is_some_and(|prev| prev.source_line == curr.source_line && !prev.kind.is_chrome())
 }
 
 fn crop_spans_for_viewport<'a>(
@@ -1054,6 +1104,7 @@ fn line_segments<'a>(
                 base_style.patch(doc_styles.hr_style),
             )]
         }
+        VisualLineKind::ImageRow { .. } => Vec::new(),
         VisualLineKind::DiagramRow { spans, .. } => spans
             .iter()
             .map(|span| {

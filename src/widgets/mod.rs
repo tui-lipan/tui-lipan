@@ -134,7 +134,7 @@ pub use crate::utils::matcher::{CaseMatching, Normalization};
 pub use accordion::{Accordion, AccordionItem};
 pub use animated::Animated;
 pub use ascii_canvas::animation::{
-    AnimationFrame, FrameParseError, FrameSequence, FrameSequenceBuilder,
+    AnimationFrame, AsciiPlayback, FrameParseError, FrameSequence, FrameSequenceBuilder,
 };
 pub use ascii_canvas::{AsciiCanvas, AsciiCanvasBuffer, AsciiCell};
 pub use badge::{Badge, BadgePosition};
@@ -192,9 +192,10 @@ pub use document_view::diagram::{
 };
 pub use document_view::{
     CodeBlockHeader, CodeBlockPadding, ColumnAlign, ContentFormatter, DocumentClickEvent,
-    DocumentLineNumberMode, DocumentScrollMetrics, DocumentSelectEvent, DocumentStyles,
-    DocumentTableWidthMode, DocumentView, FormatInput, FormattedBlock, FormattedDiagramBlock,
-    FormattedDocument, FormattedLine, PlainFormatter, TableRowSeparators,
+    DocumentImage, DocumentImageResolver, DocumentLineNumberMode, DocumentScrollMetrics,
+    DocumentSelectEvent, DocumentStyles, DocumentTableWidthMode, DocumentView, FormatInput,
+    FormattedBlock, FormattedDiagramBlock, FormattedDocument, FormattedLine, PlainFormatter,
+    TableRowSeparators,
 };
 #[cfg(feature = "markdown")]
 pub use document_view::{MarkdownFormatter, MarkdownSpacing, SourceSpacing};

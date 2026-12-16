@@ -92,7 +92,7 @@ pub struct Image {
     pub fit: ImageFit,
     /// Preferred image protocol.
     pub protocol: ImageProtocol,
-    /// Optional fallback text shown on decode/render failure.
+    /// Fallback text and default accessible name. An explicit semantic name takes priority.
     pub alt: Option<Arc<str>>,
     /// Playback state for animated formats.
     pub playback: ImagePlayback,

@@ -57,6 +57,8 @@ constructor_examples! {
     ListItem { label: "Item 1" } in List;
     PaginationBar { state: PaginationState::new(12, 5) };
     ProgressBar { progress: 0.75 };
+    #[cfg(feature = "qr-code")]
+    QrCode { data: "hello", fit_within: (36, 18), fallback: Text::new("hello") };
     Radio { options: ["A", "B"] };
     Slider { value: 0.5 };
     Sparkline { data: [1, 2, 3] };

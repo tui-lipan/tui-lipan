@@ -118,27 +118,22 @@ impl Component for QrCodeExample {
             viewport.h.saturating_sub(CHROME_H),
         );
         let size = qr.size();
-        let fits = size.is_some_and(|(w, h)| w <= budget.0 && h <= budget.1);
-
-        let symbol: Element = if fits {
-            qr.into()
-        } else if let Some((w, h)) = size {
-            VStack::new()
-                .gap(1)
-                .align(Align::Center)
-                .child(
-                    Text::new(format!(
-                        "Needs {w}x{h} cells, only {}x{} available",
-                        budget.0, budget.1
-                    ))
-                    .style(Style::new().fg(Color::Rgb(255, 190, 100))),
-                )
-                .child(Text::new(payload).style(Style::new().dim()))
-                .into()
-        } else {
-            // Encoding failed outright; let the widget's own fallback speak.
-            qr.into()
-        };
+        if let Some((w, h)) = size {
+            qr = qr.fallback(
+                VStack::new()
+                    .gap(1)
+                    .align(Align::Center)
+                    .child(
+                        Text::new(format!(
+                            "Needs {w}x{h} cells, only {}x{} available",
+                            budget.0, budget.1
+                        ))
+                        .style(Style::new().fg(Color::Rgb(255, 190, 100))),
+                    )
+                    .child(Text::new(payload).style(Style::new().dim())),
+            );
+        }
+        let symbol: Element = qr.fit_within(budget).into();
 
         let status = match size {
             Some((w, h)) => format!(

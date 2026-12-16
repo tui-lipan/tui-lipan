@@ -2649,6 +2649,7 @@ fn document_view_passthrough_with_on_click_keeps_links_and_bubbles_plain_clicks(
                     source_line: 0,
                     indent: 0,
                     links: vec![FormattedLink {
+                        is_image: false,
                         start: 6,
                         end: 10,
                         url: Arc::from("https://example.test"),

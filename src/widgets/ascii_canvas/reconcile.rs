@@ -46,17 +46,16 @@ pub fn reconcile_ascii_canvas(
                 existing.color_map = canvas.color_map.clone();
                 existing.fg_color_map = canvas.fg_color_map.clone();
                 existing.bg_color_map = canvas.bg_color_map.clone();
-                // Update sequence fields
-                if let Some(ref seq) = canvas.sequence {
-                    if existing
-                        .sequence
-                        .as_ref()
-                        .is_none_or(|s| !Arc::ptr_eq(s, seq))
-                    {
-                        existing.sequence = Some(seq.clone());
+                let same_sequence = match (&existing.sequence, &canvas.sequence) {
+                    (Some(a), Some(b)) => {
+                        Arc::ptr_eq(&a.frames, &b.frames) && a.playback == b.playback
                     }
-                } else {
-                    existing.sequence = None;
+                    (None, None) => true,
+                    _ => false,
+                };
+                if !same_sequence || existing.current_frame != canvas.current_frame {
+                    existing.clock = super::node::PlaybackClock::new(canvas);
+                    existing.sequence = canvas.sequence.clone();
                 }
                 existing.current_frame = canvas.current_frame;
                 existing.render_key = render_key;

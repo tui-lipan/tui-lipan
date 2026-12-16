@@ -2026,6 +2026,10 @@ fn paint_scroll_surface(
                     state.f,
                     dv,
                     DocumentViewRenderCtx {
+                        #[cfg(feature = "image")]
+                        images: local_ctx
+                            .images_enabled
+                            .then_some((ps.node, &mut state.images)),
                         rect: local_bounds,
                         clip_bounds: Some(local_bounds),
                         is_focused,

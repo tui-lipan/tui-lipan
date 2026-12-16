@@ -259,7 +259,7 @@ fn paint_with_overlay_limit_and_skips(
     }
     let _memo_guard = ActiveMemoGuard::install(ctx.paint_glyph_caches.clone());
     let tree = ctx.tree;
-    tree.marquee_full_paint(crate::widgets::label::FullPaint::Begin);
+    tree.animation_full_paint(crate::widgets::label::FullPaint::Begin);
     let focused = ctx.focused;
     let size = f.area();
 
@@ -630,7 +630,7 @@ fn paint_with_overlay_limit_and_skips(
     if paint_post_overlays && let Some(rect) = crate::render::common::current_render_highlight() {
         draw_inspector_highlight(state.f, rect);
     }
-    tree.marquee_full_paint(crate::widgets::label::FullPaint::Finish);
+    tree.animation_full_paint(crate::widgets::label::FullPaint::Finish);
     #[cfg(feature = "image")]
     state.images
 }
@@ -2209,6 +2209,11 @@ fn render_node(
                 state.f,
                 dv,
                 DocumentViewRenderCtx {
+                    #[cfg(feature = "image")]
+                    images: state
+                        .ctx
+                        .images_enabled
+                        .then_some((node_id, &mut state.images)),
                     rect,
                     clip_bounds,
                     is_focused,
@@ -3088,6 +3093,9 @@ fn pending_image_effects_with_offset(
                 }
                 match &node.kind {
                     NodeKind::Image(_) => draws_image = true,
+                    NodeKind::DocumentView(doc) if doc.image_resolver.is_some() => {
+                        draws_image = true
+                    }
                     #[cfg(feature = "terminal-core-images")]
                     NodeKind::Terminal(_) => draws_image = true,
                     NodeKind::Canvas(canvas) => {

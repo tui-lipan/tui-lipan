@@ -9,6 +9,8 @@
 
 pub mod diagram;
 mod format;
+pub(crate) mod media;
+pub use media::{DocumentImage, DocumentImageResolver};
 #[cfg(feature = "markdown")]
 mod format_markdown;
 pub(crate) mod layout;
@@ -174,6 +176,7 @@ pub struct DocumentView {
     pub content_type: Option<Arc<str>>,
     /// Pluggable content formatter. Defaults to [`PlainFormatter`].
     pub formatter: Option<Rc<dyn ContentFormatter>>,
+    image_resolver: Option<DocumentImageResolver>,
 
     // ── Layout ───────────────────────────────────────────────────────────
     /// Requested width.
@@ -384,6 +387,7 @@ impl Default for DocumentView {
             layout_content_fingerprint: Cell::new(None),
             content_type: None,
             formatter: None,
+            image_resolver: None,
             width: Length::Flex(1),
             height: Length::Flex(1),
             wrap: true,
@@ -579,6 +583,14 @@ impl DocumentView {
     /// Set the content formatter.
     pub fn formatter(mut self, f: impl ContentFormatter + 'static) -> Self {
         self.formatter = Some(Rc::new(f));
+        self
+    }
+
+    /// Add still previews below lines with image links, keeping the clickable
+    /// labels. No destinations are opened automatically. Without the image
+    /// feature only the links are shown and the resolver is never called.
+    pub fn image_resolver(mut self, resolver: DocumentImageResolver) -> Self {
+        self.image_resolver = cfg!(feature = "image").then_some(resolver);
         self
     }
 
@@ -1167,6 +1179,7 @@ impl crate::layout::hash::LayoutHash for DocumentView {
         // per `DocumentView` instance, not on every hash call after caching).
         self.layout_content_fingerprint().hash(hasher);
         self.content_type.hash(hasher);
+        self.image_resolver.as_ref().map(|r| r.id).hash(hasher);
 
         // Formatter geometry hash (stable across Rc recreations). Purely visual
         // theme changes must not invalidate layout hashing.
