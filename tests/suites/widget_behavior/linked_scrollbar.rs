@@ -420,3 +420,27 @@ fn horizontal_editor_and_document_tracks_pan_without_an_embedded_track() {
         assert_ne!(symbol(&mut ui, WIDTH - 1, y), " ");
     }
 }
+
+#[test]
+fn tall_detached_track_reaches_the_last_row_of_a_short_table() {
+    fn view() -> Element {
+        HStack::new()
+            .align(Align::Start)
+            .child(Table::new()
+                .rows((0..40).map(|i| TableRow::new([format!("r{i}")])))
+                .height(Length::Px(4))
+                .border(false)
+                .show_scroll_indicators(false)
+                .scrollbar(false)
+                .key("target"))
+            .child(Scrollbar::new("target").height(Length::Px(HEIGHT)))
+            .into()
+    }
+    let mut ui = backend(view);
+    let x = WIDTH - 1;
+    mouse(&mut ui, MouseKind::Down(MouseButton::Left), x, 0);
+    mouse(&mut ui, MouseKind::Drag(MouseButton::Left), x, HEIGHT - 1);
+    mouse(&mut ui, MouseKind::Up(MouseButton::Left), x, HEIGHT - 1);
+    let frame = ui.capture_frame().plain_text();
+    assert!(frame.contains("r39"), "{frame}");
+}

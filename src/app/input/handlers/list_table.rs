@@ -325,19 +325,14 @@ fn table_scroll_target(
 
     let total = table_node.rows.len();
     let available_h = table_node.body_rect(rect).h;
-    let visible_for_scroll = if available_h == 0 {
-        0
-    } else {
-        total.saturating_sub(table_node.max_offset(available_h))
-    };
-    if visible_for_scroll == 0 {
+    if available_h == 0 || total == 0 {
         return None;
     }
-
+    let max_offset = table_node.max_offset(available_h);
     let metrics = ScrollMetrics {
         len: total,
-        visible: visible_for_scroll,
-        max_offset: table_node.max_offset(available_h),
+        visible: total.saturating_sub(max_offset),
+        max_offset,
     };
     let next = apply_scroll_action(table_node.offset, metrics, action).min(metrics.max_offset);
     (next != table_node.offset).then_some(TableScrollTarget { next, available_h })
