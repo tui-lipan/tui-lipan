@@ -115,7 +115,9 @@ does not mask it, so treat those artifacts as sensitive data.
 current offset and selected byte count when applicable. It keeps the binary
 payload out of the semantic value. The control reports read-only when editing
 is disabled or neither output callback is set. Use focus and key events to
-edit, and configure `on_scroll` to expose scrolling.
+edit, and configure `on_scroll` to expose scrolling. With `on_cursor_change`,
+a semantic click moves the cursor when the centre of the clipped bounds lands
+on a hex digit or an ASCII byte. Gutters and spaces between bytes are inactive.
 
 ## Selectors
 

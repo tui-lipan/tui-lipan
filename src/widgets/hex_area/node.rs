@@ -45,6 +45,29 @@ pub struct HexAreaNode {
 }
 
 impl HexAreaNode {
+    pub(crate) fn pointer_hit(
+        &self,
+        rect: crate::Rect,
+        x: u16,
+        y: u16,
+    ) -> Option<super::HexAreaPointerHit> {
+        super::pointer_hit(
+            rect,
+            super::HexAreaPointerHitArgs {
+                bytes_len: self.bytes.len(),
+                cursor: self.cursor,
+                bytes_per_row: self.bytes_per_row,
+                show_offsets: self.show_offsets,
+                show_ascii: self.show_ascii,
+                scroll_offset: self.scroll_offset,
+                border: self.border,
+                padding: self.padding,
+            },
+            x,
+            y,
+        )
+    }
+
     pub(crate) fn editable(&self) -> bool {
         !self.read_only && (self.on_delta.is_some() || self.on_change.is_some())
     }

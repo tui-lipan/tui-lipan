@@ -224,6 +224,35 @@ fn deleting_the_last_row_and_undoing_it_moves_the_controlled_viewport() {
     assert!(app.capture_frame().plain_text().contains("00000010"));
 }
 
+#[test]
+fn semantic_click_targets_ascii_after_a_delta_and_rejects_gaps() {
+    let mut app = mount(16, false);
+    press(&mut app, KeyCode::Insert, KeyMods::NONE);
+    let click = crate::AutomationStep::click(crate::Selector::role(SemanticRole::HexArea));
+    // The ASCII column starts at cell 59. Centre the viewport on byte 1.
+    app.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 120,
+        h: 1,
+    });
+    app.render();
+    crate::session::execute_operation(&mut app, &click.kind).unwrap();
+    assert_eq!(app.state().cursor, 1);
+    // Cell 12 is the gap between the first two hex bytes.
+    app.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 24,
+        h: 1,
+    });
+    app.render();
+    assert!(matches!(
+        crate::session::execute_operation(&mut app, &click.kind),
+        Err(crate::AutomationError::NotActionable)
+    ));
+}
+
 fn measure(contiguous: bool) {
     const LEN: usize = 10 * 1024 * 1024;
     let mut app = mount(LEN, contiguous);

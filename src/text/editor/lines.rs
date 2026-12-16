@@ -107,15 +107,11 @@ impl TextEditor {
             }
             let (offset, remove, add) = change(line);
             let at = range.start + inserted.len() + offset;
-            let remap = |pos: usize| {
-                if pos < at {
-                    pos
-                } else {
-                    at + add.len() + pos.saturating_sub(at + remove)
+            for position in std::iter::once(&mut cursor).chain(anchor.iter_mut()) {
+                if *position >= at {
+                    *position = at + add.len() + position.saturating_sub(at + remove);
                 }
-            };
-            anchor = anchor.map(remap);
-            cursor = remap(cursor);
+            }
             inserted.push_str(&line[..offset]);
             inserted.push_str(add);
             inserted.push_str(&line[offset + remove..]);

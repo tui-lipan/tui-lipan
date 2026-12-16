@@ -714,6 +714,18 @@ fn project_node(
         .intersection(&ancestor_clip)
         .intersection(&viewport);
     let mut actions = semantic_actions(node);
+    // Scripted clicks target the centre of the clipped bounds. Gutters,
+    // gaps and the unfilled part of the final row cannot move a byte cursor.
+    if let NodeKind::HexArea(hex) = &node.kind
+        && hex.on_cursor_change.is_some()
+    {
+        let (x, y) = click_point(clipped_bounds);
+        if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y))
+            && hex.pointer_hit(node.rect, x, y).is_some()
+        {
+            actions.push(SemanticAction::Click);
+        }
+    }
     let enabled = !node.kind.is_disabled();
     let mut children = project_children(
         tree,

@@ -14,7 +14,6 @@ use crate::style::resolve::{
 };
 use crate::style::{Rect, Theme, ThemeRole, resolve_slot};
 use crate::widgets::internal::HexAreaNode;
-use crate::widgets::{HexAreaPointerHitArgs, pointer_hit};
 
 pub(crate) struct HexAreaRenderCtx<'a> {
     pub is_focused: bool,
@@ -171,24 +170,7 @@ pub(crate) fn render_hex_area(
     );
     let end_row = start_row.saturating_add(visible_rows).min(total_rows);
     let hovered_index = if is_hovered {
-        mouse_pos.and_then(|(x, y)| {
-            pointer_hit(
-                rect,
-                HexAreaPointerHitArgs {
-                    bytes_len: len,
-                    cursor: clamped_cursor,
-                    bytes_per_row: node.bytes_per_row,
-                    show_offsets: node.show_offsets,
-                    show_ascii: node.show_ascii,
-                    scroll_offset: node.scroll_offset,
-                    border: node.border,
-                    padding: node.padding,
-                },
-                x,
-                y,
-            )
-            .map(|hit| hit.index)
-        })
+        mouse_pos.and_then(|(x, y)| node.pointer_hit(rect, x, y).map(|hit| hit.index))
     } else {
         None
     };

@@ -245,7 +245,6 @@ pub use hex_area::{
     HexArea, HexAreaChangeEvent, HexAreaCursorEvent, HexAreaDeltaEvent, HexAreaEditEvent,
     HexAreaEditKind, HexBuffer,
 };
-pub(crate) use hex_area::{HexAreaPointerHitArgs, pointer_hit};
 pub use hyperlink::{Hyperlink, HyperlinkEvent};
 #[cfg(feature = "image")]
 pub use image::{Image, ImageFit, ImagePlayback, ImageProtocol, ImageRepeat, ImageSource};

@@ -1197,21 +1197,7 @@ impl<C: Component> AppRunner<C> {
                 hit,
                 true,
             )
-            && let Some(hit_info) = crate::widgets::pointer_hit(
-                self.core.tree.node(hit).rect,
-                crate::widgets::HexAreaPointerHitArgs {
-                    bytes_len: hex.bytes.len(),
-                    cursor: hex.cursor,
-                    bytes_per_row: hex.bytes_per_row,
-                    show_offsets: hex.show_offsets,
-                    show_ascii: hex.show_ascii,
-                    scroll_offset: hex.scroll_offset,
-                    border: hex.border,
-                    padding: hex.padding,
-                },
-                x,
-                y,
-            )
+            && let Some(hit_info) = hex.pointer_hit(self.core.tree.node(hit).rect, x, y)
         {
             let on_cursor_change = hex.on_cursor_change.clone();
             let old_anchor = hex.anchor;
