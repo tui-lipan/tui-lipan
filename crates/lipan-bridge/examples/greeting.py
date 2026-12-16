@@ -25,14 +25,23 @@ class Greeting:
         return column(
             text("Greeting card", bold=True, color="#6ee7cf"),
             text("Name"),
-            input_field("name", "Name", self.name, self.edit,
-                        placeholder="Ada", on_submit=lambda _: self.greet()),
+            input_field(
+                "name",
+                "Name",
+                self.name,
+                self.edit,
+                placeholder="Ada",
+                on_submit=lambda _: self.greet(),
+            ),
             checkbox("loud", "Uppercase", self.loud, self.toggle),
-            row(button("greet", "Greet", self.greet, disabled=not self.name.strip()),
-                button("quit", "Quit", Quit)),
+            row(
+                button("greet", "Greet", self.greet, disabled=not self.name.strip()),
+                button("quit", "Quit", Quit),
+            ),
             text(self.message, bold=True),
             text("Tab moves focus. Enter submits. Ctrl+Q quits."),
-            padding=1, border=True,
+            padding=1,
+            border=True,
         )
 
 

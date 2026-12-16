@@ -6,8 +6,9 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, IO, Callable, Literal, TypeAlias
+from typing import IO, Any, Literal, TypeAlias, final
 
 
 @dataclass(frozen=True)
@@ -39,37 +40,73 @@ Component: TypeAlias = Callable[[], Element]
 
 
 def column(*children: Element, gap: int = 0, padding: int = 0, border: bool = False) -> Element:
-    return Element(dict(kind="stack", horizontal=False, gap=gap, padding=padding, border=border), children)
+    return Element(
+        {"kind": "stack", "horizontal": False, "gap": gap, "padding": padding, "border": border},
+        children,
+    )
 
 
 def row(*children: Element, gap: int = 1, padding: int = 0, border: bool = False) -> Element:
-    return Element(dict(kind="stack", horizontal=True, gap=gap, padding=padding, border=border), children)
+    return Element(
+        {"kind": "stack", "horizontal": True, "gap": gap, "padding": padding, "border": border},
+        children,
+    )
 
 
 def text(value: str, *, bold: bool = False, color: str | None = None) -> Element:
-    return Element(dict(kind="text", value=value, bold=bold, color=color))
+    return Element({"kind": "text", "value": value, "bold": bold, "color": color})
 
 
-def button(id: str, label: str, on_press: Callable[[], Effect], *, disabled: bool = False) -> Element:
-    return Element(dict(kind="button", id=id, label=label, disabled=disabled),
-                   _handlers={"press": on_press})
+def button(
+    id: str, label: str, on_press: Callable[[], Effect], *, disabled: bool = False
+) -> Element:
+    return Element(
+        {"kind": "button", "id": id, "label": label, "disabled": disabled},
+        _handlers={"press": on_press},
+    )
 
 
-def checkbox(id: str, label: str, checked: bool, on_toggle: Callable[[bool], Effect],
-             *, disabled: bool = False) -> Element:
-    return Element(dict(kind="checkbox", id=id, label=label, checked=checked, disabled=disabled),
-                   _handlers={"toggle": on_toggle})
+def checkbox(
+    id: str,
+    label: str,
+    checked: bool,
+    on_toggle: Callable[[bool], Effect],
+    *,
+    disabled: bool = False,
+) -> Element:
+    return Element(
+        {"kind": "checkbox", "id": id, "label": label, "checked": checked, "disabled": disabled},
+        _handlers={"toggle": on_toggle},
+    )
 
 
-def input_field(id: str, label: str, value: str, on_change: Callable[[str], Effect],
-                *, on_submit: Callable[[str], Effect] | None = None, placeholder: str = "",
-                masked: bool = False, disabled: bool = False) -> Element:
+def input_field(
+    id: str,
+    label: str,
+    value: str,
+    on_change: Callable[[str], Effect],
+    *,
+    on_submit: Callable[[str], Effect] | None = None,
+    placeholder: str = "",
+    masked: bool = False,
+    disabled: bool = False,
+) -> Element:
     handlers: dict[str, _Handler] = {"change": on_change}
     if on_submit is not None:
         handlers["submit"] = on_submit
-    return Element(dict(kind="input", id=id, label=label, value=value, placeholder=placeholder,
-                        submit=on_submit is not None, masked=masked, disabled=disabled),
-                   _handlers=handlers)
+    return Element(
+        {
+            "kind": "input",
+            "id": id,
+            "label": label,
+            "value": value,
+            "placeholder": placeholder,
+            "submit": on_submit is not None,
+            "masked": masked,
+            "disabled": disabled,
+        },
+        _handlers=handlers,
+    )
 
 
 @dataclass(frozen=True)
@@ -133,8 +170,14 @@ class _Mount:
             _send(stream, {"op": "quit"})
             return
         self.handlers.clear()
-        _send(stream, {"op": "view", "root": self.encode(self.view()),
-                       "focus": effect.id if isinstance(effect, Focus) else None})
+        _send(
+            stream,
+            {
+                "op": "view",
+                "root": self.encode(self.view()),
+                "focus": effect.id if isinstance(effect, Focus) else None,
+            },
+        )
 
 
 def run(view: Component) -> None:
@@ -147,15 +190,18 @@ def run(view: Component) -> None:
         app.respond(sys.stdout.buffer, json.loads(line))
 
 
+@final
 class Session:
     """Persistent offscreen component. Use as a context manager."""
+
     frame: Frame
 
     def __init__(self, view: Component, width: int = 80, height: int = 24) -> None:
         self._app = _Mount(view)
         self._process = subprocess.Popen(
             [os.environ.get("LIPAN_BRIDGE", "lipan-bridge"), "offscreen"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
         )
         self.closed = False
         self._busy = False

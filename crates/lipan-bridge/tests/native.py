@@ -10,8 +10,8 @@ import sys
 import tempfile
 import termios
 import time
-from pathlib import Path
 from fcntl import ioctl
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,9 +53,10 @@ def exercise(program: str, example: str) -> None:
 
         try:
             expect(b"Greeting card")
-            os.write(tty, b"\tAda\r")
-            expect(b"Hello, Ad")
+            os.write(tty, b"\tBob\r")
+            expect(b"Hello, Bob!")
             os.write(tty, b"\t \t\r")
+            # The terminal diff can skip the unchanged first letter.
             expect(b"ELLO")
             os.write(tty, b"\t\t\t\r")
             expect(b"\x1b[?1049l")

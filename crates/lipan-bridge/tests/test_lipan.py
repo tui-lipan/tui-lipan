@@ -1,8 +1,18 @@
 import unittest
 
 from lipan import (
-    BridgeError, Element, Focus, Quit, Session, button, checkbox, column,
-    input_field, render, row, text,
+    BridgeError,
+    Element,
+    Focus,
+    Quit,
+    Session,
+    button,
+    checkbox,
+    column,
+    input_field,
+    render,
+    row,
+    text,
 )
 
 
@@ -51,6 +61,7 @@ class BindingTests(unittest.TestCase):
             def activate() -> None:
                 presses.append(id)
                 order.reverse()
+
             return button(id, id, activate)
 
         with Session(lambda: column(*(action(id) for id in order)), 24, 4) as app:
