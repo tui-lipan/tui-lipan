@@ -157,9 +157,9 @@ ghostty-vt-sys = { package = "tui-lipan-ghostty-vt-sys", version = "0.3.2", path
 syntect = { version = "5.2", optional = true, default-features = false, features = ["default-syntaxes", "default-themes", "plist-load", "regex-onig"] }
 two-face = { version = "0.5.1", optional = true, default-features = false, features = ["syntect-onig"] }
 libc = "0.2"
+lipan-pty = { version = "0.2.0", optional = true }
 
 [target.'cfg(all(not(unix), not(target_arch = "wasm32")))'.dependencies]
-portable-pty = { version = "0.9", optional = true }
 crossterm = { version = "0.29", default-features = false, features = ["windows", "events", "bracketed-paste"] }
 
 # Conversion and wire parity tests exercise the Windows event adapter on Unix too.
@@ -167,7 +167,6 @@ crossterm = { version = "0.29", default-features = false, features = ["windows",
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
 
 [target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
-lipan-pty = { version = "0.1.0", optional = true }
 signal-hook = { version = "0.4", default-features = false }
 
 [target.'cfg(all(target_os = "linux", not(target_arch = "wasm32")))'.dependencies]
@@ -200,7 +199,7 @@ syntax-lipan = ["dep:lipan-syntax"]
 syntax-syntect = ["dep:syntect"]
 syntax-extra = ["syntax-syntect", "dep:two-face"]
 markdown       = ["dep:pulldown-cmark"]
-terminal-core = ["dep:lipan-vt", "dep:lipan-pty", "dep:portable-pty", "dep:vte", "dep:memchr", "dep:getrandom"]
+terminal-core = ["dep:lipan-vt", "dep:lipan-pty", "dep:vte", "dep:memchr", "dep:getrandom"]
 terminal      = ["terminal-core", "dep:alacritty_terminal", "lipan-vt/alacritty"]
 # Shared capabilities do not choose an engine. The original feature names
 # keep enabling Alacritty for applications that rely on its default.

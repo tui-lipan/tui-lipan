@@ -20,7 +20,7 @@ unsafe extern "system" {
 fn pipe() -> (File, File) {
     let mut read = ptr::null_mut();
     let mut write = ptr::null_mut();
-    // Anonymous pipes are byte-mode, as are portable-pty's ConPTY output pipes. Give this fixture
+    // Anonymous pipes are byte-mode, as are the ConPTY output pipes. Give this fixture
     // enough capacity to queue the whole test before reading; no writer thread or sleeps needed.
     assert_ne!(
         unsafe { CreatePipe(&mut read, &mut write, ptr::null(), 65536) },
