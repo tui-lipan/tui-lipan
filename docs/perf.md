@@ -666,6 +666,38 @@ measurement loop. An empty disabled store skips the status scanner, while a disa
 with records still observes prompt and reset lifecycle events. Report enabled overhead against
 the empty disabled case from the same revision and run.
 
+### Drag-and-drop Base64 and provided FileTree paths
+
+Run `./scripts/compare-dnd-file-tree` in a Git checkout containing `03420e73`.
+It builds that revision's private helpers and your working tree's versions in
+one temporary release binary. The old path helper uses `typed-path` 0.12.3
+only in this comparison. The script checks decoded bytes, OSC 72 frames and resolved paths
+before timing, alternates execution order, discards two warmup pairs and
+reports medians over 15 pairs.
+
+This run used `taskset -c 2 ./scripts/compare-dnd-file-tree` on x86-64 Linux,
+Intel Core Ultra 5 338H, Rust 1.96.1. Times exclude rendering and I/O.
+
+| Operation | Baseline | Updated | Speedup |
+|---|---:|---:|---:|
+| Decode 4,096 encoded bytes in one call | 27,543.0 ns | 955.6 ns | 28.8× |
+| Same message in 47-byte chunks | 28,186.1 ns | 2,596.8 ns | 10.9× |
+| Same message one byte at a time | 29,923.1 ns | 19,445.7 ns | 1.5× |
+| Write 3,072 raw bytes as an OSC 72 stream | 2,973.5 ns | 711.7 ns | 4.2× |
+| Same stream in 47-byte chunks | 6,822.1 ns | 2,179.0 ns | 3.1× |
+| Provided path under a POSIX root | 479.3 ns | 66.6 ns | 7.2× |
+| Windows drive | 2,009.7 ns | 88.7 ns | 22.6× |
+| UNC share | 1,396.2 ns | 76.2 ns | 18.3× |
+| Verbatim drive | 953.6 ns | 79.6 ns | 12.0× |
+
+Each message starts a fresh decoder or writer with a reusable output buffer.
+Single-byte calls exercise the carry buffer and leave no complete blocks for
+bulk decoding. The writer emits the header and Base64 directly into the
+output buffer and retains up to two bytes between calls.
+Path times average six inputs including Unicode and parent traversal. Each
+attempt resolves a path against a prepared root. Successful lookups also read
+the parent and file name and strip the root prefix.
+
 ### Fuzzy palette ranking
 
 Run `cargo bench --bench search_palette` for the one-shot helper and the
