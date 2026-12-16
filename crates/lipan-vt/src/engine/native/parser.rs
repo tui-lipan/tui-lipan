@@ -154,7 +154,7 @@ fn ascii_prefix(bytes: &[u8]) -> usize {
         .count()
 }
 
-/// Record the printable run length before each CR or LF. Keep the whole
+/// Record the printable run length before each CR, LF or CRLF. Keep the whole
 /// read on the normal parser path if it contains other controls, non-ASCII
 /// bytes, or more line breaks than fit in the caller's scratch space.
 #[inline]
@@ -168,10 +168,10 @@ pub(super) fn short_ascii<'a>(mut bytes: &[u8], runs: &'a mut [u16]) -> Option<&
         if n == bytes.len() {
             return Some(&runs[..count]);
         }
-        if !matches!(bytes[n], b'\r' | b'\n') {
-            return None;
-        }
-        bytes = &bytes[n + 1..];
+        bytes = match &bytes[n..] {
+            [b'\r', b'\n', rest @ ..] | [b'\r' | b'\n', rest @ ..] => rest,
+            _ => return None,
+        };
         *runs.get_mut(count)? = n as u16;
         count += 1;
     }

@@ -163,6 +163,9 @@ impl State {
                 self.alt_saved_primary = true;
             }
             self.clear(2);
+            // The cleared grid starts at the physical cursor. Leave the
+            // hidden primary screen's deferred wrap intact for 1049l.
+            self.screen.grid.pending_wrap = false;
             self.step.grid_mutated = true;
             self.damage.mark_full();
             return;

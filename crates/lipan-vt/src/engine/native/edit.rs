@@ -109,6 +109,9 @@ impl State {
 
     pub(super) fn index(&mut self, down: bool) {
         let grid = &mut self.screen.grid;
+        // IND, RI and line feeds move once at the physical column.
+        // A pending advance would move the next print a second time.
+        grid.pending_wrap = false;
         if down && grid.y + 1 == self.bottom {
             self.move_rows(self.top, self.bottom, 1, RowMotion::Advance);
         } else if !down && grid.y == self.top {
@@ -133,9 +136,6 @@ impl State {
 
     pub(super) fn line_feed(&mut self) {
         self.width_recovery = None;
-        // LF, VT and FF advance exactly once. Keep the column, but do
-        // not let the next print apply a second advance at the margin.
-        self.screen.grid.pending_wrap = false;
         self.index(true);
         if self.newline {
             self.carriage_return();
@@ -172,7 +172,6 @@ impl State {
                 g.set_wrapped(y, true);
             }
             g.x = 0;
-            g.pending_wrap = false;
             if at_margin {
                 self.damage(y, x, x);
             }

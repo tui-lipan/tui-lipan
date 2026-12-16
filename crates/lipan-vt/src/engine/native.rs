@@ -786,12 +786,21 @@ impl TerminalEngine for NativeEngine {
                 if !head.is_empty() {
                     s.print_ascii(head);
                 }
-                if tail[0] == b'\r' {
-                    s.carriage_return();
-                } else {
-                    s.line_feed();
-                }
-                bytes = &tail[1..];
+                bytes = match tail {
+                    [b'\r', b'\n', rest @ ..] => {
+                        s.carriage_return();
+                        s.index(true);
+                        rest
+                    }
+                    [b'\r', rest @ ..] => {
+                        s.carriage_return();
+                        rest
+                    }
+                    _ => {
+                        s.line_feed();
+                        &tail[1..]
+                    }
+                };
             }
             if !bytes.is_empty() {
                 s.print_ascii(bytes);

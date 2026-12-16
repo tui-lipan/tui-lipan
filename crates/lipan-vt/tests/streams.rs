@@ -266,6 +266,40 @@ fn split_synchronized_update_releases_replies_before_the_next_short_run() {
 }
 
 #[test]
+fn indexing_at_the_margin_moves_once_before_the_next_print() {
+    // IND and RI keep the physical column, including when a scroll
+    // occurs at the edge. A subsequent print must not wrap again.
+    for (input, expected) in [
+        ("ab\x1bDX", "ab\n X"),
+        ("\r\nab\x1bMX", " X\nab"),
+        ("\r\nab\x1bDX", "ab\n X"),
+        ("ab\x1bMX", " X\nab"),
+    ] {
+        for chunk in 1..=input.len() {
+            let mut term = Terminal::new(2, 2, 0);
+            for part in input.as_bytes().chunks(chunk) {
+                term.feed(part);
+            }
+            assert_eq!(term.text(), expected, "{input:?} chunk={chunk}");
+        }
+    }
+}
+
+#[test]
+fn clearing_the_alternate_screen_cancels_only_its_pending_wrap() {
+    for enter in ["", "\x1b[?47h", "\x1b[?1049h"] {
+        let mut term = Terminal::new(2, 2, 0);
+        term.feed(enter.as_bytes());
+        term.feed(b"ab\x1b[?1049hX");
+        assert_eq!(term.text(), " X\n", "{enter:?}");
+        if enter.is_empty() {
+            term.feed(b"\x1b[?1049lZ");
+            assert_eq!(term.text(), "ab\nZ");
+        }
+    }
+}
+
+#[test]
 fn short_reads_preserve_line_feed_columns_and_carriage_returns() {
     // CR cancels a pending wrap. LF alone keeps the current column
     // unless newline mode is set. Consecutive CRLFs must scroll a blank.
