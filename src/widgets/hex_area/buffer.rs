@@ -94,7 +94,7 @@ impl HexBuffer {
         if index >= self.len {
             return None;
         }
-        let chunk = &self.chunks[self.chunk_at(index)];
+        let chunk = &self.chunks[self.chunks.partition_point(|c| c.start <= index) - 1];
         chunk.bytes().get(index - chunk.start)
     }
 
@@ -119,12 +119,6 @@ impl HexBuffer {
             bytes.extend_from_slice(chunk);
         }
         bytes.into()
-    }
-
-    fn chunk_at(&self, index: usize) -> usize {
-        self.chunks
-            .partition_point(|c| c.start <= index)
-            .saturating_sub(1)
     }
 
     pub(crate) fn edited(&self, edit: HexAreaEditEvent, contiguous: bool) -> Self {

@@ -429,7 +429,8 @@ impl HexArea {
         self
     }
 
-    /// Set edit callback.
+    /// Observe direct edits and cancellation. For a controlled editor with
+    /// replay events, use [`Self::on_delta`].
     pub fn on_edit(mut self, cb: Callback<HexAreaEditEvent>) -> Self {
         self.on_edit = Some(cb);
         self

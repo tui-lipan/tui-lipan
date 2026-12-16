@@ -67,7 +67,9 @@ impl Component for HexAreaDemo {
                             .height(Length::Flex(1))
                             .on_cursor_change(ctx.link().callback(Msg::Cursor))
                             .on_delta(ctx.link().callback(Msg::Changed))
-                            .on_scroll(ctx.link().callback(Msg::Scrolled)),
+                            .on_scroll(ctx.link().callback(Msg::Scrolled))
+                            .automation_id("bytes")
+                            .semantic_name("Binary data"),
                     )
                     .child(Text::new(format!(
                         "Cursor: {}  Anchor: {:?}  Selected: {}  Bytes: {}",

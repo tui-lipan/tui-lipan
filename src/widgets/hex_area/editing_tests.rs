@@ -18,10 +18,12 @@ struct State {
     last_edit: Option<HexAreaEditEvent>,
     budget: usize,
     read_only: bool,
+    offset: Option<usize>,
 }
 
 enum Message {
     Move(HexAreaCursorEvent),
+    Scroll(ScrollEvent),
     Delta(HexAreaDeltaEvent),
     Snapshot(HexAreaChangeEvent),
 }
@@ -39,6 +41,7 @@ impl Component for Binary {
             last_edit: None,
             budget: 64 * 1024,
             read_only: false,
+            offset: None,
         }
     }
 
@@ -50,7 +53,13 @@ impl Component for Binary {
             .cursor(state.cursor)
             .anchor(state.anchor)
             .history_bytes(state.budget)
+            .scroll_offset(state.offset)
             .on_cursor_change(ctx.link().callback(Message::Move));
+        let area = if state.offset.is_some() {
+            area.on_scroll(ctx.link().callback(Message::Scroll))
+        } else {
+            area
+        };
         if self.contiguous {
             area.on_change(ctx.link().callback(Message::Snapshot))
         } else {
@@ -72,6 +81,10 @@ impl Component for Binary {
                 (event.cursor, event.anchor)
             }
             Message::Move(event) => (event.cursor, event.anchor),
+            Message::Scroll(event) => {
+                state.offset = Some(event.offset);
+                return Update::render();
+            }
         };
         Update::render()
     }
@@ -189,6 +202,26 @@ fn structural_edits_cross_pages_without_flattening_or_mutating_prior_versions() 
     app.render();
     press(&mut app, KeyCode::Char('3'), KeyMods::NONE);
     assert_document(&app, &[0x30, 2], 0, None);
+}
+
+#[test]
+fn deleting_the_last_row_and_undoing_it_moves_the_controlled_viewport() {
+    let mut app = mount(17, false);
+    app.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 80,
+        h: 1,
+    });
+    app.state_mut().offset = Some(1);
+    app.state_mut().cursor = 16;
+    app.render();
+    press(&mut app, KeyCode::Delete, KeyMods::NONE);
+    assert_eq!(app.state().offset, Some(0));
+    assert!(app.capture_frame().plain_text().contains("00000000"));
+    press(&mut app, KeyCode::Char('z'), KeyMods::CTRL);
+    assert_eq!(app.state().offset, Some(1));
+    assert!(app.capture_frame().plain_text().contains("00000010"));
 }
 
 fn measure(contiguous: bool) {

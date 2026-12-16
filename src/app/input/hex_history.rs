@@ -51,6 +51,15 @@ impl HexHistory {
         if self.limit > 0 {
             if self.records.len() == self.limit {
                 self.records.pop_front();
+            } else if self.records.len() == self.records.capacity() {
+                // Geometric growth, capped even for budgets smaller than the
+                // deque's default first allocation.
+                let extra = self
+                    .records
+                    .len()
+                    .max(1)
+                    .min(self.limit - self.records.len());
+                self.records.reserve_exact(extra);
             }
             self.records.push_back(Record {
                 edit,

@@ -1,7 +1,6 @@
 //! HexArea keyboard and scroll-wheel handlers.
 
 use crate::app::input::handlers::KeyCtx;
-
 use crate::app::input::keymap::Action;
 use crate::app::interaction_state::HexPendingEdit;
 use crate::callback::KeyHandler;
@@ -47,9 +46,7 @@ pub(crate) fn handle_key(
     let page_rows = tree.node(id).rect.inner(node.border, node.padding).h.max(1) as usize;
     let page_step = page_rows.saturating_mul(step).max(1);
 
-    // We need several more fields from the node for editing logic below.
     let disabled = node.disabled;
-
     let scroll_offset = node.scroll_offset;
     let node_anchor = node.anchor;
 
@@ -382,7 +379,7 @@ fn emit_hex_scroll_for_cursor(
     old_cursor: usize,
     new_cursor: usize,
 ) {
-    if len == 0 || visible_rows == 0 {
+    if visible_rows == 0 {
         return;
     }
 
@@ -393,9 +390,9 @@ fn emit_hex_scroll_for_cursor(
     let old_row = old_cursor / bytes_per_row;
     let new_row = new_cursor / bytes_per_row;
     let current_offset = controlled_offset.unwrap_or_else(|| old_row.saturating_sub(visible - 1));
-    let current_offset = current_offset.min(max_offset);
-
-    let mut next_offset = current_offset;
+    // Compare against the supplied offset even when deleting the final row
+    // made it unreachable. The owner must learn the new clamped value.
+    let mut next_offset = current_offset.min(max_offset);
     if new_row < next_offset {
         next_offset = new_row;
     } else if new_row >= next_offset.saturating_add(visible) {

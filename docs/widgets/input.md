@@ -446,9 +446,8 @@ use zero-based coordinates.
 | `line_number_mode` | `TextAreaLineNumberMode` | `Absolute` by default; `Relative` shows Vim-style distances from the cursor line while keeping the cursor line absolute |
 | `gutter_inset` | `u16` | Empty cells before the gutter / line numbers |
 | `wrap` | `bool` | Word wrap (default: true) |
-| `max_width` | `Option<u16>` | Max line width before forced wrap |
-| `scroll_offset` | `Option<usize>` | Controlled vertical scroll |
-| `scroll_to_line` | `Option<usize>` | Zero-based logical/source line target; resolves through wrapped visual rows |
+| `scroll_offset` | `usize` | Controlled vertical scroll |
+| `scroll_to_line` | `usize` | Zero-based logical/source line target; resolves through wrapped visual rows |
 | `scroll_behavior` | `ScrollBehavior` | `Instant` by default; opt into smooth `scroll_to_line` movement |
 | `scroll_transition` | `TransitionConfig` | Shortcut for smooth line-target movement |
 | `scroll_wheel` | `bool` | Mouse wheel scrolling |
@@ -462,7 +461,7 @@ use zero-based coordinates.
 | `extend_selection_style` / `inherit_selection_style` | `Style` / `()` | Extend or inherit the text-selection theme role instead of replacing it |
 | `show_selection_when_unfocused` | `bool` | Keep the active anchor/cursor selection visible after focus leaves the `TextArea` (`true` by default; pass `false` to opt out) |
 | `unfocused_selection_style` / `inherit_unfocused_selection_style` / `unfocused_selection_style_slot` | `Style` / `()` / `StyleSlot` | Style visible selections while unfocused; inherited/default slots resolve against the text-selection theme role; slot form is for composite forwarding |
-| `placeholder` | `String` | Placeholder when empty |
+| `placeholder` | `impl Into<Arc<str>>` | Placeholder when empty |
 | `border` | `bool` | Draw border (default: `false`) |
 | `border_style` | `BorderStyle` | Border appearance when `border` is `true` |
 | `placeholder_style` | `Style` | Placeholder style |
@@ -482,7 +481,7 @@ use zero-based coordinates.
 | `on_sentinels_change` | `Callback<Vec<TextAreaSentinel>>` | Fires when the list is pruned (e.g. user deleted a token) |
 | `on_sentinel_event` | `Callback<Vec<SentinelEvent>>` | Lifecycle events with stable ids (e.g. `Deleted`) |
 | `on_sentinel_click` | `Callback<TextAreaSentinelClickEvent>` | Fires when an inline image or custom sentinel placeholder is clicked |
-| `decorations` | `Vec<TextAreaDecoration>` | Byte-range overlays for ranges, whole lines, and underline markers |
+| `decoration` / `decorations` | `TextAreaDecoration` / `impl IntoIterator<Item = TextAreaDecoration>` | Byte-range overlays for ranges, whole lines, and underline markers |
 | `virtual_text` / `virtual_texts` | `TextAreaVirtualText` / `impl IntoIterator<Item = TextAreaVirtualText>` | Non-editable inline inlay hints and EOL diagnostics |
 | `gutter` | `TextAreaGutter` | Compose line numbers, signs, and custom gutter columns |
 | `key_interceptor` | `KeyHandler` | Runs before text editing |
@@ -835,7 +834,6 @@ for line alignment and word highlights. Patch input keeps the supplied hunks
 and line numbers. Repetitive files can have several valid alignments, so
 prefer source line numbers over rendered row indices for saved annotations.
 
-
 **Choose the vertical scroll owner first.**
 
 - For a bounded diff without inline blocks, set a height on `DiffView`.
@@ -851,12 +849,12 @@ prefer source line numbers over rendered row indices for saved annotations.
 - A wrapped diff with its vertical scrollbar off and the default flexible
   backend height also sizes to content unless you set an explicit height.
 
-Diff viewer with pluggable backends:
+DiffView supports two backends.
 
 - `DiffViewBackend::TextArea` (default) - supports editable mode
 - `DiffViewBackend::DocumentView` - read-only review + selection optimized
 
-Backend selection rules:
+Choose a backend and configure its panes.
 
 - Explicit `.backend(...)` always wins.
 - If backend is not set explicitly, calling `.document_view(...)` switches to `DocumentView`.
