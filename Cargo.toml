@@ -74,6 +74,7 @@ codegen-units = 16
 
 [dependencies]
 lipan-match = "0.1.0"
+lipan-syntax = { version = "0.1.0", optional = true }
 lipan-vt = { version = "=0.1.0", path = "crates/lipan-vt", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 tempfile = { version = "3.27.0", optional = true }
@@ -195,6 +196,7 @@ qr-code       = ["dep:qrcode"]
 clipboard-images = ["dep:image", "arboard?/image-data"]
 image            = ["clipboard-images", "dep:windows-sys"]
 image-full-formats = ["image?/default-formats"]
+syntax-lipan = ["dep:lipan-syntax"]
 syntax-syntect = ["dep:syntect"]
 syntax-extra = ["syntax-syntect", "dep:two-face"]
 markdown       = ["dep:pulldown-cmark"]

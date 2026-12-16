@@ -179,7 +179,8 @@ tui-lipan = { version = "*", features = ["image", "big-text"] }
 | `qr-code` | No | Scannable QR symbols rendered as terminal cells - `QrCode` |
 | `profiling-tracing` | No | `tracing` spans/events around render loop and `DocumentView` formatting/reconcile hot paths |
 | `alloc-probe` | No | Counting allocator that attributes a frame's allocations to render phases; investigation scaffolding rather than API, documented in `src/alloc_probe.rs` |
-| `syntax-syntect` | No | Lightweight syntax highlighting in `TextArea`, `DocumentView`, and `DiffView` via syntect; WASM uses pure-Rust `fancy-regex` |
+| `syntax-lipan` | No | [`LipanSyntax`](text-editing.md#syntax-highlighting) for `TextArea` and `DocumentView`. Add `markdown` for fenced code or `diff-view` for diffs |
+| `syntax-syntect` | No | Syntect grammars and themes for `TextArea`, `DocumentView`, and `DiffView`. WASM uses pure-Rust `fancy-regex` |
 | `syntax-extra` | No | Opt-in bat-curated syntax set with broad grammar coverage; adds about 0.6 MiB and includes `syntax-syntect` |
 | `terminal` | No | Embedded PTY / terminal viewport - `Terminal`, `ManagedTerminal` |
 | `terminal-images` | No | Kitty graphics in terminal panes: the program running in a pane can draw images, whatever the host terminal supports; includes `terminal` and `image` |

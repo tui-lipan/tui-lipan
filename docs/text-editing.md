@@ -198,6 +198,37 @@ the completed full-width word from the preceding row. Cursor-only movement after
 same visual continuation row and word break until the text or wrapping constraints change. Auto
 height reserves this caret-adjusted continuation capacity independently of the current cursor.
 
+### Syntax highlighting
+
+Enable `syntax-lipan` to use [lipan-syntax](https://github.com/tui-lipan/lipan-syntax)
+in an editor. The feature works independently of `syntax-syntect` and
+`syntax-extra`. Attach the strategy to the widget so the same editor state
+can drive a plain or highlighted view.
+
+```rust
+use tui_lipan::{LipanSyntax, TextArea};
+
+let editor = TextArea::new("fn main() {}")
+    .color_strategy(LipanSyntax::from_path("src/main.rs"));
+```
+
+- `LipanSyntax::from_path(path)` checks the filename and extension without
+  opening the file. An unknown path falls back to the default strategy.
+- `LipanSyntax::default()` uses the widget's `.language(...)` hint, then checks
+  the source for clues such as a shebang. Unrecognized text stays plain.
+- `LipanSyntax::new("rust")` pins a language by name or alias. An unknown
+  explicit name selects plain text.
+
+The editor reuses [unchanged highlighted lines](perf.md#incremental-editor-highlighting)
+across edits. Colors come from the app's `Theme::syntax` palette. Supply
+`.palette(custom_palette)` on the strategy to keep explicit colors under a
+`ThemeProvider`.
+
+For a read-only file or a Markdown preview, see
+[DocumentView highlighting](widgets/display.md#syntax-highlighting).
+The [TextArea reference](widgets/input.md#syntax-highlighting) also covers
+Syntect grammars and named themes.
+
 ### Input + TextInput
 
 ```rust

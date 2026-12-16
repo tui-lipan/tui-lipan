@@ -5,6 +5,10 @@ mod node;
 mod reconcile;
 mod virtual_text;
 
+#[cfg(feature = "syntax-lipan")]
+mod color_lipan;
+#[cfg(feature = "syntax-lipan")]
+pub use color_lipan::LipanSyntax;
 #[cfg(feature = "syntax-syntect")]
 mod color_syntect;
 #[cfg(feature = "syntax-syntect")]

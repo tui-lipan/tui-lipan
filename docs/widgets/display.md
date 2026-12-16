@@ -107,7 +107,8 @@ display content differs from source text.
 |------|------|-------------|
 | `value` | `impl Into<Arc<str>>` | **Constructor** - source text |
 | `content_type` | `Arc<str>` | Optional formatter hint (`"markdown"`, etc.) |
-| `formatter` | `impl ContentFormatter` | Custom formatting strategy |
+| `formatter` | `impl ContentFormatter` | Custom formatting strategy for the whole document |
+| `code_syntax_strategy` | `impl TextAreaColorStrategy` | Highlight code blocks with `syntax-lipan` or `syntax-syntect` |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 | `wrap` | `bool` | Word-wrap long lines (default: `true`) |
@@ -377,14 +378,33 @@ DocumentView::new(text)
     }));
 ```
 
-### Syntax highlighting in code blocks *(requires feature `syntax-syntect`)*
+### Syntax highlighting
+
+For a read-only source file, enable `syntax-lipan` and use `LipanSyntax` as
+the formatter for the entire document.
 
 ```rust
-DocumentView::new(text)
-    .markdown()
-    .code_syntax_strategy(SyntectStrategy::default().default_theme("One Dark (Atom)"))
-// .markdown() already sets this default theme; override here to use a different one
+use tui_lipan::{DocumentView, LipanSyntax};
+
+let source = DocumentView::new("print(42)")
+    .formatter(LipanSyntax::new("python"));
 ```
+
+For a Markdown preview, enable `markdown` and a syntax feature. With
+`syntax-lipan` alone as the highlighter, `.markdown()` uses the language
+tag on each code fence. With `syntax-syntect` enabled, including when both
+features are on, `.markdown()` defaults to Syntect's `One Dark (Atom)`.
+Choose a strategy explicitly to override that default.
+
+```rust
+use tui_lipan::{DocumentView, LipanSyntax};
+
+let preview = DocumentView::new("```rust\nfn main() {}\n```")
+    .markdown()
+    .code_syntax_strategy(LipanSyntax::default());
+```
+
+Fences tagged `diff` or `patch` use the document's diff palette.
 
 For broad grammar coverage, enable `syntax-extra` in addition to
 `syntax-syntect`. It supplies the bat-curated syntax set, including TOML,

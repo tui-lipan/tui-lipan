@@ -296,6 +296,8 @@ pub use crate::ui_snapshot::{
 pub use crate::utils::SelectionEnd;
 pub use crate::utils::gradient::{ColorGradient, GradientDirection, GradientRange};
 pub use crate::validation::{StringValidator, ValidationError, Validator};
+#[cfg(feature = "syntax-lipan")]
+pub use crate::widgets::LipanSyntax;
 #[cfg(feature = "terminal-core")]
 pub use crate::widgets::TerminalEngineKind;
 #[cfg(all(feature = "terminal-core", unix))]
