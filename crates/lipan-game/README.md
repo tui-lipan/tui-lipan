@@ -6,6 +6,8 @@ leaves the choice of framework features with the app.
 
 ## Play Night Ferry
 
+![Night Ferry with a boat, islands and navigation lights](../../assets/showcase/night-ferry.png)
+
 From the repository root, run `cargo run -p lipan-game --example night_ferry`.
 Use a terminal at least 32 columns wide and 10 rows tall. The chart scrolls
 with your boat. Collect three floating lights (`*`), then reach the striped

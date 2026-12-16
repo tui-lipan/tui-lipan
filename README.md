@@ -248,11 +248,27 @@ More: [`docs/testing.md`](docs/testing.md) · [`docs/automation.md`](docs/automa
 
 ---
 
+## Tools and extensions
+
+Run `cargo run -p lipan-cli -- playground` from the repository to try six live
+examples. Change a value to see the builder code update, or press `/` to
+search the bundled guides. The [CLI](docs/quick-start.md) also scaffolds,
+checks and runs apps.
+
+- Draw a [custom widget](docs/widgets/custom.md) or register components in
+  [named slots](docs/components.md#plugin-slots).
+- Connect an agent to [approved live actions](docs/automation.md#live-mcp)
+  or serve an app through [OpenSSH](docs/hosting.md#openssh-forced-command).
+- Use [Python, JavaScript or TypeScript](crates/lipan-bridge/README.md)
+  to drive a subset of the widgets through a local process.
+- Play [local video and audio](crates/lipan-media/README.md) or explore
+  sprites and maps in [Night Ferry](crates/lipan-game/README.md).
+
 ## Widgets
 
 | Category | Widgets |
 |----------|---------|
-| Layout & composition | `VStack`, `HStack`, `ZStack`, `Canvas`, `Frame`, `Grid`, `Flow`, `ScrollView`, `Scrollbar`, `PanView`, `Center`, `CenterPin`, `Spacer`, `Divider`, `Splitter`, `MouseRegion`, `EffectScope`, `Animated`, `ThemeProvider`, `ContextProvider` |
+| Layout & composition | `CustomWidget`, `VStack`, `HStack`, `ZStack`, `Canvas`, `Frame`, `Grid`, `Flow`, `ScrollView`, `Scrollbar`, `PanView`, `Center`, `CenterPin`, `Spacer`, `Divider`, `Splitter`, `MouseRegion`, `EffectScope`, `Animated`, `ThemeProvider`, `ContextProvider` |
 | Text, media & charts | `Text`, `DocumentView`, `AsciiCanvas`, `BigText`*, `Image`*, `QrCode`*, `Sparkline`, `Chart`, `Heatmap` |
 | Diagrams | `Graph`, `Flowchart`, `SequenceDiagram`, `ClassDiagram`, `StateDiagram`, `ErDiagram`, `GanttDiagram` |
 | Input | `Button`, `Input`, `TextArea`, `DiffView`*, `Checkbox`, `Radio`, `Select`, `ComboBox`, `MultiSelect`, `Slider`, `DatePicker`, `HexArea`, `Hyperlink`, `KeyCapture`, `DragSource`, `DropTarget` |
