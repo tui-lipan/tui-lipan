@@ -396,12 +396,8 @@ fn include_provided_path_with_ancestors(
         return;
     };
     let mut full_path = root.clone();
-    let components: Vec<_> = current.components().collect();
-    for component in components {
-        if !component.is_normal() {
-            continue;
-        }
-        full_path = full_path.join_name(component.as_normal_str().unwrap_or_default());
+    for name in current.components() {
+        full_path = full_path.join(name);
         visible.insert(Arc::from(full_path.as_str()));
     }
     visible.insert(Arc::from(root.as_str()));

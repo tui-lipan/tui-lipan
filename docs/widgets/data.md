@@ -844,6 +844,10 @@ Plus all `Tree` styling/scrolling props, including `indent_style` and `scrollbar
 - Provided paths use the flavor of the root (`/home/...` stays POSIX and `C:\...` stays Windows),
   regardless of the client's operating system. Relative roots still resolve against the local
   current directory.
+- A bare UNC share such as `\\server\share` now resolves to `\\server\share\` on every host.
+  If stored paths include the client's working directory before the share, replace that prefix
+  with the UNC root or supply paths relative to it. On POSIX, prefix a relative root with `./`
+  to keep leading backslashes literal.
 - Keep completed listings in app state and batch responses received together into one state update.
   The widget incrementally applies changed directory results, while one batched prop update avoids
   repeated comparison and status-projection work across a large listing set.

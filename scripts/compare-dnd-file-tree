@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Compare the two private helpers in one release binary, outside the workspace.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+baseline=03420e7364d32fb5e1cc2bb0816181c69c8c3f40
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir "$scratch/src"
+for revision in old new; do
+    mkdir "$scratch/src/${revision}_dnd"
+    echo 'pub mod base64; pub mod stream; pub mod wire;' > "$scratch/src/${revision}_dnd/mod.rs"
+done
+for pair in dnd/base64:src/dnd/base64.rs dnd/stream:src/dnd/stream.rs dnd/wire:src/dnd/wire.rs paths:src/widgets/file_tree/provided_path.rs; do
+    name=${pair%%:*}
+    file=${pair#*:}
+    git show "$baseline:$file" > "$scratch/src/old_$name.rs"
+    cp "$file" "$scratch/src/new_$name.rs"
+done
+cat > "$scratch/Cargo.toml" <<'TOML'
+[package]
+name = "compare-dnd-file-tree"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+terminal-core = []
+
+[dependencies]
+base64 = "=0.23.1"
+thiserror = "=2.0.20"
+typed-path = "=0.12.3"
+
+[workspace]
+TOML
+{
+    echo '#![allow(dead_code)]'
+    echo 'mod old_dnd; mod new_dnd; mod old_paths; mod new_paths;'
+    cat scripts/compare-dnd-file-tree.rs
+} > "$scratch/src/main.rs"
+printf 'Comparing %.8s with working tree using %s\n' "$baseline" "$(rustc --version)"
+cargo run --manifest-path "$scratch/Cargo.toml" --quiet --release
