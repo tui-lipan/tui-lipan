@@ -22,7 +22,10 @@ fixes text loss in `ce1fd4c`. Even identical engines missed the paced
 target in that round. [Unicode rows and paired input latency](terminal/experiments/unicode-rows-and-latency.md)
 covers the throughput recovery in `849ffe5` and tests the latency margin
 against each reference separately. Under compilation, rapid typing
-against Alacritty remained inconclusive. Keep Native opt-in.
+against Alacritty was inconclusive in the full run. An independent
+[192-round rapid-input comparison](terminal/experiments/rapid-input-under-load.md)
+cleared the 10% margin against both references. It covered rapid
+input only. Keep Native opt-in until a full qualification passes.
 
 ## Proposed release gates
 

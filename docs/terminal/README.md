@@ -20,6 +20,8 @@ streams and the effect of sending a keystroke in one socket write.
 [Unicode rows and paired input latency](experiments/unicode-rows-and-latency.md)
 compares reading the viewport after every batch with letting rows scroll
 straight into history. It measures latency against each reference separately.
+[Rapid typing under compilation](experiments/rapid-input-under-load.md)
+follows up on the inconclusive comparison against Alacritty.
 
 “Adopted” means the idea ran in the cited revision. [#689](https://github.com/tui-lipan/tui-lipan/pull/689)
 restored review fixes that the original integration missed. The [before-and-after probes](experiments/production-qualification.md#what-reached-main-codex)
@@ -98,6 +100,10 @@ would require a client that still holds the previous session state.
 
 ## Input latency
 
+For a slow response under load, start with the
+[192-round comparison](experiments/rapid-input-under-load.md) and
+[compiler placement experiment](experiments/rapid-input-under-load.md#does-separating-the-compiler-workers-help).
+
 Use the [paired latency gate](../native-terminal-readiness.md#paired-latency-gate)
 to collect a new run or [check the recorded results](experiments/unicode-rows-and-latency.md#input-latency).
 
@@ -175,6 +181,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Right-margin motion and input on lipan-pty](experiments/margin-and-pty-qualification.md) | Cross-platform qualification | Does Native agree with xterm after indexing, and does it meet the input target on the new PTY stack? |
 | [Wrapping over occupied text](experiments/occupied-margin-and-input.md) | Compatibility and latency | Does a character survive a wide wrap, and how much does a smaller number of socket writes help? |
 | [Unicode rows and paired input latency](experiments/unicode-rows-and-latency.md) | Throughput and latency | When should Native expand Unicode rows, and how reliably can we measure a 10% latency gap? |
+| [Rapid typing under compilation](experiments/rapid-input-under-load.md) | Input latency | How much time goes to terminal processing, and does leaving CPU cores free help? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the
