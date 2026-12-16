@@ -15,6 +15,9 @@ before citing a shipping behavior.
 For the standalone crate and the three integrated engines, start with the
 [standalone ingestion comparison](experiments/standalone-ingestion.md).
 It separates parser and grid throughput from the work done by the host.
+For small reads and output sent to a client, see
+[fragmented reads and output recording](experiments/fragmented-reads-and-recording.md).
+The follow-up measures standalone parsing, recording and live sessions separately.
 
 Why did an editor run slowly when a colorful build log was fast? In the original recordings,
 96–98% of Neovim's bytes went through the parser one byte at a time.
@@ -133,6 +136,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Scrolling and Unicode replay](experiments/scrolling-and-unicode-replay.md) | Scrolling | What limits throughput and loaded key latency? |
 | [History search and resize](experiments/history-search-and-resize.md) | Long sessions | How do search results and wrapped rows survive resizing? |
 | [Standalone ingestion](experiments/standalone-ingestion.md) | Standalone crate | Where does lipan-vt gain or lose against rio-vt? |
+| [Fragmented reads and output recording](experiments/fragmented-reads-and-recording.md) | vt-boost | How much of a parser improvement reaches an attached Rozi client? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the

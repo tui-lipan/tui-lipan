@@ -677,6 +677,10 @@ The [standalone ingestion comparison](terminal/experiments/standalone-ingestion.
 includes per-trial measurements for lipan-vt, rio-vt and the tui-lipan adapters.
 Use the same input bytes, chunk sizes, viewport and history limit for each engine.
 Time the feed loop separately from snapshots, input latency and display.
+For host workloads, repeat the comparison with output recording and protocol
+observers enabled. Check transaction boundaries and classifications as well as
+the final text. [Fragmented reads and output recording](terminal/experiments/fragmented-reads-and-recording.md)
+shows how linking all engines changed the cost of a long byte comparison.
 
 ### Terminal history and replay
 
