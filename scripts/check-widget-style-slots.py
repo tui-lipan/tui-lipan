@@ -172,7 +172,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("src/widgets/graph/mod.rs", "node_hover_style"): "non-state visual part style",
     ("src/widgets/graph/mod.rs", "node_style"): "non-state visual part style",
     ("src/widgets/graph/node.rs", "edge_style"): "non-state visual part style",
-    ("src/widgets/graph/node.rs", "hover_style"): "graph item hover overlay style; TODO migrate to StyleSlot",
     ("src/widgets/graph/node.rs", "node_hover_style"): "non-state visual part style",
     ("src/widgets/graph/node.rs", "node_style"): "non-state visual part style",
     ("src/widgets/flowchart/mod.rs", "edge_style"): "non-state visual part style",

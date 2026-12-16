@@ -285,29 +285,57 @@ fn palette_keeps_query_across_registry_edits_and_executes_a_hybrid_match() {
 #[test]
 fn semantic_targets_open_the_menu_and_reach_the_page_field() {
     use tui_lipan::{AutomationOptions, AutomationSession, AutomationStep, Selector, SemanticRole};
-    let mut session = AutomationSession::new(Browser, AutomationOptions::default().viewport(17, 14)).unwrap();
+    let mut session =
+        AutomationSession::new(Browser, AutomationOptions::default().viewport(17, 14)).unwrap();
     let trigger = Selector::role(SemanticRole::Button).name("Hidden ancestors");
     session.execute(AutomationStep::click(trigger)).unwrap();
     let tree = &session.snapshot().semantics;
     assert!(tree.nodes().any(|node| node.role == SemanticRole::Menu));
-    assert!(tree.nodes().any(|node| node.name.as_deref() == Some("Hidden ancestors") && node.expanded == Some(true)));
-    session.execute(AutomationStep::key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))).unwrap();
-    session.execute(AutomationStep::focus(Selector::role(SemanticRole::TextBox).name("Jump to page (1–100)"))).unwrap();
+    assert!(tree.nodes().any(
+        |node| node.name.as_deref() == Some("Hidden ancestors") && node.expanded == Some(true)
+    ));
+    session
+        .execute(AutomationStep::key(KeyEvent::new(
+            KeyCode::Esc,
+            KeyMods::NONE,
+        )))
+        .unwrap();
+    session
+        .execute(AutomationStep::focus(
+            Selector::role(SemanticRole::TextBox).name("Jump to page (1–100)"),
+        ))
+        .unwrap();
     session.execute(AutomationStep::type_text("35")).unwrap();
-    session.execute(AutomationStep::key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))).unwrap();
+    session
+        .execute(AutomationStep::key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyMods::NONE,
+        )))
+        .unwrap();
     assert!(session.snapshot().frame.plain_text().contains("35/100"));
 }
 
 #[test]
 fn command_hints_drop_shadowed_alternatives_and_recover_after_removal() {
     let registry = CommandRegistry::new();
-    registry.register(CommandEntry::builder("base").label("Base")
-        .shortcuts("ctrl-k, ctrl-j, ctrl-j".parse().unwrap()).build());
-    registry.register(CommandEntry::builder("chord").label("Chord")
-        .shortcut("ctrl-k w".parse().unwrap()).build());
+    registry.register(
+        CommandEntry::builder("base")
+            .label("Base")
+            .shortcuts("ctrl-k, ctrl-j, ctrl-j".parse().unwrap())
+            .build(),
+    );
+    registry.register(
+        CommandEntry::builder("chord")
+            .label("Chord")
+            .shortcut("ctrl-k w".parse().unwrap())
+            .build(),
+    );
     let button = Button::command(&registry, "base");
     assert_eq!(button.shortcut.as_deref(), Some("Ctrl+J"));
     registry.unregister("chord");
-    assert_eq!(Button::command(&registry, "base").shortcut.as_deref(), Some("Ctrl+K / Ctrl+J"));
+    assert_eq!(
+        Button::command(&registry, "base").shortcut.as_deref(),
+        Some("Ctrl+K / Ctrl+J")
+    );
     assert!(Button::command(&registry, "chord").disabled);
 }

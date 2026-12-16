@@ -118,7 +118,9 @@ impl Component for FlowchartShowcase {
                             .child(PanView::new().child(decision_chart)),
                     ),
             )
-            .child(Text::new("Tab to focus · ↑ ↓ nodes · ← → edges · Enter to activate"))
+            .child(Text::new(
+                "Tab to focus · ↑ ↓ nodes · ← → edges · Enter to activate",
+            ))
             .child(Text::new(format!("Status: {}", ctx.state.status)))
             .into()
     }

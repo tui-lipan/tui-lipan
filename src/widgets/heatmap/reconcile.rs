@@ -35,18 +35,18 @@ pub(crate) fn reconcile_heatmap_node(heatmap: &Heatmap, node: &mut HeatmapNode) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::style::{Color,Style};
+    use crate::style::{Color, Style};
 
     #[test]
     fn shared_matrix_with_missing_values_reuses_spans_until_headings_change() {
-        let matrix: Arc<[Vec<f64>]> = Arc::from([vec![1.0,f64::NAN]]);
+        let matrix: Arc<[Vec<f64>]> = Arc::from([vec![1.0, f64::NAN]]);
         let mut node = HeatmapNode::from(Heatmap::from_shared(Arc::clone(&matrix)));
         let first = Arc::clone(&node.output);
         let restyled = Heatmap::from_shared(matrix).label_style(Style::new().fg(Color::Green));
         reconcile_heatmap_node(&restyled, &mut node);
-        assert!(Arc::ptr_eq(&first,&node.output));
-        reconcile_heatmap_node(&restyled.column_labels(["A","B"]), &mut node);
+        assert!(Arc::ptr_eq(&first, &node.output));
+        reconcile_heatmap_node(&restyled.column_labels(["A", "B"]), &mut node);
         assert!(node.output.header_line.is_some());
-        assert!(!Arc::ptr_eq(&first,&node.output));
+        assert!(!Arc::ptr_eq(&first, &node.output));
     }
 }

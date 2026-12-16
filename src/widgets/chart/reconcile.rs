@@ -138,18 +138,18 @@ fn visible_series_slice(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::style::{Color,Style};
+    use crate::style::{Color, Style};
 
     #[test]
     fn shared_samples_with_gaps_reuse_projection_until_the_window_moves() {
-        let series = ChartSeries::new("x",[1.0, f64::NAN, 4.0]);
+        let series = ChartSeries::new("x", [1.0, f64::NAN, 4.0]);
         let mut node = ChartNode::from(Chart::new().series([series.clone()]));
         let first = Arc::clone(&node.output);
         let restyled = Chart::new().series([series.style(Style::new().fg(Color::Green))]);
         reconcile_chart(&restyled, &mut node);
         assert!(Arc::ptr_eq(&first, &node.output));
         reconcile_chart(&restyled.viewport_start(1), &mut node);
-        assert_eq!(node.output.sample_count,2);
+        assert_eq!(node.output.sample_count, 2);
         assert!(!Arc::ptr_eq(&first, &node.output));
     }
 }

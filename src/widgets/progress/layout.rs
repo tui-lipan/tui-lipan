@@ -31,12 +31,21 @@ pub fn measure_progress_bar(
     // Centered text and vertical rows share the track's width. Reserve room
     // for the joined text, including a separator when both use the same row.
     for position in [
-        ProgressTextPosition::Middle, ProgressTextPosition::Above, ProgressTextPosition::Below,
+        ProgressTextPosition::Middle,
+        ProgressTextPosition::Above,
+        ProgressTextPosition::Below,
     ] {
-        let pct_width = if progress.show_percentage && pct_position == position { percentage_width } else { 0 };
-        let label_width = progress.label.as_deref()
+        let pct_width = if progress.show_percentage && pct_position == position {
+            percentage_width
+        } else {
+            0
+        };
+        let label_width = progress
+            .label
+            .as_deref()
             .filter(|_| label_position == position)
-            .map(UnicodeWidthStr::width).unwrap_or_default();
+            .map(UnicodeWidthStr::width)
+            .unwrap_or_default();
         let gap = usize::from(pct_width > 0 && label_width > 0);
         w = w.max(pct_width + gap + label_width);
     }

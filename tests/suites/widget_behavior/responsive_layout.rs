@@ -1,6 +1,6 @@
-use tui_lipan::{AutomationOptions, AutomationSession, AutomationStep, TestBackend, TextSource};
 use tui_lipan::core::event::{KeyMods, MouseEvent, MouseKind};
 use tui_lipan::prelude::*;
+use tui_lipan::{AutomationOptions, AutomationSession, AutomationStep, TestBackend, TextSource};
 
 struct Scene(Element);
 
@@ -170,25 +170,46 @@ fn plain_heading_recovers_art_and_height_after_tiny_allocation() {
 
 #[test]
 fn flow_accessibility_follows_the_visible_count_on_resize() {
-    let flow = Flow::new().max_rows(1).gap(1)
+    let flow = Flow::new()
+        .max_rows(1)
+        .gap(1)
         .child(Text::new("one"))
         .child(Text::new("two"))
         .child(Text::new("three"));
-    let mut session = AutomationSession::new(Scene(flow.into()),
-        AutomationOptions::default().viewport(20, 2)).unwrap();
+    let mut session = AutomationSession::new(
+        Scene(flow.into()),
+        AutomationOptions::default().viewport(20, 2),
+    )
+    .unwrap();
     for (width, visible, absent) in [(6, "+2", "three"), (20, "three", "+2")] {
         session.execute(AutomationStep::resize(width, 2)).unwrap();
         let snapshot = session.snapshot();
         assert!(snapshot.frame.plain_text().contains(visible));
-        let names = snapshot.semantics.nodes().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
-        assert!(names.contains(&visible) && !names.contains(&absent), "{names:?}");
+        let names = snapshot
+            .semantics
+            .nodes()
+            .filter_map(|n| n.name.as_deref())
+            .collect::<Vec<_>>();
+        assert!(
+            names.contains(&visible) && !names.contains(&absent),
+            "{names:?}"
+        );
     }
 }
 
 #[test]
 fn auto_fit_repositions_collisions_and_clamps_spans_when_columns_disappear() {
-    let grid = Grid::new().uniform_columns(4).auto_fit(4).gap_x(1)
-        .cell_span(0, 0, 1, 2, Text::new("long").width(Length::Flex(1)).key("span"))
+    let grid = Grid::new()
+        .uniform_columns(4)
+        .auto_fit(4)
+        .gap_x(1)
+        .cell_span(
+            0,
+            0,
+            1,
+            2,
+            Text::new("long").width(Length::Flex(1)).key("span"),
+        )
         .cell(0, 1, Text::new("next").key("next"))
         .child(Text::new("last").key("last"));
     let mut ui = TestBackend::new(Scene(grid.into()));
@@ -209,17 +230,42 @@ fn detached_drag_reports_editor_viewport_instead_of_track_height() {
     use tui_lipan::core::event::MouseButton;
     let observed = Rc::new(Cell::new(None));
     let record = observed.clone();
-    let area = TextArea::new((0..40).map(|i|i.to_string()).collect::<Vec<_>>().join("\n"))
-        .height(Length::Flex(1)).border(false).scrollbar(false)
-        .on_scroll(Callback::new(move |event: tui_lipan::ScrollEvent| {
-            record.set(Some((event.offset, event.metrics.visible, event.metrics.max_offset, event.source_line)));
-        }));
-    let mut ui = TestBackend::new(Scene(HStack::new().align(Align::Start)
-        .child(area.key("area"))
-        .child(Scrollbar::new("area").height(Length::Px(4)).config(ScrollbarConfig::new().thumb('#')))
-        .into()));
+    let area = TextArea::new(
+        (0..40)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .height(Length::Flex(1))
+    .border(false)
+    .scrollbar(false)
+    .on_scroll(Callback::new(move |event: tui_lipan::ScrollEvent| {
+        record.set(Some((
+            event.offset,
+            event.metrics.visible,
+            event.metrics.max_offset,
+            event.source_line,
+        )));
+    }));
+    let mut ui = TestBackend::new(Scene(
+        HStack::new()
+            .align(Align::Start)
+            .child(area.key("area"))
+            .child(
+                Scrollbar::new("area")
+                    .height(Length::Px(4))
+                    .config(ScrollbarConfig::new().thumb('#')),
+            )
+            .into(),
+    ));
     resize(&mut ui, 20);
     assert_eq!(ui.capture_frame().row(0)[19].symbol, "#");
-    ui.send_mouse(MouseEvent { x:19,y:3,mods:KeyMods::default(), kind: MouseKind::Down(MouseButton::Left) }).unwrap();
-    assert_eq!(observed.get(), Some((28,12,28,Some(28))));
+    ui.send_mouse(MouseEvent {
+        x: 19,
+        y: 3,
+        mods: KeyMods::default(),
+        kind: MouseKind::Down(MouseButton::Left),
+    })
+    .unwrap();
+    assert_eq!(observed.get(), Some((28, 12, 28, Some(28))));
 }

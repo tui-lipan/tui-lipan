@@ -1,7 +1,8 @@
 use tui_lipan::prelude::*;
 use tui_lipan::{
-    ActorKind, ClassDiagramTheme, ClassRelation, ErDiagramTheme, StateNodeEvent, StateDiagramTheme, ErAttribute, ErEntity, FragmentKind, MessageStyle, NotePlacement,
-    SequenceDiagramTheme, SequenceItemEvent, SequenceStep,
+    ActorKind, ClassDiagramTheme, ClassRelation, ErAttribute, ErDiagramTheme, ErEntity,
+    FragmentKind, MessageStyle, NotePlacement, SequenceDiagramTheme, SequenceItemEvent,
+    SequenceStep, StateDiagramTheme, StateNodeEvent,
 };
 
 struct DiagramShowcase;
@@ -448,10 +449,21 @@ fn class_tab() -> Element {
         .attribute("Dog", ClassVisibility::Private, "breed", "String")
         .method("Dog", ClassVisibility::Public, "speak", "()")
         .class("Owner")
-        .theme(ClassDiagramTheme { protected: '*', ..Default::default() })
-        .add_relation(ClassRelation::new("Dog", "Animal", ClassRelationKind::Inheritance))
-        .add_relation(ClassRelation::new("Owner", "Dog", ClassRelationKind::Association)
-            .multiplicity_from("1").multiplicity_to("0..*").label("owns"))
+        .theme(ClassDiagramTheme {
+            protected: '*',
+            ..Default::default()
+        })
+        .add_relation(ClassRelation::new(
+            "Dog",
+            "Animal",
+            ClassRelationKind::Inheritance,
+        ))
+        .add_relation(
+            ClassRelation::new("Owner", "Dog", ClassRelationKind::Association)
+                .multiplicity_from("1")
+                .multiplicity_to("0..*")
+                .label("owns"),
+        )
         .class_style(Style::new().fg(Color::LightCyan))
         .edge_style(Style::new().fg(Color::Gray))
         .padding(1);
@@ -481,7 +493,10 @@ fn er_tab() -> Element {
             ErCardinality::ZeroOrMore,
             Some("places".into()),
         )
-        .theme(ErDiagramTheme { fk: "REF", ..Default::default() })
+        .theme(ErDiagramTheme {
+            fk: "REF",
+            ..Default::default()
+        })
         .emphasize_entity("ORDER", Style::new().fg(Color::LightCyan))
         .emphasize_attribute("ORDER", "customer_id", Style::new().bold().underline())
         .entity_style(Style::new().fg(Color::LightYellow))
@@ -506,8 +521,16 @@ fn state_tab(ctx: &Context<DiagramShowcase>) -> Element {
         .transition("Processing", "Retry?", Some("done".into()))
         .transition("Retry?", "Processing", Some("retry".into()))
         .end_from("Retry?")
-        .theme(StateDiagramTheme { choice: '?', ..Default::default() })
-        .current_state(ctx.state.current_state.as_ref().map_or("Idle", |s| s.id.as_ref()))
+        .theme(StateDiagramTheme {
+            choice: '?',
+            ..Default::default()
+        })
+        .current_state(
+            ctx.state
+                .current_state
+                .as_ref()
+                .map_or("Idle", |s| s.id.as_ref()),
+        )
         .on_state_activate(ctx.link().callback(AppMsg::EnterState))
         .state_style(Style::new().fg(Color::LightGreen))
         .edge_style(Style::new().fg(Color::Gray))

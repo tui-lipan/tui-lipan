@@ -5,7 +5,7 @@ use tui_lipan::{
 
 struct Change {
     view: fn(bool) -> Element,
-    initial: (bool,bool),
+    initial: (bool, bool),
 }
 
 impl Component for Change {
@@ -43,17 +43,17 @@ impl Component for Change {
 }
 
 fn assert_update(view: fn(bool) -> Element, setup: &[AutomationStep]) {
-    let mount = |initial,w,h| {
+    let mount = |initial, w, h| {
         let mut session = AutomationSession::new(
             Change { view, initial },
-            AutomationOptions::default().viewport(w,h),
+            AutomationOptions::default().viewport(w, h),
         )
         .unwrap();
         session.execute_all(setup.iter().cloned()).unwrap();
         session
     };
-    let mut live = mount((false,false),50,10);
-    let fresh = mount((true,false),50,10);
+    let mut live = mount((false, false), 50, 10);
+    let fresh = mount((true, false), 50, 10);
     assert_ne!(
         live.snapshot().frame,
         fresh.snapshot().frame,
@@ -63,7 +63,7 @@ fn assert_update(view: fn(bool) -> Element, setup: &[AutomationStep]) {
     let compare = |live: &AutomationSession<Change>, fresh: &AutomationSession<Change>| {
         let a = live.snapshot();
         let b = fresh.snapshot();
-        assert_eq!(a.frame.viewport,b.frame.viewport);
+        assert_eq!(a.frame.viewport, b.frame.viewport);
         assert_eq!(a.frame.plain_text(), b.frame.plain_text());
         for (i, (actual, expected)) in a.frame.cells.iter().zip(&b.frame.cells).enumerate() {
             assert_eq!(actual, expected, "cell {i}");
@@ -71,13 +71,13 @@ fn assert_update(view: fn(bool) -> Element, setup: &[AutomationStep]) {
         assert_eq!(a.semantics.root, b.semantics.root);
     };
     compare(&live, &fresh);
-    for (step,theme,w,h) in [
-        (AutomationStep::resize(29, 7),false,29,7),
-        (AutomationStep::type_text("t"),true,29,7),
-        (AutomationStep::resize(50, 10),true,50,10),
+    for (step, theme, w, h) in [
+        (AutomationStep::resize(29, 7), false, 29, 7),
+        (AutomationStep::type_text("t"), true, 29, 7),
+        (AutomationStep::resize(50, 10), true, 50, 10),
     ] {
         live.execute(step).unwrap();
-        compare(&live, &mount((true,theme),w,h));
+        compare(&live, &mount((true, theme), w, h));
     }
 }
 
@@ -358,24 +358,47 @@ fn signed_sparkline_scales_before_downsampling() {
 
 #[test]
 fn pointer_geometry_reserves_the_formatted_value_width() {
-    use std::{cell::Cell,rc::Rc};
+    use std::{cell::Cell, rc::Rc};
     use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
 
     let result = Rc::new(Cell::new(-1.0));
     let slider_value = Rc::clone(&result);
     let progress_value = Rc::clone(&result);
     // 11 slider stops or 10 progress units. In each case x=5 means one half.
-    let slider = Slider::new(0.0).max(1.0).step(0.01)
-        .on_change(Callback::new(move |v| slider_value.set(v))).precision(3);
-    let progress = ProgressBar::new(0.0).show_percentage(true).draggable(true)
-        .on_change(Callback::new(move |e:ProgressEvent| progress_value.set(e.progress))).precision(2);
-    for (element,w) in [(slider,17),(progress,18)] {
+    let slider = Slider::new(0.0)
+        .max(1.0)
+        .step(0.01)
+        .on_change(Callback::new(move |v| slider_value.set(v)))
+        .precision(3);
+    let progress = ProgressBar::new(0.0)
+        .show_percentage(true)
+        .draggable(true)
+        .on_change(Callback::new(move |e: ProgressEvent| {
+            progress_value.set(e.progress)
+        }))
+        .precision(2);
+    for (element, w) in [(slider, 17), (progress, 18)] {
         let mut backend = tui_lipan::TestBackend::new(Still(element));
-        backend.set_viewport(Rect { x: 0, y: 0, w, h: 1 });
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w,
+            h: 1,
+        });
         backend.render();
-        for kind in [MouseKind::Down(MouseButton::Left),MouseKind::Up(MouseButton::Left)] {
-            backend.send_mouse(MouseEvent {x: 5, y: 0, kind, mods: KeyMods::NONE}).unwrap();
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    x: 5,
+                    y: 0,
+                    kind,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
         }
-        assert_eq!(result.replace(-1.0),0.5,"width {w}");
+        assert_eq!(result.replace(-1.0), 0.5, "width {w}");
     }
 }
