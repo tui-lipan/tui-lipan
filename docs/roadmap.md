@@ -56,9 +56,11 @@ export it as TOML and copy a working Rust example.
 
 A proposed `lipan dev` command would bring the explorer and inspector into a
 running app. Select a cell to see the owning widget, layout constraints,
-focus path and event handlers. Start with live theme reload. For code changes,
-prototype hot reload with an explicit way for apps to preserve state. Let a
-developer save an input sequence and replay it as a regression test.
+focus path and event handlers. Integrate the existing
+[theme watcher](styling.md#theme-hot-reload-feature-theme-reload) and
+prototype hot reload for code changes with an explicit way for apps to
+preserve state. Let a developer save an input sequence in the inspector
+and replay it as a regression test.
 
 ### Large tables and live streams
 
@@ -74,9 +76,10 @@ measurements so a small update stays small as the data set grows.
 
 ### Performance diagnostics
 
-Expand the existing frame statistics into a per-component view of updates,
-layout and drawing. A developer investigating a slow keystroke should be
-able to identify the component that rebuilt, the reason and the cost.
+DevTools already identifies the [slowest component views](perf.md#view-timings-and-tracing).
+Connect those timings to the event that caused each update and show the
+time spent on layout and drawing. A developer investigating a slow keystroke
+should be able to trace it through to the frame that appeared on screen.
 Use [repeatable benchmarks](perf.md) to catch regressions in CI.
 
 ## Later
