@@ -291,6 +291,9 @@ pub struct TextArea {
     pub(crate) on_focus: Option<Callback<()>>,
     pub(crate) on_blur: Option<Callback<()>>,
     pub(crate) newline_binding: Option<TextAreaNewlineBinding>,
+    pub(crate) indent_selection: bool,
+    pub(crate) auto_indent: bool,
+    pub(crate) line_comment: Option<Arc<str>>,
     pub(crate) tab_width: u8,
     pub(crate) insert_tab: bool,
     /// Display width of a literal `\t` character. Tab advances to the next
@@ -422,6 +425,9 @@ impl Default for TextArea {
             on_focus: None,
             on_blur: None,
             newline_binding: None,
+            indent_selection: false,
+            auto_indent: false,
+            line_comment: None,
             tab_width: 0,
             insert_tab: false,
             tab_display_width: 8,
@@ -462,6 +468,18 @@ impl Default for TextArea {
     }
 }
 
+/// Task-specific settings applied by [`TextArea::preset`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TextAreaPreset {
+    /// Wrapped prose, no gutter, Tab traverses focus.
+    Prose,
+    /// Numbered, unwrapped source, four-space indentation and automatic indentation.
+    Code,
+    /// Read-only, numbered, wrapped source with selectable text.
+    Review,
+}
+
 impl TextArea {
     /// Create a new text area.
     pub fn new(value: impl Into<Arc<str>>) -> Self {
@@ -487,6 +505,29 @@ impl TextArea {
     pub fn placeholder(mut self, placeholder: impl Into<Arc<str>>) -> Self {
         self.placeholder = Some(placeholder.into());
         self
+    }
+
+    /// Apply a group of settings in builder order. Later setters take precedence.
+    /// Leaves the value, callbacks, styling, syntax and Vim configuration intact.
+    pub fn preset(self, preset: TextAreaPreset) -> Self {
+        let code = preset == TextAreaPreset::Code;
+        self.read_only(preset == TextAreaPreset::Review)
+            .line_numbers(preset != TextAreaPreset::Prose)
+            .wrap(!code)
+            .scrollbar(true)
+            .h_scrollbar(code)
+            .insert_tab(false)
+            .tab_width(if code { 4 } else { 0 })
+            .tab_display_width(if code { 4 } else { 8 })
+            .indent_selection(code)
+            .auto_indent(code)
+    }
+
+    /// Set a controlled cursor in the current value and clear selection. Lines
+    /// and Unicode scalar columns are zero-based and clamp to the document.
+    pub fn go_to_position(self, position: crate::TextPosition) -> Self {
+        let byte = crate::LineIndex::new(&self.value).position_to_byte(&self.value, position);
+        self.cursor(byte).anchor(None)
     }
 
     /// Set cursor position.
@@ -1040,6 +1081,28 @@ impl TextArea {
     /// Override app-level newline key policy for this `TextArea` only.
     pub fn newline_binding(mut self, binding: TextAreaNewlineBinding) -> Self {
         self.newline_binding = Some(binding);
+        self
+    }
+
+    /// Use Tab to indent selected logical lines and Shift+Tab to outdent.
+    /// Enable space or tab indentation with [`Self::tab_width`] or [`Self::insert_tab`].
+    pub fn indent_selection(mut self, enabled: bool) -> Self {
+        self.indent_selection = enabled;
+        self
+    }
+
+    /// Carry leading spaces and tabs across an editor newline.
+    pub fn auto_indent(mut self, enabled: bool) -> Self {
+        self.auto_indent = enabled;
+        self
+    }
+
+    /// Enable Ctrl+/ to toggle comments on touched lines. Pass a marker
+    /// such as `//` or `#` without whitespace. An empty marker disables it.
+    pub fn line_comment(mut self, marker: impl Into<Arc<str>>) -> Self {
+        let marker = marker.into();
+        self.line_comment =
+            (!marker.is_empty() && !marker.contains(char::is_whitespace)).then_some(marker);
         self
     }
 

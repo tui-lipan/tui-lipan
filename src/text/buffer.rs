@@ -750,7 +750,7 @@ impl TextBufferCore {
 
     // ── Edit recording ───────────────────────────────────────────────────
 
-    fn record_edit(&mut self, edit: TextEdit) -> &TextEditEvent {
+    pub(super) fn record_edit(&mut self, edit: TextEdit) -> &TextEditEvent {
         let event = self.last_edit.insert(TextEditEvent::from(&edit));
         self.last_restored_metadata =
             edit.apply_to(&mut self.text, &mut self.cursor, &mut self.anchor);

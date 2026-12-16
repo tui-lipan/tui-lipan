@@ -267,7 +267,7 @@ pub(crate) fn render_hex_area(
 
 struct HexFormatRowArgs<'a> {
     row: usize,
-    bytes: &'a [u8],
+    bytes: &'a crate::HexBuffer,
     bytes_per_row: usize,
     show_offsets: bool,
     show_ascii: bool,

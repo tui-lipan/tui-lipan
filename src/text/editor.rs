@@ -1,5 +1,7 @@
 //! Multi-line text editor with selection support.
 
+mod lines;
+
 use crate::clipboard::ImageContent;
 use crate::core::event::KeyEvent;
 use crate::text::buffer::{
@@ -543,25 +545,25 @@ impl TextEditor {
 
     /// Move to the start of the text, clearing selection.
     pub fn move_buffer_home(&mut self) -> bool {
-        self.move_to_buffer_edge(0)
+        self.move_to_byte(0)
     }
 
     /// Move to the end of the text, clearing selection.
     pub fn move_buffer_end(&mut self) -> bool {
-        self.move_to_buffer_edge(self.core.text.len())
+        self.move_to_byte(self.core.text.len())
     }
 
     /// Extend the selection to the start of the text.
     pub fn select_buffer_home(&mut self) -> bool {
-        self.select_to_buffer_edge(0)
+        self.select_to_byte(0)
     }
 
     /// Extend the selection to the end of the text.
     pub fn select_buffer_end(&mut self) -> bool {
-        self.select_to_buffer_edge(self.core.text.len())
+        self.select_to_byte(self.core.text.len())
     }
 
-    fn move_to_buffer_edge(&mut self, target: usize) -> bool {
+    fn move_to_byte(&mut self, target: usize) -> bool {
         self.core.normalize_cursor_and_anchor();
         let changed = self.core.cursor != target || self.core.anchor.is_some();
         self.core.anchor = None;
@@ -569,7 +571,7 @@ impl TextEditor {
         changed
     }
 
-    fn select_to_buffer_edge(&mut self, target: usize) -> bool {
+    fn select_to_byte(&mut self, target: usize) -> bool {
         self.core.normalize_cursor_and_anchor();
         if self.core.cursor == target {
             return false;

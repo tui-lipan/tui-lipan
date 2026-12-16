@@ -90,14 +90,14 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `KeyCapture` | Invisible focus target that hands every key to one handler |
 | `Hyperlink` | Clickable text link with keyboard activation |
 | `Input` | Single-line text field |
-| `TextArea` | Multi-line editor; Vim modal editing, syntax highlighting, images, custom inline sentinels (payloads, ids, snapshots) |
-| `DiffView` | Diff viewer with source line navigation and scrollable inline blocks (feature: `diff-view`) |
+| `TextArea` | Multi-line editor with presets, block indentation, position jumps, Vim, syntax, images and sentinels |
+| `DiffView` | Diff viewer with source navigation and an optional shared scroll viewport for inline blocks (feature: `diff-view`) |
 | `Checkbox` | Toggle with indeterminate state |
 | `Radio` | Radio button group |
 | `Select` | Dropdown that fits up to eight options by default |
 | `ComboBox` | Searchable dropdown that resizes as you type |
 | `MultiSelect` | List with multi-row selection via space toggle |
-| `HexArea` | Hex/ASCII binary data viewer with cursor navigation |
+| `HexArea` | Hex/ASCII viewer and binary editor with shared deltas and bounded history |
 | `Slider` | Numeric slider with step-aware precision and gradients |
 | `DatePicker` | Calendar date picker |
 

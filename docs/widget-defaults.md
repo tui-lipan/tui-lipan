@@ -264,6 +264,9 @@ Source: `src/widgets/text_area/mod.rs` (`TextArea`).
 | `on_focus` | `None` |
 | `on_blur` | `None` |
 | `newline_binding` | `None` |
+| `indent_selection` | `false` |
+| `auto_indent` | `false` |
+| `line_comment` | `None` |
 | `tab_width` | `0` |
 | `insert_tab` | `false` |
 | `tab_display_width` | `8` |
@@ -733,7 +736,9 @@ Source: `src/widgets/hex_area/mod.rs` (`HexArea`).
 
 | Field | Default initializer |
 |---|---|
-| `bytes` | `Arc::from([])` |
+| `bytes` | `HexBuffer::default()` |
+| `history_bytes` | `64 * 1024` |
+| `on_delta` | `None` |
 | `cursor` | `0` |
 | `anchor` | `None` |
 | `read_only` | `true` |

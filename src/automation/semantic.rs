@@ -25,6 +25,8 @@ pub enum SemanticRole {
     TextBox,
     /// Multi-line text editor.
     TextArea,
+    /// Binary viewer or editor.
+    HexArea,
     /// Checkbox.
     Checkbox,
     /// Group of radio options.
@@ -1346,6 +1348,7 @@ fn role_for_node(node: &Node) -> SemanticRole {
         NodeKind::Button(_) => SemanticRole::Button,
         NodeKind::Input(_) => SemanticRole::TextBox,
         NodeKind::TextArea(_) => SemanticRole::TextArea,
+        NodeKind::HexArea(_) => SemanticRole::HexArea,
         NodeKind::Checkbox(_) => SemanticRole::Checkbox,
         NodeKind::List(_) => SemanticRole::List,
         NodeKind::Table(_) => SemanticRole::Table,
@@ -1463,6 +1466,7 @@ fn is_read_only_node(node: &Node) -> bool {
     match &node.kind {
         NodeKind::Input(input) => input.read_only,
         NodeKind::TextArea(text_area) => text_area.read_only,
+        NodeKind::HexArea(hex) => !hex.editable(),
         NodeKind::DocumentView(_) => true,
         #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(_) => true,
@@ -1530,6 +1534,17 @@ fn value_for_node(node: &Node) -> Option<SemanticValue> {
                 crate::DropInsertion::After => "Insert after",
             })
         }),
+        NodeKind::HexArea(hex) => {
+            let len = hex.bytes.len();
+            let mut summary = format!("{len} bytes");
+            if len > 0 {
+                summary.push_str(&format!(", offset {}", hex.cursor));
+                if let Some(anchor) = hex.anchor {
+                    summary.push_str(&format!(", {} selected", anchor.abs_diff(hex.cursor) + 1));
+                }
+            }
+            Some(SemanticValue::public(summary))
+        }
         NodeKind::Slider(slider) => Some(SemanticValue::public(slider.value.to_string())),
         NodeKind::ProgressBar(progress) => {
             Some(SemanticValue::public(progress.progress.to_string()))
@@ -1975,6 +1990,7 @@ fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
         NodeKind::ProgressBar(progress) if progress.on_change.is_some() => {
             actions.push(SemanticAction::SetValue);
         }
+        NodeKind::HexArea(hex) if hex.on_scroll.is_some() => actions.push(SemanticAction::Scroll),
         NodeKind::Checkbox(_) => actions.push(SemanticAction::Toggle),
         NodeKind::ScrollView(_)
         | NodeKind::DocumentView(_)

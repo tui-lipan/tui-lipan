@@ -1,15 +1,17 @@
-use std::sync::Arc;
-
 use crate::callback::{Callback, KeyHandler};
 use crate::core::node::{NodeKind, WidgetNode};
 use crate::style::{BorderStyle, Padding, Style, StyleSlot, Theme, ThemeRole};
 use crate::widgets::ScrollEvent;
 
-use super::{HexArea, HexAreaChangeEvent, HexAreaCursorEvent, HexAreaEditEvent};
+use super::{
+    HexArea, HexAreaChangeEvent, HexAreaCursorEvent, HexAreaDeltaEvent, HexAreaEditEvent, HexBuffer,
+};
 
 #[derive(Clone)]
 pub struct HexAreaNode {
-    pub bytes: Arc<[u8]>,
+    pub bytes: HexBuffer,
+    pub history_bytes: usize,
+    pub on_delta: Option<Callback<HexAreaDeltaEvent>>,
     pub cursor: usize,
     pub anchor: Option<usize>,
     pub read_only: bool,
@@ -40,6 +42,12 @@ pub struct HexAreaNode {
     pub on_scroll: Option<Callback<ScrollEvent>>,
     pub pending_high_nibble: Option<u8>,
     pub on_key: Option<KeyHandler>,
+}
+
+impl HexAreaNode {
+    pub(crate) fn editable(&self) -> bool {
+        !self.read_only && (self.on_delta.is_some() || self.on_change.is_some())
+    }
 }
 
 impl WidgetNode for HexAreaNode {
@@ -75,6 +83,8 @@ impl From<HexArea> for HexAreaNode {
     fn from(value: HexArea) -> Self {
         Self {
             bytes: value.bytes,
+            history_bytes: value.history_bytes,
+            on_delta: value.on_delta,
             cursor: value.cursor,
             anchor: value.anchor,
             read_only: value.read_only,

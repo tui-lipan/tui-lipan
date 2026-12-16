@@ -92,11 +92,12 @@ The layout uses two columns in wider terminals and a scrollable single column in
 | `inputs` | Single-line and multi-line inputs: username, password, search, bio |
 | `drag_drop_kanban` | Generic `DragSource` / `DropTarget` kanban board with preview and cancel |
 | `sidebar_tabs` | Rich vertical sidebar tabs composed from primitives: label + description + status spinner per item, drag to reorder with insertion indicator |
+| `code_editor` | Code preset, Ctrl+G position prompt, multi-line indentation, comments and undo |
 | `text_area` | `TextArea` editor paired with read-only viewer: scroll, selection, line numbers, Vim modal editing |
 | `text_area_sentinels` | `TextArea` sentinels: `@` file picker tokens, stash/restore snapshots |
 | `text_area_virtual_text` | `TextArea` virtual text: inline inlay hints and end-of-line diagnostics absent from the buffer |
 | `multi_select` | `MultiSelect`: space toggle, enter commit |
-| `hex_area` | `HexArea`: binary editing, cursor, selection, scroll |
+| `hex_area` | `HexArea` with shared binary deltas, cursor, selection and scrolling |
 
 ---
 

@@ -230,6 +230,7 @@ fn parse_role(role: &str, step: &str) -> std::result::Result<SemanticRole, Autom
         "button" => SemanticRole::Button,
         "text-box" => SemanticRole::TextBox,
         "text-area" => SemanticRole::TextArea,
+        "hex-area" => SemanticRole::HexArea,
         "checkbox" => SemanticRole::Checkbox,
         "radio" => SemanticRole::Radio,
         "radio-group" => SemanticRole::RadioGroup,

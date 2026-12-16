@@ -242,7 +242,8 @@ pub use graph::{Graph, GraphDirection, GraphLayout, GraphNode, GraphNodeEvent, G
 pub use grid::{Grid, GridItem, GridProps};
 pub use heatmap::{Heatmap, HeatmapCellMode, HeatmapLegendWidth};
 pub use hex_area::{
-    HexArea, HexAreaChangeEvent, HexAreaCursorEvent, HexAreaEditEvent, HexAreaEditKind,
+    HexArea, HexAreaChangeEvent, HexAreaCursorEvent, HexAreaDeltaEvent, HexAreaEditEvent,
+    HexAreaEditKind, HexBuffer,
 };
 pub(crate) use hex_area::{HexAreaPointerHitArgs, pointer_hit};
 pub use hyperlink::{Hyperlink, HyperlinkEvent};
@@ -357,10 +358,11 @@ pub use text_area::{
     TextAreaColorLines, TextAreaColorStrategy, TextAreaCursorMetrics, TextAreaDecoration,
     TextAreaDecorationKind, TextAreaEvent, TextAreaGutter, TextAreaGutterColumn,
     TextAreaGutterSign, TextAreaImageMode, TextAreaLineNumberMode, TextAreaMetrics,
-    TextAreaPasteEvent, TextAreaSentinel, TextAreaSentinelClickEvent, TextAreaSentinelClickKind,
-    TextAreaSnapshot, TextAreaStateChangeEvent, TextAreaStateChangeReason, TextAreaVimConfig,
-    TextAreaVimCurrentLineHighlight, TextAreaVimKeyBinding, TextAreaVimKeymap, TextAreaVimMode,
-    TextAreaVirtualText, VirtualTextPlacement, insert_sentinel,
+    TextAreaPasteEvent, TextAreaPreset, TextAreaSentinel, TextAreaSentinelClickEvent,
+    TextAreaSentinelClickKind, TextAreaSnapshot, TextAreaStateChangeEvent,
+    TextAreaStateChangeReason, TextAreaVimConfig, TextAreaVimCurrentLineHighlight,
+    TextAreaVimKeyBinding, TextAreaVimKeymap, TextAreaVimMode, TextAreaVirtualText,
+    VirtualTextPlacement, insert_sentinel,
 };
 pub(crate) use text_area::{
     TEXT_AREA_LAYER_PRIORITY_CURRENT_SEARCH, TEXT_AREA_LAYER_PRIORITY_SEARCH,

@@ -402,7 +402,15 @@ fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
 
 ## TextArea
 
-Multi-line text editor.
+Multi-line text editor. Start with `TextArea::bound(&editor).preset(TextAreaPreset::Code)`
+for source editing. Wire `on_change` to apply the event to the bound editor.
+The [presets](../enums.md#textareapreset) also cover prose and read-only review.
+Apply overrides after the preset, including any custom gutter. With no preset,
+Tab still traverses focus and Enter follows the configured newline binding.
+
+Run `cargo run --example code_editor` to try a one-based Ctrl+G line and column
+prompt, block indentation and line comments. The [editor commands](../text-editing.md#logical-lines-and-positions)
+use zero-based coordinates.
 
 > **Cursor and state:** `TextArea::new(value)` is the normal path — store a plain `String` in component state and update it from `on_change`. The runtime preserves cursor position and selection across rerenders, and moves the cursor to the end when your app replaces the value externally. Use `TextArea::bound(&state)` (or `.bind(&state)`) with a `TextEditor` state bundle when your app needs to own, inspect, or drive cursor and selection directly.
 
@@ -410,6 +418,8 @@ Multi-line text editor.
 |------|------|-------------|
 | *(constructor)* | `impl Into<Arc<str>>` | `TextArea::new(value)` — current text (cursor preserved by the runtime) |
 | *(constructor)* | `&TextEditor` | `TextArea::bound(state)` — controlled value, cursor, and anchor from state |
+| `preset` | `TextAreaPreset` | Apply Prose, Code or Review settings in builder order |
+| `go_to_position` | `TextPosition` | Resolve line and scalar column in the current value, control the cursor and clear selection |
 | `.bind(state)` | `&TextEditor` | Apply controlled cursor, anchor, and value from state onto an existing `TextArea` |
 | `value` | `impl Into<Arc<str>>` | Current text value |
 | `cursor` | `usize` | Controlled byte cursor position |
@@ -457,7 +467,7 @@ Multi-line text editor.
 | `on_sentinel_event` | `Callback<Vec<SentinelEvent>>` | Lifecycle events with stable ids (e.g. `Deleted`) |
 | `on_sentinel_click` | `Callback<TextAreaSentinelClickEvent>` | Fires when an inline image or custom sentinel placeholder is clicked |
 | `decorations` | `Vec<TextAreaDecoration>` | Byte-range overlays for ranges, whole lines, and underline markers |
-| `virtual_texts` | `Vec<TextAreaVirtualText>` | Non-editable inline inlay hints and EOL diagnostics |
+| `virtual_text` / `virtual_texts` | `TextAreaVirtualText` / `impl IntoIterator<Item = TextAreaVirtualText>` | Non-editable inline inlay hints and EOL diagnostics |
 | `gutter` | `TextAreaGutter` | Compose line numbers, signs, and custom gutter columns |
 | `key_interceptor` | `KeyHandler` | Runs before text editing |
 | `on_scroll` | `Callback<ScrollEvent>` | Scroll event with metrics |
@@ -477,6 +487,9 @@ Multi-line text editor.
 | `focusable` | `bool` | Accept keyboard focus; mouse selection and copy shortcuts still work when false |
 | `tab_stop` | `bool` | Include in sequential Tab traversal (default: `true`) |
 | `on_focus` / `on_blur` | `Callback<()>` | Focus gained / lost |
+| `indent_selection` | `bool` | Enable line indentation for Tab with a selection and outdent for Shift+Tab when space or tab insertion is enabled |
+| `auto_indent` | `bool` | Carry the current indentation into a new line |
+| `line_comment` | `impl Into<Arc<str>>` | Set a marker such as `//` for Ctrl+/. Empty or whitespace-containing markers disable the shortcut |
 | `tab_width` | `u8` | Insert spaces to the next column multiple when Tab is pressed; `0` disables |
 | `insert_tab` | `bool` | Insert a literal tab character instead of moving focus |
 | `tab_display_width` | `u8` | Display width of literal tab characters (default: `8`) |
@@ -520,8 +533,7 @@ frame, missing keys, and unkeyed text areas return `None`.
 `TextArea::decoration` / `decorations` accept byte-range
 `TextAreaDecoration`s. `Range`, `WholeLine`, and `Underline` styles render
 through the normal overlay path before selection; `Underline` also enables the
-underline modifier automatically. The old `TextAreaDecorationKind::VirtualText`
-variant is a deprecated no-op; use dedicated virtual text entries instead.
+underline modifier automatically. Virtual text has its own builders.
 
 `TextArea::virtual_text` / `virtual_texts` accept `TextAreaVirtualText` for
 non-editable inlay hints and diagnostics. `VirtualTextPlacement::Inline` inserts
@@ -529,9 +541,14 @@ styled columns before the anchor byte and shifts later visual columns without
 changing the buffer. A cursor at the anchor renders after the inline virtual
 text, while mouse clicks inside the virtual columns clamp to the anchor byte.
 `VirtualTextPlacement::Eol` appends styled text after the logical line's final
-visual row and does not participate in wrapping. `TextAreaMetrics.position`
-stays buffer-based for LSP round-tripping; cursor `rect` values include inline
-virtual width.
+visual row and does not participate in wrapping. Inline hints consume wrap
+width. `TextAreaCursorMetrics::position` stays buffer-based while its `rect`
+includes inline width. Selection, undo and clipboard text omit virtual content.
+A sentinel occupies a real character in the value even when its label spans
+many cells. Anchor a hint at the sentinel's starting byte to place it before
+the label, or immediately after that character to place it after the label.
+Recompute hint anchors after source edits. See `text_area_virtual_text` and
+`text_area_sentinels` in the [examples](../examples.md).
 
 Use `TextAreaGutter::new().line_numbers(...).signs(...)` with
 `TextArea::gutter` to compose line numbers with sign/custom columns. Existing
@@ -803,6 +820,21 @@ and line numbers. Repetitive files can have several valid alignments, so
 prefer source line numbers over rendered row indices for saved annotations.
 
 
+**Choose the vertical scroll owner first.**
+
+- For a bounded diff without inline blocks, set a height on `DiffView`.
+  Its panes own scrolling. Feed `on_scroll` offsets back through `scroll_offset`
+  to synchronize split panes. An explicit offset wins over `scroll_to_anchor`,
+  which wins over `scroll_to_hunk` when the anchor resolves. Drop the offset
+  when restoring a source anchor after resizing or changing modes.
+- Any supplied inline blocks force a direct `Element` to `Length::Auto`,
+  even with an explicit height or no matching anchor. For a bounded review,
+  call `.into_scroll_view().height(Length::Px(20))`. The returned `ScrollView`
+  owns vertical targets, scrollbar and scroll callbacks. Use `reveal_key` for
+  comments. Unwrapped panes retain independent horizontal scrolling.
+- A wrapped diff with its vertical scrollbar off and the default flexible
+  backend height also sizes to content unless you set an explicit height.
+
 Diff viewer with pluggable backends:
 
 - `DiffViewBackend::TextArea` (default) - supports editable mode
@@ -813,7 +845,13 @@ Backend selection rules:
 - Explicit `.backend(...)` always wins.
 - If backend is not set explicitly, calling `.document_view(...)` switches to `DocumentView`.
 - If backend is not set explicitly, calling `.text_area(...)` switches to `TextArea`.
-- Outer `DiffView` sizing inherits the active backend's `width`/`height` unless you override it with `.width(...)` / `.height(...)`.
+- The outer diff inherits backend dimensions unless overridden or auto-sized as described above.
+- `.text_area(...)` reuses a configuration per pane or segment, including editor
+  settings and callbacks. The diff supplies the rendered text, source gutter,
+  coloring and read-only state. `.editable(true)` requires a configured
+  `TextArea::on_change` for editing. Its byte offsets refer to the rendered pane,
+  which can include prefixes and padding. For edits to the original source,
+  bind a separate editor and [update a DiffDocument](#live-diffs-in-an-editor).
 - Pane borders are rendered by internal `Frame` wrappers, not by inner `TextArea`/`DocumentView` borders.
 
 `DiffData` compares text with the same algorithm on native and web hosts. It skips
@@ -843,7 +881,7 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `backend` | `DiffViewBackend` | `TextArea` (default) or `DocumentView` |
 | `editable` | `bool` | Enable editing (TextArea backend only) |
 | `width` | `Length` | Override outer diff view width (otherwise inherit active backend width) |
-| `height` | `Length` | Override outer diff view height (otherwise inherit active backend height) |
+| `height` | `Length` | Override pane viewport height or set the initial height for `into_scroll_view()`. Direct inline content stays auto-height |
 | `wrap` | `bool` | Apply wrapping to both backends |
 | `line_numbers` | `bool` | Toggle line numbers in both backends |
 | `min_line_number_width` | `u8` | Minimum gutter digits in both backends |
@@ -867,8 +905,8 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `base_color_strategy` | `impl TextAreaColorStrategy` | Syntax strategy applied beneath diff styling in both backends |
 | `language` | `impl Into<Arc<str>>` | Language hint for the strategy |
 | `theme` | `impl Into<Arc<str>>` | Syntax theme name for strategies such as Syntect |
-| `text_area` | `TextArea` | Pre-configured TextArea for scroll/border/wrap settings |
-| `document_view` | `DocumentView` | Pre-configured DocumentView for scroll/border/wrap settings |
+| `text_area` | `TextArea` | Base TextArea for pane settings and callbacks |
+| `document_view` | `DocumentView` | Base DocumentView for pane settings and callbacks |
 | `scroll_offset` | `usize` | Controlled scroll offset (applies to rendered pane(s)) |
 | `scroll_to_hunk` | `usize` | Scroll rendered pane(s) to a zero-based parsed patch hunk index; resolved after trim/context collapse and before backend wrap layout |
 | `scroll_to_anchor` | `DiffLineAnchor` | Scroll rendered pane(s) to a source line, such as `DiffScrollEvent::anchor`, to keep the position when the mode or width changes |
@@ -1437,11 +1475,30 @@ marker-column alignment.
 
 ## HexArea
 
-Hex/ASCII binary data viewer with keyboard cursor navigation.
+Hex/ASCII viewer and controlled binary editor. It starts read-only.
+Enable editing with `read_only(false)` and choose an output callback.
+
+- **Shared buffer** — keep a `HexBuffer` in state, pass a clone to `buffer`,
+  and store `event.buffer`, `event.cursor` and `event.anchor` from `on_delta`.
+  Each event carries one byte edit in the applied direction, including undo
+  and redo. Use `get` for random access, `chunks` for streaming and `snapshot`
+  for explicit contiguous output. See `cargo run --example hex_area`.
+- **Contiguous bytes** — `HexArea::new(bytes)` and `on_change` still work.
+  Each edit, undo and redo requests a complete `Arc<[u8]>`, even if `on_delta`
+  is also set. This costs O(document length) per operation. Retaining those
+  events keeps old buffers alive independently of the undo budget.
+
+Use `on_cursor_change` for keyboard and mouse navigation with either path.
+The editor operates on in-memory documents. For multi-MiB data use shared
+versions and consult the [10 MiB probe](../perf.md#binary-editing). A change
+to the supplied bytes outside the edit sequence resets undo and redo. Each
+nibble is one history step. Starting a new edit discards redo.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `bytes` | `Arc<[u8]>` | **Constructor** - byte buffer to render |
+| `bytes` | `impl Into<Arc<[u8]>>` | **Constructor** or setter for contiguous input |
+| `buffer` | `HexBuffer` | Shared input, including a previous delta's version |
+| `history_bytes` | `usize` | Combined undo and redo record budget, default 65,536 bytes. Zero disables replay. Excludes the live buffer and allocation overhead |
 | `cursor` | `usize` | Controlled cursor byte index |
 | `anchor` | `Option<usize>` | Optional selection anchor byte index |
 | `read_only` | `bool` | Read-only mode flag |
@@ -1469,8 +1526,9 @@ Hex/ASCII binary data viewer with keyboard cursor navigation.
 | `on_focus` / `on_blur` | `Callback<()>` | Focus gained / lost |
 | `disabled` | `bool` | Disable interaction |
 | `on_cursor_change` | `Callback<HexAreaCursorEvent>` | Emits on cursor movement (keyboard/mouse) |
-| `on_change` | `Callback<HexAreaChangeEvent>` | Emits updated bytes after edits |
-| `on_edit` | `Callback<HexAreaEditEvent>` | Emits per-edit metadata (replace/insert/delete) |
+| `on_delta` | `Callback<HexAreaDeltaEvent>` | Shared document, applied edit, cursor and anchor |
+| `on_change` | `Callback<HexAreaChangeEvent>` | Contiguous bytes, cursor and anchor |
+| `on_edit` | `Callback<HexAreaEditEvent>` | Observe direct edits and cancellation only. Replay is available through `on_delta` |
 | `on_scroll` | `Callback<ScrollEvent>` | Emits desired row offset during navigation/wheel scrolling |
 | `on_key` | `KeyHandler` | Custom key handler fallback |
 
@@ -1491,7 +1549,8 @@ Interaction notes:
 - `after: Option<u8>`
 - `kind: HexAreaEditKind`
 
-Edit keys (when `read_only(false)` and `on_change` is set):
+Editing supports the following keys with either output callback.
+
 - Hex digits (`0-9`, `a-f`) replace bytes in two-keystroke nibble mode
 - `Insert` inserts `0x00` at cursor
 - `Delete` removes byte at cursor

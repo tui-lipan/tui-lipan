@@ -1,9 +1,11 @@
 //! Hex area widget.
 
+mod buffer;
 mod layout;
 mod node;
 mod reconcile;
 
+pub use buffer::HexBuffer;
 pub use layout::measure_hex_area;
 pub use node::HexAreaNode;
 pub use reconcile::reconcile_hex_area;
@@ -75,10 +77,26 @@ pub struct HexAreaEditEvent {
     pub kind: HexAreaEditKind,
 }
 
-/// Hex/ASCII binary data viewer.
+/// A single applied change, including undo, redo and nibble cancellation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HexAreaDeltaEvent {
+    /// Applied change in the direction of the operation.
+    pub edit: HexAreaEditEvent,
+    /// Updated shared document for the next render.
+    pub buffer: HexBuffer,
+    /// Updated byte index.
+    pub cursor: usize,
+    /// Updated selection anchor.
+    pub anchor: Option<usize>,
+}
+
+/// Hex/ASCII binary viewer and controlled editor.
 #[derive(Clone)]
 pub struct HexArea {
-    pub(crate) bytes: Arc<[u8]>,
+    pub(crate) bytes: HexBuffer,
+    pub(crate) history_bytes: usize,
+    pub(crate) on_delta: Option<Callback<HexAreaDeltaEvent>>,
     pub(crate) cursor: usize,
     pub(crate) anchor: Option<usize>,
     pub(crate) read_only: bool,
@@ -115,7 +133,9 @@ pub struct HexArea {
 impl Default for HexArea {
     fn default() -> Self {
         Self {
-            bytes: Arc::from([]),
+            bytes: HexBuffer::default(),
+            history_bytes: 64 * 1024,
+            on_delta: None,
             cursor: 0,
             anchor: None,
             read_only: true,
@@ -155,14 +175,35 @@ impl HexArea {
     /// Create a new hex area.
     pub fn new(bytes: impl Into<Arc<[u8]>>) -> Self {
         Self {
-            bytes: bytes.into(),
+            bytes: HexBuffer::new(bytes),
             ..Self::default()
         }
     }
 
     /// Set bytes to render.
     pub fn bytes(mut self, bytes: impl Into<Arc<[u8]>>) -> Self {
-        self.bytes = bytes.into();
+        self.bytes = HexBuffer::new(bytes);
+        self
+    }
+
+    /// Render a shared document without flattening it.
+    pub fn buffer(mut self, buffer: HexBuffer) -> Self {
+        self.bytes = buffer;
+        self
+    }
+
+    /// Limit combined undo and redo records in bytes (64 KiB by default).
+    /// Zero disables history. The live document and allocator overhead are excluded.
+    pub fn history_bytes(mut self, bytes: usize) -> Self {
+        self.history_bytes = bytes;
+        self
+    }
+
+    /// Receive shared versions and individual deltas, including undo and redo.
+    /// Set `read_only(false)` and return the event's buffer, cursor and anchor
+    /// on the next render. No contiguous output is built unless `on_change` is set.
+    pub fn on_delta(mut self, cb: Callback<HexAreaDeltaEvent>) -> Self {
+        self.on_delta = Some(cb);
         self
     }
 
@@ -382,7 +423,7 @@ impl HexArea {
         self
     }
 
-    /// Set change callback.
+    /// Request contiguous output after each change. Costs O(document length) per edit.
     pub fn on_change(mut self, cb: Callback<HexAreaChangeEvent>) -> Self {
         self.on_change = Some(cb);
         self

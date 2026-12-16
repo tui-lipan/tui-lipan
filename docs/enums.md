@@ -1355,6 +1355,24 @@ Implicit rows are added as `Auto` when auto-flow runs out of space.
 | `squash_threshold` | `u16` | `28` | Viewport height to enter squashed mode |
 | `tiny_threshold` | `u16` | `21` | Viewport height to enter tiny mode |
 
+### `TextAreaPreset`
+
+`TextArea::preset` applies these settings in builder order. Each enables the
+vertical scrollbar and resets literal Tab insertion. Configure custom gutters,
+literal tabs and other overrides afterward. Syntax, Vim and callbacks remain
+independent.
+
+| Variant | Editing | Layout |
+| --- | --- | --- |
+| `Prose` | Editable, Tab traverses focus | Wrapped, no line numbers, eight-column literal tabs |
+| `Code` | Editable, four-space Tab stops, selection indentation and auto-indent | Unwrapped, numbered, horizontal scrolling, four-column literal tabs |
+| `Review` | Read-only, selectable | Wrapped, numbered, eight-column literal tabs |
+
+### `HexAreaEditKind`
+
+`Replace` supplies both byte values, `Insert` supplies only `after` and
+`Delete` supplies only `before`. See [binary edit events](events.md#hexareadeltaevent).
+
 ### `TextAreaNewlineBinding`
 
 | Variant | Enter key behavior |

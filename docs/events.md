@@ -905,6 +905,26 @@ Emitted by: `HexArea::on_change`
 ```rust
 pub struct HexAreaChangeEvent {
     pub bytes: Arc<[u8]>,
+    pub cursor: usize,
+    pub anchor: Option<usize>,
+}
+```
+
+### `HexAreaDeltaEvent`
+
+`HexArea::on_delta` emits this non-exhaustive event for each applied nibble,
+insertion, deletion, restoring cancellation, undo and redo. An undo of a
+deletion reports an insertion. Return the shared buffer and selection to the
+widget on the next render. Subscribing to `on_change` also requests a
+contiguous copy. `on_edit` remains an observer of direct edits only.
+
+```rust
+#[non_exhaustive]
+pub struct HexAreaDeltaEvent {
+    pub edit: HexAreaEditEvent,
+    pub buffer: HexBuffer,
+    pub cursor: usize,
+    pub anchor: Option<usize>,
 }
 ```
 
@@ -1254,7 +1274,8 @@ or receive a terminal mouse report.
 | Callback | Payload | When |
 |----------|---------|------|
 | `on_cursor_change` | `HexAreaCursorEvent` | Cursor movement |
-| `on_change` | `HexAreaChangeEvent` | Bytes modified |
+| `on_change` | `HexAreaChangeEvent` | Contiguous output after every change |
+| `on_delta` | `HexAreaDeltaEvent` | Applied edit and shared version including undo and redo |
 | `on_edit` | `HexAreaEditEvent` | Per-edit metadata |
 | `on_scroll` | `ScrollEvent` | Navigation/wheel scroll |
 | `on_key` | `KeyHandler` | Custom key handler |

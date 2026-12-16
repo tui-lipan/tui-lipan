@@ -1,11 +1,11 @@
 use tui_lipan::prelude::*;
-use tui_lipan::{HexArea, HexAreaChangeEvent, HexAreaCursorEvent, HexAreaEditEvent};
+use tui_lipan::{HexArea, HexAreaCursorEvent, HexAreaDeltaEvent, HexBuffer};
 
 struct HexAreaDemo;
 
 #[derive(Default)]
 struct State {
-    bytes: Vec<u8>,
+    bytes: HexBuffer,
     cursor: usize,
     anchor: Option<usize>,
     scroll_offset: usize,
@@ -15,8 +15,7 @@ struct State {
 #[derive(Clone, Debug)]
 enum Msg {
     Cursor(HexAreaCursorEvent),
-    Changed(HexAreaChangeEvent),
-    Edited(HexAreaEditEvent),
+    Changed(HexAreaDeltaEvent),
     Scrolled(ScrollEvent),
 }
 
@@ -28,7 +27,7 @@ impl Component for HexAreaDemo {
     fn create_state(&self, _props: &Self::Properties) -> Self::State {
         let bytes = (0u8..=255).collect::<Vec<_>>();
         State {
-            bytes,
+            bytes: HexBuffer::new(bytes),
             cursor: 0,
             anchor: None,
             scroll_offset: 0,
@@ -55,7 +54,8 @@ impl Component for HexAreaDemo {
                 VStack::new()
                     .gap(1)
                     .child(
-                        HexArea::new(ctx.state.bytes.clone())
+                        HexArea::default()
+                            .buffer(ctx.state.bytes.clone())
                             .cursor(ctx.state.cursor)
                             .anchor(ctx.state.anchor)
                             .scroll_offset(Some(ctx.state.scroll_offset))
@@ -66,8 +66,7 @@ impl Component for HexAreaDemo {
                             .uppercase_hex(true)
                             .height(Length::Flex(1))
                             .on_cursor_change(ctx.link().callback(Msg::Cursor))
-                            .on_change(ctx.link().callback(Msg::Changed))
-                            .on_edit(ctx.link().callback(Msg::Edited))
+                            .on_delta(ctx.link().callback(Msg::Changed))
                             .on_scroll(ctx.link().callback(Msg::Scrolled)),
                     )
                     .child(Text::new(format!(
@@ -90,12 +89,10 @@ impl Component for HexAreaDemo {
                 Update::render()
             }
             Msg::Changed(event) => {
-                ctx.state.bytes = event.bytes.to_vec();
+                ctx.state.bytes = event.buffer;
                 ctx.state.cursor = event.cursor;
                 ctx.state.anchor = event.anchor;
-                Update::render()
-            }
-            Msg::Edited(event) => {
+                let event = event.edit;
                 ctx.state.status = format!(
                     "Edit {:?} at {}: {:?} -> {:?}",
                     event.kind, event.index, event.before, event.after

@@ -91,6 +91,12 @@ Pixel artifacts are different: PNGs, recordings, and visual baselines capture
 what the user can see. They can contain sensitive text when the rendered widget
 does not mask it, so treat those artifacts as sensitive data.
 
+`SemanticRole::HexArea` (script role `hex-area`) exposes the byte count,
+current offset and selected byte count when applicable. It keeps the binary
+payload out of the semantic value. The control reports read-only when editing
+is disabled or neither output callback is set. Use focus and key events to
+edit, and configure `on_scroll` to expose scrolling.
+
 ## Selectors
 
 Selectors are explicit variants. They do not fall through to another strategy.

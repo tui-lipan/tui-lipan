@@ -1,124 +1,141 @@
 use std::collections::VecDeque;
-use std::sync::Arc;
 
-const DEFAULT_HISTORY_LIMIT: usize = 1000;
+use crate::{HexAreaCursorEvent, HexAreaDeltaEvent, HexAreaEditEvent, HexAreaEditKind, HexBuffer};
 
-#[derive(Clone)]
-struct HexSnapshot {
-    bytes: Arc<[u8]>,
-    cursor: usize,
-    anchor: Option<usize>,
-}
-
-impl HexSnapshot {
-    fn new(bytes: Arc<[u8]>, cursor: usize, anchor: Option<usize>) -> Self {
-        Self {
-            bytes,
-            cursor,
-            anchor,
-        }
-    }
+struct Record {
+    edit: HexAreaEditEvent,
+    before: HexAreaCursorEvent,
+    after: HexAreaCursorEvent,
 }
 
 #[derive(Default)]
 pub(crate) struct HexHistory {
-    current: Option<HexSnapshot>,
-    undo_stack: VecDeque<HexSnapshot>,
-    redo_stack: VecDeque<HexSnapshot>,
+    // Only the expected live version is needed to detect external replacements.
+    current: HexBuffer,
+    records: VecDeque<Record>,
+    applied: usize,
+    limit: usize,
+    contiguous: bool,
 }
 
 impl HexHistory {
-    pub(crate) fn new(bytes: Arc<[u8]>, cursor: usize, anchor: Option<usize>) -> Self {
-        Self {
-            current: Some(HexSnapshot::new(bytes, cursor, anchor)),
-            ..Self::default()
+    /// Returns true if an external replacement invalidated pending input.
+    pub(crate) fn sync_from(&mut self, bytes: &HexBuffer, budget: usize, contiguous: bool) -> bool {
+        self.contiguous = contiguous;
+        let changed = self.current != *bytes;
+        if changed {
+            self.current = bytes.clone();
+            self.records.clear();
+            self.applied = 0;
+        }
+        let limit = budget / size_of::<Record>();
+        if limit < self.limit {
+            // Keep the nearest undo steps, then the reachable redo prefix.
+            let drop = self.applied.saturating_sub(limit);
+            self.records.drain(..drop);
+            self.applied -= drop;
+            self.records.truncate(limit);
+            self.records.shrink_to_fit();
+        }
+        self.limit = limit;
+        changed
+    }
+
+    pub(crate) fn apply_change(
+        &mut self,
+        edit: HexAreaEditEvent,
+        before: HexAreaCursorEvent,
+        after: HexAreaCursorEvent,
+    ) -> HexAreaDeltaEvent {
+        self.records.truncate(self.applied);
+        if self.limit > 0 {
+            if self.records.len() == self.limit {
+                self.records.pop_front();
+            }
+            self.records.push_back(Record {
+                edit,
+                before,
+                after,
+            });
+            self.applied = self.records.len();
+        }
+        self.apply(edit, after)
+    }
+
+    pub(crate) fn undo(&mut self) -> Option<HexAreaDeltaEvent> {
+        self.applied = self.applied.checked_sub(1)?;
+        let record = &self.records[self.applied];
+        let edit = HexAreaEditEvent {
+            index: record.edit.index,
+            before: record.edit.after,
+            after: record.edit.before,
+            kind: match record.edit.kind {
+                HexAreaEditKind::Insert => HexAreaEditKind::Delete,
+                HexAreaEditKind::Delete => HexAreaEditKind::Insert,
+                HexAreaEditKind::Replace => HexAreaEditKind::Replace,
+            },
+        };
+        Some(self.apply(edit, record.before))
+    }
+
+    pub(crate) fn redo(&mut self) -> Option<HexAreaDeltaEvent> {
+        let record = self.records.get(self.applied)?;
+        self.applied += 1;
+        Some(self.apply(record.edit, record.after))
+    }
+
+    fn apply(&mut self, edit: HexAreaEditEvent, position: HexAreaCursorEvent) -> HexAreaDeltaEvent {
+        self.current = self.current.edited(edit, self.contiguous);
+        HexAreaDeltaEvent {
+            edit,
+            buffer: self.current.clone(),
+            cursor: position.cursor,
+            anchor: position.anchor,
         }
     }
 
-    pub(crate) fn sync_from(&mut self, bytes: Arc<[u8]>, cursor: usize, anchor: Option<usize>) {
-        match self.current.as_mut() {
-            Some(current) => {
-                if current.bytes.as_ref() != bytes.as_ref() {
-                    self.current = Some(HexSnapshot::new(bytes, cursor, anchor));
-                    self.undo_stack.clear();
-                    self.redo_stack.clear();
-                } else {
-                    current.cursor = cursor;
-                    current.anchor = anchor;
-                }
-            }
-            None => {
-                self.current = Some(HexSnapshot::new(bytes, cursor, anchor));
-                self.undo_stack.clear();
-                self.redo_stack.clear();
-            }
-        }
-    }
-
-    pub(crate) fn apply_change(&mut self, bytes: Arc<[u8]>, cursor: usize, anchor: Option<usize>) {
-        let next = HexSnapshot::new(bytes, cursor, anchor);
-
-        if let Some(current) = self.current.as_ref() {
-            self.undo_stack.push_back(current.clone());
-            if self.undo_stack.len() > DEFAULT_HISTORY_LIMIT {
-                self.undo_stack.pop_front();
-            }
-        }
-
-        self.current = Some(next);
-        self.redo_stack.clear();
-    }
-
-    pub(crate) fn undo(&mut self) -> Option<(Arc<[u8]>, usize, Option<usize>)> {
-        let previous = self.undo_stack.pop_back()?;
-        if let Some(current) = self.current.take() {
-            self.redo_stack.push_back(current);
-        }
-        self.current = Some(previous.clone());
-        Some((previous.bytes, previous.cursor, previous.anchor))
-    }
-
-    pub(crate) fn redo(&mut self) -> Option<(Arc<[u8]>, usize, Option<usize>)> {
-        let next = self.redo_stack.pop_back()?;
-        if let Some(current) = self.current.take() {
-            self.undo_stack.push_back(current);
-            if self.undo_stack.len() > DEFAULT_HISTORY_LIMIT {
-                self.undo_stack.pop_front();
-            }
-        }
-        self.current = Some(next.clone());
-        Some((next.bytes, next.cursor, next.anchor))
+    pub(crate) fn accept_snapshot(&mut self, bytes: std::sync::Arc<[u8]>) {
+        self.current = HexBuffer::new(bytes);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::HexHistory;
-    use std::sync::Arc;
+    use super::*;
 
     #[test]
-    fn undo_redo_roundtrip() {
-        let mut history = HexHistory::new(Arc::from([0xAA_u8, 0xBB_u8]), 0, None);
-        history.apply_change(Arc::from([0xCC_u8, 0xBB_u8]), 0, None);
-        history.apply_change(Arc::from([0xCC_u8, 0xDD_u8]), 1, None);
-
-        let (bytes, cursor, anchor) = history.undo().expect("undo should succeed");
-        assert_eq!(bytes.as_ref(), &[0xCC, 0xBB]);
-        assert_eq!(cursor, 0);
-        assert_eq!(anchor, None);
-
-        let (bytes, cursor, anchor) = history.redo().expect("redo should succeed");
-        assert_eq!(bytes.as_ref(), &[0xCC, 0xDD]);
-        assert_eq!(cursor, 1);
-        assert_eq!(anchor, None);
-    }
-
-    #[test]
-    fn sync_from_external_bytes_resets_history() {
-        let mut history = HexHistory::new(Arc::from([0x01_u8]), 0, None);
-        history.apply_change(Arc::from([0x02_u8]), 0, None);
-        history.sync_from(Arc::from([0xFF_u8]), 0, None);
-
+    fn budget_evicts_whole_steps_and_external_changes_invalidate_replay() {
+        let mut history = HexHistory::default();
+        let mut bytes = HexBuffer::new([0u8]);
+        let cursor = HexAreaCursorEvent {
+            cursor: 0,
+            anchor: None,
+        };
+        let budget = 3 * size_of::<Record>() - 1;
+        for after in 1..=4 {
+            history.sync_from(&bytes, budget, false);
+            bytes = history
+                .apply_change(
+                    HexAreaEditEvent {
+                        index: 0,
+                        kind: HexAreaEditKind::Replace,
+                        before: Some(after - 1),
+                        after: Some(after),
+                    },
+                    cursor,
+                    cursor,
+                )
+                .buffer;
+        }
+        assert_eq!(history.undo().unwrap().buffer.get(0), Some(&3));
+        bytes = history.undo().unwrap().buffer;
+        assert_eq!(bytes.get(0), Some(&2));
         assert!(history.undo().is_none());
+        history.sync_from(&bytes, size_of::<Record>(), false);
+        assert_eq!(history.redo().unwrap().buffer.get(0), Some(&3));
+        assert!(history.redo().is_none());
+        history.sync_from(&HexBuffer::new([9u8]), budget, false);
+        assert!(history.undo().is_none());
+        assert!(history.redo().is_none());
     }
 }
