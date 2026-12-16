@@ -1,0 +1,17 @@
+# lipan-bridge
+
+- Keep [Rust views and events](src/view.rs), [Python](python/lipan.py),
+  [Node](node/lipan.mjs) and [TypeScript declarations](node/lipan.d.mts)
+  in sync with the [builder reference](README.md#builders-and-events).
+- Keep control IDs stable across reorders. Dispatch each event to the handler
+  from the latest view, even when a new view reuses an ID.
+- Reserve the launched component's stdin and stdout for JSON. Send diagnostics
+  to stderr and keep payloads private. Masked input values travel over the pipe.
+- Share validation and widget construction between [terminal](src/main.rs)
+  and [offscreen](src/offscreen.rs) sessions. Derive offscreen bounds and
+  focus from the committed semantic tree.
+
+Run `cargo test -p lipan-bridge` for the Rust protocol. For binding changes,
+[build the matching binary and set the environment](README.md#try-it), then
+run the [client checks](README.md#verify), including the Unix PTY tests.
+Cargo alone skips the language clients.

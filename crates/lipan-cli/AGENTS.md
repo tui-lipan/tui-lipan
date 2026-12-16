@@ -1,0 +1,18 @@
+# lipan-cli
+
+- In [scaffold](src/main.rs), let Cargo validate the package name and create
+  the project. Write the template only after `cargo new` succeeds. Preserve
+  existing destinations on failure.
+- Keep the snippet in the [playground](src/playground.rs) in sync with the
+  preview. The [guide](src/guide.rs) embeds [widget docs](../../docs/widgets/)
+  at compile time and splits topics at level-two headings. Keep matching
+  synchronous so pressing Enter immediately after typing opens the right topic.
+
+Run `cargo test -p lipan-cli` for destination safety, playground interactions
+and the [starter](src/starter.rs) against the workspace framework.
+
+When changing the starter or its dependency, run `cargo build -p lipan-cli`.
+Use the resulting binary to run `lipan new counter` in a temporary directory
+outside the workspace, then `lipan check` inside `counter`. This checks the
+[quick start](../../docs/quick-start.md#try-the-cli) against the published
+dependency and keeps Cargo from editing this workspace.
