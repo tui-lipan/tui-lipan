@@ -18,7 +18,7 @@ import termios
 import time
 from contextlib import ExitStack, contextmanager
 
-from terminal_latency import ROUNDS
+from terminal_latency import EXTENDED_ROUNDS, ROUNDS
 
 SLOTS = {"N": "native", "C": "control", "A": "alacritty", "G": "ghostty"}
 FRAME_END = b"\x1b[?2026l"
@@ -108,12 +108,20 @@ def sample(fd, i, size, paced):
     return elapsed
 
 
-def rounds(binary, load, out, writer, smoke):
-    rng = random.Random(437813)
-    orders = list(itertools.permutations("NCAG")) * 2
-    rng.shuffle(orders)
-    count = 1 if smoke else ROUNDS[load]
-    for trial, order in enumerate(orders[:count], 1):
+def launch_orders(rng, count):
+    # Shuffle each group independently, preserving the historical 48-round schedule.
+    for index in range(count):
+        if index % ROUNDS["loaded"] == 0:
+            orders = list(itertools.permutations("NCAG")) * 2
+            rng.shuffle(orders)
+        yield orders[index % len(orders)]
+
+
+def rounds(binary, load, out, writer, smoke, extended=False):
+    rng = random.Random(369377 if extended else 437813)
+    protocol = EXTENDED_ROUNDS if extended else ROUNDS
+    count = 1 if smoke else protocol[load]
+    for trial, order in enumerate(launch_orders(rng, count), 1):
         with ExitStack() as stack:
             sessions = {k: stack.enter_context(session(binary, k)) for k in order}
             block_index = 0
@@ -147,13 +155,14 @@ def main():
     parser.add_argument("load", choices=ROUNDS)
     parser.add_argument("out", type=Path, help="new directory for this series")
     parser.add_argument("--smoke", action="store_true", help="one round, invalid for qualification")
+    parser.add_argument("--extended", action="store_true", help="use the 12 idle / 192 loaded protocol")
     args = parser.parse_args()
     binary = str(args.rozi.resolve(strict=True))
     args.out.mkdir(mode=0o700)
     with (args.out / "sessions.tsv").open("x", newline="") as file:
         writer = csv.writer(file, delimiter="\t", lineterminator="\n")
         writer.writerow("load round engine mode samples p50_us p99_us max_us".split())
-        rounds(binary, args.load, args.out, writer, args.smoke)
+        rounds(binary, args.load, args.out, writer, args.smoke, args.extended)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ from math import comb, isfinite
 from statistics import median
 
 ROUNDS = {"idle": 12, "loaded": 48}
+EXTENDED_ROUNDS = {**ROUNDS, "loaded": 192}
 MODES = ("rapid", "paced", "burst")
 ENGINES = ("native", "alacritty", "ghostty", "control")
 LIMIT = 1.10
@@ -36,26 +37,28 @@ def compare(ratios):
     return median(values), lower, upper, result
 
 
-def read_sessions(file):
+def read_sessions(file, rounds=ROUNDS):
     sessions = {}
     for row in csv.DictReader(file, delimiter="\t"):
         load, mode, engine = row["load"], row["mode"], row["engine"]
         trial = int(row["round"])
         key = (load, mode, trial, engine)
         value = float(row["p99_us"])
-        if (load not in ROUNDS or mode not in MODES or engine not in ENGINES
-                or not 1 <= trial <= ROUNDS[load] or key in sessions
+        if (load not in rounds or mode not in MODES or engine not in ENGINES
+                or not 1 <= trial <= rounds[load] or key in sessions
                 or not isfinite(value) or value <= 0
                 or int(row["samples"]) != (1000 if mode == "burst" else 2000)):
             raise ValueError(f"invalid or duplicate session {key}")
         sessions[key] = value
-    expected = sum(ROUNDS.values()) * len(MODES) * len(ENGINES)
+    expected = sum(rounds.values()) * len(MODES) * len(ENGINES)
     if len(sessions) != expected:
         raise ValueError(f"expected {expected} session summaries, got {len(sessions)}")
     return sessions
 
 
-def evaluate(sessions):
+def evaluate(sessions, rounds=ROUNDS):
+    if len(sessions) != sum(rounds.values()) * len(MODES) * len(ENGINES):
+        raise ValueError("session count disagrees with the selected protocol")
     idle = max(v for (load, _, _, k), v in sessions.items()
                if load == "idle" and k in ("native", "control"))
     results = {}
@@ -63,7 +66,7 @@ def evaluate(sessions):
         for reference in ENGINES[1:]:
             ratios = [
                 sessions["loaded", mode, i, "native"] / sessions["loaded", mode, i, reference]
-                for i in range(1, ROUNDS["loaded"] + 1)
+                for i in range(1, rounds["loaded"] + 1)
             ]
             results[mode, reference] = compare(ratios)
     verdicts = [v[-1] for (_, k), v in results.items() if k != "control"]
@@ -83,8 +86,10 @@ def evaluate(sessions):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sessions", type=argparse.FileType("r"), help="session summaries in TSV format")
+    parser.add_argument("--extended", action="store_true", help="require 192 loaded rounds")
     args = parser.parse_args()
-    idle, results, verdict = evaluate(read_sessions(args.sessions))
+    rounds = EXTENDED_ROUNDS if args.extended else ROUNDS
+    idle, results, verdict = evaluate(read_sessions(args.sessions, rounds), rounds)
     print(f"Maximum idle Native session p99 {idle:.2f} µs")
     print("mode\treference\tmedian\tlower\tupper\tresult")
     for (mode, engine), (point, lower, upper, result) in results.items():

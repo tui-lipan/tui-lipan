@@ -1,13 +1,17 @@
 import io
+import itertools
+import random
+import sys
 import unittest
+from collections import Counter
 
 import terminal_latency as gate
 
 
-def sessions():
+def sessions(rounds=gate.ROUNDS):
     return {
         (load, mode, i, engine): 100
-        for load, n in gate.ROUNDS.items()
+        for load, n in rounds.items()
         for mode in gate.MODES
         for i in range(1, n + 1)
         for engine in gate.ENGINES
@@ -38,6 +42,38 @@ class LatencyTests(unittest.TestCase):
         for i in range(1, 49):
             data["loaded", "rapid", i, "control"] = 70
         self.assertIn("inconclusive", gate.evaluate(data)[2])
+
+    def test_extended_gate_checks_late_rounds_and_rejects_partial_series(self):
+        rounds = gate.EXTENDED_ROUNDS
+        data = sessions(rounds)
+        with self.assertRaises(ValueError):
+            gate.evaluate(data)
+        # 107 of 192 within the margin is one short of the required bound.
+        for i in range(108, 193):
+            data["loaded", "burst", i, "native"] = 111
+        self.assertEqual(gate.evaluate(data, rounds)[2], "inconclusive")
+        data["loaded", "burst", 108, "native"] = 110
+        self.assertEqual(gate.evaluate(data, rounds)[2], "pass")
+        rows = io.StringIO()
+        rows.write("load\tmode\tround\tengine\tsamples\tp99_us\n")
+        for (load, mode, trial, engine), p99 in data.items():
+            n = 1000 if mode == "burst" else 2000
+            rows.write(f"{load}\t{mode}\t{trial}\t{engine}\t{n}\t{p99}\n")
+        rows.seek(0)
+        self.assertEqual(gate.read_sessions(rows, rounds), data)
+        rows.seek(0)
+        with self.assertRaises(ValueError):
+            gate.read_sessions(rows)
+
+    @unittest.skipUnless(sys.platform == "linux", "collector uses Linux PTYs")
+    def test_extended_schedule_balances_each_group(self):
+        from measure_terminal_latency import launch_orders
+
+        orders = list(launch_orders(random.Random(369377), 192))
+        self.assertEqual(len(orders), 192)
+        expected = Counter(list(itertools.permutations("NCAG")) * 2)
+        for offset in range(0, 192, 48):
+            self.assertEqual(Counter(orders[offset:offset + 48]), expected)
 
     def test_missing_duplicate_or_invalid_observations(self):
         header = "load\tmode\tround\tengine\tsamples\tp99_us\n"

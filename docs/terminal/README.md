@@ -4,7 +4,11 @@ These experiments compare the Native, Alacritty and Ghostty engines behind the `
 widget. Rozi is the client and server we used to test live sessions. Start with a topic
 below or [read the logs in order](#experiment-logs).
 
-For a decision about making Native the default, use the [release criteria](../native-terminal-readiness.md).
+**Native passed the [extended qualification](experiments/extended-qualification.md)**
+on tui-lipan `849ffe5` and Rozi `02fdccf`. The current defaults remain
+unchanged. See the [release criteria](../native-terminal-readiness.md)
+for how to evaluate a candidate.
+
 The [independent Native audit](experiments/native-correctness-audit.md) shows where a restored
 screen diverged from a running session. The [repair results](experiments/native-replay-repairs.md)
 cover the fixes, the Rozi memory check and the remaining performance costs.
@@ -13,7 +17,7 @@ compares the repaired build on three platforms and shows how to reproduce
 the loss on reconnect. [Unicode recovery and loaded input](experiments/continuation-and-latency.md)
 covers the fix and shows what happened when all three benchmark slots ran Native.
 [Right-margin motion and input on lipan-pty](experiments/margin-and-pty-qualification.md)
-explains the next two cursor fixes and why the loaded input check still blocks a switch.
+explains the next two cursor fixes and why loaded input blocked that build.
 [Wrapping over occupied text](experiments/occupied-margin-and-input.md)
 covers the lost character at the edge, a comparison with xterm on 492
 streams and the effect of sending a keystroke in one socket write.
@@ -105,7 +109,7 @@ For a slow response under load, start with the
 [compiler placement experiment](experiments/rapid-input-under-load.md#does-separating-the-compiler-workers-help).
 
 Use the [paired latency gate](../native-terminal-readiness.md#paired-latency-gate)
-to collect a new run or [check the recorded results](experiments/unicode-rows-and-latency.md#input-latency).
+to collect a new run or [check all six comparisons](experiments/extended-qualification.md#latency-results).
 
 For periodic stalls, see the [process discovery experiment](experiments/production-qualification.md#isolating-host-latency-codex)
 and the [recovered scan-window measurements](experiments/production-qualification.md#a-scan-window-peak-and-a-session-percentile-answer-different-questions).
@@ -182,6 +186,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Wrapping over occupied text](experiments/occupied-margin-and-input.md) | Compatibility and latency | Does a character survive a wide wrap, and how much does a smaller number of socket writes help? |
 | [Unicode rows and paired input latency](experiments/unicode-rows-and-latency.md) | Throughput and latency | When should Native expand Unicode rows, and how reliably can we measure a 10% latency gap? |
 | [Rapid typing under compilation](experiments/rapid-input-under-load.md) | Input latency | How much time goes to terminal processing, and does leaving CPU cores free help? |
+| [Extended qualification](experiments/extended-qualification.md) | Default engine decision | Did Native meet the release criteria with rapid, paced and burst input in one run? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the

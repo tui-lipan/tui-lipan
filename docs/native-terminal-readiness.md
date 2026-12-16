@@ -1,10 +1,11 @@
 # When to make Native the default
 
-Keep Native opt-in until the compatibility, resource and responsiveness checks
-below pass together on the same release candidate. Keep Alacritty and Ghostty
-selectable for comparison and rollback. A change to the default affects
-`TerminalScreen::new`, managed PTYs and session restoration, even for
-applications that never select a specific engine.
+**Native passed the [extended qualification](terminal/experiments/extended-qualification.md)**
+on tui-lipan `849ffe5` and Rozi `02fdccf`. We recommend making Native the
+default in a separate change. Keep Alacritty and Ghostty selectable for
+rollback. The tested builds retain their existing defaults. Verify the
+actual feature combinations, `TerminalScreen::new`, managed PTYs and
+session restoration on the integration commit before release.
 
 The [independent audit of Native](terminal/experiments/native-correctness-audit.md)
 records the original reconnect, resize and redraw failures. See the
@@ -25,7 +26,8 @@ against each reference separately. Under compilation, rapid typing
 against Alacritty was inconclusive in the full run. An independent
 [192-round rapid-input comparison](terminal/experiments/rapid-input-under-load.md)
 cleared the 10% margin against both references. It covered rapid
-input only. Keep Native opt-in until a full qualification passes.
+input only. The extended qualification then tested all three input
+modes together in a fresh series.
 
 ## Proposed release gates
 
@@ -64,11 +66,14 @@ the whole distribution.
 ## Paired latency gate
 
 Decide the sample size and rules before measuring. Use 12 idle rounds
-and 48 rounds under continuous compilation. Each round starts four
+and either 48 or 192 rounds under continuous compilation. The extended
+schedule uses 192 for all modes. Choose it up front when qualifying a
+candidate under noisy load. Each round starts four
 independent Rozi client/server sessions on private PTYs. Run Native
 twice, once as the candidate and once as a control, plus Alacritty
-and Ghostty. Use every launch order twice under load. Rotate the four
-sessions in blocks of 100 observations and retain every round.
+and Ghostty. Use every launch order twice in each group of 48 loaded
+rounds. Rotate sessions in blocks of 100 observations. Keep every
+round and evaluate the full chosen sample once.
 
 Warm up each mode with 80 bytes. Measure 2,000 rapid keys, 2,000 paced
 keys (0.5 ms pause after each frame) and 1,000 eight-key bursts per
@@ -84,21 +89,27 @@ engines look slower. The sampling unit is the round. The following
 binomial bounds on the median assume independent rounds with a stable
 distribution. They do not account for a persistent change in host load.
 
-- Sort each set of 48 ratios. Require the 31st smallest (one-sided
-  upper bound with at least 95% coverage) to be at most 1.10 for all
-  six comparisons. A pass requires all six to clear the margin.
-- A 16th smallest ratio above 1.10 indicates a regression. This lower
+| Loaded rounds | Upper bound on median | Adjusted lower bound |
+|---:|---|---|
+| 48 | 31st smallest | 16th smallest |
+| 192 | 108th smallest | 79th smallest |
+
+- Require the one-sided upper bound with at least 95% coverage to be
+  at most 1.10 on all six comparisons.
+- A lower bound above 1.10 indicates a regression. This lower
   bound uses a Bonferroni correction across the six opportunities to
   call a regression. Check candidate versus control the same way.
   A clear loss to the identical control invalidates attribution.
 - An inconclusive result blocks promotion. Report the ratios and bounds,
   including the control. Keep the original data when following up.
 
-To evaluate the checked-in [session summaries](terminal/experiments/unicode-latency.tsv),
-run the analyzer from the repository root. It exits successfully only on a pass.
+To evaluate the [extended session summaries](terminal/experiments/extended-latency.tsv),
+run the analyzer from the repository root. It exits successfully only on
+a pass. Omit `--extended` for the [original 48-round dataset](terminal/experiments/unicode-latency.tsv).
+The analyzer rejects a series of the wrong length.
 
 ```bash
-python3 scripts/terminal_latency.py docs/terminal/experiments/unicode-latency.tsv
+python3 scripts/terminal_latency.py --extended docs/terminal/experiments/extended-latency.tsv
 ```
 
 For a new Linux run, use Python 3.11 or later and a release Rozi binary
@@ -106,16 +117,17 @@ built with `native-engine,ghostty-engine`. Set `ROZI` to its path. Run
 the idle step first. Start and maintain compiler load separately for
 the loaded step. Record worker count and activity. The collector does
 not create or verify that load. Use `--smoke` for a single practice
-round in a separate directory.
+round in a separate directory. Omit `--extended` from all three
+commands below for the shorter schedule.
 
 ```bash
 out=$(mktemp -d)
-python3 scripts/measure_terminal_latency.py "$ROZI" idle "$out/idle"
+python3 scripts/measure_terminal_latency.py --extended "$ROZI" idle "$out/idle"
 # Start the compiler workers before the next command.
-python3 scripts/measure_terminal_latency.py "$ROZI" loaded "$out/loaded"
+python3 scripts/measure_terminal_latency.py --extended "$ROZI" loaded "$out/loaded"
 cat "$out/idle/sessions.tsv" > "$out/sessions.tsv"
 tail -n +2 "$out/loaded/sessions.tsv" >> "$out/sessions.tsv"
-python3 scripts/terminal_latency.py "$out/sessions.tsv"
+python3 scripts/terminal_latency.py --extended "$out/sessions.tsv"
 ```
 
 ## Diagnosing burst latency
