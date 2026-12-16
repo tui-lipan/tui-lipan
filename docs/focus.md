@@ -101,6 +101,13 @@ A `BackTab` event means `Shift+Tab` and retains any other modifiers. For example
 Remap or unbind `focus_next` and `focus_prev` in `keymap.conf`; see
 [`keybindings.md`](keybindings.md).
 
+For a narrow navigation row, the [breadcrumb menu](widgets/feedback.md#breadcrumb)
+adds a Tab stop in place of hidden ancestors. Escape returns to the trigger.
+The [page jump field](widgets/feedback.md#paginationbar) follows the navigation
+buttons. A [command button](widgets/input.md#button) skips traversal while its
+command is missing or disabled. A priority-based [status bar](widgets/feedback.md#statusbar)
+omits controls that no longer fit.
+
 ## Unique Focusable Keys
 
 Focus restore matches by key with a tree-wide first hit. Two focusable nodes that

@@ -63,6 +63,8 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("src/widgets/combo_box.rs", "input_suffix_style"): "non-state visual part style",
     ("src/widgets/command_palette.rs", "backdrop_style"): "non-state visual part style",
     ("src/widgets/command_palette.rs", "frame_style"): "non-state visual part style",
+    ("src/widgets/command_palette.rs", "input_style"): "SearchPalette search field base style",
+    ("src/widgets/command_palette.rs", "match_style"): "SearchPalette matched text style",
     ("src/widgets/command_palette.rs", "title_style"): "non-state visual part style",
     ("src/widgets/common/simple_diagram.rs", "fill_style"): "shared diagram fill visual part style",
     ("src/widgets/common/simple_diagram.rs", "label_style"): "shared diagram label visual part style",

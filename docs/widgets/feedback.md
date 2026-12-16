@@ -34,7 +34,7 @@ For a value the user must also adjust with the keyboard, use a [Slider](input.md
 | `target` | `f64` | Marker position, removed with `clear_target()` |
 | `target_style` | `Style` | Marker style |
 | `target_symbol` | `char` | Marker character |
-| `zones` | `Vec<ProgressZone>` | Threshold zones with custom styles |
+| `zones` | `impl IntoIterator<Item = ProgressZone>` | Threshold zones with custom styles |
 | `on_change` | `Callback<ProgressEvent>` | Dragged value in `event.progress` |
 | `on_click` | `Callback<MouseEvent>` | Click coordinates, button and modifiers |
 
@@ -191,7 +191,7 @@ Composable pagination controls for `PaginationState` with button-style personali
 | `compact` | `bool` | One line with previous, page/total and next, without range or first/last buttons |
 | `on_jump` | `Callback<usize>` | Add a page field and receive a zero-based destination on submission |
 | `labels` | `PaginationLabels` | Set all nav labels (`first/prev/next/last`) |
-| `first_label` / `prev_label` / `next_label` / `last_label` | `String` | Override individual nav labels |
+| `first_label` / `prev_label` / `next_label` / `last_label` | `impl Into<Arc<str>>` | Override individual nav labels |
 | `show_first_last` | `bool` | Show/hide first/last buttons |
 | `show_range_info` | `bool` | Show/hide `(rows x-y of total)` in center label |
 | `gap` | `u16` | Horizontal spacing between controls |
@@ -208,6 +208,7 @@ Composable pagination controls for `PaginationState` with button-style personali
 | `on_action` | `Callback<PaginationAction>` | Emits `First/Prev/Next/Last` |
 
 ```rust
+use std::sync::Arc;
 use tui_lipan::PaginationButtonOverrides;
 
 PaginationBar::new(self.pagination)
@@ -313,7 +314,7 @@ Allow room for the corner inset as well.
 | `border` | `bool` | Badge border |
 | `border_style` | `BorderStyle` | Badge border style |
 | `padding` | `impl Into<Padding>` | Badge padding |
-| `offset` | `impl Into<Padding>` | Inset of the overlay from the chosen corner |
+| `offset` | `impl Into<Padding>` | Inset the overlay from the edges of its child |
 | `position` | `BadgePosition` | Corner to attach to |
 | `width` | `Length` | Inner badge-frame width; caps are composed outside it |
 | `height` | `Length` | Badge height |
@@ -333,7 +334,7 @@ Badge::new("New")
     .child(button_element)
 ```
 
-`Round` and `Arrow` require a Powerline/Nerd Font. Call `font_safe()` to
+`Round` and `Arrow` require a Powerline/Nerd Font. Call `CapStyle::Round.font_safe()` or `CapStyle::Arrow.font_safe()` to
 degrade either to undecorated `Padded`; an explicitly selected `Half` remains.
 Thread the previous segment background through `cap_behind` when composing a
 zero-gap chain. Set `cap_same_color(true)` on a later equal-colored segment to

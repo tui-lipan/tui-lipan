@@ -628,7 +628,7 @@ app-supplied results and query callbacks use [SearchPalette](#searchpalette).
 
 ## SearchPalette
 
-A fuzzy search widget that composes an `Input` and `List` into a filterable, keyboard-navigable search panel. See [Matching config](#matching-config) for the `Fuzzy` (default) and `Hybrid` matching strategies.
+A fuzzy search widget that composes an `Input` and `List` into a filterable, keyboard-navigable search panel. See [Matching config](#matching-config) for `Fuzzy` (default), `Hybrid` and `External` strategies.
 
 SearchPalette is **not** an overlay by itself - wrap it in `Modal` for the classic command-palette experience, or embed it inline in a `Frame`, sidebar, or any other container.
 
@@ -637,8 +637,6 @@ SearchPalette is **not** an overlay by itself - wrap it in `Modal` for the class
 | `tab_stop` | `bool` | Include internal focus targets in sequential Tab traversal (default: `true`) |
 | `on_focus` / `on_blur` | `Callback<()>` | Internal focus target gained / lost focus |
 
----
-
 ### Search entries
 
 Items can be provided flat via `.items()` or grouped via `.entries()` using `SearchEntry::item(...)`, `SearchEntry::header(...)`, and `SearchEntry::spacer()`.
@@ -646,9 +644,9 @@ Items can be provided flat via `.items()` or grouped via `.entries()` using `Sea
 Headers and spacers are **display-only** rows (not searchable/selectable). Group rendering rules:
 
 - With an empty query, all item rows are shown and headers/spacers render in entry order.
-- With a non-empty query, grouped chrome is hidden and matches render as a flat list, ranked by
+- With a non-empty query, groups are hidden by default. Matched rows are ranked by
   score unless `preserve_item_order(true)` is set. Rows carrying `SearchItem::priority` lead
-  that list regardless of which ordering rule applies to the rest.
+  that list in local search modes. Set `preserve_groups(true)` to retain matching groups in definition order.
 
 Item text is typically built from `SearchItem::new(label, value)` and optional
 `.description("...")`. By default, description renders inline as
@@ -1039,6 +1037,7 @@ layout meets your needs.
 **As a modal overlay** - wrap in `Modal` and set `on_close`/size there:
 
 ```rust
+use std::sync::Arc;
 use tui_lipan::SearchEntry;
 
 if ctx.state.show_palette {

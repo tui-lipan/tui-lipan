@@ -384,12 +384,12 @@ Terminal-focused key ordering. See [`widgets/terminal.md`](widgets/terminal.md).
 
 ### `CommandConflictPolicy`
 
-Resolves duplicate executable shortcuts on `CommandEntry`.
+Resolves competing single-key shortcuts on `CommandEntry`. Identical chords keep their first registered completion.
 
 | Variant | Behavior |
 |---------|----------|
-| `FirstRegistered` **(default)** | Stable registration order among equal priorities |
-| `HighestPriority` | Highest `CommandEntry::priority(i32)`, then first registered |
+| `FirstRegistered` **(default)** | First enabled registration regardless of priority |
+| `HighestPriority` | Highest `CommandBuilder::priority(i32)`, with the last equal maximum winning |
 
 ### `ChordMismatchPolicy`
 
@@ -1280,7 +1280,11 @@ How a `DragPreview::Element` tracks the pointer. The enum is exhaustive.
 | `Normalization::Smart` | Fold common Latin and Greek accents when the fuzzy search term has none **(default)** |
 | `Normalization::Never` | Preserve accents |
 
-### `SearchMatchMode` *(SearchPalette)*
+### `SearchMatchMode` *(SearchPalette, CommandPalette)*
+
+See the [matching matrix](widgets/overlays.md#matching-config) for case,
+normalization and typo handling. In `CommandPalette`, `External` displays the
+eligible registry entries in category order.
 
 | Variant | Description |
 |---------|-------------|
