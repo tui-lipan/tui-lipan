@@ -136,11 +136,11 @@ fn style(kind: Kind, p: &SyntaxPalette) -> Style {
         Kind::Macro | Kind::Function | Kind::Link => p.function,
         Kind::Builtin => p.builtin,
         Kind::Type | Kind::Namespace => p.type_name,
-        Kind::Variable => p.variable,
+        Kind::Variable | Kind::Property => p.variable,
         Kind::Parameter => p.parameter,
         Kind::Operator => p.operator,
         Kind::Tag => p.tag,
-        Kind::Property | Kind::Attribute => p.attribute,
+        Kind::Attribute => p.attribute,
         Kind::Emphasis => p.variable.italic(),
         Kind::Inserted => p.string,
         Kind::Deleted => p.operator,
@@ -242,6 +242,35 @@ impl ContentFormatter for LipanSyntax {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_keys_and_markup_attributes_use_distinct_theme_roles() {
+        let palette = SyntaxPalette {
+            variable: Style::new().bold(),
+            attribute: Style::new().italic(),
+            ..Default::default()
+        };
+        for (language, value, expected) in [
+            ("toml", "name = 1", palette.variable),
+            ("html", "<p name='title'>", palette.attribute),
+        ] {
+            let lines = LipanSyntax::new(language)
+                .palette(palette)
+                .highlight(TextAreaColorInput {
+                    value,
+                    language: None,
+                    theme: None,
+                });
+            assert_eq!(
+                lines[0]
+                    .iter()
+                    .find(|span| span.content.as_ref() == "name")
+                    .unwrap()
+                    .style,
+                expected
+            );
+        }
+    }
 
     #[test]
     fn editor_restyles_multiline_edits_and_reuses_the_unaffected_tail() {
