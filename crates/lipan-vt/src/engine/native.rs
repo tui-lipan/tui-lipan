@@ -794,7 +794,14 @@ impl TerminalEngine for NativeEngine {
                 s.print_ascii(bytes);
             }
         } else {
-            if bytes.len() <= parser::STASH && !self.state.sync && self.parser.in_ground() {
+            // Alternating UTF-8 glyphs and escapes would hand the same run
+            // from the short parser to the dispatcher. On larger fragments
+            // a word-sized ASCII check is cheaper than starting twice.
+            if bytes.len() <= parser::STASH
+                && !self.state.sync
+                && self.parser.in_ground()
+                && (bytes.len() < 16 || bytes.is_ascii() || !bytes.contains(&0x1b))
+            {
                 bytes = self.parser.short_prefix(&mut self.state, bytes);
             }
             if !bytes.is_empty() {
