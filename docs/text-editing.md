@@ -203,7 +203,10 @@ height reserves this caret-adjusted continuation capacity independently of the c
 Enable `syntax-lipan` to use [lipan-syntax](https://github.com/tui-lipan/lipan-syntax)
 in an editor. The feature works independently of `syntax-syntect` and
 `syntax-extra`. Attach the strategy to the widget so the same editor state
-can drive a plain or highlighted view.
+can drive a plain or highlighted view. Version 0.2 recognizes JSX and TSX,
+embedded code in Vue and Svelte, and SQL tagged templates. This strategy
+applies lexical colors. Semantic overlays and fold ranges are available
+directly through the standalone library.
 
 ```rust
 use tui_lipan::{LipanSyntax, TextArea};
