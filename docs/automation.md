@@ -76,6 +76,11 @@ projection carries them onto the hoisted root and omits the placeholder: a
 invisible `Dialog` beside a `Group` that holds the real thing. A declaration on
 the content itself always wins over the one on the portal.
 
+An `Image` uses nonblank alt text as its accessible name unless the app sets
+`semantic_name` explicitly. The source path or bytes are never used as a name.
+A [document preview](widgets/display.md#image-links-and-previews) keeps its
+clickable label in the document text.
+
 Each semantic node reports:
 
 - an optional automation ID;

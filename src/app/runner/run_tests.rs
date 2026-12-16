@@ -3059,6 +3059,55 @@ fn tab_marquee_schedules_paint_ticks_only_while_a_truncated_title_is_hovered() {
 }
 
 #[test]
+fn ascii_playback_stops_waking_the_runner_on_an_untimed_frame() {
+    use crate::{
+        AnimationFrame, AsciiCanvas, AsciiCanvasBuffer, AsciiPlayback, FrameSequence, Mockup,
+    };
+    let frame = |ch| {
+        let mut cells = AsciiCanvasBuffer::new(1, 1);
+        cells.fill_char(ch);
+        AnimationFrame::new(cells)
+    };
+    let sequence = std::sync::Arc::new(
+        [frame('A').duration(80), frame('B'), frame('C').duration(50)]
+            .into_iter()
+            .collect::<FrameSequence>(),
+    );
+    let component = || {
+        let sequence = sequence.clone();
+        Mockup::new(move || {
+            AsciiCanvas::from_sequence(sequence.clone())
+                .playback(AsciiPlayback::Loop)
+                .into()
+        })
+    };
+    let mut runner = AppRunner::new(App::new(), component(), ());
+    init_runner(
+        &mut runner,
+        component(),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+        },
+    );
+    assert_eq!(runner.capture_painted_frame().to_fixed_grid().trim(), "A");
+    assert_eq!(
+        runner.core.tree.animated_effect_scope_interval(),
+        Some(Duration::from_millis(80))
+    );
+    runner
+        .core
+        .ctx
+        .env()
+        .advance_clock(Duration::from_millis(90));
+    assert!(runner.advance_effect_phase());
+    assert_eq!(runner.capture_painted_frame().to_fixed_grid().trim(), "B");
+    assert_eq!(runner.until_next_effect_tick(), None);
+}
+
+#[test]
 fn once_marquee_stops_scheduling_after_its_configured_traversal() {
     use crate::{Marquee, Mockup};
     let component = || {

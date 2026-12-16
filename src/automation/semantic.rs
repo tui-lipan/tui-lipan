@@ -2531,6 +2531,32 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "image")]
+    #[test]
+    fn image_alt_names_and_explicit_names_survive_decode_failure() {
+        use crate::prelude::*;
+        let mut backend = crate::TestBackend::new(Mockup::new(|| {
+            let image = || {
+                Image::from_bytes(&b"bad"[..])
+                    .width(Length::Px(15))
+                    .height(Length::Px(2))
+            };
+            VStack::new()
+                .child(image().alt("山"))
+                .child(Element::from(image().alt("logo")).semantic_name("Project"))
+                .child(image())
+                .into()
+        }));
+        backend.render();
+        let tree = backend.semantics();
+        let names = tree
+            .nodes()
+            .filter(|n| n.role == SemanticRole::Image)
+            .map(|n| n.name.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(names, [Some("山"), Some("Project"), None]);
+    }
+
     #[test]
     fn canvas_is_group_while_ascii_canvas_stays_image() {
         use crate::prelude::*;

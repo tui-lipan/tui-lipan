@@ -289,6 +289,11 @@ label's allocated bounds for coordinates and the ancestor clip for visible
 cells. Animated labels report their paint interval to the existing effect
 scheduler, and a full paint clears clocks for labels it did not visit.
 
+`AsciiCanvas` playback samples the same clock. A shared sequence keeps its starting
+instant through layout and style changes. A full paint stops requesting ticks for
+invisible sequences. Document previews share image placement and clipping with
+`Image`. Their non-text rows use the label’s source line and contribute no copy bytes.
+
 ### Frame contract
 
 A draw writes a native `Buffer`. Each lead cell stores its width. Continuations

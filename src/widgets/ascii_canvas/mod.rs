@@ -346,7 +346,9 @@ impl AsciiCanvas {
     /// Share the same sequence across views to retain the clock. Changing the sequence,
     /// start frame or playback mode restarts it. Has no effect on a static canvas.
     pub fn playback(mut self, playback: AsciiPlayback) -> Self {
-        if let Some(seq) = &mut self.sequence {
+        if let Some(seq) = &mut self.sequence
+            && seq.playback != playback
+        {
             Arc::make_mut(seq).playback = playback;
         }
         self
@@ -543,11 +545,10 @@ impl crate::layout::hash::LayoutHash for AsciiCanvas {
         self.height.hash(hasher);
         self.grid_size.hash(hasher);
 
-        // Hash sequence identity + current frame for multi-frame mode
+        // Playback only changes paint. The first frame supplies the natural dimensions.
         if let Some(ref seq) = self.sequence {
             seq.width().hash(hasher);
             seq.height().hash(hasher);
-            self.current_frame.hash(hasher);
         }
 
         let needs_content =

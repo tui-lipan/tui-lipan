@@ -1986,6 +1986,19 @@ The non-exhaustive enum identifies the item under the pointer:
 
 Available from the crate root (`tui_lipan::FlowchartItemEvent`).
 
+## AsciiPlayback
+
+Import `tui_lipan::AsciiPlayback` for [ASCII canvas sequences](widgets/display.md#frame-sequence-api).
+
+| Mode | Behavior |
+| --- | --- |
+| `Manual` | Default. Hold the selected frame |
+| `Once` | Start at the selected frame and hold the final frame |
+| `Loop` | Start at the selected frame and wrap to frame zero |
+
+`AnimationFrame::duration(ms)` sets the delay before advancing. An omitted duration
+holds indefinitely, even in a loop. A zero delay counts as one millisecond.
+
 ## MarkdownSpacing
 
 `Copy + Eq + Hash` struct of vertical block-spacing rules for `MarkdownFormatter` and `DocumentView::markdown_spacing(...)` (requires the `markdown` feature). Start from a preset and override fields with struct update syntax:

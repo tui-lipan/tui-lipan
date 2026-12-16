@@ -2,6 +2,10 @@
 
 tui-lipan supports rendering in an inline viewport instead of taking over the terminal with an alternate screen. The terminal history remains intact because inline mode does not enter the alternate screen.
 
+[Document previews](widgets/display.md#image-links-and-previews) keep their
+text labels in inline mode. A cell-only paint uses colored half blocks for
+available previews.
+
 ## Surface Modes
 
 The app surface mode determines how the viewport occupies terminal space.

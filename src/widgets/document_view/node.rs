@@ -280,7 +280,7 @@ impl VisualLineKind {
 impl VisualCache {
     /// Byte offset of the `\n` that follows visual row `index` in `flat_text`.
     ///
-    /// `None` for rows that add no newline: code-block chrome, diagram rows
+    /// `None` for rows that add no newline: previews, code-block chrome, diagram rows
     /// continued on the next row, and the final content row.
     pub(crate) fn newline_after(&self, index: usize) -> Option<usize> {
         let line = self.lines.get(index)?;
@@ -781,14 +781,26 @@ impl DocumentViewNode {
             .saturating_sub(h_scroll as i32);
         let left = left.max(i32::from(content.x));
         let right = right.min(i32::from(content.x) + i32::from(content.w));
+        let (top, height) = if let VisualLineKind::ImageRow { preview, row } = &vline.kind {
+            let top = y.saturating_sub_unsigned(*row);
+            let visible = Rect {
+                y: top,
+                h: preview.height,
+                ..content
+            }
+            .intersection(&content);
+            (visible.y, visible.h)
+        } else {
+            (y, 1)
+        };
         Some(DocumentHoverHint {
             part,
             text,
             area: Rect {
                 x: (left - i32::from(rect.x)) as i16,
-                y: y.saturating_sub(rect.y),
+                y: top.saturating_sub(rect.y),
                 w: right.saturating_sub(left).max(0) as u16,
-                h: 1,
+                h: height,
             },
         })
     }
@@ -2249,6 +2261,7 @@ pub(crate) fn build_visual_text_index(
     let mut line_lengths = Vec::with_capacity(lines.len());
     let mut flat = String::new();
     let mut active_diagram_start: Option<(usize, usize)> = None;
+    let last_content = lines.iter().rposition(|line| !line.kind.is_chrome());
 
     for (i, line) in lines.iter().enumerate() {
         let text = match &line.kind {
@@ -2290,9 +2303,7 @@ pub(crate) fn build_visual_text_index(
                 && next.source_line == line.source_line
                 && matches!(next.kind, VisualLineKind::DiagramRow { .. })
         });
-        let has_later_non_chrome = lines
-            .get(i + 1..)
-            .is_some_and(|rest| rest.iter().any(|later| !later.kind.is_chrome()));
+        let has_later_non_chrome = last_content.is_some_and(|last| i < last);
         if !is_chrome && !next_is_diagram_continuation && has_later_non_chrome {
             flat.push('\n');
         }

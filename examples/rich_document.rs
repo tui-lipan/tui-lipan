@@ -2,7 +2,9 @@
 //! or just `--features markdown` for the text-only edition.
 use std::sync::Arc;
 use tui_lipan::prelude::*;
-use tui_lipan::{AnimationFrame, AsciiPlayback, DocumentImage, DocumentImageResolver};
+use tui_lipan::{
+    AnimationFrame, AsciiCanvasBuffer, AsciiPlayback, DocumentImage, DocumentImageResolver, DocumentLineNumberMode,
+};
 
 const ARTICLE: &str = r#"# The Lipan mark · 印
 
@@ -24,6 +26,7 @@ const ACCENT: Color = Color::Rgb(77, 202, 183);
 
 struct Review {
     catalog: DocumentImageResolver,
+    has_images: bool,
     activity: Arc<FrameSequence>,
 }
 
@@ -36,6 +39,7 @@ impl Review {
         let wordmark =
             DocumentImage::from_bytes(&include_bytes!("../assets/tui-lipan-logo.png")[..])
                 .map(|image| image.max_size((42, 8)));
+        let has_images = icon.is_some() || wordmark.is_some();
         let catalog = DocumentImageResolver::new(move |url| match url {
             "asset:icon" => icon.clone(),
             "asset:wordmark" => wordmark.clone(),
@@ -52,13 +56,14 @@ impl Review {
             .collect();
         Self {
             catalog,
+            has_images,
             activity: Arc::new(activity),
         }
     }
 }
 
 struct State {
-    previews: bool,
+    expanded: bool,
     status: String,
     selected: usize,
     target: Option<usize>,
@@ -78,7 +83,7 @@ impl Component for Review {
 
     fn create_state(&self, _: &()) -> State {
         State {
-            previews: true,
+            expanded: true,
             status: "Click a label to inspect its destination".into(),
             selected: 0,
             target: None,
@@ -87,7 +92,7 @@ impl Component for Review {
 
     fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
         match msg {
-            Msg::Toggle => ctx.state.previews = !ctx.state.previews,
+            Msg::Toggle => ctx.state.expanded = !ctx.state.expanded,
             Msg::Inspect(click) => {
                 ctx.state.status = format!(
                     "Line {}  /  {}",
@@ -118,12 +123,13 @@ impl Component for Review {
         let accent = Style::new().fg(ACCENT).bold();
         let mut doc = DocumentView::new(ARTICLE)
             .markdown()
-            .line_numbers(true)
+            .line_numbers(self.has_images || ctx.state.expanded)
+            .line_number_mode(DocumentLineNumberMode::Source)
             .line_number_content_gap(1)
             .scrollbar(true)
             .focusable(true)
             .on_click(ctx.link().callback(Msg::Inspect));
-        if ctx.state.previews {
+        if self.has_images && ctx.state.expanded {
             doc = doc.image_resolver(self.catalog.clone());
         }
         if let Some(line) = ctx.state.target {
@@ -137,10 +143,26 @@ impl Component for Review {
                 .padding((0, 1))
                 .child(doc.key("article")),
         );
-        let mode = if ctx.state.previews && cfg!(feature = "image") {
-            "Previews"
+        let (mode, toggle, help) = if self.has_images {
+            (
+                if ctx.state.expanded {
+                    "Previews"
+                } else {
+                    "Links"
+                },
+                "Toggle images",
+                "Tab focus  ↑↓ scroll  p images  q quit",
+            )
         } else {
-            "Links"
+            (
+                if ctx.state.expanded {
+                    "Numbered links"
+                } else {
+                    "Links"
+                },
+                "Line numbers",
+                "Tab focus  ↑↓ scroll  p numbers  q quit",
+            )
         };
         if ctx.viewport().w >= 74 && ctx.viewport().h >= 14 {
             let list = List::new()
@@ -155,12 +177,9 @@ impl Component for Review {
                 .item(ListItem::new("Proof").numbered(3).description("DRAFT"))
                 .item(ListItem::divider("View"))
                 .item(
-                    ListItem::new("Change preview mode")
+                    ListItem::new(toggle)
                         .disabled(true)
-                        .content(
-                            Button::new("Toggle images")
-                                .on_click(ctx.link().callback(|_| Msg::Toggle)),
-                        )
+                        .content(Button::new(toggle).on_click(ctx.link().callback(|_| Msg::Toggle)))
                         .content_height(3),
                 );
             body = body.child(
@@ -189,9 +208,7 @@ impl Component for Review {
                 title,
                 body,
                 Text::new(&*ctx.state.status).height(Length::Px(1)).overflow(Overflow::Ellipsis),
-                Text::new("Tab focus   ↑↓ scroll   p images   q quit")
-                    .style(Style::new().dim())
-                    .height(Length::Px(1)),
+                Text::new(help).style(Style::new().dim()).height(Length::Px(1)),
             }
         }
     }

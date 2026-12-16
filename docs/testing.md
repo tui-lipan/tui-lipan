@@ -214,7 +214,7 @@ not share ticker fidelity:
 | Surface | API | What ticks |
 |---------|-----|------------|
 | Headless capture | `TUI_LIPAN_SNAPSHOT_ADVANCE_MS`, script `wait:` | The live runner's animation cycle (16 ms steps): chord reveal, tree animations, blink, spinner frames, image frames, effect scopes, overlays, message drain |
-| `TestBackend` | `advance(dt)` / `advance_frame(dt)`, script `wait:` | Tree animations, property transitions, overlays, copy-feedback, chord reveal. Not blink, spinner frames, or image frames. Captures force the cursor visible |
+| `TestBackend` | `advance(dt)` / `advance_frame(dt)`, script `wait:` | Tree animations, ASCII sequence playback, property transitions, overlays, copy-feedback, chord reveal. Not blink, spinner frames, or image frames. Captures force the cursor visible |
 | `Sketch` | `.advance(dt)` | The `TestBackend` path |
 
 Sharing the runner ticker with `TestBackend` is not a small change: that cycle

@@ -58,11 +58,11 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | Widget | Feature | Description |
 |--------|---------|-------------|
 | `Text` | - | Styled text with fixed or content-sized live labels |
-| `DocumentView` | `markdown` *(optional formatter)* | Read-only rich document view with tables/code/blockquote rendering |
-| `AsciiCanvas` | - | ASCII art, cell grids, sprite sheets |
+| `DocumentView` | `markdown` *(optional formatter)* | Read-only documents with tables, code and optional image previews (`image`) |
+| `AsciiCanvas` | - | ASCII art, cell grids and timed sprite playback |
 | `BigText` | `big-text` | FIGlet or pixel headings with optional narrow-width label |
 | `Image` | `image` | Protocol-aware image (Kitty, iTerm2, Sixel, halfblocks) |
-| `QrCode` | `qr-code` | Scannable QR symbol rendered as terminal cells |
+| `QrCode` | `qr-code` | QR symbol with optional cell budget and fallback |
 | `Sparkline` | - | Inline trend chart for integer, signed or fractional samples |
 | `Chart` | - | Multi-series chart with a shared domain, axis titles and legend |
 | `Heatmap` | - | 2D matrix with gradient-colored cells, precision and missing-value markers |
@@ -105,7 +105,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
-| `List` | Selectable list with headers, spacers, prefixes, scrollbar |
+| `List` | Selectable list with headers, gutters and mixed text and interactive rows |
 | `Table` | Structured table with heatmaps, inspector presets |
 | `Tree` | Hierarchical tree or forest with text or composed rows and expand/collapse |
 | `FileTree` | Lazy local/async-provided filesystem explorer with git status, ignore state, and changed-only view |

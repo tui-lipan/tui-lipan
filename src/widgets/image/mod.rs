@@ -177,7 +177,7 @@ impl Image {
         self
     }
 
-    /// Set fallback text for decode/render failures.
+    /// Set fallback text and the default accessible name. An explicit semantic name wins.
     pub fn alt(mut self, alt: impl Into<Arc<str>>) -> Self {
         self.alt = Some(alt.into());
         self

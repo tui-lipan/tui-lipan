@@ -131,6 +131,7 @@ impl DocumentImageResolver {
                 };
                 widest = widest.max(width);
                 let preview = Rc::new(Preview {
+                    #[cfg(feature = "image")]
                     image: image.clone(),
                     url,
                     origin,
@@ -153,6 +154,7 @@ impl DocumentImageResolver {
 }
 
 pub(crate) struct Preview {
+    #[cfg(feature = "image")]
     pub image: DocumentImage,
     pub url: Arc<str>,
     pub origin: usize,

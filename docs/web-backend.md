@@ -4,6 +4,10 @@ tui-lipan can compile to **wasm32** and run in a browser, rendering through
 [xterm.js](https://xtermjs.org/). The same component, widget, and layout code
 works unchanged - only the entry point and build toolchain differ.
 
+The [document image resolver](widgets/display.md#image-links-and-previews) API
+is available on wasm32. Leave the native `image` feature off. Markdown image
+labels stay clickable and the document skips the preview lookup.
+
 ## How it works
 
 The page sends keyboard, mouse and resize events to `WebTerminal`. When a callback or a

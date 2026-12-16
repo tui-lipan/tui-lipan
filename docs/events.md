@@ -71,6 +71,14 @@ and add `..` to struct patterns (`|DropEvent { local_y, .. }|`). New fields can 
 without a source-breaking release. Build a `KeyEvent` with `KeyEvent::new`. `MouseEvent` is the
 exception: apps build it to drive `TestBackend` and custom backends, so it stays constructible.
 
+### `DocumentClickEvent`
+
+`DocumentView::on_click` reports the zero-based `source_line: usize` and
+`link: Option<Arc<str>>`. A resolved image preview and its label both report the
+image destination. Unresolved labels remain clickable. `on_context_menu` pairs
+the same event with the mouse event. `on_select` reports the selected text
+through `DocumentSelectEvent::selected_text`, including image labels once.
+
 ### `ListEvent`
 
 Emitted by: `List::on_select`, `List::on_activate`, `List::on_ctrl_activate`, `List::on_item_click`

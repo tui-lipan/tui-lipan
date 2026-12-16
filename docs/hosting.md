@@ -309,7 +309,7 @@ fn draw(frame: &PresentationFrame<'_>) {
 ## Images
 
 `surface.images` holds what to draw over the surface's cells, in order. Nothing in it depends on a
-graphics protocol: terminal panes and `Image` widgets are placed alike. Cells under an image hold
+graphics protocol: terminal panes, `Image` widgets and [document previews](widgets/display.md#image-links-and-previews) are placed alike. Cells under an image hold
 the text that is there without it.
 
 ```rust

@@ -125,6 +125,7 @@ display content differs from source text.
 | `value` | `impl Into<Arc<str>>` | **Constructor** - source text |
 | `content_type` | `Arc<str>` | Optional formatter hint (`"markdown"`, etc.) |
 | `formatter` | `impl ContentFormatter` | Custom formatting strategy for the whole document |
+| `image_resolver` | `DocumentImageResolver` | Opt into still previews below image links. Decoding requires `image` |
 | `code_syntax_strategy` | `impl TextAreaColorStrategy` | Highlight code blocks with `syntax-lipan` or `syntax-syntect` |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
@@ -196,11 +197,47 @@ When using `DocumentView::markdown()`, default heading/link/code/table styling i
 derived from `Theme::document`. Use `.doc_styles(...)` or a custom
 `MarkdownFormatter::styles(...)` only when you want local overrides.
 
-Markdown images cannot be drawn inline, so `![alt](src)` renders as a link to
-`src` labelled `alt` (or `src` itself when the alt text is empty). A click
-reports `src` in `DocumentClickEvent::link`; `callbacks::open_document_link()`
-opens only `http`, `https` and `mailto` links, so a local path is left
-to the app.
+### Image links and previews
+
+Markdown `![alt](src)` displays a clickable label. An empty label displays `src`.
+With the optional `image` feature, a resolver can also supply a preview directly below
+the line. Wrapped labels keep one preview. Its rows point to the label's source line
+and clicking either reports the same [document event](../events.md#documentclickevent).
+Selection and copy include the label once. The image contributes no extra text or newlines.
+
+This helper uses `markdown` and works with or without `image`.
+
+```rust
+use tui_lipan::{DocumentImage, DocumentImageResolver, DocumentView};
+
+fn article(bytes: &'static [u8]) -> DocumentView {
+    let icon = DocumentImage::from_bytes(bytes).map(|p| p.max_size((20, 10)));
+    let catalog = DocumentImageResolver::new(move |url| match url {
+        "asset:icon" => icon.clone(),
+        _ => None,
+    });
+    DocumentView::new("![App icon](asset:icon)").markdown().image_resolver(catalog)
+}
+```
+
+- Decode small trusted assets once. `from_bytes` returns `None` on decode failure or in
+  a build without `image`, including wasm32. The document never opens paths or fetches URLs.
+  Leave unknown or pending destinations unresolved to keep the link alone.
+- Keep a clone of the resolver in app state. Layout can call it during measurement and
+  reconciliation. Replace the resolver when the catalog changes so cached geometry updates.
+  Use a command for external I/O. Only pass trusted bytes to the decoder.
+- `max_size((columns, rows))` defaults to `(48, 12)`. Zero hides the preview.
+  The available text width excludes padding, gutters and scrollbar space. Hosted frames
+  carry pixel placements. Cell captures and inline mode use colored half blocks.
+- Custom formatters can call `FormattedLine::image_link(byte_range, destination)` on a
+  styled label in both formatting passes. Tables and literal code retain their existing
+  cell and code rendering. Use the standalone `Image` widget for animated media.
+
+Try `cargo run --example rich_document --features markdown,image`. Press `p` to toggle
+previews. Remove `image` to exercise the link-only build, where `p` toggles line numbers.
+`callbacks::open_document_link()` opens only HTTP, HTTPS and mailto destinations.
+
+### Markdown formatting
 
 With feature `markdown`, you can use `MarkdownFormatter`:
 
@@ -435,6 +472,8 @@ Renders ASCII art as text lines, cell grids, or multi-frame sprite sheets.
 
 ### Constructors
 
+Builder fragments for each input mode follow.
+
 ```rust
 // Line-based content
 AsciiCanvas::new(["Line 1", "Line 2"])
@@ -457,15 +496,27 @@ AsciiCanvas::from_sequence(Arc::new(frame_sequence))
 
 ### Frame Sequence API
 
-```rust
-let seq = Arc::new(FrameSequence::from_json(&json_str).unwrap());
+`FrameSequence::from_json` reads ASCII Motion content, color maps, tags and frame
+durations. Use `.frame(index)` or `.frame_by_tag(key, value)` for a static pose.
+For automatic playback, share an `Arc<FrameSequence>` across renders and choose
+[`AsciiPlayback`](../enums.md#asciiplayback). The first frame sets the natural size,
+so give all frames the same grid dimensions.
 
-let canvas = AsciiCanvas::from_sequence(seq.clone())
-    .frame(0)                            // Select frame by index
-    // or: .frame_by_tag("key", "value") // Select frame by tag
+```rust
+use std::sync::Arc;
+use tui_lipan::{AsciiCanvas, AsciiPlayback, FrameSequence};
+
+fn activity(sequence: Arc<FrameSequence>) -> AsciiCanvas {
+    AsciiCanvas::from_sequence(sequence)
+        .frame_by_tag("direction", "left")
+        .playback(AsciiPlayback::Loop)
+}
 ```
 
-`FrameSequence::from_json()` parses ASCII Motion export format. Supports `foreground` and `background` color maps.
+The app clock starts on the first paint. Changing the sequence, starting frame or
+mode restarts playback. Restyling and resizing preserve elapsed time. The app can
+still inspect the chosen starting pose with `resolved_cells()`. See the animated
+header in `examples/rich_document.rs`.
 
 ### Color Remapping
 
@@ -493,6 +544,8 @@ Per-channel maps take precedence over the unified map for their respective chann
 | Prop | Type | Description |
 |------|------|-------------|
 | `lines` | `Vec<String>` | **Constructor** - line-based content |
+| `frame` | `usize` | Selected frame or start of playback |
+| `playback` | `AsciiPlayback` | `Manual` (default), `Once` or `Loop` for sequences |
 | `style` | `Style` | Base style |
 | `background` | `Style` | Background-only style |
 | `color_map` | `Vec<(Color, Color)>` | Unified fg+bg remap |
@@ -580,7 +633,8 @@ credentials, TOTP enrollment secrets, or a link the user wants on another screen
 | `dark` | `Color` | Dark module color (default: `Color::Black`) |
 | `light` | `Color` | Light module color (default: `Color::White`) |
 | `invert` | | Swap `dark` and `light` |
-| `fallback` | `impl IntoElement` | Rendered when the payload exceeds QR capacity |
+| `fit_within` | `(u16, u16)` | Optional available columns and rows, including the quiet zone |
+| `fallback` | `impl IntoElement` | Rendered on encoding failure or when the symbol exceeds the supplied budget |
 
 Two read-only helpers report the symbol's fixed geometry: `module_count()` gives
 the symbol width in modules, and `size()` gives the `(width, height)` cell
@@ -600,23 +654,23 @@ scanners reject. Both modes correct for this and differ only in module size:
 
 | Mode | Footprint for `n` modules | Notes |
 |------|---------------------------|-------|
-| `HalfBlock` | `n` x `n / 2` cells | Compact. Two module rows per cell row via `▀ ▄ █` |
+| `HalfBlock` | `n` x `ceil(n / 2)` cells | Compact. Two module rows per cell row via `▀ ▄ █` |
 | `Wide` | `2n` x `n` cells | Twice the physical size, reads better on low-resolution cameras |
 
 ### Sizing
 
-Unlike every other widget, a QR symbol cannot reflow - its size is fixed by the
-payload length and error correction level. A clipped symbol still *looks* like a
-QR code but will not scan, so check `size()` against the viewport and substitute
-a fallback when the terminal is too small:
+Pass the inner cell budget to `fit_within` on each resize. Subtract any padding,
+borders and space used by siblings. The builder checks both axes after applying
+all options, and falls back to empty space if no fallback was supplied. Omitting
+the budget preserves the previous encoding-only fallback. A larger declared
+budget than the actual allocation can still clip the symbol.
 
 ```rust
-let qr = QrCode::new("https://tui-lipan.dev");
-let viewport = ctx.viewport();
+use tui_lipan::{QrCode, Text};
 
-match qr.size() {
-    Some((w, h)) if w <= viewport.w && h <= viewport.h => qr.into(),
-    _ => Text::new("https://tui-lipan.dev").into(),
+fn handoff(room: (u16, u16)) -> QrCode {
+    let url = "https://tui-lipan.dev";
+    QrCode::new(url).fit_within(room).fallback(Text::new(url))
 }
 ```
 
@@ -634,7 +688,7 @@ See `cargo run --example qr_code --features qr-code`.
 
 Protocol-aware image rendering.
 
-The default `image` feature enables PNG, JPEG, GIF, and WebP codecs to keep app
+The optional `image` feature enables PNG, JPEG, GIF, and WebP codecs to keep app
 binary size modest. Add `image-full-formats` if your app needs the broader
 `image` crate default codec set, such as AVIF, BMP, DDS, EXR, HDR, ICO, PNM,
 QOI, TGA, or TIFF.
@@ -651,7 +705,7 @@ Otherwise, pixels with alpha below 128 stay transparent and the rest are opaque.
 | `fit` | `ImageFit` | `Contain` (default), `Crop`, `Scale`, `Cover` |
 | `protocol` | `ImageProtocol` | `Auto`, `Kitty`, `Iterm2`, `Sixel`, `Halfblocks` |
 | `style` | `Style` | Container style |
-| `alt` | `String` | Alt text shown when protocol fails |
+| `alt` | `impl Into<Arc<str>>` | Fallback text and default accessible name. An explicit `semantic_name` takes precedence |
 | `playback` | `ImagePlayback` | `Playing`, `Paused` |
 | `repeat` | `ImageRepeat` | `Loop`, `Once` |
 | `speed_percent` | `u16` | Animation speed percentage |
