@@ -199,7 +199,9 @@ impl LogViewState {
         let cache = self.cache.get_mut();
         let displayed = &mut self.displayed;
         if let Some(evicted) = pending.evicted {
-            let dropped = displayed.rows.partition_point(|row| row.source_index < evicted);
+            let dropped = displayed
+                .rows
+                .partition_point(|row| row.source_index < evicted);
             if !results.is_empty() || (evicted != 0 && !displayed.rows.is_empty()) {
                 let rows = Arc::make_mut(&mut displayed.rows);
                 if evicted != 0 {

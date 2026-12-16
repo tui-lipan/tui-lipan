@@ -1,8 +1,8 @@
-use std::sync::Arc;
 use super::LogEntry;
 use crate::utils::matcher::Matcher;
 #[cfg(any(feature = "devtools", test))]
 use crate::utils::matcher::{CaseMatching, MatchMode, Normalization};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LogSearchResult {
@@ -42,14 +42,20 @@ pub(super) fn filter_entries(
     let mut batch = FilterBatch::default();
     let mut visit = |source_index: usize| {
         #[cfg(test)]
-        { batch.examined += 1; }
+        {
+            batch.examined += 1;
+        }
         if matcher
             .indices(&entries[source_index].message, &mut hits)
             .is_some()
         {
             batch.rows.push(LogSearchResult {
                 source_index,
-                hits: if hits.is_empty() { Arc::default() } else { Arc::from(hits.as_slice()) },
+                hits: if hits.is_empty() {
+                    Arc::default()
+                } else {
+                    Arc::from(hits.as_slice())
+                },
             });
             hits.clear();
         }

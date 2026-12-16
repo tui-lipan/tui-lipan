@@ -140,7 +140,10 @@ impl WidgetNode for TabsNode {
             usize::from(inner.w),
             col,
         )?;
-        self.tabs.get(index).filter(|tab| tab.selectable())?.pointer_shape
+        self.tabs
+            .get(index)
+            .filter(|tab| tab.selectable())?
+            .pointer_shape
     }
 
     fn is_disabled(&self) -> bool {

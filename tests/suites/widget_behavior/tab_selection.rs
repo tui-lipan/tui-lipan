@@ -248,7 +248,12 @@ fn draggable_selection_follows_identity_through_reorder_removal_and_resize() {
         (24, vec!["settings", "logs", "history"], false),
         (48, vec!["settings", "editor", "logs"], true),
     ] {
-        b.set_viewport(Rect { x: 0, y: 0, w: width, h: 2 });
+        b.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: width,
+            h: 2,
+        });
         b.component_mut().0 = view(&labels);
         b.render();
         assert_eq!(b.focused_key(), Some(&"documents".into()));
@@ -257,8 +262,13 @@ fn draggable_selection_follows_identity_through_reorder_removal_and_resize() {
         let active: String = (0..width)
             .map(|x| frame.cell(x, 0))
             .filter(|cell| cell.bg == Color::Blue)
-            .map(|cell| cell.symbol.as_str()).collect();
-        assert_eq!(active.trim(), if expected { "editor" } else { "" }, "{line}");
+            .map(|cell| cell.symbol.as_str())
+            .collect();
+        assert_eq!(
+            active.trim(),
+            if expected { "editor" } else { "" },
+            "{line}"
+        );
     }
 }
 
@@ -306,13 +316,13 @@ impl Component for Sections {
     }
     fn view(&self, ctx: &Context<Self>) -> Element {
         ui! {
-          Accordion::new()
-            .focusable(true)
-            .expansion(ctx.state.clone())
-            .animation(VisibilityAnimation::new())
-            .on_expansion(ctx.link().callback(|event| event))
-            .item(AccordionItem::new("A", Button::new("old").key("old")).id("a"))
-            .item(AccordionItem::new("B", Button::new("new").key("new")).id("b"))
+            Accordion::new()
+                .focusable(true)
+                .expansion(ctx.state.clone())
+                .animation(VisibilityAnimation::new())
+                .on_expansion(ctx.link().callback(|event| event))
+                .item(AccordionItem::new("A", Button::new("old").key("old")).id("a"))
+                .item(AccordionItem::new("B", Button::new("new").key("new")).id("b"))
         }
     }
 }

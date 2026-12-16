@@ -761,7 +761,8 @@ pub(crate) fn gather_hit_actions(
                             crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(hit) => {
                                 let tab = &node_tabs.tabs[hit.index];
                                 crate::widgets::draggable_tab_bar::is_selectable_tab(tab)
-                                    || (!tab.disabled && tab.kind == crate::widgets::DraggableTabKind::Action)
+                                    || (!tab.disabled
+                                        && tab.kind == crate::widgets::DraggableTabKind::Action)
                             }
                             _ => true,
                         })

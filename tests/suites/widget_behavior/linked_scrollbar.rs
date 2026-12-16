@@ -426,13 +426,15 @@ fn tall_detached_track_reaches_the_last_row_of_a_short_table() {
     fn view() -> Element {
         HStack::new()
             .align(Align::Start)
-            .child(Table::new()
-                .rows((0..40).map(|i| TableRow::new([format!("r{i}")])))
-                .height(Length::Px(4))
-                .border(false)
-                .show_scroll_indicators(false)
-                .scrollbar(false)
-                .key("target"))
+            .child(
+                Table::new()
+                    .rows((0..40).map(|i| TableRow::new([format!("r{i}")])))
+                    .height(Length::Px(4))
+                    .border(false)
+                    .show_scroll_indicators(false)
+                    .scrollbar(false)
+                    .key("target"),
+            )
             .child(Scrollbar::new("target").height(Length::Px(HEIGHT)))
             .into()
     }
