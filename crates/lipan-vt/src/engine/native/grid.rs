@@ -111,6 +111,16 @@ impl LiveText {
     }
 }
 
+// Keep only the style prefix that ends before the new suffix.
+fn trim_runs(runs: &mut Vec<Run>, start: usize) {
+    while runs.last().is_some_and(|r| usize::from(r.start) >= start) {
+        runs.pop();
+    }
+    if let Some(last) = runs.last_mut() {
+        last.end = last.end.min(start as u16);
+    }
+}
+
 impl Cached {
     fn materialize(&mut self, cells: &mut Vec<Cell>) {
         let Some(view) = self.deferred.take() else {
@@ -217,8 +227,33 @@ impl Line {
         self.wrapped = false;
     }
 
-    /// Only overwrite an unstyled ASCII row in place. On a multibyte
-    /// row a column index need not be a byte offset.
+    // Insert into deferred ASCII without rotating a full row of cells.
+    // The suffix already has default styling, as do the inserted bytes.
+    fn insert_ascii(&mut self, x: usize, bytes: &[u8]) -> bool {
+        let Some(Cached {
+            text: LiveText::Ascii(text),
+            used,
+            runs,
+            deferred,
+        }) = &mut self.cached
+        else {
+            return false;
+        };
+        if !runs.is_empty() || (*used > 0 && deferred.is_none()) {
+            return false;
+        }
+        let end = x + bytes.len();
+        let keep = used.saturating_sub(x).min(self.cells.len() - end);
+        text.resize(end + keep, b' ');
+        text.copy_within(x..x + keep, end);
+        text[x..end].copy_from_slice(bytes);
+        *used = text.len();
+        *deferred = Some(OnceCell::new());
+        self.wrapped = false;
+        true
+    }
+
+    /// On a multibyte row a column index need not be a byte offset.
     fn print_cached(&mut self, x: usize, bytes: &[u8], pen: &Cell) -> bool {
         let Some(Cached {
             text,
@@ -241,7 +276,23 @@ impl Line {
             }
             LiveText::Ascii(text) => {
                 if x < *used && (styled || !runs.is_empty()) {
-                    return false;
+                    // A status update can replace its last colored field
+                    // in place, even when a read splits that field.
+                    let Some(view) = deferred else {
+                        return false;
+                    };
+                    if let Some(last) = runs.last()
+                        && end < usize::from(last.end)
+                    {
+                        if x < usize::from(last.start) || !last.matches_pen(pen) {
+                            return false;
+                        }
+                        view.take();
+                        text[x..end].copy_from_slice(bytes);
+                        return true;
+                    }
+                    view.take();
+                    trim_runs(runs, x);
                 }
                 if x >= *used {
                     if x > *used {
@@ -259,15 +310,14 @@ impl Line {
         // At the left margin even a short styled run can start a log
         // line. Keep its style once per run until a cell read or edit.
         // Keep short labels elsewhere in the existing cell buffer.
-        let min_span = if x == 0 { 8 } else { 24 };
+        let min_span = if x == 0 { 2 } else { 24 };
         if *used == 0 && (bytes.len() >= min_span || (styled && x == 0)) {
             *deferred = Some(OnceCell::new());
         }
         if styled {
             if let Some(last) = runs.last_mut()
                 && usize::from(last.end) == x
-                && last.flags == pen.flags
-                && last.style.as_ref().map(Rc::as_ptr) == pen.style.as_ref().map(Rc::as_ptr)
+                && last.matches_pen(pen)
             {
                 last.end = end as u16;
             } else {
@@ -363,6 +413,11 @@ struct Run {
 }
 
 impl Run {
+    fn matches_pen(&self, pen: &Cell) -> bool {
+        self.flags == pen.flags
+            && self.style.as_ref().map(Rc::as_ptr) == pen.style.as_ref().map(Rc::as_ptr)
+    }
+
     fn changes_text(&self) -> bool {
         self.flags & (CellAttrs::HIDDEN | CellAttrs::SPACERS).bits() != 0
             || self.style.as_ref().is_some_and(|s| !s.combining.is_empty())
@@ -1089,6 +1144,36 @@ impl Grid {
             return true;
         }
         row.view().iter().any(|cell| !cell.is_empty())
+    }
+
+    pub(super) fn insert_ascii(&mut self, bytes: &[u8]) -> bool {
+        self.live[self.y].insert_ascii(self.x, bytes)
+    }
+
+    // EL after a short log line often clears only the untouched suffix.
+    // A shorter redraw can truncate deferred ASCII without creating cells.
+    pub(super) fn erase_cached(&mut self, y: usize, start: usize, end: usize) -> bool {
+        let row = &mut self.live[y];
+        let Some(record) = &mut row.cached else {
+            return false;
+        };
+        if start < record.used {
+            if end < record.used {
+                return false;
+            }
+            let (LiveText::Ascii(bytes), Some(view)) = (&mut record.text, &mut record.deferred)
+            else {
+                return false;
+            };
+            view.take();
+            bytes.truncate(start);
+            record.used = start;
+            trim_runs(&mut record.runs, start);
+        }
+        if end == self.cols {
+            row.wrapped = false;
+        }
+        true
     }
 
     pub(super) fn erase_line(&mut self, y: usize, blank: &Cell) {

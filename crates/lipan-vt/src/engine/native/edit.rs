@@ -410,13 +410,51 @@ impl State {
         }
     }
 
+    // In insert mode, shifting once per character repeatedly moves the
+    // same suffix. Shift once per row instead. The two cuts of shift()
+    // clear any split wide glyphs before the inserted cells are written.
+    fn insert_ascii(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            if self.screen.grid.pending_wrap {
+                self.wrap();
+            }
+            let g = &self.screen.grid;
+            let (x, y, cols) = (g.x, g.y, g.cols);
+            if x + 1 == cols {
+                self.put(char::from(bytes[0]));
+                bytes = &bytes[1..];
+                continue;
+            }
+            let n = bytes.len().min(cols - x);
+            if self.screen.pen == Cell::default() && self.screen.grid.insert_ascii(&bytes[..n]) {
+                self.damage(y, x.saturating_sub(1), cols - 1);
+            } else {
+                self.shift(n, true);
+                let pen = &self.screen.pen;
+                let cells = &mut self.screen.grid.line_mut(y)[x..x + n];
+                for (cell, &b) in cells.iter_mut().zip(bytes) {
+                    cell.c = char::from(b);
+                    cell.flags = pen.flags;
+                    cell.style.clone_from(&pen.style);
+                }
+            }
+            self.last = Some(char::from(bytes[n - 1]));
+            self.end_run(x + n);
+            bytes = &bytes[n..];
+        }
+    }
+
     // A contiguous overwrite needs only one row lookup and one damage
     // span. Fall back to the scalar path at either half of a wide glyph.
     pub(super) fn print_ascii(&mut self, mut bytes: &[u8]) {
-        if self.insert || self.screen.charsets[self.screen.charset] {
+        if self.screen.charsets[self.screen.charset] {
             for &b in bytes {
                 self.put(char::from(b));
             }
+            return;
+        }
+        if self.insert {
+            self.insert_ascii(bytes);
             return;
         }
         while !bytes.is_empty() {
@@ -643,6 +681,10 @@ impl State {
         let grid = &mut self.screen.grid;
         if !selective && start == 0 && end == grid.cols {
             grid.erase_line(y, &blank);
+            self.damage_cells(y, start, end - 1);
+            return;
+        }
+        if !selective && blank.style.is_none() && grid.erase_cached(y, start, end) {
             self.damage_cells(y, start, end - 1);
             return;
         }
