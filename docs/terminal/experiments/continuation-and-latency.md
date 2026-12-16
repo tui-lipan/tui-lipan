@@ -55,7 +55,9 @@ store a blank. The displayed cells and cursor agree. Copied text can differ.
 For seeds 25573 and 33803, the last column holds padding before a wrapped
 wide glyph. Native excludes this padding from copied text. The regression
 test overwrites half of an earlier wide glyph, replays the result and
-widens the screen. The joined strings must be `xyz中` and `文文猫猫B`.
+widens the screen. At this revision the expected strings
+were `xyz中` and `文文猫猫B`. The [occupied margin fix](occupied-margin-and-input.md#a-four-column-reproducer)
+corrects the first result to `xyza中` after verification with xterm.
 
 The [original and reduced inputs](continuation-disagreements.tsv) include
 two xterm.js 6.0.0 comparisons with Unicode 11. Both map tab markers to
