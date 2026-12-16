@@ -1507,12 +1507,14 @@ Note: `ManagedTerminal` is a component; defaults come from `ManagedTerminalProps
 | Field | Default initializer |
 |---|---|
 | `config` | `TerminalPtyConfig::default()` |
+| `engine` | `None` |
+| `on_handle` | `None` |
 | `scrollback` | `2000` |
 | `initial_cols` | `120` |
 | `initial_rows` | `24` |
 | `on_status` | `None` |
 | `auto_start` | `true` |
-| `placeholder` | `Some(Arc::from("Starting terminal..."))` |
+| `placeholder` | `Some(Arc::from(STARTING))` |
 | `forward_mouse` | `true` |
 | `scroll_wheel` | `true` |
 | `scroll_wheel_multiplier` | `None` |

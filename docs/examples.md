@@ -204,6 +204,7 @@ The layout uses two columns in wider terminals and a scrollable single column in
 | `widget_gallery` | Built-in widgets: checkboxes, progress bars, spinners, sliders |
 | `widgets` | Filterable demo: tabs, list, table, scroll, border toggles |
 | `auto_height_test` | `TextArea` + `DocumentView` with `Length::Auto` height behavior |
+| `ssh_host` | [OpenSSH forced command](hosting.md#openssh-forced-command) with native TTY input, resize and per-login state |
 | `hosted` | A [host](hosting.md) without a window: its own event loop, frames drawn from their damage, and services |
 | `ansi_passthrough` | Render styled text from raw ANSI escape strings |
 | `ascii_canvas_exporter` | Materialize `AsciiCanvas` art + effects into `FrameSequence` JSON |
@@ -309,6 +310,7 @@ demonstrate the extended grammar set.
 
 | Example | Description |
 |---------|-------------|
+| `managed_terminal` | Start, restart and inspect the exit of a widget-owned child process. With `terminal-native` the demo selects Native explicitly |
 | `terminal_filetree_devtools` | `FileTree` + `ManagedTerminal` devtools split |
 | `terminal_search_highlight` | Display-column search highlighting through snapshot decorations |
 | `terminal_copy_mode` | Vim-style copy-mode navigation, selection copying, and copy feedback |
@@ -316,6 +318,7 @@ demonstrate the extended grammar set.
 | `animated_panes` | Moving and resizing terminal panes via `Animated` (`position_transition` + `size_transition`) with surface motion and deferred PTY resize |
 
 ```bash
+cargo run --example managed_terminal --features terminal-native
 cargo run --example terminal_filetree_devtools --features terminal
 cargo run --example terminal_search_highlight --features terminal
 cargo run --example terminal_copy_mode --features terminal

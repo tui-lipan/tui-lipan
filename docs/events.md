@@ -554,6 +554,14 @@ pub struct HyperlinkEvent {
 }
 ```
 
+### Managed terminal lifecycle
+
+`ManagedTerminal::on_handle` delivers a [`ManagedTerminalHandle`](widgets/terminal.md#manual-start-and-restart)
+once per mount. Store it on the UI thread to call `start()` and `restart()`.
+`ManagedTerminal::on_status` reports [`ManagedTerminalStatus`](enums.md#managedterminalstatus)
+for the current launch only. A manual mount stays silent until a launch begins.
+There is no synthetic exit on replacement or unmount.
+
 ### `TerminalLinkEvent`
 
 Emitted by: `Terminal::on_link_activate`, `Terminal::on_link_hover` (as `Option<TerminalLinkEvent>`),

@@ -253,6 +253,10 @@ name = "figlet_editor"
 required-features = ["big-text"]
 
 [[example]]
+name = "managed_terminal"
+required-features = ["terminal-core"]
+
+[[example]]
 name = "terminal_filetree_devtools"
 required-features = ["terminal-core"]
 

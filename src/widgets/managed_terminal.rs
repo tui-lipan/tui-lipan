@@ -26,21 +26,21 @@
 mod output;
 
 use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::Arc;
+use std::rc::{Rc, Weak};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use output::Taker;
 
-use crate::callback::{Callback, CommandLink};
+use crate::callback::{Callback, CommandLink, Link};
 use crate::core::component::{Component, Context, Update};
 use crate::core::element::Element;
 use crate::core::event::KeyMods;
 use crate::style::{Length, Style, StyleSlot};
 use crate::widgets::terminal::{
-    Terminal, TerminalClipboardTarget, TerminalInputEvent, TerminalLinkEvent, TerminalLinkPattern,
-    TerminalPathFilter, TerminalPty, TerminalPtyConfig, TerminalPtyEvent, TerminalScreen,
-    TerminalScreenHandle, TerminalViewport,
+    Terminal, TerminalClipboardTarget, TerminalEngineKind, TerminalInputEvent, TerminalLinkEvent,
+    TerminalLinkPattern, TerminalPathFilter, TerminalPty, TerminalPtyConfig, TerminalPtyEvent,
+    TerminalScreen, TerminalScreenHandle, TerminalViewport,
 };
 use crate::widgets::{Text, VStack};
 
@@ -53,6 +53,32 @@ pub struct ManagedTerminal {
     props: ManagedTerminalProps,
 }
 
+/// UI-thread controls for one mounted [`ManagedTerminal`].
+///
+/// Obtained through [`ManagedTerminal::on_handle`]. Clones share the same mount and
+/// become inert when it is removed. Keeping a handle never keeps a process alive.
+#[derive(Clone)]
+pub struct ManagedTerminalHandle(Weak<Link<ManagedTerminalMsg>>);
+
+impl ManagedTerminalHandle {
+    /// Launch if idle, exited or failed. Repeated requests while starting or ready do nothing.
+    pub fn start(&self) {
+        if let Some(link) = self.0.upgrade() {
+            link.send(ManagedTerminalMsg::Start);
+        }
+    }
+
+    /// Replace the running process and its screen, or start if stopped.
+    /// Requests during an in-flight launch coalesce into that launch.
+    pub fn restart(&self) {
+        if let Some(link) = self.0.upgrade() {
+            link.send(ManagedTerminalMsg::Restart);
+        }
+    }
+}
+
+const STARTING: &str = "Starting terminal...";
+
 /// Properties for configuring a managed terminal.
 ///
 /// Build these with [`ManagedTerminal`]'s builder methods, or start from
@@ -63,6 +89,10 @@ pub struct ManagedTerminal {
 pub struct ManagedTerminalProps {
     /// PTY configuration (shell, cwd, env vars, etc.)
     pub config: TerminalPtyConfig,
+    /// Emulator for the next launch. Defaults to the engine used by [`TerminalScreen::new`].
+    pub engine: Option<TerminalEngineKind>,
+    /// Receive the control handle once at mount, before any automatic launch.
+    pub on_handle: Option<Callback<ManagedTerminalHandle>>,
     /// Scrollback buffer size in lines.
     /// Default: `2000`.
     pub scrollback: usize,
@@ -133,12 +163,14 @@ impl Default for ManagedTerminalProps {
     fn default() -> Self {
         Self {
             config: TerminalPtyConfig::default(),
+            engine: None,
+            on_handle: None,
             scrollback: 2000,
             initial_cols: 120,
             initial_rows: 24,
             on_status: None,
             auto_start: true,
-            placeholder: Some(Arc::from("Starting terminal...")),
+            placeholder: Some(Arc::from(STARTING)),
             forward_mouse: true,
             scroll_wheel: true,
             scroll_wheel_multiplier: None,
@@ -198,6 +230,19 @@ impl ManagedTerminal {
         self
     }
 
+    /// Select the emulator for the next launch. Changing this prop leaves a live session alone.
+    pub fn engine(mut self, engine: TerminalEngineKind) -> Self {
+        self.props.engine = Some(engine);
+        self
+    }
+
+    /// Receive controls for this mount once, before the first status event.
+    /// Use with [`Self::auto_start`]`(false)` to wait for an explicit start.
+    pub fn on_handle(mut self, callback: Callback<ManagedTerminalHandle>) -> Self {
+        self.props.on_handle = Some(callback);
+        self
+    }
+
     /// Set the scrollback buffer size in lines.
     pub fn scrollback(mut self, lines: usize) -> Self {
         self.props.scrollback = lines;
@@ -217,7 +262,8 @@ impl ManagedTerminal {
         self
     }
 
-    /// Set whether to auto-start the PTY on init.
+    /// Set whether to auto-start the PTY on init. Manual mounts emit no status until
+    /// [`ManagedTerminalHandle::start`] or [`ManagedTerminalHandle::restart`] requests a launch.
     /// Default: `true`.
     pub fn auto_start(mut self, auto_start: bool) -> Self {
         self.props.auto_start = auto_start;
@@ -406,23 +452,28 @@ impl From<ManagedTerminal> for Element {
 #[derive(Clone)]
 pub enum ManagedTerminalMsg {
     /// PTY is ready and connected
-    PtyReady(TerminalPty),
+    PtyReady(u64, TerminalPty),
     /// PTY event received (output, exited, error)
-    PtyEvent(TerminalPtyEvent),
+    PtyEvent(u64, TerminalPtyEvent),
     /// The program wrote something, which waits to be taken
-    PtyOutput,
+    PtyOutput(u64),
     /// Terminal input event from user
-    TerminalInput(TerminalInputEvent),
+    TerminalInput(u64, TerminalInputEvent),
     /// Mouse event bytes to forward to PTY
-    TerminalMouse(Vec<u8>),
+    TerminalMouse(u64, Vec<u8>),
     /// Scroll to specific scrollback offset
-    TerminalScrollTo(usize),
+    TerminalScrollTo(u64, usize),
     /// Terminal resized
-    Resize { cols: u16, rows: u16 },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     /// Apply the latest debounced terminal resize if this generation is current.
-    FlushResize { generation: u64 },
-    /// Start the PTY (manual mode only)
+    FlushResize {
+        generation: u64,
+    },
     Start,
+    Restart,
 }
 
 /// Internal state for the managed terminal component.
@@ -438,7 +489,10 @@ pub struct ManagedTerminalState {
     resize_generation: u64,
     #[cfg(test)]
     resize_apply_count: usize,
-    status: ManagedTerminalStatus,
+    // None is idle. Keep the public status enum exhaustive for existing applications.
+    status: Option<ManagedTerminalStatus>,
+    launch: u64,
+    control: Option<Rc<Link<ManagedTerminalMsg>>>,
 }
 
 impl Component for ManagedTerminal {
@@ -447,22 +501,21 @@ impl Component for ManagedTerminal {
     type State = ManagedTerminalState;
 
     fn create_state(&self, props: &Self::Properties) -> Self::State {
-        let mut screen =
-            TerminalScreen::new(props.initial_rows, props.initial_cols, props.scrollback);
-        screen.set_prompt_redraw_on_resize(cfg!(unix));
-
+        let (cols, rows) = (props.initial_cols.max(1), props.initial_rows.max(1));
         ManagedTerminalState {
-            screen: Rc::new(RefCell::new(screen)),
+            screen: Self::screen(props, cols, rows),
             output: Taker::default(),
             taken: Vec::new(),
             pty: None,
-            cols: props.initial_cols,
-            rows: props.initial_rows,
+            cols,
+            rows,
             pending_resize: None,
             resize_generation: 0,
             #[cfg(test)]
             resize_apply_count: 0,
-            status: ManagedTerminalStatus::Starting,
+            status: None,
+            launch: 0,
+            control: None,
         }
     }
 
@@ -471,64 +524,69 @@ impl Component for ManagedTerminal {
         // PTY, so a picture the child sized for itself lands on the cells it reserved.
         #[cfg(feature = "terminal-core-images")]
         ctx.state.screen.borrow_mut().set_cell_size(cell_size(ctx));
-        // Emit initial status
-        if let Some(on_status) = &ctx.props.on_status {
-            on_status.emit(ManagedTerminalStatus::Starting);
+        if let Some(callback) = &ctx.props.on_handle {
+            let link = Rc::new(ctx.link().clone());
+            callback.emit(ManagedTerminalHandle(Rc::downgrade(&link)));
+            ctx.state.control = Some(link);
         }
-
         if ctx.props.auto_start {
-            let (config, output) = (spawn_config(ctx), ctx.state.output.output());
-            Update::command_only(ctx.link().command(move |link| {
-                Self::spawn_pty(link, config, output);
-            }))
+            Self::launch(ctx)
         } else {
             Update::none()
         }
     }
 
     fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        use ManagedTerminalMsg::*;
+        use ManagedTerminalStatus::*;
+        let current = ctx.state.launch;
         match msg {
-            ManagedTerminalMsg::PtyReady(pty) => {
-                // Resize PTY to match our current dimensions
-                let _ = pty.resize(ctx.state.cols, ctx.state.rows);
+            Start | Restart => {
+                if matches!(ctx.state.status, Some(Starting))
+                    || (matches!(msg, Start) && ctx.state.pty.is_some())
+                {
+                    return Update::none();
+                }
+                // Drop the consumer first to wake a reader blocked on backpressure.
+                ctx.state.output = Taker::default();
+                ctx.state.pty = None;
+                if let Some((cols, rows)) = ctx.state.pending_resize.take() {
+                    ctx.state.cols = cols;
+                    ctx.state.rows = rows;
+                }
+                ctx.state.screen = Self::screen(&ctx.props, ctx.state.cols, ctx.state.rows);
+                #[cfg(feature = "terminal-core-images")]
+                ctx.state.screen.borrow_mut().set_cell_size(cell_size(ctx));
+                Self::launch(ctx)
+            }
+            PtyReady(id, pty) if id == current && matches!(ctx.state.status, Some(Starting)) => {
+                if let Err(err) = pty.resize(ctx.state.cols, ctx.state.rows) {
+                    return Self::fail(ctx, format!("pty resize failed: {err}"));
+                }
                 ctx.state.pty = Some(pty);
-                ctx.state.status = ManagedTerminalStatus::Ready;
-
-                if let Some(on_status) = &ctx.props.on_status {
-                    on_status.emit(ManagedTerminalStatus::Ready);
-                }
-                Update::full()
+                Self::notify(ctx, Ready)
             }
-            ManagedTerminalMsg::PtyOutput => Self::take_output(ctx),
-            ManagedTerminalMsg::PtyEvent(event) => {
+            PtyOutput(id) if id == current && matches!(ctx.state.status, Some(Ready)) => {
+                Self::take_output(ctx)
+            }
+            PtyEvent(id, event)
+                if id == current && matches!(ctx.state.status, Some(Starting | Ready)) =>
+            {
+                let status = match event {
+                    TerminalPtyEvent::Output(bytes) => return Self::process_output(ctx, &bytes),
+                    TerminalPtyEvent::Exited(code) => Exited(code),
+                    TerminalPtyEvent::Error(message) => Error(message),
+                };
+                // Final output can contain queries. Never write back to a dead
+                // process or turn its exit into a second, spurious I/O error.
+                ctx.state.pty = None;
                 let _ = Self::take_output(ctx);
-                match event {
-                    TerminalPtyEvent::Output(bytes) => {
-                        return Self::process_output(ctx, &bytes);
-                    }
-                    TerminalPtyEvent::Exited(code) => {
-                        ctx.state.status = ManagedTerminalStatus::Exited(code);
-                        ctx.state.pty = None;
-
-                        if let Some(on_status) = &ctx.props.on_status {
-                            on_status.emit(ManagedTerminalStatus::Exited(code));
-                        }
-                    }
-                    TerminalPtyEvent::Error(message) => {
-                        ctx.state.status = ManagedTerminalStatus::Error(message.clone());
-
-                        if let Some(on_status) = &ctx.props.on_status {
-                            on_status.emit(ManagedTerminalStatus::Error(message));
-                        }
-                    }
-                }
-                Update::full()
+                Self::finish(ctx, status)
             }
-            ManagedTerminalMsg::TerminalInput(input) => {
+            TerminalInput(id, input) if id == current => {
                 if let Some(pty) = &ctx.state.pty {
                     if let Err(err) = pty.write(&input.bytes) {
-                        let msg = format!("stdin write failed: {err}");
-                        ctx.state.status = ManagedTerminalStatus::Error(Arc::from(msg));
+                        return Self::fail(ctx, format!("stdin write failed: {err}"));
                     }
                     // Snap to live view when user types
                     if ctx.state.screen.borrow().scrollback_offset() > 0 {
@@ -538,16 +596,15 @@ impl Component for ManagedTerminal {
                 }
                 Update::none()
             }
-            ManagedTerminalMsg::TerminalMouse(bytes) => {
+            TerminalMouse(id, bytes) if id == current => {
                 if let Some(pty) = &ctx.state.pty
                     && let Err(err) = pty.write(&bytes)
                 {
-                    let msg = format!("mouse write failed: {err}");
-                    ctx.state.status = ManagedTerminalStatus::Error(Arc::from(msg));
+                    return Self::fail(ctx, format!("mouse write failed: {err}"));
                 }
                 Update::none()
             }
-            ManagedTerminalMsg::TerminalScrollTo(offset) => {
+            TerminalScrollTo(id, offset) if id == current => {
                 ctx.state.screen.borrow_mut().set_scrollback(offset);
                 Update::full()
             }
@@ -591,33 +648,31 @@ impl Component for ManagedTerminal {
                 };
                 Self::apply_resize(ctx, cols, rows)
             }
-            ManagedTerminalMsg::Start => {
-                if ctx.state.pty.is_none() {
-                    let (config, output) = (spawn_config(ctx), ctx.state.output.output());
-                    return Update::full_with_command(ctx.link().command(move |link| {
-                        Self::spawn_pty(link, config, output);
-                    }));
-                }
-                Update::none()
-            }
+            // A replaced process may still report ready, output, failure or exit.
+            _ => Update::none(),
         }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
-        // If no PTY is ready yet, show placeholder
-        if ctx.state.pty.is_none() && ctx.props.placeholder.is_some() {
-            let placeholder = ctx
-                .props
-                .placeholder
-                .clone()
-                .expect("placeholder.is_some() checked in enclosing if condition");
+        let placeholder = match &ctx.state.status {
+            None if ctx.props.placeholder.as_deref() == Some(STARTING) => {
+                Some(Arc::from("Terminal idle"))
+            }
+            None | Some(ManagedTerminalStatus::Starting) => ctx.props.placeholder.clone(),
+            Some(ManagedTerminalStatus::Error(message)) => {
+                Some(Arc::from(format!("Terminal error: {message}")))
+            }
+            _ => None,
+        };
+        if let Some(text) = placeholder {
             return VStack::new()
                 .width(ctx.props.width)
                 .height(ctx.props.height)
-                .child(Text::new(placeholder))
+                .child(Text::new(text))
                 .into();
         }
 
+        let id = ctx.state.launch;
         let mut terminal = Terminal::new()
             .screen(TerminalScreenHandle::from(Rc::clone(&ctx.state.screen)))
             .style(ctx.props.style)
@@ -628,14 +683,17 @@ impl Component for ManagedTerminal {
             .scroll_wheel(ctx.props.scroll_wheel)
             .link_activation_mods(ctx.props.link_activation_mods)
             .link_hover_style_slot(ctx.props.link_hover_style)
-            .on_input(ctx.link().callback(ManagedTerminalMsg::TerminalInput))
+            .show_cursor(ctx.state.pty.is_some())
             .on_resize(ctx.link().callback(|viewport: TerminalViewport| {
                 ManagedTerminalMsg::Resize {
                     cols: viewport.cols,
                     rows: viewport.rows,
                 }
             }))
-            .on_scroll_to(ctx.link().callback(ManagedTerminalMsg::TerminalScrollTo))
+            .on_scroll_to(
+                ctx.link()
+                    .callback(move |offset| ManagedTerminalMsg::TerminalScrollTo(id, offset)),
+            )
             .context_menu_policy(ctx.props.context_menu_policy);
 
         if let Some(multiplier) = ctx.props.scroll_wheel_multiplier {
@@ -663,9 +721,17 @@ impl Component for ManagedTerminal {
             terminal = terminal.link_patterns(ctx.props.link_patterns.clone());
         }
 
-        if ctx.props.forward_mouse {
-            terminal =
-                terminal.on_mouse_forward(ctx.link().callback(ManagedTerminalMsg::TerminalMouse));
+        if ctx.state.pty.is_some() {
+            terminal = terminal.on_input(
+                ctx.link()
+                    .callback(move |input| ManagedTerminalMsg::TerminalInput(id, input)),
+            );
+            if ctx.props.forward_mouse {
+                terminal = terminal.on_mouse_forward(
+                    ctx.link()
+                        .callback(move |bytes| ManagedTerminalMsg::TerminalMouse(id, bytes)),
+                );
+            }
         }
 
         terminal.into()
@@ -673,6 +739,48 @@ impl Component for ManagedTerminal {
 }
 
 impl ManagedTerminal {
+    fn screen(props: &ManagedTerminalProps, cols: u16, rows: u16) -> Rc<RefCell<TerminalScreen>> {
+        let mut screen = match props.engine {
+            Some(kind) => TerminalScreen::with_engine(kind, rows, cols, props.scrollback),
+            None => TerminalScreen::new(rows, cols, props.scrollback),
+        };
+        screen.set_prompt_redraw_on_resize(cfg!(unix));
+        Rc::new(RefCell::new(screen))
+    }
+
+    fn launch(ctx: &mut Context<Self>) -> Update {
+        ctx.state.launch = ctx.state.launch.wrapping_add(1);
+        let id = ctx.state.launch;
+        let config = spawn_config(ctx).size(ctx.state.cols, ctx.state.rows);
+        let output = ctx.state.output.output();
+        Self::notify(ctx, ManagedTerminalStatus::Starting);
+        Update::full_with_command(ctx.link().command(move |link| {
+            Self::spawn_pty(link, id, config, output);
+        }))
+    }
+
+    fn notify(ctx: &mut Context<Self>, status: ManagedTerminalStatus) -> Update {
+        ctx.state.status = Some(status.clone());
+        if let Some(callback) = &ctx.props.on_status {
+            callback.emit(status);
+        }
+        Update::full()
+    }
+
+    fn finish(ctx: &mut Context<Self>, status: ManagedTerminalStatus) -> Update {
+        ctx.state.output = Taker::default();
+        ctx.state.pty = None;
+        ctx.state
+            .screen
+            .borrow_mut()
+            .program_status_process_exited();
+        Self::notify(ctx, status)
+    }
+
+    fn fail(ctx: &mut Context<Self>, message: String) -> Update {
+        Self::finish(ctx, ManagedTerminalStatus::Error(message.into()))
+    }
+
     fn take_output(ctx: &mut Context<Self>) -> Update {
         let mut taken = std::mem::take(&mut ctx.state.taken);
         ctx.state.output.take(&mut taken);
@@ -686,35 +794,24 @@ impl ManagedTerminal {
     }
 
     fn process_output(ctx: &mut Context<Self>, bytes: &[u8]) -> Update {
-        let status_before = ctx.state.status.clone();
         let screen = Rc::clone(&ctx.state.screen);
         let mut screen = screen.borrow_mut();
         let mutation = screen.process_bytes(bytes);
-        Self::respond_to_queries(ctx, screen.drain_responses());
+        let responses = screen.drain_responses();
         for event in screen.drain_clipboard_events() {
             if matches!(event.target, TerminalClipboardTarget::Clipboard) {
                 let _ = ctx.host().for_pane().copy(&event.text);
             }
         }
         drop(screen);
-        if ctx.state.status != status_before {
-            return Update::full();
-        }
-        Self::mutation_update(&mutation)
-    }
-
-    fn respond_to_queries(ctx: &mut Context<Self>, responses: Vec<Vec<u8>>) {
-        let Some(pty) = &ctx.state.pty else {
-            return;
-        };
-        for response in responses {
-            if let Err(err) = pty.write(&response) {
-                ctx.state.status = ManagedTerminalStatus::Error(Arc::from(format!(
-                    "pty response write failed: {err}"
-                )));
-                break;
+        if let Some(pty) = &ctx.state.pty {
+            for response in responses {
+                if let Err(err) = pty.write(&response) {
+                    return Self::fail(ctx, format!("pty response write failed: {err}"));
+                }
             }
         }
+        Self::mutation_update(&mutation)
     }
 
     fn mutation_update(mutation: &super::terminal::TerminalMutation) -> Update {
@@ -743,9 +840,7 @@ impl ManagedTerminal {
         if let Some(pty) = &ctx.state.pty
             && let Err(err) = pty.resize(cols, rows)
         {
-            let msg = format!("pty resize failed: {err}");
-            ctx.state.status = ManagedTerminalStatus::Error(Arc::from(msg));
-            return Update::full();
+            return Self::fail(ctx, format!("pty resize failed: {err}"));
         }
 
         ctx.state.screen.borrow_mut().resize(rows, cols);
@@ -776,30 +871,60 @@ impl ManagedTerminal {
     /// Spawn the PTY and set up event handling.
     fn spawn_pty(
         link: CommandLink<ManagedTerminalMsg>,
+        id: u64,
         config: TerminalPtyConfig,
         output: Arc<output::Output>,
     ) {
+        // spawn starts the reader before returning. Publish the handle first, even
+        // for an immediate exit or a query in the very first bytes of output.
+        let ready = Arc::new(OnceLock::new());
+        let published = ready.clone();
         let event_link = link.clone();
-
-        match TerminalPty::spawn(config, move |event| match event {
-            TerminalPtyEvent::Output(bytes) => {
-                if output.push(&bytes) {
-                    event_link.send(ManagedTerminalMsg::PtyOutput);
+        let result = TerminalPty::spawn(config, move |event| {
+            published.wait();
+            match event {
+                TerminalPtyEvent::Output(bytes) => {
+                    if output.push(&bytes) {
+                        event_link.send(ManagedTerminalMsg::PtyOutput(id));
+                    }
                 }
+                event => event_link.send(ManagedTerminalMsg::PtyEvent(id, event)),
             }
-            event => event_link.send(ManagedTerminalMsg::PtyEvent(event)),
-        }) {
-            Ok(pty) => link.send(ManagedTerminalMsg::PtyReady(pty)),
-            Err(err) => link.send(ManagedTerminalMsg::PtyEvent(TerminalPtyEvent::Error(
-                err.to_string().into(),
-            ))),
-        }
+        });
+        link.send(match result {
+            Ok(pty) => ManagedTerminalMsg::PtyReady(id, pty),
+            Err(err) => {
+                ManagedTerminalMsg::PtyEvent(id, TerminalPtyEvent::Error(err.to_string().into()))
+            }
+        });
+        let _ = ready.set(());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_mount_is_idle_until_requested() {
+        let statuses = Rc::new(RefCell::new(Vec::new()));
+        let seen = statuses.clone();
+        let terminal = ManagedTerminal::new()
+            .auto_start(false)
+            .on_status(Callback::new(move |status| seen.borrow_mut().push(status)));
+        let props = terminal.props.clone();
+        let mut backend = crate::TestBackend::new_with_props(terminal, props);
+        backend.render();
+        backend.pump().unwrap();
+        assert!(statuses.borrow().is_empty(), "{:?}", statuses.borrow());
+        assert!(
+            !backend
+                .capture_frame()
+                .to_fixed_grid_lines()
+                .join("\n")
+                .contains("Starting")
+        );
+    }
 
     #[test]
     fn scroll_wheel_multiplier_overrides_the_app_default_and_never_drops_below_one() {
@@ -816,41 +941,219 @@ mod tests {
             ..Default::default()
         };
         let mut backend = crate::TestBackend::new_with_props(ManagedTerminal::new(), props);
+        backend.state_mut().status = Some(ManagedTerminalStatus::Ready);
         backend.state().output.output().push(b"last words");
-        let exited = ManagedTerminalMsg::PtyEvent(TerminalPtyEvent::Exited(0));
+        let exited = ManagedTerminalMsg::PtyEvent(0, TerminalPtyEvent::Exited(0));
         backend.dispatch(exited).unwrap();
         let screen = backend.state().screen.borrow_mut().render_snapshot();
         assert!(screen.text.contains("last words"), "{}", screen.text);
     }
 
     #[cfg(unix)]
+    fn wait_until(
+        backend: &mut crate::TestBackend<ManagedTerminal>,
+        done: impl Fn(&ManagedTerminalState) -> bool,
+    ) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            backend.pump().unwrap();
+            if done(backend.state()) {
+                return;
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!remaining.is_zero(), "timed out waiting for PTY event");
+            if backend.runner.core.queue.borrow().is_empty() {
+                backend.runner.core.wait_for_command(remaining);
+            }
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn all_a_program_wrote_is_shown_when_it_has_exited() {
-        use std::time::Instant;
-
-        let status = Rc::new(RefCell::new(ManagedTerminalStatus::Starting));
-        let seen = status.clone();
+        use ManagedTerminalStatus::*;
+        let statuses = Rc::new(RefCell::new(Vec::new()));
+        let seen = statuses.clone();
         let config = TerminalPtyConfig::new("/bin/sh")
             .arg("-c")
             .arg("seq 1 40000");
         let terminal = ManagedTerminal::new()
             .config(config)
-            .on_status(Callback::new(move |status| *seen.borrow_mut() = status));
+            .on_status(Callback::new(move |status| seen.borrow_mut().push(status)));
         let props = terminal.props.clone();
         let mut backend = crate::TestBackend::new_with_props(terminal, props);
-        let started = Instant::now();
-        while !matches!(*status.borrow(), ManagedTerminalStatus::Exited(_)) {
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "it never exited"
-            );
-            std::thread::sleep(Duration::from_millis(1));
-            backend.pump().unwrap();
-        }
-        assert_eq!(*status.borrow(), ManagedTerminalStatus::Exited(0));
+        wait_until(&mut backend, |state| {
+            matches!(state.status, Some(Exited(_) | Error(_)))
+        });
+        assert_eq!(*statuses.borrow(), [Starting, Ready, Exited(0)]);
         let screen = backend.state().screen.borrow_mut().render_snapshot();
         let rows: Vec<_> = screen.text.lines().map(str::trim).collect();
         assert!(rows.ends_with(&["39999", "40000", ""]), "{rows:?}");
+        assert!(
+            backend
+                .capture_frame()
+                .to_fixed_grid_lines()
+                .join("\n")
+                .contains("40000")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn manual_start_retries_a_failed_launch_and_restarts_after_a_fast_exit() {
+        use ManagedTerminalStatus::*;
+        let statuses = Rc::new(RefCell::new(Vec::new()));
+        let seen = statuses.clone();
+        let handle = Rc::new(std::cell::OnceCell::new());
+        let target = handle.clone();
+        let terminal = ManagedTerminal::new()
+            .config(TerminalPtyConfig::new("/dev/null/not-an-executable"))
+            .auto_start(false)
+            .on_handle(Callback::new(move |handle| {
+                assert!(target.set(handle).is_ok())
+            }))
+            .on_status(Callback::new(move |status| seen.borrow_mut().push(status)));
+        let props = terminal.props.clone();
+        let mut backend = crate::TestBackend::new_with_props(terminal, props);
+        let control = handle.get().unwrap();
+        control.start();
+        control.start();
+        control.restart();
+        wait_until(&mut backend, |state| matches!(state.status, Some(Error(_))));
+        assert!(
+            matches!(statuses.borrow().as_slice(), [Starting, Error(message)] if !message.is_empty())
+        );
+        assert!(
+            backend
+                .capture_frame()
+                .to_fixed_grid_lines()
+                .join("\n")
+                .contains("Terminal error")
+        );
+
+        backend.runner.core.ctx.props.config = TerminalPtyConfig::new("/bin/sh")
+            .arg("-c")
+            .arg("printf 'first run'; exit 7");
+        control.start();
+        wait_until(&mut backend, |state| state.status == Some(Exited(7)));
+        assert!(
+            backend
+                .capture_frame()
+                .to_fixed_grid_lines()
+                .join("\n")
+                .contains("first run")
+        );
+        backend.runner.core.ctx.props.config = TerminalPtyConfig::new("/bin/sh")
+            .arg("-c")
+            .arg("printf 'second run'");
+        control.restart();
+        wait_until(&mut backend, |state| state.status == Some(Exited(0)));
+        assert_eq!(
+            statuses.borrow()[2..],
+            [Starting, Ready, Exited(7), Starting, Ready, Exited(0)]
+        );
+        let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+        assert!(
+            frame.contains("second run") && !frame.contains("first run"),
+            "{frame}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_live_child_isolates_output_and_late_events_under_load() {
+        use ManagedTerminalMsg::*;
+        use ManagedTerminalStatus::*;
+        let statuses = Rc::new(RefCell::new(Vec::new()));
+        let seen = statuses.clone();
+        let terminal = ManagedTerminal::new()
+            .config(
+                TerminalPtyConfig::new("/bin/sh")
+                    .arg("-c")
+                    .arg("printf old; read line"),
+            )
+            .resize_debounce(Duration::ZERO)
+            .on_status(Callback::new(move |status| seen.borrow_mut().push(status)));
+        let props = terminal.props.clone();
+        let mut backend = crate::TestBackend::new_with_props(terminal, props);
+        wait_until(&mut backend, |state| {
+            state.screen.borrow_mut().snapshot().contains("old")
+        });
+        let old_id = backend.state().launch;
+        let old_pty = backend.state().pty.clone().unwrap();
+        backend.dispatch(Start).unwrap();
+        assert_eq!(*statuses.borrow(), [Starting, Ready]);
+
+        // Hold one delivery at the real queue limit while resizing and replacing the PTY.
+        let old_output = backend.state().output.output();
+        old_output.push(&[b'x'; 65536]);
+        let blocked = std::thread::spawn(move || old_output.push(b"stale"));
+        backend.set_viewport(crate::Rect {
+            w: 60,
+            h: 12,
+            ..Default::default()
+        });
+        backend.render();
+        backend.pump().unwrap();
+        backend.runner.core.ctx.props.config = TerminalPtyConfig::new("/bin/sh")
+            .arg("-c")
+            .arg(r#"stty size; read line; printf 'got %s' "$line""#);
+        backend.enqueue(Restart);
+        backend.enqueue(Restart);
+        backend.enqueue(PtyReady(old_id, old_pty));
+        backend.enqueue(PtyEvent(old_id, TerminalPtyEvent::Error("late".into())));
+        backend.enqueue(PtyEvent(old_id, TerminalPtyEvent::Exited(3)));
+        wait_until(&mut backend, |state| {
+            state.screen.borrow_mut().snapshot().contains("12 60")
+        });
+        assert!(!blocked.join().unwrap());
+        backend
+            .dispatch(PtyEvent(
+                old_id,
+                TerminalPtyEvent::Output(Arc::from(&b"stale"[..])),
+            ))
+            .unwrap();
+        backend
+            .dispatch(PtyEvent(old_id, TerminalPtyEvent::Exited(4)))
+            .unwrap();
+        backend.focus_next();
+        backend.send_text("check").unwrap();
+        backend
+            .send_key(crate::KeyEvent::new(
+                crate::KeyCode::Enter,
+                KeyMods::default(),
+            ))
+            .unwrap();
+        wait_until(&mut backend, |state| {
+            matches!(state.status, Some(Exited(_)))
+        });
+        let frame = backend.capture_frame().to_fixed_grid_lines().join("\n");
+        assert!(
+            frame.contains("got check") && !frame.contains("stale") && !frame.contains("old"),
+            "{frame}"
+        );
+        assert_eq!(
+            *statuses.borrow(),
+            [Starting, Ready, Starting, Ready, Exited(0)]
+        );
+    }
+
+    #[cfg(all(feature = "terminal", feature = "terminal-rust"))]
+    #[test]
+    fn explicit_engine_selects_native_history_support() {
+        for (engine, supported) in [
+            (TerminalEngineKind::Alacritty, false),
+            (TerminalEngineKind::Native, true),
+        ] {
+            let terminal = ManagedTerminal::new().auto_start(false).engine(engine);
+            let props = terminal.props.clone();
+            let backend = crate::TestBackend::new_with_props(terminal, props);
+            let screen = backend.state().screen.borrow();
+            assert_eq!(
+                screen.write_history_snapshot(&mut Vec::new()).unwrap(),
+                supported
+            );
+        }
     }
 
     #[test]
@@ -885,8 +1188,9 @@ mod tests {
                 ..Default::default()
             },
         );
+        backend.state_mut().status = Some(ManagedTerminalStatus::Ready);
         let output = |bytes: &[u8]| {
-            ManagedTerminalMsg::PtyEvent(TerminalPtyEvent::Output(bytes.to_vec().into()))
+            ManagedTerminalMsg::PtyEvent(0, TerminalPtyEvent::Output(bytes.to_vec().into()))
         };
         assert_eq!(
             backend.update_level(output(b"text")).unwrap(),

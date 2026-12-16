@@ -252,7 +252,9 @@ pub use list::{
 };
 pub use log_view::{LogBuffer, LogEntry, LogFilterMode, LogLevel, LogView, LogViewEvent};
 #[cfg(feature = "terminal-core")]
-pub use managed_terminal::{ManagedTerminal, ManagedTerminalProps, ManagedTerminalStatus};
+pub use managed_terminal::{
+    ManagedTerminal, ManagedTerminalHandle, ManagedTerminalProps, ManagedTerminalStatus,
+};
 pub use modal::Modal;
 pub use mouse_region::{DEFAULT_DRAG_THRESHOLD, MouseRegion};
 pub use multi_select::{

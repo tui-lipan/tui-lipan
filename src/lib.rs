@@ -390,9 +390,9 @@ pub use crate::widgets::{
 pub use crate::widgets::{
     AltScreenHistoryReader, CopyModeAction, CopyModeGrid, CopyModeViewport, DamagedRow,
     ForwardedMouseEvent, GraphicsDamage, HistoryRead, HistoryReadError, HistoryReadFrame,
-    HistoryReadRow, HistoryReadStep, KittyKeyboardFlags, ManagedTerminal, ManagedTerminalProps,
-    ManagedTerminalStatus, ModifyOtherKeys, MouseEncoding, MouseMode, MouseModeState,
-    MouseReportError, MouseReportGeometry, PresentedTerminal, ProgramResumeEvent,
+    HistoryReadRow, HistoryReadStep, KittyKeyboardFlags, ManagedTerminal, ManagedTerminalHandle,
+    ManagedTerminalProps, ManagedTerminalStatus, ModifyOtherKeys, MouseEncoding, MouseMode,
+    MouseModeState, MouseReportError, MouseReportGeometry, PresentedTerminal, ProgramResumeEvent,
     ProgramStatusCause, ProgramStatusEvent, ProgramStatusRecord, ProgramStatusSnapshot,
     ProgramStatusState, ScrollbackLineage, SemanticMark, SemanticMarkKind, Terminal,
     TerminalBuffer, TerminalCellSize, TerminalClipboardEvent, TerminalClipboardTarget,
