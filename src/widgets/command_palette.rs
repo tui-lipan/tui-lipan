@@ -53,6 +53,10 @@ impl Component for CommandPaletteComponent {
 
     fn create_state(&self, _: &Self::Properties) {}
 
+    fn memo_key(&self, _: &Self::Properties, ctx: &Context<Self>) -> Option<u64> {
+        Some(ctx.command_registry().generation())
+    }
+
     fn view(&self, ctx: &Context<Self>) -> Element {
         let registry = ctx.command_registry();
         let entries = build_palette_entries(&registry, ctx.props.show_disabled);

@@ -4,6 +4,8 @@ mod animated_crossfade_render;
 mod chart_axis_tick_labels;
 #[path = "suites/widget_behavior/closing_modal_focus.rs"]
 mod closing_modal_focus;
+#[path = "suites/widget_behavior/compact_navigation.rs"]
+mod compact_navigation;
 #[path = "suites/widget_behavior/cursor_occlusion.rs"]
 mod cursor_occlusion;
 #[path = "suites/widget_behavior/custom_widget.rs"]
@@ -206,6 +208,3 @@ mod terminal_corpus;
 mod terminal_graphics_blockers;
 #[path = "suites/widget_behavior/widget_first_chords.rs"]
 mod widget_first_chords;
-
-#[path = "suites/widget_behavior/compact_navigation.rs"]
-mod compact_navigation;

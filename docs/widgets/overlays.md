@@ -677,12 +677,13 @@ Per-item builders:
 | Builder | Type | Default / behaviour |
 |---------|------|---------------------|
 | `label_style` | `Style` | No override; patches the palette label style |
-| `right_style` | `Style` | No override; patches right-hand metadata styling |
+| `right_style` | `Style` | Patches right-hand metadata styling |
+| `focused_right_style` | `Style` | Replaces the per-item right style on the focused row |
 | `disabled` | `bool` | `false`; muted and selectable, activation blocked |
 
 When migrating code that constructs `SearchItem` with a struct literal, prefer
 `SearchItem::new(label, value)` and its builders. Otherwise add `label_style: None`,
-`right_style: None`, and `disabled: false` to the literal. Exhaustive matches on
+`right_style: None`, `focused_right_style: None` and `disabled: false` to the literal. Exhaustive matches on
 `SearchMatchMode` must handle the new `External` variant.
 
 Labels split on `\n` in the default renderer, including empty and trailing lines.

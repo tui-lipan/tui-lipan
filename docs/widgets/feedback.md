@@ -12,12 +12,12 @@ For a value the user must also adjust with the keyboard, use a [Slider](input.md
 | `show_percentage` | `bool` | Show percentage text |
 | `precision` | `u8` | Decimal places (0–15). Defaults to whole percentages or the precision of the drag step in percentage points. Call last because this returns an `Element` |
 | `percentage_position` | `ProgressTextPosition` | Where to show percentage |
-| `label` | `String` | Custom label text shown in addition to percentage |
+| `label` | `impl Into<String>` | Custom label text shown in addition to percentage |
 | `label_position` | `ProgressTextPosition` | Where to show label text |
 | `label_style` | `Style` | Label style |
-| `filled_style` | `Style` | Filled portion style (default: green) |
+| `filled_style` | `Style` | Filled portion style |
 | `filled_gradient` | `ColorGradient` | Filled portion gradient |
-| `empty_style` | `Style` | Empty portion style (default: dark gray) |
+| `empty_style` | `Style` | Empty portion style |
 | `block_empty_bg_dim` | `f32` | How far the empty block track recedes toward the surface behind the bar (`0.0` = full fill color, `1.0` = indistinguishable from the background) |
 | `style` | `Style` | Base style |
 | `hover_style` | `Style` | Hover style (when draggable) |
@@ -114,9 +114,9 @@ Application status line with left/center/right slots.
 
 | Prop / Method | Type | Description |
 |---------------|------|-------------|
-| `.left(Element)` | method | Left slot content |
-| `.center(Element)` | method | Center slot content |
-| `.right(Element)` | method | Right slot content |
+| `.left(impl IntoElement)` | method | Left slot content |
+| `.center(impl IntoElement)` | method | Center slot content |
+| `.right(impl IntoElement)` | method | Right slot content |
 | `left_priority` / `center_priority` / `right_priority` | `(u8, impl IntoElement)` | Add an item and enable whole-item overflow across all three regions |
 | `StatusBar::allocate_items(&[StatusBarItemSize], available, gap)` | static method | Allocate widths in retention-priority order; zero-width items should be omitted |
 | `StatusBar::side_widths(width, center_width, gap)` | static method | Left/right budgets around the centered section, excluding horizontal padding |
@@ -130,7 +130,7 @@ Application status line with left/center/right slots.
 | `height` | `Length` | Height |
 | `reserve_center_space` | `bool` | Keep an empty center slot in the spacing model |
 | `loading` | `bool` | Show loading spinner |
-| `loading_label` | `String` | Loading label text |
+| `loading_label` | `impl Into<Arc<str>>` | Loading label text |
 | `loading_style` | `Style` | Loading indicator style |
 | `loading_spinner_style` | `SpinnerStyle` | Loading spinner variant |
 | `loading_spinner_speed` | `SpinnerSpeed` | Loading spinner speed |

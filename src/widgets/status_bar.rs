@@ -251,60 +251,59 @@ impl From<StatusBar> for Element {
         let center_theme_style = bar.style.patch(bar.center_style);
         let right_theme_style = bar.style.patch(bar.right_style);
 
-        let content: Element =
-            if center_has_content || bar.reserve_center_space || bar.priorities.is_some() {
-                StatusBarLayout {
-                    priorities: bar.priorities,
-                    reserve_center_space: bar.reserve_center_space,
-                    left: Box::new(build_section(
-                        left_items,
-                        bar.gap,
-                        Justify::Start,
-                        left_theme_style,
-                    )),
-                    center: Box::new(build_section(
-                        center_items,
-                        bar.gap,
-                        Justify::Center,
-                        center_theme_style,
-                    )),
-                    right: Box::new(build_section(
-                        right_items,
-                        bar.gap,
-                        Justify::End,
-                        right_theme_style,
-                    )),
-                    style: bar.style,
-                    padding: bar.padding,
-                    gap: bar.gap,
-                    width: bar.width,
-                    height: bar.height,
-                }
-                .into()
-            } else {
-                // Two-lane layout: no center reservation when empty.
-                let left_section =
-                    build_section(left_items, bar.gap, Justify::Start, left_theme_style);
-                let right_section =
-                    build_section(right_items, bar.gap, Justify::End, right_theme_style);
+        let use_layout = center_has_content || bar.reserve_center_space || bar.priorities.is_some();
+        let content: Element = if use_layout {
+            StatusBarLayout {
+                priorities: bar.priorities,
+                reserve_center_space: bar.reserve_center_space,
+                left: Box::new(build_section(
+                    left_items,
+                    bar.gap,
+                    Justify::Start,
+                    left_theme_style,
+                )),
+                center: Box::new(build_section(
+                    center_items,
+                    bar.gap,
+                    Justify::Center,
+                    center_theme_style,
+                )),
+                right: Box::new(build_section(
+                    right_items,
+                    bar.gap,
+                    Justify::End,
+                    right_theme_style,
+                )),
+                style: bar.style,
+                padding: bar.padding,
+                gap: bar.gap,
+                width: bar.width,
+                height: bar.height,
+            }
+            .into()
+        } else {
+            // Two-lane layout: no center reservation when empty.
+            let left_section = build_section(left_items, bar.gap, Justify::Start, left_theme_style);
+            let right_section =
+                build_section(right_items, bar.gap, Justify::End, right_theme_style);
 
-                let base = HStack::new()
-                    .height(bar.height)
-                    .width(bar.width)
-                    .style(bar.style)
-                    .padding(bar.padding);
+            let base = HStack::new()
+                .height(bar.height)
+                .width(bar.width)
+                .style(bar.style)
+                .padding(bar.padding);
 
-                match (left_has_content, right_has_content) {
-                    (true, true) => base
-                        .child(left_section)
-                        .child(Spacer::new())
-                        .child(right_section)
-                        .into(),
-                    (true, false) => base.child(left_section).into(),
-                    (false, true) => base.child(Spacer::new()).child(right_section).into(),
-                    (false, false) => base.into(),
-                }
-            };
+            match (left_has_content, right_has_content) {
+                (true, true) => base
+                    .child(left_section)
+                    .child(Spacer::new())
+                    .child(right_section)
+                    .into(),
+                (true, false) => base.child(left_section).into(),
+                (false, true) => base.child(Spacer::new()).child(right_section).into(),
+                (false, false) => base.into(),
+            }
+        };
 
         content
     }

@@ -544,14 +544,15 @@ impl PaginationBar {
             button = button.on_click(Callback::new(move |_| cb.emit(action)));
         }
 
-        let button: Element = button.into();
-        let name = match action {
-            PaginationAction::First => "First page",
-            PaginationAction::Prev => "Previous page",
-            PaginationAction::Next => "Next page",
-            PaginationAction::Last => "Last page",
+        // Give the default glyphs accessible names and retain user-supplied labels.
+        let name = match (action, button.label.as_ref()) {
+            (PaginationAction::First, "<<") => "First page",
+            (PaginationAction::Prev, "<") => "Previous page",
+            (PaginationAction::Next, ">") => "Next page",
+            (PaginationAction::Last, ">>") => "Last page",
+            _ => return button.into(),
         };
-        button.semantic_name(name)
+        Element::from(button).semantic_name(name)
     }
 }
 
