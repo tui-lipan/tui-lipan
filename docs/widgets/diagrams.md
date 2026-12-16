@@ -506,7 +506,8 @@ or `GanttTask::try_start_date(text)` for user input.
 When upgrading, replace `task.start_date(text)` with `task.try_start_date(text)?`
 and `GanttDate::from(text)` with `GanttDate::try_from(text)?`. Handle invalid
 task IDs, durations and overflow in matches on `GanttError` and add a wildcard
-arm for future errors. The const `GanttDate::new` is unchecked. Call `date.validate()` after editing public fields.
+arm for future errors. A zero-day task now needs `.milestone()`; otherwise give it
+one day. Mermaid `0d` without the `milestone` tag still draws a one-day bar. The const `GanttDate::new` is unchecked. Call `date.validate()` after editing public fields.
 
 ```rust
 use tui_lipan::{GanttDiagram, GanttError, GanttSection, GanttTask};

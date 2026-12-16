@@ -112,11 +112,13 @@ impl GanttTask {
         self
     }
 
+    /// Set the length. An ordinary task needs at least one day; use [`Self::milestone`] for zero.
     pub fn duration(mut self, duration: GanttDuration) -> Self {
         self.duration = duration;
         self
     }
 
+    /// Set the length in days. An ordinary task needs at least one; use [`Self::milestone`] for zero.
     pub fn duration_days(mut self, days: u32) -> Self {
         self.duration = GanttDuration::days(days);
         self
