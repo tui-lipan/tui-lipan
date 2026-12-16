@@ -114,8 +114,8 @@ impl TextEditor {
                     at + add.len() + pos.saturating_sub(at + remove)
                 }
             };
-            cursor = remap(cursor);
             anchor = anchor.map(remap);
+            cursor = remap(cursor);
             inserted.push_str(&line[..offset]);
             inserted.push_str(add);
             inserted.push_str(&line[offset + remove..]);

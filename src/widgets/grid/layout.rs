@@ -443,6 +443,10 @@ fn fit_columns(grid: &Grid, minimum: u16, max_w: Option<u16>) -> Vec<Length> {
         }
     }
     let count = capacity.min(demand.max(explicit_end).max(1));
+    distribute_columns(width, gap, count)
+}
+
+fn distribute_columns(width: u16, gap: usize, count: usize) -> Vec<Length> {
     let cells = usize::from(width) - gap * (count - 1);
     (0..count)
         .map(|col| Length::Px((cells / count + usize::from(col < cells % count)) as u16))
@@ -457,6 +461,16 @@ fn resolve_grid(grid: &Grid, max_w: Option<u16>, max_h: Option<u16>) -> GridReso
         col_tracks = fit_columns(grid, minimum, max_w);
     }
     let (placements, row_tracks) = resolve_placements(items, &col_tracks, row_tracks);
+    // Explicit cells on separate rows can share a column. Preserve holes
+    // before those cells and redistribute only the unused trailing tracks.
+    if grid.auto_fit.is_some() && let Some(width) = max_w {
+        let used = placements.iter().zip(items).map(|(&(_, col), item)| {
+            usize::from(col) + clamp_span(item.span.1, col_tracks.len())
+        }).max().unwrap_or(1);
+        if used < col_tracks.len() {
+            col_tracks = distribute_columns(width.saturating_sub(chrome_min(props).0), usize::from(props.gap_x), used);
+        }
+    }
     let (col_mins, row_mins) = compute_intrinsic_mins(
         props,
         items,

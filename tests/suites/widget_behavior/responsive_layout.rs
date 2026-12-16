@@ -274,3 +274,18 @@ fn detached_drag_reports_editor_viewport_instead_of_track_height() {
     .unwrap();
     assert_eq!(observed.get(), Some((28, 12, 28, Some(28))));
 }
+
+#[test]
+fn explicit_cells_in_one_column_share_the_full_auto_fit_width() {
+    let grid = Grid::new()
+        .auto_fit(5)
+        .gap_x(1)
+        .cell(0, 0, Text::new("one").width(Length::Flex(1)).key("one"))
+        .cell(1, 0, Text::new("two").width(Length::Flex(1)).key("two"));
+    let mut ui = TestBackend::new(Scene(grid.into()));
+    for width in [20, 6, 20] {
+        let frame = resize(&mut ui, width);
+        assert_eq!(rect(&ui, "one").w, width, "{frame}");
+        assert_eq!(rect(&ui, "two").w, width, "{frame}");
+    }
+}
