@@ -844,6 +844,10 @@ Plus all `Tree` styling/scrolling props, including `indent_style` and `scrollbar
 - Provided paths use the flavor of the root (`/home/...` stays POSIX and `C:\...` stays Windows),
   regardless of the client's operating system. Relative roots still resolve against the local
   current directory.
+- A bare UNC share such as `\\server\share` now resolves to `\\server\share\` on every host.
+  If stored paths include the client's working directory before the share, replace that prefix
+  with the UNC root or supply paths relative to it. On POSIX, prefix a relative root with `./`
+  to keep leading backslashes literal.
 - Keep completed listings in app state and batch responses received together into one state update.
   The widget incrementally applies changed directory results, while one batched prop update avoids
   repeated comparison and status-projection work across a large listing set.
@@ -874,6 +878,10 @@ Plus all `Tree` styling/scrolling props, including `indent_style` and `scrollbar
   statistics. `git_status_padding_right(1)` reserves a blank cell after the final marker for Nerd
   Font glyphs that need room to render at full size. The default is 0, and rows with only diff
   statistics receive no trailing padding.
+- Explorer search prepares filenames and relative paths once per index.
+  When a query narrows, all prior matches remain eligible, including matches
+  beyond `explorer_max_matches`. Backspacing or relaxing exclusions can
+  restore rows hidden by a previous query.
 - Filesystem fuzzy matching reads ignore rules without invoking Git. In descending priority,
   it checks `.ignore`, `.gitignore`, Git's `info/exclude` and global excludes. Within each
   source the nearest file wins, with later matching rules overriding earlier ones. Parent
@@ -893,6 +901,9 @@ Plus all `Tree` styling/scrolling props, including `indent_style` and `scrollbar
 - A query matches entry names, and paths below the root unless it contains a `.` without a path
   separator. The root's own path never takes part, so a query that spells part of it does not
   match every entry. A name match ranks above a match that needs the directories above it.
+- Space-separated terms must all match. Use `^src` for a prefix, `.rs$` for a suffix,
+  `^main.rs$` for an exact name, `'test` for a substring and `!test` to exclude that
+  substring. For example, `^lib .rs$ !test` finds `lib.rs` and skips `lib_test.rs`.
 - The tree shows the `explorer_max_matches` best-scoring matches. The input's counter reads
   `shown/total` when some matches are left out.
 - In changed-only mode, fuzzy matching is scoped to the changed-path projection instead of the whole filesystem.
@@ -1032,12 +1043,18 @@ subtype should retain the original columns alongside the decoded presentation st
 
 ## LogView
 
-High-throughput log list with level highlighting and fuzzy filtering.
+High-throughput log list with level highlighting. Filtering keeps messages in
+source order. Separate terms with spaces or use `\ ` to search for a space
+within a term. For example, `LogFilterMode::Exact` with `r"build\ failed"`
+matches the whole message `build failed` after trimming outer whitespace.
+Explorer operators like `!` and `^` are literal here. Extending a filter can
+reuse the previous completed search over the same entries. A replacement
+snapshot, mode change or broader query starts a fresh search.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `buffer` | `Arc<LogBuffer>` | Bounded ring buffer of log entries |
-| `filter_mode` | `MatchMode` | `Fuzzy`, `Substring`, `Exact` |
+| `entries_arc` | `Arc<[LogEntry]>` | Shared entries, for example from `LogBuffer::snapshot()` |
+| `filter_mode` | `LogFilterMode` | `Fuzzy`, `Substring`, `Exact` |
 | `case_sensitive` | `bool` | Case-sensitive filtering |
 | `auto_follow` | `bool` | Auto-scroll to newest entry |
 | `paused` | `bool` | Pause log streaming display |
@@ -1055,14 +1072,14 @@ High-throughput log list with level highlighting and fuzzy filtering.
 Plus standard list/scroll styling props, including `scrollbar_config`.
 
 ```rust
-use tui_lipan::LogBuffer;
+use tui_lipan::{Color, LogBuffer, LogEntry, LogFilterMode, LogView, Style};
 
-let buffer = Arc::new(LogBuffer::new(10_000)); // 10k entry ring buffer
+let mut buffer = LogBuffer::new(10_000);
+buffer.push(LogEntry::info("build started"));
 
-// In a background thread: buffer.push(LogEntry { level, message });
-
-LogView::new(buffer.clone())
-    .filter_mode(MatchMode::Fuzzy)
+LogView::new()
+    .entries_arc(buffer.snapshot())
+    .filter_mode(LogFilterMode::Fuzzy)
     .auto_follow(true)
     .info_style(Style::new().fg(Color::Green))
     .error_style(Style::new().fg(Color::Red).bold())

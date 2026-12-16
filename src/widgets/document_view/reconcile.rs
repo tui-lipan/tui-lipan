@@ -363,7 +363,7 @@ pub fn reconcile_document_view(
     let visual_key = if let Some(split_wrap_hash) = split_wrap_hash {
         let layout_hash = {
             let mut h = FxHasher::default();
-            #[cfg(feature = "syntax-syntect")]
+            #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
             dv_node
                 .code_syntax_strategy
                 .as_deref()

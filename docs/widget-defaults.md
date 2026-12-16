@@ -1281,6 +1281,7 @@ Source: `src/widgets/search_palette/mod.rs` (`SearchPalette`).
 | `preserve_item_order` | `false` |
 | `navigation_wrap` | `true` |
 | `match_mode` | `SearchMatchMode::default()` |
+| `typo_tolerance` | `false` |
 | `case_matching` | `CaseMatching::Smart` |
 | `normalization` | `Normalization::Smart` |
 | `input_key_interceptor` | `None` |

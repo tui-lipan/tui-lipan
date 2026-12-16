@@ -147,17 +147,15 @@ impl DataStreamWriter {
 
     /// Append the messages that carry `bytes`, holding back a partial group.
     pub fn write(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
-        let whole = self.carry.push(bytes);
-        if !whole.is_empty() {
-            super::wire::write_message(out, self.meta, &whole, true);
-        }
+        let (first, whole) = self.carry.push(bytes);
+        super::wire::write_binary(out, self.meta, first, whole);
     }
 
     /// Append the rest of the data and the empty message that ends the stream.
     pub fn finish(mut self, out: &mut Vec<u8>) {
         let rest = self.carry.finish();
         if !rest.is_empty() {
-            super::wire::write_message(out, self.meta, &rest, true);
+            super::wire::write_message(out, self.meta, rest, true);
         }
         super::wire::write_message(out, self.meta, &[], true);
     }
@@ -174,6 +172,28 @@ mod tests {
             .into_iter()
             .flat_map(|(_, body)| reader.push(Frame::parse(&body).unwrap()))
             .collect()
+    }
+
+    #[test]
+    fn carried_groups_keep_the_same_frame_boundaries_as_contiguous_data() {
+        let meta = Metadata {
+            x: Some(-1),
+            i: Some(u32::MAX),
+            ..Metadata::of(b'r')
+        };
+        for n in [3, 3072, 3075, 6144, 6147] {
+            let data: Vec<u8> = (0..n).map(|i| i as u8).collect();
+            let mut expected = Vec::new();
+            write_message(&mut expected, meta, &data, true);
+            for split in [1, 2] {
+                let mut stream = DataStreamWriter::new(meta);
+                let mut out = Vec::new();
+                stream.write(&data[..split], &mut out);
+                stream.write(&[], &mut out);
+                stream.write(&data[split..], &mut out);
+                assert_eq!(out, expected);
+            }
+        }
     }
 
     #[test]

@@ -419,7 +419,7 @@ pub(crate) struct DocumentViewNode {
     pub shared_selection_id: Option<Arc<str>>,
 
     // ── Code block highlighting ──────────────────────────────────────────
-    #[cfg(feature = "syntax-syntect")]
+    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
     pub code_syntax_strategy: Option<Rc<dyn crate::widgets::TextAreaColorStrategy>>,
 
     // ── Custom gutter ────────────────────────────────────────────────────
@@ -957,7 +957,7 @@ impl From<DocumentView> for DocumentViewNode {
             on_key: dv.on_key,
             on_hover_hint: dv.on_hover_hint,
             shared_selection_id: dv.shared_selection_id,
-            #[cfg(feature = "syntax-syntect")]
+            #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
             code_syntax_strategy: dv.code_syntax_strategy,
             gutter_lines: dv.gutter_lines,
             gutter_col_width: dv.gutter_col_width,
@@ -1016,7 +1016,7 @@ pub(crate) struct DocumentFlattenCtx<'a> {
     pub code_block_header: CodeBlockHeader,
     pub code_block_inset: u16,
     pub doc_styles: &'a DocumentStyles,
-    #[cfg(feature = "syntax-syntect")]
+    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
     pub code_strategy: Option<&'a dyn crate::widgets::TextAreaColorStrategy>,
 }
 
@@ -1295,7 +1295,7 @@ fn flatten_block(
 ) {
     let wrap = ctx.wrap;
     let doc_styles = ctx.doc_styles;
-    #[cfg(feature = "syntax-syntect")]
+    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
     let code_strategy = ctx.code_strategy;
     let bq_depth = accum.bq_depth;
     let base_indent_cols = accum.base_indent_cols;
@@ -1320,7 +1320,7 @@ fn flatten_block(
                     code_block_inset: ctx.code_block_inset,
                     doc_styles,
                     base_indent_cols: accum.base_indent_cols,
-                    #[cfg(feature = "syntax-syntect")]
+                    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                     code_strategy,
                 },
                 accum.out,
@@ -1710,7 +1710,7 @@ struct CodeFlattenCtx<'a> {
     code_block_inset: u16,
     doc_styles: &'a DocumentStyles,
     base_indent_cols: u16,
-    #[cfg(feature = "syntax-syntect")]
+    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
     code_strategy: Option<&'a dyn crate::widgets::TextAreaColorStrategy>,
 }
 
@@ -1770,7 +1770,7 @@ fn flatten_code_block(
             })
             .collect()
     } else {
-        #[cfg(feature = "syntax-syntect")]
+        #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
         let highlighted: Option<Vec<Vec<Span>>> = ctx.code_strategy.and_then(|strategy| {
             let input = crate::widgets::TextAreaColorInput {
                 value: &cb.code,
@@ -1784,7 +1784,7 @@ fn flatten_code_block(
                 Some(result)
             }
         });
-        #[cfg(not(feature = "syntax-syntect"))]
+        #[cfg(not(any(feature = "syntax-syntect", feature = "syntax-lipan")))]
         let highlighted: Option<Vec<Vec<Span>>> = None;
 
         cb.code
@@ -2518,7 +2518,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &doc_styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -2582,7 +2582,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &doc_styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -2713,7 +2713,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &doc_styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -2763,7 +2763,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &doc_styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -2820,7 +2820,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &doc_styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -2859,7 +2859,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &doc_styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -2906,7 +2906,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &doc_styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -2956,7 +2956,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &DocumentStyles::default(),
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -3003,7 +3003,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &DocumentStyles::default(),
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -3068,7 +3068,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &DocumentStyles::default(),
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -3129,7 +3129,7 @@ mod tests {
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &doc_styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -3191,7 +3191,7 @@ mod tests {
                     code_block_header: header,
                     code_block_inset: 1,
                     doc_styles: &doc_styles,
-                    #[cfg(feature = "syntax-syntect")]
+                    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                     code_strategy: None,
                 },
             )
@@ -3349,7 +3349,7 @@ mod tests {
                         code_block_header: CodeBlockHeader::Label,
                         code_block_inset: inset,
                         doc_styles: &doc_styles,
-                        #[cfg(feature = "syntax-syntect")]
+                        #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                         code_strategy: None,
                     },
                 );
@@ -3420,7 +3420,7 @@ mod tests {
                 code_block_header: CodeBlockHeader::None,
                 code_block_inset: 1,
                 doc_styles: &doc_styles,
-                #[cfg(feature = "syntax-syntect")]
+                #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
             },
         );
@@ -3468,7 +3468,7 @@ mod tests {
             code_block_header: header,
             code_block_inset: 1,
             doc_styles: &doc_styles,
-            #[cfg(feature = "syntax-syntect")]
+            #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
             code_strategy: None,
         };
 

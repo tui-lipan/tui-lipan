@@ -459,7 +459,11 @@ Msg::Key(key) => {
 
 ## TerminalPty
 
-PTY spawner and I/O bridge. Used internally by `ManagedTerminal`.
+`ManagedTerminal` uses `TerminalPty` to launch a process and stream its output.
+[lipan-pty](https://github.com/tui-lipan/lipan-pty) provides Unix terminal
+pairs and Windows ConPTY sessions through the same configuration and events.
+On Windows a session owns a job object, so stopping the pane also stops
+the processes it launched. Unix sessions request a hangup on close.
 
 ```rust
 use tui_lipan::prelude::*;

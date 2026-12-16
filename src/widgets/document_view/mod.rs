@@ -307,9 +307,9 @@ pub struct DocumentView {
     /// drag selection can extend across them and copy concatenates in visual order.
     pub shared_selection_id: Option<Arc<str>>,
 
-    // ── Code block highlighting (reuses SyntectStrategy) ─────────────────
+    // ── Code block highlighting ─────────────────
     /// Syntax highlighting strategy for code blocks.
-    #[cfg(feature = "syntax-syntect")]
+    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
     pub code_syntax_strategy: Option<Rc<dyn crate::widgets::TextAreaColorStrategy>>,
 
     // ── Custom gutter ────────────────────────────────────────────────────
@@ -439,7 +439,7 @@ impl Default for DocumentView {
             tooltips: None,
             on_hover_hint: None,
             shared_selection_id: None,
-            #[cfg(feature = "syntax-syntect")]
+            #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
             code_syntax_strategy: None,
             gutter_lines: None,
             gutter_col_width: 0,
@@ -1058,7 +1058,7 @@ impl DocumentView {
     }
 
     /// Set the syntax highlighting strategy for code blocks.
-    #[cfg(feature = "syntax-syntect")]
+    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
     pub fn code_syntax_strategy(
         mut self,
         strategy: impl crate::widgets::TextAreaColorStrategy + 'static,
@@ -1067,21 +1067,27 @@ impl DocumentView {
         self
     }
 
-    /// Convenience: set a [`MarkdownFormatter`] with default styles.
     #[cfg(feature = "markdown")]
-    pub fn markdown(mut self) -> Self {
-        self = self
-            .formatter(MarkdownFormatter::default())
-            .content_type("markdown");
-
-        #[cfg(feature = "syntax-syntect")]
+    fn with_default_code_strategy(self) -> Self {
+        #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
         if self.code_syntax_strategy.is_none() {
-            self = self.code_syntax_strategy(
-                crate::widgets::SyntectStrategy::default().default_theme("One Dark (Atom)"),
-            );
+            #[cfg(feature = "syntax-syntect")]
+            let strategy =
+                crate::widgets::SyntectStrategy::default().default_theme("One Dark (Atom)");
+            #[cfg(not(feature = "syntax-syntect"))]
+            let strategy = crate::widgets::LipanSyntax::default();
+            return self.code_syntax_strategy(strategy);
         }
-
         self
+    }
+
+    /// Use Markdown with default styles. An explicit code strategy wins,
+    /// followed by Syntect when enabled, then LipanSyntax.
+    #[cfg(feature = "markdown")]
+    pub fn markdown(self) -> Self {
+        self.formatter(MarkdownFormatter::default())
+            .content_type("markdown")
+            .with_default_code_strategy()
     }
 
     /// Convenience: set markdown formatting with a specific [`MarkdownSpacing`] policy.
@@ -1111,14 +1117,8 @@ impl DocumentView {
         if !updated_existing {
             self = self
                 .formatter(MarkdownFormatter::default().spacing(spacing))
-                .content_type("markdown");
-
-            #[cfg(feature = "syntax-syntect")]
-            if self.code_syntax_strategy.is_none() {
-                self = self.code_syntax_strategy(
-                    crate::widgets::SyntectStrategy::default().default_theme("One Dark (Atom)"),
-                );
-            }
+                .content_type("markdown")
+                .with_default_code_strategy();
         }
 
         self

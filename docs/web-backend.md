@@ -51,6 +51,10 @@ error on wasm32: `image`, `terminal` (and features that include it, such as
 `terminal-ghostty`, whose native `ghostty-vt-sys` dependency is not even
 resolved for wasm32).
 
+The `syntax-lipan` feature uses the same pure-Rust lexer on native and
+`wasm32` targets. See [Syntax highlighting](text-editing.md#syntax-highlighting)
+for language selection and palette overrides.
+
 When `syntax-syntect` is enabled, native builds use Syntect's Oniguruma backend,
 while `wasm32` builds use the pure-Rust `fancy-regex` backend, so syntax
 highlighting does not pull C Oniguruma into browser builds. The optional
@@ -327,7 +331,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 | Command cancellation is cooperative | `LatestOnly` marks tokens cancelled, but synchronous CPU-bound wasm closures cannot observe cancellation until they yield or return |
 | Clipboard read is best-effort | `navigator.clipboard.readText()` is async/user-gesture gated; sync bridge returns cached value when available |
 | No image protocols | kitty/sixel/iterm not supported by xterm.js by default |
-| No terminal embedding | `portable-pty` is native-only |
+| No terminal embedding | PTY access requires a native host |
 | Full repaint on first frame / resize | stable viewport paints use incremental frame diffs |
 
 ## Architecture notes

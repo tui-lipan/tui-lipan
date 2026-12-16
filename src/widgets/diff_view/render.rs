@@ -338,31 +338,27 @@ pub(crate) fn build_diff_data(before: &str, after: &str, config: DiffDataConfig)
     let mut rows = DiffRows::default();
     let mut old = Some(1usize);
     let mut new = Some(1usize);
-    algorithm::compare(
-        &algorithm::lines(before),
-        &algorithm::lines(after),
-        |change, value| {
-            let text = Arc::from(strip_newline(value));
-            match change {
-                Change::Equal => {
-                    rows.flush(&config, &mut old, &mut new, None);
-                    rows.context(make_line(
-                        text,
-                        DiffLineKind::Context,
-                        &config.prefixes,
-                        config.show_prefixes,
-                        old,
-                        new,
-                        None,
-                    ));
-                    old = old.map(|n| n + 1);
-                    new = new.map(|n| n + 1);
-                }
-                Change::Delete => rows.pending_left.push(text),
-                Change::Insert => rows.pending_right.push(text),
+    algorithm::compare_lines(before, after, |change, value| {
+        let text = Arc::from(strip_newline(value));
+        match change {
+            Change::Equal => {
+                rows.flush(&config, &mut old, &mut new, None);
+                rows.context(make_line(
+                    text,
+                    DiffLineKind::Context,
+                    &config.prefixes,
+                    config.show_prefixes,
+                    old,
+                    new,
+                    None,
+                ));
+                old = old.map(|n| n + 1);
+                new = new.map(|n| n + 1);
             }
-        },
-    );
+            Change::Delete => rows.pending_left.push(text),
+            Change::Insert => rows.pending_right.push(text),
+        }
+    });
     rows.flush(&config, &mut old, &mut new, None);
     rows.finish(config)
 }

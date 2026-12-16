@@ -953,7 +953,7 @@ This keeps app-specific tokens inside the same `ThemeProvider` tree as the frame
 | `muted` | `Style` | Placeholders, disabled text, indicators |
 | `diff` | `DiffPalette` | DiffView line/word/marker/separator/patch-header styles |
 | `document` | `DocumentPalette` | DocumentView/markdown heading/link/code/table/diagram styles |
-| `syntax` | `SyntaxPalette` | Theme-aware syntect token recoloring |
+| `syntax` | `SyntaxPalette` | Token styles for `LipanSyntax` and `SyntectStrategy` |
 | `input` | `InputPalette` | Explicit focused-content styling for `Input` and input-backed composites |
 | `text_area` | `TextAreaPalette` | Explicit focused-content styling for `TextArea` |
 | `document_view` | `DocumentViewPalette` | Explicit focused-content styling for `DocumentView` |
@@ -1021,7 +1021,8 @@ swap.
 - Focus precedence is explicit widget focus style > `focus_decoration(false)` suppressing theme sources > `theme.focus` and per-widget palette defaults. Selection and `UnfocusedSelection` are selection styling, not focus decoration, and remain active.
 - `DiffView` now uses `theme.diff` by default unless you explicitly override `diff_style(...)`.
 - `DocumentView::markdown()` now uses `theme.document` by default unless you explicitly override formatter/document styles. Mermaid diagram blocks use `diagram_node_fill_style`, `diagram_node_border_style`, `diagram_node_label_style`, and `diagram_edge_style` on top of `code_block`; Gantt task bars derive foreground-only status shades from the diagram border/primary color, and explicit Mermaid flowchart `style` directives still win for node fill/border/label colors.
-- `SyntectStrategy` now accepts a theme-native `syntax` palette as a hybrid recoloring layer on top of the selected syntect theme.
+- [`LipanSyntax`](text-editing.md#syntax-highlighting) uses `theme.syntax` directly. An explicit `LipanSyntax::palette(...)` takes precedence.
+- `SyntectStrategy` accepts a theme-native `syntax` palette as a hybrid recoloring layer on top of the selected syntect theme.
 - `SyntaxPalette` includes separate `constant`, `builtin`, and `parameter` styles so syntect can distinguish booleans/null-like values, stdlib names, and function parameters from numbers or regular identifiers.
 
 `DocumentPalette`, `SyntaxPalette`, and `DiffPalette` are role-keyed style tables

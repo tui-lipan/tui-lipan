@@ -345,6 +345,12 @@ Do not add app-side list virtualization until measurement shows that
 
 ### Incremental editor highlighting
 
+With `syntax-lipan`, a `TextArea` using [`LipanSyntax`](text-editing.md#syntax-highlighting)
+directly keeps a document on the mounted node. Edits update the affected
+lines until the lexer can reuse the unchanged tail. A change to a multiline
+string or comment can affect subsequent lines. Changing the language or
+palette rebuilds the styled lines.
+
 With `syntax-syntect`, a `TextArea` using `SyntectStrategy` directly keeps
 parser checkpoints and styled lines on the mounted node. Keep that node's
 identity stable as the value changes. After an edit, highlighting resumes
@@ -625,11 +631,20 @@ cargo bench --bench document_view_wrap --features markdown
 cargo bench --bench scroll_view_rich_children --features markdown
 cargo bench --bench scroll_reorder_reconcile
 cargo bench --bench list_rows
+cargo bench --bench search_palette
 cargo bench --bench image_backdrop --features terminal-images
 cargo bench --bench terminal_snapshot --features terminal -- terminal_resize
 cargo bench --bench terminal_snapshot --features terminal-ghostty -- terminal_ingest_program
 cargo bench --bench terminal_ingest --features terminal -- program_status_ingest
 ```
+
+The `search_palette` group times one call to `rank_search_palette_indices`,
+including query preparation, fuzzy matching and sorting. It builds the items
+outside the timed loop. Cases cover a 64-command palette and 8,192-row
+collections of file paths, commands with aliases and descriptions, and Unicode
+labels. Each benchmark ID includes the result count and input size so a change
+in match coverage is visible when comparing runs. The [typing group](#incremental-typing)
+checks full sequences of queries and times preparation separately.
 
 The `hosted/terminal` cases stream styled log lines into one or all four 120×32 panes
 of a hosted app. Each pane starts with 5,000 history lines. The one-pane cases use
@@ -658,6 +673,101 @@ screen destruction are timed. This matches Rozi's original ingestion benchmark i
 measurement loop. An empty disabled store skips the status scanner, while a disabled store
 with records still observes prompt and reset lifecycle events. Report enabled overhead against
 the empty disabled case from the same revision and run.
+
+### Drag-and-drop Base64 and provided FileTree paths
+
+Run `./scripts/compare-dnd-file-tree` in a Git checkout containing `03420e73`.
+It builds that revision's private helpers and your working tree's versions in
+one temporary release binary. The old path helper uses `typed-path` 0.12.3
+only in this comparison. The script checks decoded bytes, OSC 72 frames and resolved paths
+before timing, alternates execution order, discards two warmup pairs and
+reports medians over 15 pairs.
+
+This run used `taskset -c 2 ./scripts/compare-dnd-file-tree` on x86-64 Linux,
+Intel Core Ultra 5 338H, Rust 1.96.1. Times exclude rendering and I/O.
+
+| Operation | Baseline | Updated | Speedup |
+|---|---:|---:|---:|
+| Decode 4,096 encoded bytes in one call | 27,543.0 ns | 955.6 ns | 28.8× |
+| Same message in 47-byte chunks | 28,186.1 ns | 2,596.8 ns | 10.9× |
+| Same message one byte at a time | 29,923.1 ns | 19,445.7 ns | 1.5× |
+| Write 3,072 raw bytes as an OSC 72 stream | 2,973.5 ns | 711.7 ns | 4.2× |
+| Same stream in 47-byte chunks | 6,822.1 ns | 2,179.0 ns | 3.1× |
+| Provided path under a POSIX root | 479.3 ns | 66.6 ns | 7.2× |
+| Windows drive | 2,009.7 ns | 88.7 ns | 22.6× |
+| UNC share | 1,396.2 ns | 76.2 ns | 18.3× |
+| Verbatim drive | 953.6 ns | 79.6 ns | 12.0× |
+
+Each message starts a fresh decoder or writer with a reusable output buffer.
+Single-byte calls exercise the carry buffer and leave no complete blocks for
+bulk decoding. The writer emits the header and Base64 directly into the
+output buffer and retains up to two bytes between calls.
+Path times average six inputs including Unicode and parent traversal. Each
+attempt resolves a path against a prepared root. Successful lookups also read
+the parent and file name and strip the root prefix.
+
+### Fuzzy palette ranking
+
+Run `cargo bench --bench search_palette` for the one-shot helper and the
+incremental index. The first table compares `rank_search_palette_indices`
+at `72f42cf9` against `43638959` with the same one-shot benchmark added
+and `nucleo-matcher` 0.3.1. Both optimized builds ran on one pinned Intel
+Core Ultra 5 338H core on x86-64 Linux with Rust 1.96.1 and default features.
+Criterion used 24 samples after a 500 ms warmup and a two-second measurement
+window per case. Times include query compilation and sorting. They exclude
+rendering and worker dispatch.
+
+| Input and query | Matches / rows | Previous (µs) | lipan-match (µs) | Speedup |
+|---|---:|---:|---:|---:|
+| Commands, `git` | 24 / 64 | 11.78 | 2.41 | 4.88× |
+| Paths, `xyz` | 0 / 8192 | 300.87 | 88.41 | 3.40× |
+| Paths, `094spl` | 11 / 8192 | 324.39 | 94.60 | 3.43× |
+| Paths, `spl` | 2048 / 8192 | 675.43 | 183.76 | 3.68× |
+| Paths, `rs` | 8192 / 8192 | 2,549.90 | 194.81 | 13.09× |
+| Paths, `src render` | 2048 / 8192 | 1,535.09 | 462.22 | 3.32× |
+| Commands, `git` | 3072 / 8192 | 1,597.73 | 289.02 | 5.53× |
+| Cities, `cafe` | 1024 / 8192 | 2,232.86 | 553.80 | 4.03× |
+
+The geometric mean speedup was 4.61×. The dense case benefits from
+borrowing labels, avoiding highlight buffers and sorting equal scores
+together. A counting allocator measured 16,403 allocation and reallocation
+calls before and 16 after, requesting 3,484,458 and 393,400 bytes respectively.
+A stripped release executable ranking 1,129 repository paths shrank from
+1,095,760 to 859,016 bytes. All 25 queries in that probe returned the same
+sets of source indices with a median speedup of 3.60×. Ranking changed for
+some queries because the new scorer rewards word starts and filenames.
+
+Matching and collecting highlights alone gave smaller gains on several
+inputs. Across the six path and city queries, the ratio of median times
+ranged from 1.43× to 7.50× against the original per-row UTF-32 conversion
+path. With Nucleo's input preconverted and lipan-match using raw strings,
+the range was 0.72× to 7.27×. Nucleo won for `xyz`, `094spl` and `cafe`
+in that comparison. These probes compiled each query once, reused the hit
+buffer and interleaved 21 rounds of 12 passes per case.
+
+A second run added `Matcher::indices_prepared` to compare both matchers with
+precomputed fields. Ratios against preconverted Nucleo were 4.71× for `xyz`,
+5.00× for `094spl`, 2.06× for `spl`, 7.47× for `rs`, 4.81× for `src render`
+and 13.17× for `cafe`. The last case benefits from caching Unicode folding.
+These figures exclude building the two sets of prepared fields.
+
+#### Incremental typing
+
+The `typing` group compares two ways to rank 8,192 path labels with
+lipan-match. The rescan scores every raw string on each key. The index
+prepares each label and reuses the complete set of previous matches when
+safe. Both reuse output storage and sort the full result on each keystroke.
+The benchmark asserts identical rankings and scores at every step.
+
+| Six keys in sequence | Full rescans (µs) | Warm index (µs) | Speedup |
+|---|---:|---:|---:|
+| `s` through `search` | 1,322.87 | 861.37 | 1.54× |
+| `0` through `094spl` | 611.20 | 104.91 | 5.83× |
+
+Preparing the index from shared labels took 209.78 µs separately. A broad
+first query still scans all fields. Selective queries gain more because
+each new key leaves fewer fields to score. Indexing uses additional memory
+for field metadata, folded Unicode text and the last set of results.
 
 ### Unix PTY reads
 

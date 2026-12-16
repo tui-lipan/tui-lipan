@@ -50,14 +50,14 @@ fn apply_document_theme_carve_out_in_place(
                 DocumentStyleSource::Exact(_) | DocumentStyleSource::Resolved(_) => {}
             }
             apply_document_content_formatter_theme(dv, theme);
-            #[cfg(feature = "syntax-syntect")]
+            #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
             apply_document_syntax_theme(dv, theme);
             #[cfg(feature = "diff-view")]
             apply_diff_document_theme(dv, theme);
         }
         ElementKind::TextArea(_text_area) => {
-            #[cfg(feature = "syntax-syntect")]
-            apply_syntect_text_area_theme(_text_area, theme);
+            #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
+            apply_text_area_syntax_theme(_text_area, theme);
             #[cfg(feature = "diff-view")]
             apply_diff_text_area_theme(_text_area, theme);
         }
@@ -133,18 +133,36 @@ fn apply_document_content_formatter_theme(dv: &mut crate::widgets::DocumentView,
     fmt.set_app_theme_if_absent(theme);
 }
 
-#[cfg(feature = "syntax-syntect")]
-fn apply_syntect_text_area_theme(text_area: &mut crate::widgets::TextArea, theme: &Theme) {
+#[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
+fn apply_text_area_syntax_theme(text_area: &mut crate::widgets::TextArea, theme: &Theme) {
     if let Some(strategy) = text_area.color_strategy.as_mut() {
-        crate::widgets::apply_syntect_strategy_app_theme(strategy, theme);
+        apply_strategy_theme(strategy, theme);
     }
 }
 
-#[cfg(feature = "syntax-syntect")]
+#[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
 fn apply_document_syntax_theme(dv: &mut crate::widgets::DocumentView, theme: &Theme) {
     if let Some(strategy) = dv.code_syntax_strategy.as_mut() {
-        crate::widgets::apply_syntect_strategy_app_theme(strategy, theme);
+        apply_strategy_theme(strategy, theme);
     }
+}
+
+#[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
+fn apply_strategy_theme(
+    strategy: &mut Rc<dyn crate::widgets::TextAreaColorStrategy>,
+    theme: &Theme,
+) {
+    #[cfg(feature = "syntax-lipan")]
+    if let Some(native) =
+        (strategy.as_ref() as &dyn std::any::Any).downcast_ref::<crate::widgets::LipanSyntax>()
+    {
+        if native.inherits_theme() {
+            *strategy = Rc::new(native.clone().palette(theme.syntax));
+        }
+        return;
+    }
+    #[cfg(feature = "syntax-syntect")]
+    crate::widgets::apply_syntect_strategy_app_theme(strategy, theme);
 }
 
 /// Merge theme diff palette into a widget's diff palette using `Style::patch()`.
@@ -198,9 +216,9 @@ fn apply_diff_text_area_theme(text_area: &mut crate::widgets::TextArea, theme: &
 
     apply_diff_palette_theme(&mut diff.style, theme);
     diff.selection_overlay = resolve_slot(theme, ThemeRole::Selection, &diff.selection_slot);
-    #[cfg(feature = "syntax-syntect")]
+    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
     if let Some(base) = diff.base.as_mut() {
-        crate::widgets::apply_syntect_strategy_app_theme(base, theme);
+        apply_strategy_theme(base, theme);
     }
     diff.recompute_strategy_cache_key();
     let themed_padding_gutter_style = diff.style.empty.patch(diff.style.context_line_number);
@@ -258,9 +276,9 @@ fn apply_diff_document_theme(dv: &mut crate::widgets::DocumentView, theme: &Them
     let selection_slot = diff.strategy().selection_slot;
     diff.strategy_mut().selection_overlay =
         resolve_slot(theme, ThemeRole::Selection, &selection_slot);
-    #[cfg(feature = "syntax-syntect")]
+    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
     if let Some(base) = diff.strategy_mut().base.as_mut() {
-        crate::widgets::apply_syntect_strategy_app_theme(base, theme);
+        apply_strategy_theme(base, theme);
     }
     diff.strategy_mut().recompute_strategy_cache_key();
     diff.refresh_formatter_cache_key();

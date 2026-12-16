@@ -36,48 +36,70 @@ pub(crate) fn encode_into(bytes: &[u8], out: &mut Vec<u8>) {
 /// Decodes one message's base64 as its escape codes arrive.
 #[derive(Clone, Debug, Default)]
 pub struct Decoder {
-    pending: Vec<u8>,
+    pending: [u8; 4],
+    used: usize,
 }
 
 impl Decoder {
     /// Decode what `input` completes, keeping a partial group for the next call.
-    pub fn push(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), InvalidBase64> {
+    pub fn push(&mut self, mut input: &[u8], out: &mut Vec<u8>) -> Result<(), InvalidBase64> {
+        // Complete the previous escape code's group before decoding aligned runs.
+        while self.used != 0 && !input.is_empty() {
+            self.feed(input[0], out)?;
+            input = &input[1..];
+        }
+
+        // Bound speculative output space even for a long malformed message.
+        // On whitespace, internal padding or invalid input replay that block
+        // group by group to preserve both the decoded prefix and error timing.
+        while input.len() >= 8 {
+            let count = input.len().min(4096) / 4 * 4;
+            let start = out.len();
+            out.resize(start + count / 4 * 3, 0);
+            match LENIENT.decode_slice(&input[..count], &mut out[start..]) {
+                Ok(written) => out.truncate(start + written),
+                Err(_) => {
+                    out.truncate(start);
+                    break;
+                }
+            }
+            input = &input[count..];
+        }
         for &byte in input {
-            if matches!(byte, b'\r' | b'\n' | b' ' | b'\t') {
-                continue;
-            }
-            self.pending.push(byte);
-            if self.pending.len() == 4 {
-                self.flush_group(out)?;
-            }
+            self.feed(byte, out)?;
+        }
+        Ok(())
+    }
+
+    fn feed(&mut self, byte: u8, out: &mut Vec<u8>) -> Result<(), InvalidBase64> {
+        if matches!(byte, b'\r' | b'\n' | b' ' | b'\t') {
+            return Ok(());
+        }
+        self.pending[self.used] = byte;
+        self.used += 1;
+        if self.used == self.pending.len() {
+            self.flush_group(out)?;
         }
         Ok(())
     }
 
     /// End the message: decode a trailing unpadded group.
     pub fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), InvalidBase64> {
-        match self.pending.len() {
-            0 => Ok(()),
-            1 => {
-                self.pending.clear();
-                Err(InvalidBase64)
-            }
-            _ => self.flush_group(out),
-        }
+        self.flush_group(out)
     }
 
     fn flush_group(&mut self, out: &mut Vec<u8>) -> Result<(), InvalidBase64> {
-        let group = std::mem::take(&mut self.pending);
-        let data: Vec<u8> = group.iter().copied().take_while(|&b| b != b'=').collect();
-        if data.len() < 2 && !data.is_empty() || group[data.len()..].iter().any(|&b| b != b'=') {
+        let group = &self.pending[..std::mem::take(&mut self.used)];
+        if group.len() == 1 {
             return Err(InvalidBase64);
         }
-        if data.is_empty() {
+        // A sender may use an entire group of padding at a message boundary.
+        if group.iter().all(|&b| b == b'=') {
             return Ok(());
         }
         let mut buffer = [0u8; 3];
         let written = LENIENT
-            .decode_slice(&data, &mut buffer)
+            .decode_slice(group, &mut buffer)
             .map_err(|_| InvalidBase64)?;
         out.extend_from_slice(&buffer[..written]);
         Ok(())
@@ -97,22 +119,34 @@ pub fn decode(input: &[u8]) -> Result<Vec<u8>, InvalidBase64> {
 /// Holds back a partial three-byte group until more data or the end of the stream arrives.
 #[derive(Clone, Debug, Default)]
 pub struct StreamEncoder {
-    carry: Vec<u8>,
+    carry: [u8; 3],
+    used: usize,
 }
 
 impl StreamEncoder {
-    /// Take `bytes`, returning the longest prefix of everything taken so far that is a whole
-    /// number of groups. The rest waits for the next call or [`Self::finish`].
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
-        self.carry.extend_from_slice(bytes);
-        let whole = self.carry.len() / 3 * 3;
-        let rest = self.carry.split_off(whole);
-        std::mem::replace(&mut self.carry, rest)
+    /// Finish a partial group inline and borrow all other complete groups.
+    pub fn push<'a>(&mut self, mut bytes: &'a [u8]) -> (Option<[u8; 3]>, &'a [u8]) {
+        let first = if self.used > 0 {
+            let count = bytes.len().min(3 - self.used);
+            self.carry[self.used..self.used + count].copy_from_slice(&bytes[..count]);
+            self.used += count;
+            if self.used < 3 {
+                return (None, &[]);
+            }
+            bytes = &bytes[count..];
+            Some(self.carry)
+        } else {
+            None
+        };
+        let (whole, tail) = bytes.split_at(bytes.len() / 3 * 3);
+        self.used = tail.len();
+        self.carry[..self.used].copy_from_slice(tail);
+        (first, whole)
     }
 
     /// Everything still held back.
-    pub fn finish(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.carry)
+    pub fn finish(&mut self) -> &[u8] {
+        &self.carry[..std::mem::take(&mut self.used)]
     }
 }
 
@@ -146,6 +180,34 @@ mod tests {
     }
 
     #[test]
+    fn whitespace_and_padding_between_groups_preserve_the_stream() {
+        let input = b"QUJDRA==\r\n==== R\tUZHSA= ";
+        for step in 1..=input.len() {
+            let mut decoder = Decoder::default();
+            let mut out = vec![b'!'];
+            for chunk in input.chunks(step) {
+                decoder.push(chunk, &mut out).unwrap();
+            }
+            decoder.finish(&mut out).unwrap();
+            assert_eq!(out, b"!ABCDEFGH", "step {step}");
+        }
+    }
+
+    #[test]
+    fn malformed_bulk_data_keeps_complete_groups_and_discards_the_bad_group() {
+        let mut decoder = Decoder::default();
+        let mut out = b"prefix".to_vec();
+        let mut input = b"QUJD".repeat(1025);
+        input.extend_from_slice(b"Q=JDQUJD");
+        assert_eq!(decoder.push(&input, &mut out), Err(InvalidBase64));
+        assert_eq!(&out[..6], b"prefix");
+        assert_eq!(out[6..], b"ABC".repeat(1025));
+        decoder.push(b"RP", &mut out).unwrap();
+        decoder.finish(&mut out).unwrap();
+        assert_eq!(out.last(), Some(&b'D')); // The wire accepts nonzero trailing bits.
+    }
+
+    #[test]
     fn refuses_a_lone_character_and_garbage() {
         assert_eq!(decode(b"QUJD="), Err(InvalidBase64));
         assert_eq!(decode(b"Q"), Err(InvalidBase64));
@@ -156,10 +218,10 @@ mod tests {
     #[test]
     fn the_stream_encoder_emits_whole_groups_until_the_end() {
         let mut encoder = StreamEncoder::default();
-        assert_eq!(encoder.push(b"ab"), b"");
-        assert_eq!(encoder.push(b"cde"), b"abc");
-        assert_eq!(encoder.push(b"f"), b"def");
-        assert_eq!(encoder.push(b"g"), b"");
+        assert_eq!(encoder.push(b"ab"), (None, &[][..]));
+        assert_eq!(encoder.push(b"cde"), (Some(*b"abc"), &[][..]));
+        assert_eq!(encoder.push(b"fxyz"), (Some(*b"def"), &b"xyz"[..]));
+        assert_eq!(encoder.push(b"g"), (None, &[][..]));
         assert_eq!(encoder.finish(), b"g");
     }
 }

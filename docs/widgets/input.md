@@ -462,9 +462,9 @@ Multi-line text editor.
 | `key_interceptor` | `KeyHandler` | Runs before text editing |
 | `on_scroll` | `Callback<ScrollEvent>` | Scroll event with metrics |
 | `on_scroll_to` | `Callback<usize>` | Target scroll offset |
-| `color_strategy` | `Box<dyn TextAreaColorStrategy>` | Syntax highlighting strategy |
-| `language` | `String` | Language hint for syntax highlighting; use `language_from_path(path)` to resolve from a file path |
-| `theme` | `String` | Syntax theme name |
+| `color_strategy` | `impl TextAreaColorStrategy` | Syntax highlighting strategy, including `LipanSyntax` or `SyntectStrategy` |
+| `language` | `impl Into<Arc<str>>` | Language hint for the strategy |
+| `theme` | `impl Into<Arc<str>>` | Syntax theme name for strategies such as Syntect |
 | `images` | `Vec<ImageContent>` | Attached images |
 | `on_images_change` | `Callback<Vec<ImageContent>>` | Images list updated |
 | `image_mode` | `TextAreaImageMode` | `Inline` or `Attachment` |
@@ -688,7 +688,25 @@ Prefer `on_sentinel_event` for cleanup keyed by stable id; keep `on_sentinels_ch
 
 **Example:** `examples/text_area_sentinels.rs`
 
-### Syntax Highlighting *(requires feature `syntax-syntect`)*
+### Syntax highlighting
+
+With `syntax-lipan`, use the app's syntax palette and supply a language hint.
+
+```rust
+use tui_lipan::{LipanSyntax, TextArea};
+
+let editor = TextArea::new("let count = 42;")
+    .language("rust")
+    .color_strategy(LipanSyntax::default());
+```
+
+See [Text editing](../text-editing.md#syntax-highlighting) for file detection
+and palette overrides.
+
+#### Syntect grammars and themes
+
+Enable `syntax-syntect` for `.with_syntax(...)`, `.language_from_path(...)`
+and named or custom Syntect themes.
 
 ```rust
 TextArea::new(code.clone())
@@ -779,6 +797,12 @@ VStack::new()
 
 ## DiffView *(requires feature `diff-view`)*
 
+Content comparisons use [lipan-diff](https://github.com/tui-lipan/lipan-diff)
+for line alignment and word highlights. Patch input keeps the supplied hunks
+and line numbers. Repetitive files can have several valid alignments, so
+prefer source line numbers over rendered row indices for saved annotations.
+
+
 Diff viewer with pluggable backends:
 
 - `DiffViewBackend::TextArea` (default) - supports editable mode
@@ -840,9 +864,9 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `show_prefixes` | `bool` | Show +/- prefix symbols |
 | `diff_style` | `DiffPalette` | Added/removed/context-separator/patch-header styles |
 | `neutral_bg` | `Color` | Convenience setter for context/unchanged line background |
-| `base_color_strategy` | `Box<dyn TextAreaColorStrategy>` | Syntax highlighting base strategy |
-| `language` | `String` | Language hint; use `language_from_path(path)` to resolve from a file path |
-| `theme` | `String` | Syntax theme name |
+| `base_color_strategy` | `impl TextAreaColorStrategy` | Syntax strategy applied beneath diff styling in both backends |
+| `language` | `impl Into<Arc<str>>` | Language hint for the strategy |
+| `theme` | `impl Into<Arc<str>>` | Syntax theme name for strategies such as Syntect |
 | `text_area` | `TextArea` | Pre-configured TextArea for scroll/border/wrap settings |
 | `document_view` | `DocumentView` | Pre-configured DocumentView for scroll/border/wrap settings |
 | `scroll_offset` | `usize` | Controlled scroll offset (applies to rendered pane(s)) |
@@ -869,7 +893,7 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `on_scroll` | `Callback<DiffScrollEvent>` | Pane-aware scroll callback (`pane`, `ScrollEvent`, and the top line's `anchor`) |
 
 ```rust
-let diff = DiffView::new(before, after)
+let diff = DiffView::with_content(before, after)
     .mode(DiffViewMode::Split)
     .document_view(DocumentView::new("")) // backend inferred
     .height(Length::Auto) // useful for inline/message-style diff blocks
@@ -1010,7 +1034,7 @@ let diff = DiffView::from_patch(patch)
 
 // Split scroll sync pattern (controlled):
 let mut offset: Option<usize> = None;
-let mut diff = DiffView::new(before, after)
+let mut diff = DiffView::with_content(before, after)
     .mode(DiffViewMode::Split)
     .on_scroll(ctx.link().callback(|ev: DiffScrollEvent| Msg::DiffScrolled(ev)));
 if let Some(v) = offset {
@@ -1035,7 +1059,7 @@ let style = DiffPalette {
 };
 
 // Context lines - collapse unchanged regions far from changes:
-DiffView::new(before, after)
+DiffView::with_content(before, after)
     .context_lines(3) // show 3 lines of context around each change
     .context_separator_text("{arrow} {count} {line_word} omitted {direction}")
     .show_context_separator(false) // omit separator placeholders entirely
@@ -1047,7 +1071,7 @@ DiffView::new(before, after)
 // Raw patch metadata lines like `diff --git a/... b/...` stay in the scrollable diff and use DiffPalette::patch_header.
 
 // Click-to-expand pattern (controlled by your component state):
-DiffView::new(before, after)
+DiffView::with_content(before, after)
     .context_lines(3)
     .context_expand_lines(20)
     .expanded_context_expansions(expansions.clone())
@@ -1058,7 +1082,8 @@ DiffView::new(before, after)
 // Scroll position is preserved automatically when context lines are revealed.
 
 // Auto-detect language from file path (requires feature `syntax-syntect`):
-DiffView::new(before, after)
+DiffView::with_content(before, after)
+    .base_color_strategy(SyntectStrategy::default())
     .language_from_path("src/main.rs")  // resolves to "Rust", no-op if unknown
     .theme("One Dark (Atom)");          // set theme separately; with_syntax() would override the detected language
 ```
@@ -1066,6 +1091,16 @@ DiffView::new(before, after)
 For `.ts` and `.tsx` paths, `DiffView::language_from_path(...)` uses the same
 JavaScript fallback as `TextArea` when the active Syntect syntax set has no
 TypeScript/TSX grammar.
+
+With `diff-view` and `syntax-lipan`, use the same strategy for both sides
+of the diff. The diff palette still controls additions and removals.
+
+```rust
+use tui_lipan::{DiffView, LipanSyntax};
+
+let diff = DiffView::with_content("count = 1", "count = 2")
+    .base_color_strategy(LipanSyntax::from_path("settings.toml"));
+```
 
 ---
 
