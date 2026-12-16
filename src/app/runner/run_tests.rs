@@ -13459,8 +13459,8 @@ impl Component for ControlSmoke {
 }
 
 /// Drive one control command against a laid-out runner and return the reply.
-fn control_exchange(
-    runner: &mut AppRunner<ControlSmoke>,
+fn control_exchange<C: Component>(
+    runner: &mut AppRunner<C>,
     command: &str,
 ) -> std::result::Result<String, String> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -13493,6 +13493,88 @@ fn control_runner() -> AppRunner<ControlSmoke> {
     runner.core.init();
     runner.lay_out(bounds);
     runner
+}
+
+#[cfg(all(unix, feature = "mcp"))]
+#[test]
+fn control_mcp_local_approval_is_single_use_and_origin_follows_each_message() {
+    use crate::{McpDecision, McpPolicy, SemanticAction};
+
+    struct Review(Rc<Cell<bool>>);
+
+    impl Component for Review {
+        type Properties = ();
+        type State = Vec<bool>;
+        type Message = bool;
+
+        fn create_state(&self, _: &()) -> Vec<bool> {
+            Vec::new()
+        }
+
+        fn update(&mut self, approve: bool, ctx: &mut Context<Self>) -> Update {
+            let agent = ctx.is_agent_action();
+            ctx.state.push(agent);
+            if approve && !agent {
+                self.0.set(true);
+            }
+            Update::render()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            VStack::new()
+                .child(
+                    Button::new("Approve")
+                        .on_click(ctx.link().callback(|_| true))
+                        .automation_id("approve"),
+                )
+                .child(
+                    Button::new("Apply")
+                        .on_click(ctx.link().callback(|_| false))
+                        .automation_id("apply"),
+                )
+                .into()
+        }
+    }
+
+    let grant = Rc::new(Cell::new(false));
+    let mut runner = AppRunner::new(App::new().focus_policy(FocusPolicy::Auto), Review(grant.clone()), ());
+    let bounds = Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 12,
+    };
+    runner.mount(bounds);
+    runner.lay_out(bounds);
+    let local = runner.core.ctx.link().clone();
+    runner.mcp = Some(
+        McpPolicy::new()
+            .allow("apply", SemanticAction::Click)
+            .approve_with(move |_| {
+                if grant.replace(false) {
+                    // Queued in the same drain as the agent click.
+                    local.send(false);
+                    McpDecision::Allow
+                } else {
+                    McpDecision::RequireApproval
+                }
+            }),
+    );
+    let act = r#"mcp act {"name":"Apply","action":"click"}"#;
+    assert!(control_exchange(&mut runner, act).is_err());
+    assert!(control_exchange(&mut runner, r#"mcp act {"id":"approve","action":"click"}"#).is_err());
+    assert!(runner.core.ctx.state.is_empty());
+
+    runner
+        .headless_dispatch_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE), bounds)
+        .unwrap();
+    assert_eq!(runner.core.ctx.state, [false]);
+    control_exchange(&mut runner, act).unwrap();
+    assert!(control_exchange(&mut runner, act).is_err());
+    runner
+        .headless_dispatch_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE), bounds)
+        .unwrap();
+    assert_eq!(runner.core.ctx.state, [false, false, true, false]);
 }
 
 #[test]

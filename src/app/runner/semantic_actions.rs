@@ -60,6 +60,7 @@ impl<C: Component> AppRunner<C> {
                 if !node.read_only
                     && let Some(runtime_id) = node.runtime_node
                 {
+                    self.focus_semantic_node(runtime_id, dirty);
                     self.set_semantic_text_value(runtime_id, value, dirty);
                 }
             }
@@ -99,7 +100,7 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    fn focus_semantic_node(&mut self, runtime_id: NodeId, dirty: &mut DirtyTracker) {
+    pub(super) fn focus_semantic_node(&mut self, runtime_id: NodeId, dirty: &mut DirtyTracker) {
         if !self.core.tree.is_valid(runtime_id) || !self.core.tree.node(runtime_id).is_focusable() {
             return;
         }
@@ -242,7 +243,7 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    fn set_semantic_text_value(
+    pub(super) fn set_semantic_text_value(
         &mut self,
         runtime_id: NodeId,
         new_value: String,
@@ -250,9 +251,6 @@ impl<C: Component> AppRunner<C> {
     ) {
         if !self.core.tree.is_valid(runtime_id) {
             return;
-        }
-        if self.core.tree.node(runtime_id).is_focusable() {
-            self.focus_semantic_node(runtime_id, dirty);
         }
         let Some(kind_tag) = (match &self.core.tree.node(runtime_id).kind {
             NodeKind::Input(input) if !input.disabled && !input.read_only => Some(true),

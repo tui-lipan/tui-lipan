@@ -212,11 +212,16 @@ Capture an existing app without writing code:
 TUI_LIPAN_SNAPSHOT=/tmp/app.png cargo snap todo
 ```
 
-Drive a long-lived off-screen app over a Unix socket, with semantic selectors,
+For a live agent session on Unix, the optional [MCP integration](docs/automation.md#live-mcp)
+lets the app choose which controls to show and which actions to approve.
+Try the [counter example](examples/mcp.rs) with the `tui-lipan-mcp` stdio server.
+
+For trusted development, drive an off-screen app over a Unix socket with semantic selectors,
 a controllable clock, waits, resize, and Markdown, JSON, or PNG snapshots:
 
 ```sh
-TUI_LIPAN_AUTOMATION_HEADLESS=1 TUI_LIPAN_CONTROL=/tmp/todo.sock \
+out=$(mktemp -d)
+TUI_LIPAN_AUTOMATION_HEADLESS=1 TUI_LIPAN_CONTROL="$out/todo.sock" \
   cargo run --example todo
 ```
 
@@ -270,6 +275,7 @@ paints the same cell grid for terminals, desktop hosts, the browser and headless
 |---------|-------------|
 | `clipboard` | System clipboard - **enabled by default** |
 | `devtools` | In-app DevTools overlay (`F12`) with frame stats and debug log console; configurable via `DevToolsConfig` |
+| `mcp` | Opt-in stdio MCP server and app policy for Unix control sockets |
 | `ui-snapshot-json` | JSON export for agent snapshots and semantic automation checkpoints |
 | `ui-snapshot-png` | PNG snapshots, checkpoints, recording frames, and visual baselines |
 | `clipboard-images` | Image clipboard read/write (without the `Image` rendering widget) |

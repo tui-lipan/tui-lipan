@@ -398,6 +398,10 @@ can use the process-wide debug output via `TUI_LIPAN_DEBUG`.
 
 ## Accessibility
 
+[Live MCP](automation.md#live-mcp) is an optional Unix runner transport.
+Its allowlist only affects the control socket. A hosted app keeps its normal
+accessibility tree and does not start a listener.
+
 A host can project `HostedApp::semantics()` to its accessibility API. Set `Element::semantic_name`
 and `semantic_role` for custom controls. Use `semantic_hidden` for decorative or exiting elements
 with no accessible action, and `DraggableTab::semantic_description` for a tab's status.

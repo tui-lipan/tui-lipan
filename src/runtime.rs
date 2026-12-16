@@ -277,6 +277,7 @@ where
         let queue: MsgQueue = Rc::new(RefCell::new(VecDeque::new()));
         let accepting_messages = Rc::new(Cell::new(true));
         let wake_on_dispatch = Rc::new(Cell::new(false));
+        let runtime_id = crate::core::component::RuntimeId::next();
         let dispatcher = {
             let queue = queue.clone();
             let accepting_messages = accepting_messages.clone();
@@ -284,6 +285,8 @@ where
             let wake = command_wake.clone();
             Dispatcher::new(move |scope, msg| {
                 if accepting_messages.get() {
+                    #[cfg(all(unix, feature = "mcp"))]
+                    let msg = crate::automation::mcp::tag_message(runtime_id, msg);
                     queue.borrow_mut().push_back((scope, msg));
                     if wake_on_dispatch.get() {
                         wake.notify();
@@ -333,7 +336,7 @@ where
         let last_mouse = Rc::new(Cell::new(None));
 
         let env = RuntimeEnv {
-            runtime_id: crate::core::component::RuntimeId::next(),
+            runtime_id,
             command_registry: CommandRegistry::default(),
             quit,
             focus: focus.clone(),
@@ -773,6 +776,8 @@ where
         scope: ScopeId,
         msg: Box<dyn Any>,
     ) -> Result<UpdateLevel> {
+        #[cfg(all(unix, feature = "mcp"))]
+        let (_origin, msg) = crate::automation::mcp::message_origin(self.ctx.env().runtime_id, msg);
         if scope == ScopeId(1) {
             self.restore_app_theme();
             let actual = std::any::type_name_of_val(msg.as_ref());

@@ -57,6 +57,13 @@ terminal passthrough (`examples/terminal_copy_mode.rs`).
 
 ---
 
+### MCP approval
+
+With the Unix `mcp` feature, `McpPolicy::approve_with` receives a borrowed
+`McpRequest` with the resolved automation `id`, accessible `name`, `role`,
+semantic `action` and optional replacement `text`. Return an
+[`McpDecision`](automation.md#live-mcp) before the widget callback runs.
+
 ## Event Structs
 
 Event structs the framework passes to your callbacks are `#[non_exhaustive]`: read their fields,

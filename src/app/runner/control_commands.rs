@@ -36,6 +36,12 @@ impl<C: Component> AppRunner<C> {
             });
             return false;
         }
+        // A restricted socket never reaches the developer command parser,
+        // even for malformed requests or clients that skip negotiation.
+        #[cfg(all(unix, feature = "mcp"))]
+        if self.mcp.is_some() {
+            return self.handle_mcp(request);
+        }
         let command = match control::parse_command(&request.command) {
             Ok(command) => command,
             Err(message) => {

@@ -205,15 +205,20 @@ impl Drop for ControlGuard {
 #[cfg(unix)]
 pub(crate) fn spawn(
     path: std::path::PathBuf,
+    #[cfg(feature = "mcp")] restricted: bool,
     queue: ControlQueue,
     wake: impl Fn() -> bool + Clone + Send + 'static,
 ) -> crate::Result<ControlGuard> {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
 
-    // A leftover file from a previous run is not a live listener; binding over
-    // it is the documented way to restart.
-    let _ = std::fs::remove_file(&path);
+    // Preserve the developer socket's restart behavior. A restricted
+    // session always requires a fresh path, never unlinking an existing file.
+    #[cfg(not(feature = "mcp"))]
+    let restricted = false;
+    if !restricted {
+        let _ = std::fs::remove_file(&path);
+    }
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }

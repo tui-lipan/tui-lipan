@@ -191,6 +191,7 @@ tui-lipan = { version = "*", features = ["image", "big-text"] }
 |---------|---------|-----------------|
 | `clipboard` | **Yes** | System clipboard (X11/Wayland/macOS/Windows) |
 | `devtools` | No | In-app DevTools overlay (`F12` by default, rebindable) with frame stats and debug log console; controllable from `Context` and configurable via `DevToolsConfig` |
+| `mcp` | No | [Live MCP](automation.md#live-mcp) over stdio and a restricted Unix control socket |
 | `ui-snapshot-json` | No | JSON export for `UiSnapshot` and semantic automation checkpoints |
 | `ui-snapshot-png` | No | PNG capture, automation checkpoint, recording-frame, and visual-baseline support |
 | `clipboard-images` | No | Image clipboard read/write (without `Image` rendering widget) |

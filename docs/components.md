@@ -158,6 +158,7 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.state` | Mutable access to component state |
 | `ctx.props` | Read-only access to current properties |
 | `ctx.link()` | Build callbacks and commands |
+| `ctx.is_agent_action()` | True during an [MCP action](automation.md#live-mcp) and updates sent through its synchronous `Link` chain (Unix, `mcp`). Store it in state for display or carry it into a background command. |
 | `ctx.viewport()` | Root viewport bounds in cells, including in nested components |
 | `ctx.breakpoint(medium, large)` | Classify the viewport width. For a container, use [`Breakpoint::for_width`](widgets/layout.md#splitter) with its allocated width |
 | `ctx.request_focus(key)` | Move focus to a keyed widget, including before mount or inside an excluded scope |

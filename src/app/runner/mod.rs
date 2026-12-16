@@ -80,6 +80,8 @@ pub(crate) mod input_coordinator;
 mod input_queue;
 mod key_dispatch;
 mod late_paste;
+#[cfg(all(unix, feature = "mcp"))]
+mod mcp;
 mod messages;
 mod mouse_clicks;
 mod off_screen;
@@ -353,6 +355,8 @@ pub struct AppRunner<C: Component> {
     /// Live-control requests waiting to be answered on the UI thread.
     #[cfg(unix)]
     control_queue: control::ControlQueue,
+    #[cfg(all(unix, feature = "mcp"))]
+    mcp: Option<crate::McpPolicy>,
     /// Widget outlined by the inspector highlight, if any.
     highlight: Option<crate::style::Rect>,
     /// Bounds of the most recent layout pass.
@@ -732,6 +736,8 @@ impl<C: Component> AppRunner<C> {
             overlay_bg_snapshot: std::cell::RefCell::new(Vec::new()),
             #[cfg(unix)]
             control_queue: control::ControlQueue::default(),
+            #[cfg(all(unix, feature = "mcp"))]
+            mcp: app.mcp,
             highlight: None,
             last_bounds: crate::style::Rect::default(),
             dnd_snapshot_cells: std::cell::RefCell::new(None),

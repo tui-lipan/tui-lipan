@@ -400,6 +400,13 @@ they do not inspect or mutate `NodeTree` directly. Semantic selection runs
 against the last committed hierarchical `SemanticTree`, whose public form never
 contains `NodeId`.
 
+The optional [MCP bridge](automation.md#live-mcp) negotiates a restricted
+control socket. On the UI thread, the runner projects only approved semantic
+fields, checks the exact target and action, then dispatches directly to the
+validated control. Focus and text edits share the hosted semantic operations.
+The session executor drains queued work before selection and after dispatch.
+Synchronous messages retain their agent origin across the queue.
+
 Each runtime owns an immutable clock mode and runtime-scoped timers. Controlled
 timers are excluded from the global realtime worker and run only through
 explicit advancement. The persistent headless loop drains control requests,

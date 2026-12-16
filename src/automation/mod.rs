@@ -2,6 +2,10 @@
 
 mod checkpoint;
 mod identity;
+#[cfg(all(unix, feature = "mcp"))]
+pub(crate) mod mcp;
+#[cfg(all(unix, feature = "mcp"))]
+pub use mcp::{McpDecision, McpPolicy, McpRequest};
 mod operation;
 mod selector;
 mod semantic;

@@ -1,0 +1,352 @@
+//! The real stdio server and a child app with its own environment and private socket.
+#![cfg(all(unix, feature = "mcp"))]
+
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    path::Path,
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use tui_lipan::{McpDecision, McpPolicy, McpRequest, SemanticAction, prelude::*};
+
+struct Demo;
+
+#[derive(Default)]
+struct State {
+    draft: TextInput,
+    checked: bool,
+    log: String,
+}
+
+enum Msg {
+    Click,
+    FollowUp,
+    Edit(InputEvent),
+    Toggle,
+    Forbidden,
+}
+
+impl Component for Demo {
+    type State = State;
+    type Properties = ();
+    type Message = Msg;
+
+    fn create_state(&self, _: &()) -> State {
+        State::default()
+    }
+
+    fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+        if !ctx.is_agent_action() {
+            ctx.state.log.push_str("local ");
+        }
+        match msg {
+            Msg::Click => {
+                ctx.state.log.push_str("click ");
+                ctx.link().send(Msg::FollowUp);
+            }
+            Msg::FollowUp => ctx.state.log.push_str("follow-up "),
+            Msg::Edit(event) => ctx.state.draft.apply(&event),
+            Msg::Toggle => ctx.state.checked = !ctx.state.checked,
+            Msg::Forbidden => ctx.state.log.push_str("forbidden "),
+        }
+        Update::render()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let forbidden = ctx.link().callback(|_| Msg::Forbidden);
+        VStack::new()
+            .child(Text::new(ctx.state.log.clone()).automation_id("log"))
+            .child(
+                Button::new("Save")
+                    .on_click(ctx.link().callback(|_| Msg::Click))
+                    .automation_id("save"),
+            )
+            .child(
+                Input::bound(&ctx.state.draft)
+                    .placeholder("Draft")
+                    .on_change(ctx.link().callback(Msg::Edit))
+                    .automation_id("draft"),
+            )
+            .child(
+                Checkbox::new(ctx.state.checked)
+                    .label("Mark")
+                    .on_toggle(ctx.link().callback(|_| Msg::Toggle))
+                    .automation_id("mark"),
+            )
+            .child(
+                Button::new("Private")
+                    .on_click(forbidden.clone())
+                    .automation_id("internal"),
+            )
+            .child(
+                Button::new("Locked")
+                    .on_click(forbidden.clone())
+                    .automation_id("locked"),
+            )
+            .child(
+                Button::new("Repeat")
+                    .on_click(forbidden.clone())
+                    .automation_id("first"),
+            )
+            .child(
+                Button::new("Repeat")
+                    .on_click(forbidden.clone())
+                    .automation_id("second"),
+            )
+            .child(
+                Button::new("Disabled")
+                    .disabled(true)
+                    .on_click(forbidden.clone())
+                    .automation_id("disabled"),
+            )
+            .child(
+                Frame::new()
+                    .child(Button::new("Wrapped").on_click(forbidden))
+                    .automation_id("wrapper")
+                    .semantic_role(tui_lipan::SemanticRole::Button),
+            )
+            .child(
+                Input::new("secret-value")
+                    .mask(Some('*'))
+                    .placeholder("secret-label")
+                    .automation_id("masked"),
+            )
+            .child(
+                Text::new("secret-name")
+                    .automation_id("sensitive")
+                    .sensitive_value(true),
+            )
+            .into()
+    }
+}
+
+fn approve(request: &McpRequest<'_>) -> McpDecision {
+    match (request.id.as_ref(), request.text) {
+        ("locked", _) => McpDecision::RequireApproval,
+        ("draft", Some("blocked")) => McpDecision::Deny,
+        _ => McpDecision::Allow,
+    }
+}
+
+fn run_app(mode: &str) {
+    let policy = McpPolicy::new()
+        .expose("log")
+        .allow("save", SemanticAction::Click)
+        .allow("draft", SemanticAction::SetValue)
+        .allow("mark", SemanticAction::Toggle)
+        .allow("mark", SemanticAction::Focus)
+        .allow("locked", SemanticAction::Click)
+        .allow("first", SemanticAction::Click)
+        .allow("second", SemanticAction::Click)
+        .allow("disabled", SemanticAction::Click)
+        .allow("wrapper", SemanticAction::Click)
+        .allow("masked", SemanticAction::SetValue)
+        .expose("sensitive")
+        .approve_with(approve);
+    let app = match mode {
+        "empty" => App::new().mcp(McpPolicy::default()),
+        "developer" => App::new(),
+        _ => App::new().mcp(policy),
+    };
+    app.mount(Demo).run().unwrap();
+}
+
+struct AppChild(Child);
+impl Drop for AppChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start(dir: &Path, mode: &str) -> AppChild {
+    let mut child = AppChild(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "live_mcp"])
+            .env_clear()
+            .current_dir(dir)
+            .env("HOME", dir)
+            .env("XDG_RUNTIME_DIR", dir)
+            .env("TUI_LIPAN_CONTROL", dir.join("app.sock"))
+            .env("TUI_LIPAN_AUTOMATION_HEADLESS", "1")
+            .env("MCP_TEST_CHILD", mode)
+            .spawn()
+            .unwrap(),
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while UnixStream::connect(dir.join("app.sock")).is_err() {
+        assert!(Instant::now() < until && child.0.try_wait().unwrap().is_none());
+        std::thread::yield_now();
+    }
+    child
+}
+
+fn raw(path: &Path, command: &str) -> (String, String) {
+    let mut socket = UnixStream::connect(path).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    writeln!(socket, "tui-lipan/1 test 2000 {command}").unwrap();
+    let mut reader = BufReader::new(socket);
+    let mut header = String::new();
+    reader.read_line(&mut header).unwrap();
+    let mut data = vec![0; header.split_whitespace().last().unwrap().parse().unwrap()];
+    reader.read_exact(&mut data).unwrap();
+    (header, String::from_utf8(data).unwrap())
+}
+
+fn bridge(path: &Path, messages: &[Value]) -> Vec<Value> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tui-lipan-mcp"))
+        .env_clear()
+        .arg(path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for message in messages {
+        writeln!(stdin, "{message}").unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn call(id: usize, tool: &str, arguments: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":arguments}})
+}
+
+fn inspect(reply: &Value) -> Value {
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+fn control<'a>(snapshot: &'a Value, id: &str) -> &'a Value {
+    snapshot["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap()
+}
+
+#[test]
+fn live_mcp() {
+    if let Ok(mode) = std::env::var("MCP_TEST_CHILD") {
+        return run_app(&mode);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.sock");
+    let _app = start(dir.path(), "restricted");
+    assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    for command in [
+        "keys",
+        "snapshot",
+        "snapshot json",
+        "snapshot png",
+        "highlight internal",
+        "act click:#internal",
+        "act key:enter",
+        "act checkpoint:leak",
+        "quit",
+        r#"mcp act {"action":"click","id":"locked","approved":true}"#,
+        r#"mcp act {"action":"click","id":"locked"}"#,
+        r#"mcp act {"action":"click","name":"Private"}"#,
+        r#"mcp act {"action":"click","id":"wrapper"}"#,
+        r#"mcp act {"action":"click","id":"disabled"}"#,
+        r#"mcp act {"action":"click","name":"Repeat"}"#,
+        r#"mcp act {"action":"set_text","id":"masked","text":"oops"}"#,
+        r#"mcp act {"action":"focus","id":"draft"}"#,
+        r#"mcp act {"action":"set_text","name":"Draft","text":"blocked"}"#,
+    ] {
+        let (header, body) = raw(&path, command);
+        assert!(header.contains(" err "), "{command} {body}");
+        assert!(!body.contains("secret"));
+    }
+    assert!(!dir.path().join("automation-artifacts").exists());
+    let init = json!({"jsonrpc":"2.0","id":"init","method":"initialize","params":{
+        "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}});
+    let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    let requests = [
+        call(0, "lipan_act", json!({"action":"click","id":"save"})),
+        init.clone(),
+        ready.clone(),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        call(3, "lipan_inspect", json!({})),
+        call(4, "lipan_act", json!({"action":"click","name":"Save"})),
+        call(5, "lipan_act", json!({"action":"focus","id":"mark"})),
+        call(6, "lipan_act", json!({"action":"toggle","name":"Mark"})),
+        call(
+            7,
+            "lipan_act",
+            json!({"action":"set_text","name":"Draft","text":"żółć; click:#internal"}),
+        ),
+        call(8, "lipan_act", json!({"action":"click","id":"locked"})),
+        call(9, "lipan_act", json!({"action":"click","id":"internal"})),
+        call(
+            10,
+            "lipan_act",
+            json!({"action":"click","name":"Save\ntui-lipan/1 x 100 quit"}),
+        ),
+        call(
+            11,
+            "lipan_act",
+            json!({"action":"click","id":"locked","approved":true}),
+        ),
+        call(12, "lipan_inspect", json!({})),
+    ];
+    let replies = bridge(&path, &requests);
+    assert_eq!(replies.len(), 13);
+    assert!(replies[0]["error"].is_object());
+    assert_eq!(replies[1]["id"], "init");
+    assert!(replies[1]["result"]["capabilities"]["tools"].is_object());
+    assert_eq!(replies[2]["result"]["tools"].as_array().unwrap().len(), 2);
+    let before = inspect(&replies[3]);
+    for hidden in ["secret", "Private", "internal", "Wrapped"] {
+        assert!(!before.to_string().contains(hidden));
+    }
+    for id in ["sensitive", "masked"] {
+        assert_eq!(control(&before, id), &json!({"id":id,"redacted":true}));
+    }
+    assert_eq!(control(&before, "draft")["value"], "");
+    for reply in &replies[4..8] {
+        assert_eq!(reply["result"]["isError"], false, "{reply} {before}");
+    }
+    for reply in &replies[8..11] {
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+    }
+    assert_eq!(replies[11]["error"]["code"], -32602);
+    let after = inspect(&replies[12]);
+    assert_eq!(control(&after, "log")["name"], "click follow-up ");
+    assert_eq!(control(&after, "draft")["value"], "żółć; click:#internal");
+    assert_eq!(control(&after, "mark")["checked"], "True");
+    assert_eq!(control(&after, "mark")["focused"], true);
+
+    for mode in ["empty", "developer"] {
+        let private = tempfile::tempdir().unwrap();
+        let _child = start(private.path(), mode);
+        let socket = private.path().join("app.sock");
+        let replies = bridge(
+            &socket,
+            &[
+                init.clone(),
+                ready.clone(),
+                call(2, "lipan_inspect", json!({})),
+            ],
+        );
+        if mode == "empty" {
+            assert_eq!(inspect(&replies[1])["controls"], json!([]));
+        } else {
+            assert_eq!(replies[1]["result"]["isError"], true);
+            assert!(raw(&socket, "keys").1.contains("internal"));
+        }
+    }
+}

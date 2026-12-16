@@ -10,6 +10,7 @@ Quick reference for all public enums and types used in widget props and API call
 
 | Type | Variants / purpose |
 |------|--------------------|
+| `McpDecision` | `Allow`, `Deny` (default), `RequireApproval` for one [MCP action](automation.md#live-mcp) on Unix with `mcp` |
 | `ClockMode` | `Realtime`, `Controlled` (default) |
 | `SemanticRole` | Stable roles such as `Button`, `TextBox`, `Dialog`, `List`, `Tree`, and `Terminal` |
 | `SemanticChecked` | `False`, `True`, `Mixed` |

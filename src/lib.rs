@@ -218,6 +218,8 @@ pub use crate::automation::{
     SemanticRole, SemanticText, SemanticTextLine, SemanticTextPosition, SemanticTree,
     SemanticValue, ValueSensitivity, WaitCondition,
 };
+#[cfg(all(unix, feature = "mcp"))]
+pub use crate::automation::{McpDecision, McpPolicy, McpRequest};
 pub use crate::callback::{BusyGuard, Callback, CancellationToken, CommandLink, KeyHandler, Link};
 pub use crate::capture::{
     CapturedCell, CapturedFrame, CapturedImage, CastRecording, CellModifiers, CellRun, CursorShape,
