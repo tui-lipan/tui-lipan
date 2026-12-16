@@ -15,10 +15,14 @@ pub(crate) fn reconcile_popover(
     focus: Option<&FocusContext>,
     overlay_state: &mut OverlayState,
 ) -> NodeId {
+    let animation = if tree.motion.full() {
+        reconcile_animation(&tree.node(id).kind, popover)
+    } else {
+        None
+    };
     let old_children = {
         let node = tree.node_mut(id);
         node.rect = rect;
-        let animation = reconcile_animation(&node.kind, popover);
         node.kind = NodeKind::Popover(PopoverNode {
             trigger: Box::new(NodeId::INVALID),
             content: Box::new(NodeId::INVALID),

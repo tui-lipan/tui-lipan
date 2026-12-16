@@ -301,6 +301,7 @@ impl<C: Component> AppRunner<C> {
                 crate::widgets::Orientation::Vertical => x as i16,
                 crate::widgets::Orientation::Horizontal => y as i16,
             };
+            node.selected_handle = grab.handle;
             node.active_handle = Some(grab.handle);
             (start_pos, node.pane_sizes.clone(), node.orientation)
         };
@@ -1196,21 +1197,7 @@ impl<C: Component> AppRunner<C> {
                 hit,
                 true,
             )
-            && let Some(hit_info) = crate::widgets::pointer_hit(
-                self.core.tree.node(hit).rect,
-                crate::widgets::HexAreaPointerHitArgs {
-                    bytes_len: hex.bytes.len(),
-                    cursor: hex.cursor,
-                    bytes_per_row: hex.bytes_per_row,
-                    show_offsets: hex.show_offsets,
-                    show_ascii: hex.show_ascii,
-                    scroll_offset: hex.scroll_offset,
-                    border: hex.border,
-                    padding: hex.padding,
-                },
-                x,
-                y,
-            )
+            && let Some(hit_info) = hex.pointer_hit(self.core.tree.node(hit).rect, x, y)
         {
             let on_cursor_change = hex.on_cursor_change.clone();
             let old_anchor = hex.anchor;
@@ -1441,6 +1428,7 @@ impl<C: Component> AppRunner<C> {
                             target.dnd_highlighted = false;
                             if let Some(cb) = &target.on_drop {
                                 cb.emit(crate::widgets::DropEvent {
+                                    keyboard_insertion: None,
                                     x,
                                     y,
                                     local_x,

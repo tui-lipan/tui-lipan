@@ -41,9 +41,10 @@ pub enum HeatmapLegendWidth {
 /// A heatmap widget that visualizes a 2D matrix of values as colored cells.
 #[derive(Clone)]
 pub struct Heatmap {
-    pub(crate) data: Vec<Vec<f64>>,
-    pub(crate) row_labels: Vec<Arc<str>>,
-    pub(crate) column_labels: Vec<Arc<str>>,
+    pub(crate) data: Arc<[Vec<f64>]>,
+    pub(crate) precision: Option<u8>,
+    pub(crate) row_labels: Arc<[Arc<str>]>,
+    pub(crate) column_labels: Arc<[Arc<str>]>,
     pub(crate) gradient: ColorGradient,
     pub(crate) range_min: Option<f64>,
     pub(crate) range_max: Option<f64>,
@@ -69,9 +70,10 @@ pub struct Heatmap {
 impl Default for Heatmap {
     fn default() -> Self {
         Self {
-            data: Vec::new(),
-            row_labels: Vec::new(),
-            column_labels: Vec::new(),
+            data: Arc::from([]),
+            precision: None,
+            row_labels: Arc::from([]),
+            column_labels: Arc::from([]),
             gradient: ColorGradient::new(Color::Rgb(60, 179, 113), Color::Rgb(226, 82, 87)),
             range_min: None,
             range_max: None,
@@ -106,6 +108,20 @@ impl Heatmap {
                 .collect(),
             ..Self::default()
         }
+    }
+
+    /// Reuse an immutable matrix across views without copying samples.
+    pub fn from_shared(data: Arc<[Vec<f64>]>) -> Self {
+        Self {
+            data,
+            ..Self::default()
+        }
+    }
+
+    /// Set decimal places (0–15) for cell values and legend labels.
+    pub fn precision(mut self, digits: u8) -> Self {
+        self.precision = Some(digits.min(15));
+        self
     }
 
     /// Set row labels displayed on the left.
@@ -278,7 +294,7 @@ impl LayoutHash for Heatmap {
         self.padding.hash(hasher);
         self.border.hash(hasher);
         self.data.len().hash(hasher);
-        for row in &self.data {
+        for row in self.data.iter() {
             row.len().hash(hasher);
         }
 

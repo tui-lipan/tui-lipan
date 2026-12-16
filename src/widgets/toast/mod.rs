@@ -272,7 +272,8 @@ impl Toast {
         self
     }
 
-    /// Set the action invoked by a left click on the toast.
+    /// Set the action invoked by a left click or [keyboard activation](crate::ToastHandle::activate).
+    /// Both honor [`Self::dismiss_on_click`].
     pub fn on_click(mut self, callback: Callback<()>) -> Self {
         self.on_click = Some(callback);
         self

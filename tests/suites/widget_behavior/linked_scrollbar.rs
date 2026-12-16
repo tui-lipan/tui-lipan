@@ -272,3 +272,151 @@ fn wheel_over_a_horizontal_scrollbar_scrolls_sideways() {
     mouse(&mut backend, MouseKind::ScrollDown, 5, HEIGHT - 1);
     assert!(!text(&mut backend, 0).starts_with('a'));
 }
+
+fn with_track(view: impl Into<Element>) -> Element {
+    HStack::new()
+        .align(Align::Start)
+        .child(view.into().key("target"))
+        .child(Scrollbar::new("target").height(Length::Px(5)))
+        .into()
+}
+
+fn lines() -> String {
+    (0..40)
+        .map(|i| format!("r{i}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn short_track_uses_target_height_and_survives_resize() {
+    fn list() -> Element {
+        with_track(
+            List::new()
+                .items((0..40).map(|i| ListItem::new(format!("r{i}"))))
+                .border(false)
+                .show_scroll_indicators(false)
+                .scrollbar(false),
+        )
+    }
+    fn table() -> Element {
+        with_track(
+            Table::new()
+                .header(["head"])
+                .row_gap(1)
+                .rows(
+                    (0..40).map(|i| {
+                        TableRow::new([format!("r{i}")]).height(if i == 38 { 2 } else { 1 })
+                    }),
+                )
+                .border(false)
+                .show_scroll_indicators(false)
+                .scrollbar(false),
+        )
+    }
+    fn editor() -> Element {
+        with_track(
+            TextArea::new(lines())
+                .height(Length::Flex(1))
+                .read_only(true)
+                .line_numbers(false)
+                .border(false)
+                .scrollbar(false),
+        )
+    }
+    fn document() -> Element {
+        with_track(
+            DocumentView::new(lines())
+                .height(Length::Flex(1))
+                .line_numbers(false)
+                .border(false)
+                .scrollbar(false),
+        )
+    }
+    for (view, first_at_end) in [
+        (list as fn() -> Element, "r30"),
+        (table, "r36"),
+        (editor, "r30"),
+        (document, "r30"),
+    ] {
+        let mut ui = backend(view);
+        let x = WIDTH - 1;
+        let initial = ui.capture_frame().plain_text();
+        assert_ne!(symbol(&mut ui, x, 0), " ", "{initial}");
+        mouse(&mut ui, MouseKind::ScrollDown, x, 1);
+        assert!(!ui.capture_frame().plain_text().contains("r0"), "{initial}");
+        mouse(&mut ui, MouseKind::Down(MouseButton::Left), x, 0);
+        mouse(&mut ui, MouseKind::Drag(MouseButton::Left), x, 4);
+        mouse(&mut ui, MouseKind::Up(MouseButton::Left), x, 4);
+        let end = ui.capture_frame().plain_text();
+        assert!(
+            end.contains("r39") && end.contains(first_at_end),
+            "{first_at_end}: {end}"
+        );
+        assert_ne!(symbol(&mut ui, x, 4), " ");
+        assert_eq!(symbol(&mut ui, x, 0), " ");
+        ui.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 2,
+        });
+        ui.render();
+        ui.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: WIDTH,
+            h: HEIGHT,
+        });
+        ui.render();
+        mouse(&mut ui, MouseKind::Down(MouseButton::Left), x, 0);
+        mouse(&mut ui, MouseKind::Up(MouseButton::Left), x, 0);
+        assert_eq!(ui.capture_frame().plain_text(), initial);
+    }
+}
+
+#[test]
+fn horizontal_editor_and_document_tracks_pan_without_an_embedded_track() {
+    const LINE: &str = "abcdefghijklmnopqrstuvwxyz";
+    fn track(view: impl Into<Element>) -> Element {
+        VStack::new()
+            .child(view.into().key("wide"))
+            .child(Scrollbar::new("wide").orientation(Orientation::Horizontal))
+            .into()
+    }
+    fn doc() -> Element {
+        track(
+            DocumentView::new(LINE)
+                .height(Length::Flex(1))
+                .wrap(false)
+                .line_numbers(false)
+                .border(false)
+                .scrollbar(false)
+                .h_scrollbar(false),
+        )
+    }
+    fn area() -> Element {
+        track(
+            TextArea::new(LINE)
+                .height(Length::Flex(1))
+                .read_only(true)
+                .wrap(false)
+                .line_numbers(false)
+                .border(false)
+                .scrollbar(false)
+                .h_scrollbar(false),
+        )
+    }
+    for view in [area as fn() -> Element, doc] {
+        let mut ui = backend(view);
+        let y = HEIGHT - 1;
+        assert!(text(&mut ui, 0).starts_with('a'));
+        mouse(&mut ui, MouseKind::ScrollDown, 1, y);
+        assert!(!text(&mut ui, 0).starts_with('a'));
+        mouse(&mut ui, MouseKind::Down(MouseButton::Left), 0, y);
+        mouse(&mut ui, MouseKind::Drag(MouseButton::Left), WIDTH - 1, y);
+        mouse(&mut ui, MouseKind::Up(MouseButton::Left), WIDTH - 1, y);
+        assert_eq!(symbol(&mut ui, WIDTH - 1, 0), "z");
+        assert_ne!(symbol(&mut ui, WIDTH - 1, y), " ");
+    }
+}

@@ -18,6 +18,7 @@
 // Rule: types named when defining Components, state/messages, callbacks, and Element trees.
 // ─────────────────────────────────────────────────────────────────────────────
 
+pub use crate::ItemId;
 pub use crate::callback::{Callback, CommandLink, KeyHandler, Link};
 pub use crate::core::component::{
     Breakpoint, Command, Component, Context, KeyUpdate, TaskPolicy, Update,

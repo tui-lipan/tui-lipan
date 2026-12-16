@@ -7,6 +7,7 @@ pub(crate) fn render_state_diagram(
     theme: &Theme,
     rect: Rect,
     clip_rect: Rect,
+    focused: bool,
 ) {
     render_simple_diagram(
         f,
@@ -14,6 +15,13 @@ pub(crate) fn render_state_diagram(
         rect,
         clip_rect,
         SimpleDiagramRenderCtx {
+            focus: node
+                .focus
+                .target
+                .as_ref()
+                .filter(|_| focused)
+                .map(|id| (id.as_ref(), node.focus.overlay(theme, focused, id))),
+            row_styles: None,
             style: node.style,
             padding: node.padding,
             node_padding: node.node_padding,

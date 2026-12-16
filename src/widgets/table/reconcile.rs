@@ -75,6 +75,14 @@ pub(crate) fn reconcile_table(
             table.row_gap,
         );
         let available_h = max_display.saturating_sub(header_h as usize) as u16;
+        let limit = len.saturating_sub(super::bottom_window_rows(
+            &table.rows,
+            available_h,
+            table.row_gap,
+            table.show_scroll_indicators,
+        ));
+        let scroll_override = scroll_override.map(|offset| offset.min(limit));
+        let old_offset = old_offset.min(limit);
         let offset_for_measure = scroll_override.unwrap_or(old_offset);
         let max_display_rows = crate::widgets::table::visible_rows_for_height(
             &table.rows,
@@ -142,7 +150,7 @@ pub(crate) fn reconcile_table(
                 ));
 
         // Determine if we actually need a scrollbar (adaptive).
-        let scrollable = len > max_display_rows;
+        let scrollable = limit > 0 && available_h > 0;
         let actual_scrollbar = if is_standalone {
             scrollable
         } else {

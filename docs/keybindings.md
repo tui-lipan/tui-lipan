@@ -100,6 +100,10 @@ typed and never reaches `key_interceptor` or `on_key`. Besides these, chords als
 
 Clipboard actions are performable: copy/cut only consume when the action can run on a selection, and paste only consumes when the focused widget can accept it. Copy shortcuts such as `Ctrl+C` and `Ctrl+Insert` also copy active mouse selections from Input, TextArea, DocumentView, and Terminal even when those widgets are not focusable. The focused widget's own selection comes first, and a focused Terminal ignores selections in other widgets; if its own selection does not handle the shortcut, the key continues through the configured `TerminalKeyPolicy`. See [Clipboard](clipboard.md). Cut shortcuts such as `Ctrl+X` cut editable Input/TextArea selections.
 
+The `TextArea` Code preset handles Tab and Shift+Tab for indentation.
+An explicit `line_comment` marker enables Ctrl+/. These widget shortcuts
+follow the key interceptor. See [editor commands](text-editing.md#logical-lines-and-positions).
+
 For `TextArea`, a matching widget-level single-key clear binding takes
 precedence over keymap clipboard bindings for the same key. `key_interceptor`
 still runs first and can consume the key before clear handling.
@@ -210,7 +214,18 @@ App::new()
     .chord_mismatch_policy(ChordMismatchPolicy::ForwardPrefixAndCurrent)
 ```
 
-Command palette entries distinguish **display hints** (`keybinding_hint`) from **executable shortcuts** (`shortcut` / `shortcuts`). Shortcut conflicts resolve with `CommandConflictPolicy::FirstRegistered` (default) or `HighestPriority`.
+Register executable shortcuts with `CommandEntry::builder(id).shortcut(binding)` or
+`.shortcuts(bindings)`. [CommandPalette](widgets/overlays.md#commandpalette) and
+[Button::command](widgets/input.md#button) display their keycap labels, omitting
+disabled or shadowed bindings. Single-key conflicts use
+`CommandConflictPolicy::FirstRegistered` (default) or `HighestPriority`.
+A chord prefix defers a competing single key. Identical chords use the first
+registered completion. These hints describe registry dispatch. A focused editor
+or an earlier dispatch layer can still consume the key.
+
+For entries with no executable shortcuts, `keybinding_hint` supplies display text
+only. This is useful for actions handled by the framework keymap. Rebuild the view
+after changing commands to refresh labels and availability.
 
 Holding a shortcut runs its command again on every key auto-repeat. `CommandBuilder::repeatable(false)` runs the command once per press and consumes the repeats, which suits commands that step through a list, such as moving focus. The repeats of a held key belong to the command its press ran, chords included, and never reach another widget, terminal, or command; after focus moves they run the command only where app commands still dispatch, so not in a `TerminalOnly` terminal. Terminals report repeats only through the Kitty keyboard protocol; elsewhere each repeat arrives as a new press. Tests send one with `TestBackend::send_key_repeat`.
 
@@ -346,6 +361,12 @@ alternatives must be written `comma`.
 
 ### Recording and checking bindings
 
+See the [keyboard workspace](../examples/keyboard_workspace.rs) for a visible
+`KeyCapture` recorder that declines Escape to dismiss its modal. It also shows
+how to bind an unhandled key to `ctx.toast().activate_latest()` without reserving
+a framework shortcut. During a [keyboard drag](widgets/input.md#dragsource),
+plain Escape cancels the move before overlay dismissal.
+
 `KeyBinding::from_key_event(event)` builds the one-step binding an event stands for. Modifiers come
 only from what the event reports: a character's case never implies Shift, because Caps Lock
 produces capitals without it and legacy terminal encodings cannot report Shift alongside Ctrl.
@@ -393,6 +414,13 @@ Bindings that cannot be expressed as discrete events fail with `KeyEventExpansio
 `KeyBindingParseError` - the binding parsed fine, it just cannot be replayed.
 
 ---
+
+## Diagram navigation
+
+[Diagram navigation](widgets/diagrams.md#keyboard-navigation) uses one tab stop per
+interactive diagram. Arrows move its cursor, Home and End jump to the endpoints,
+and Enter or Space activates the cursor. In sequences PageUp and PageDown also
+visit annotations.
 
 ## Dropdown navigation
 

@@ -682,7 +682,7 @@ pub(crate) fn reconcile_scroll_view(
             old_offset,
             target_offset,
             layout_max_offset,
-            sv.scroll_behavior,
+            tree.motion.scroll(sv.scroll_behavior),
         );
     } else {
         if external_request.is_some() {
@@ -690,7 +690,12 @@ pub(crate) fn reconcile_scroll_view(
         }
         smooth_scroll.cancel_at(corrected_offset);
     }
-    if !sv.scroll_wheel || matches!(sv.scroll_wheel_behavior, ScrollWheelBehavior::Immediate) {
+    let scroll_wheel_behavior = if tree.motion.full() {
+        sv.scroll_wheel_behavior
+    } else {
+        ScrollWheelBehavior::Immediate
+    };
+    if !sv.scroll_wheel || matches!(scroll_wheel_behavior, ScrollWheelBehavior::Immediate) {
         wheel_scroll.cancel_at(corrected_offset);
     }
 
@@ -935,7 +940,7 @@ pub(crate) fn reconcile_scroll_view(
             scroll_wheel: sv.scroll_wheel,
             scroll_wheel_multiplier: sv.scroll_wheel_multiplier,
             h_scroll_wheel_multiplier: sv.h_scroll_wheel_multiplier,
-            scroll_wheel_behavior: sv.scroll_wheel_behavior,
+            scroll_wheel_behavior,
             drag_drop_autoscroll: sv.drag_drop_autoscroll,
             ambient_page_scroll: sv.ambient_page_scroll,
             focusable: sv.focusable,

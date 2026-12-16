@@ -31,19 +31,19 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `ZStack` | Overlay container (children stacked) |
 | `Canvas` | Absolute-positioned child container with local `Rect` placement |
 | `Frame` | Container with border, header/footer labels, and tab affordances |
-| `Grid` | 2D grid layout |
-| `Flow` | Wrapping row container for chip/tag-like content |
+| `Grid` | Explicit tracks or auto-fit columns by minimum cell width |
+| `Flow` | Wrapping rows with optional row limit and hidden count |
 | `ScrollView` | Scrollable container with optional retained offscreen children for forms |
-| `Scrollbar` | Scrollbar for a `ScrollView` elsewhere in the tree |
-| `PanView` | Single-child 2D panning viewport for diagrams and oversized content |
+| `Scrollbar` | Detached track for ScrollView, List, Table, TextArea or DocumentView |
+| `PanView` | Single-child 2D panning viewport with rectangle reveal |
 | `Center` | Centers a single child |
-| `CenterPin` | Absolutely positions a child relative to a center point |
+| `CenterPin` | Centers a child between independent top and bottom zones |
 | `EffectScope` | Applies style and `VisualEffect` post-processing to a rendered subtree |
 | `Animated` | Opacity / fg/bg color lerp / height / keyed position and size transition wrapper (`layout_height`, `position_transition`, `size_transition`, transition-end callbacks; see [layout.md](layout.md#animated)) |
 | `Spacer` | Flexible empty space |
 | `Divider` | Visual separator line |
 | `MouseRegion` | Pointer click, middle-click, context-menu, move and drag wrapper with optional hover style |
-| `Splitter` | Resizable panes with draggable handles and [pane bounds for responsive layouts](layout.md#splitter) |
+| `Splitter` | Resizable panes with keyboard and pointer handles and [pane bounds for responsive layouts](layout.md#splitter) |
 | `ThemeProvider` | Applies a `Theme` to a subtree (see [styling.md](../styling.md)) |
 | `ContextProvider` | Provides typed context to a subtree (`ctx.use_context::<T>()`) |
 
@@ -57,55 +57,55 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Feature | Description |
 |--------|---------|-------------|
-| `Text` | - | Styled text with live sources and configurable single-line label presentation |
-| `DocumentView` | `markdown` *(optional formatter)* | Read-only rich document view with tables/code/blockquote rendering |
-| `AsciiCanvas` | - | ASCII art, cell grids, sprite sheets |
-| `BigText` | `big-text` | Large text via FIGlet/pixel fonts |
+| `Text` | - | Styled text with fixed or content-sized live labels |
+| `DocumentView` | `markdown` *(optional formatter)* | Read-only documents with tables, code and optional image previews (`image`) |
+| `AsciiCanvas` | - | ASCII art, cell grids and timed sprite playback |
+| `BigText` | `big-text` | FIGlet or pixel headings with optional narrow-width label |
 | `Image` | `image` | Protocol-aware image (Kitty, iTerm2, Sixel, halfblocks) |
-| `QrCode` | `qr-code` | Scannable QR symbol rendered as terminal cells |
-| `Sparkline` | - | Inline time-series chart |
-| `Chart` | - | Multi-series chart with axes and legend |
-| `Heatmap` | - | 2D matrix with gradient-colored cells |
+| `QrCode` | `qr-code` | QR symbol with optional cell budget and fallback |
+| `Sparkline` | - | Inline trend chart for integer, signed or fractional samples |
+| `Chart` | - | Multi-series chart with a shared domain, axis titles and legend |
+| `Heatmap` | - | 2D matrix with gradient-colored cells, precision and missing-value markers |
 
 ## Diagrams → [diagrams.md](diagrams.md)
 
 | Widget | Description |
 |--------|-------------|
-| `Graph` | Node-edge structural visualization with clickable, focusable tree nodes |
-| `Flowchart` | Mermaid-style directed flowcharts with shapes, edge labels, subgraphs, classes, and item callbacks |
-| `SequenceDiagram` | Mermaid-style participant/message timelines with fragments, notes, and item callbacks |
+| `Graph` | Rooted trees with keyboard traversal and activation |
+| `Flowchart` | Directed graphs with cycles, keyboard traversal and named edges |
+| `SequenceDiagram` | Participant and message stepping with notes and fragments |
 | `ClassDiagram` | Static UML class diagrams with compartments and relation glyphs |
-| `StateDiagram` | Static UML state diagrams with transitions and pseudo-state glyphs |
+| `StateDiagram` | Navigable state diagrams with current-state emphasis |
 | `ErDiagram` | Static entity-relationship diagrams with crow's-foot cardinality glyphs |
-| `GanttDiagram` | Static timeline schedules with sections, task bars, dependencies, and milestones |
+| `GanttDiagram` | Validated schedules with dependencies and milestones |
 
 ## Input → [input.md](input.md)
 
 | Widget | Description |
 |--------|-------------|
-| `Button` | Interactive button with icon/shortcut support |
+| `Button` | Interactive button with icons, hints and registry command binding |
 | `CustomWidget` | [Application-defined measurement, cell drawing and input](custom.md) |
-| `DragSource` | Wrapper that initiates generic drag-and-drop |
-| `DropTarget` | Wrapper that receives generic drag-and-drop payloads |
-| `KeyCapture` | Invisible focus target that hands every key to one handler |
-| `Hyperlink` | Clickable text link with keyboard activation |
+| `DragSource` | Keyboard pickup and pointer drag with typed payloads |
+| `DropTarget` | Compatible destinations with before/after insertion |
+| `KeyCapture` | Invisible focus target for [shortcut recording](input.md#keycapture) |
+| `Hyperlink` | Clickable text link with opt-in keyboard activation |
 | `Input` | Single-line text field |
-| `TextArea` | Multi-line editor; Vim modal editing, syntax highlighting, images, custom inline sentinels (payloads, ids, snapshots) |
-| `DiffView` | Diff viewer with source line navigation and scrollable inline blocks (feature: `diff-view`) |
+| `TextArea` | Multi-line editor with presets, block indentation, position jumps, Vim, syntax, images and sentinels |
+| `DiffView` | Diff viewer with source navigation and an optional shared scroll viewport for inline blocks (feature: `diff-view`) |
 | `Checkbox` | Toggle with indeterminate state |
 | `Radio` | Radio button group |
 | `Select` | Dropdown that fits up to eight options by default |
 | `ComboBox` | Searchable dropdown that resizes as you type |
 | `MultiSelect` | List with multi-row selection via space toggle |
-| `HexArea` | Hex/ASCII binary data viewer with cursor navigation |
-| `Slider` | Numeric slider with gradient support |
+| `HexArea` | Hex/ASCII viewer and binary editor with shared deltas and bounded history |
+| `Slider` | Numeric slider with step-aware precision and gradients |
 | `DatePicker` | Calendar date picker |
 
 ## Data → [data.md](data.md)
 
 | Widget | Description |
 |--------|-------------|
-| `List` | Selectable list with headers, spacers, prefixes, scrollbar |
+| `List` | Selectable list with headers, gutters and mixed text and interactive rows |
 | `Table` | Structured table with heatmaps, inspector presets |
 | `Tree` | Hierarchical tree or forest with text or composed rows and expand/collapse |
 | `FileTree` | Lazy local/async-provided filesystem explorer with git status, ignore state, and changed-only view |
@@ -115,25 +115,25 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
-| `ProgressBar` | Progress indicator with zones, gradients, drag |
-| `Spinner` | Animated loading indicator |
-| `StatusBar` | Application status line (left/center/right slots) |
-| `PaginationBar` | Composed pagination controls with styled nav buttons |
-| `Breadcrumb` | Navigation trail |
+| `ProgressBar` | Progress indicator with zones, gradients, drag and configurable percentage precision |
+| `Spinner` | Loading indicator with preset or custom frames and a static label under reduced motion |
+| `StatusBar` | Left, center and right slots with optional item priorities |
+| `PaginationBar` | Styled page controls with optional compact layout and page jump |
+| `Breadcrumb` | Navigation trail with a keyboard-accessible ancestor menu |
 | `Badge` | Status indicator overlaid on an element, with optional powerline caps |
 
 ## Overlays & Navigation → [overlays.md](overlays.md)
 
 | Widget | Description |
 |--------|-------------|
-| `Modal` | Centered dialog with opt-in enter/exit animation and custom effects (portals to root level) |
-| `Toast` | Transient notifications with optional click actions via `ctx.toast()` |
+| `Modal` | Root or local dialog with outside-click control and optional root animation |
+| `Toast` | Notifications with pointer and keyboard actions via `ctx.toast()` |
 | `Popover` | Floating content panel |
 | `Tooltip` | Help text or a rich card on hover/focus |
 | `Accordion` | Collapsible sections |
-| `CommandPalette` | Modal command palette backed by the runtime command registry |
+| `CommandPalette` | Registry commands with configurable matching and search field |
 | `SearchPalette` | Search palette with fuzzy, hybrid and external matching, optional typo tolerance, grouped entries, hidden aliases, and a results header for tabs or controls; per-item styles, disabled rows, external filtering, multiline labels, optional single-click activation and result context menus |
-| `ContextMenu` | Right-click menu with optional trailing checkmarks |
+| `ContextMenu` | Structured actions, cascading submenus and flat indexed items |
 
 ## Tabs → [tabs.md](tabs.md)
 

@@ -46,7 +46,7 @@ pub(crate) fn render_ascii_canvas(
 
     // Sequence mode: render current frame's buffer
     if let Some(ref seq) = node.sequence {
-        if let Some(frame) = seq.get(node.current_frame) {
+        if let Some(frame) = seq.get(node.displayed_frame(seq)) {
             let buffer = &frame.buffer;
             render_cell_slice(
                 f,

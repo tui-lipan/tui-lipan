@@ -12,6 +12,7 @@ pub use theme::ErDiagramTheme;
 
 use crate::core::element::{Element, ElementKind};
 use crate::style::{BorderStyle, Length, Padding, Style};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Cardinality of one side of an [`ErRelation`], rendered as crow's-foot notation.
@@ -112,6 +113,8 @@ pub struct ErRelation {
 /// relations. Build it with the chaining setters and convert into an [`Element`].
 #[derive(Clone)]
 pub struct ErDiagram {
+    pub(crate) emphasis: HashMap<Arc<str>, Style>,
+    pub(crate) attribute_styles: HashMap<Arc<str>, HashMap<Arc<str>, Style>>,
     pub(crate) entities: Arc<[ErEntity]>,
     pub(crate) relations: Arc<[ErRelation]>,
     pub(crate) style: Style,
@@ -132,6 +135,8 @@ pub struct ErDiagram {
 impl Default for ErDiagram {
     fn default() -> Self {
         Self {
+            emphasis: HashMap::new(),
+            attribute_styles: HashMap::new(),
             entities: Arc::new([]),
             relations: Arc::new([]),
             style: Style::default(),
@@ -208,11 +213,36 @@ impl ErDiagram {
         self.relations = v.into();
         self
     }
+    /// Set the diagram's glyph and label theme.
+    pub fn theme(mut self, theme: ErDiagramTheme) -> Self {
+        self.theme = theme;
+        self
+    }
     /// Sets the base style of the diagram container.
     pub fn style(mut self, style: Style) -> Self {
         self.style = style;
         self
     }
+    /// Patch a named entity's box and text.
+    pub fn emphasize_entity(mut self, entity: impl Into<Arc<str>>, style: Style) -> Self {
+        self.emphasis.insert(entity.into(), style);
+        self
+    }
+
+    /// Patch a single attribute, including its key badges and wrapped lines.
+    pub fn emphasize_attribute(
+        mut self,
+        entity: impl Into<Arc<str>>,
+        name: impl Into<Arc<str>>,
+        style: Style,
+    ) -> Self {
+        self.attribute_styles
+            .entry(entity.into())
+            .or_default()
+            .insert(name.into(), style);
+        self
+    }
+
     /// Sets the style applied to entity (table) boxes.
     pub fn entity_style(mut self, style: Style) -> Self {
         self.entity_style = style;

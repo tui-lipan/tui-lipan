@@ -1,3 +1,4 @@
+use crate::widgets::common::diagram_focus::DiagramFocus;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -99,6 +100,7 @@ pub(crate) struct FlowchartRenderOutput {
 /// Runtime node for the [`crate::widgets::Flowchart`] widget.
 #[derive(Clone)]
 pub struct FlowchartNode {
+    pub(crate) focus: DiagramFocus<FlowchartNodeId, FlowchartNodeEvent>,
     pub(crate) direction: FlowDirection,
     pub(crate) nodes: Arc<[super::FlowchartNodeSpec]>,
     pub(crate) edges: Arc<[FlowchartEdge]>,
@@ -158,6 +160,7 @@ impl Default for FlowchartNode {
             subgraph_padding: flowchart.subgraph_padding,
             max_node_width: flowchart.max_node_width,
             theme: flowchart.theme,
+            focus: DiagramFocus::default(),
             on_node_click: None,
             on_context_menu: None,
             on_edge_click: None,
@@ -183,6 +186,27 @@ impl From<Flowchart> for FlowchartNode {
 }
 
 impl FlowchartNode {
+    pub(super) fn normalize_focus(&mut self) {
+        if !self
+            .nodes
+            .iter()
+            .any(|n| Some(&n.id) == self.focus.target.as_ref())
+        {
+            self.focus.target = self.nodes.first().map(|n| n.id.clone());
+        }
+    }
+
+    pub(crate) fn node_event(&self, id: &FlowchartNodeId) -> Option<FlowchartNodeEvent> {
+        self.output
+            .nodes
+            .iter()
+            .find(|n| &n.id == id)
+            .map(|n| FlowchartNodeEvent {
+                id: n.id.clone(),
+                label: n.label.clone(),
+            })
+    }
+
     fn contains_item_at(&self, rect: Rect, x: i16, y: i16) -> bool {
         self.local_content_point(rect, x, y)
             .and_then(|(local_x, local_y)| self.hit_test(local_x, local_y))
@@ -255,17 +279,7 @@ impl FlowchartNode {
 
     pub(crate) fn item_event(&self, path: &FlowchartItemPath) -> Option<FlowchartItemEvent> {
         match path {
-            FlowchartItemPath::Node(id) => self
-                .output
-                .nodes
-                .iter()
-                .find(|node| &node.id == id)
-                .map(|node| {
-                    FlowchartItemEvent::Node(FlowchartNodeEvent {
-                        id: node.id.clone(),
-                        label: node.label.clone(),
-                    })
-                }),
+            FlowchartItemPath::Node(id) => self.node_event(id).map(FlowchartItemEvent::Node),
             FlowchartItemPath::Edge(index) => self
                 .output
                 .edges
@@ -294,6 +308,19 @@ impl FlowchartNode {
 }
 
 impl WidgetNode for FlowchartNode {
+    fn is_focusable(&self) -> bool {
+        self.focus.focusable()
+    }
+    fn is_tab_stop(&self) -> bool {
+        self.is_focusable() && self.focus.tab_stop
+    }
+    fn on_focus_callback(&self) -> Option<&Callback<()>> {
+        self.focus.on_focus.as_ref()
+    }
+    fn on_blur_callback(&self) -> Option<&Callback<()>> {
+        self.focus.on_blur.as_ref()
+    }
+
     fn secondary_hit_test_refinement(&self, press: SecondaryPress) -> Option<bool> {
         Some(self.contains_item_at(press.rect, press.mouse.x as i16, press.mouse.y as i16))
     }
@@ -348,8 +375,7 @@ impl WidgetNode for FlowchartNode {
     }
 
     fn hit_test_refinement(&self, x: i16, y: i16, rect: Rect) -> Option<bool> {
-        self.has_on_click()
-            .then(|| self.contains_item_at(rect, x, y))
+        (self.has_on_click() || self.is_focusable()).then(|| self.contains_item_at(rect, x, y))
     }
 
     fn hover_test_refinement(&self, x: i16, y: i16, rect: Rect) -> Option<bool> {

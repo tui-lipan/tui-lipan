@@ -97,6 +97,10 @@ pub struct SplitterResizeEvent {
 /// A resizable splitter container with draggable handles.
 #[derive(Clone)]
 pub struct Splitter {
+    pub(crate) focusable: bool,
+    pub(crate) tab_stop: bool,
+    pub(crate) on_focus: Option<Callback<()>>,
+    pub(crate) on_blur: Option<Callback<()>>,
     pub(crate) orientation: Orientation,
     pub(crate) children: Vec<Element>,
     pub(crate) weights: Vec<f32>,
@@ -134,6 +138,10 @@ impl Splitter {
             children: Vec::new(),
             weights: Vec::new(),
             weights_nonce: 0,
+            focusable: false,
+            tab_stop: true,
+            on_focus: None,
+            on_blur: None,
             split_id: None,
             on_resize_live: None,
             on_resize: None,
@@ -159,6 +167,10 @@ impl Splitter {
             children: Vec::new(),
             weights: Vec::new(),
             weights_nonce: 0,
+            focusable: false,
+            tab_stop: true,
+            on_focus: None,
+            on_blur: None,
             split_id: None,
             on_resize_live: None,
             on_resize: None,
@@ -230,6 +242,32 @@ impl Splitter {
         self
     }
 
+    /// Give the handles one focus stop (default false). Arrows across a handle
+    /// resize by one cell (Shift for ten), arrows along it select another handle.
+    /// Home restores the initial weights or the latest weights_nonce override.
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
+        self
+    }
+
+    /// Include this focusable control in Tab traversal (default true).
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.tab_stop = tab_stop;
+        self
+    }
+
+    /// Called when this control gains focus.
+    pub fn on_focus(mut self, cb: Callback<()>) -> Self {
+        self.on_focus = Some(cb);
+        self
+    }
+
+    /// Called when this control loses focus.
+    pub fn on_blur(mut self, cb: Callback<()>) -> Self {
+        self.on_blur = Some(cb);
+        self
+    }
+
     /// Set pane weights (length must match number of panes).
     pub fn weights(mut self, weights: impl Into<Vec<f32>>) -> Self {
         self.weights = weights.into();
@@ -250,13 +288,13 @@ impl Splitter {
         self
     }
 
-    /// Called while a drag resize changes pane weights.
+    /// Called when a drag or keyboard resize changes pane weights.
     pub fn on_resize_live(mut self, cb: Callback<SplitterResizeEvent>) -> Self {
         self.on_resize_live = Some(cb);
         self
     }
 
-    /// Called when a drag resize finishes with the final normalized pane weights.
+    /// Called on drag release and after each keyboard change with normalized pane weights.
     pub fn on_resize(mut self, cb: Callback<SplitterResizeEvent>) -> Self {
         self.on_resize = Some(cb);
         self
@@ -345,7 +383,7 @@ impl Splitter {
         self
     }
 
-    /// Set handle active style (while dragging).
+    /// Set the active handle style. Keyboard focus also applies reverse video.
     pub fn handle_active_style(mut self, style: Style) -> Self {
         self.handle_active_style = style;
         self

@@ -261,6 +261,36 @@ pub(crate) fn row_index_at_visual_offset(
     None
 }
 
+/// Number of data rows in the bottom-aligned viewport. Unlike the number
+/// visible at the current offset this gives a stable range for unequal rows.
+pub(crate) fn bottom_window_rows(
+    rows: &[TableRow],
+    height: u16,
+    gap: u16,
+    indicators: bool,
+) -> usize {
+    if height == 0 {
+        return 0;
+    }
+    let mut remaining = height;
+    let mut count = 0;
+    for (index, row) in rows.iter().enumerate().rev() {
+        let needed = resolved_row_total_height(row)
+            .max(1)
+            .saturating_add(if count > 0 { gap } else { 0 });
+        if needed > remaining {
+            break;
+        }
+        remaining -= needed;
+        count += 1;
+        if indicators && index >= 2 && remaining == 0 {
+            count -= 1;
+            break;
+        }
+    }
+    count.max(1).min(rows.len())
+}
+
 pub(crate) fn visible_rows_for_height(
     rows: &[TableRow],
     offset: usize,

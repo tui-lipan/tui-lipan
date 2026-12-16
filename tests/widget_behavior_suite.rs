@@ -4,12 +4,16 @@ mod animated_crossfade_render;
 mod chart_axis_tick_labels;
 #[path = "suites/widget_behavior/closing_modal_focus.rs"]
 mod closing_modal_focus;
+#[path = "suites/widget_behavior/compact_navigation.rs"]
+mod compact_navigation;
 #[path = "suites/widget_behavior/cursor_occlusion.rs"]
 mod cursor_occlusion;
 #[path = "suites/widget_behavior/custom_widget.rs"]
 mod custom_widget;
 #[path = "suites/widget_behavior/data_overflow_indicator_clicks.rs"]
 mod data_overflow_indicator_clicks;
+#[path = "suites/widget_behavior/diagrams.rs"]
+mod diagrams;
 #[path = "suites/widget_behavior/disabled_focus.rs"]
 mod disabled_focus;
 #[cfg(feature = "markdown")]
@@ -33,6 +37,8 @@ mod draggable_tab_bar_fixed_tabs;
 mod draggable_tab_bar_hover_close_width;
 #[path = "suites/widget_behavior/draggable_tab_bar_label_edge_fade.rs"]
 mod draggable_tab_bar_label_edge_fade;
+#[path = "suites/widget_behavior/editor_commands.rs"]
+mod editor_commands;
 #[path = "suites/widget_behavior/effect_scope_backdrop.rs"]
 mod effect_scope_backdrop;
 #[path = "suites/widget_behavior/file_tree_arrows.rs"]
@@ -140,6 +146,8 @@ mod tooltip_trigger_gestures;
 mod tooltip_warmup_groups;
 #[path = "suites/widget_behavior/uncontrolled_text_cursor.rs"]
 mod uncontrolled_text_cursor;
+#[path = "suites/widget_behavior/visual_updates.rs"]
+mod visual_updates;
 
 #[path = "suites/widget_behavior/modal_animation.rs"]
 mod modal_animation;
@@ -186,6 +194,12 @@ mod command_palette_ranking;
 #[path = "suites/widget_behavior/search_palette_items.rs"]
 mod search_palette_items;
 
+#[path = "suites/widget_behavior/keyboard_access.rs"]
+mod keyboard_access;
+#[path = "suites/widget_behavior/responsive_layout.rs"]
+mod responsive_layout;
+#[path = "suites/widget_behavior/rich_content.rs"]
+mod rich_content;
 #[cfg(feature = "terminal-core")]
 #[path = "suites/widget_behavior/terminal_corpus.rs"]
 mod terminal_corpus;

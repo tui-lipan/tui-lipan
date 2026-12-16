@@ -35,8 +35,15 @@ pub fn reconcile_hex_area(
     let node = tree.node_mut(id);
     node.rect = rect;
     node.children.clear();
-    if let NodeKind::HexArea(existing) = &node.kind {
-        next.pending_high_nibble = existing.pending_high_nibble;
+    if let NodeKind::HexArea(existing) = &node.kind
+        && let Some(high) = existing.pending_high_nibble
+        && next.editable()
+        && !next.disabled
+        && existing.cursor == cursor
+        && existing.bytes.len() == len
+        && next.bytes.get(cursor) == Some(&(high << 4))
+    {
+        next.pending_high_nibble = Some(high);
     }
     node.kind = NodeKind::HexArea(next);
 

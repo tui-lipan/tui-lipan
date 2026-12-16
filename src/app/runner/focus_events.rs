@@ -6,11 +6,27 @@ use super::AppRunner;
 
 impl<C: Component> AppRunner<C> {
     pub(crate) fn notify_focus_change(&mut self) {
-        if let Some(change) = focus_service::notify_focus_change(
+        self.drag
+            .reconcile_keyboard_drag(&mut self.core.tree, self.focus.focused);
+        let previous_cursor = self
+            .focus
+            .last_notified
+            .as_mut()
+            .and_then(|f| f.diagram_cursor.take());
+        let change = focus_service::notify_focus_change(
             &self.core.tree,
             self.focus.focused,
             &mut self.focus.last_notified,
-        ) {
+        );
+        // A pointer press must not move its target before button-up.
+        if self.mouse.left_down_node.is_none()
+            && let Some(focus) = &self.focus.last_notified
+            && focus.diagram_cursor.is_some()
+            && (change.is_some() || previous_cursor != focus.diagram_cursor)
+        {
+            crate::app::input::handlers::diagram::reveal_focus(&mut self.core.tree, focus.id);
+        }
+        if let Some(change) = change {
             self.core.focus.update_from_tree(
                 &self.core.tree,
                 self.focus.focused,

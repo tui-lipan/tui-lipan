@@ -23,11 +23,16 @@ pub(crate) fn reconcile_drag_source(
 ) -> NodeId {
     let (is_dragging, old_preview_child, mut old_children) = {
         let node = tree.node_mut(id);
-        let (is_dragging, old_preview_child) = if let NodeKind::DragSource(existing) = &node.kind {
-            (existing.is_dragging, existing.preview_child)
-        } else {
-            (false, None)
-        };
+        let (is_dragging, keyboard_dragging, old_preview_child) =
+            if let NodeKind::DragSource(existing) = &node.kind {
+                (
+                    existing.is_dragging,
+                    existing.keyboard_dragging,
+                    existing.preview_child,
+                )
+            } else {
+                (false, false, None)
+            };
         node.rect = rect;
         node.kind = NodeKind::DragSource(DragSourceNode {
             on_drag_start: source.on_drag_start.clone(),
@@ -43,6 +48,11 @@ pub(crate) fn reconcile_drag_source(
             preview_max_width: source.preview_max_width,
             preview_max_height: source.preview_max_height,
             threshold: source.threshold,
+            focusable: source.focusable,
+            tab_stop: source.tab_stop,
+            on_focus: source.on_focus.clone(),
+            on_blur: source.on_blur.clone(),
+            keyboard_dragging,
             enabled: source.enabled,
             is_dragging,
         });

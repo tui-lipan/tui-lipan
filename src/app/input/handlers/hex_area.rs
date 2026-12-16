@@ -1,9 +1,6 @@
 //! HexArea keyboard and scroll-wheel handlers.
 
-use std::sync::Arc;
-
 use crate::app::input::handlers::KeyCtx;
-use crate::app::input::hex_history::HexHistory;
 use crate::app::input::keymap::Action;
 use crate::app::interaction_state::HexPendingEdit;
 use crate::callback::KeyHandler;
@@ -49,15 +46,14 @@ pub(crate) fn handle_key(
     let page_rows = tree.node(id).rect.inner(node.border, node.padding).h.max(1) as usize;
     let page_step = page_rows.saturating_mul(step).max(1);
 
-    // We need several more fields from the node for editing logic below.
     let disabled = node.disabled;
-    let read_only = node.read_only;
     let scroll_offset = node.scroll_offset;
     let node_anchor = node.anchor;
-    let bytes = node.bytes.clone();
 
     // ── 3. Get pending_edit from ctx ────────────────────────────────────
-    let mut pending_edit = ctx.hex_pending_edit.get(&id).copied();
+    let mut pending_edit = node
+        .pending_high_nibble
+        .and_then(|_| ctx.hex_pending_edit.get(&id).copied());
 
     // ── 4. Process key ──────────────────────────────────────────────────
     if !disabled {
@@ -134,244 +130,78 @@ pub(crate) fn handle_key(
             }
 
             handled = true;
-        } else if !read_only && on_change.is_some() {
-            let history = ctx
-                .hex_history
-                .entry(id)
-                .or_insert_with(|| HexHistory::new(bytes.clone(), old_cursor, node_anchor));
-            history.sync_from(bytes.clone(), old_cursor, node_anchor);
+        } else if node.editable() {
+            let history = ctx.hex_history.entry(id).or_default();
+            if history.sync_from(&node.bytes, node.history_bytes, node.on_delta.is_none())
+                || pending_edit.is_some_and(|p| p.index != old_cursor)
+            {
+                pending_edit = None;
+            }
 
-            match ctx.keymap.resolve_action(key) {
-                Action::Undo => {
-                    if let Some((undo_bytes, cursor, anchor)) = history.undo() {
-                        if let Some(cb) = on_change.as_ref() {
-                            cb.emit(HexAreaChangeEvent {
-                                bytes: undo_bytes,
-                                cursor,
-                                anchor,
-                            });
-                        }
-                        if let Some(cb) = on_cursor_change.as_ref()
-                            && (cursor != old_cursor || anchor != node_anchor)
-                        {
-                            cb.emit(HexAreaCursorEvent { cursor, anchor });
-                        }
-                        pending_edit = None;
-                        handled = true;
-                    }
-                }
-                Action::Redo => {
-                    if let Some((redo_bytes, cursor, anchor)) = history.redo() {
-                        if let Some(cb) = on_change.as_ref() {
-                            cb.emit(HexAreaChangeEvent {
-                                bytes: redo_bytes,
-                                cursor,
-                                anchor,
-                            });
-                        }
-                        if let Some(cb) = on_cursor_change.as_ref()
-                            && (cursor != old_cursor || anchor != node_anchor)
-                        {
-                            cb.emit(HexAreaCursorEvent { cursor, anchor });
-                        }
-                        pending_edit = None;
-                        handled = true;
-                    }
-                }
+            let action = ctx.keymap.resolve_action(key);
+            let delta = match action {
+                Action::Undo => history.undo(),
+                Action::Redo => history.redo(),
                 _ => {
-                    if matches!(key.code, KeyCode::Esc) && pending_edit.is_some() {
-                        if let Some(pending) = pending_edit.take()
-                            && pending.index < len
-                        {
-                            let mut raw = bytes.to_vec();
-                            let current = raw[pending.index];
-                            if current != pending.before_byte {
-                                raw[pending.index] = pending.before_byte;
-                                let new_bytes: Arc<[u8]> = Arc::from(raw.into_boxed_slice());
-                                history.apply_change(new_bytes.clone(), pending.index, None);
-                                if let Some(cb) = on_edit.as_ref() {
-                                    cb.emit(HexAreaEditEvent {
-                                        index: pending.index,
-                                        before: Some(current),
-                                        after: Some(pending.before_byte),
-                                        kind: HexAreaEditKind::Replace,
-                                    });
-                                }
-                                if let Some(cb) = on_change.as_ref() {
-                                    cb.emit(HexAreaChangeEvent {
-                                        bytes: new_bytes,
-                                        cursor: pending.index,
-                                        anchor: None,
-                                    });
-                                }
-                                if let Some(cb) = on_cursor_change.as_ref()
-                                    && (pending.index != old_cursor || node_anchor.is_some())
-                                {
-                                    cb.emit(HexAreaCursorEvent {
-                                        cursor: pending.index,
-                                        anchor: None,
-                                    });
-                                }
-                            }
-                        }
-                        handled = true;
-                    } else if let Some(nibble) = hex_nibble_for_key(key) {
-                        if len > 0 {
-                            if let Some(pending) = pending_edit.take() {
-                                // Second nibble - complete the byte edit.
-                                let index = pending.index.min(len.saturating_sub(1));
-                                let mut raw = bytes.to_vec();
-                                let before = raw[index];
-                                let after = (pending.high_nibble << 4) | nibble;
-                                raw[index] = after;
-
-                                let next = (index + 1).min(len.saturating_sub(1));
-                                let new_bytes: Arc<[u8]> = Arc::from(raw.into_boxed_slice());
-                                history.apply_change(new_bytes.clone(), next, None);
-                                if let Some(cb) = on_edit.as_ref() {
-                                    cb.emit(HexAreaEditEvent {
-                                        index,
-                                        before: Some(before),
-                                        after: Some(after),
-                                        kind: HexAreaEditKind::Replace,
-                                    });
-                                }
-                                if let Some(cb) = on_change.as_ref() {
-                                    cb.emit(HexAreaChangeEvent {
-                                        bytes: new_bytes,
-                                        cursor: next,
-                                        anchor: None,
-                                    });
-                                }
-                                if let Some(cb) = on_cursor_change.as_ref()
-                                    && next != old_cursor
-                                {
-                                    cb.emit(HexAreaCursorEvent {
-                                        cursor: next,
-                                        anchor: None,
-                                    });
-                                }
-                            } else {
-                                // First nibble - start pending edit.
-                                let mut raw = bytes.to_vec();
-                                let index = old_cursor.min(raw.len().saturating_sub(1));
-                                let before = raw[index];
-                                let after = nibble << 4;
-                                raw[index] = after;
-
-                                let new_bytes: Arc<[u8]> = Arc::from(raw.into_boxed_slice());
-                                history.apply_change(new_bytes.clone(), index, None);
-                                if let Some(cb) = on_edit.as_ref() {
-                                    cb.emit(HexAreaEditEvent {
-                                        index,
-                                        before: Some(before),
-                                        after: Some(after),
-                                        kind: HexAreaEditKind::Replace,
-                                    });
-                                }
-                                if let Some(cb) = on_change.as_ref() {
-                                    cb.emit(HexAreaChangeEvent {
-                                        bytes: new_bytes,
-                                        cursor: index,
-                                        anchor: None,
-                                    });
-                                }
-                                pending_edit = Some(HexPendingEdit {
-                                    index,
-                                    high_nibble: nibble,
-                                    before_byte: before,
-                                });
-                            }
-                            handled = true;
-                        }
-                    } else {
-                        match key.code {
-                            KeyCode::Insert => {
-                                let mut raw = bytes.to_vec();
-                                let index = old_cursor.min(raw.len());
-                                raw.insert(index, 0);
-                                let new_bytes: Arc<[u8]> = Arc::from(raw.into_boxed_slice());
-                                history.apply_change(new_bytes.clone(), index, None);
-                                if let Some(cb) = on_edit.as_ref() {
-                                    cb.emit(HexAreaEditEvent {
-                                        index,
-                                        before: None,
-                                        after: Some(0),
-                                        kind: HexAreaEditKind::Insert,
-                                    });
-                                }
-                                if let Some(cb) = on_change.as_ref() {
-                                    cb.emit(HexAreaChangeEvent {
-                                        bytes: new_bytes,
-                                        cursor: index,
-                                        anchor: None,
-                                    });
-                                }
-                                pending_edit = None;
-                                handled = true;
-                            }
-                            KeyCode::Delete if len > 0 => {
-                                let mut raw = bytes.to_vec();
-                                let index = old_cursor.min(raw.len().saturating_sub(1));
-                                let before = raw.remove(index);
-                                let next = if raw.is_empty() {
-                                    0
-                                } else {
-                                    index.min(raw.len().saturating_sub(1))
-                                };
-                                let new_bytes: Arc<[u8]> = Arc::from(raw.into_boxed_slice());
-                                history.apply_change(new_bytes.clone(), next, None);
-                                if let Some(cb) = on_edit.as_ref() {
-                                    cb.emit(HexAreaEditEvent {
-                                        index,
-                                        before: Some(before),
-                                        after: None,
-                                        kind: HexAreaEditKind::Delete,
-                                    });
-                                }
-                                if let Some(cb) = on_change.as_ref() {
-                                    cb.emit(HexAreaChangeEvent {
-                                        bytes: new_bytes,
-                                        cursor: next,
-                                        anchor: None,
-                                    });
-                                }
-                                pending_edit = None;
-                                handled = true;
-                            }
-                            KeyCode::Backspace if len > 0 && old_cursor > 0 => {
-                                let mut raw = bytes.to_vec();
-                                let index = old_cursor.saturating_sub(1);
-                                let before = raw.remove(index);
-                                let next = if raw.is_empty() {
-                                    0
-                                } else {
-                                    index.min(raw.len().saturating_sub(1))
-                                };
-                                let new_bytes: Arc<[u8]> = Arc::from(raw.into_boxed_slice());
-                                history.apply_change(new_bytes.clone(), next, None);
-                                if let Some(cb) = on_edit.as_ref() {
-                                    cb.emit(HexAreaEditEvent {
-                                        index,
-                                        before: Some(before),
-                                        after: None,
-                                        kind: HexAreaEditKind::Delete,
-                                    });
-                                }
-                                if let Some(cb) = on_change.as_ref() {
-                                    cb.emit(HexAreaChangeEvent {
-                                        bytes: new_bytes,
-                                        cursor: next,
-                                        anchor: None,
-                                    });
-                                }
-                                pending_edit = None;
-                                handled = true;
-                            }
-                            _ => {}
-                        }
-                    }
+                    let before = HexAreaCursorEvent {
+                        cursor: old_cursor,
+                        anchor: node_anchor,
+                    };
+                    let cancel = key.code == KeyCode::Esc && pending_edit.is_some();
+                    let change = key_edit(key, &node.bytes, old_cursor, &mut pending_edit);
+                    handled = cancel;
+                    change.map(|(edit, cursor)| {
+                        history.apply_change(
+                            edit,
+                            before,
+                            HexAreaCursorEvent {
+                                cursor,
+                                anchor: None,
+                            },
+                        )
+                    })
                 }
+            };
+            if let Some(delta) = delta {
+                let replay = matches!(action, Action::Undo | Action::Redo);
+                if replay {
+                    pending_edit = None;
+                } else if let Some(cb) = on_edit {
+                    cb.emit(delta.edit);
+                }
+                let (cursor, anchor) = (delta.cursor, delta.anchor);
+                if let Some(cb) = on_change {
+                    let bytes = delta.buffer.snapshot();
+                    if node.on_delta.is_none() {
+                        history.accept_snapshot(bytes.clone());
+                    }
+                    cb.emit(HexAreaChangeEvent {
+                        bytes,
+                        cursor,
+                        anchor,
+                    });
+                }
+                let new_len = delta.buffer.len();
+                if let Some(cb) = &node.on_delta {
+                    cb.emit(delta);
+                }
+                if let Some(cb) = on_cursor_change
+                    && (cursor != old_cursor || anchor != node_anchor)
+                {
+                    cb.emit(HexAreaCursorEvent { cursor, anchor });
+                }
+                if let Some(cb) = on_scroll {
+                    emit_hex_scroll_for_cursor(
+                        &cb,
+                        new_len,
+                        step,
+                        page_rows,
+                        scroll_offset,
+                        old_cursor,
+                        cursor,
+                    );
+                }
+                handled = true;
             }
         }
     }
@@ -467,6 +297,67 @@ pub(crate) fn handle_scroll(
 
 // ── Private helpers ─────────────────────────────────────────────────────────
 
+fn key_edit(
+    key: KeyEvent,
+    bytes: &crate::HexBuffer,
+    cursor: usize,
+    pending: &mut Option<HexPendingEdit>,
+) -> Option<(HexAreaEditEvent, usize)> {
+    let len = bytes.len();
+    let (index, after, next) = match key.code {
+        KeyCode::Esc => {
+            let edit = pending.take()?;
+            if bytes.get(edit.index).copied()? == edit.before_byte {
+                return None;
+            }
+            (edit.index, Some(edit.before_byte), edit.index)
+        }
+        KeyCode::Insert => (cursor, Some(0), cursor),
+        KeyCode::Delete if len > 0 => (cursor, None, cursor.min(len.saturating_sub(2))),
+        KeyCode::Backspace if cursor > 0 => (cursor - 1, None, cursor - 1),
+        _ => {
+            let nibble = hex_nibble_for_key(key)?;
+            let before_byte = *bytes.get(cursor)?;
+            if let Some(edit) = pending.take() {
+                (
+                    cursor,
+                    Some((edit.high_nibble << 4) | nibble),
+                    (cursor + 1).min(len - 1),
+                )
+            } else {
+                *pending = Some(HexPendingEdit {
+                    index: cursor,
+                    high_nibble: nibble,
+                    before_byte,
+                });
+                (cursor, Some(nibble << 4), cursor)
+            }
+        }
+    };
+    let kind = match key.code {
+        KeyCode::Insert => HexAreaEditKind::Insert,
+        KeyCode::Delete | KeyCode::Backspace => HexAreaEditKind::Delete,
+        _ => HexAreaEditKind::Replace,
+    };
+    if kind != HexAreaEditKind::Replace {
+        *pending = None;
+    }
+    let before = if kind == HexAreaEditKind::Insert {
+        None
+    } else {
+        bytes.get(index).copied()
+    };
+    Some((
+        HexAreaEditEvent {
+            index,
+            before,
+            after,
+            kind,
+        },
+        next,
+    ))
+}
+
 fn hex_nibble_for_key(key: KeyEvent) -> Option<u8> {
     if key.mods.ctrl || key.mods.alt || key.mods.super_key {
         return None;
@@ -488,7 +379,7 @@ fn emit_hex_scroll_for_cursor(
     old_cursor: usize,
     new_cursor: usize,
 ) {
-    if len == 0 || visible_rows == 0 {
+    if visible_rows == 0 {
         return;
     }
 
@@ -499,9 +390,9 @@ fn emit_hex_scroll_for_cursor(
     let old_row = old_cursor / bytes_per_row;
     let new_row = new_cursor / bytes_per_row;
     let current_offset = controlled_offset.unwrap_or_else(|| old_row.saturating_sub(visible - 1));
-    let current_offset = current_offset.min(max_offset);
-
-    let mut next_offset = current_offset;
+    // Compare against the supplied offset even when deleting the final row
+    // made it unreachable. The owner must learn the new clamped value.
+    let mut next_offset = current_offset.min(max_offset);
     if new_row < next_offset {
         next_offset = new_row;
     } else if new_row >= next_offset.saturating_add(visible) {

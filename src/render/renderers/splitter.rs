@@ -1,5 +1,5 @@
 use crate::core::node::{NodeId, NodeKind, NodeTree};
-use crate::render::common::{ClipBounds, to_cell_style};
+use crate::render::common::{ClipBounds, to_buffer_rect, to_cell_style};
 use crate::render::tree::RenderState;
 use crate::style::resolve::{
     resolve_base_style, resolve_splitter_active_style, resolve_splitter_hover_style,
@@ -373,6 +373,23 @@ pub(crate) fn render_splitter_node(
                 .iter()
                 .position(|rect| rect.contains(mx as i16, my as i16))
         });
+    let focused = state.ctx.focused == Some(node_id) && splitter.active_handle.is_none();
+    let active_style = resolve_splitter_active_style(
+        state.ctx.tree.node(node_id).active_theme(),
+        splitter.handle_active_style,
+    );
+    // A border seam can consist of ordinary content or just two corners.
+    // Highlight the clipped cells without replacing any of their glyphs.
+    if focused
+        && splitter.rides_border()
+        && let Some(rect) = handle_rects.get(splitter.selected_handle)
+    {
+        let visible = clip_bounds.map_or(*rect, |clip| rect.intersection(&clip));
+        state.f.buffer_mut().set_style(
+            to_buffer_rect(visible),
+            to_cell_style(active_style.reverse()),
+        );
+    }
     let junctions = splitter_junctions(
         state.ctx.tree,
         node_id,
@@ -394,12 +411,15 @@ pub(crate) fn render_splitter_node(
                 state.ctx.tree.node(node_id).active_theme(),
                 splitter.handle_hover_style,
             ),
-            active_style: resolve_splitter_active_style(
-                state.ctx.tree.node(node_id).active_theme(),
-                splitter.handle_active_style,
-            ),
+            active_style: if focused {
+                active_style.reverse()
+            } else {
+                active_style
+            },
             hovered_handle,
-            active_handle: splitter.active_handle,
+            active_handle: splitter
+                .active_handle
+                .or(focused.then_some(splitter.selected_handle)),
             junctions: &junctions,
             preserve_existing_symbols: splitter.rides_border(),
             clip_rect: clip_bounds,

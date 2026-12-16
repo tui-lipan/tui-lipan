@@ -46,6 +46,7 @@ pub struct Animated {
     pub(crate) auto_exit: Option<ExitAnimation>,
     pub(crate) on_opacity_transition_end: Option<Callback<()>>,
     pub(crate) on_height_transition_end: Option<Callback<()>>,
+    exit_only: bool,
     pub(crate) on_position_transition_end: Option<Callback<()>>,
 }
 
@@ -77,6 +78,7 @@ impl Default for Animated {
             caret_rest_offset: (0, 0),
             on_opacity_transition_end: None,
             on_height_transition_end: None,
+            exit_only: false,
             on_position_transition_end: None,
         }
     }
@@ -235,6 +237,7 @@ impl Animated {
 
     /// Called once when a height transition reaches its target (including zero-duration jumps).
     pub fn on_height_transition_end(mut self, cb: Callback<()>) -> Self {
+        self.exit_only = false;
         self.on_height_transition_end = Some(cb);
         self
     }
@@ -361,11 +364,12 @@ impl Animated {
     /// Callback fired once when an [`Animated::exit`]-style collapse finishes,
     /// i.e. when the height transition reaches its final target.
     ///
-    /// This is an alias for [`Animated::on_height_transition_end`] —
-    /// `exit(false, ..)` settles height last, so this fires when the element
-    /// has fully collapsed and is safe to remove from state.
-    pub fn on_exit_complete(self, cb: Callback<()>) -> Self {
-        self.on_height_transition_end(cb)
+    /// Uses the same callback slot as [`Animated::on_height_transition_end`], but only
+    /// fires for a collapse to zero. A visible mount or a re-open is not an exit.
+    pub fn on_exit_complete(mut self, cb: Callback<()>) -> Self {
+        self.on_height_transition_end = Some(cb);
+        self.exit_only = true;
+        self
     }
 
     /// Promote this subtree to its own presentation surface on multi-surface hosts

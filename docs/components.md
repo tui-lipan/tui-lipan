@@ -172,7 +172,7 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.has_focus_within_key(key)` | Check if focus is within a subtree |
 | `ctx.text_area_scrollbars(key)` | Read resolved vertical/horizontal scrollbar visibility for a keyed `TextArea` from the previous frame |
 | `ctx.has_focus_within_scope(id)` | Check focus within a scope |
-| `ctx.toast()` | Show toast notifications |
+| `ctx.toast()` | Show, dismiss or [activate a notification](widgets/overlays.md#toast-notifications) |
 | `ctx.clipboard()` | Programmatic clipboard access (copy/read) |
 | `ctx.quit()` | Exit the application |
 | `ctx.set_title(title)` | Replace the host terminal window title set by `App::title`; written with the next frame, and only when it changed |
@@ -271,6 +271,16 @@ feature, the closure is not invoked, so formatting and allocation are skipped
 while the same source keeps compiling.
 
 To opt out of individual subsystems (logs, metrics) at app start time, see [DevTools runtime configuration](quick-start.md#devtools-runtime-configuration) in the Quick Start.
+
+### Registered actions
+
+Register component actions with `ctx.register_command(entry)` during `init`.
+The runtime removes them on unmount. Use `ctx.command_registry().register(entry)`
+for app-wide actions. The [command palette](widgets/overlays.md#commandpalette)
+and [command buttons](widgets/input.md#button) can both execute the same id.
+After replacing a command or calling `set_enabled`, request a render of the
+affected views. Include `ctx.command_registry().generation()` in a memo key
+when command presentation depends on a registry snapshot.
 
 ### Deferring chord chrome
 
@@ -681,6 +691,40 @@ processing output. Unlike painted-frame captures, this observer performs no soft
 The runtime widens it when the native presentation plan cannot reproduce the scene correctly.
 Adding `UpdateLevel::TerminalGraphics` is a breaking enum change: exhaustive matches must handle
 it below `TerminalPaint` and above `None`.
+
+## Motion preference
+
+Set `App::motion` once before mounting. Every component, including nested views, can read
+`ctx.motion()`. Run `cargo run --example motion -- reduced` and press Space to complete a backup.
+Try `full` and `off` with the same keys.
+
+```rust
+use tui_lipan::{App, MotionPreference};
+
+let app = App::new().motion(MotionPreference::Reduced);
+```
+
+| Preference | Behavior |
+| --- | --- |
+| `Full` (default) | Uses the requested durations, automatic frames and effect intervals. |
+| `Reduced` | Keeps color transitions and ordinary opacity fades up to 100 ms. Size, position, visibility, overlay changes, collapse and scrolling settle immediately. |
+| `Off` | Also snaps colors and opacity to the requested target. |
+
+Both quieter settings keep automatic spinners on a static frame with their labels, leave
+marquees at rest, and freeze animated cell effects at phase and elapsed time zero. Pulses use
+their starting amount. Static effects still apply. The framework skips cursor trails,
+software caret blinking and automatic image playback. Animated copy feedback becomes a
+steady highlight until its normal deadline.
+
+Arbitrary numeric transitions can drive geometry, so they snap too. Completion callbacks
+can run during reconciliation. Send a message through `ctx.link().callback(...)` as usual
+and keep the receiver mounted. Keyed automatic exits release removed children immediately.
+Modal focus capture and restoration, scroll callbacks, toast lifetimes and command timers
+still work. The app clock (`ctx.elapsed()`) keeps advancing.
+
+For animation driven by your own commands, honor `ctx.motion()` when scheduling the next
+frame. Keep essential information in text or discrete state changes, such as a labelled
+[Spinner](widgets/feedback.md#spinner) and a completion message.
 
 ## Restarting and snapping keyed transitions
 

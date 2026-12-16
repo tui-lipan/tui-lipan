@@ -1,4 +1,4 @@
-//! Static UML state diagram widget.
+//! UML state diagram widget.
 
 mod layout;
 mod node;
@@ -10,8 +10,11 @@ pub use node::StateDiagramNode;
 pub use reconcile::reconcile_state_diagram;
 pub use theme::StateDiagramTheme;
 
+use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
+use crate::style::StyleSlot;
 use crate::style::{BorderStyle, Length, Padding, Style};
+use crate::widgets::common::diagram_focus::DiagramFocus;
 use std::sync::Arc;
 
 /// The kind of node a [`StateSpec`] represents, controlling how it is rendered.
@@ -93,10 +96,25 @@ pub struct StateTransition {
     pub guard: Option<Arc<str>>,
 }
 
-/// A static UML state diagram laid out automatically from states and transitions.
+/// A state selected by keyboard or pointer, including pseudo-states.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct StateNodeEvent {
+    /// Stable identifier referenced by transitions.
+    pub id: Arc<str>,
+    /// Full display label.
+    pub label: Arc<str>,
+    /// State or pseudo-state kind.
+    pub kind: StateKind,
+}
+
+/// A UML state diagram laid out automatically from states and transitions.
 /// Build it with the chaining setters and convert into an [`Element`].
 #[derive(Clone)]
 pub struct StateDiagram {
+    pub(crate) focus: DiagramFocus<Arc<str>, StateNodeEvent>,
+    pub(crate) current: Option<Arc<str>>,
+    pub(crate) emphasis: std::collections::HashMap<Arc<str>, Style>,
     pub(crate) states: Arc<[StateSpec]>,
     pub(crate) transitions: Arc<[StateTransition]>,
     pub(crate) style: Style,
@@ -117,6 +135,9 @@ pub struct StateDiagram {
 impl Default for StateDiagram {
     fn default() -> Self {
         Self {
+            focus: DiagramFocus::default(),
+            current: None,
+            emphasis: Default::default(),
             states: Arc::new([]),
             transitions: Arc::new([]),
             style: Style::default(),
@@ -137,6 +158,69 @@ impl Default for StateDiagram {
 }
 
 impl StateDiagram {
+    /// Opt into keyboard navigation. Movement and activation callbacks also enable it.
+    pub fn focusable(mut self, enabled: bool) -> Self {
+        self.focus.enabled = enabled;
+        self
+    }
+
+    /// Include this focusable diagram in Tab traversal (default true).
+    pub fn tab_stop(mut self, enabled: bool) -> Self {
+        self.focus.tab_stop = enabled;
+        self
+    }
+
+    /// Set the active state. Omit for an internally managed cursor.
+    pub fn focus_state(mut self, target: impl Into<Arc<str>>) -> Self {
+        self.focus.target = Some(target.into());
+        self
+    }
+
+    /// Report internal cursor changes from keyboard or pointer input.
+    pub fn on_state_focus(mut self, cb: Callback<StateNodeEvent>) -> Self {
+        self.focus.on_move = Some(cb);
+        self
+    }
+
+    /// Activate the current state with Enter or Space.
+    pub fn on_state_activate(mut self, cb: Callback<StateNodeEvent>) -> Self {
+        self.focus.on_activate = Some(cb);
+        self
+    }
+
+    /// Handle focus entering this widget.
+    pub fn on_focus(mut self, cb: Callback<()>) -> Self {
+        self.focus.on_focus = Some(cb);
+        self
+    }
+
+    /// Handle focus leaving this widget.
+    pub fn on_blur(mut self, cb: Callback<()>) -> Self {
+        self.focus.on_blur = Some(cb);
+        self
+    }
+
+    /// Replace the focus overlay on the active state.
+    pub fn state_focus_style(self, style: Style) -> Self {
+        self.state_focus_style_slot(StyleSlot::Replace(style))
+    }
+
+    /// Extend the theme focus overlay.
+    pub fn extend_state_focus_style(self, style: Style) -> Self {
+        self.state_focus_style_slot(StyleSlot::Extend(style))
+    }
+
+    /// Restore the theme focus overlay.
+    pub fn inherit_state_focus_style(self) -> Self {
+        self.state_focus_style_slot(StyleSlot::Inherit)
+    }
+
+    /// Set the focus overlay slot directly.
+    pub fn state_focus_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.focus.style = slot;
+        self
+    }
+
     /// Creates an empty diagram with default styling.
     pub fn new() -> Self {
         Self::default()
@@ -216,11 +300,28 @@ impl StateDiagram {
         }
         self.transition(from, end, None::<Arc<str>>)
     }
+    /// Set the diagram's glyph and label theme.
+    pub fn theme(mut self, theme: StateDiagramTheme) -> Self {
+        self.theme = theme;
+        self
+    }
     /// Sets the base style of the diagram container.
     pub fn style(mut self, style: Style) -> Self {
         self.style = style;
         self
     }
+    /// Mark the current state independently of the keyboard cursor.
+    pub fn current_state(mut self, id: impl Into<Arc<str>>) -> Self {
+        self.current = Some(id.into());
+        self
+    }
+
+    /// Patch one state by id, after the current state's bold underline.
+    pub fn emphasize_state(mut self, id: impl Into<Arc<str>>, style: Style) -> Self {
+        self.emphasis.insert(id.into(), style);
+        self
+    }
+
     /// Sets the style applied to state boxes.
     pub fn state_style(mut self, style: Style) -> Self {
         self.state_style = style;

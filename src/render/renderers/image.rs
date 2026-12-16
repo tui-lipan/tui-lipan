@@ -3493,6 +3493,49 @@ fn render_clipped_image(
     }
 }
 
+/// Capture and inline paints cannot enqueue a terminal upload or wait for an
+/// encoder. Cache a cell-sized thumbnail on first visibility, then crop in cells.
+pub(crate) fn render_document_cells(
+    f: &mut crate::render::Frame<'_>,
+    preview: &crate::widgets::document_view::media::Preview,
+    rect: Rect,
+    clip: Rect,
+) {
+    let area = to_buffer_rect(rect.intersection(&clip));
+    if area.is_empty() {
+        return;
+    }
+    let Some(source) = preview.image.node.decoded.as_ref() else {
+        return;
+    };
+    let pixels = preview.cells.get_or_init(|| {
+        source
+            .resize_exact(
+                u32::from(rect.w),
+                u32::from(rect.h) * 2,
+                image::imageops::FilterType::Triangle,
+            )
+            .into_rgba8()
+    });
+    for y in area.top()..area.bottom() {
+        let row = u32::from(y.wrapping_sub(rect.y as u16)) * 2;
+        for x in area.left()..area.right() {
+            let Some(cell) = f.buffer_mut().cell_mut((x, y)) else {
+                continue;
+            };
+            let col = u32::from(x.wrapping_sub(rect.x as u16));
+            let (r, g, b) = cell_color_to_rgb(cell.bg).unwrap_or_default();
+            let sample = |dy| {
+                let mut bg = image::Rgba([r, g, b, 255]);
+                image::Pixel::blend(&mut bg, pixels.get_pixel(col, row + dy));
+                image::Pixel::to_rgb(&bg)
+            };
+            let (symbol, fg, bg) = protocol::block(sample(0), sample(1));
+            cell.set_char(symbol).set_fg(fg).set_bg(bg);
+        }
+    }
+}
+
 pub(crate) fn render_image_inline_fallback(
     f: &mut crate::render::Frame<'_>,
     node: &ImageNode,

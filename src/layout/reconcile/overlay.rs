@@ -149,9 +149,10 @@ pub(crate) fn reconcile_portal(
     focus: Option<&FocusContext>,
     overlay_state: &mut OverlayState,
 ) -> NodeId {
+    let recipe = portal.animation.as_ref().filter(|_| tree.motion.full());
     let old_children = {
         let node = tree.node_mut(id);
-        let animation = match (&node.kind, &portal.animation) {
+        let animation = match (&node.kind, recipe) {
             (NodeKind::Portal(existing), Some(recipe)) => {
                 let mut state = existing.animation.clone().unwrap_or_else(|| {
                     crate::animation::VisibilityAnimationState::new(recipe.clone())
@@ -359,10 +360,9 @@ pub(crate) fn reconcile_overlay_entries(ctx: &mut ReconcileCtx<'_>, overlays: &[
             backdrop_spotlight: entry.backdrop_spotlight.clone(),
             chrome: entry.chrome,
             opacity: entry.opacity(),
-            animation: Some(OverlayAnimationSource::Snapshot(
-                entry.animation.clone(),
-                entry.animation_context(),
-            )),
+            animation: tree.motion.full().then(|| {
+                OverlayAnimationSource::Snapshot(entry.animation.clone(), entry.animation_context())
+            }),
             captures_focus: if entry.pending_dismiss {
                 false
             } else {

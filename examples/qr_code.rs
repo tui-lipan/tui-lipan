@@ -15,7 +15,8 @@ use tui_lipan::{QrEcc, QrRender};
 /// Rows and columns spent on the surrounding chrome (title, help, status,
 /// frame border, padding) rather than the symbol itself.
 const CHROME_W: u16 = 6;
-const CHROME_H: u16 = 12;
+// Four fixed text rows, four gaps, two borders and four padding rows.
+const CHROME_H: u16 = 14;
 
 const PAYLOADS: [(&str, &str); 4] = [
     ("Site", "https://tui-lipan.dev"),
@@ -31,7 +32,10 @@ const PAYLOADS: [(&str, &str); 4] = [
     ("Too long", TOO_LONG),
 ];
 
-const TOO_LONG: &str = "https://tui-lipan.dev/?payload=this-string-is-deliberately-far-longer-than-any-qr-version-can-hold-so-the-encoder-gives-up-and-the-widget-falls-back-to-plain-text-instead-of-drawing-a-symbol-that-could-never-be-scanned-no-matter-how-large-the-terminal-happens-to-be-right-now-and-we-keep-going-well-past-the-2953-byte-ceiling-of-version-40-with-low-error-correction-so-there-is-no-ambiguity-about-what-is-being-tested-here-at-all";
+const TOO_LONG: &str = match std::str::from_utf8(&[b'x'; 4000]) {
+    Ok(value) => value,
+    Err(_) => unreachable!(),
+};
 
 const ECC_LEVELS: [(&str, QrEcc); 4] = [
     ("Low ~7%", QrEcc::Low),
@@ -118,27 +122,22 @@ impl Component for QrCodeExample {
             viewport.h.saturating_sub(CHROME_H),
         );
         let size = qr.size();
-        let fits = size.is_some_and(|(w, h)| w <= budget.0 && h <= budget.1);
-
-        let symbol: Element = if fits {
-            qr.into()
-        } else if let Some((w, h)) = size {
-            VStack::new()
-                .gap(1)
-                .align(Align::Center)
-                .child(
-                    Text::new(format!(
-                        "Needs {w}x{h} cells, only {}x{} available",
-                        budget.0, budget.1
-                    ))
-                    .style(Style::new().fg(Color::Rgb(255, 190, 100))),
-                )
-                .child(Text::new(payload).style(Style::new().dim()))
-                .into()
-        } else {
-            // Encoding failed outright; let the widget's own fallback speak.
-            qr.into()
-        };
+        if let Some((w, h)) = size {
+            qr = qr.fallback(
+                VStack::new()
+                    .gap(1)
+                    .align(Align::Center)
+                    .child(
+                        Text::new(format!(
+                            "Needs {w}x{h} cells, only {}x{} available",
+                            budget.0, budget.1
+                        ))
+                        .style(Style::new().fg(Color::Rgb(255, 190, 100))),
+                    )
+                    .child(Text::new(payload).style(Style::new().dim())),
+            );
+        }
+        let symbol: Element = qr.fit_within(budget).into();
 
         let status = match size {
             Some((w, h)) => format!(
@@ -161,18 +160,26 @@ impl Component for QrCodeExample {
                 padding: 1,
                 gap: 1,
                 Text {
+                    height: Length::Px(1),
+                    overflow: Overflow::Ellipsis,
                     content: "QR Code Widget",
                     style: Style::new().bold().fg(Color::Rgb(126, 190, 255)),
                 },
                 Text {
+                    height: Length::Px(1),
+                    overflow: Overflow::Ellipsis,
                     content: "p payload   e error correction   m mode   z quiet zone   i invert   q quit",
                     style: Style::new().dim(),
                 },
                 Text {
+                    height: Length::Px(1),
+                    overflow: Overflow::Ellipsis,
                     content: settings,
                     style: Style::new().fg(Color::Rgb(170, 210, 160)),
                 },
                 Text {
+                    height: Length::Px(1),
+                    overflow: Overflow::Ellipsis,
                     content: status,
                     style: Style::new().dim(),
                 },

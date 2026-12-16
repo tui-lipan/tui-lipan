@@ -433,12 +433,48 @@ use tui_lipan::text_motion::{word_forward_start, word_end};
 use tui_lipan::{word_forward_start, word_end};
 ```
 
+## Logical lines and positions
+
+Use `TextEditor::go_to_position(TextPosition { line, column })` for a command
+that moves a bound editor once. It clears the selection. `select_to_position`
+extends it. Both clamp zero-based logical lines and Unicode scalar columns
+using [LineIndex](#lineindex-and-text-coordinates). A tab, a wide character or
+a sentinel each counts as one scalar. A virtual hint contributes zero.
+The builder `TextArea::go_to_position` sets a controlled cursor in its current
+value. Applying it on every render keeps the cursor there. An explicit scroll
+target takes precedence over automatic cursor reveal.
+
+For example, the [code editor](examples.md) converts a one-based
+line and column to a position before jumping. Its model also supports these
+commands, each recorded as one undo step when the text changes.
+
+| Method | Effect |
+| --- | --- |
+| `indent_lines("  ")` | Add a prefix of spaces or tabs to each touched line |
+| `outdent_lines(4)` | Remove one leading tab or up to four leading spaces per line |
+| `insert_indented_newline()` | Replace the selection with a newline and the indentation before the insertion point |
+| `toggle_line_comment("//")` | Add the marker and a space after indentation, or strip the marker and one optional space if every nonblank line has it |
+
+Line commands work on the current line or the logical lines touched by a
+selection, irrespective of soft wraps. A selection ending exactly at the start
+of a later line excludes that line. Both endpoints follow the original content,
+including for a backward selection. Indentation and comment commands emit a
+single range replacement through the widget's `on_edit` callback.
+
 ## TextArea Tab Behavior
 
 `TextArea::tab_stop(bool)` controls sequential focus traversal. Literal tab rendering uses the
 separate `tab_display_width(u8)` setter (default `8`); this replaces the old numeric
 `tab_stop(u8)` API. Use `tab_width(u8)` to insert spaces through the next column multiple, or
 `insert_tab(true)` to insert a literal tab instead of moving focus.
+
+With `indent_selection(true)` and either insertion setting enabled, Tab
+indents the selection by one unit and Shift+Tab outdents the selection or
+current line. With no indentation to remove, Shift+Tab can move focus.
+For literal tabs, outdent uses the display width for space-prefixed lines.
+`auto_indent(true)` follows the active newline binding. Set
+`line_comment("//")` or `line_comment("#")` for Ctrl+/ on hosts that report
+that key. Paste keeps its own indentation. See [presets](enums.md#textareapreset).
 
 ## TextArea metrics, decorations, and state callbacks
 
@@ -451,8 +487,8 @@ backend-specific types.
 External highlights can be supplied as byte-range `TextAreaDecoration`s.
 `Range`, `WholeLine`, and `Underline` styles render before selection so the
 selected text style remains highest priority. `Underline` enables the underline
-modifier automatically. `TextAreaDecorationKind::VirtualText` is deprecated as a
-reserved no-op; virtual content uses `TextAreaVirtualText` instead.
+modifier automatically. Add virtual content with `TextArea::virtual_text`
+or `TextArea::virtual_texts`.
 
 `TextAreaVirtualText::inline(anchor, spans)` renders styled inlay text before the
 anchor byte. It occupies terminal columns, affects wrapping/cursor rectangles and

@@ -12,6 +12,7 @@ use crate::widgets::list::{ListEvent, ListHoverEvent, ListItem, ListSymbolPositi
 /// A realized list node.
 #[derive(Clone)]
 pub struct ListNode {
+    pub(crate) composed_row: Option<super::ComposedTextRow>,
     pub items: Rc<[ListItem]>,
     pub selected: Option<usize>,
     pub scroll_keys: crate::widgets::ScrollKeymap,
@@ -273,6 +274,7 @@ impl WidgetNode for ListNode {
         // Having on_select/on_scroll_to does not make the widget hoverable since there's
         // no visual feedback for those interactions.
         !self.disabled
+            && self.composed_row.is_none()
             && (self.on_click.is_some()
                 || self.on_hover.is_some()
                 || self.hover_style.resolves_non_empty(theme, ThemeRole::Hover)

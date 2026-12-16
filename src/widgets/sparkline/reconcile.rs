@@ -18,9 +18,14 @@ pub fn reconcile_sparkline(
     allocated_width: Option<u16>,
 ) -> bool {
     let plan = plan_data_preparation(spark, allocated_width);
-    let cache_key = SparklineCacheKey::new_with_plan(spark, plan);
+    let cache_key = SparklineCacheKey::new_with_plan(spark, plan, node);
     let widget_key = SparklineWidgetKey::new(spark, cache_key);
     if widget_key == node.widget_key {
+        // Equal samples may have arrived in new shared storage. Retain the
+        // new owner so subsequent redraws can skip hashing it too.
+        if !Arc::ptr_eq(&node.data, &spark.data) {
+            node.data = spark.data.clone();
+        }
         return false;
     }
 
@@ -818,6 +823,11 @@ mod tests {
         let first_output = node.output.clone();
 
         assert!(!reconcile_sparkline(&spark, &mut node, None));
+        assert!(Arc::ptr_eq(&first_output, &node.output));
+
+        let replacement = Sparkline::new([1, 2, 3, 4, 5]).chart_height(2);
+        assert!(!reconcile_sparkline(&replacement, &mut node, None));
+        assert!(Arc::ptr_eq(&replacement.data, &node.data));
         assert!(Arc::ptr_eq(&first_output, &node.output));
     }
 

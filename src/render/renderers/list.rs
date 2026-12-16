@@ -31,7 +31,7 @@ use crate::widgets::list::{
     item_symbol_width_for_reserved, item_uses_gutter, max_numbered_prefix_width_for_items,
     reserved_gutter_width_for_items, reserved_symbol_width_for_items,
 };
-use crate::widgets::{ListItem, ListSymbolPosition, ListTruncation, SpinnerStyle};
+use crate::widgets::{ListItem, ListSymbolPosition, ListTruncation, SpinnerFrames};
 
 /// Separate tree chrome from the label so a left spinner follows the guides.
 fn split_label_prefix(spans: Vec<Span<'_>>, mut width: usize) -> (Vec<Span<'_>>, Vec<Span<'_>>) {
@@ -216,7 +216,7 @@ fn auxiliary_row_override(mut style: Style, preserve_foreground: bool) -> Style 
 }
 
 struct SpinnerSlotDraw {
-    spinner_style: SpinnerStyle,
+    spinner_style: SpinnerFrames,
     frame: usize,
     label: Option<std::sync::Arc<str>>,
     gap: u16,
@@ -403,7 +403,7 @@ fn push_gutter_spans<'v, 's>(
                 contrast_policy,
             );
             spinner_draws.push(SpinnerSlotDraw {
-                spinner_style: spinner.spinner_style,
+                spinner_style: spinner.spinner_style.clone(),
                 frame: spinner.frame,
                 label: spinner.label.clone(),
                 gap: spinner.gap,
@@ -498,7 +498,7 @@ fn push_line_spinner_draw(
         contrast_policy,
     );
     spinner_draws.push(SpinnerSlotDraw {
-        spinner_style: spinner.spinner_style,
+        spinner_style: spinner.spinner_style.clone(),
         frame: spinner.frame,
         label: spinner.label.clone(),
         gap: spinner.gap,
@@ -580,7 +580,7 @@ fn push_status_symbol_spans<'v, 's>(
                 contrast_policy,
             );
             spinner_draws.push(SpinnerSlotDraw {
-                spinner_style: spinner.spinner_style,
+                spinner_style: spinner.spinner_style.clone(),
                 frame: spinner.frame,
                 label: None,
                 gap: 0,
@@ -635,7 +635,15 @@ fn resolve_list_row_state_style(input: ListRowStateStyleInput<'_>) -> Style {
     resolve_state_cascade(base, &layers)
 }
 
-pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
+#[cfg(test)]
+fn render_list(params: ListRenderParams<'_, '_, '_>) {
+    render_list_with_columns(params, None)
+}
+
+fn render_list_with_columns(
+    params: ListRenderParams<'_, '_, '_>,
+    columns: Option<crate::widgets::list::ListColumns>,
+) {
     let ListRenderParams {
         f,
         items,
@@ -837,9 +845,14 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
         .max(0) as u16;
 
     let max_text_w = content_inner.w;
-    let numbered_prefix_width = max_numbered_prefix_width_for_items(items);
-    let reserved_gutter_width =
-        reserved_gutter_width_for_items(items, gutter_gap, gutter_for_non_selectable) as usize;
+    let numbered_prefix_width = columns.map_or_else(
+        || max_numbered_prefix_width_for_items(items),
+        |c| c.numbered_prefix,
+    );
+    let reserved_gutter_width = columns.map_or_else(
+        || reserved_gutter_width_for_items(items, gutter_gap, gutter_for_non_selectable),
+        |c| c.gutter,
+    ) as usize;
 
     let mut lines = Vec::new();
     let mut spinner_draws = Vec::new();
@@ -903,13 +916,18 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
     } else {
         0
     };
-    let reserved_symbol_width = reserved_symbol_width_for_items(
-        items,
-        symbol_column,
-        active_symbol_position,
-        active_symbol,
-        selection_symbol,
-        unselected_symbol,
+    let reserved_symbol_width = columns.map_or_else(
+        || {
+            reserved_symbol_width_for_items(
+                items,
+                symbol_column,
+                active_symbol_position,
+                active_symbol,
+                selection_symbol,
+                unselected_symbol,
+            )
+        },
+        |c| c.symbol,
     ) as usize;
 
     // Render items
@@ -1606,7 +1624,7 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
     for draw in spinner_draws {
         render_spinner(
             f,
-            draw.spinner_style,
+            &draw.spinner_style,
             draw.rect,
             to_buffer_rect(draw.rect),
             SpinnerRenderCtx {
@@ -1784,8 +1802,14 @@ fn render_list_node_inner(
     clip_bounds: Option<Rect>,
     content_only_offset: Option<usize>,
 ) {
-    let is_focused = Some(node_id) == state.ctx.focused && !list_node.disabled;
-    let is_hovered = Some(node_id) == state.ctx.hovered && !list_node.disabled;
+    let is_focused = list_node
+        .composed_row
+        .map_or(Some(node_id) == state.ctx.focused, |row| row.focused)
+        && !list_node.disabled;
+    let is_hovered = list_node
+        .composed_row
+        .map_or(Some(node_id) == state.ctx.hovered, |row| row.hovered)
+        && !list_node.disabled;
     let pointer_item_hover_mouse = if state
         .ctx
         .suppress_pointer_item_hover_nodes
@@ -1829,7 +1853,7 @@ fn render_list_node_inner(
 
     use crate::widgets::list::ListBorderColor;
     let content_only = content_only_offset.is_some();
-    render_list(ListRenderParams {
+    let params = ListRenderParams {
         f: state.f,
         items: &list_node.items,
         selected: list_node.selected,
@@ -1895,7 +1919,8 @@ fn render_list_node_inner(
         contrast_policy,
         effect_phase: state.ctx.effect_phase,
         terminal_bg: state.ctx.terminal_bg,
-    });
+    };
+    render_list_with_columns(params, list_node.composed_row.map(|row| row.columns));
 }
 
 /// How a list description is cut down to the width it is given.

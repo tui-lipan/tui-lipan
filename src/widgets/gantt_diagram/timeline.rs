@@ -8,8 +8,16 @@ use std::sync::Arc;
 use super::{GanttDate, GanttSpec, GanttTask, GanttTaskStart};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GanttError {
     InvalidDate(String),
+    InvalidTaskId(Arc<str>),
+    InvalidDuration {
+        task: Arc<str>,
+        days: u32,
+        milestone: bool,
+    },
+    DateOverflow(Arc<str>),
     MissingDependency {
         task: Arc<str>,
         dependency: Arc<str>,
@@ -22,6 +30,20 @@ pub enum GanttError {
 impl fmt::Display for GanttError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidTaskId(task) => write!(f, "task '{task}' has a blank id"),
+            Self::InvalidDuration {
+                task,
+                days,
+                milestone,
+            } => {
+                let expected = if *milestone {
+                    "zero days for a milestone"
+                } else {
+                    "at least one day"
+                };
+                write!(f, "task '{task}' has duration {days}d, expected {expected}")
+            }
+            Self::DateOverflow(task) => write!(f, "date out of range for task '{task}'"),
             Self::InvalidDate(date) => write!(f, "invalid Gantt date: {date}"),
             Self::MissingDependency { task, dependency } => {
                 write!(f, "task '{task}' depends on missing task id '{dependency}'")
@@ -60,12 +82,28 @@ pub struct ResolvedGanttSection {
 }
 
 impl GanttDate {
+    /// Construct a Gregorian date, checking the month's length and leap years.
+    pub fn try_new(year: i32, month: u8, day: u8) -> Result<Self, GanttError> {
+        let date = Self::new(year, month, day);
+        date.validate()?;
+        Ok(date)
+    }
+
+    /// Validate a date constructed with public fields or the unchecked constructor.
+    pub fn validate(self) -> Result<(), GanttError> {
+        if is_valid_date(self.year, self.month, self.day) {
+            Ok(())
+        } else {
+            Err(GanttError::InvalidDate(self.to_string()))
+        }
+    }
+
     pub fn parse_ymd(input: &str) -> Result<Self, GanttError> {
         input.parse()
     }
 
     pub fn add_days(self, days: i64) -> Self {
-        Self::from_day_number(self.day_number() + days)
+        Self::from_day_number(self.day_number().saturating_add(days))
     }
 
     pub fn day_number(self) -> i64 {
@@ -73,7 +111,10 @@ impl GanttDate {
     }
 
     pub fn from_day_number(days: i64) -> Self {
-        let (year, month, day) = civil_from_days(days);
+        let (year, month, day) = civil_from_days(days.clamp(
+            days_from_civil(i32::MIN, 1, 1),
+            days_from_civil(i32::MAX, 12, 31),
+        ));
         Self { year, month, day }
     }
 }
@@ -102,11 +143,11 @@ impl FromStr for GanttDate {
     }
 }
 
-impl From<&str> for GanttDate {
-    fn from(value: &str) -> Self {
-        value
-            .parse()
-            .unwrap_or_else(|_| panic!("invalid Gantt date literal '{value}'"))
+impl TryFrom<&str> for GanttDate {
+    type Error = GanttError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::parse_ymd(value)
     }
 }
 
@@ -114,6 +155,19 @@ pub fn resolve_gantt_spec(spec: &GanttSpec) -> Result<Vec<ResolvedGanttSection>,
     let mut id_to_task = HashMap::<Arc<str>, &GanttTask>::new();
     for section in &spec.sections {
         for task in &section.tasks {
+            if let Some(GanttTaskStart::Date(date)) = task.start {
+                date.validate()?;
+            }
+            if task.milestone != (task.duration.days == 0) {
+                return Err(GanttError::InvalidDuration {
+                    task: task_name(task),
+                    days: task.duration.days,
+                    milestone: task.milestone,
+                });
+            }
+            if task.id.as_ref().is_some_and(|id| id.trim().is_empty()) {
+                return Err(GanttError::InvalidTaskId(task.label.clone()));
+            }
             if let Some(id) = &task.id
                 && id_to_task.insert(id.clone(), task).is_some()
             {
@@ -135,11 +189,35 @@ pub fn resolve_gantt_spec(spec: &GanttSpec) -> Result<Vec<ResolvedGanttSection>,
         }
     }
 
-    let mut resolved = HashMap::<Arc<str>, (GanttDate, GanttDate, i64, i64)>::new();
-    let mut visiting = HashSet::<Arc<str>>::new();
-    let mut stack = Vec::<Arc<str>>::new();
-    for id in id_to_task.keys() {
-        resolve_task(id, &id_to_task, &mut resolved, &mut visiting, &mut stack)?;
+    // Each task has at most one predecessor. Walk chains iteratively so a
+    // long imported schedule cannot exhaust the call stack.
+    let mut resolved = HashMap::new();
+    let mut visiting = HashSet::new();
+    let mut stack = Vec::new();
+    for mut id in spec
+        .sections
+        .iter()
+        .flat_map(|s| &s.tasks)
+        .filter_map(|task| task.id.as_ref())
+    {
+        while !resolved.contains_key(id) {
+            if !visiting.insert(id) {
+                let first = stack.iter().position(|seen| seen == id).unwrap_or(0);
+                let mut path = stack[first..].to_vec();
+                path.push(id.clone());
+                return Err(GanttError::CyclicDependency(path));
+            }
+            stack.push(id.clone());
+            match &id_to_task[id].start {
+                Some(GanttTaskStart::After(dependency)) => id = dependency,
+                _ => break,
+            }
+        }
+        while let Some(id) = stack.pop() {
+            let range = resolve_range(id_to_task[&id], &resolved)?;
+            resolved.insert(id, range);
+        }
+        visiting.clear();
     }
 
     spec.sections
@@ -151,7 +229,7 @@ pub fn resolve_gantt_spec(spec: &GanttSpec) -> Result<Vec<ResolvedGanttSection>,
                 .map(|task| {
                     let range = match &task.id {
                         Some(id) => resolved[id],
-                        None => resolve_anonymous_task(task, &resolved)?,
+                        None => resolve_range(task, &resolved)?,
                     };
                     Ok(ResolvedGanttTask {
                         task: task.clone(),
@@ -170,74 +248,28 @@ pub fn resolve_gantt_spec(spec: &GanttSpec) -> Result<Vec<ResolvedGanttSection>,
         .collect()
 }
 
-fn resolve_task(
-    id: &Arc<str>,
-    id_to_task: &HashMap<Arc<str>, &GanttTask>,
-    resolved: &mut HashMap<Arc<str>, (GanttDate, GanttDate, i64, i64)>,
-    visiting: &mut HashSet<Arc<str>>,
-    stack: &mut Vec<Arc<str>>,
-) -> Result<(GanttDate, GanttDate, i64, i64), GanttError> {
-    if let Some(range) = resolved.get(id) {
-        return Ok(*range);
-    }
-    if !visiting.insert(id.clone()) {
-        let cycle_start = stack.iter().position(|seen| seen == id).unwrap_or(0);
-        let mut path = stack[cycle_start..].to_vec();
-        path.push(id.clone());
-        return Err(GanttError::CyclicDependency(path));
-    }
-    stack.push(id.clone());
+type TaskRange = (GanttDate, GanttDate, i64, i64);
 
-    let task = id_to_task[id];
-    let start = match &task.start {
-        Some(GanttTaskStart::Date(date)) => *date,
-        Some(GanttTaskStart::After(dependency)) => {
-            let (_, _, _, predecessor_end) =
-                resolve_task(dependency, id_to_task, resolved, visiting, stack)?;
-            GanttDate::from_day_number(predecessor_end)
-        }
-        None => return Err(GanttError::UnresolvedStart(id.clone())),
-    };
-    let range = task_range(task, start);
-    resolved.insert(id.clone(), range);
-    visiting.remove(id);
-    stack.pop();
-    Ok(range)
-}
-
-fn resolve_anonymous_task(
+fn resolve_range(
     task: &GanttTask,
-    resolved: &HashMap<Arc<str>, (GanttDate, GanttDate, i64, i64)>,
-) -> Result<(GanttDate, GanttDate, i64, i64), GanttError> {
-    match task.start {
-        Some(GanttTaskStart::Date(date)) => Ok(task_range(task, date)),
-        Some(GanttTaskStart::After(ref dependency)) => {
-            let (_, _, _, predecessor_end) =
-                resolved
-                    .get(dependency)
-                    .ok_or_else(|| GanttError::MissingDependency {
-                        task: task_name(task),
-                        dependency: dependency.clone(),
-                    })?;
-            Ok(task_range(
-                task,
-                GanttDate::from_day_number(*predecessor_end),
-            ))
-        }
-        None => Err(GanttError::UnresolvedStart(task_name(task))),
-    }
-}
-
-fn task_range(task: &GanttTask, start: GanttDate) -> (GanttDate, GanttDate, i64, i64) {
-    let start_day = start.day_number();
-    let span = if task.milestone {
-        1
-    } else {
-        i64::from(task.duration.days.max(1))
+    resolved: &HashMap<Arc<str>, TaskRange>,
+) -> Result<TaskRange, GanttError> {
+    let start_day = match &task.start {
+        Some(GanttTaskStart::Date(date)) => date.day_number(),
+        Some(GanttTaskStart::After(dependency)) => resolved[dependency].3,
+        None => return Err(GanttError::UnresolvedStart(task_name(task))),
     };
-    let end_day_exclusive = start_day + span;
-    let end = GanttDate::from_day_number(end_day_exclusive.saturating_sub(1));
-    (start, end, start_day, end_day_exclusive)
+    // A milestone occupies one calendar cell, including for successors.
+    let end_day_exclusive = start_day + i64::from(task.duration.days.max(1));
+    if end_day_exclusive - 1 > days_from_civil(i32::MAX, 12, 31) {
+        return Err(GanttError::DateOverflow(task_name(task)));
+    }
+    Ok((
+        GanttDate::from_day_number(start_day),
+        GanttDate::from_day_number(end_day_exclusive - 1),
+        start_day,
+        end_day_exclusive,
+    ))
 }
 
 fn task_name(task: &GanttTask) -> Arc<str> {
@@ -317,7 +349,7 @@ mod tests {
                 .task(
                     GanttTask::new("Design")
                         .id("design")
-                        .start_date("2026-01-01")
+                        .start_date(crate::GanttDate::new(2026, 1, 1))
                         .duration_days(3),
                 )
                 .task(

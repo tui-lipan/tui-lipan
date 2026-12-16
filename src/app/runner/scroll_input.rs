@@ -234,7 +234,10 @@ fn resolve_pixel_scroll_target(
     fy: f32,
     shift: bool,
 ) -> Option<(NodeId, f32, f32)> {
-    let mut cur = Some(tree.scrolled_node(hit));
+    let target = tree.scrolled_node(hit);
+    let horizontal_track = matches!(&tree.node(hit).kind,
+        NodeKind::Scrollbar(bar) if bar.axis == crate::core::node::ScrollbarAxis::Horizontal);
+    let mut cur = Some(target);
     while let Some(id) = cur {
         if !tree.is_valid(id) {
             break;
@@ -249,7 +252,10 @@ fn resolve_pixel_scroll_target(
             return None;
         }
         if let Some(bounds) = scroll_bounds_for_node(tree, id) {
-            let (raw_x, raw_y) = if (shift && !bounds.no_shift_remap) || bounds.remaps_v_to_h {
+            let (raw_x, raw_y) = if (shift && !bounds.no_shift_remap)
+                || bounds.remaps_v_to_h
+                || (horizontal_track && id == target)
+            {
                 (if fx != 0.0 { fx } else { fy }, 0.0)
             } else {
                 (fx, fy)
@@ -364,7 +370,7 @@ impl<C: Component> AppRunner<C> {
                 dirty.mark_paint();
             }
         }
-        if by_pixels && self.max_surfaces > 1 {
+        if by_pixels && self.max_surfaces > 1 && self.core.tree.motion.full() {
             self.update_pixel_scroll(mouse, last.modifiers, dirty);
         } else if self.pixel_scroll.active.is_some() {
             self.clear_pixel_scroll_overscan(dirty);

@@ -21,6 +21,7 @@ use crate::widgets::{
 };
 
 use super::utils::list_item_height;
+use super::{ComposedTextRow, ListColumns};
 
 /// What a row renderer knows about the row it draws.
 pub struct RowView<'a> {
@@ -363,6 +364,47 @@ pub(crate) fn text_row(item: &ListItem) -> Element {
         .into()
 }
 
+/// Retain the text renderer for ordinary rows. Do not copy any input handlers,
+/// scroll state or outer chrome, and apply item effects only in the enclosing scope.
+fn mixed_text_row(list: &List, item: &ListItem, selected: bool, row: ComposedTextRow) -> Element {
+    let mut item = item.clone();
+    item.effects.clear();
+    List {
+        composed_row: Some(row),
+        items: Rc::new([item]),
+        selected: selected.then_some(0),
+        height: Length::Auto,
+        focusable: false,
+        tab_stop: false,
+        scroll_keys: ScrollKeymap::NONE,
+        scroll_wheel: false,
+        style: list.style,
+        hover_style: list.hover_style,
+        item_hover_style: list.item_hover_style,
+        active_style: list.active_style,
+        selection_style: list.selection_style,
+        unfocused_selection_style: list.unfocused_selection_style,
+        active_symbol: list.active_symbol.clone(),
+        active_symbol_position: list.active_symbol_position,
+        active_symbol_style: list.active_symbol_style,
+        selection_symbol: list.selection_symbol.clone(),
+        selection_symbol_right: list.selection_symbol_right.clone(),
+        selection_symbol_style: list.selection_symbol_style,
+        unfocused_selection_symbol_style: list.unfocused_selection_symbol_style,
+        unselected_symbol: list.unselected_symbol.clone(),
+        symbol_column: list.symbol_column,
+        gutter_gap: list.gutter_gap,
+        gutter_for_non_selectable: list.gutter_for_non_selectable,
+        selection_full_width: list.selection_full_width,
+        item_horizontal_padding: list.item_horizontal_padding,
+        header_horizontal_padding: list.header_horizontal_padding,
+        disabled: list.disabled,
+        disabled_style: list.disabled_style,
+        ..List::default()
+    }
+    .into()
+}
+
 fn view(ctx: &Context<ComposedList>) -> Element {
     let props = &ctx.props;
     let list = &props.list;
@@ -376,11 +418,12 @@ fn view(ctx: &Context<ComposedList>) -> Element {
             .reveal_key(row_key(index, &list.items[index]))
             .reveal_margin(2);
     }
+    let columns = ListColumns::new(list);
     view = view.children(
         list.items
             .iter()
             .enumerate()
-            .map(|(index, item)| row(ctx, index, item, selected == Some(index))),
+            .map(|(index, item)| row(ctx, index, item, selected == Some(index), columns)),
     );
     if list.items.is_empty()
         && let Some(text) = &list.empty_text
@@ -459,12 +502,22 @@ fn scroll_view(props: &ComposedListProps) -> ScrollView {
     view
 }
 
-fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: bool) -> Element {
+fn row(
+    ctx: &Context<ComposedList>,
+    index: usize,
+    item: &ListItem,
+    selected: bool,
+    columns: ListColumns,
+) -> Element {
     let props = &ctx.props;
     let list = &props.list;
     let hoverable = props.hoverable(index);
     let hovered = hoverable && ctx.state.hovered == Some(index);
-    let style = row_style(ctx, item, hovered, selected);
+    let style = if item.content.is_none() && props.render.is_none() {
+        Style::default()
+    } else {
+        row_style(ctx, item, hovered, selected)
+    };
     let content = match &props.render {
         Some(render) => (render.0)(RowView {
             selected,
@@ -477,7 +530,18 @@ fn row(ctx: &Context<ComposedList>, index: usize, item: &ListItem, selected: boo
             .content
             .as_ref()
             .map(|content| content.element())
-            .unwrap_or_else(|| text_row(item)),
+            .unwrap_or_else(|| {
+                mixed_text_row(
+                    list,
+                    item,
+                    selected,
+                    ComposedTextRow {
+                        columns,
+                        focused: ctx.has_focus_within(),
+                        hovered,
+                    },
+                )
+            }),
     };
     let mut row_body: Element = HStack::new()
         .gap(0)

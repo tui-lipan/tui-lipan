@@ -1,25 +1,20 @@
 use unicode_width::UnicodeWidthStr;
 
-use super::{ProgressBar, ProgressStyle, ProgressTextPosition};
+use super::{ProgressBar, ProgressTextPosition};
 
-pub fn measure_progress_bar(progress: &ProgressBar) -> (u16, u16) {
+pub fn measure_progress_bar(
+    progress: &crate::widgets::common::number::Numeric<ProgressBar>,
+) -> (u16, u16) {
     let mut w = 10usize;
     let mut h = 1usize;
 
-    let mut pct_position = progress.percentage_position;
-    if !matches!(progress.progress_style, ProgressStyle::Block)
-        && matches!(pct_position, ProgressTextPosition::Middle)
-    {
-        pct_position = ProgressTextPosition::Right;
-    }
-    let mut label_position = progress.label_position;
-    if !matches!(progress.progress_style, ProgressStyle::Block)
-        && matches!(label_position, ProgressTextPosition::Middle)
-    {
-        label_position = ProgressTextPosition::Right;
-    }
-
-    let percentage_width = 4usize; // "100%"
+    let pct_position = progress
+        .percentage_position
+        .resolved(progress.progress_style, u16::MAX);
+    let label_position = progress
+        .label_position
+        .resolved(progress.progress_style, u16::MAX);
+    let percentage_width = progress.format.percentage_width();
 
     let pct_vertical = progress.show_percentage
         && matches!(
@@ -33,6 +28,27 @@ pub fn measure_progress_bar(progress: &ProgressBar) -> (u16, u16) {
         );
     let same_vertical_line = pct_vertical && label_vertical && pct_position == label_position;
 
+    // Centered text and vertical rows share the track's width. Reserve room
+    // for the joined text, including a separator when both use the same row.
+    for position in [
+        ProgressTextPosition::Middle,
+        ProgressTextPosition::Above,
+        ProgressTextPosition::Below,
+    ] {
+        let pct_width = if progress.show_percentage && pct_position == position {
+            percentage_width
+        } else {
+            0
+        };
+        let label_width = progress
+            .label
+            .as_deref()
+            .filter(|_| label_position == position)
+            .map(UnicodeWidthStr::width)
+            .unwrap_or_default();
+        let gap = usize::from(pct_width > 0 && label_width > 0);
+        w = w.max(pct_width + gap + label_width);
+    }
     if progress.show_percentage {
         match pct_position {
             ProgressTextPosition::Left | ProgressTextPosition::Right => {
@@ -66,7 +82,13 @@ pub fn measure_progress_bar(progress: &ProgressBar) -> (u16, u16) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProgressBar, ProgressTextPosition, measure_progress_bar};
+    use super::{ProgressBar, ProgressTextPosition};
+    fn measure_progress_bar(bar: &ProgressBar) -> (u16, u16) {
+        super::measure_progress_bar(&crate::widgets::common::number::Numeric {
+            widget: bar.clone(),
+            format: bar.automatic_format(),
+        })
+    }
 
     #[test]
     fn side_label_consumes_width() {

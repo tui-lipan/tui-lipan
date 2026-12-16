@@ -2,36 +2,50 @@ use std::sync::Arc;
 
 use super::Graph;
 use super::layout::build_graph_output;
-use super::node::{GraphCacheKey, GraphRenderNode, GraphWidgetKey};
+use super::{GraphNode, GraphRenderNode};
 
-pub fn reconcile_graph(graph: &Graph, node: &mut GraphRenderNode) -> bool {
-    let cache_key = GraphCacheKey::new(graph);
-    let widget_key = GraphWidgetKey::new(graph);
-    let callbacks_changed = node.on_context_menu != graph.on_context_menu
-        || node.on_node_click != graph.on_node_click
-        || node.on_node_hover != graph.on_node_hover
-        || node.on_node_focus != graph.on_node_focus
-        || node.on_node_activate != graph.on_node_activate;
+// The layout contains paths, wrapped labels and boxes. Presentation stays on
+// the current root. A shared subtree can be skipped without reading its nodes.
+fn same_shape(old: &GraphNode, new: &GraphNode) -> bool {
+    old.label == new.label
+        && old.border == new.border
+        && (Arc::ptr_eq(&old.children, &new.children)
+            || old.children.len() == new.children.len()
+                && old
+                    .children
+                    .iter()
+                    .zip(new.children.iter())
+                    .all(|(a, b)| same_shape(a, b)))
+}
+
+fn same_layout(node: &GraphRenderNode, graph: &Graph) -> bool {
+    node.direction == graph.direction
+        && node.layout == graph.layout
+        && node.gap_x == graph.gap_x
+        && node.gap_y == graph.gap_y
+        && node.max_node_width == graph.max_node_width
+        && node.node_padding == graph.node_padding
+        && node.node_border == graph.node_border
+        && node.edge_border_style == graph.edge_border_style
+        && match (&node.root, &graph.root) {
+            (Some(old), Some(new)) => same_shape(old, new),
+            (None, None) => true,
+            _ => false,
+        }
+}
+
+pub fn reconcile_graph(graph: &Graph, node: &mut GraphRenderNode) {
     node.on_context_menu = graph.on_context_menu.clone();
     node.on_node_click = graph.on_node_click.clone();
     node.on_node_hover = graph.on_node_hover.clone();
     node.on_node_focus = graph.on_node_focus.clone();
     node.on_node_activate = graph.on_node_activate.clone();
-    if widget_key == node.widget_key {
-        let previous_focused_path = node.focused_path.clone();
-        if let Some(path) = graph.focused_path.clone() {
-            node.focused_path = Some(path);
-            node.normalize_focused_path();
-        }
-        return callbacks_changed || node.focused_path != previous_focused_path;
-    }
-
     let focused_path = graph
         .focused_path
         .clone()
         .or_else(|| node.focused_path.clone());
 
-    let output = if cache_key == node.cache_key {
+    let output = if same_layout(node, graph) {
         #[cfg(feature = "profiling-tracing")]
         tracing::debug!(target: "tui_lipan::widgets::graph", "graph layout cache hit");
         node.output.clone()
@@ -65,8 +79,4 @@ pub fn reconcile_graph(graph: &Graph, node: &mut GraphRenderNode) -> bool {
     node.height = graph.height;
     node.output = output;
     node.normalize_focused_path();
-    node.cache_key = cache_key;
-    node.widget_key = widget_key;
-
-    true
 }

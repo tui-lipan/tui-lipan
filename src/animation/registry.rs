@@ -408,6 +408,11 @@ pub(crate) fn set_render_registry(
     if extent == PaintExtent::Full {
         registry.begin_paint();
     }
+    let elapsed = if registry.motion.full() {
+        elapsed
+    } else {
+        Duration::ZERO
+    };
     let prev =
         RENDER_SCOPE.with(|slot| slot.borrow_mut().replace(RenderScope { registry, elapsed }));
     RenderRegistryScope {
@@ -441,7 +446,17 @@ fn resolve_render_handle<T: Lerp + PartialEq + Copy + 'static>(
     })
 }
 
-/// The runtime clock reading the current draw paints at, or zero outside a draw.
+pub(crate) fn render_motion() -> crate::MotionPreference {
+    RENDER_SCOPE.with(|installed| {
+        installed
+            .borrow()
+            .as_ref()
+            .map(|s| s.registry.motion)
+            .unwrap_or_default()
+    })
+}
+
+/// The decorative clock, frozen at zero outside a draw or with continuous motion disabled.
 pub(crate) fn render_elapsed() -> Duration {
     RENDER_SCOPE.with(|installed| {
         installed
@@ -463,6 +478,7 @@ struct RenderSlot {
 /// component contexts in a runtime.
 #[derive(Default)]
 pub(crate) struct AnimationRegistry {
+    pub(crate) motion: crate::MotionPreference,
     entries: RefCell<HashMap<AnimationKey, Box<dyn DynEntry>>>,
     /// The handle table. [`Paint`] and [`EffectAmount`] must stay small and `Copy`, so they name
     /// their entry by an [`AnimationHandle`] - slot plus generation - rather than holding the key.
@@ -584,6 +600,13 @@ fn is_live_render_animation(entry: &dyn DynEntry) -> bool {
 }
 
 impl AnimationRegistry {
+    pub(crate) fn new(motion: crate::MotionPreference) -> Self {
+        Self {
+            motion,
+            ..Self::default()
+        }
+    }
+
     /// Read or update the transition entry keyed by `key`, returning the current
     /// interpolated value.
     ///
@@ -697,6 +720,9 @@ impl AnimationRegistry {
         pulse: EffectPulse,
         now: Duration,
     ) -> EffectAmount {
+        if !self.motion.full() {
+            return EffectAmount::fixed(pulse.from);
+        }
         let current = self.advance_pulse(key.clone(), pulse, now);
         match self.handle_or_forget(key) {
             Some(handle) => EffectAmount::pulsing(handle, pulse.from),
@@ -866,6 +892,17 @@ impl AnimationRegistry {
         if !matches!(request, TransitionRequest::Target(_)) && !typed.state.render_resolved.get() {
             self.generation.set(self.generation.get().wrapping_add(1));
         }
+        // An arbitrary scalar may control position or size. Only colors are known to be safe.
+        let config = if std::any::TypeId::of::<T>() == std::any::TypeId::of::<Color>() {
+            self.motion.fade(config)
+        } else if self.motion.full() {
+            config
+        } else {
+            TransitionConfig {
+                duration: Duration::ZERO,
+                ..config
+            }
+        };
         typed.request_transition(request, config);
 
         typed.current.clone()

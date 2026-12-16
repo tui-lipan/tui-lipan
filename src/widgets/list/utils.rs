@@ -266,7 +266,14 @@ pub(crate) fn list_scrollbar_metrics(
     track_height: usize,
     show_scroll_indicators: bool,
 ) -> Option<ScrollbarMetrics> {
-    list_scrollbar_metrics_inner(items, offset, track_height, show_scroll_indicators, false)
+    list_scrollbar_metrics_for_track(
+        items,
+        offset,
+        track_height,
+        track_height,
+        show_scroll_indicators,
+        false,
+    )
 }
 
 pub(crate) fn list_scrollbar_metrics_half(
@@ -275,19 +282,27 @@ pub(crate) fn list_scrollbar_metrics_half(
     track_height: usize,
     show_scroll_indicators: bool,
 ) -> Option<ScrollbarMetrics> {
-    list_scrollbar_metrics_inner(items, offset, track_height, show_scroll_indicators, true)
+    list_scrollbar_metrics_for_track(
+        items,
+        offset,
+        track_height,
+        track_height,
+        show_scroll_indicators,
+        true,
+    )
 }
 
-fn list_scrollbar_metrics_inner(
+pub(crate) fn list_scrollbar_metrics_for_track(
     items: &[ListItem],
     offset: usize,
+    viewport_height: usize,
     track_height: usize,
     show_scroll_indicators: bool,
     half_cell: bool,
 ) -> Option<ScrollbarMetrics> {
     let total = items.len();
     let max_display =
-        max_visible_items_for_height(items, track_height.min(u16::MAX as usize) as u16);
+        max_visible_items_for_height(items, viewport_height.min(u16::MAX as usize) as u16);
 
     if total == 0 || max_display == 0 || track_height == 0 {
         return None;
@@ -314,7 +329,7 @@ fn list_scrollbar_metrics_inner(
     let max_offset = clamp_bottom_glued_offset_for_items(
         total.saturating_sub(1),
         items,
-        track_height,
+        viewport_height,
         show_scroll_indicators,
     );
     let clamped_offset = offset.min(max_offset);

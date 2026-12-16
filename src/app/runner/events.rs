@@ -669,7 +669,9 @@ impl<C: Component> AppRunner<C> {
 
     pub(crate) fn dispatch_mouse(&mut self, mouse: MouseEvent) -> bool {
         self.note_pointer_for_trail(mouse);
-        let handled = mouse_dispatch::dispatch_mouse_runner(self, mouse);
+        let cancelled = matches!(mouse.kind, crate::core::event::MouseKind::Down(_))
+            && self.drag.cancel_keyboard_drag(&mut self.core.tree);
+        let handled = mouse_dispatch::dispatch_mouse_runner(self, mouse) || cancelled;
         self.notify_focus_change();
         handled
     }
@@ -1060,22 +1062,7 @@ impl<C: Component> AppRunner<C> {
             }
             NodeKind::HexArea(hex_node) if !hex_node.hover_style.is_empty() => {
                 let rect = node.rect;
-                let index = crate::widgets::pointer_hit(
-                    rect,
-                    crate::widgets::HexAreaPointerHitArgs {
-                        bytes_len: hex_node.bytes.len(),
-                        cursor: hex_node.cursor,
-                        bytes_per_row: hex_node.bytes_per_row,
-                        show_offsets: hex_node.show_offsets,
-                        show_ascii: hex_node.show_ascii,
-                        scroll_offset: hex_node.scroll_offset,
-                        border: hex_node.border,
-                        padding: hex_node.padding,
-                    },
-                    x,
-                    y,
-                )
-                .map(|hit| hit.index);
+                let index = hex_node.pointer_hit(rect, x, y).map(|hit| hit.index);
                 if index != self.mouse.hovered_item_index {
                     self.mouse.hovered_item_index = index;
                     return true;

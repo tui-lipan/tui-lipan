@@ -1,3 +1,4 @@
+use crate::callback::Callback;
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -33,6 +34,10 @@ pub struct DragSource {
     pub(crate) preview_max_width: Option<u16>,
     pub(crate) preview_max_height: Option<u16>,
     pub(crate) threshold: (u16, u16),
+    pub(crate) focusable: bool,
+    pub(crate) tab_stop: bool,
+    pub(crate) on_focus: Option<Callback<()>>,
+    pub(crate) on_blur: Option<Callback<()>>,
     pub(crate) enabled: bool,
 }
 
@@ -55,6 +60,10 @@ impl Default for DragSource {
             preview_max_height: None,
             threshold: (3, 3),
             enabled: true,
+            focusable: false,
+            tab_stop: true,
+            on_focus: None,
+            on_blur: None,
         }
     }
 }
@@ -241,6 +250,31 @@ impl DragSource {
     /// A zero threshold activates on the first drag event, as with [`Self::threshold`].
     pub fn drag_threshold(mut self, columns: u16, rows: u16) -> Self {
         self.threshold = (columns, rows);
+        self
+    }
+
+    /// Enable keyboard dragging (default false). Enter or Space picks up and drops.
+    /// Arrows cycle compatible targets, Home/End choose before/after, Esc cancels.
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
+        self
+    }
+
+    /// Include this focusable control in Tab traversal (default true).
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.tab_stop = tab_stop;
+        self
+    }
+
+    /// Called when this control gains focus.
+    pub fn on_focus(mut self, cb: Callback<()>) -> Self {
+        self.on_focus = Some(cb);
+        self
+    }
+
+    /// Called when this control loses focus.
+    pub fn on_blur(mut self, cb: Callback<()>) -> Self {
+        self.on_blur = Some(cb);
         self
     }
 

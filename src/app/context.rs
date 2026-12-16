@@ -518,6 +518,7 @@ pub struct App {
     pub(crate) command_conflict_policy: CommandConflictPolicy,
     pub(crate) chord_mismatch_policy: ChordMismatchPolicy,
     pub(crate) command_chord_reveal_delay: Duration,
+    pub(crate) motion: crate::MotionPreference,
     pub(crate) cursor_trail: Option<crate::app::CursorTrail>,
     pub(crate) text_area_newline_binding: TextAreaNewlineBinding,
     pub(crate) contrast_policy: ContrastPolicy,
@@ -563,6 +564,7 @@ impl Default for App {
             command_conflict_policy: CommandConflictPolicy::default(),
             chord_mismatch_policy: ChordMismatchPolicy::default(),
             command_chord_reveal_delay: Duration::ZERO,
+            motion: Default::default(),
             cursor_trail: None,
             text_area_newline_binding: TextAreaNewlineBinding::default(),
             contrast_policy: ContrastPolicy::default(),
@@ -585,6 +587,13 @@ impl Default for App {
 }
 
 impl App {
+    /// Set motion for the lifetime of this app. Defaults to [`Full`](crate::MotionPreference::Full).
+    /// Read it in components with [`Context::motion`](crate::Context::motion).
+    pub fn motion(mut self, motion: crate::MotionPreference) -> Self {
+        self.motion = motion;
+        self
+    }
+
     /// Create a new app.
     pub fn new() -> Self {
         Self::default()

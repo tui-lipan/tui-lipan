@@ -37,7 +37,7 @@ pub(crate) fn slider_track_geometry(slider: &SliderNode, rect: Rect) -> Option<S
     }
 
     if slider.show_value {
-        let value_w = crate::widgets::slider::value_slot_width(slider.min, slider.max);
+        let value_w = slider.format.slot(slider.min, slider.max);
         if track_w > value_w {
             track_w = track_w.saturating_sub(value_w + 1);
         }
@@ -67,19 +67,28 @@ pub(crate) fn progress_value_at_x(progress: &ProgressNode, rect: Rect, x: u16) -
         return None;
     }
 
+    let pct_position = progress
+        .percentage_position
+        .resolved(progress.progress_style, inner.h);
+    let label_position = progress
+        .label_position
+        .resolved(progress.progress_style, inner.h);
     // Only Left/Right text positions consume horizontal track space.
     // Middle/Above/Below are rendered inside or outside the track row and
     // do not affect the bar width or track start offset.
     let pct_side = progress.show_percentage
         && matches!(
-            progress.percentage_position,
+            pct_position,
             ProgressTextPosition::Left | ProgressTextPosition::Right
         );
-    // Percentage is always rendered as 4 chars (" 50%", "100%"), plus 1 space separator.
-    let pct_reserved: usize = if pct_side { 5 } else { 0 };
+    let pct_reserved: usize = if pct_side {
+        progress.format.percentage_width() + 1
+    } else {
+        0
+    };
     let label_side = progress.label.is_some()
         && matches!(
-            progress.label_position,
+            label_position,
             ProgressTextPosition::Left | ProgressTextPosition::Right
         );
     let label_reserved: usize = if label_side {
@@ -92,17 +101,18 @@ pub(crate) fn progress_value_at_x(progress: &ProgressNode, rect: Rect, x: u16) -
         0
     };
 
-    let bar_w = inner
-        .w
-        .saturating_sub((pct_reserved + label_reserved) as u16);
+    let bar_w = usize::from(inner.w).saturating_sub(pct_reserved + label_reserved);
+    if bar_w == 0 {
+        return None;
+    }
 
     // For Left position the percentage is rendered before the track, so
     // the track start is shifted right by the percentage slot width.
     let mut track_offset = 0_i32;
-    if pct_side && matches!(progress.percentage_position, ProgressTextPosition::Left) {
+    if pct_side && matches!(pct_position, ProgressTextPosition::Left) {
         track_offset += pct_reserved as i32;
     }
-    if label_side && matches!(progress.label_position, ProgressTextPosition::Left) {
+    if label_side && matches!(label_position, ProgressTextPosition::Left) {
         track_offset += label_reserved as i32;
     }
 

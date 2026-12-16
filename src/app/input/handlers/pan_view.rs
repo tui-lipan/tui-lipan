@@ -4,7 +4,7 @@ use crate::core::event::KeyEvent;
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::widgets::PanEvent;
 use crate::widgets::internal::{
-    PanAction, ScrollAction, apply_pan_action, pan_action_from_key, pan_metrics,
+    PanAction, PanViewNode, ScrollAction, apply_pan_action, pan_action_from_key, pan_metrics,
 };
 
 #[cfg(feature = "image")]
@@ -47,6 +47,9 @@ fn commit_pan(tree: &mut NodeTree, node_id: NodeId, action: PanAction) -> bool {
         pan.input_override = Some(next);
         pan.input_dirty = true;
     }
+    if matches!(action, PanAction::Reveal(_)) {
+        crate::app::mouse_dispatch::shift_pan_view_children(tree, node_id, offset, next);
+    }
     if let Some(key) = state_key {
         tree.pan_input_offset_by_key.insert(key, next);
     }
@@ -60,6 +63,51 @@ fn commit_pan(tree: &mut NodeTree, node_id: NodeId, action: PanAction) -> bool {
     #[cfg(feature = "image")]
     suspend_image_rendering_for_pan();
     true
+}
+
+pub(super) fn nearest(tree: &NodeTree, id: NodeId) -> Option<(NodeId, &PanViewNode)> {
+    let mut parent = tree.node(id).parent;
+    while let Some(ancestor) = parent {
+        let node = tree.node(ancestor);
+        if let NodeKind::PanView(pan) = &node.kind {
+            return Some((ancestor, pan));
+        }
+        parent = node.parent;
+    }
+    None
+}
+
+/// Translate a diagram-local rectangle into its nearest viewport's content space.
+pub(crate) fn reveal(
+    tree: &mut NodeTree,
+    id: NodeId,
+    origin: crate::Rect,
+    mut item: crate::Rect,
+    label: Option<crate::Rect>,
+) {
+    let Some((ancestor, pan)) = nearest(tree, id) else {
+        return;
+    };
+    let node = tree.node(ancestor);
+    if let Some(label) = label {
+        if item.w > pan.viewport_w {
+            item.x = label.x;
+            item.w = label.w;
+        }
+        if item.h > pan.viewport_h {
+            item.y = label.y;
+            item.h = label.h;
+        }
+    }
+    let local = |start: i16, origin: i16, viewport: i16, offset: i32| {
+        let position = i32::from(start) + i32::from(origin) - i32::from(viewport);
+        position
+            .saturating_add(offset)
+            .clamp(i16::MIN.into(), i16::MAX.into()) as i16
+    };
+    item.x = local(item.x, origin.x, node.rect.x, pan.offset_x);
+    item.y = local(item.y, origin.y, node.rect.y, pan.offset_y);
+    commit_pan(tree, ancestor, PanAction::Reveal(item));
 }
 
 fn scroll_to_pan_action(

@@ -593,9 +593,10 @@ fn scroll_request_emits_on_scroll_without_controlled_offset() {
 }
 
 #[test]
-fn scroll_request_takes_priority_over_controlled_offset() {
+fn scroll_request_takes_priority_over_controlled_offset_and_key_target() {
     let root: Element = ScrollView::new()
         .offset(0)
+        .scroll_to_key("r5")
         .scroll_request(ScrollRequest::bottom())
         .children((0..20).map(|i| {
             Text::new(format!("row {i}"))

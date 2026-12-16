@@ -4,6 +4,10 @@ tui-lipan can compile to **wasm32** and run in a browser, rendering through
 [xterm.js](https://xtermjs.org/). The same component, widget, and layout code
 works unchanged - only the entry point and build toolchain differ.
 
+The [document image resolver](widgets/display.md#image-links-and-previews) API
+is available on wasm32. Leave the native `image` feature off. Markdown image
+labels stay clickable and the document skips the preview lookup.
+
 ## How it works
 
 The page sends keyboard, mouse and resize events to `WebTerminal`. When a callback or a
@@ -34,6 +38,11 @@ The web runner uses the same [shortcut syntax](keybindings.md#shortcut-syntax)
 and matching rules as the native runner, including function keys through F35.
 The page only receives the keyboard events that the browser delivers. Browser
 or operating system shortcuts may intercept a key first.
+
+Use `WebTerminal::new_with_app(app, component, props, term, cols, rows)` to pass an
+[app motion preference](components.md#motion-preference). The browser schedules one timer
+for the next runner deadline. Advancing a spinner or expiring a toast needs no page input.
+Dropping the terminal cancels the timer.
 
 ## Feature gating
 

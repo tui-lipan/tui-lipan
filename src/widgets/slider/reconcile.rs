@@ -7,7 +7,7 @@ use super::{Slider, SliderNode, measure_slider};
 pub fn reconcile_slider(
     tree: &mut NodeTree,
     id: NodeId,
-    slider: &Slider,
+    slider: &crate::widgets::common::number::Numeric<Slider>,
     rect: Rect,
     constraints: &LayoutConstraints,
 ) -> NodeId {

@@ -1,23 +1,32 @@
 use tui_lipan::prelude::*;
-use tui_lipan::{HexArea, HexAreaChangeEvent, HexAreaCursorEvent, HexAreaEditEvent};
+use tui_lipan::{HexArea, HexAreaCursorEvent, HexAreaDeltaEvent, HexBuffer};
 
 struct HexAreaDemo;
 
 #[derive(Default)]
 struct State {
-    bytes: Vec<u8>,
+    bytes: HexBuffer,
     cursor: usize,
     anchor: Option<usize>,
-    scroll_offset: usize,
+    top_byte: usize,
     status: String,
 }
 
 #[derive(Clone, Debug)]
 enum Msg {
     Cursor(HexAreaCursorEvent),
-    Changed(HexAreaChangeEvent),
-    Edited(HexAreaEditEvent),
+    Changed(HexAreaDeltaEvent),
     Scrolled(ScrollEvent),
+}
+
+// Keep the first visible byte stable when a resize changes the row width.
+fn row_width(width: u16) -> u16 {
+    match width {
+        79.. => 16,
+        47.. => 8,
+        21.. => 4,
+        _ => (width.saturating_sub(3) / 3).clamp(1, 4),
+    }
 }
 
 impl Component for HexAreaDemo {
@@ -28,15 +37,17 @@ impl Component for HexAreaDemo {
     fn create_state(&self, _props: &Self::Properties) -> Self::State {
         let bytes = (0u8..=255).collect::<Vec<_>>();
         State {
-            bytes,
+            bytes: HexBuffer::new(bytes),
             cursor: 0,
             anchor: None,
-            scroll_offset: 0,
+            top_byte: 0,
             status: "Arrows move, hex keys edit, Insert/Delete modify bytes".to_string(),
         }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
+        let width = ctx.viewport().w;
+        let step = row_width(width);
         let selected_count = ctx
             .state
             .anchor
@@ -55,25 +66,26 @@ impl Component for HexAreaDemo {
                 VStack::new()
                     .gap(1)
                     .child(
-                        HexArea::new(ctx.state.bytes.clone())
+                        HexArea::default()
+                            .buffer(ctx.state.bytes.clone())
                             .cursor(ctx.state.cursor)
                             .anchor(ctx.state.anchor)
-                            .scroll_offset(Some(ctx.state.scroll_offset))
-                            .bytes_per_row(16)
+                            .scroll_offset(Some(ctx.state.top_byte / usize::from(step)))
+                            .bytes_per_row(step)
                             .read_only(false)
-                            .show_ascii(true)
-                            .show_offsets(true)
+                            .show_ascii(width >= 21)
+                            .show_offsets(width >= 31)
                             .uppercase_hex(true)
                             .height(Length::Flex(1))
                             .on_cursor_change(ctx.link().callback(Msg::Cursor))
-                            .on_change(ctx.link().callback(Msg::Changed))
-                            .on_edit(ctx.link().callback(Msg::Edited))
-                            .on_scroll(ctx.link().callback(Msg::Scrolled)),
+                            .on_delta(ctx.link().callback(Msg::Changed))
+                            .on_scroll(ctx.link().callback(Msg::Scrolled))
+                            .automation_id("bytes")
+                            .semantic_name("Binary data"),
                     )
                     .child(Text::new(format!(
-                        "Cursor: {}  Anchor: {:?}  Selected: {}  Bytes: {}",
+                        "Offset {}  Selected {}  Bytes {}",
                         ctx.state.cursor,
-                        ctx.state.anchor,
                         selected_count,
                         ctx.state.bytes.len()
                     )))
@@ -90,20 +102,23 @@ impl Component for HexAreaDemo {
                 Update::render()
             }
             Msg::Changed(event) => {
-                ctx.state.bytes = event.bytes.to_vec();
+                ctx.state.bytes = event.buffer;
                 ctx.state.cursor = event.cursor;
                 ctx.state.anchor = event.anchor;
-                Update::render()
-            }
-            Msg::Edited(event) => {
+                let event = event.edit;
+                let byte =
+                    |value: Option<u8>| value.map_or_else(|| "--".into(), |b| format!("{b:02X}"));
                 ctx.state.status = format!(
-                    "Edit {:?} at {}: {:?} -> {:?}",
-                    event.kind, event.index, event.before, event.after
+                    "{:?} at {}  {} → {}",
+                    event.kind,
+                    event.index,
+                    byte(event.before),
+                    byte(event.after)
                 );
                 Update::render()
             }
             Msg::Scrolled(event) => {
-                ctx.state.scroll_offset = event.offset;
+                ctx.state.top_byte = event.offset * usize::from(row_width(ctx.viewport().w));
                 Update::render()
             }
         }

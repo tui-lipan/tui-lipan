@@ -9,12 +9,12 @@ use crate::callback::ScopeId;
 use crate::core::memo::MemoElement;
 use crate::overlay::Portal;
 use crate::style::{LayoutConstraints, Length, ShrinkPriority, Theme};
-#[cfg(feature = "big-text")]
-use crate::widgets::BigText;
 #[cfg(feature = "image")]
 use crate::widgets::Image;
 #[cfg(feature = "terminal-core")]
 use crate::widgets::Terminal;
+#[cfg(feature = "big-text")]
+use crate::widgets::internal::BigTextElement;
 use crate::widgets::{
     Animated, AsciiCanvas, Button, Canvas, Center, CenterPin, Chart, Checkbox, ClassDiagram,
     Divider, DocumentView, DragSource, DraggableTabBar, DropTarget, EffectScope, ErDiagram, Flow,
@@ -478,7 +478,7 @@ pub(crate) enum ElementKind {
     Text(Text),
     /// ASCII art text.
     #[cfg(feature = "big-text")]
-    BigText(BigText),
+    BigText(BigTextElement),
     /// ASCII canvas grid (also handles frame sequences).
     AsciiCanvas(AsciiCanvas),
 
@@ -578,11 +578,11 @@ pub(crate) enum ElementKind {
     /// Checkbox toggle.
     Checkbox(Box<Checkbox>),
     /// Progress bar.
-    ProgressBar(Box<ProgressBar>),
+    ProgressBar(Box<crate::widgets::common::number::Numeric<ProgressBar>>),
     /// Slider.
-    Slider(Box<crate::widgets::Slider>),
+    Slider(Box<crate::widgets::common::number::Numeric<crate::widgets::Slider>>),
     /// Loading spinner.
-    Spinner(Spinner),
+    Spinner(Spinner<crate::SpinnerFrames>),
     /// Resizable splitter container.
     Splitter(Splitter),
     /// Read-only rich text document viewer.

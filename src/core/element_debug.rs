@@ -102,6 +102,8 @@ pub(crate) fn debug_element_tree_eq(a: &Element, b: &Element) -> bool {
                 (Some(h1), Some(h2)) => h1 == h2,
                 _ => {
                     fa.gap == fb.gap
+                        && fa.row_gap == fb.row_gap
+                        && fa.max_rows == fb.max_rows
                         && fa.align == fb.align
                         && fa.padding == fb.padding
                         && fa.border == fb.border

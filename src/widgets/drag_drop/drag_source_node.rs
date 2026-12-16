@@ -1,3 +1,4 @@
+use crate::callback::Callback;
 use std::sync::Arc;
 
 use crate::core::node::{NodeId, NodeKind, WidgetNode};
@@ -9,6 +10,11 @@ use super::payload::{DragCancelEvent, DragPreview, DragPreviewAnchor, DragSlot, 
 /// Runtime node for `DragSource`.
 #[derive(Clone)]
 pub struct DragSourceNode {
+    pub focusable: bool,
+    pub tab_stop: bool,
+    pub on_focus: Option<Callback<()>>,
+    pub on_blur: Option<Callback<()>>,
+    pub keyboard_dragging: bool,
     pub on_drag_start: Option<DragStartHandler>,
     pub on_drag_cancel: Option<crate::callback::Callback<DragCancelEvent>>,
     pub on_drag_started: Option<crate::callback::Callback<DragStartedEvent>>,
@@ -42,6 +48,11 @@ impl Default for DragSourceNode {
             preview_max_width: None,
             preview_max_height: None,
             threshold: (3, 3),
+            focusable: false,
+            tab_stop: true,
+            on_focus: None,
+            on_blur: None,
+            keyboard_dragging: false,
             enabled: true,
             is_dragging: false,
         }
@@ -49,6 +60,22 @@ impl Default for DragSourceNode {
 }
 
 impl WidgetNode for DragSourceNode {
+    fn is_disabled(&self) -> bool {
+        !self.enabled
+    }
+    fn is_focusable(&self) -> bool {
+        self.focusable && self.on_drag_start.is_some()
+    }
+    fn is_tab_stop(&self) -> bool {
+        self.is_focusable() && self.tab_stop
+    }
+    fn on_focus_callback(&self) -> Option<&Callback<()>> {
+        self.on_focus.as_ref()
+    }
+    fn on_blur_callback(&self) -> Option<&Callback<()>> {
+        self.on_blur.as_ref()
+    }
+
     fn has_on_click(&self) -> bool {
         self.enabled && self.on_drag_start.is_some()
     }
@@ -78,6 +105,11 @@ impl From<DragSource> for DragSourceNode {
             preview_max_width: value.preview_max_width,
             preview_max_height: value.preview_max_height,
             threshold: value.threshold,
+            focusable: value.focusable,
+            tab_stop: value.tab_stop,
+            on_focus: value.on_focus,
+            on_blur: value.on_blur,
+            keyboard_dragging: false,
             enabled: value.enabled,
             is_dragging: false,
         }

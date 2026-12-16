@@ -119,6 +119,10 @@ fn drive<C: Component<Properties = ()>>(
 - With `ClockMode::Controlled`, time passes by `advance_clock` alone: nothing moves, and no held
   frame comes due, until the host lets it.
 
+Pass [`App::motion`](components.md#motion-preference) to `HostedApp::new` through its `App`
+argument. The preference is local to that app. With motion off, spinners and continuous
+effects allow `Wait::Idle`. A timed toast requests a wake at expiration.
+
 ## Services
 
 `HostServices` is what a host can do besides showing frames: clipboard, title, pointer shape, the area
@@ -309,7 +313,7 @@ fn draw(frame: &PresentationFrame<'_>) {
 ## Images
 
 `surface.images` holds what to draw over the surface's cells, in order. Nothing in it depends on a
-graphics protocol: terminal panes and `Image` widgets are placed alike. Cells under an image hold
+graphics protocol: terminal panes, `Image` widgets and [document previews](widgets/display.md#image-links-and-previews) are placed alike. Cells under an image hold
 the text that is there without it.
 
 ```rust

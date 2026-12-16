@@ -223,6 +223,7 @@ pub(crate) fn handle_draggable_tab_bar_drag(
             let rect = tree.node(target_id).rect;
             let (local_x, local_y) = rect.local_point(x, y);
             cb.emit(DragOverEvent {
+                keyboard_insertion: None,
                 x,
                 y,
                 local_x,
@@ -624,6 +625,7 @@ fn deliver_resolved_tab_drop(
     target.dnd_highlighted = false;
     if let Some(cb) = &target.on_drop {
         cb.emit(DropEvent {
+            keyboard_insertion: None,
             x,
             y,
             local_x,
@@ -1001,21 +1003,7 @@ pub(crate) fn handle_hex_area_drag(
                 return None;
             }
 
-            let hit = crate::widgets::pointer_hit(
-                node.rect,
-                crate::widgets::HexAreaPointerHitArgs {
-                    bytes_len: hex.bytes.len(),
-                    cursor: hex.cursor,
-                    bytes_per_row: hex.bytes_per_row,
-                    show_offsets: hex.show_offsets,
-                    show_ascii: hex.show_ascii,
-                    scroll_offset: hex.scroll_offset,
-                    border: hex.border,
-                    padding: hex.padding,
-                },
-                x,
-                y,
-            )?;
+            let hit = hex.pointer_hit(node.rect, x, y)?;
 
             Some((
                 hit.index,

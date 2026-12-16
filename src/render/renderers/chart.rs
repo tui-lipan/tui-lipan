@@ -3,7 +3,9 @@ use crate::render::primitives::{Block, Borders};
 use crate::render::common::{
     ClipBounds, calculate_visible_borders, style_paints_bg, to_cell_style,
 };
+use crate::widgets::common::number::NumberFormat;
 use std::sync::Arc;
+use unicode_width::UnicodeWidthStr;
 
 use crate::style::resolve::{resolve_accent_style, resolve_base_style, resolve_muted_style};
 use crate::style::{Rect, Theme};
@@ -29,13 +31,6 @@ pub(crate) fn render_chart(
     node.legend_style = resolve_base_style(theme, node.legend_style);
     node.x_axis.style = resolve_base_style(theme, node.x_axis.style);
     node.y_axis.style = resolve_base_style(theme, node.y_axis.style);
-    for series in &mut Arc::make_mut(&mut node.output).series {
-        series.style = resolve_accent_style(theme, series.style);
-    }
-    for threshold in &mut Arc::make_mut(&mut node.output).thresholds {
-        threshold.style = resolve_accent_style(theme, threshold.style);
-    }
-
     let node = &node;
     let mut inner = rect;
     let rrect = crate::render::common::to_buffer_rect(rect);
@@ -73,19 +68,30 @@ pub(crate) fn render_chart(
         return;
     }
 
-    let legend_rows = if node.show_legend && !node.output.series.is_empty() {
+    let legend_rows = if node.show_legend && !node.series.is_empty() {
         1
     } else {
         0
     };
     let x_axis_rows = if node.x_axis.show { 1 } else { 0 };
-    let y_axis_cols = if node.y_axis.show { 8 } else { 0 };
+    let y_axis_cols = if node.y_axis.show {
+        node.y_axis.gutter_width()
+    } else {
+        0
+    };
+    let x_title = node.x_axis.show && node.x_axis.label.is_some();
+    let y_title = node.y_axis.show && node.y_axis.label.is_some();
+    let title_rows = u16::from(x_title) + u16::from(y_title);
 
     let plot_rect = Rect {
         x: inner.x.saturating_add(y_axis_cols as i16),
-        y: inner.y.saturating_add(legend_rows as i16),
+        y: inner
+            .y
+            .saturating_add(legend_rows as i16 + i16::from(y_title)),
         w: inner.w.saturating_sub(y_axis_cols),
-        h: inner.h.saturating_sub(legend_rows + x_axis_rows),
+        h: inner
+            .h
+            .saturating_sub(legend_rows + x_axis_rows + title_rows),
     };
     if plot_rect.w == 0 || plot_rect.h == 0 {
         return;
@@ -96,13 +102,13 @@ pub(crate) fn render_chart(
     let bounds = ClipBounds::from_rrect(f.area());
 
     if legend_rows > 0 {
-        render_legend(f, node, inner, &clip, &bounds);
+        render_legend(f, node, inner, theme, &clip, &bounds);
     }
     if node.show_grid {
         render_grid(f, node, plot_rect, &clip, &bounds);
     }
-    render_thresholds(f, node, plot_rect, &clip, &bounds);
-    render_series(f, node, plot_rect, &clip, &bounds);
+    render_thresholds(f, node, plot_rect, theme, &clip, &bounds);
+    render_series(f, node, plot_rect, theme, &clip, &bounds);
     render_axes(f, node, inner, plot_rect, &clip, &bounds);
 }
 
@@ -110,17 +116,21 @@ fn render_legend(
     f: &mut crate::render::Frame<'_>,
     node: &ChartNode,
     inner: Rect,
+    theme: &Theme,
     clip: &ClipBounds,
     bounds: &ClipBounds,
 ) {
     let mut x = inner.x;
     let y = inner.y;
     let sep = node.legend_separator.as_ref();
-    let series_len = node.output.series.len();
+    let series_len = node.series.len();
     let sep_style = to_cell_style(node.legend_style);
 
-    for (idx, series) in node.output.series.iter().enumerate() {
-        let style = to_cell_style(node.legend_style.patch(series.style));
+    for (idx, series) in node.series.iter().enumerate() {
+        let style = to_cell_style(
+            node.legend_style
+                .patch(resolve_accent_style(theme, series.style)),
+        );
         let marker = match series.mode {
             ChartSeriesMode::Line => series.point_char,
             ChartSeriesMode::Braille => '⠒',
@@ -168,12 +178,21 @@ fn render_thresholds(
     f: &mut crate::render::Frame<'_>,
     node: &ChartNode,
     plot_rect: Rect,
+    theme: &Theme,
     clip: &ClipBounds,
     bounds: &ClipBounds,
 ) {
-    for threshold in node.output.thresholds.iter() {
-        let y = map_y(plot_rect, threshold.y_norm);
-        let style = to_cell_style(node.style.patch(threshold.style));
+    for threshold in node.thresholds.iter().filter(|t| t.value.is_finite()) {
+        let norm = crate::widgets::common::number::normalize(
+            threshold.value,
+            node.output.y_min,
+            node.output.y_max,
+        );
+        let y = map_y(plot_rect, norm);
+        let style = to_cell_style(
+            node.style
+                .patch(resolve_accent_style(theme, threshold.style)),
+        );
         for x in plot_rect.x..plot_rect.x.saturating_add(plot_rect.w as i16) {
             draw_char(f, x, y, threshold.glyph, style, clip, bounds);
         }
@@ -182,11 +201,17 @@ fn render_thresholds(
             .label
             .as_deref()
             .map(str::to_owned)
-            .unwrap_or_else(|| format!("{:.2}", threshold.value));
+            .unwrap_or_else(|| {
+                NumberFormat::fixed(node.y_axis.precision.unwrap_or(2)).text(threshold.value)
+            });
+        let label = crate::render::common::truncate_end_with_ellipsis(
+            &label,
+            plot_rect.w.saturating_sub(1),
+        );
         let label_x = plot_rect
             .x
             .saturating_add(plot_rect.w as i16)
-            .saturating_sub(label.len() as i16 + 1);
+            .saturating_sub(label.width() as i16 + 1);
         let _ = draw_text(f, label_x, y, &label, style, clip, bounds);
     }
 }
@@ -195,6 +220,7 @@ fn render_series(
     f: &mut crate::render::Frame<'_>,
     node: &ChartNode,
     plot_rect: Rect,
+    theme: &Theme,
     clip: &ClipBounds,
     bounds: &ClipBounds,
 ) {
@@ -202,11 +228,11 @@ fn render_series(
         .y
         .saturating_add(plot_rect.h as i16)
         .saturating_sub(1);
-    for series in node.output.series.iter() {
-        let style = to_cell_style(node.style.patch(series.style));
+    for (series, points) in node.series.iter().zip(&node.output.points) {
+        let style = to_cell_style(node.style.patch(resolve_accent_style(theme, series.style)));
         match series.mode {
             ChartSeriesMode::Bars => {
-                for (x_norm, y_norm) in series.points.iter().copied() {
+                for (x_norm, y_norm) in points.iter().copied().filter(|(_, y)| y.is_finite()) {
                     let x = map_x(plot_rect, x_norm);
                     let top = map_y(plot_rect, y_norm);
                     for y in top..=bottom {
@@ -215,11 +241,15 @@ fn render_series(
                 }
             }
             ChartSeriesMode::Braille => {
-                render_braille_series(f, plot_rect, &series.points, style, clip, bounds);
+                render_braille_series(f, plot_rect, points, style, clip, bounds);
             }
             ChartSeriesMode::Line => {
                 let mut prev = None;
-                for (x_norm, y_norm) in series.points.iter().copied() {
+                for (x_norm, y_norm) in points.iter().copied() {
+                    if !y_norm.is_finite() {
+                        prev = None;
+                        continue;
+                    }
                     let x = map_x(plot_rect, x_norm);
                     let y = map_y(plot_rect, y_norm);
                     if let Some((px, py)) = prev {
@@ -282,14 +312,21 @@ fn braille_cells(points: &[(f64, f64)], width: u16, height: u16) -> Vec<u8> {
         (x, y)
     };
 
-    let mut previous = map(points[0].0, points[0].1);
-    set_braille_dot(&mut cells, width, previous.0, previous.1);
-    for &(x_norm, y_norm) in &points[1..] {
+    let mut previous = None;
+    for &(x_norm, y_norm) in points {
+        if !y_norm.is_finite() {
+            previous = None;
+            continue;
+        }
         let current = map(x_norm, y_norm);
-        line_pixels(previous, current, |x, y| {
-            set_braille_dot(&mut cells, width, x, y);
-        });
-        previous = current;
+        if let Some(from) = previous {
+            line_pixels(from, current, |x, y| {
+                set_braille_dot(&mut cells, width, x, y)
+            });
+        } else {
+            set_braille_dot(&mut cells, width, current.0, current.1);
+        }
+        previous = Some(current);
     }
     cells
 }
@@ -324,7 +361,18 @@ fn render_axes(
         }
 
         let label_style = to_cell_style(node.style.patch(node.axis_style).patch(node.y_axis.style));
-        let gutter = plot_rect.x.saturating_sub(inner.x).max(1);
+        if let Some(title) = &node.y_axis.label {
+            draw_text(
+                f,
+                inner.x,
+                plot_rect.y.saturating_sub(1),
+                title,
+                label_style,
+                clip,
+                bounds,
+            );
+        }
+        let gutter = plot_rect.x.saturating_sub(inner.x).saturating_sub(1).max(1);
         // Top row is the high end of the range, so labels run last-to-first.
         let mut last_row: Option<i16> = None;
         for (label, offset) in tick_positions(&node.y_axis.tick_labels, plot_rect.h) {
@@ -337,16 +385,18 @@ fn render_axes(
                 continue;
             }
             last_row = Some(y);
+            let label = crate::render::common::truncate_end_with_ellipsis(label, gutter as u16);
             let x = inner
                 .x
                 .saturating_add(gutter)
-                .saturating_sub(label.chars().count() as i16);
-            let _ = draw_text(f, x.max(inner.x), y, label, label_style, clip, bounds);
+                .saturating_sub(label.width() as i16);
+            let _ = draw_text(f, x.max(inner.x), y, &label, label_style, clip, bounds);
         }
 
         if node.y_axis.tick_labels.is_empty() {
-            let top = format!("{:>7.2}", node.output.y_max);
-            let bottom = format!("{:>7.2}", node.output.y_min);
+            let format = NumberFormat::fixed(node.y_axis.precision.unwrap_or(2));
+            let top = format.fit(node.output.y_max, gutter as u16);
+            let bottom = format.fit(node.output.y_min, gutter as u16);
             let _ = draw_text(f, inner.x, plot_rect.y, &top, label_style, clip, bounds);
             let _ = draw_text(
                 f,
@@ -371,41 +421,22 @@ fn render_axes(
 
         let label_style = to_cell_style(node.style.patch(node.axis_style).patch(node.x_axis.style));
 
-        if node.x_axis.tick_labels.is_empty() {
-            let start = node.viewport_start;
-            let end = if node.output.sample_count == 0 {
-                start
-            } else {
-                start + node.output.sample_count.saturating_sub(1)
-            };
-            let _ = draw_text(
-                f,
-                plot_rect.x,
-                y,
-                &format!("{start}"),
-                label_style,
-                clip,
-                bounds,
-            );
-            let _ = draw_text(
-                f,
-                plot_rect
-                    .x
-                    .saturating_add(plot_rect.w as i16)
-                    .saturating_sub(end.to_string().len() as i16),
-                y,
-                &format!("{end}"),
-                label_style,
-                clip,
-                bounds,
-            );
-            return;
+        if let Some(title) = &node.x_axis.label {
+            let width = title.width().min(inner.w as usize) as u16;
+            let x = inner.x.saturating_add(((inner.w - width) / 2) as i16);
+            draw_text(f, x, y.saturating_add(1), title, label_style, clip, bounds);
         }
-
+        let numeric;
+        let labels = if node.x_axis.tick_labels.is_empty() {
+            numeric = x_endpoints(node);
+            &numeric[..]
+        } else {
+            &node.x_axis.tick_labels
+        };
         let right_edge = plot_rect.x.saturating_add(plot_rect.w as i16);
         let mut next_free = plot_rect.x;
-        for (label, offset) in tick_positions(&node.x_axis.tick_labels, plot_rect.w) {
-            let width = label.chars().count() as i16;
+        for (label, offset) in tick_positions(labels, plot_rect.w) {
+            let width = label.width().min(i16::MAX as usize) as i16;
             let centre = plot_rect.x.saturating_add(offset);
             // Anchor the ends flush so the axis reads edge to edge, centre the rest.
             let x = if offset == 0 {
@@ -425,6 +456,36 @@ fn render_axes(
             next_free = draw_text(f, x, y, label, label_style, clip, bounds).saturating_add(1);
         }
     }
+}
+
+/// Windowing samples the full domain. A single sample sits at its low end.
+fn x_endpoints(node: &ChartNode) -> Vec<Arc<str>> {
+    let count = node.output.sample_count;
+    if count == 0 {
+        return Vec::new();
+    }
+    let label = |index: usize| -> Arc<str> {
+        let domain = node.x_axis.min.zip(node.x_axis.max);
+        let value = if let Some((lo, hi)) = domain {
+            let fraction = index as f64 / node.output.full_count.saturating_sub(1).max(1) as f64;
+            lo * (1.0 - fraction) + hi * fraction
+        } else {
+            index as f64
+        };
+        if let Some(digits) = node.x_axis.precision {
+            NumberFormat::fixed(digits).text(value).into()
+        } else if domain.is_some() {
+            let text = NumberFormat::fixed(6).text(value);
+            text.trim_end_matches('0').trim_end_matches('.').into()
+        } else {
+            index.to_string().into()
+        }
+    };
+    let mut labels = vec![label(node.viewport_start)];
+    if count > 1 {
+        labels.push(label(node.viewport_start + count - 1));
+    }
+    labels
 }
 
 /// Pair each label with its cell offset from the low end of a `span`-wide axis.
@@ -499,9 +560,19 @@ fn draw_text(
     clip: &ClipBounds,
     bounds: &ClipBounds,
 ) -> i16 {
-    for ch in text.chars() {
-        draw_char(f, x, y, ch, style, clip, bounds);
-        x = x.saturating_add(1);
+    for g in unicode_segmentation::UnicodeSegmentation::graphemes(text, true) {
+        let width = g.width() as i16;
+        let last = i32::from(x) + i32::from(width) - 1;
+        if width > 0
+            && clip.contains(x.into(), y.into())
+            && bounds.contains(x.into(), y.into())
+            && clip.contains(last, y.into())
+            && bounds.contains(last, y.into())
+        {
+            f.buffer_mut()
+                .set_stringn(x as u16, y as u16, g, width as usize, style);
+        }
+        x = x.saturating_add(width);
     }
     x
 }

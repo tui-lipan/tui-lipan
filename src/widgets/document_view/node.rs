@@ -19,8 +19,6 @@ use crate::widgets::context_menu::ContextMenuHit;
 /// modules.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ContentLayout {
-    /// Whether the horizontal scrollbar overlaps the border (Integrated style).
-    pub h_scrollbar_over_border: bool,
     /// X origin of the content area (after gutter).
     pub content_x: i16,
     /// Y origin of the content area (same as `inner.y`).
@@ -56,6 +54,11 @@ pub(crate) enum VisualLineKind {
         /// Source whitespace skipped at the wrap point that ends the previous row.
         /// It is not rendered, but copy restores it across the soft break.
         wrap_gap: Option<Arc<str>>,
+    },
+    /// Non-text continuation of an image link on the same source line.
+    ImageRow {
+        preview: Rc<super::media::Preview>,
+        row: u16,
     },
     /// A table row rendered with box-drawing.
     TableRow {
@@ -143,6 +146,7 @@ pub(crate) enum CodeBlockChromeKind {
 /// A link's range on one visual row, with what holds for the whole link it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct VisualLink {
+    pub is_image: bool,
     /// Start byte offset (inclusive) in the row text.
     pub start: usize,
     /// End byte offset (exclusive) in the row text.
@@ -267,14 +271,20 @@ pub(crate) struct VisualCache {
     previous: Option<Box<VisualCacheEntry>>,
 }
 
+impl VisualLineKind {
+    pub(crate) fn is_chrome(&self) -> bool {
+        matches!(self, Self::CodeBlockChrome { .. } | Self::ImageRow { .. })
+    }
+}
+
 impl VisualCache {
     /// Byte offset of the `\n` that follows visual row `index` in `flat_text`.
     ///
-    /// `None` for rows that add no newline: code-block chrome, diagram rows
+    /// `None` for rows that add no newline: previews, code-block chrome, diagram rows
     /// continued on the next row, and the final content row.
     pub(crate) fn newline_after(&self, index: usize) -> Option<usize> {
         let line = self.lines.get(index)?;
-        if matches!(line.kind, VisualLineKind::CodeBlockChrome { .. }) {
+        if line.kind.is_chrome() {
             return None;
         }
         let line_end = self
@@ -341,6 +351,7 @@ pub(crate) struct DocumentViewNode {
     pub value: Arc<str>,
     pub content_type: Option<Arc<str>>,
     pub formatter: Option<Rc<dyn super::ContentFormatter>>,
+    pub image_resolver: Option<super::DocumentImageResolver>,
 
     // ── Layout ───────────────────────────────────────────────────────────
     pub wrap: bool,
@@ -663,6 +674,9 @@ impl DocumentViewNode {
             rel_x.saturating_add(self.h_scroll_offset)
         };
         let link = self.visual_cache.lines.get(visual_idx).and_then(|vline| {
+            if let VisualLineKind::ImageRow { preview, .. } = &vline.kind {
+                return (visual_col < usize::from(preview.width)).then(|| preview.url.clone());
+            }
             let text = self.visual_cache.line_texts.get(visual_idx)?;
             let byte = document_view_byte_in_line_from_visual_col(text.as_ref(), vline, visual_col);
             let links = match &vline.kind {
@@ -699,6 +713,15 @@ impl DocumentViewNode {
         let h_scroll = if self.wrap { 0 } else { self.h_scroll_offset };
         let visual_col = (x.saturating_sub(cl.content_x) as usize).saturating_add(h_scroll);
         let (part, text, start_col, end_col) = match &vline.kind {
+            VisualLineKind::ImageRow { preview, .. } => (
+                HintPart::Link {
+                    source_line: vline.source_line,
+                    origin: preview.origin,
+                },
+                preview.url.clone(),
+                0,
+                usize::from(preview.width),
+            ),
             VisualLineKind::CodeBlockChrome {
                 kind:
                     CodeBlockChromeKind::Header {
@@ -758,14 +781,26 @@ impl DocumentViewNode {
             .saturating_sub(h_scroll as i32);
         let left = left.max(i32::from(content.x));
         let right = right.min(i32::from(content.x) + i32::from(content.w));
+        let (top, height) = if let VisualLineKind::ImageRow { preview, row } = &vline.kind {
+            let top = y.saturating_sub_unsigned(*row);
+            let visible = Rect {
+                y: top,
+                h: preview.height,
+                ..content
+            }
+            .intersection(&content);
+            (visible.y, visible.h)
+        } else {
+            (y, 1)
+        };
         Some(DocumentHoverHint {
             part,
             text,
             area: Rect {
                 x: (left - i32::from(rect.x)) as i16,
-                y: y.saturating_sub(rect.y),
+                y: top.saturating_sub(rect.y),
                 w: right.saturating_sub(left).max(0) as u16,
-                h: 1,
+                h: height,
             },
         })
     }
@@ -877,7 +912,6 @@ impl DocumentViewNode {
         let content_y = inner.y;
 
         ContentLayout {
-            h_scrollbar_over_border,
             content_x,
             content_y,
             content_width,
@@ -892,6 +926,7 @@ impl From<DocumentView> for DocumentViewNode {
             value: dv.value,
             content_type: dv.content_type,
             formatter: dv.formatter,
+            image_resolver: dv.image_resolver,
             wrap: dv.wrap,
             line_numbers: dv.line_numbers,
             min_line_number_width: dv.min_line_number_width,
@@ -1204,6 +1239,7 @@ fn merge_visual_line_spans(line: &mut DocumentVisualLine) {
         }
         VisualLineKind::TableBorder { .. }
         | VisualLineKind::HorizontalRule
+        | VisualLineKind::ImageRow { .. }
         | VisualLineKind::CodeBlockChrome { .. } => {}
     }
 }
@@ -2203,6 +2239,7 @@ fn visual_links(fl: &FormattedLine) -> Vec<VisualLink> {
     fl.links
         .iter()
         .map(|link| VisualLink {
+            is_image: link.is_image,
             start: link.start,
             end: link.end,
             url: link.url.clone(),
@@ -2224,6 +2261,7 @@ pub(crate) fn build_visual_text_index(
     let mut line_lengths = Vec::with_capacity(lines.len());
     let mut flat = String::new();
     let mut active_diagram_start: Option<(usize, usize)> = None;
+    let last_content = lines.iter().rposition(|line| !line.kind.is_chrome());
 
     for (i, line) in lines.iter().enumerate() {
         let text = match &line.kind {
@@ -2236,7 +2274,7 @@ pub(crate) fn build_visual_text_index(
             | VisualLineKind::BlockQuoteLine { spans, .. } => shared_span_text(spans),
             _ => Arc::from(visual_line_plain_text(line, hr_width)),
         };
-        let is_code_chrome = matches!(line.kind, VisualLineKind::CodeBlockChrome { .. });
+        let is_chrome = line.kind.is_chrome();
         let is_diagram_row = matches!(line.kind, VisualLineKind::DiagramRow { .. });
         let is_diagram_continuation = is_diagram_row
             && i > 0
@@ -2257,7 +2295,7 @@ pub(crate) fn build_visual_text_index(
             start
         };
         let len = text.len();
-        if !is_diagram_continuation && !is_code_chrome {
+        if !is_diagram_continuation && !is_chrome {
             flat.push_str(&text);
         }
         let next_is_diagram_continuation = lines.get(i + 1).is_some_and(|next| {
@@ -2265,11 +2303,8 @@ pub(crate) fn build_visual_text_index(
                 && next.source_line == line.source_line
                 && matches!(next.kind, VisualLineKind::DiagramRow { .. })
         });
-        let has_later_non_chrome = lines.get(i + 1..).is_some_and(|rest| {
-            rest.iter()
-                .any(|later| !matches!(later.kind, VisualLineKind::CodeBlockChrome { .. }))
-        });
-        if !is_code_chrome && !next_is_diagram_continuation && has_later_non_chrome {
+        let has_later_non_chrome = last_content.is_some_and(|last| i < last);
+        if !is_chrome && !next_is_diagram_continuation && has_later_non_chrome {
             flat.push('\n');
         }
         line_starts.push(start);
@@ -2414,7 +2449,7 @@ pub(crate) fn visual_line_plain_text(vline: &DocumentVisualLine, hr_width: u16) 
         VisualLineKind::CodeLine { spans, .. } => {
             spans.iter().map(|span| span.content.as_ref()).collect()
         }
-        VisualLineKind::CodeBlockChrome { .. } => String::new(),
+        VisualLineKind::ImageRow { .. } | VisualLineKind::CodeBlockChrome { .. } => String::new(),
         VisualLineKind::BlockQuoteLine { spans, .. } => {
             spans.iter().map(|span| span.content.as_ref()).collect()
         }

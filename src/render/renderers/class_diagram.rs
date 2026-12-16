@@ -14,6 +14,8 @@ pub(crate) fn render_class_diagram(
         rect,
         clip_rect,
         SimpleDiagramRenderCtx {
+            focus: None,
+            row_styles: None,
             style: node.style,
             padding: node.padding,
             node_padding: node.node_padding,

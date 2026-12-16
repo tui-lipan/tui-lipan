@@ -164,6 +164,20 @@ impl TableNode {
         )
     }
 
+    pub(crate) fn body_rect(&self, rect: Rect) -> Rect {
+        let inner = rect.inner(self.border, self.padding);
+        let header = super::table_header_reserved_height(
+            self.header.as_ref(),
+            self.rows.len(),
+            self.row_gap,
+        );
+        Rect {
+            y: inner.y.saturating_add_unsigned(header),
+            h: inner.h.saturating_sub(header),
+            ..inner
+        }
+    }
+
     pub(crate) fn content_rect(&self, rect: Rect, parent_border_x: Option<i16>) -> Rect {
         crate::utils::scrollbar::vertical_scrollbar_content_rect(
             rect.inner(self.border, self.padding),
@@ -309,23 +323,8 @@ impl WidgetNode for TableNode {
             return Vec::new();
         }
 
-        let inner = rect.inner(self.border, self.padding);
-        if inner.w == 0 || inner.h == 0 {
-            return Vec::new();
-        }
-
-        let header_h = crate::widgets::table::table_header_reserved_height(
-            self.header.as_ref(),
-            self.rows.len(),
-            self.row_gap,
-        );
-        let header_h_i16 = header_h.min(i16::MAX as u16) as i16;
-        let scrollbar_inner = Rect {
-            y: inner.y.saturating_add(header_h_i16),
-            h: inner.h.saturating_sub(header_h),
-            ..inner
-        };
-        if scrollbar_inner.h == 0 {
+        let scrollbar_inner = self.body_rect(rect);
+        if scrollbar_inner.is_empty() {
             return Vec::new();
         }
 

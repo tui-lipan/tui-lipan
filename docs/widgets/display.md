@@ -11,8 +11,9 @@ Renders styled text.
 | Prop | Type | Description |
 |------|------|-------------|
 | `content` | `impl Into<String>` | **Constructor** - text content |
-| `spans` | `impl IntoIterator<Item = Span>` | Construct from styled spans |
+| `from_spans` | `impl IntoIterator<Item = Span>` | Construct from styled spans |
 | `from_source` | `TextSource` | Construct a live label, defaulting to flexible width and one-row height |
+| `from_source_auto` | `TextSource` | Live label measured from current content on both axes |
 | `from_ansi` | `&str` | Construct from ANSI-escaped string (SGR sequences → styled spans) |
 | `style` | `Style` | Text style |
 | `overflow` | `Overflow` | Choose clipping, ellipsis, or wrapping |
@@ -86,6 +87,22 @@ source.set([Span::new("Working")]);
 // Return Update::paint(), or Update::terminal_paint() when only live sources changed.
 ```
 
+For a changing description, let the label measure its current spans. Return
+`Update::render()` so wrapping and the position of following siblings change
+together. A retained label reads the latest source during measurement.
+
+```rust
+// In view()
+Text::from_source_auto(ctx.state.description.clone()).overflow(Overflow::Wrap)
+
+// In update()
+if ctx.state.description.set([Span::new("Ready\nThree files changed")]) {
+    Update::render()
+} else {
+    Update::none()
+}
+```
+
 The debug paint guard permits content updates from the same source when both dimensions are
 independent of content. Changing the source binding, base style, overflow, or sizing still requires
 reconciliation; content-sized labels still require layout.
@@ -108,6 +125,7 @@ display content differs from source text.
 | `value` | `impl Into<Arc<str>>` | **Constructor** - source text |
 | `content_type` | `Arc<str>` | Optional formatter hint (`"markdown"`, etc.) |
 | `formatter` | `impl ContentFormatter` | Custom formatting strategy for the whole document |
+| `image_resolver` | `DocumentImageResolver` | Opt into still previews below image links. Decoding requires `image` |
 | `code_syntax_strategy` | `impl TextAreaColorStrategy` | Highlight code blocks with `syntax-lipan` or `syntax-syntect` |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
@@ -179,11 +197,47 @@ When using `DocumentView::markdown()`, default heading/link/code/table styling i
 derived from `Theme::document`. Use `.doc_styles(...)` or a custom
 `MarkdownFormatter::styles(...)` only when you want local overrides.
 
-Markdown images cannot be drawn inline, so `![alt](src)` renders as a link to
-`src` labelled `alt` (or `src` itself when the alt text is empty). A click
-reports `src` in `DocumentClickEvent::link`; `callbacks::open_document_link()`
-opens only `http`, `https` and `mailto` links, so a local path is left
-to the app.
+### Image links and previews
+
+Markdown `![alt](src)` displays a clickable label. An empty label displays `src`.
+With the optional `image` feature, a resolver can also supply a preview directly below
+the line. Wrapped labels keep one preview. Its rows point to the label's source line
+and clicking either reports the same [document event](../events.md#documentclickevent).
+Selection and copy include the label once. The image contributes no extra text or newlines.
+
+This helper uses `markdown` and works with or without `image`.
+
+```rust
+use tui_lipan::{DocumentImage, DocumentImageResolver, DocumentView};
+
+fn article(bytes: &'static [u8]) -> DocumentView {
+    let icon = DocumentImage::from_bytes(bytes).map(|p| p.max_size((20, 10)));
+    let catalog = DocumentImageResolver::new(move |url| match url {
+        "asset:icon" => icon.clone(),
+        _ => None,
+    });
+    DocumentView::new("![App icon](asset:icon)").markdown().image_resolver(catalog)
+}
+```
+
+- Decode small trusted assets once. `from_bytes` returns `None` on decode failure or in
+  a build without `image`, including wasm32. The document never opens paths or fetches URLs.
+  Leave unknown or pending destinations unresolved to keep the link alone.
+- Keep a clone of the resolver in app state. Layout can call it during measurement and
+  reconciliation. Replace the resolver when the catalog changes so cached geometry updates.
+  Use a command for external I/O. Only pass trusted bytes to the decoder.
+- `max_size((columns, rows))` defaults to `(48, 12)`. Zero hides the preview.
+  The available text width excludes padding, gutters and scrollbar space. Hosted frames
+  carry pixel placements. Cell captures and inline mode use colored half blocks.
+- Custom formatters can call `FormattedLine::image_link(byte_range, destination)` on a
+  styled label in both formatting passes. Tables and literal code retain their existing
+  cell and code rendering. Use the standalone `Image` widget for animated media.
+
+Try `cargo run --example rich_document --features markdown,image`. Press `p` to toggle
+previews. Remove `image` to exercise the link-only build, where `p` toggles line numbers.
+`callbacks::open_document_link()` opens only HTTP, HTTPS and mailto destinations.
+
+### Markdown formatting
 
 With feature `markdown`, you can use `MarkdownFormatter`:
 
@@ -418,6 +472,8 @@ Renders ASCII art as text lines, cell grids, or multi-frame sprite sheets.
 
 ### Constructors
 
+Builder fragments for each input mode follow.
+
 ```rust
 // Line-based content
 AsciiCanvas::new(["Line 1", "Line 2"])
@@ -429,7 +485,10 @@ AsciiCanvas::from_cells(width, height, cells)
 AsciiCanvas::blank(width, height)
 
 // Generated grid
-AsciiCanvas::with_cell_fn(width, height, |x, y| AsciiCanvasCell { ch, fg, bg })
+AsciiCanvas::with_cell_fn(6, 3, |x, y| {
+    let ch = if x == y { '*' } else { '.' };
+    tui_lipan::AsciiCell::new(ch).style(Style::new().fg(Color::Cyan))
+})
 
 // Multi-frame sprite sheet
 AsciiCanvas::from_sequence(Arc::new(frame_sequence))
@@ -437,15 +496,27 @@ AsciiCanvas::from_sequence(Arc::new(frame_sequence))
 
 ### Frame Sequence API
 
-```rust
-let seq = Arc::new(FrameSequence::from_json(&json_str).unwrap());
+`FrameSequence::from_json` reads ASCII Motion content, color maps, tags and frame
+durations. Use `.frame(index)` or `.frame_by_tag(key, value)` for a static pose.
+For automatic playback, share an `Arc<FrameSequence>` across renders and choose
+[`AsciiPlayback`](../enums.md#asciiplayback). The first frame sets the natural size,
+so give all frames the same grid dimensions.
 
-let canvas = AsciiCanvas::from_sequence(seq.clone())
-    .frame(0)                            // Select frame by index
-    // or: .frame_by_tag("key", "value") // Select frame by tag
+```rust
+use std::sync::Arc;
+use tui_lipan::{AsciiCanvas, AsciiPlayback, FrameSequence};
+
+fn activity(sequence: Arc<FrameSequence>) -> AsciiCanvas {
+    AsciiCanvas::from_sequence(sequence)
+        .frame_by_tag("direction", "left")
+        .playback(AsciiPlayback::Loop)
+}
 ```
 
-`FrameSequence::from_json()` parses ASCII Motion export format. Supports `foreground` and `background` color maps.
+The app clock starts on the first paint. Changing the sequence, starting frame or
+mode restarts playback. Restyling and resizing preserve elapsed time. The app can
+still inspect the chosen starting pose with `resolved_cells()`. See the animated
+header in `examples/rich_document.rs`.
 
 ### Color Remapping
 
@@ -473,6 +544,8 @@ Per-channel maps take precedence over the unified map for their respective chann
 | Prop | Type | Description |
 |------|------|-------------|
 | `lines` | `Vec<String>` | **Constructor** - line-based content |
+| `frame` | `usize` | Selected frame or start of playback |
+| `playback` | `AsciiPlayback` | `Manual` (default), `Once` or `Loop` for sequences |
 | `style` | `Style` | Base style |
 | `background` | `Style` | Background-only style |
 | `color_map` | `Vec<(Color, Color)>` | Unified fg+bg remap |
@@ -501,6 +574,16 @@ Large text rendered with ASCII or pixel fonts.
 
 `BigText::new()` creates an empty auto-sized widget; set content with `.text(...)`.
 It does not expose `width` or `height` builder setters.
+
+| Final builder | Returns | Behavior |
+|---|---|---|
+| `plain_fallback()` | `Element` | Use a single styled line when the art exceeds the allocated width |
+
+Use `BigText::new().text("Status").font(BigFont::Small).plain_fallback()`
+for a responsive heading. The fallback keeps the base and span styles, omits
+the shadow and gradient, and uses an ellipsis if the label still overflows.
+The full heading remains accessible. Widening the pane restores the art and
+its measured height. By default oversized art clips.
 
 **FIGlet fonts**: `Standard`, `Slant`, `Bloody`, `Colossal`, `Roman`, `SubZero`, `Poison`, `Nancyj`, `SmallPoison`, `DosRebel`, `AnsiShadow`, `Small`, `CustomFiglet`
 
@@ -550,7 +633,8 @@ credentials, TOTP enrollment secrets, or a link the user wants on another screen
 | `dark` | `Color` | Dark module color (default: `Color::Black`) |
 | `light` | `Color` | Light module color (default: `Color::White`) |
 | `invert` | | Swap `dark` and `light` |
-| `fallback` | `impl IntoElement` | Rendered when the payload exceeds QR capacity |
+| `fit_within` | `(u16, u16)` | Optional available columns and rows, including the quiet zone |
+| `fallback` | `impl IntoElement` | Rendered on encoding failure or when the symbol exceeds the supplied budget |
 
 Two read-only helpers report the symbol's fixed geometry: `module_count()` gives
 the symbol width in modules, and `size()` gives the `(width, height)` cell
@@ -570,23 +654,23 @@ scanners reject. Both modes correct for this and differ only in module size:
 
 | Mode | Footprint for `n` modules | Notes |
 |------|---------------------------|-------|
-| `HalfBlock` | `n` x `n / 2` cells | Compact. Two module rows per cell row via `▀ ▄ █` |
+| `HalfBlock` | `n` x `ceil(n / 2)` cells | Compact. Two module rows per cell row via `▀ ▄ █` |
 | `Wide` | `2n` x `n` cells | Twice the physical size, reads better on low-resolution cameras |
 
 ### Sizing
 
-Unlike every other widget, a QR symbol cannot reflow - its size is fixed by the
-payload length and error correction level. A clipped symbol still *looks* like a
-QR code but will not scan, so check `size()` against the viewport and substitute
-a fallback when the terminal is too small:
+Pass the inner cell budget to `fit_within` on each resize. Subtract any padding,
+borders and space used by siblings. The builder checks both axes after applying
+all options, and falls back to empty space if no fallback was supplied. Omitting
+the budget preserves the previous encoding-only fallback. A larger declared
+budget than the actual allocation can still clip the symbol.
 
 ```rust
-let qr = QrCode::new("https://tui-lipan.dev");
-let viewport = ctx.viewport();
+use tui_lipan::{QrCode, Text};
 
-match qr.size() {
-    Some((w, h)) if w <= viewport.w && h <= viewport.h => qr.into(),
-    _ => Text::new("https://tui-lipan.dev").into(),
+fn handoff(room: (u16, u16)) -> QrCode {
+    let url = "https://tui-lipan.dev";
+    QrCode::new(url).fit_within(room).fallback(Text::new(url))
 }
 ```
 
@@ -604,7 +688,7 @@ See `cargo run --example qr_code --features qr-code`.
 
 Protocol-aware image rendering.
 
-The default `image` feature enables PNG, JPEG, GIF, and WebP codecs to keep app
+The optional `image` feature enables PNG, JPEG, GIF, and WebP codecs to keep app
 binary size modest. Add `image-full-formats` if your app needs the broader
 `image` crate default codec set, such as AVIF, BMP, DDS, EXR, HDR, ICO, PNM,
 QOI, TGA, or TIFF.
@@ -621,10 +705,10 @@ Otherwise, pixels with alpha below 128 stay transparent and the rest are opaque.
 | `fit` | `ImageFit` | `Contain` (default), `Crop`, `Scale`, `Cover` |
 | `protocol` | `ImageProtocol` | `Auto`, `Kitty`, `Iterm2`, `Sixel`, `Halfblocks` |
 | `style` | `Style` | Container style |
-| `alt` | `String` | Alt text shown when protocol fails |
+| `alt` | `impl Into<Arc<str>>` | Fallback text and default accessible name. An explicit `semantic_name` takes precedence |
 | `playback` | `ImagePlayback` | `Playing`, `Paused` |
 | `repeat` | `ImageRepeat` | `Loop`, `Once` |
-| `speed_percent` | `u32` | Animation speed percentage |
+| `speed_percent` | `u16` | Animation speed percentage |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 
@@ -712,35 +796,37 @@ Minimal inline chart for time-series data.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `data` | `Arc<[u64]>` / `data_arc` | **Constructor** - data points (`data(...)` collects into `Arc`; prefer `data_arc` when sharing) |
+| `data` | `impl IntoIterator<Item = u64>` | **Constructor** for integer samples. Use `data_arc(Arc<[u64]>)` for shared data |
+| `from_f64` | `impl IntoIterator<Item = f64>` | **Constructor** for signed or fractional samples, scaled to their full extent |
+| `from_f64_range` | `(impl IntoIterator<Item = f64>, f64, f64)` | **Constructor** with fixed lower and upper bounds |
 | `variant` | `SparklineVariant` | `Bars` (default), `Braille`, `Line` |
-| `min` | `Option<u64>` | Data minimum (auto if None) |
-| `max` | `Option<u64>` | Data maximum (auto if None) |
-| `chart_height` | `u16` | Multi-row height for Bars/Braille/Line |
-| `mirror_x` | `bool` | Reverse sample order (time axis) |
-| `mirror_y` | `bool` | Flip vertical direction |
-| `max_points` | `Option<usize>` | Cap rendered width (enables downsampling) |
+| `min` / `max` | `u64` | Lower and upper bounds in integer units |
+| `chart_height` | `u16` | Multi-row height for all variants |
+| `mirror_x` / `mirror_y` | `bool` | Reverse samples or flip the vertical direction |
+| `max_points` | `usize` | Cap the sample count by downsampling |
 | `aggregation` | `SparklineAggregation` | `Average`, `Min`, `Max`, `First`, `Last` |
-| `zero_policy` | `SparklineZeroPolicy` | `MinGlyph` for baseline on zeros |
-| `gradient` | `ColorGradient` | Map values → RGB colors |
-| `height_gradient` | `ColorGradient` | Map row position → RGB colors |
-| `gradient_range` | `GradientRange` | Normalize gradient range |
+| `zero_policy` | `SparklineZeroPolicy` | `MinGlyph` for a visible baseline at zero |
+| `gradient` / `height_gradient` | `ColorGradient` | Map values or row positions to colors |
+| `gradient_range` | `(u64, u64)` | Gradient range in integer units |
 | `style` | `Style` | Base style |
-| `rising_style` | `Style` | Style for rising values |
-| `falling_style` | `Style` | Style for falling values |
-| `overflow` | `Overflow` | Default: `Ellipsis`; use `ClipStart` for live charts |
-| `width` | `Length` | Width |
-| `height` | `Length` | Height |
+| `rising_style` / `falling_style` / `flat_style` / `turn_style` | `Style` | Styles for each trend |
+| `overflow` | `Overflow` | Default `Auto`. With flexible width, `ClipStart` and `Auto` retain the latest samples, `Wrap` downsamples the whole buffer |
+| `width` / `height` | `Length` | Widget dimensions |
+
+The floating-point constructors omit non-finite samples. They map the finite
+range to integer units from 0 to 2⁵² before downsampling. Values outside a
+fixed range saturate at its edges. The zero policy applies to the low end
+of that range. For a live graph, use a fixed range so the same value keeps
+the same height and color across updates.
 
 ```rust
-Sparkline::new(metrics.clone())
+use tui_lipan::prelude::*;
+
+let trend = Sparkline::from_f64_range([-0.5, 0.25, 0.0, 0.75], -1.0, 1.0)
     .variant(SparklineVariant::Braille)
     .chart_height(4)
-    .overflow(Overflow::ClipStart)   // Keep newest data visible
-    .gradient(ColorGradient::new(vec![
-        (0.0, Color::Green),
-        (1.0, Color::Red),
-    ]))
+    .overflow(Overflow::ClipStart)
+    .gradient(ColorGradient::new(Color::Green, Color::Red));
 ```
 
 ---
@@ -758,13 +844,13 @@ grid, and `Bars` draws vertical columns. Custom `point_char` and `line_char` app
 | `x_axis` | `ChartAxis` | X axis configuration |
 | `y_axis` | `ChartAxis` | Y axis configuration |
 | `thresholds` | `Vec<ChartThreshold>` | Horizontal threshold lines |
-| `viewport_start` | `Option<usize>` | Start sample index for zoom |
+| `viewport_start` | `usize` | Start sample index for zoom |
 | `viewport_len` | `Option<usize>` | Number of samples to show |
 | `show_legend` | `bool` | Show series legend |
 | `show_grid` | `bool` | Show background grid |
 | `legend_style` | `Style` | Legend style |
 | `grid_style` | `Style` | Grid style |
-| `legend_separator` | `char` | Legend entry separator |
+| `legend_separator` | `impl Into<Arc<str>>` | Legend entry separator |
 | `border` | `bool` | Draw border |
 | `border_style` | `BorderStyle` | Border appearance |
 | `padding` | `impl Into<Padding>` | Inner padding |
@@ -772,30 +858,58 @@ grid, and `Bars` draws vertical columns. Custom `point_char` and `line_char` app
 | `height` | `Length` | Height |
 
 ```rust
+use tui_lipan::prelude::*;
 use tui_lipan::ChartThreshold;
 
-let series = ChartSeries::new("CPU", cpu_data)
+let series = ChartSeries::new("CPU", [20.0, 80.0, 92.0, 51.0, 39.0])
     .mode(ChartSeriesMode::Braille)
     .style(Style::new().fg(Color::Cyan));
 
-Chart::new()
-    .series(vec![series])
+let chart = Chart::new()
+    .series([series])
+    .x_axis(ChartAxis::new().label("Time").range(100.0, 200.0))
+    .y_axis(ChartAxis::new().label("CPU %").precision(1))
+    .viewport_start(1)
+    .viewport_len(Some(3))
     .show_legend(true)
     .show_grid(true)
-    .thresholds(vec![ChartThreshold::new(80.0).style(Style::new().fg(Color::Red))])
+    .thresholds([ChartThreshold::new(80.0).style(Style::new().fg(Color::Red))]);
 ```
+
+### Domain and axis labels
+
+All series share the sample indices of the longest series. A shorter series
+ends at its own last index. NaN and infinite samples leave gaps in lines,
+Braille traces and bars. To keep independent horizontal scales, use separate
+charts. The X range maps the first and last indices before windowing. With
+five samples and `range(100.0, 200.0)`, a viewport starting at 1 with length
+3 spans 125 through 175. An empty window has no numeric X labels and a single
+sample has one. The Y range defaults to the finite values in the window.
+
+| `ChartAxis` prop | Type | Description |
+|---|---|---|
+| `show` | `bool` | Show the axis and its labels |
+| `label` | `impl Into<Arc<str>>` | Axis title. Reserve one extra row per title, above the plot for Y and below the ticks for X |
+| `range` | `(f64, f64)` | Low and high values across the full domain |
+| `precision` | `u8` | Fixed decimal places, capped at 15. Y defaults to two places and X trims trailing zeros |
+| `ticks` | `u16` | Grid tick count |
+| `tick_labels` | `impl IntoIterator<Item = impl Into<Arc<str>>>` | Replace numeric labels across the visible window |
+| `style` | `Style` | Label style |
 
 ### Axis tick labels
 
-An axis labels its ends with sample indices by default (`0` … `59`). When the samples stand for
+The X axis labels its ends with sample indices by default (`0` … `59`). When the samples stand for
 something else — clock times, dates, bucket names — pass the labels explicitly:
 
 ```rust
-Chart::new()
-    .series(vec![series])
+use tui_lipan::prelude::*;
+
+let series = ChartSeries::new("CPU", [20.0, 80.0, 92.0, 51.0, 39.0]);
+let chart = Chart::new()
+    .series([series])
     .x_axis(ChartAxis::new().tick_labels([
         "22:40:00", "22:40:15", "22:40:30", "22:40:45", "22:40:59",
-    ]))
+    ]));
 ```
 
 Labels spread evenly across the axis: the first sits flush at the low end, the last flush at the
@@ -812,7 +926,9 @@ right-aligned in the axis gutter.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `data` | `Vec<Vec<f64>>` | **Constructor** - 2D matrix of values |
+| `data` | `impl IntoIterator<Item = impl IntoIterator<Item = f64>>` | **Constructor** for a matrix of values |
+| `from_shared` | `Arc<[Vec<f64>]>` | **Constructor** for a shared immutable matrix |
+| `precision` | `u8` | Fixed decimal places for cell and legend values, capped at 15 |
 | `row_labels` | `Vec<impl Into<Arc<str>>>` | Labels on the left side |
 | `column_labels` | `Vec<impl Into<Arc<str>>>` | Labels on top |
 | `gradient` | `ColorGradient` | Color gradient for value mapping |
@@ -835,6 +951,12 @@ right-aligned in the axis gutter.
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 
+With `show_values(true)` in background mode, a number wider than the cell
+displays `…`. Increase `cell_width` or reduce precision to show the number.
+A missing entry in a short row or a non-finite value displays `—` without a
+gradient color. Supply an explicit zero for a measured zero. Legend values
+are hidden when both labels and one swatch cannot fit.
+
 Use `HeatmapCellMode::Glyph(...)` when you want a repeated glyph texture with colored tile
 backgrounds, or `HeatmapCellMode::GlyphForeground(...)` when you want only the glyph colored and
 the background left untouched. Both glyph modes accept strings like `" "` as well as single
@@ -844,7 +966,8 @@ the heatmap grid and the legend itself, and `legend_width(HeatmapLegendWidth::Fu
 legend ignore the row-label gutter and stretch across the full inner width.
 
 ```rust
-use tui_lipan::{HeatmapCellMode, HeatmapLegendWidth};
+use tui_lipan::prelude::*;
+use tui_lipan::{Heatmap, HeatmapCellMode, HeatmapLegendWidth};
 
 let data = vec![
     vec![10.0, 25.0, 40.0, 55.0],
@@ -852,7 +975,7 @@ let data = vec![
     vec![30.0, 45.0, 60.0, 75.0],
 ];
 
-Heatmap::new(data)
+let heatmap = Heatmap::new(data)
     .row_labels(["Low", "Med", "High"])
     .column_labels(["Q1", "Q2", "Q3", "Q4"])
     .gradient(ColorGradient::new(Color::Rgb(60, 179, 113), Color::Rgb(226, 82, 87)))
@@ -864,5 +987,5 @@ Heatmap::new(data)
     .legend_spacing(1)
     .legend_width(HeatmapLegendWidth::Full)
     .show_legend(true)
-    .border(true)
+    .border(true);
 ```

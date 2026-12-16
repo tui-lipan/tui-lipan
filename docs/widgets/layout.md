@@ -58,16 +58,26 @@ Layout pitfall checklist:
 | `style` | `Style` | `Style::default()` | Container style |
 | `border` | `bool` | `false` | Draw border |
 | `border_style` | `BorderStyle` | `Plain` | Border appearance |
-| `focus_sizing` | `FocusSizing` | `None` | Accordion sizing behavior (includes `sticky: bool`, default `true`) |
+| `focus_sizing` | `FocusSizing` | `None` | Accordion sizing applies to VStack only. HStack accepts this setter but ignores accordion sizing |
 | `focus_scope` | `FocusScope` | `None` | Subtree traversal behavior (`None`, `Exclude`, or `Contain`) |
-| `tab_titles` | `Vec<String>` | Empty | Border-embedded tab titles |
+| `tab_titles` | `IntoIterator<Item = impl Into<RichText>>` | Empty | VStack top border labels |
+| `tab_variant` | `TabVariant` | Default | VStack tab appearance |
+| `title_prefix` | `impl Into<Arc<str>>` | None | VStack text before the tabs |
+| `inactive_tab_style` | `Style` | Default | Inactive VStack tab labels |
+| `on_tab_change` | `Callback<TabsEvent>` | None | VStack border tab click |
 | `active_tab` | `usize` | `0` | Active border tab index |
 | `active_tab_style` | `Style` | Inherited | Active border tab style |
 | `extend_active_tab_style` / `inherit_active_tab_style` | `Style` / `()` | N/A | Extend or inherit the selection theme role for the active border tab |
 | `width` | `Length` | `Flex(1)` | Requested width |
 | `height` | `Length` | `Flex(1)` | Requested height |
 
-**Accordion focus sizing:**
+**Border tabs belong to VStack.** Enable `.border(true)`, pass `.tab_titles(["Files", "Logs"])`
+and set `.active_tab(index)`. Handle `.on_tab_change(...)` by updating the index
+and choosing the body in the next view. The strip alone never swaps children.
+Bind the same action to keys or use `Tabs` for keyboard navigation.
+Use [Frame](#frame) for bottom tabs, grouped labels or decorations.
+
+**Accordion focus sizing**
 
 ```rust
 use tui_lipan::{FocusAccordion, FocusSizing};
@@ -102,12 +112,13 @@ Wrapping layout container for chip/tag-like content. `Flow` packs children left-
 |------|------|-------------|
 | `gap` | `u16` | Space between children on both axes |
 | `row_gap` | `u16` | Vertical gap between wrapped rows, independent of item `gap` |
+| `max_rows` | `u16` | Limit wrapped rows and show the omitted count (default unlimited, zero hides all items) |
 | `align` | `Align` | Cross-axis alignment for items inside each wrapped row |
 | `justify` | `Justify` | Main-axis distribution of items within each wrapped row |
 | `padding` | `Padding` | Inner padding around the content area |
 | `border` | `bool` | Draw a border around the container |
 | `border_style` | `BorderStyle` | Border style variant |
-| `children` | `Vec<Element>` | Child elements to place in flow order |
+| `children` | `impl IntoIterator<Item = Element>` | Child elements to place in flow order |
 | `style` | `Style` | Container style |
 | `width` | `Length` | Width override |
 | `height` | `Length` | Height override |
@@ -123,6 +134,15 @@ Flow::new()
         Text::new("layout").style(Style::new().bg(Color::Magenta).fg(Color::Black).bold()).into(),
     ])
 ```
+
+For a compact filter bar, use `Flow::new().gap(1).row_gap(0).max_rows(2)`.
+When another row would be needed, the last row gives up enough items for a
+`+N` label. The count includes those displaced items and excludes portals.
+If the count itself would be clipped, the marker shows `…` and keeps the full
+count as its accessible name. The limit counts
+rows of items, so a tall item can still occupy several terminal lines.
+Hidden items leave the focus and pointer routes. The marker is ordinary text.
+Provide a key or button to raise the limit for interactive filters.
 
 Use `Flow` for mixed-width chips, badges, and quick filters where the number of items is dynamic and row breaks must adapt to container resizing. In a bounded stack, an Auto wrapping Flow's wrap height is a floor unless you set `shrinkable(true)`: Flex and Px siblings shrink so every chip stays whole, stopping at a hard `min_height` / `min_width`. An explicit Px or Percent Flow height stays rigid.
 
@@ -145,8 +165,12 @@ Overlay container - children stack on top of each other. Each child is laid out 
 |------|------|-------------|
 | `style` | `Style` | Container style |
 | `passthrough` | `bool` | When `true`, pointer routing can fall through non-interactive layers to lower children that share the same bounds (foreground + background pattern). When `false`, only the topmost matching layer is traversed. |
-| `width` | `Length` | Width |
-| `height` | `Length` | Height |
+| `child` | `impl Into<Element>` | Append a layer |
+
+The parent assigns the shared rectangle. ZStack has no `width` or `height`
+setter. For a fixed overlay area use
+`Frame::new().border(false).width(Length::Px(30)).height(Length::Px(6)).child(layers)`.
+Each layer can still size its content inside that rectangle.
 
 Scrollbar zones follow the same layering policy as ordinary pointer targets: an interactive
 upper layer occludes a lower scrollbar, while a paint-only layer lets it through when
@@ -207,9 +231,20 @@ overlapped regions block lower windows while exposed regions of lower windows
 remain clickable. Use `passthrough(true)` for decorative overlays that should let
 misses fall through to lower children.
 
-`Canvas` is documented here because it is a layout primitive; see
-`examples/window_manager.rs` for a complete tiling/floating compositor-style
-example.
+Run `cargo run --example canvas_anchors` to see a footer stay at the lower
+right as a grid reflows above it. The root Canvas fills `ctx.viewport()`.
+For a nested Canvas use the size assigned to the pane. Clamp the desired
+size first, then subtract from the local edges on every resize.
+
+```rust
+let w = area.w.min(32);
+let h = area.h.min(1);
+let x = i16::try_from(area.w - w).unwrap_or(i16::MAX);
+let y = i16::try_from(area.h - h).unwrap_or(i16::MAX);
+Canvas::new().child_at(Rect { x, y, w, h }, Text::new("Ready"))
+```
+
+See `examples/window_manager.rs` for draggable floating panes.
 
 ---
 
@@ -292,15 +327,16 @@ over clickable labels.
 | `border_gradient` | `Option<ColorGradient>` | Horizontal RGB gradient for border glyphs in `BorderMergeMode::Replace`. Labels and merged borders retain their solid style. |
 | `join_frame` | `bool` | Draw junction caps when adjacent to another bordered Frame |
 | `active_tab` | `usize` | Active border tab index |
-| `tab_titles` | `Vec<String>` | Border-embedded tab titles |
+| `tab_titles` | `IntoIterator<Item = impl Into<RichText>>` | Border-embedded tab titles |
+| `on_tab_change` | `Callback<TabsEvent>` | Border tab click |
 | `tab_edge` | `TabEdge` | Which border draws the tabs: `Top` (default) or `Bottom` |
 | `active_tab_style` | `Style` | Active tab style |
 | `inactive_tab_style` | `Style` | Inactive tab style |
 | `focus_active_tab_style` | `Style` | Active tab when frame focused |
 | `focus_inactive_tab_style` | `Style` | Inactive tab when frame focused |
 | `compact` | `bool` | Single-line mode |
-| `decoration` | `FrameDecoration` | Single edge overlay |
-| `decorations` | `Vec<FrameDecoration>` | Multiple edge overlays |
+| `decoration` | `EdgeDecoration` | Append one edge decoration |
+| `decorations` | `Vec<EdgeDecoration>` | Replace all edge decorations |
 | `padding` | `impl Into<Padding>` | Inner padding |
 | `style` | `Style` | Container style |
 | `width` | `Length` | Width (default `Flex(1)`) |
@@ -332,7 +368,13 @@ frame has only one line and draws its tabs there whatever the edge says.
 
 **Horizontal caps**: `Frame::border_edges(BorderEdges::HorizontalCaps)` draws the top and bottom border rows with corner caps, but does not reserve left/right columns for content. Use it for lighter panel chrome when full vertical borders feel too heavy.
 
-**Edge decorations**: With `border: false`, `DecorationPlacement::Border` still draws on the frame body edge; the layout engine reserves those cells so children (and full-width list selection) do not paint over the decoration band.
+**Edge decorations** use `EdgeDecoration::new(Edge::Left)`. Set `.glyph(...)`,
+`.thickness(...)`, `.cap_start(...)` and `.cap_end(...)` on the decoration.
+The default placement is `DecorationPlacement::Border`. Use `Inside` to overlay
+the content edge after padding or `Outside` to reserve a band around the frame.
+Fixed frame dimensions include the outside band, leaving less room for content.
+
+With `border: false`, `DecorationPlacement::Border` still draws on the frame body edge; the layout engine reserves those cells so children (and full-width list selection) do not paint over the decoration band.
 
 Integrated scrollbars (`ScrollbarVariant::Integrated`) treat those bands like a drawn border: a **right** or **left** `Border` decoration is the vertical track; **bottom** or **top** is the horizontal track (e.g. `TextArea` with an integrated horizontal scrollbar inside a borderless framed panel).
 
@@ -347,11 +389,12 @@ horizontal and vertical gaps, row-major auto-flow for `.child(…)`, and `.cell`
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `columns` | `[Length]` | Column track list (default one `Auto` column if omitted) |
-| `rows` | `[Length]` | Row track list (default one `Auto` row if omitted) |
+| `columns` | `impl IntoIterator<Item = Length>` | Column track list (default one `Auto` column if omitted) |
+| `rows` | `impl IntoIterator<Item = Length>` | Row track list (default one `Auto` row if omitted) |
 | `gap` | `u16` | Sets both `gap_x` and `gap_y` |
 | `gap_x` / `column_gap` | `u16` | Horizontal gap between columns |
 | `gap_y` / `row_gap` | `u16` | Vertical gap between rows |
+| `auto_fit` | `u16` | Minimum column width for equal, responsive tracks |
 | `uniform_columns(n)` | `usize` | Shorthand for `n`× `Length::Auto` columns |
 | `padding` | `Padding` | Inner padding |
 | `align` / `justify` | `Align` / `Justify` | Child alignment within each cell |
@@ -364,9 +407,9 @@ Grid::new()
     .rows([Length::Auto, Length::Flex(1)])
     .gap_x(1)
     .gap_y(0)
-    .child(Text::new("auto-placed"))
-    .cell(1, 2, Text::new("explicit"))
     .cell_span(0, 0, 1, 3, Text::new("span"))
+    .cell(1, 2, Text::new("explicit"))
+    .child(Text::new("auto-placed"))
 
 // Builder order for span on the last auto-placed child:
 Grid::new()
@@ -374,7 +417,21 @@ Grid::new()
     .span(2, 1)
 ```
 
-See `examples/grid_basic.rs`.
+Use `Grid::new().auto_fit(16).gap_x(2).height(Length::Auto)` for a card grid.
+With 52 inner cells, three 16-cell cards and two gaps fit. At 51 cells there
+are two columns. Border and padding come out before fitting. Remaining cells
+are shared left to right. With fewer cards, columns collapse to the requested
+placements and spans. The minimum is at least one cell. Below that requested
+width a single track shrinks to fit. Without a width budget the grid measures
+one column at the minimum. The last call to `auto_fit`, `columns` or
+`uniform_columns` determines the column policy.
+
+Items claim cells in declaration order. A conflicting or out-of-range explicit
+placement falls back to the first free row-major position that fits its span.
+Column spans clamp to the column count. Place reserved cells first to keep
+auto-placed items from occupying them. Extra rows use `Length::Auto`.
+
+See `examples/grid_basic.rs` and `examples/canvas_anchors.rs`.
 
 ---
 
@@ -384,14 +441,15 @@ Scrollable container with optional scrollbar.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `offset` | `Option<usize>` | Controlled scroll offset |
+| `offset` | `usize` | Controlled scroll offset |
+| `scroll_state_key` | `impl Into<Key>` | Persist the scroll anchor across remounts |
 | `reveal_horizontal_range` | `(usize, usize)` | Minimally pan to reveal a half-open horizontal content range; reapplies when the range or viewport width changes |
-| `scroll_request` | `Option<ScrollRequest>` | One-shot relative scroll request (`lines`, page fractions, top, bottom) |
-| `scroll_to` | `Option<ScrollTarget>` | Semantic target (`Top`, `Bottom`, `Key`, or `KeyOffset`) resolved each layout |
-| `reveal_key` | `Key` | Reveal a keyed child with minimal scrolling; already visible children stay in place |
+| `scroll_request` | `ScrollRequest` | One-shot relative scroll request (`lines`, page fractions, top, bottom) |
+| `scroll_to` | `ScrollTarget` | Semantic target (`Top`, `Bottom`, `Key`, or `KeyOffset`) resolved each layout |
+| `reveal_key` | `impl Into<Key>` | Reveal a keyed child with minimal scrolling; already visible children stay in place |
 | `reveal_margin` | `usize` | Rows of context `reveal_key` keeps beside the child, at most, like a List cursor: none in viewports of two rows or fewer, one up to six (default `0`) |
-| `scroll_to_key` | `Option<Key>` | Convenience wrapper for `ScrollTarget::Key` |
-| `scroll_to_key_offset` | `(Key, usize)` | Convenience wrapper for `ScrollTarget::KeyOffset`, useful for landing inside large keyed rows |
+| `scroll_to_key` | `impl Into<Key>` | Convenience wrapper for `ScrollTarget::Key` |
+| `scroll_to_key_offset` | `(impl Into<Key>, usize)` | Convenience wrapper for `ScrollTarget::KeyOffset`, useful for landing inside large keyed rows |
 | `scroll_to_top` / `scroll_to_bottom` | - | Convenience wrappers for edge targets that do not need sentinel children |
 | `scroll_behavior` | `ScrollBehavior` | `Instant` by default; opt into smooth target movement |
 | `scroll_transition` | `TransitionConfig` | Shortcut for smooth target movement with a transition config |
@@ -509,11 +567,21 @@ ScrollView::new()
 
 For custom fractions, use `ScrollRequest::viewport_fraction(numerator, denominator)`. Positive values move down; negative values move up.
 
-**Priority**: target scrolling (`scroll_to(...)`, `scroll_to_key(...)`,
-`scroll_to_key_offset(...)`, `scroll_to_top()`, `scroll_to_bottom()`) is
-framework-owned and persistent, but fresh one-shot `scroll_request(...)` values
-or explicit controlled `offset(...)` changes can interrupt and suppress the
-current target until the target changes.
+**Vertical request priority** follows this order on each layout.
+
+1. A fresh `scroll_request` wins, including over a simultaneous key target.
+   Relative requests start from the live offset, or the initial `offset` on
+   first mount. Omit the request for a layout before repeating the same value.
+   A zero-height viewport defers consumption.
+2. A new controlled `offset` on an existing view takes priority over a target.
+   Acknowledging the current position normally preserves resize anchoring.
+   Asserting a controlled offset during smooth target movement interrupts it.
+3. An active `scroll_to` or `reveal_key` target takes priority over the initial
+   offset. These setters share one target, so the last setter wins. A new
+   request, explicit offset change or manual scroll suppresses that target
+   until it changes or is cleared and reissued.
+4. Otherwise the view keeps its live position, using anchors on resize and the
+   initial offset on first mount. Horizontal range reveal is independent.
 
 **Smooth target scrolling**: `.scroll_behavior(ScrollBehavior::smooth_default())`,
 `.scroll_behavior(ScrollBehavior::smooth_adaptive())`, or `.scroll_transition(config)`
@@ -580,8 +648,20 @@ scroll to `file_card_top + hunk_logical_row` for global hunk navigation.
 
 ## Scrollbar
 
-A scrollbar for a `ScrollView` placed anywhere else in the tree, such as at the edge of a pane whose
-content is a narrower centered column. The view is named by its element key:
+Place a detached track anywhere in the tree. Link it with the target element's
+`.key(...)`. A ScrollView's `scroll_state_key` preserves an anchor across remounts
+and an `automation_id` identifies a scripted target. Neither is used for linking.
+
+| Target | Axes and range |
+|---|---|
+| `ScrollView` | Enabled axes, using the content and viewport extents |
+| `List` | Vertical item offsets, including multiline items and scroll indicators |
+| `Table` | Vertical data rows, excluding the header and its gap |
+| `TextArea`, `DocumentView` | Vertical visual lines and, with `wrap(false)`, horizontal content columns after gutters |
+
+The target supplies the viewport size even when the track is shorter or longer.
+The target also owns keyboard input and focus. Disable the corresponding built-in
+`scrollbar` or `h_scrollbar` to avoid reserving an extra column or row.
 
 ```rust
 HStack::new()
@@ -601,7 +681,7 @@ scrollbar at a time and takes the shallowest match, so a repeated component can 
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `target` | `impl Into<Key>` | **Constructor** - element key of the `ScrollView`. A `scroll_state_key` is not matched |
+| `target` | `impl Into<Key>` | **Constructor** - element key of the scrollable widget |
 | `orientation` | `Orientation` | Scrolled axis (default `Vertical`). Also sizes the scrollbar to one cell across that axis. `Horizontal` needs a view that scrolls horizontally |
 | `config` | `ScrollbarConfig` | Thumb and track appearance. `thumb_focus_style` applies while the view has focus; `variant` and `gap` have no effect |
 | `width` | `Length` | Width (default `Px(1)`) |
@@ -619,7 +699,8 @@ Single-child two-dimensional viewport for wide/tall content such as diagrams.
 | `fill_content` | `bool` | Give the child at least the viewport width and height (default `false`) |
 | `fit_content` | `bool` | Give the child exactly the viewport width and height, so the view only clips and offsets it (default `false`) |
 | `offset` | `(i32, i32)` | Controlled `(x, y)` pan offset; negative offsets are allowed when unclamped |
-| `on_pan` | `Callback<PanEvent>` | Fired after drag or keyboard panning changes the offset |
+| `reveal_rect` | `Rect` | Reveal a child-local cell rectangle during layout, after applying the supplied or remembered offset |
+| `on_pan` | `Callback<PanEvent>` | Fires on input-driven movement, including diagram navigation |
 | `clamp` | `bool` | Clamp offsets to content bounds (default `true`) |
 | `center_content` | `bool` | Start uncontrolled views centered until input or remembered state takes over (default `false`) |
 | `free_pan_margin` | `u16` | With `clamp(false)`, limit movement so at least this many cells of content remain reachable |
@@ -648,6 +729,14 @@ PanView::new()
 ```
 
 Dragging right/down decreases the offset; dragging left/up increases it. Keyboard panning defaults to a wider horizontal step than vertical step because terminal cells are taller than they are wide.
+
+Use `.reveal_rect(Rect { x: 18, y: 7, w: 6, h: 2 })` to bring a target into view.
+The view leaves one cell of context where it fits, aligns oversized targets at
+the leading edge, ignores empty rectangles and honors clamp or free-pan limits.
+The prop applies on each layout without emitting `on_pan`. Omit it on later renders
+to resume manual panning. For controlled views, `PanMetrics::reveal_offset((x, y), rect)`
+returns the signed target before bounds are applied. [Diagram keyboard navigation](diagrams.md#keyboard-navigation)
+automatically pans only the nearest enclosing view.
 
 **Wheel panning**: the mouse wheel pans vertically and shift+wheel horizontally, each tick moving one `key_step` in that axis, so wheel and keyboard panning share one step size and the horizontal step stays wider for the same reason. With the default `clamp(true)`, a tick that cannot move the viewport is left unhandled and bubbles to an ancestor, so a `PanView` sitting inside a scrolling page releases the wheel once it reaches its edge. An unclamped free canvas has no edge and therefore keeps consuming the wheel, which is what an infinite surface should do; bound it with `.free_pan_margin(...)` if you want it to release. Set `.wheel_to_pan(false)` to opt out entirely. With the default `clamp(true)`, offsets stay within `0..=max` for each axis. Use `.clamp(false)` for free-canvas previews where the child can be pulled past the viewport edges; add `.free_pan_margin(...)` when you want that free movement bounded instead of infinite. The child rect is translated by the negative offset and clipped to the viewport, so child hit-testing stays aligned with visible content.
 
@@ -700,7 +789,11 @@ CenterPin::new()
 2. Place the center child at `(total_h − center_h) / 2` from the top.
 3. Give everything above that position to `top`, everything below to `bottom`.
 
-The `top` and `bottom` zones receive only what remains, so a taller center child naturally compresses both zones symmetrically.
+The center uses its natural size clamped to both available dimensions and is
+centered horizontally too. The side zones each get the full width. An odd spare
+row goes to the bottom. For example, a three-row center in ten rows leaves
+three above and four below. An absent zone stays empty. Both zones can shrink
+to zero when the center fills the height.
 
 ---
 
@@ -741,6 +834,13 @@ MouseRegion::new()
     .hover_style(Style::new().bg(Color::AnsiValue(236)))
     .child(my_widget)
 ```
+
+For nested regions, the deepest interactive child normally receives the click.
+Walking outward from that hit, the nearest enabled capturing region whose
+hit test and modifier requirements match can take the click. A parent can
+observe a press with `bubble_mouse_down(true)` without also firing its own
+click. Hover can remain active on both the parent and child. For example,
+wrap a row in a region to highlight it and leave its inner button clickable.
 
 Use `bubble_mouse_down(true)` for container focus policies where the container
 must learn about descendant presses but the child should still receive its click.
@@ -800,6 +900,9 @@ MouseRegion::new()
 ---
 
 ## EffectScope
+
+[Motion preference](../components.md#motion-preference) freezes continuous effects in reduced
+and off modes. Custom effects should use the supplied phase and elapsed time.
 
 Wraps any subtree and post-processes the rendered cells inside its bounds.
 
@@ -979,13 +1082,31 @@ T-junctions, and crossings. Custom `ch` glyphs keep last-write-wins rendering.
 
 Resizable container with draggable handles between panes.
 
+Use `.focusable(true)` to add one Tab stop for all handles. The focused handle uses
+the active style with reverse video. For side-by-side panes, Left and Right resize
+while Up and Down select the previous or next handle. For stacked panes, Up and
+Down resize while Left and Right select. Hold Shift to resize ten cells instead
+of one. The same shared and per-pane limits apply to dragging and keys.
+
+Home resets all panes to their initial proportions, or the latest explicit
+`weights_nonce` replacement. Feeding live weights back without increasing the
+nonce preserves that reset point. Each change emits `on_resize_live` followed
+by `on_resize`. A blocked step emits neither. The focused separator reports its
+handle number and both adjacent sizes in rows or columns to accessibility clients.
+Give it a stable key and `.semantic_name(...)` when there are multiple splitters.
+Run `cargo run --example splitter` to try nested horizontal and vertical handles.
+
 | Prop | Type | Description |
 |------|------|-------------|
 | `orientation` | - | Use `Splitter::horizontal()` (top/bottom) or `Splitter::vertical()` (left/right) |
 | `weights` | `Vec<f32>` | Initial weight for each pane |
 | `weights_nonce` | `u32` | Increase to apply programmatic weights to an existing split |
+| `focusable` | `bool` | Enable keyboard resize (default false) |
+| `tab_stop` | `bool` | Include the focusable splitter in Tab traversal (default true) |
+| `on_focus` / `on_blur` | `Callback<()>` | Focus gained or lost |
+| `split_id` | `impl Into<Arc<str>>` | Optional resize event identifier and default accessible name |
 | `on_resize_live` | `Callback<SplitterResizeEvent>` | Receive normalized weights as the handle moves |
-| `on_resize` | `Callback<SplitterResizeEvent>` | Receive normalized weights at the end of a drag |
+| `on_resize` | `Callback<SplitterResizeEvent>` | Receive normalized weights at the end of a drag or after each keyboard change |
 | `min_size` | `u16` | Minimum size in cells, shared by every pane |
 | `pane_limits` | `Vec<SplitterPaneLimits>` | Per-pane size bounds, indexed like the children |
 | `handle_size` | `u16` | Handle gutter width/height |
@@ -1001,6 +1122,7 @@ Resizable container with draggable handles between panes.
 
 ```rust
 Splitter::vertical()   // Left/Right split
+    .focusable(true)
     .weights(vec![30.0, 70.0])
     .min_size(10)
     .child(sidebar)
@@ -1097,6 +1219,10 @@ both axes simultaneously, like a tiling window manager corner. This is automatic
 
 ## Animated
 
+[Motion preference](../components.md#motion-preference) controls transitions across the app.
+Reduced motion keeps short color and opacity changes. Both reduced and off apply geometry
+immediately and release departing content without retaining it for a later tick.
+
 Wrapper for opacity, fg/bg color, height, and opt-in x/y position transitions. `height` sets the **animation target**; stacks measure that value for layout and gap math.
 
 | Prop | Type | Description |
@@ -1119,7 +1245,7 @@ Wrapper for opacity, fg/bg color, height, and opt-in x/y position transitions. `
 | `transition` | `TransitionConfig` | Duration and easing |
 | `opacity_transition` | `TransitionConfig` | Times `opacity` changes on their own; without it they use `transition` |
 | `exit` | `(bool, u64)` | Sets opacity, animated height, and duration for an app-driven appear/disappear |
-| `on_exit_complete` | `Callback<()>` | Alias for `on_height_transition_end`; the safe point to drop the item from state |
+| `on_exit_complete` | `Callback<()>` | Shares the height callback slot and fires on collapse to zero, including an immediate exit |
 | `auto_exit` | `impl Into<ExitAnimation>` | Animates out and drops the element automatically when a keyed child is removed from its container. A bare `u64` means "fade over this many ms" |
 
 `opacity` applies a post-pass alpha transform. Without `opacity_target` it composites over whatever was rendered beneath the wrapper: backgrounds blend, and glyphs crossfade. Each side keeps its share of ink, so text beneath shows through the wrapper's blank cells and fades as the wrapper fades in. Where both sides draw a glyph, the stronger one is shown, so they trade places at half opacity. With `opacity_fg_only` the wrapper's backgrounds stay opaque and hide the glyphs beneath. At `opacity(0.0)`, the wrapper restores the cells that were already rendered underneath it, so fully faded content does not leave invisible glyphs or blank cells blocking lower `ZStack`/overlay layers. With `opacity_target`, fades go to a chosen color (fade-to-black, flash-to-accent) instead of the host backdrop. `fg` and `bg` are explicit color targets that lerp with the same transition timing. You can combine them (for example, fade + tint) in one `Animated` wrapper.

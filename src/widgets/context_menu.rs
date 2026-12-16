@@ -419,14 +419,16 @@ impl ContextMenu {
         self
     }
 
-    /// Set activation callback for flat [`items`](Self::items) (Enter or left click).
+    /// Receive the flat [`items`](Self::items) index on Enter, click or context click.
+    /// Moving the highlight does not activate a row. To dismiss on activation,
+    /// clear the open flag in this handler. Activation alone does not call [`Self::on_close`].
     pub fn on_select(mut self, cb: Callback<usize>) -> Self {
         self.on_select = Some(cb);
         self
     }
 
     /// Set action callback for structured [`entries`](Self::entries), receiving the activated
-    /// leaf item's `id`.
+    /// leaf item's `id`. An enabled leaf fires this callback before [`Self::on_close`].
     pub fn on_action(mut self, cb: Callback<Arc<str>>) -> Self {
         self.on_action = Some(cb);
         self

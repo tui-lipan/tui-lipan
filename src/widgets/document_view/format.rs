@@ -147,9 +147,24 @@ pub struct FormattedLine {
     pub links: Vec<FormattedLink>,
 }
 
+impl FormattedLine {
+    /// Mark a byte range of the concatenated span text as an image label
+    /// with a clickable destination. Custom formatters can use this in both passes.
+    pub fn image_link(mut self, range: std::ops::Range<usize>, url: impl Into<Arc<str>>) -> Self {
+        self.links.push(FormattedLink {
+            start: range.start,
+            end: range.end,
+            url: url.into(),
+            is_image: true,
+        });
+        self
+    }
+}
+
 /// Clickable link range within a formatted line.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FormattedLink {
+    pub(crate) is_image: bool,
     /// Start byte offset (inclusive) in the rendered line text.
     pub start: usize,
     /// End byte offset (exclusive) in the rendered line text.

@@ -615,15 +615,24 @@ pub(crate) fn render_hscrollbar(
         return;
     }
 
-    let use_half = appearance.thumb_char == DEFAULT_SCROLLBAR_THUMB;
-    if use_half {
-        let metrics = get_scrollbar_metrics_half(
-            appearance.metrics_cache,
-            scroll.total,
-            scroll.visible,
-            scroll.offset,
-            rect.w as usize,
-        );
+    let metrics = get_scrollbar_metrics_ex(
+        appearance.metrics_cache,
+        scroll.total,
+        scroll.visible,
+        scroll.offset,
+        rect.w as usize,
+        appearance.thumb_char == DEFAULT_SCROLLBAR_THUMB,
+    );
+    render_hscrollbar_with_metrics(f, rect, metrics, appearance);
+}
+
+pub(crate) fn render_hscrollbar_with_metrics(
+    f: &mut crate::render::Frame<'_>,
+    rect: Rect,
+    metrics: ScrollbarMetrics,
+    appearance: ScrollbarAppearance<'_>,
+) {
+    if appearance.thumb_char == DEFAULT_SCROLLBAR_THUMB {
         render_hscrollbar_half_block(
             f,
             rect,
@@ -633,13 +642,6 @@ pub(crate) fn render_hscrollbar(
             appearance.clip_rect,
         );
     } else {
-        let metrics = get_scrollbar_metrics(
-            appearance.metrics_cache,
-            scroll.total,
-            scroll.visible,
-            scroll.offset,
-            rect.w as usize,
-        );
         if metrics.thumb_len == 0 {
             return;
         }

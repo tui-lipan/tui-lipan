@@ -125,7 +125,7 @@ pub(crate) fn render_heatmap(
     }
 
     // Render row labels + data cells.
-    let visible_rows = (node.output.total_data_rows as u16).min(data_avail_h);
+    let visible_rows = node.output.total_data_rows.min(usize::from(data_avail_h)) as u16;
     for row_idx in 0..visible_rows as usize {
         let y = data_origin_y.saturating_add(row_idx as i16);
         let row_stride = node.gap_y as usize + 1;
@@ -197,8 +197,9 @@ fn render_legend(
 ) {
     let legend_style = node.style.patch(node.legend_style);
 
-    let min_label = format!("{:.1}", node.output.value_min);
-    let max_label = format!("{:.1}", node.output.value_max);
+    let format = crate::widgets::common::number::NumberFormat::fixed(node.precision.unwrap_or(1));
+    let min_label = format.text(node.output.value_min);
+    let max_label = format.text(node.output.value_max);
     let marker_width = legend_marker_width(node);
     let (legend_x, avail_w) = match node.legend_width {
         crate::widgets::HeatmapLegendWidth::Grid => (
@@ -210,19 +211,19 @@ fn render_legend(
 
     let label_space =
         UnicodeWidthStr::width(min_label.as_str()) + UnicodeWidthStr::width(max_label.as_str()) + 2;
-    let swatch_budget = avail_w.saturating_sub(label_space);
-    let min_swatch_count = 4usize;
     let gap = node.legend_gap as usize;
-    let bar_len = if gap == 0 {
-        (swatch_budget / marker_width.max(1)).max(min_swatch_count)
+    let labels_fit = avail_w >= label_space + marker_width;
+    let swatch_budget = if labels_fit {
+        avail_w - label_space
     } else {
-        let count = (swatch_budget.saturating_add(gap)) / (marker_width.saturating_add(gap));
-        count.max(min_swatch_count)
+        avail_w
     };
-
+    let bar_len = (swatch_budget + gap) / (marker_width + gap);
     let mut x = legend_x;
-    x = draw_char_run(f, x, y, &min_label, legend_style, clip, bounds);
-    x = draw_char_run(f, x, y, " ", legend_style, clip, bounds);
+    if labels_fit {
+        x = draw_char_run(f, x, y, &min_label, legend_style, clip, bounds);
+        x = draw_char_run(f, x, y, " ", legend_style, clip, bounds);
+    }
 
     // Gradient bar.
     for i in 0..bar_len {
@@ -251,8 +252,10 @@ fn render_legend(
         }
     }
 
-    x = draw_char_run(f, x, y, " ", legend_style, clip, bounds);
-    draw_char_run(f, x, y, &max_label, legend_style, clip, bounds);
+    if labels_fit {
+        x = draw_char_run(f, x, y, " ", legend_style, clip, bounds);
+        draw_char_run(f, x, y, &max_label, legend_style, clip, bounds);
+    }
 }
 
 fn legend_marker_width(node: &HeatmapNode) -> usize {

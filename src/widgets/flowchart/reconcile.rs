@@ -7,6 +7,10 @@ use super::node::{FlowchartCacheKey, FlowchartNode, FlowchartWidgetKey};
 pub fn reconcile_flowchart(flowchart: &Flowchart, node: &mut FlowchartNode) -> bool {
     let cache_key = FlowchartCacheKey::new(flowchart);
     let widget_key = FlowchartWidgetKey::new(flowchart);
+    let mut focus = flowchart.focus.clone();
+    focus.target = focus.target.or_else(|| node.focus.target.clone());
+    let focus_changed = focus != node.focus;
+    node.focus = focus;
     let callbacks_changed = node.on_context_menu != flowchart.on_context_menu
         || node.on_node_click != flowchart.on_node_click
         || node.on_edge_click != flowchart.on_edge_click
@@ -24,7 +28,10 @@ pub fn reconcile_flowchart(flowchart: &Flowchart, node: &mut FlowchartNode) -> b
     node.on_subgraph_hover = flowchart.on_subgraph_hover.clone();
 
     if widget_key == node.widget_key {
-        return callbacks_changed;
+        if focus_changed {
+            node.normalize_focus();
+        }
+        return callbacks_changed || focus_changed;
     }
 
     let output = if cache_key == node.cache_key {
@@ -60,6 +67,7 @@ pub fn reconcile_flowchart(flowchart: &Flowchart, node: &mut FlowchartNode) -> b
     node.width = flowchart.width;
     node.height = flowchart.height;
     node.output = output;
+    node.normalize_focus();
     node.cache_key = cache_key;
     node.widget_key = widget_key;
 

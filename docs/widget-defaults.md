@@ -264,6 +264,9 @@ Source: `src/widgets/text_area/mod.rs` (`TextArea`).
 | `on_focus` | `None` |
 | `on_blur` | `None` |
 | `newline_binding` | `None` |
+| `indent_selection` | `false` |
+| `auto_indent` | `false` |
+| `line_comment` | `None` |
 | `tab_width` | `0` |
 | `insert_tab` | `false` |
 | `tab_display_width` | `8` |
@@ -302,6 +305,7 @@ Source: `src/widgets/list/mod.rs` (`List`).
 
 | Field | Default initializer |
 |---|---|
+| `composed_row` | `None` |
 | `items` | `Rc::new([])` |
 | `selected` | `Some(0)` |
 | `scroll_keys` | `ScrollKeymap::default()` |
@@ -694,6 +698,7 @@ Source: `src/widgets/modal.rs` (`Modal`).
 | `title_style` | `Style::default()` |
 | `title_alignment` | `Align::Start` |
 | `dismiss_on_escape` | `true` |
+| `dismiss_on_click_outside` | `true` |
 | `animation` | `None` |
 | `chrome` | `None` |
 
@@ -733,7 +738,9 @@ Source: `src/widgets/hex_area/mod.rs` (`HexArea`).
 
 | Field | Default initializer |
 |---|---|
-| `bytes` | `Arc::from([])` |
+| `bytes` | `HexBuffer::default()` |
+| `history_bytes` | `64 * 1024` |
+| `on_delta` | `None` |
 | `cursor` | `0` |
 | `anchor` | `None` |
 | `read_only` | `true` |
@@ -801,6 +808,7 @@ Source: `src/widgets/pan_view/mod.rs` (`PanView`).
 | `width` | `Length::Flex(1)` |
 | `height` | `Length::Flex(1)` |
 | `offset` | `None` |
+| `reveal` | `None` |
 | `on_pan` | `None` |
 | `clamp` | `true` |
 | `center_content` | `false` |
@@ -1027,6 +1035,7 @@ Source: `src/widgets/document_view/mod.rs` (`DocumentView`).
 | `layout_content_fingerprint` | `Cell::new(None)` |
 | `content_type` | `None` |
 | `formatter` | `None` |
+| `image_resolver` | `None` |
 | `width` | `Length::Flex(1)` |
 | `height` | `Length::Flex(1)` |
 | `wrap` | `true` |
@@ -1570,7 +1579,7 @@ Source: `src/widgets/command_palette.rs` (`CommandPalette`).
 
 | Field | Default initializer |
 |---|---|
-| `props` | `CommandPaletteProps { on_close: None, show_disabled: false, width: Length::Px(80), height: Length::Px(20), backdrop_style: Style::default(), backdrop_spotlight: Vec::new(), frame_style: Style::default(), border: true, border_style: BorderStyle::Plain, padding: 0.into(), title: None, title_style: Style::default(), title_alignment: Align::Start, scope: OverlayScope::RootPortal, animation: None, chrome: None, }` |
+| `props` | `CommandPaletteProps { on_close: None, show_disabled: false, match_mode: SearchMatchMode::Fuzzy, typo_tolerance: false, case_matching: CaseMatching::Smart, normalization: Normalization::Smart, preserve_groups: false, match_style: Style::default(), placeholder: "Search...".into(), input_prefix: None, input_style: Style::default(), input_padding: (0, 1).into(), input_border: false, input_divider: true, width: Length::Px(80), height: Length::Px(20), backdrop_style: Style::default(), backdrop_spotlight: Vec::new(), frame_style: Style::default(), border: true, border_style: BorderStyle::Plain, padding: 0.into(), title: None, title_style: Style::default(), title_alignment: Align::Start, scope: OverlayScope::RootPortal, animation: None, chrome: None, }` |
 
 ## ContextMenu
 

@@ -57,9 +57,16 @@ A widget with `.focusable(true).tab_stop(false)` is omitted from Tab traversal b
 reachable by pointer focus and `ctx.request_focus(key)`. A non-focusable widget cannot become a
 focus target. An element subtree with `.pointer_focus(false)` keeps hit testing and pointer
 callbacks, Tab traversal, and explicit `request_focus` behavior; only pointer acquisition is
-disabled. Incidental controls such as `Accordion`, `DraggableTabBar`, `Hyperlink`, `PanView`, and
-`Tabs` are not focusable by default; opt in when their keyboard behavior belongs in the app's focus
+disabled. Incidental controls such as `Accordion`, `DraggableTabBar`, `DragSource`, `Hyperlink`, `PanView`,
+`Splitter`, and `Tabs` are not focusable by default; opt in when their keyboard behavior belongs in the app's focus
 ring. Input, editor, and primary data surfaces remain focusable by default.
+
+A [splitter](widgets/layout.md#splitter) uses one stop for all its handles.
+A [keyboard drag](widgets/input.md#dragsource) keeps focus on its source,
+with destinations chosen using arrows. Tab cancels and proceeds to the
+next stop. When moving a keyed item across parents, request focus on its
+key after updating the model. [Toast actions](widgets/overlays.md#toast-notifications)
+never add stops or steal focus.
 
 ### Disabled Widgets
 
@@ -90,14 +97,23 @@ The default framework bindings are:
 Tab stops are visited in tree order: a depth-first walk of the element tree as rendered, so
 reordering keyed children reorders traversal with them. With no current focus, next traversal
 selects the first tab stop and previous traversal selects the last. `Manual` leaves global Tab/Shift+Tab unhandled so widget, command, or component layers
-can use those keys. A `TextArea` may consume Tab for insertion before framework traversal. Its
-literal-tab display width is configured with `.tab_display_width(...)`, not `.tab_stop(...)`.
+can use those keys. A `TextArea` may consume Tab for insertion or block indentation
+before traversal. With the Code preset, Shift+Tab outdents when possible
+and falls through to traversal otherwise. Provide a shortcut to another
+focus target in multi-panel editors. See [Tab behavior](text-editing.md#textarea-tab-behavior).
 
 A `BackTab` event means `Shift+Tab` and retains any other modifiers. For example,
 `Ctrl+Shift+Tab` is distinct from the default previous-stop shortcut.
 
 Remap or unbind `focus_next` and `focus_prev` in `keymap.conf`; see
 [`keybindings.md`](keybindings.md).
+
+For a narrow navigation row, the [breadcrumb menu](widgets/feedback.md#breadcrumb)
+adds a Tab stop in place of hidden ancestors. Escape returns to the trigger.
+The [page jump field](widgets/feedback.md#paginationbar) follows the navigation
+buttons. A [command button](widgets/input.md#button) skips traversal while its
+command is missing or disabled. A priority-based [status bar](widgets/feedback.md#statusbar)
+omits controls that no longer fit.
 
 ## Unique Focusable Keys
 
@@ -268,8 +284,7 @@ The results accept pointer input and stay out of Tab traversal. Use the input’
 
 ## Widget Focus Controls
 
-`Accordion`, `Button`, `Checkbox`, `CustomWidget`, `DocumentView`, `DraggableTabBar`, `FileTree`, `HexArea`,
-`Hyperlink`, `Input`, `List`, `ManagedTerminal`, `PanView`, `SearchPalette`, `Slider`, `Table`,
+`Accordion`, `Button`, `Checkbox`, `CustomWidget`, `DocumentView`, `DragSource`, `DraggableTabBar`, `FileTree`, `Flowchart`, `HexArea`, `Hyperlink`, `Input`, `KeyCapture`, `List`, `ManagedTerminal`, `PanView`, `SearchPalette`, `SequenceDiagram`, `Slider`, `Splitter`, `StateDiagram`, `Table`,
 `Tabs`, `Terminal`, `TextArea`, and `Tree` expose `tab_stop`, `on_focus`, and `on_blur`.
 `ScrollView` exposes `tab_stop` for focusable scrolling surfaces. Every element supports the
 last-in-chain `.pointer_focus(...)` control.

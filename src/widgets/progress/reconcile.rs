@@ -7,7 +7,7 @@ use super::{ProgressBar, ProgressNode, measure_progress_bar};
 pub fn reconcile_progress_bar(
     tree: &mut NodeTree,
     id: NodeId,
-    progress: &ProgressBar,
+    progress: &crate::widgets::common::number::Numeric<ProgressBar>,
     rect: Rect,
     constraints: &LayoutConstraints,
 ) -> NodeId {

@@ -129,7 +129,7 @@ impl<C: Component> AppRunner<C> {
 
         // A linked scrollbar can sit outside the band the host scrolls, and its thumb moves too.
         repaint_regions.extend(self.core.tree.iter().filter_map(|node| {
-            let linked = self.core.tree.linked_scroll_view(node.id) == Some(current.node_id);
+            let linked = self.core.tree.linked_scroll_target(node.id) == Some(current.node_id);
             linked.then(|| Rect {
                 x: node.rect.x.saturating_add(frame_area.x as i16),
                 y: node.rect.y.saturating_add(frame_area.y as i16),

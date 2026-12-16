@@ -77,6 +77,7 @@ pub fn reconcile_text_area(
         .clamp_height(rect.h, available_h)
         .min(available_h);
 
+    let scroll_behavior = tree.motion.scroll(text_area.scroll_behavior);
     let mut pending_scroll_event = None;
     {
         let node = tree.node_mut(id);
@@ -261,7 +262,7 @@ pub fn reconcile_text_area(
                 old_offset,
                 target,
                 geometry.total_visual_lines.saturating_sub(visible_lines),
-                text_area.scroll_behavior,
+                scroll_behavior,
             )
         } else if let Some(forced) = current_override {
             smooth_scroll.cancel_at(forced);
@@ -318,10 +319,13 @@ pub fn reconcile_text_area(
             ));
         }
 
-        let mut h_scroll_offset = if !h_visible || geometry.content_width == 0 {
+        let mut h_scroll_offset = if text_area.wrap || geometry.content_width == 0 {
             0
         } else if let Some(forced) = current_h_override {
+            // A detached track scrolls without reserving an editor row.
             forced
+        } else if !h_visible {
+            0
         } else {
             smart_text_area_h_scroll_offset(
                 &text_area.value,
@@ -378,7 +382,7 @@ pub fn reconcile_text_area(
             node.scroll_offset = new_offset;
             node.scroll_to_line = text_area.scroll_to_line;
             node.cancelled_scroll_to_line = next_cancelled_scroll_to_line;
-            node.scroll_behavior = text_area.scroll_behavior;
+            node.scroll_behavior = scroll_behavior;
             node.smooth_scroll = smooth_scroll;
             node.visual_lines_count = geometry.total_visual_lines;
             node.max_line_width = geometry.max_line_width;

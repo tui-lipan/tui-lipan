@@ -1,3 +1,5 @@
+mod diagrams;
+
 use std::collections::HashSet;
 
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree, WidgetNode};
@@ -23,6 +25,8 @@ pub enum SemanticRole {
     TextBox,
     /// Multi-line text editor.
     TextArea,
+    /// Binary viewer or editor.
+    HexArea,
     /// Checkbox.
     Checkbox,
     /// Group of radio options.
@@ -551,6 +555,20 @@ pub(crate) fn project_semantic_tree(
             if let Some(placeholder) = hoisted_portal_placeholder(tree, overlay.id) {
                 inherit_portal_semantics(&mut node, tree.node(overlay.id), tree.node(placeholder));
             }
+            if overlay.layer == crate::overlay::OverlayLayer::Toast && overlay.on_click.is_some() {
+                // A restacking toast has a position-animation wrapper around its alert.
+                let alert = if node.role == SemanticRole::Alert {
+                    Some(&mut node)
+                } else {
+                    node.children
+                        .iter_mut()
+                        .find(|child| child.role == SemanticRole::Alert)
+                };
+                if let Some(alert) = alert {
+                    alert.actions.push(SemanticAction::Click);
+                    alert.actionable = alert.enabled && alert.in_view;
+                }
+            }
             if sensitive {
                 node.value = Some(SemanticValue::redacted(ValueSensitivity::Sensitive));
                 node.text = None;
@@ -696,6 +714,18 @@ fn project_node(
         .intersection(&ancestor_clip)
         .intersection(&viewport);
     let mut actions = semantic_actions(node);
+    // Scripted clicks target the centre of the clipped bounds. Gutters,
+    // gaps and the unfilled part of the final row cannot move a byte cursor.
+    if let NodeKind::HexArea(hex) = &node.kind
+        && hex.on_cursor_change.is_some()
+    {
+        let (x, y) = click_point(clipped_bounds);
+        if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y))
+            && hex.pointer_hit(node.rect, x, y).is_some()
+        {
+            actions.push(SemanticAction::Click);
+        }
+    }
     let enabled = !node.kind.is_disabled();
     let mut children = project_children(
         tree,
@@ -726,9 +756,12 @@ fn project_node(
     let value = value_for_node(node);
     let range = range_for_node(node);
     let text = text_for_node(node);
-    let live = node
-        .semantic_live
-        .unwrap_or_else(|| default_live_for_role(role));
+    let live = node.semantic_live.unwrap_or_else(|| match &node.kind {
+        NodeKind::Splitter(_) if focused == Some(id) => SemanticLive::Polite,
+        NodeKind::DropTarget(target) if target.keyboard_insertion.is_some() => SemanticLive::Polite,
+        kind if focused == Some(id) && diagrams::interactive(kind) => SemanticLive::Polite,
+        _ => default_live_for_role(role),
+    });
     let read_only = is_read_only_node(node);
     let invalid = is_invalid_node(node);
     let busy = matches!(node.kind, NodeKind::Spinner(_));
@@ -1314,12 +1347,20 @@ fn default_live_for_role(role: SemanticRole) -> SemanticLive {
 
 fn role_for_node(node: &Node) -> SemanticRole {
     match &node.kind {
+        NodeKind::Graph(_)
+        | NodeKind::Flowchart(_)
+        | NodeKind::SequenceDiagram(_)
+        | NodeKind::StateDiagram(_)
+        | NodeKind::ClassDiagram(_)
+        | NodeKind::ErDiagram(_)
+        | NodeKind::GanttDiagram(_) => SemanticRole::Image,
         NodeKind::Text(_) => SemanticRole::Text,
         #[cfg(feature = "big-text")]
         NodeKind::BigText(_) => SemanticRole::Heading,
         NodeKind::Button(_) => SemanticRole::Button,
         NodeKind::Input(_) => SemanticRole::TextBox,
         NodeKind::TextArea(_) => SemanticRole::TextArea,
+        NodeKind::HexArea(_) => SemanticRole::HexArea,
         NodeKind::Checkbox(_) => SemanticRole::Checkbox,
         NodeKind::List(_) => SemanticRole::List,
         NodeKind::Table(_) => SemanticRole::Table,
@@ -1329,6 +1370,7 @@ fn role_for_node(node: &Node) -> SemanticRole {
         NodeKind::ProgressBar(_) => SemanticRole::ProgressBar,
         NodeKind::Slider(_) => SemanticRole::Slider,
         NodeKind::Spinner(_) => SemanticRole::Status,
+        NodeKind::Splitter(_) if node.is_focusable() => SemanticRole::Separator,
         NodeKind::Divider(_) => SemanticRole::Separator,
         NodeKind::StatusBarLayout(_) => SemanticRole::Status,
         NodeKind::AsciiCanvas(_) => SemanticRole::Image,
@@ -1359,6 +1401,13 @@ fn role_for_node(node: &Node) -> SemanticRole {
 
 fn name_for_node(node: &Node) -> Option<String> {
     match &node.kind {
+        NodeKind::Graph(_) => Some("Rooted tree".into()),
+        NodeKind::Flowchart(_) => Some("Flowchart".into()),
+        NodeKind::SequenceDiagram(_) => Some("Sequence diagram".into()),
+        NodeKind::StateDiagram(_) => Some("State diagram".into()),
+        NodeKind::ClassDiagram(_) => Some("Class diagram".into()),
+        NodeKind::ErDiagram(_) => Some("Entity relationship diagram".into()),
+        NodeKind::GanttDiagram(_) => Some("Gantt chart".into()),
         NodeKind::Text(text) => Some(
             text.spans
                 .iter()
@@ -1367,10 +1416,23 @@ fn name_for_node(node: &Node) -> Option<String> {
         ),
         #[cfg(feature = "big-text")]
         NodeKind::BigText(big) => Some(big.text.plain_content().into_owned()),
+        #[cfg(feature = "image")]
+        NodeKind::Image(image) => image
+            .alt
+            .as_deref()
+            .filter(|alt| !alt.trim().is_empty())
+            .map(str::to_owned),
         NodeKind::Button(button) => Some(button.label.to_string()),
         NodeKind::Input(input) => input.placeholder.as_ref().map(ToString::to_string),
         NodeKind::TextArea(text_area) => text_area.placeholder.as_ref().map(ToString::to_string),
         NodeKind::Checkbox(checkbox) => checkbox.label.as_ref().map(ToString::to_string),
+        NodeKind::Splitter(split) if node.is_focusable() => Some(
+            split
+                .split_id
+                .as_deref()
+                .unwrap_or("Resize panes")
+                .to_owned(),
+        ),
         NodeKind::Slider(slider) => slider.label.clone(),
         NodeKind::ProgressBar(progress) => progress.label.clone(),
         NodeKind::Spinner(spinner) => spinner.label.as_ref().map(ToString::to_string),
@@ -1393,7 +1455,21 @@ fn name_for_node(node: &Node) -> Option<String> {
 fn description_for_node(node: &Node) -> Option<String> {
     match &node.kind {
         NodeKind::CustomWidget(custom) => custom.widget.description.as_deref().map(str::to_owned),
+        NodeKind::Splitter(split) if node.is_focusable() => {
+            let keys = match split.orientation {
+                crate::Orientation::Vertical => "Left and Right resize, Up and Down select a handle",
+                crate::Orientation::Horizontal => "Up and Down resize, Left and Right select a handle",
+            };
+            Some(format!("{keys}. Home resets."))
+        }
+        NodeKind::DragSource(_) if node.is_focusable() => Some("Space picks up or drops. Arrows select a target. Home and End choose before or after. Escape cancels.".into()),
         NodeKind::Input(input) => input.error.as_ref().map(ToString::to_string),
+        kind if !node.semantic_value_sensitive
+            && node.is_focusable()
+            && diagrams::interactive(kind) =>
+        {
+            diagrams::summary(kind, false)
+        }
         _ => None,
     }
 }
@@ -1402,6 +1478,7 @@ fn is_read_only_node(node: &Node) -> bool {
     match &node.kind {
         NodeKind::Input(input) => input.read_only,
         NodeKind::TextArea(text_area) => text_area.read_only,
+        NodeKind::HexArea(hex) => !hex.editable(),
         NodeKind::DocumentView(_) => true,
         #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(_) => true,
@@ -1411,6 +1488,7 @@ fn is_read_only_node(node: &Node) -> bool {
 
 fn is_invalid_node(node: &Node) -> bool {
     match &node.kind {
+        NodeKind::GanttDiagram(chart) => chart.render_rows.is_err(),
         NodeKind::Input(input) => input.error.is_some(),
         _ => false,
     }
@@ -1445,11 +1523,45 @@ fn value_for_node(node: &Node) -> Option<SemanticValue> {
         NodeKind::Input(input) => Some(SemanticValue::public(input.value.to_string())),
         NodeKind::CustomWidget(custom) => custom.widget.value.as_deref().map(SemanticValue::public),
         NodeKind::TextArea(text_area) => Some(SemanticValue::public(text_area.value.to_string())),
+        NodeKind::Splitter(split) if node.is_focusable() => {
+            let index = split.selected_handle;
+            let unit = match split.orientation {
+                crate::Orientation::Vertical => "columns",
+                crate::Orientation::Horizontal => "rows",
+            };
+            Some(SemanticValue::public(format!(
+                "Handle {} of {}, {} and {} {unit}",
+                index + 1,
+                split.handle_rects.len(),
+                split.pane_sizes.get(index)?,
+                split.pane_sizes.get(index + 1)?
+            )))
+        }
+        NodeKind::DragSource(source) if source.keyboard_dragging => {
+            Some(SemanticValue::public("Picked up"))
+        }
+        NodeKind::DropTarget(target) => target.keyboard_insertion.map(|side| {
+            SemanticValue::public(match side {
+                crate::DropInsertion::Before => "Insert before",
+                crate::DropInsertion::After => "Insert after",
+            })
+        }),
+        NodeKind::HexArea(hex) => {
+            let len = hex.bytes.len();
+            let mut summary = format!("{len} bytes");
+            if len > 0 {
+                summary.push_str(&format!(", offset {}", hex.cursor));
+                if let Some(anchor) = hex.anchor {
+                    summary.push_str(&format!(", {} selected", anchor.abs_diff(hex.cursor) + 1));
+                }
+            }
+            Some(SemanticValue::public(summary))
+        }
         NodeKind::Slider(slider) => Some(SemanticValue::public(slider.value.to_string())),
         NodeKind::ProgressBar(progress) => {
             Some(SemanticValue::public(progress.progress.to_string()))
         }
-        _ => None,
+        kind => diagrams::summary(kind, node.is_focusable()).map(SemanticValue::public),
     }
 }
 
@@ -1876,6 +1988,10 @@ fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
             actions.push(SemanticAction::SetTextSelection);
             actions.push(SemanticAction::Scroll);
         }
+        NodeKind::Splitter(_) if node.is_focusable() => {
+            actions.push(SemanticAction::Increment);
+            actions.push(SemanticAction::Decrement);
+        }
         NodeKind::Slider(slider) => {
             if slider.on_change.is_some() {
                 actions.push(SemanticAction::SetValue);
@@ -1886,6 +2002,7 @@ fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
         NodeKind::ProgressBar(progress) if progress.on_change.is_some() => {
             actions.push(SemanticAction::SetValue);
         }
+        NodeKind::HexArea(hex) if hex.on_scroll.is_some() => actions.push(SemanticAction::Scroll),
         NodeKind::Checkbox(_) => actions.push(SemanticAction::Toggle),
         NodeKind::ScrollView(_)
         | NodeKind::DocumentView(_)
@@ -2011,6 +2128,53 @@ mod tests {
                 .child(Element::from(Text::new("Announcement")).semantic_live(SemanticLive::Polite))
                 .into()
         }
+    }
+
+    struct Rows;
+
+    impl Component for Rows {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            Splitter::horizontal()
+                .focusable(true)
+                .child(Spacer::new())
+                .child(Spacer::new())
+                .key("rows")
+                .semantic_name("Preview height")
+        }
+    }
+
+    #[test]
+    fn focused_horizontal_splitter_announces_the_laid_out_rows() {
+        let mut app = crate::TestBackend::new_with_viewport(
+            Rows,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 30,
+                h: 11,
+            },
+        );
+        app.render();
+        assert!(app.focus_key(&"rows".into()));
+        app.send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
+            .unwrap();
+        let tree = app.semantics();
+        let handle = tree.nodes().find(|node| node.focused).unwrap();
+        assert_eq!(handle.name.as_deref(), Some("Preview height"));
+        assert_eq!(handle.role, SemanticRole::Separator);
+        assert!(handle.actions.contains(&SemanticAction::Increment));
+        assert_eq!(handle.live, SemanticLive::Polite);
+        assert_eq!(
+            handle.value.as_ref().and_then(|v| v.text.as_deref()),
+            Some("Handle 1 of 1, 6 and 4 rows")
+        );
     }
 
     struct Announcer;
@@ -2377,6 +2541,32 @@ mod tests {
                 character: 5
             })
         );
+    }
+
+    #[cfg(feature = "image")]
+    #[test]
+    fn image_alt_names_and_explicit_names_survive_decode_failure() {
+        use crate::prelude::*;
+        let mut backend = crate::TestBackend::new(Mockup::new(|| {
+            let image = || {
+                Image::from_bytes(&b"bad"[..])
+                    .width(Length::Px(15))
+                    .height(Length::Px(2))
+            };
+            VStack::new()
+                .child(image().alt("山"))
+                .child(Element::from(image().alt("logo")).semantic_name("Project"))
+                .child(image())
+                .into()
+        }));
+        backend.render();
+        let tree = backend.semantics();
+        let names = tree
+            .nodes()
+            .filter(|n| n.role == SemanticRole::Image)
+            .map(|n| n.name.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(names, [Some("山"), Some("Project"), None]);
     }
 
     #[test]

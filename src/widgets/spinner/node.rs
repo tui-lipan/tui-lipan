@@ -3,11 +3,11 @@ use std::sync::Arc;
 use crate::core::node::{NodeKind, WidgetNode};
 use crate::style::Style;
 
-use super::{Spinner, SpinnerSpeed, SpinnerStyle};
+use super::{Spinner, SpinnerFrames, SpinnerSpeed};
 
 #[derive(Clone)]
 pub struct SpinnerNode {
-    pub spinner_style: SpinnerStyle,
+    pub spinner_style: SpinnerFrames,
     pub speed: SpinnerSpeed,
     pub frame: usize,
     pub auto_frame: bool,
@@ -19,10 +19,10 @@ pub struct SpinnerNode {
 
 impl WidgetNode for SpinnerNode {}
 
-impl From<Spinner> for SpinnerNode {
-    fn from(spinner: Spinner) -> Self {
+impl<S: Into<SpinnerFrames>> From<Spinner<S>> for SpinnerNode {
+    fn from(spinner: Spinner<S>) -> Self {
         Self {
-            spinner_style: spinner.spinner_style,
+            spinner_style: spinner.spinner_style.into(),
             speed: spinner.speed,
             frame: spinner.frame.unwrap_or(0),
             auto_frame: spinner.frame.is_none(),

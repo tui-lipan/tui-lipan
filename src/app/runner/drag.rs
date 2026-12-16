@@ -191,6 +191,7 @@ impl<C: Component> AppRunner<C> {
             let rect = self.core.tree.node(id).rect;
             let (local_x, local_y) = rect.local_point(x, y);
             cb.emit(DragOverEvent {
+                keyboard_insertion: None,
                 x,
                 y,
                 local_x,

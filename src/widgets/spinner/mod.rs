@@ -137,6 +137,17 @@ mod tests {
     use super::{Spinner, SpinnerStyle};
 
     #[test]
+    fn custom_spinner_wraps_manual_frames_and_keeps_each_on_one_line() {
+        let mut spinner = Spinner::new().frames(["界界", "a\nb"]).frame(usize::MAX);
+        assert_eq!(spinner.current_frame(), "a b");
+        assert_eq!(spinner.spinner_style.width(), 4);
+        spinner.tick();
+        assert_eq!(spinner.current_frame(), "界界");
+        let empty = Spinner::new().frames(std::iter::empty::<String>());
+        assert_eq!(empty.current_frame(), Spinner::new().current_frame());
+    }
+
+    #[test]
     fn claude_spinner_uses_requested_mirrored_sequence() {
         assert_eq!(
             SpinnerStyle::Claude.frames(),
@@ -150,15 +161,110 @@ mod tests {
         for _ in 0..SpinnerStyle::Claude.frames().len() {
             spinner.tick();
         }
-        assert_eq!(spinner.current_frame(), "·");
+        let frame: &'static str = Spinner::current_frame(&spinner);
+        assert_eq!(frame, "·");
     }
 }
 
-/// An animated spinner widget.
+/// A shared frame sequence returned by [`Spinner::frames`].
+/// Its width is computed once, even when many rows share the same spinner.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Spinner {
+pub struct SpinnerFrames {
+    pub(crate) preset: SpinnerStyle,
+    custom: Option<Arc<CustomFrames>>,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct CustomFrames {
+    frames: Vec<Arc<str>>,
+    width: u16,
+    animated: bool,
+}
+
+impl From<SpinnerStyle> for SpinnerFrames {
+    fn from(preset: SpinnerStyle) -> Self {
+        Self {
+            preset,
+            custom: None,
+        }
+    }
+}
+
+impl SpinnerFrames {
+    /// Build a sequence of single-line frames. An empty sequence uses the default dots.
+    pub fn new(frames: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        use unicode_width::UnicodeWidthStr;
+        let frames: Vec<Arc<str>> = frames
+            .into_iter()
+            .map(|s| {
+                let frame = s.as_ref();
+                if frame.chars().any(char::is_control) {
+                    Arc::from(frame.replace(char::is_control, " "))
+                } else {
+                    Arc::from(frame)
+                }
+            })
+            .collect();
+        let Some(first) = frames.first() else {
+            return SpinnerStyle::Dots.into();
+        };
+        let width = frames
+            .iter()
+            .map(|s| s.width())
+            .max()
+            .unwrap_or(0)
+            .min(u16::MAX as usize) as u16;
+        let animated = frames.iter().any(|frame| frame != first);
+        Self {
+            preset: SpinnerStyle::Dots,
+            custom: Some(Arc::new(CustomFrames {
+                frames,
+                width,
+                animated,
+            })),
+        }
+    }
+
+    /// Maximum frame width in terminal cells.
+    pub fn width(&self) -> u16 {
+        self.custom
+            .as_ref()
+            .map_or_else(|| self.preset.width(), |c| c.width)
+    }
+
+    // Tabs render the preset's plain fallback glyph, even for procedural styles.
+    pub(crate) fn inline_padding(&self, frame: &str) -> usize {
+        self.custom.as_ref().map_or(0, |c| {
+            usize::from(c.width).saturating_sub(unicode_width::UnicodeWidthStr::width(frame))
+        })
+    }
+
+    pub(crate) fn animated(&self) -> bool {
+        self.custom.as_ref().is_none_or(|c| c.animated)
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.custom
+            .as_ref()
+            .map_or_else(|| self.preset.frames().len(), |c| c.frames.len())
+    }
+
+    /// Get a frame, wrapping the index at the end of the sequence.
+    pub fn at(&self, index: usize) -> &str {
+        let index = index % self.count();
+        match &self.custom {
+            Some(c) => &c.frames[index],
+            None => self.preset.frames()[index],
+        }
+    }
+}
+
+/// An animated spinner widget. The default type uses a built-in [`SpinnerStyle`].
+/// [`Spinner::frames`] selects an owned sequence without changing the preset enum.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Spinner<S = SpinnerStyle> {
     /// Animation style.
-    pub spinner_style: SpinnerStyle,
+    pub spinner_style: S,
     /// Animation speed.
     pub speed: SpinnerSpeed,
     /// Current animation frame (0-indexed).
@@ -200,11 +306,83 @@ impl Spinner {
     pub fn new() -> Self {
         Self::default()
     }
+}
 
-    /// Set the animation style.
-    pub fn spinner_style(mut self, style: SpinnerStyle) -> Self {
-        self.spinner_style = style;
-        self
+// Keep Spinner::current_frame callable as a function returning &'static str for
+// presets. Only frames from an owned sequence need to borrow the spinner.
+#[doc(hidden)]
+pub trait FrameSource: 'static {
+    type Frame<'a>;
+    fn frame_at(&self, index: usize) -> Self::Frame<'_>;
+}
+
+impl FrameSource for SpinnerStyle {
+    type Frame<'a> = &'static str;
+
+    fn frame_at(&self, index: usize) -> &'static str {
+        let frames = self.frames();
+        frames[index % frames.len()]
+    }
+}
+
+impl FrameSource for SpinnerFrames {
+    type Frame<'a> = &'a str;
+
+    fn frame_at(&self, index: usize) -> &str {
+        self.at(index)
+    }
+}
+
+impl<S: FrameSource> Spinner<S> {
+    /// Get the current frame as a string slice. Presets return a static slice.
+    pub fn current_frame(&self) -> S::Frame<'_> {
+        self.spinner_style.frame_at(self.frame.unwrap_or(0))
+    }
+}
+
+impl<S: Into<SpinnerFrames>> Spinner<S> {
+    fn map_style<T>(self, map: impl FnOnce(S) -> T) -> Spinner<T> {
+        Spinner {
+            spinner_style: map(self.spinner_style),
+            speed: self.speed,
+            frame: self.frame,
+            label: self.label,
+            gap: self.gap,
+            style: self.style,
+            label_style: self.label_style,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    /// Select a built-in style, replacing any custom frames.
+    pub fn spinner_style(self, style: SpinnerStyle) -> Spinner {
+        self.map_style(|_| style)
+    }
+
+    /// Set single-line frames. Shorter frames reserve the widest frame's cells before the label.
+    /// Empty sequences use dots. Control characters become spaces.
+    ///
+    /// ```
+    /// use tui_lipan::Spinner;
+    /// let mut spinner = Spinner::new().frames([".", "界", "..."]).label("Loading");
+    /// spinner.tick();
+    /// assert_eq!(spinner.current_frame(), "界");
+    /// ```
+    pub fn frames(
+        self,
+        frames: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Spinner<SpinnerFrames> {
+        self.map_style(|_| SpinnerFrames::new(frames))
+    }
+
+    /// Advance to the next frame and switch to manual playback.
+    pub fn tick(&mut self)
+    where
+        S: Clone,
+    {
+        let count = self.spinner_style.clone().into().count();
+        self.frame = Some((self.frame.unwrap_or(0) % count + 1) % count);
     }
 
     /// Set the animation speed.
@@ -217,19 +395,6 @@ impl Spinner {
     pub fn frame(mut self, frame: usize) -> Self {
         self.frame = Some(frame);
         self
-    }
-
-    /// Advance to the next frame (wraps around).
-    pub fn tick(&mut self) {
-        let frames = self.spinner_style.frames();
-        let current = self.frame.unwrap_or(0);
-        self.frame = Some((current + 1) % frames.len());
-    }
-
-    /// Get the current frame character.
-    pub fn current_frame(&self) -> &'static str {
-        let frames = self.spinner_style.frames();
-        frames[self.frame.unwrap_or(0) % frames.len()]
     }
 
     /// Set the label.
@@ -269,13 +434,13 @@ impl Spinner {
     }
 }
 
-impl From<Spinner> for Element {
-    fn from(value: Spinner) -> Self {
-        Element::new(ElementKind::Spinner(value))
+impl<S: Into<SpinnerFrames>> From<Spinner<S>> for Element {
+    fn from(value: Spinner<S>) -> Self {
+        Element::new(ElementKind::Spinner(value.map_style(Into::into)))
     }
 }
 
-impl crate::layout::hash::LayoutHash for Spinner {
+impl crate::layout::hash::LayoutHash for Spinner<SpinnerFrames> {
     fn layout_hash(
         &self,
         hasher: &mut impl std::hash::Hasher,
@@ -284,7 +449,7 @@ impl crate::layout::hash::LayoutHash for Spinner {
         use std::hash::Hash;
         self.width.hash(hasher);
         self.height.hash(hasher);
-        self.spinner_style.hash(hasher);
+        self.spinner_style.width().hash(hasher);
         self.gap.hash(hasher);
         self.label.hash(hasher);
         Some(())

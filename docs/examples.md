@@ -56,12 +56,13 @@ cargo run --example markdown_editor_sync --features markdown,syntax-syntect
 | `length_percent` | `Length::Percent` for horizontal and vertical sizing |
 | `grid_basic` | `Grid`: column/row tracks, auto-flow, gap, and spanning cells |
 | `frame_hub` | Frame demos hub: border merge, decorations, and divider/tab features |
-| `splitter` | `Splitter` classic vs frame-join modes with resizable panes |
+| `splitter` | Keyboard and pointer resizing in classic and frame-join modes |
+| `keyboard_workspace` | Reorder panels with Space and arrows, undo via toast or link, record a shortcut and restore focus |
 | `window_manager` | Hyprland-style tiling/floating window manager showcase with `Canvas`, `Transition<FloatRect>` geometry, workspaces, hover/framework focus integration, animated focus chrome, Alt-only keybindings, fullscreen, configurable title/focus/animation policy, smart local split-axis toggles, animated tiled drag/drop reflow, remembered floating geometry, position-aware float-to-tile toggles, persistent dwindle-tree target splitting for tiled windows, and corner-aware resize |
 | `modal_auto_height` | `Modal` + `List` with `Auto` vs `max_height` constraints |
 | `visibility_animation` | Interactive Animation Studio: Portal, Scan, and Fade across Modal, Popover, Toast, and Accordion; guided tour, slow mode, and reversal |
 | `modal_animation` | Custom portal reveal driven by modal lifecycle progress, retained exit, and reversal |
-| `modal_percent_repro` | Modal height percent and `OverlayScope` behavior |
+| `modal_percent_repro` | Modal height, root vs local scope and outside-click dismissal |
 | `mouse_region_click` | `MouseRegion`: passthrough vs capturing button/region clicks |
 | `exit_animation` | Keyed `ExitQueue` state retaining removed rows through `Animated` exits |
 | `auto_exit` | Automatic exit animations via `Animated::auto_exit`, with no app-side removal bookkeeping |
@@ -92,11 +93,12 @@ The layout uses two columns in wider terminals and a scrollable single column in
 | `inputs` | Single-line and multi-line inputs: username, password, search, bio |
 | `drag_drop_kanban` | Generic `DragSource` / `DropTarget` kanban board with preview and cancel |
 | `sidebar_tabs` | Rich vertical sidebar tabs composed from primitives: label + description + status spinner per item, drag to reorder with insertion indicator |
+| `code_editor` | Code preset, Ctrl+G position prompt, multi-line indentation, comments and undo |
 | `text_area` | `TextArea` editor paired with read-only viewer: scroll, selection, line numbers, Vim modal editing |
 | `text_area_sentinels` | `TextArea` sentinels: `@` file picker tokens, stash/restore snapshots |
 | `text_area_virtual_text` | `TextArea` virtual text: inline inlay hints and end-of-line diagnostics absent from the buffer |
 | `multi_select` | `MultiSelect`: space toggle, enter commit |
-| `hex_area` | `HexArea`: binary editing, cursor, selection, scroll |
+| `hex_area` | `HexArea` with shared binary deltas, cursor, selection and scrolling |
 
 ---
 

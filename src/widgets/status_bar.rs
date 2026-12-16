@@ -14,6 +14,7 @@ use crate::widgets::{HStack, Spacer, Spinner, SpinnerSpeed, SpinnerStyle, ThemeP
 /// A status bar widget.
 #[derive(Clone)]
 pub struct StatusBar {
+    priorities: Option<Box<[Vec<u8>; 3]>>,
     left: Vec<Element>,
     center: Vec<Element>,
     right: Vec<Element>,
@@ -36,6 +37,7 @@ pub struct StatusBar {
 impl Default for StatusBar {
     fn default() -> Self {
         Self {
+            priorities: None,
             left: Vec::new(),
             center: Vec::new(),
             right: Vec::new(),
@@ -108,6 +110,33 @@ impl StatusBar {
     pub fn right(mut self, item: impl IntoElement) -> Self {
         self.right.push(item.into());
         self
+    }
+
+    /// Add a left item and opt into whole-item overflow across the bar.
+    /// Higher priorities fit first. Ordinary items have priority zero.
+    pub fn left_priority(mut self, priority: u8, item: impl IntoElement) -> Self {
+        let priorities = &mut self.priorities.get_or_insert_with(Default::default)[0];
+        priorities.resize(self.left.len(), 0);
+        priorities.push(priority);
+        self.left(item)
+    }
+
+    /// Add a center item and opt into whole-item overflow across the bar.
+    /// Higher priorities fit first. Ordinary items have priority zero.
+    pub fn center_priority(mut self, priority: u8, item: impl IntoElement) -> Self {
+        let priorities = &mut self.priorities.get_or_insert_with(Default::default)[1];
+        priorities.resize(self.center.len(), 0);
+        priorities.push(priority);
+        self.center(item)
+    }
+
+    /// Add a right item and opt into whole-item overflow across the bar.
+    /// Higher priorities fit first. Ordinary items have priority zero.
+    pub fn right_priority(mut self, priority: u8, item: impl IntoElement) -> Self {
+        let priorities = &mut self.priorities.get_or_insert_with(Default::default)[2];
+        priorities.resize(self.right.len(), 0);
+        priorities.push(priority);
+        self.right(item)
     }
 
     /// Set base style.
@@ -222,8 +251,11 @@ impl From<StatusBar> for Element {
         let center_theme_style = bar.style.patch(bar.center_style);
         let right_theme_style = bar.style.patch(bar.right_style);
 
-        let content: Element = if center_has_content || bar.reserve_center_space {
+        let use_layout = center_has_content || bar.reserve_center_space || bar.priorities.is_some();
+        let content: Element = if use_layout {
             StatusBarLayout {
+                priorities: bar.priorities,
+                reserve_center_space: bar.reserve_center_space,
                 left: Box::new(build_section(
                     left_items,
                     bar.gap,

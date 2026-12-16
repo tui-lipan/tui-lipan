@@ -12,6 +12,8 @@ pub struct ErDiagramNode {
     pub(crate) style: Style,
     pub(crate) padding: Padding,
     pub(crate) node_padding: Padding,
+    pub(crate) relations: Arc<[super::ErRelation]>,
+    pub(crate) row_styles: std::collections::HashMap<(usize, usize), Style>,
     pub(crate) boxes: Arc<[SimpleDiagramBox]>,
     pub(crate) edges: Arc<[SimpleDiagramEdge]>,
     pub(crate) output: Arc<SimpleDiagramOutput>,
@@ -21,7 +23,8 @@ impl WidgetNode for ErDiagramNode {}
 
 impl From<ErDiagram> for ErDiagramNode {
     fn from(value: ErDiagram) -> Self {
-        let boxes = super::layout::er_boxes(&value);
+        let mut row_styles = Default::default();
+        let boxes = super::layout::styled_boxes(&value, &mut row_styles);
         let edges = super::layout::er_edges(&value);
         let output = crate::widgets::common::simple_diagram::build_simple_diagram_output(
             &boxes,
@@ -34,6 +37,8 @@ impl From<ErDiagram> for ErDiagramNode {
             style: value.style,
             padding: value.padding,
             node_padding: value.node_padding,
+            relations: value.relations,
+            row_styles,
             boxes: boxes.into(),
             edges: edges.into(),
             output: Arc::new(output),

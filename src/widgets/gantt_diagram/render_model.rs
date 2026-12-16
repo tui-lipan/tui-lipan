@@ -178,7 +178,7 @@ fn role_for_status(status: GanttTaskStatus) -> GanttRenderRole {
 
 fn timeline_width(max_timeline_width: u16, days: i64) -> usize {
     let max_timeline_width = usize::from(max_timeline_width.max(1));
-    max_timeline_width.min(days.max(1) as usize).max(1)
+    days.clamp(1, max_timeline_width as i64) as usize
 }
 
 fn date_range_text(min_day: i64, max_day: i64) -> String {
@@ -232,7 +232,7 @@ fn task_bar(
 }
 
 fn scale_day(offset: i64, total_days: i64, width: usize) -> usize {
-    ((offset.clamp(0, total_days) as usize) * width / total_days as usize).min(width)
+    (offset.clamp(0, total_days) * width as i64 / total_days) as usize
 }
 
 fn glyph_for_role(role: GanttRenderRole) -> char {
@@ -258,7 +258,7 @@ mod tests {
                 .task(
                     GanttTask::new("Design")
                         .id("design")
-                        .start_date("2026-01-01")
+                        .start_date(crate::GanttDate::new(2026, 1, 1))
                         .duration_days(2)
                         .done(),
                 )

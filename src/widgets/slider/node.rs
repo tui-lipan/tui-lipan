@@ -7,6 +7,7 @@ use super::Slider;
 
 #[derive(Clone)]
 pub struct SliderNode {
+    pub(crate) format: crate::widgets::common::number::NumberFormat,
     pub value: f64,
     pub min: f64,
     pub max: f64,
@@ -88,9 +89,11 @@ impl WidgetNode for SliderNode {
     }
 }
 
-impl From<Slider> for SliderNode {
-    fn from(value: Slider) -> Self {
+impl From<crate::widgets::common::number::Numeric<Slider>> for SliderNode {
+    fn from(input: crate::widgets::common::number::Numeric<Slider>) -> Self {
+        let value = input.widget;
         Self {
+            format: input.format,
             value: value.value,
             min: value.min,
             max: value.max,
@@ -129,5 +132,14 @@ impl From<Slider> for SliderNode {
 impl From<SliderNode> for NodeKind {
     fn from(node: SliderNode) -> Self {
         NodeKind::Slider(node)
+    }
+}
+
+impl From<Slider> for SliderNode {
+    fn from(widget: Slider) -> Self {
+        Self::from(crate::widgets::common::number::Numeric {
+            format: widget.automatic_format(),
+            widget,
+        })
     }
 }

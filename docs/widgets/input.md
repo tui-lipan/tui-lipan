@@ -38,11 +38,25 @@ active option). Arrows move within the control; see those widget sections.
 
 ## Button
 
-Interactive button.
+Interactive button. To run a registered command, build the button in `view`
+from the same registry used by [CommandPalette](overlays.md#commandpalette).
+
+```rust
+Button::command(&ctx.command_registry(), "editor.save")
+    .variant(ButtonVariant::Filled)
+    .shortcut_style(Style::new().bold())
+```
+
+`Button::command(&CommandRegistry, impl Into<CommandId>)` takes the current
+label, availability and [shortcut hints](../keybindings.md#layered-dispatch-rust-api).
+An unknown id appears disabled with the id as its label. Rebuild the button after
+changing a registration. Click, Enter and Space check the live registry before
+execution. Calling `on_click` yourself replaces the command handler. On any
+button, `shortcut` and `shortcut_bindings` only change the displayed text.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `label` | `impl Into<String>` | **Constructor** - button text |
+| `label` | `impl Into<Arc<str>>` | **Constructor** - button text |
 | `variant` | `ButtonVariant` | Visual variant |
 | `style` | `Style` | Idle style |
 | `hover_style` | `Style` | Hover style |
@@ -50,16 +64,16 @@ Interactive button.
 | `focus_style` | `Style` | Focus style |
 | `extend_focus_style` / `inherit_focus_style` | `Style` / `()` | Extend or inherit the focus theme role instead of replacing it |
 | `border_style` | `BorderStyle` | Idle border |
-| `hover_border_style` | `BorderStyle` | Hover border |
-| `focus_border_style` | `BorderStyle` | Focus border |
+| `hover_border_style` | `Option<BorderStyle>` | Hover border |
+| `focus_border_style` | `Option<BorderStyle>` | Focus border |
 | `align` | `Align` | Label alignment |
 | `padding` | `impl Into<Padding>` | Inner padding |
 | `cap` | `CapStyle` | Caps at both ends of a `Filled` button, in the fill it shows (`CapStyle::Round` for a pill). Padding shrinks before the label; a button with no opaque fill, or too narrow for its label beside the caps, keeps square ends |
 | `cap_behind` | `Color` | Color behind the caps, usually the surface the button sits on |
-| `icon` | `Span` | Icon span (prepended to label) |
+| `icon` | `impl Into<Arc<str>>` | Icon text before the label |
 | `icon_style` | `Style` | Icon style |
 | `icon_gap` | `u16` | Space between icon and label |
-| `shortcut` | `String` | Keyboard shortcut label |
+| `shortcut` | `impl Into<Arc<str>>` | Keyboard shortcut label |
 | `shortcut_bindings` | `KeyBindings` | Keyboard shortcut alternatives (displayed canonically) |
 | `shortcut_style` | `Style` | Shortcut style |
 | `shortcut_gap` | `u16` | Space between label and shortcut |
@@ -91,9 +105,28 @@ Button::new("Save")
 
 Wrapper that turns a single child into a generic drag source.
 
+With `.focusable(true)`, Enter or Space picks up the focused source. Its child
+stays visible in place, even with a pointer preview configured. Pickup calls
+`on_drag_start` once with the center cell, then `on_drag_started` if it returned
+a payload. Focus stays on the source. Use stable keys for both source and target.
+
+- Right or Down goes to the next compatible destination in tree order. Left or
+  Up goes back. Both wrap. Pickup starts on the enclosing target if compatible,
+  otherwise the first available target.
+- Home selects **before**, End selects **after**. Enter or Space drops once.
+- Esc cancels before an enclosing modal handles Esc. Tab and Shift+Tab cancel
+  and continue normal traversal. A pointer press or losing focus also cancels.
+
+The selected destination uses reverse video and announces its insertion side.
+Set a semantic name on each target and show a placement hint from `on_drag_over`.
+Run `cargo run --example keyboard_workspace` to reorder panels and undo a move.
+
 | Prop | Type | Description |
 |------|------|-------------|
 | `child` | `impl Into<Element>` | Wrapped draggable content |
+| `focusable` | `bool` | Enable keyboard pickup when `on_drag_start` is set (default false) |
+| `tab_stop` | `bool` | Include the focusable source in Tab traversal (default true) |
+| `on_focus` / `on_blur` | `Callback<()>` | Focus gained or lost |
 | `on_drag_start` | `Fn(DragStartEvent) -> Option<Box<dyn DragPayload>>` | Drag-start handler that returns payload; `None` aborts drag. `x`/`y` is where the threshold was exceeded, `from_x`/`from_y` where the button went down, and `from_local_x`/`from_local_y` the same point relative to the source as it was laid out at press time (use it to pick what was grabbed) |
 | `on_drag_cancel` | `Callback<DragCancelEvent>` | Fired when drag is canceled or dropped on invalid target |
 | `on_drag_started` | `Callback<DragStartedEvent>` | Fired once when the drag activates (after the movement threshold); includes `payload` |
@@ -121,6 +154,7 @@ Wrapper that turns a single child into a generic drag source.
 
 ```rust
 DragSource::new()
+    .focusable(true)
     .child(Text::new("main.rs"))
     .on_drag_start(|ev| {
         let _ = (ev.x, ev.y);
@@ -167,7 +201,20 @@ DropTarget::new()
     .on_drop(ctx.link().callback(|ev| Msg::Dropped(ev.payload)))
 ```
 
-**Tip — per-item targets instead of stride math:** for sortable lists, wrap **each item** in its own `DropTarget` and map the pointer's top/bottom half (`local_y * 2 < local_height`) to insert-before/insert-after. Combined with a constant-height indicator row per item (restyled, never inserted), the layout never shifts while hovering, so there is no hover flicker. See `examples/sidebar_tabs.rs` for the full pattern; `examples/drag_drop_kanban.rs` shows the single-target-per-column alternative.
+Keyboard destinations are visible, enabled targets with an `on_drop` callback
+in the source's overlay and focus scope. They add no tab stops. The same
+`accept_group` and `can_accept` checks apply at pickup, movement and drop.
+Changing the destination emits leave before over. Changing only the insertion
+side emits over again. A successful drop emits drop then leave.
+
+For sortable lists, wrap each item in a target. Both `DragOverEvent` and
+`DropEvent` expose `.insertion(axis)`. Use `tui_lipan::DragSlotAxis::Vertical`
+for rows or `Horizontal` for columns. A pointer chooses the nearer half of
+the item. The explicit keyboard choice works even on a one-cell item.
+The returned [DropInsertion](../enums.md#dropinsertion) computes the slot
+before removal with `.index(target)` or after removal with
+`.move_index(source, target)` for a move within one list. See the complete
+[workspace example](../../examples/keyboard_workspace.rs).
 
 **Examples:** `examples/sidebar_tabs.rs`, `examples/drag_drop_kanban.rs`
 
@@ -175,7 +222,9 @@ DropTarget::new()
 
 ## MouseRegion
 
-Wrapper that adds pointer callbacks to an arbitrary child subtree.
+Wrapper that adds pointer callbacks to an arbitrary child subtree. See
+[nested MouseRegion routing](layout.md#mouseregion) for click capture,
+press observation and hover across child controls.
 
 | Prop | Type | Description |
 |------|------|-------------|
@@ -225,6 +274,11 @@ MouseRegion::new()
 
 ## KeyCapture
 
+Run `cargo run --example keyboard_workspace` and activate **Record a shortcut**.
+The modal shows the recording state and the escape key. Tab records a binding.
+Esc is declined by the capture and closes the modal without changing the last
+binding. Both paths return focus to the link.
+
 Invisible focus target that hands every key to one handler. Use it where a view needs keyboard
 input without a visible control: a shortcut recorder, a "press any key" prompt, or a card whose
 keys are all app-defined.
@@ -257,6 +311,9 @@ KeyCapture::new()
 ## Hyperlink
 
 Clickable text link built on top of `Button` with link-style defaults.
+Opt in with `.focusable(true)`. The focused link tries `on_key` first. If it
+declines, Enter or Space activates the link once. Shift is accepted with either
+key. Other modifiers leave the key available to shortcuts.
 
 | Prop | Type | Description |
 |------|------|-------------|
@@ -273,7 +330,7 @@ Clickable text link built on top of `Button` with link-style defaults.
 | `padding` | `impl Into<Padding>` | Inner padding |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
-| `focusable` | `bool` | Whether link accepts focus |
+| `focusable` | `bool` | Whether link accepts focus (default false) |
 | `tab_stop` | `bool` | Include in sequential Tab traversal (default: `true`) |
 | `on_focus` / `on_blur` | `Callback<()>` | Focus gained / lost |
 | `disabled` | `bool` | Disable interaction |
@@ -283,6 +340,7 @@ Clickable text link built on top of `Button` with link-style defaults.
 
 ```rust
 Hyperlink::new("Open docs")
+    .focusable(true)
     .href("https://example.com/docs")
     .visited(self.docs_opened)
     .visited_style(Style::new().fg(Color::Magenta).underline())
@@ -402,7 +460,15 @@ fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
 
 ## TextArea
 
-Multi-line text editor.
+Multi-line text editor. Start with `TextArea::bound(&editor).preset(TextAreaPreset::Code)`
+for source editing. Wire `on_change` to apply the event to the bound editor.
+The [presets](../enums.md#textareapreset) also cover prose and read-only review.
+Apply overrides after the preset, including any custom gutter. With no preset,
+Tab still traverses focus and Enter follows the configured newline binding.
+
+Run `cargo run --example code_editor` to try a one-based Ctrl+G line and column
+prompt, block indentation and line comments. The [editor commands](../text-editing.md#logical-lines-and-positions)
+use zero-based coordinates.
 
 > **Cursor and state:** `TextArea::new(value)` is the normal path — store a plain `String` in component state and update it from `on_change`. The runtime preserves cursor position and selection across rerenders, and moves the cursor to the end when your app replaces the value externally. Use `TextArea::bound(&state)` (or `.bind(&state)`) with a `TextEditor` state bundle when your app needs to own, inspect, or drive cursor and selection directly.
 
@@ -410,6 +476,8 @@ Multi-line text editor.
 |------|------|-------------|
 | *(constructor)* | `impl Into<Arc<str>>` | `TextArea::new(value)` — current text (cursor preserved by the runtime) |
 | *(constructor)* | `&TextEditor` | `TextArea::bound(state)` — controlled value, cursor, and anchor from state |
+| `preset` | `TextAreaPreset` | Apply Prose, Code or Review settings in builder order |
+| `go_to_position` | `TextPosition` | Resolve line and scalar column in the current value, control the cursor and clear selection |
 | `.bind(state)` | `&TextEditor` | Apply controlled cursor, anchor, and value from state onto an existing `TextArea` |
 | `value` | `impl Into<Arc<str>>` | Current text value |
 | `cursor` | `usize` | Controlled byte cursor position |
@@ -420,9 +488,8 @@ Multi-line text editor.
 | `line_number_mode` | `TextAreaLineNumberMode` | `Absolute` by default; `Relative` shows Vim-style distances from the cursor line while keeping the cursor line absolute |
 | `gutter_inset` | `u16` | Empty cells before the gutter / line numbers |
 | `wrap` | `bool` | Word wrap (default: true) |
-| `max_width` | `Option<u16>` | Max line width before forced wrap |
-| `scroll_offset` | `Option<usize>` | Controlled vertical scroll |
-| `scroll_to_line` | `Option<usize>` | Zero-based logical/source line target; resolves through wrapped visual rows |
+| `scroll_offset` | `usize` | Controlled vertical scroll |
+| `scroll_to_line` | `usize` | Zero-based logical/source line target; resolves through wrapped visual rows |
 | `scroll_behavior` | `ScrollBehavior` | `Instant` by default; opt into smooth `scroll_to_line` movement |
 | `scroll_transition` | `TransitionConfig` | Shortcut for smooth line-target movement |
 | `scroll_wheel` | `bool` | Mouse wheel scrolling |
@@ -436,7 +503,7 @@ Multi-line text editor.
 | `extend_selection_style` / `inherit_selection_style` | `Style` / `()` | Extend or inherit the text-selection theme role instead of replacing it |
 | `show_selection_when_unfocused` | `bool` | Keep the active anchor/cursor selection visible after focus leaves the `TextArea` (`true` by default; pass `false` to opt out) |
 | `unfocused_selection_style` / `inherit_unfocused_selection_style` / `unfocused_selection_style_slot` | `Style` / `()` / `StyleSlot` | Style visible selections while unfocused; inherited/default slots resolve against the text-selection theme role; slot form is for composite forwarding |
-| `placeholder` | `String` | Placeholder when empty |
+| `placeholder` | `impl Into<Arc<str>>` | Placeholder when empty |
 | `border` | `bool` | Draw border (default: `false`) |
 | `border_style` | `BorderStyle` | Border appearance when `border` is `true` |
 | `placeholder_style` | `Style` | Placeholder style |
@@ -456,8 +523,8 @@ Multi-line text editor.
 | `on_sentinels_change` | `Callback<Vec<TextAreaSentinel>>` | Fires when the list is pruned (e.g. user deleted a token) |
 | `on_sentinel_event` | `Callback<Vec<SentinelEvent>>` | Lifecycle events with stable ids (e.g. `Deleted`) |
 | `on_sentinel_click` | `Callback<TextAreaSentinelClickEvent>` | Fires when an inline image or custom sentinel placeholder is clicked |
-| `decorations` | `Vec<TextAreaDecoration>` | Byte-range overlays for ranges, whole lines, and underline markers |
-| `virtual_texts` | `Vec<TextAreaVirtualText>` | Non-editable inline inlay hints and EOL diagnostics |
+| `decoration` / `decorations` | `TextAreaDecoration` / `impl IntoIterator<Item = TextAreaDecoration>` | Byte-range overlays for ranges, whole lines, and underline markers |
+| `virtual_text` / `virtual_texts` | `TextAreaVirtualText` / `impl IntoIterator<Item = TextAreaVirtualText>` | Non-editable inline inlay hints and EOL diagnostics |
 | `gutter` | `TextAreaGutter` | Compose line numbers, signs, and custom gutter columns |
 | `key_interceptor` | `KeyHandler` | Runs before text editing |
 | `on_scroll` | `Callback<ScrollEvent>` | Scroll event with metrics |
@@ -477,6 +544,9 @@ Multi-line text editor.
 | `focusable` | `bool` | Accept keyboard focus; mouse selection and copy shortcuts still work when false |
 | `tab_stop` | `bool` | Include in sequential Tab traversal (default: `true`) |
 | `on_focus` / `on_blur` | `Callback<()>` | Focus gained / lost |
+| `indent_selection` | `bool` | Enable line indentation for Tab with a selection and outdent for Shift+Tab when space or tab insertion is enabled |
+| `auto_indent` | `bool` | Carry the current indentation into a new line |
+| `line_comment` | `impl Into<Arc<str>>` | Set a marker such as `//` for Ctrl+/. Empty or whitespace-containing markers disable the shortcut |
 | `tab_width` | `u8` | Insert spaces to the next column multiple when Tab is pressed; `0` disables |
 | `insert_tab` | `bool` | Insert a literal tab character instead of moving focus |
 | `tab_display_width` | `u8` | Display width of literal tab characters (default: `8`) |
@@ -520,8 +590,7 @@ frame, missing keys, and unkeyed text areas return `None`.
 `TextArea::decoration` / `decorations` accept byte-range
 `TextAreaDecoration`s. `Range`, `WholeLine`, and `Underline` styles render
 through the normal overlay path before selection; `Underline` also enables the
-underline modifier automatically. The old `TextAreaDecorationKind::VirtualText`
-variant is a deprecated no-op; use dedicated virtual text entries instead.
+underline modifier automatically. Virtual text has its own builders.
 
 `TextArea::virtual_text` / `virtual_texts` accept `TextAreaVirtualText` for
 non-editable inlay hints and diagnostics. `VirtualTextPlacement::Inline` inserts
@@ -529,9 +598,14 @@ styled columns before the anchor byte and shifts later visual columns without
 changing the buffer. A cursor at the anchor renders after the inline virtual
 text, while mouse clicks inside the virtual columns clamp to the anchor byte.
 `VirtualTextPlacement::Eol` appends styled text after the logical line's final
-visual row and does not participate in wrapping. `TextAreaMetrics.position`
-stays buffer-based for LSP round-tripping; cursor `rect` values include inline
-virtual width.
+visual row and does not participate in wrapping. Inline hints consume wrap
+width. `TextAreaCursorMetrics::position` stays buffer-based while its `rect`
+includes inline width. Selection, undo and clipboard text omit virtual content.
+A sentinel occupies a real character in the value even when its label spans
+many cells. Anchor a hint at the sentinel's starting byte to place it before
+the label, or immediately after that character to place it after the label.
+Recompute hint anchors after source edits. See `text_area_virtual_text` and
+`text_area_sentinels` in the [examples](../examples.md).
 
 Use `TextAreaGutter::new().line_numbers(...).signs(...)` with
 `TextArea::gutter` to compose line numbers with sign/custom columns. Existing
@@ -802,18 +876,38 @@ for line alignment and word highlights. Patch input keeps the supplied hunks
 and line numbers. Repetitive files can have several valid alignments, so
 prefer source line numbers over rendered row indices for saved annotations.
 
+**Choose the vertical scroll owner first.**
 
-Diff viewer with pluggable backends:
+- For a bounded diff without inline blocks, set a height on `DiffView`.
+  Its panes own scrolling. Feed `on_scroll` offsets back through `scroll_offset`
+  to synchronize split panes. An explicit offset wins over `scroll_to_anchor`,
+  which wins over `scroll_to_hunk` when the anchor resolves. Drop the offset
+  when restoring a source anchor after resizing or changing modes.
+- Any supplied inline blocks force a direct `Element` to `Length::Auto`,
+  even with an explicit height or no matching anchor. For a bounded review,
+  call `.into_scroll_view().height(Length::Px(20))`. The returned `ScrollView`
+  owns vertical targets, scrollbar and scroll callbacks. Use `reveal_key` for
+  comments. Unwrapped panes retain independent horizontal scrolling.
+- A wrapped diff with its vertical scrollbar off and the default flexible
+  backend height also sizes to content unless you set an explicit height.
+
+DiffView supports two backends.
 
 - `DiffViewBackend::TextArea` (default) - supports editable mode
 - `DiffViewBackend::DocumentView` - read-only review + selection optimized
 
-Backend selection rules:
+Choose a backend and configure its panes.
 
 - Explicit `.backend(...)` always wins.
 - If backend is not set explicitly, calling `.document_view(...)` switches to `DocumentView`.
 - If backend is not set explicitly, calling `.text_area(...)` switches to `TextArea`.
-- Outer `DiffView` sizing inherits the active backend's `width`/`height` unless you override it with `.width(...)` / `.height(...)`.
+- The outer diff inherits backend dimensions unless overridden or auto-sized as described above.
+- `.text_area(...)` reuses a configuration per pane or segment, including editor
+  settings and callbacks. The diff supplies the rendered text, source gutter,
+  coloring and read-only state. `.editable(true)` requires a configured
+  `TextArea::on_change` for editing. Its byte offsets refer to the rendered pane,
+  which can include prefixes and padding. For edits to the original source,
+  bind a separate editor and [update a DiffDocument](#live-diffs-in-an-editor).
 - Pane borders are rendered by internal `Frame` wrappers, not by inner `TextArea`/`DocumentView` borders.
 
 `DiffData` compares text with the same algorithm on native and web hosts. It skips
@@ -843,7 +937,7 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `backend` | `DiffViewBackend` | `TextArea` (default) or `DocumentView` |
 | `editable` | `bool` | Enable editing (TextArea backend only) |
 | `width` | `Length` | Override outer diff view width (otherwise inherit active backend width) |
-| `height` | `Length` | Override outer diff view height (otherwise inherit active backend height) |
+| `height` | `Length` | Override pane viewport height or set the initial height for `into_scroll_view()`. Direct inline content stays auto-height |
 | `wrap` | `bool` | Apply wrapping to both backends |
 | `line_numbers` | `bool` | Toggle line numbers in both backends |
 | `min_line_number_width` | `u8` | Minimum gutter digits in both backends |
@@ -867,8 +961,8 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `base_color_strategy` | `impl TextAreaColorStrategy` | Syntax strategy applied beneath diff styling in both backends |
 | `language` | `impl Into<Arc<str>>` | Language hint for the strategy |
 | `theme` | `impl Into<Arc<str>>` | Syntax theme name for strategies such as Syntect |
-| `text_area` | `TextArea` | Pre-configured TextArea for scroll/border/wrap settings |
-| `document_view` | `DocumentView` | Pre-configured DocumentView for scroll/border/wrap settings |
+| `text_area` | `TextArea` | Base TextArea for pane settings and callbacks |
+| `document_view` | `DocumentView` | Base DocumentView for pane settings and callbacks |
 | `scroll_offset` | `usize` | Controlled scroll offset (applies to rendered pane(s)) |
 | `scroll_to_hunk` | `usize` | Scroll rendered pane(s) to a zero-based parsed patch hunk index; resolved after trim/context collapse and before backend wrap layout |
 | `scroll_to_anchor` | `DiffLineAnchor` | Scroll rendered pane(s) to a source line, such as `DiffScrollEvent::anchor`, to keep the position when the mode or width changes |
@@ -1437,11 +1531,30 @@ marker-column alignment.
 
 ## HexArea
 
-Hex/ASCII binary data viewer with keyboard cursor navigation.
+Hex/ASCII viewer and controlled binary editor. It starts read-only.
+Enable editing with `read_only(false)` and choose an output callback.
+
+- **Shared buffer** — keep a `HexBuffer` in state, pass a clone to `buffer`,
+  and store `event.buffer`, `event.cursor` and `event.anchor` from `on_delta`.
+  Each event carries one byte edit in the applied direction, including undo
+  and redo. Use `get` for random access, `chunks` for streaming and `snapshot`
+  for explicit contiguous output. See `cargo run --example hex_area`.
+- **Contiguous bytes** — `HexArea::new(bytes)` and `on_change` still work.
+  Each edit, undo and redo requests a complete `Arc<[u8]>`, even if `on_delta`
+  is also set. This costs O(document length) per operation. Retaining those
+  events keeps old buffers alive independently of the undo budget.
+
+Use `on_cursor_change` for keyboard and mouse navigation with either path.
+The editor operates on in-memory documents. For multi-MiB data use shared
+versions and consult the [10 MiB probe](../perf.md#binary-editing). A change
+to the supplied bytes outside the edit sequence resets undo and redo. Each
+nibble is one history step. Starting a new edit discards redo.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `bytes` | `Arc<[u8]>` | **Constructor** - byte buffer to render |
+| `bytes` | `impl Into<Arc<[u8]>>` | **Constructor** or setter for contiguous input |
+| `buffer` | `HexBuffer` | Shared input, including a previous delta's version |
+| `history_bytes` | `usize` | Combined undo and redo record budget, default 65,536 bytes. Zero disables replay. Excludes the live buffer and allocation overhead |
 | `cursor` | `usize` | Controlled cursor byte index |
 | `anchor` | `Option<usize>` | Optional selection anchor byte index |
 | `read_only` | `bool` | Read-only mode flag |
@@ -1469,8 +1582,9 @@ Hex/ASCII binary data viewer with keyboard cursor navigation.
 | `on_focus` / `on_blur` | `Callback<()>` | Focus gained / lost |
 | `disabled` | `bool` | Disable interaction |
 | `on_cursor_change` | `Callback<HexAreaCursorEvent>` | Emits on cursor movement (keyboard/mouse) |
-| `on_change` | `Callback<HexAreaChangeEvent>` | Emits updated bytes after edits |
-| `on_edit` | `Callback<HexAreaEditEvent>` | Emits per-edit metadata (replace/insert/delete) |
+| `on_delta` | `Callback<HexAreaDeltaEvent>` | Shared document, applied edit, cursor and anchor |
+| `on_change` | `Callback<HexAreaChangeEvent>` | Contiguous bytes, cursor and anchor |
+| `on_edit` | `Callback<HexAreaEditEvent>` | Observe direct edits and cancellation only. Replay is available through `on_delta` |
 | `on_scroll` | `Callback<ScrollEvent>` | Emits desired row offset during navigation/wheel scrolling |
 | `on_key` | `KeyHandler` | Custom key handler fallback |
 
@@ -1491,7 +1605,8 @@ Interaction notes:
 - `after: Option<u8>`
 - `kind: HexAreaEditKind`
 
-Edit keys (when `read_only(false)` and `on_change` is set):
+Editing supports the following keys with either output callback.
+
 - Hex digits (`0-9`, `a-f`) replace bytes in two-keystroke nibble mode
 - `Insert` inserts `0x00` at cursor
 - `Delete` removes byte at cursor
@@ -1511,6 +1626,7 @@ Numeric selection slider.
 | `max` | `f64` | Maximum value |
 | `step` | `f64` | Step increment; drags snap to it |
 | `key_step` | `f64` | Arrow-key increment (default: `step`) |
+| `precision` | `u8` | Decimal places (0–15). Defaults to at least one, accounting for range bounds and both steps. Call last because this returns an `Element` |
 | `label` | `String` | Label text |
 | `show_value` | `bool` | Show current value |
 | `thumb_symbol` | `char` | Thumb character |

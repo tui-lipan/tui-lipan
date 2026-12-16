@@ -45,6 +45,21 @@ breaking change.
 
 ## Semantic tree
 
+Diagram widgets expose the Image role and a text value with named relationships.
+On focusable diagrams the value follows the cursor, and the description retains
+the full relationship summary. Sequence messages include the sender, recipient and
+full label. Focused diagrams default to polite live updates. Explicit semantic
+names, roles and live settings take precedence. `.sensitive_value(true)` redacts
+the value and suppresses the generated description. To navigate, focus the
+diagram's automation ID, then send [diagram keys](widgets/diagrams.md#keyboard-navigation).
+
+A focusable splitter exposes a separator with increment and decrement actions.
+Its focused value announces the active handle and adjacent pane sizes. During
+keyboard pickup the source reports “Picked up” and the selected target reports
+“Insert before” or “Insert after” as a polite live update. Give each wrapper
+an explicit semantic name. Drag payloads stay private. Actionable toast alerts
+expose Click for the lifetime of the action.
+
 For a [custom leaf](widgets/custom.md) set a semantic name and role explicitly.
 The semantic tree includes supplied state and derives focus and click actions
 from the enabled control. Mark private values with `sensitive_value(true)`.
@@ -68,6 +83,11 @@ projection carries them onto the hoisted root and omits the placeholder: a
 invisible `Dialog` beside a `Group` that holds the real thing. A declaration on
 the content itself always wins over the one on the portal.
 
+An `Image` uses nonblank alt text as its accessible name unless the app sets
+`semantic_name` explicitly. The source path or bytes are never used as a name.
+A [document preview](widgets/display.md#image-links-and-previews) keeps its
+clickable label in the document text.
+
 Each semantic node reports:
 
 - an optional automation ID;
@@ -90,6 +110,14 @@ derived from them, including those formats returned over the control protocol.
 Pixel artifacts are different: PNGs, recordings, and visual baselines capture
 what the user can see. They can contain sensitive text when the rendered widget
 does not mask it, so treat those artifacts as sensitive data.
+
+`SemanticRole::HexArea` (script role `hex-area`) exposes the byte count,
+current offset and selected byte count when applicable. It keeps the binary
+payload out of the semantic value. The control reports read-only when editing
+is disabled or neither output callback is set. Use focus and key events to
+edit, and configure `on_scroll` to expose scrolling. With `on_cursor_change`,
+a semantic click moves the cursor when the centre of the clipped bounds lands
+on a hex digit or an ASCII byte. Gutters and spaces between bytes are inactive.
 
 ## Selectors
 

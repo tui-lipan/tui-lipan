@@ -73,6 +73,10 @@ struct WebRuntime<C: Component> {
     backend: RefCell<TestBackend<C>>,
     term: JsValue,
     frames: RefCell<WebFrames>,
+    #[cfg(target_arch = "wasm32")]
+    timer: std::cell::Cell<Option<i32>>,
+    #[cfg(target_arch = "wasm32")]
+    timer_wake: wasm_bindgen::closure::Closure<dyn FnMut()>,
 }
 
 #[derive(Default)]
@@ -90,6 +94,18 @@ impl<C: Component> WebTerminal<C> {
         cols: u16,
         rows: u16,
     ) -> Result<Self> {
+        Self::new_with_app(crate::App::new(), component, props, term, cols, rows)
+    }
+
+    /// Mount with app settings, including the shared motion preference.
+    pub fn new_with_app(
+        app: crate::App,
+        component: C,
+        props: C::Properties,
+        term: JsValue,
+        cols: u16,
+        rows: u16,
+    ) -> Result<Self> {
         #[cfg(target_arch = "wasm32")]
         console_error_panic_hook::set_once();
         let viewport = Rect {
@@ -99,7 +115,7 @@ impl<C: Component> WebTerminal<C> {
             h: rows.max(1),
         };
         let mut backend = TestBackend::new_with_app_clock(
-            crate::app::App::new(),
+            app,
             component,
             props,
             crate::automation::ClockMode::Realtime,
@@ -124,7 +140,13 @@ impl<C: Component> WebTerminal<C> {
             .host
             .set_services(Box::new(()));
         let _ = backend.pump()?;
+        #[cfg(target_arch = "wasm32")]
+        let wake = backend.runner.core.command_wake.clone();
         let runtime = Rc::new(WebRuntime {
+            #[cfg(target_arch = "wasm32")]
+            timer: std::cell::Cell::new(None),
+            #[cfg(target_arch = "wasm32")]
+            timer_wake: wasm_bindgen::closure::Closure::new(move || wake.notify()),
             backend: RefCell::new(backend),
             term,
             frames: RefCell::default(),
@@ -245,12 +267,51 @@ impl<C: Component> WebRuntime<C> {
         }));
     }
 
-    #[cfg(target_arch = "wasm32")]
+    // Animation completions may post messages, just like input callbacks.
     fn pump(&self) -> Result<()> {
-        if self.backend.borrow_mut().pump()? {
-            self.paint_now()?;
+        let changed = {
+            let mut backend = self.backend.borrow_mut();
+            let mut dirty = crate::app::runner::DirtyTracker::default();
+            backend.runner.advance_timers(&mut dirty);
+            if dirty.is_dirty() {
+                backend.runner.refresh_after_key(dirty.level())?;
+            }
+            backend.pump()? || dirty.is_dirty()
+        };
+        if changed {
+            return self.paint_now();
         }
+        #[cfg(target_arch = "wasm32")]
+        self.schedule();
         Ok(())
+    }
+
+    /// Keep a single browser timer for the next runtime deadline. A timer only wakes
+    /// the task, so page callbacks cannot reenter a borrowed backend.
+    #[cfg(target_arch = "wasm32")]
+    fn schedule(&self) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if let Some(old) = self.timer.take() {
+            window.clear_timeout_with_handle(old);
+        }
+        let backend = self.backend.borrow();
+        let now = backend.runner.core.ctx.env().now();
+        if let Some(due) = backend.runner.next_deadline(now) {
+            let ms = due
+                .saturating_duration_since(now)
+                .as_millis()
+                .clamp(1, i32::MAX as u128) as i32;
+            self.timer.set(
+                window
+                    .set_timeout_with_callback_and_timeout_and_arguments_0(
+                        self.timer_wake.as_ref().unchecked_ref(),
+                        ms,
+                    )
+                    .ok(),
+            );
+        }
     }
 
     fn paint_now(&self) -> Result<()> {
@@ -259,6 +320,8 @@ impl<C: Component> WebRuntime<C> {
             .frames
             .borrow_mut()
             .capture(&mut self.backend.borrow_mut())?;
+        #[cfg(target_arch = "wasm32")]
+        self.schedule();
         xterm_write(&self.term, &diff);
         Ok(())
     }
@@ -267,6 +330,11 @@ impl<C: Component> WebRuntime<C> {
 #[cfg(target_arch = "wasm32")]
 impl<C: Component> Drop for WebRuntime<C> {
     fn drop(&mut self) {
+        if let Some(timer) = self.timer.take()
+            && let Some(window) = web_sys::window()
+        {
+            window.clear_timeout_with_handle(timer);
+        }
         // Give the waiting task one last poll to observe the dropped runtime and exit.
         let wake = &self.backend.get_mut().runner.core.command_wake;
         wake.notify();
@@ -279,6 +347,13 @@ impl WebFrames {
         self.effect_phase = self.effect_phase.wrapping_add(1);
         backend.runner.core.set_effect_phase(self.effect_phase);
         backend.runner.core.ensure_valid_commit()?;
+        if backend.runner.core.tree.has_spinners() {
+            backend.runner.update_spinner_frames();
+        }
+        // Capture always repaints the whole cell grid.
+        backend.runner.animation.paint_damage.clear();
+        backend.runner.animation.motion_only_nodes.clear();
+        backend.runner.animation.motion_only_overlays.clear();
         let frame = backend
             .runner
             .capture_reusing(backend.viewport(), std::mem::take(&mut self.spare_cells));
@@ -401,6 +476,41 @@ mod tests {
             Button::new(format!("count {}", ctx.state))
                 .on_click(ctx.link().callback(|_| ()))
                 .key("counter")
+        }
+    }
+
+    #[test]
+    fn motion_preference_controls_web_frames_and_effect_phase() {
+        use crate::{App, Mockup, MotionPreference, Spinner};
+        for motion in [
+            MotionPreference::Full,
+            MotionPreference::Reduced,
+            MotionPreference::Off,
+        ] {
+            let view = Mockup::new(|| Spinner::new().frames(["a", "b"]).label("Sync").into());
+            let backend = TestBackend::new_with_app(App::new().motion(motion), view, ());
+            let mut web = WebTerminal {
+                runtime: Rc::new(WebRuntime {
+                    backend: RefCell::new(backend),
+                    term: JsValue::NULL,
+                    frames: RefCell::default(),
+                }),
+            };
+            web.runtime.paint_now().unwrap();
+            web.set_effect_phase(9);
+            {
+                let backend = web.runtime.backend.borrow();
+                let env = backend.runner.core.ctx.env();
+                assert_eq!(env.effect_phase.get(), if motion.full() { 9 } else { 0 });
+                env.advance_clock(std::time::Duration::from_millis(100));
+            }
+            web.runtime.pump().unwrap();
+            let frames = web.runtime.frames.borrow();
+            let text = frames.prev_frame.as_ref().unwrap().plain_text();
+            assert!(
+                text.contains(if motion.full() { "b Sync" } else { "a Sync" }),
+                "{text}"
+            );
         }
     }
 

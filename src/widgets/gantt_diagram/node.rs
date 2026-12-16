@@ -9,6 +9,7 @@ use crate::style::{Padding, Style};
 
 #[derive(Clone)]
 pub struct GanttDiagramNode {
+    pub(crate) spec: GanttSpec,
     pub(crate) theme: GanttDiagramTheme,
     pub(crate) style: Style,
     pub(crate) title_override: Style,
@@ -25,6 +26,7 @@ impl From<GanttDiagram> for GanttDiagramNode {
     fn from(value: GanttDiagram) -> Self {
         let render_rows = build_rows(&value.spec, value.max_timeline_width);
         Self {
+            spec: value.spec,
             theme: value.theme,
             style: value.style,
             title_override: value.title_override,

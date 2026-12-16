@@ -127,6 +127,14 @@ fn sync_visibility_layout(tree: &NodeTree, element: &Element, old: Option<NodeId
     {
         return layout.take_dirty();
     }
+    if let Some(previous) = existing.and_then(|node| node.visibility_layout.as_ref()) {
+        layout.set_natural_size(previous.natural_size());
+    }
+    if !tree.motion.full() {
+        layout.set_progress(f32::from(*visible));
+        layout.take_dirty();
+        return true;
+    }
     let mut state = existing
         .and_then(|node| node.visibility.clone())
         .unwrap_or_else(|| {
@@ -134,9 +142,6 @@ fn sync_visibility_layout(tree: &NodeTree, element: &Element, old: Option<NodeId
         });
     state.set_visible(*visible, recipe);
     layout.set_progress(state.progress());
-    if let Some(previous) = existing.and_then(|node| node.visibility_layout.as_ref()) {
-        layout.set_natural_size(previous.natural_size());
-    }
     // A fresh handle may already have cached measurements from view construction.
     layout.take_dirty();
     true

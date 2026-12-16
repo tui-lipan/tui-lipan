@@ -254,12 +254,28 @@ List::new()
     .on_hover(ctx.link().callback(|event: ListHoverEvent| Msg::Hover(event.index, event.hovered)))
 ```
 
-A list with any content row renders every row this way; rows without content show their label.
-Set `content_height(n)` for content taller than one line (or `0` to collapse a row out of layout
-while keeping an active `DragSource` mounted), and `key(id)` so a row keeps its
-widgets' state when rows reorder. Row symbols, gutters, padding, and `hover_style` belong to text
-rows; composed rows bring their own decoration. Row, selection, active, and item hover styles
-apply to the whole row.
+Adding one content row switches the whole list to a scroll view with per-row
+mouse regions. The outer list owns selection and callbacks. Text rows keep the
+text renderer, including shared symbol, gutter and numbered-prefix widths,
+padding, spinners, descriptions, per-line highlights and hover. Each row effect
+runs once on the composed row. A content row supplies its own decoration and
+receives the whole-row style. Use `content_height(n)` to reserve its height
+(or `0` to collapse it) and `key(id)` to keep its widgets mounted across reorders.
+
+For example, the following list mixes two text rows and a button. The working
+`rich_document` example connects the button and row callbacks.
+
+```rust
+use tui_lipan::{Button, List, ListItem};
+
+fn contents() -> List {
+    List::new()
+        .selection_symbol(Some("› "))
+        .item(ListItem::new("Icon").numbered(1))
+        .item(ListItem::new("Proof").numbered(2).description("DRAFT"))
+        .item(ListItem::new("Preview").content(Button::new("Preview")).content_height(3))
+}
+```
 
 Individual `ListItem`, `TreeNode`, and `TableRow` descriptors also support
 `.effect(VisualEffect)`, `.custom_effect(impl CellEffect)`, and `.effects(...)`

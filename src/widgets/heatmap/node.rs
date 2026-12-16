@@ -1,5 +1,3 @@
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use crate::core::node::WidgetNode;
@@ -9,28 +7,47 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{Heatmap, HeatmapCellMode, HeatmapLegendWidth};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HeatmapCacheKey {
-    pub(crate) hash: u64,
-}
+use crate::widgets::common::number::{NumberFormat, normalize};
 
-impl HeatmapCacheKey {
-    pub(crate) fn new(heatmap: &Heatmap) -> Self {
-        Self {
-            hash: render_hash(heatmap),
-        }
+#[derive(Clone)]
+struct Matrix(Arc<[Vec<f64>]>);
+
+impl PartialEq for Matrix {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HeatmapWidgetKey {
-    pub(crate) hash: u64,
+// These are all the inputs available when building the cached spans.
+#[derive(Clone, PartialEq)]
+pub(super) struct SpanInputs {
+    data: Matrix,
+    column_labels: Arc<[Arc<str>]>,
+    gradient: ColorGradient,
+    range_min: Option<f64>,
+    range_max: Option<f64>,
+    cell_mode: HeatmapCellMode,
+    cell_width: u16,
+    gap_x: u16,
+    gap_y: u16,
+    show_values: bool,
+    precision: Option<u8>,
 }
 
-impl HeatmapWidgetKey {
-    pub(crate) fn new(heatmap: &Heatmap, cache_key: HeatmapCacheKey) -> Self {
+impl From<&Heatmap> for SpanInputs {
+    fn from(h: &Heatmap) -> Self {
         Self {
-            hash: widget_hash(heatmap, cache_key),
+            data: Matrix(h.data.clone()),
+            column_labels: h.column_labels.clone(),
+            gradient: h.gradient,
+            range_min: h.range_min,
+            range_max: h.range_max,
+            cell_mode: h.cell_mode.clone(),
+            cell_width: h.effective_cell_width(),
+            gap_x: h.gap_x,
+            gap_y: h.gap_y,
+            show_values: h.show_values,
+            precision: h.precision,
         }
     }
 }
@@ -48,8 +65,8 @@ pub(crate) struct HeatmapRenderOutput {
 /// Runtime node for a heatmap widget.
 #[derive(Clone)]
 pub struct HeatmapNode {
-    pub row_labels: Vec<Arc<str>>,
-    pub column_labels: Vec<Arc<str>>,
+    pub row_labels: Arc<[Arc<str>]>,
+    pub column_labels: Arc<[Arc<str>]>,
     pub gradient: ColorGradient,
     pub cell_mode: HeatmapCellMode,
     pub cell_width: u16,
@@ -67,15 +84,15 @@ pub struct HeatmapNode {
     pub border: bool,
     pub border_style: BorderStyle,
     pub(crate) output: Arc<HeatmapRenderOutput>,
-    pub(crate) cache_key: HeatmapCacheKey,
-    pub(crate) widget_key: HeatmapWidgetKey,
+    pub(super) inputs: Option<SpanInputs>,
+    pub(crate) precision: Option<u8>,
 }
 
 impl Default for HeatmapNode {
     fn default() -> Self {
         Self {
-            row_labels: Vec::new(),
-            column_labels: Vec::new(),
+            row_labels: Arc::from([]),
+            column_labels: Arc::from([]),
             gradient: ColorGradient::new(Color::Rgb(60, 179, 113), Color::Rgb(226, 82, 87)),
             cell_mode: HeatmapCellMode::Background,
             cell_width: 4,
@@ -99,8 +116,8 @@ impl Default for HeatmapNode {
                 value_min: 0.0,
                 value_max: 1.0,
             }),
-            cache_key: HeatmapCacheKey { hash: 0 },
-            widget_key: HeatmapWidgetKey { hash: 0 },
+            inputs: None,
+            precision: None,
         }
     }
 }
@@ -115,9 +132,15 @@ impl From<Heatmap> for HeatmapNode {
 
 impl WidgetNode for HeatmapNode {}
 
-pub(crate) fn build_render_output(heatmap: &Heatmap) -> HeatmapRenderOutput {
-    let rows = heatmap.data.len();
-    let cols = heatmap.data.iter().map(|row| row.len()).max().unwrap_or(0);
+pub(super) fn build_render_output(heatmap: &SpanInputs) -> HeatmapRenderOutput {
+    let rows = heatmap.data.0.len();
+    let cols = heatmap
+        .data
+        .0
+        .iter()
+        .map(|row| row.len())
+        .max()
+        .unwrap_or(0);
 
     if rows == 0 || cols == 0 {
         return HeatmapRenderOutput {
@@ -131,16 +154,19 @@ pub(crate) fn build_render_output(heatmap: &Heatmap) -> HeatmapRenderOutput {
 
     // Resolve range from data or explicit bounds.
     let (value_min, value_max) = resolve_range(heatmap);
-    let cell_width = heatmap.effective_cell_width();
+    let cell_width = heatmap.cell_width;
     let row_stride = heatmap.gap_y as usize + 1;
     let mut data_lines = Vec::with_capacity(rows.saturating_mul(row_stride));
-    for (row_idx, row) in heatmap.data.iter().enumerate() {
+    for (row_idx, row) in heatmap.data.0.iter().enumerate() {
         let mut spans = Vec::with_capacity(cols.saturating_mul(2));
         for col_idx in 0..cols {
-            let value = row.get(col_idx).copied().unwrap_or(0.0);
-            let t = normalize(value, value_min, value_max);
-            let color = heatmap.gradient.color_at(t);
-            spans.push(render_cell_span(heatmap, value, color, cell_width));
+            if let Some(value) = row.get(col_idx).copied().filter(|v| v.is_finite()) {
+                let t = normalize(value, value_min, value_max);
+                let color = heatmap.gradient.color_at(t);
+                spans.push(render_cell_span(heatmap, value, color, cell_width));
+            } else {
+                spans.push(Span::new(NumberFormat::default().fit(f64::NAN, cell_width)));
+            }
             if col_idx + 1 < cols && heatmap.gap_x > 0 {
                 spans.push(Span::new(" ".repeat(heatmap.gap_x as usize)));
             }
@@ -166,53 +192,10 @@ pub(crate) fn build_render_output(heatmap: &Heatmap) -> HeatmapRenderOutput {
     }
 }
 
-pub(crate) fn render_hash(heatmap: &Heatmap) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    heatmap.cell_mode.hash(&mut hasher);
-    heatmap.cell_width.hash(&mut hasher);
-    heatmap.gap_x.hash(&mut hasher);
-    heatmap.gap_y.hash(&mut hasher);
-    heatmap.legend_gap.hash(&mut hasher);
-    heatmap.legend_spacing.hash(&mut hasher);
-    heatmap.legend_width.hash(&mut hasher);
-    heatmap.gradient.hash(&mut hasher);
-    heatmap.range_min.map(f64::to_bits).hash(&mut hasher);
-    heatmap.range_max.map(f64::to_bits).hash(&mut hasher);
-    heatmap.data.len().hash(&mut hasher);
-    for row in &heatmap.data {
-        row.len().hash(&mut hasher);
-        for value in row {
-            value.to_bits().hash(&mut hasher);
-        }
-    }
-    hasher.finish()
-}
-
-pub(crate) fn widget_hash(heatmap: &Heatmap, cache_key: HeatmapCacheKey) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    cache_key.hash.hash(&mut hasher);
-    heatmap.row_labels.hash(&mut hasher);
-    heatmap.column_labels.hash(&mut hasher);
-    heatmap.show_values.hash(&mut hasher);
-    heatmap.show_legend.hash(&mut hasher);
-    heatmap.style.hash(&mut hasher);
-    heatmap.label_style.hash(&mut hasher);
-    heatmap.legend_style.hash(&mut hasher);
-    heatmap.padding.hash(&mut hasher);
-    heatmap.border.hash(&mut hasher);
-    heatmap.border_style.hash(&mut hasher);
-    heatmap.legend_gap.hash(&mut hasher);
-    heatmap.legend_spacing.hash(&mut hasher);
-    heatmap.legend_width.hash(&mut hasher);
-    heatmap.width.hash(&mut hasher);
-    heatmap.height.hash(&mut hasher);
-    hasher.finish()
-}
-
-fn resolve_range(heatmap: &Heatmap) -> (f64, f64) {
+fn resolve_range(heatmap: &SpanInputs) -> (f64, f64) {
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
-    for row in &heatmap.data {
+    for row in heatmap.data.0.iter() {
         for &value in row {
             if value.is_finite() {
                 min = min.min(value);
@@ -236,38 +219,20 @@ fn resolve_range(heatmap: &Heatmap) -> (f64, f64) {
     }
 }
 
-fn normalize(value: f64, min: f64, max: f64) -> f64 {
-    if (max - min).abs() < f64::EPSILON {
-        0.0
-    } else {
-        ((value - min) / (max - min)).clamp(0.0, 1.0)
-    }
-}
-
-fn format_cell_value(value: f64, width: u16) -> String {
-    let width = width as usize;
-    if width == 0 {
-        return String::new();
-    }
-
-    let formatted = if value.abs() >= 100.0 {
-        format!("{value:.0}")
-    } else {
-        format!("{value:.1}")
-    };
-
-    if formatted.len() > width {
-        formatted.chars().take(width).collect()
-    } else {
-        format!("{:>width$}", formatted, width = width)
-    }
-}
-
-fn render_cell_span(heatmap: &Heatmap, value: f64, color: Color, cell_width: u16) -> Span {
+fn render_cell_span(heatmap: &SpanInputs, value: f64, color: Color, cell_width: u16) -> Span {
     match &heatmap.cell_mode {
         HeatmapCellMode::Background => Span {
             content: if heatmap.show_values {
-                Arc::from(format_cell_value(value, heatmap.cell_width))
+                let digits = heatmap.precision.unwrap_or_else(|| {
+                    if value.abs() >= 100.0 {
+                        0
+                    } else if value.abs() < 0.1 && value != 0.0 {
+                        2
+                    } else {
+                        1
+                    }
+                });
+                Arc::from(NumberFormat::fixed(digits).fit(value, cell_width))
             } else {
                 Arc::from(" ".repeat(cell_width as usize))
             },
@@ -341,6 +306,7 @@ fn fit_cell_text(text: &str, width: u16) -> String {
         return String::new();
     }
 
-    let content: String = text.chars().take(width).collect();
-    format!("{content:<width$}", width = width)
+    let content = crate::utils::text::truncate_end_with_ellipsis(text, width);
+    let padding = width.saturating_sub(content.width());
+    format!("{content}{}", " ".repeat(padding))
 }

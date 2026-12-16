@@ -6,7 +6,10 @@ use tui_lipan::TestBackend;
 use tui_lipan::core::event::{MouseButton, MouseKind};
 use tui_lipan::prelude::*;
 use tui_lipan::style::Rect;
-use tui_lipan::{DragCancelEvent, DragOverEvent, DragPreviewAnchor, DragStartEvent, ScrollAxis};
+use tui_lipan::{
+    DragCancelEvent, DragOverEvent, DragPreviewAnchor, DragSlotAxis, DragStartEvent, DropInsertion,
+    ScrollAxis,
+};
 
 #[derive(Clone, Debug)]
 struct ItemPayload {
@@ -18,12 +21,14 @@ enum Ev {
     Over {
         id: u32,
         local_y: u16,
+        side: DropInsertion,
         local_height: u16,
     },
     Leave,
     Drop {
         id: u32,
         local_y: u16,
+        side: DropInsertion,
     },
     Cancel {
         id: u32,
@@ -72,6 +77,7 @@ impl Component for DndApp {
                 Ev::Over {
                     id: p.id,
                     local_y: ev.local_y,
+                    side: ev.insertion(DragSlotAxis::Vertical),
                     local_height: ev.local_height,
                 }
             }))
@@ -81,6 +87,7 @@ impl Component for DndApp {
                 Ev::Drop {
                     id: p.id,
                     local_y: ev.local_y,
+                    side: ev.insertion(DragSlotAxis::Vertical),
                 }
             }));
 
@@ -92,6 +99,7 @@ impl Component for DndApp {
                 Ev::Over {
                     id: p.id,
                     local_y: ev.local_y,
+                    side: ev.insertion(DragSlotAxis::Vertical),
                     local_height: ev.local_height,
                 }
             }));
@@ -148,14 +156,19 @@ fn drag_over_compatible_target_emits_over_then_drop() {
         vec![Ev::Over {
             id: 7,
             local_y: 1,
-            local_height: 3
+            local_height: 3,
+            side: DropInsertion::Before,
         }]
     );
     mouse(&mut b, MouseKind::Up(MouseButton::Left), 2, 3);
     assert_eq!(
         b.state().events[1..],
         [
-            Ev::Drop { id: 7, local_y: 2 },
+            Ev::Drop {
+                id: 7,
+                local_y: 2,
+                side: DropInsertion::After
+            },
             // Production emits leave after drop; the mirror matches it.
             Ev::Leave,
         ]
@@ -188,7 +201,8 @@ fn leaving_target_emits_leave() {
             Ev::Over {
                 id: 7,
                 local_y: 1,
-                local_height: 3
+                local_height: 3,
+                side: DropInsertion::Before,
             },
             Ev::Leave,
         ]

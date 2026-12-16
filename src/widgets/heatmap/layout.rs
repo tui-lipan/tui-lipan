@@ -39,11 +39,12 @@ pub fn measure_heatmap(heatmap: &Heatmap) -> (u16, u16) {
         0
     };
 
-    let data_w = (cols as u16)
+    let cols = cols.min(u16::MAX as usize) as u16;
+    let rows = rows.min(u16::MAX as usize) as u16;
+    let data_w = cols
         .saturating_mul(cell_w)
-        .saturating_add((cols.saturating_sub(1) as u16).saturating_mul(heatmap.gap_x));
-    let data_h =
-        (rows as u16).saturating_add((rows.saturating_sub(1) as u16).saturating_mul(heatmap.gap_y));
+        .saturating_add(cols.saturating_sub(1).saturating_mul(heatmap.gap_x));
+    let data_h = rows.saturating_add(rows.saturating_sub(1).saturating_mul(heatmap.gap_y));
 
     let mut w = label_gutter.saturating_add(data_w);
     let mut h = header_rows

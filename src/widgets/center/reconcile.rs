@@ -54,6 +54,14 @@ pub(crate) fn reconcile_center(
     );
     overlay_state.constraint_avail = prev_constraint_avail;
 
+    // A local modal's foreground must only occlude the backdrop inside
+    // the actual frame, including auto-sized and percentage layouts.
+    if center.fit_child
+        && let Some(&child) = new_children.first()
+    {
+        let fitted = tree.node(child).rect;
+        tree.node_mut(id).rect = fitted;
+    }
     let node = tree.node_mut(id);
     node.children = new_children;
 

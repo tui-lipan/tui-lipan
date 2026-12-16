@@ -306,6 +306,10 @@ name = "devtools"
 required-features = ["devtools"]
 
 [[example]]
+name = "rich_document"
+required-features = ["markdown"]
+
+[[example]]
 name = "qr_code"
 required-features = ["qr-code"]
 

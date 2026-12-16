@@ -201,9 +201,6 @@ fn flatten_nodes(
         path: GraphNodePath::from(path.clone()),
         label: raw.node.label.clone(),
         label_lines: raw.label_lines.clone(),
-        style: raw.node.style,
-        hover_style: raw.node.hover_style,
-        focus_style: raw.node.focus_style,
         border: raw.node.border.unwrap_or(graph.node_border),
     };
 
@@ -566,20 +563,20 @@ mod tests {
 
     #[test]
     fn per_node_hover_style_is_preserved() {
-        let output = build_graph_output(
-            &Graph::new().root(GraphNode::new("root").hover_style(Style::new().fg(Color::Red))),
+        let output = crate::widgets::internal::GraphRenderNode::from(
+            Graph::new().root(GraphNode::new("root").hover_style(Style::new().fg(Color::Red))),
         );
-        let node = &output.nodes[0];
+        let node = output.node_at_path(&GraphNodePath::root()).unwrap();
 
         assert_eq!(node.hover_style.fg, Some(Color::Red.into()));
     }
 
     #[test]
     fn per_node_focus_style_is_preserved() {
-        let output = build_graph_output(
-            &Graph::new().root(GraphNode::new("root").focus_style(Style::new().fg(Color::Red))),
+        let output = crate::widgets::internal::GraphRenderNode::from(
+            Graph::new().root(GraphNode::new("root").focus_style(Style::new().fg(Color::Red))),
         );
-        let node = &output.nodes[0];
+        let node = output.node_at_path(&GraphNodePath::root()).unwrap();
 
         assert_eq!(
             node.focus_style.explicit_style().and_then(|style| style.fg),

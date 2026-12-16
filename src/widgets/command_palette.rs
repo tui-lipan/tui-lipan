@@ -7,12 +7,27 @@ use crate::core::component::{Component, Context, Update};
 use crate::core::element::{Element, Key};
 use crate::overlay::OverlayScope;
 use crate::style::{Align, BorderStyle, Length, OverlayChrome, Padding, RichText, Style};
-use crate::widgets::{ItemDescription, Modal, SearchEntry, SearchPalette};
+use crate::widgets::{
+    CaseMatching, ItemDescription, Modal, Normalization, SearchEntry, SearchMatchMode,
+    SearchPalette,
+};
 
 #[derive(Clone, PartialEq)]
 struct CommandPaletteProps {
     on_close: Option<Callback<()>>,
     show_disabled: bool,
+    match_mode: SearchMatchMode,
+    typo_tolerance: bool,
+    case_matching: CaseMatching,
+    normalization: Normalization,
+    preserve_groups: bool,
+    match_style: Style,
+    placeholder: Arc<str>,
+    input_prefix: Option<Arc<str>>,
+    input_style: Style,
+    input_padding: Padding,
+    input_border: bool,
+    input_divider: bool,
     width: Length,
     height: Length,
     backdrop_style: Style,
@@ -29,56 +44,22 @@ struct CommandPaletteProps {
     chrome: Option<OverlayChrome>,
 }
 
-#[derive(Clone, Default, PartialEq)]
-struct CommandPaletteState {
-    entries: Vec<SearchEntry<CommandId>>,
-}
-
 struct CommandPaletteComponent;
 
 impl Component for CommandPaletteComponent {
     type Message = ();
     type Properties = CommandPaletteProps;
-    type State = CommandPaletteState;
+    type State = ();
 
-    fn create_state(&self, _props: &Self::Properties) -> Self::State {
-        CommandPaletteState::default()
-    }
+    fn create_state(&self, _: &Self::Properties) {}
 
-    fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-        rebuild_state(ctx);
-        Update::none()
-    }
-
-    fn on_props_changed(
-        &mut self,
-        old_props: &Self::Properties,
-        ctx: &mut Context<Self>,
-    ) -> Update {
-        if old_props.show_disabled != ctx.props.show_disabled
-            || old_props.on_close != ctx.props.on_close
-            || old_props.width != ctx.props.width
-            || old_props.height != ctx.props.height
-            || old_props.backdrop_style != ctx.props.backdrop_style
-            || old_props.backdrop_spotlight != ctx.props.backdrop_spotlight
-            || old_props.frame_style != ctx.props.frame_style
-            || old_props.border != ctx.props.border
-            || old_props.border_style != ctx.props.border_style
-            || old_props.padding != ctx.props.padding
-            || old_props.title != ctx.props.title
-            || old_props.title_style != ctx.props.title_style
-            || old_props.title_alignment != ctx.props.title_alignment
-            || old_props.scope != ctx.props.scope
-            || old_props.chrome != ctx.props.chrome
-        {
-            rebuild_state(ctx);
-            return Update::full();
-        }
-        Update::none()
+    fn memo_key(&self, _: &Self::Properties, ctx: &Context<Self>) -> Option<u64> {
+        Some(ctx.command_registry().generation())
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
         let registry = ctx.command_registry();
+        let entries = build_palette_entries(&registry, ctx.props.show_disabled);
         let on_close_for_activate = ctx.props.on_close.clone();
         let on_activate = Callback::new(move |event: crate::widgets::SearchEvent<CommandId>| {
             if registry.execute(event.item.value.clone())
@@ -88,15 +69,27 @@ impl Component for CommandPaletteComponent {
             }
         });
 
-        let palette = SearchPalette::<CommandId>::new()
-            .entries(ctx.state.entries.clone())
+        let mut palette = SearchPalette::<CommandId>::new()
+            .entries(entries)
+            .item_key(|item| Arc::from(item.value.as_str()))
             .height(Length::Flex(1))
-            .input_border(false)
+            .match_mode(ctx.props.match_mode)
+            .typo_tolerance(ctx.props.typo_tolerance)
+            .case_matching(ctx.props.case_matching)
+            .normalization(ctx.props.normalization)
+            .preserve_groups(ctx.props.preserve_groups)
+            .match_style(ctx.props.match_style)
+            .placeholder(ctx.props.placeholder.clone())
+            .input_style(ctx.props.input_style)
+            .input_padding(ctx.props.input_padding)
+            .input_border(ctx.props.input_border)
+            .input_divider(ctx.props.input_divider)
             .list_border(false)
             .list_selection_full_width(true)
-            // Categories head the unfiltered list; a query ranks matches by score, so a command
-            // whose name matches leads one that only matches through its description.
             .on_activate(on_activate);
+        if let Some(prefix) = &ctx.props.input_prefix {
+            palette = palette.input_prefix(prefix.clone());
+        }
 
         let mut modal = Modal::new()
             .animation(ctx.props.animation.clone())
@@ -129,11 +122,6 @@ impl Component for CommandPaletteComponent {
     }
 }
 
-fn rebuild_state(ctx: &mut Context<CommandPaletteComponent>) {
-    let registry = ctx.command_registry();
-    ctx.state.entries = build_palette_entries(&registry, ctx.props.show_disabled);
-}
-
 fn build_palette_entries(
     registry: &CommandRegistry,
     show_disabled: bool,
@@ -156,6 +144,7 @@ fn build_palette_entries(
             continue;
         }
 
+        let hint = registry.display_hint(&command);
         let category = command.category.unwrap_or_else(|| Arc::from("General"));
         if active_category.as_ref() != Some(&category) {
             entries.push(SearchEntry::header(category.clone()));
@@ -164,12 +153,12 @@ fn build_palette_entries(
 
         let mut entry =
             SearchEntry::item(command.label.clone(), command.id.clone()).disabled(!command.enabled);
-        if command.description.is_some() || command.keybinding_hint.is_some() {
+        if command.description.is_some() || hint.is_some() {
             let mut description = ItemDescription::new();
             if let Some(left) = command.description {
                 description = description.left(left);
             }
-            if let Some(right) = command.keybinding_hint {
+            if let Some(right) = hint {
                 description = description.right(right);
             }
             entry = entry.description(description);
@@ -215,6 +204,78 @@ impl CommandPalette {
     /// Include disabled commands in search results.
     pub fn show_disabled(mut self, show: bool) -> Self {
         self.props.show_disabled = show;
+        self
+    }
+
+    /// Set the search strategy. External shows all eligible commands without filtering.
+    pub fn match_mode(mut self, value: SearchMatchMode) -> Self {
+        self.props.match_mode = value;
+        self
+    }
+
+    /// Allow a single typo per eligible fuzzy term.
+    pub fn typo_tolerance(mut self, value: bool) -> Self {
+        self.props.typo_tolerance = value;
+        self
+    }
+
+    /// Set case matching for fuzzy and hybrid search.
+    pub fn case_matching(mut self, value: CaseMatching) -> Self {
+        self.props.case_matching = value;
+        self
+    }
+
+    /// Set normalization for fuzzy matching.
+    pub fn normalization(mut self, value: Normalization) -> Self {
+        self.props.normalization = value;
+        self
+    }
+
+    /// Keep category headers and category order while filtering.
+    pub fn preserve_groups(mut self, value: bool) -> Self {
+        self.props.preserve_groups = value;
+        self
+    }
+
+    /// Style matched text.
+    pub fn match_style(mut self, value: Style) -> Self {
+        self.props.match_style = value;
+        self
+    }
+
+    /// Set the empty search field hint.
+    pub fn placeholder(mut self, value: impl Into<Arc<str>>) -> Self {
+        self.props.placeholder = value.into();
+        self
+    }
+
+    /// Set text shown before the query.
+    pub fn input_prefix(mut self, value: impl Into<Arc<str>>) -> Self {
+        self.props.input_prefix = Some(value.into());
+        self
+    }
+
+    /// Set the search field base style.
+    pub fn input_style(mut self, value: Style) -> Self {
+        self.props.input_style = value;
+        self
+    }
+
+    /// Set padding inside the search field.
+    pub fn input_padding(mut self, value: impl Into<Padding>) -> Self {
+        self.props.input_padding = value.into();
+        self
+    }
+
+    /// Draw a border around the search field.
+    pub fn input_border(mut self, value: bool) -> Self {
+        self.props.input_border = value;
+        self
+    }
+
+    /// Separate the search field and results with a divider.
+    pub fn input_divider(mut self, value: bool) -> Self {
+        self.props.input_divider = value;
         self
     }
 
@@ -299,6 +360,18 @@ impl Default for CommandPalette {
             props: CommandPaletteProps {
                 on_close: None,
                 show_disabled: false,
+                match_mode: SearchMatchMode::Fuzzy,
+                typo_tolerance: false,
+                case_matching: CaseMatching::Smart,
+                normalization: Normalization::Smart,
+                preserve_groups: false,
+                match_style: Style::default(),
+                placeholder: "Search...".into(),
+                input_prefix: None,
+                input_style: Style::default(),
+                input_padding: (0, 1).into(),
+                input_border: false,
+                input_divider: true,
                 width: Length::Px(80),
                 height: Length::Px(20),
                 backdrop_style: Style::default(),

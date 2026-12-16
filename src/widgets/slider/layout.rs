@@ -4,7 +4,7 @@ use crate::style::Length;
 
 use super::Slider;
 
-pub fn measure_slider(slider: &Slider) -> (u16, u16) {
+pub fn measure_slider(slider: &crate::widgets::common::number::Numeric<Slider>) -> (u16, u16) {
     let mut h = 1u16; // Default height
 
     // Calculate width
@@ -26,7 +26,7 @@ pub fn measure_slider(slider: &Slider) -> (u16, u16) {
 
     // Add value width if shown
     if slider.show_value {
-        let value_w = super::value_slot_width(slider.min, slider.max);
+        let value_w = slider.format.slot(slider.min, slider.max);
         w = w.saturating_add(value_w).saturating_add(1);
     }
 

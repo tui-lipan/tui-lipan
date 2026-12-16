@@ -10,7 +10,7 @@ use crate::core::event::{KeyEvent, MouseEvent};
 use crate::style::{BorderStyle, Length, Padding, Paint, ScrollbarConfig, Span, Style, StyleSlot};
 use unicode_width::UnicodeWidthStr;
 
-use super::{Spinner, SpinnerSpeed, SpinnerStyle};
+use super::{Spinner, SpinnerFrames, SpinnerSpeed};
 use crate::core::event::KeyCode;
 use crate::widgets::scroll::{
     ScrollAction, ScrollKeymap, has_command_modifier, scroll_action_from_key,
@@ -494,7 +494,7 @@ pub(crate) struct ListSpinnerStyles {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ListItemSpinnerSlot {
-    pub spinner_style: SpinnerStyle,
+    pub spinner_style: SpinnerFrames,
     pub speed: SpinnerSpeed,
     pub frame: usize,
     pub auto_frame: bool,
@@ -509,9 +509,9 @@ pub(crate) struct ListItemSpinnerSlot {
 
 impl ListItemSpinnerSlot {
     /// Build a spinner slot from a public [`Spinner`].
-    pub(crate) fn from_spinner(spinner: Spinner) -> Self {
+    pub(crate) fn from_spinner(spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         Self {
-            spinner_style: spinner.spinner_style,
+            spinner_style: spinner.spinner_style.into(),
             speed: spinner.speed,
             frame: spinner.frame.unwrap_or(0),
             auto_frame: spinner.frame.is_none(),
@@ -540,6 +540,10 @@ impl ListItemSpinnerSlot {
             .as_ref()
             .map(|styles| styles.label)
             .unwrap_or_default()
+    }
+
+    pub(crate) fn animated(&self) -> bool {
+        self.auto_frame && self.spinner_style.animated()
     }
 
     /// Columns the spinner itself occupies, including its own label and leading inset.
@@ -578,7 +582,7 @@ impl ListItemGutter {
     }
 
     /// Create a spinner gutter.
-    pub fn spinner(spinner: Spinner) -> Self {
+    pub fn spinner(spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         spinner.into()
     }
 
@@ -603,8 +607,8 @@ impl ListItemGutter {
         }
     }
 
-    pub(crate) fn has_spinner(&self) -> bool {
-        matches!(self.kind, ListItemGutterKind::Spinner(_))
+    pub(crate) fn has_animated_spinner(&self) -> bool {
+        matches!(&self.kind, ListItemGutterKind::Spinner(slot) if slot.animated())
     }
 
     pub(crate) fn spinner_mut(&mut self) -> Option<&mut ListItemSpinnerSlot> {
@@ -615,8 +619,8 @@ impl ListItemGutter {
     }
 }
 
-impl From<Spinner> for ListItemGutter {
-    fn from(spinner: Spinner) -> Self {
+impl<S: Into<SpinnerFrames>> From<Spinner<S>> for ListItemGutter {
+    fn from(spinner: Spinner<S>) -> Self {
         Self {
             kind: ListItemGutterKind::Spinner(ListItemSpinnerSlot::from_spinner(spinner)),
         }
@@ -637,7 +641,7 @@ impl ListItemStatus {
     }
 
     /// Create an animated spinner status symbol.
-    pub fn spinner(spinner: Spinner) -> Self {
+    pub fn spinner(spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         spinner.into()
     }
 
@@ -652,8 +656,8 @@ impl ListItemStatus {
         }
     }
 
-    pub(crate) fn has_spinner(&self) -> bool {
-        matches!(self.kind, ListItemStatusKind::Spinner(_))
+    pub(crate) fn has_animated_spinner(&self) -> bool {
+        matches!(&self.kind, ListItemStatusKind::Spinner(slot) if slot.animated())
     }
 
     pub(crate) fn spinner_mut(&mut self) -> Option<&mut ListItemSpinnerSlot> {
@@ -664,8 +668,8 @@ impl ListItemStatus {
     }
 }
 
-impl From<Spinner> for ListItemStatus {
-    fn from(mut spinner: Spinner) -> Self {
+impl<S: Into<SpinnerFrames>> From<Spinner<S>> for ListItemStatus {
+    fn from(mut spinner: Spinner<S>) -> Self {
         // Only the glyph belongs in the status column.
         spinner.label = None;
         spinner.gap = 0;
@@ -876,7 +880,7 @@ impl ListItemLine {
     /// [`ListItemLine::description_spinner_position`]); it never mixes into the
     /// description spans, so description truncation and wrapping stay stable while it
     /// animates. Leaving [`Spinner::frame`] unset lets the runtime animate it.
-    pub fn description_spinner(mut self, spinner: Spinner) -> Self {
+    pub fn description_spinner(mut self, spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         self.description_spinner = Some(ListItemSpinnerSlot::from_spinner(spinner));
         self
     }
@@ -892,7 +896,7 @@ impl ListItemLine {
     ///
     /// Like [`ListItemLine::description_spinner`], the spinner keeps its own reserved
     /// cells, so label truncation stays stable while it animates.
-    pub fn label_spinner(mut self, spinner: Spinner) -> Self {
+    pub fn label_spinner(mut self, spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         self.label_spinner = Some(ListItemSpinnerSlot::from_spinner(spinner));
         self
     }
@@ -1181,7 +1185,7 @@ impl ListItem {
     ///     .description("building")
     ///     .description_spinner(Spinner::new());
     /// ```
-    pub fn description_spinner(mut self, spinner: Spinner) -> Self {
+    pub fn description_spinner(mut self, spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         self.description_spinner = Some(ListItemSpinnerSlot::from_spinner(spinner));
         self
     }
@@ -1208,7 +1212,7 @@ impl ListItem {
     ///     .label_spinner(Spinner::new())
     ///     .label_spinner_position(ListSymbolPosition::Right);
     /// ```
-    pub fn label_spinner(mut self, spinner: Spinner) -> Self {
+    pub fn label_spinner(mut self, spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         self.label_spinner = Some(ListItemSpinnerSlot::from_spinner(spinner));
         self
     }
@@ -1254,7 +1258,7 @@ impl ListItem {
     }
 
     /// Set an animated per-row status spinner.
-    pub fn status_spinner(self, spinner: Spinner) -> Self {
+    pub fn status_spinner(self, spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         self.status(ListItemStatus::spinner(spinner))
     }
 
@@ -1648,10 +1652,11 @@ pub(crate) fn reserved_gutter_width_for_items(
 
 /// Shared by every row in one measurement or wrapping pass. Derive these
 /// widths from the current items once, including rows outside the viewport.
-struct ListColumns {
-    symbol: u16,
-    gutter: u16,
-    numbered_prefix: u16,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ListColumns {
+    pub symbol: u16,
+    pub gutter: u16,
+    pub numbered_prefix: u16,
 }
 
 struct ListLeadingMetrics {
@@ -1665,6 +1670,9 @@ struct ListLeadingMetrics {
 
 impl ListColumns {
     fn new(list: &List) -> Self {
+        if let Some(row) = list.composed_row {
+            return row.columns;
+        }
         Self {
             symbol: reserved_symbol_width_for_items(
                 &list.items,
@@ -1767,9 +1775,19 @@ pub(crate) fn effective_extra_line_indent_for_width(
     }
 }
 
+/// The outer composed row owns interaction. Its inner one-item list only
+/// measures and paints, using the whole list's column widths and focus state.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ComposedTextRow {
+    pub columns: ListColumns,
+    pub focused: bool,
+    pub hovered: bool,
+}
+
 /// A vertically scrolling list.
 #[derive(Clone, PartialEq)]
 pub struct List {
+    composed_row: Option<ComposedTextRow>,
     pub(crate) items: Rc<[ListItem]>,
     pub(crate) selected: Option<usize>,
     pub(crate) scroll_keys: ScrollKeymap,
@@ -1835,6 +1853,7 @@ pub struct List {
 impl Default for List {
     fn default() -> Self {
         Self {
+            composed_row: None,
             items: Rc::new([]),
             selected: Some(0),
             scroll_keys: ScrollKeymap::default(),
@@ -2760,6 +2779,7 @@ impl crate::layout::hash::LayoutHash for List {
         use crate::layout::hash::hash_spans_content;
         use std::hash::Hash;
 
+        self.composed_row.map(|row| row.columns).hash(hasher);
         self.width.hash(hasher);
         self.height.hash(hasher);
         self.border.hash(hasher);

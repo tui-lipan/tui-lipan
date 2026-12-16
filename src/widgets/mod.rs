@@ -134,7 +134,7 @@ pub use crate::utils::matcher::{CaseMatching, Normalization};
 pub use accordion::{Accordion, AccordionItem};
 pub use animated::Animated;
 pub use ascii_canvas::animation::{
-    AnimationFrame, FrameParseError, FrameSequence, FrameSequenceBuilder,
+    AnimationFrame, AsciiPlayback, FrameParseError, FrameSequence, FrameSequenceBuilder,
 };
 pub use ascii_canvas::{AsciiCanvas, AsciiCanvasBuffer, AsciiCell};
 pub use badge::{Badge, BadgePosition};
@@ -192,16 +192,18 @@ pub use document_view::diagram::{
 };
 pub use document_view::{
     CodeBlockHeader, CodeBlockPadding, ColumnAlign, ContentFormatter, DocumentClickEvent,
-    DocumentLineNumberMode, DocumentScrollMetrics, DocumentSelectEvent, DocumentStyles,
-    DocumentTableWidthMode, DocumentView, FormatInput, FormattedBlock, FormattedDiagramBlock,
-    FormattedDocument, FormattedLine, PlainFormatter, TableRowSeparators,
+    DocumentImage, DocumentImageResolver, DocumentLineNumberMode, DocumentScrollMetrics,
+    DocumentSelectEvent, DocumentStyles, DocumentTableWidthMode, DocumentView, FormatInput,
+    FormattedBlock, FormattedDiagramBlock, FormattedDocument, FormattedLine, PlainFormatter,
+    TableRowSeparators,
 };
 #[cfg(feature = "markdown")]
 pub use document_view::{MarkdownFormatter, MarkdownSpacing, SourceSpacing};
 pub use drag_drop::{
     DEFAULT_PREVIEW_MAX_HEIGHT, DEFAULT_PREVIEW_MAX_WIDTH, DragCancelEvent, DragLeaveEvent,
     DragOverEvent, DragPayload, DragPreview, DragPreviewAnchor, DragSlot, DragSlotAxis, DragSource,
-    DragStartEvent, DragStartedEvent, DropEvent, DropHighlight, DropSlot, DropTarget,
+    DragStartEvent, DragStartedEvent, DropEvent, DropHighlight, DropInsertion, DropSlot,
+    DropTarget,
 };
 pub use draggable_tab_bar::{
     DragReorderMode, DraggableTab, DraggableTabActionEvent, DraggableTabBar,
@@ -231,7 +233,7 @@ pub use frame::{
 };
 pub use gantt_diagram::{
     GanttDate, GanttDate as DiagramGanttDate, GanttDiagram, GanttDiagramTheme, GanttDuration,
-    GanttDuration as DiagramGanttDuration, GanttRenderRole, GanttSection,
+    GanttDuration as DiagramGanttDuration, GanttError, GanttRenderRole, GanttSection,
     GanttSection as DiagramGanttSection, GanttSpec, GanttSpec as DiagramGanttSpec, GanttTask,
     GanttTask as DiagramGanttTask, GanttTaskStart, GanttTaskStart as DiagramGanttTaskStart,
     GanttTaskStatus, GanttTaskStatus as DiagramGanttTaskStatus,
@@ -240,9 +242,9 @@ pub use graph::{Graph, GraphDirection, GraphLayout, GraphNode, GraphNodeEvent, G
 pub use grid::{Grid, GridItem, GridProps};
 pub use heatmap::{Heatmap, HeatmapCellMode, HeatmapLegendWidth};
 pub use hex_area::{
-    HexArea, HexAreaChangeEvent, HexAreaCursorEvent, HexAreaEditEvent, HexAreaEditKind,
+    HexArea, HexAreaChangeEvent, HexAreaCursorEvent, HexAreaDeltaEvent, HexAreaEditEvent,
+    HexAreaEditKind, HexBuffer,
 };
-pub(crate) use hex_area::{HexAreaPointerHitArgs, pointer_hit};
 pub use hyperlink::{Hyperlink, HyperlinkEvent};
 #[cfg(feature = "image")]
 pub use image::{Image, ImageFit, ImagePlayback, ImageProtocol, ImageRepeat, ImageSource};
@@ -306,9 +308,11 @@ pub use sparkline::{
     Sparkline, SparklineAggregation, SparklineBarsPreset, SparklineLineGlyphs, SparklineLinePreset,
     SparklineVariant, SparklineZeroPolicy,
 };
-pub use spinner::{Spinner, SpinnerSpeed, SpinnerStyle};
+pub use spinner::{Spinner, SpinnerFrames, SpinnerSpeed, SpinnerStyle};
 pub use splitter::{Splitter, SplitterHandleMode, SplitterPaneLimits, SplitterResizeEvent};
-pub use state_diagram::{StateDiagram, StateDiagramTheme, StateKind, StateSpec, StateTransition};
+pub use state_diagram::{
+    StateDiagram, StateDiagramTheme, StateKind, StateNodeEvent, StateSpec, StateTransition,
+};
 pub use status_bar::{StatusBar, StatusBarItemSize};
 pub use table::{
     ColumnWidth, Table, TableCell, TableDisclosureState, TableEvent, TableRow, TableRowRole,
@@ -353,10 +357,11 @@ pub use text_area::{
     TextAreaColorLines, TextAreaColorStrategy, TextAreaCursorMetrics, TextAreaDecoration,
     TextAreaDecorationKind, TextAreaEvent, TextAreaGutter, TextAreaGutterColumn,
     TextAreaGutterSign, TextAreaImageMode, TextAreaLineNumberMode, TextAreaMetrics,
-    TextAreaPasteEvent, TextAreaSentinel, TextAreaSentinelClickEvent, TextAreaSentinelClickKind,
-    TextAreaSnapshot, TextAreaStateChangeEvent, TextAreaStateChangeReason, TextAreaVimConfig,
-    TextAreaVimCurrentLineHighlight, TextAreaVimKeyBinding, TextAreaVimKeymap, TextAreaVimMode,
-    TextAreaVirtualText, VirtualTextPlacement, insert_sentinel,
+    TextAreaPasteEvent, TextAreaPreset, TextAreaSentinel, TextAreaSentinelClickEvent,
+    TextAreaSentinelClickKind, TextAreaSnapshot, TextAreaStateChangeEvent,
+    TextAreaStateChangeReason, TextAreaVimConfig, TextAreaVimCurrentLineHighlight,
+    TextAreaVimKeyBinding, TextAreaVimKeymap, TextAreaVimMode, TextAreaVirtualText,
+    VirtualTextPlacement, insert_sentinel,
 };
 pub(crate) use text_area::{
     TEXT_AREA_LAYER_PRIORITY_CURRENT_SEARCH, TEXT_AREA_LAYER_PRIORITY_SEARCH,

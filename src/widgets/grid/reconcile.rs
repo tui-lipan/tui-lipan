@@ -48,9 +48,9 @@ pub(crate) fn reconcile_grid(ctx: &mut ReconcileCtx<'_>, args: GridReconcile<'_>
                     None
                 }
             };
-            cached.unwrap_or_else(|| Rc::new(layout_grid(&grid.props, &grid.items, bounds)))
+            cached.unwrap_or_else(|| Rc::new(layout_grid(grid, bounds)))
         }
-        None => Rc::new(layout_grid(&grid.props, &grid.items, bounds)),
+        None => Rc::new(layout_grid(grid, bounds)),
     };
 
     for (item, (reuse_id, rect)) in grid

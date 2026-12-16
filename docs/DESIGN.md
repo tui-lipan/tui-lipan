@@ -289,6 +289,11 @@ label's allocated bounds for coordinates and the ancestor clip for visible
 cells. Animated labels report their paint interval to the existing effect
 scheduler, and a full paint clears clocks for labels it did not visit.
 
+`AsciiCanvas` playback samples the same clock. A shared sequence keeps its starting
+instant through layout and style changes. A full paint stops requesting ticks for
+invisible sequences. Document previews share image placement and clipping with
+`Image`. Their non-text rows use the label’s source line and contribute no copy bytes.
+
 ### Frame contract
 
 A draw writes a native `Buffer`. Each lead cell stores its width. Continuations
@@ -364,6 +369,13 @@ another app on that thread.
 | Shared-memory and file snapshot staging | Pools, budgets, deferred deletion and unique filenames manage shared process resources. Each image retains its own lease. |
 | Identity counters and deferred callbacks | Runtime, terminal stream, file and text sentinel counters assign unique IDs. Deferred text metadata callbacks are looked up by their operation's token. |
 | Diagnostic counters | Mouse, terminal graphics, allocation and cache counters are deliberate aggregates at process or thread level. The runner does not use them to schedule a window. |
+
+## Motion
+
+The [motion preference](components.md#motion-preference) belongs to one app. The tree
+resolves movement before layout and tracks which clocks can request a frame. The animation
+registry applies the same preference to keyed values and the scoped render clock. Session
+time remains available to commands and overlay expiration.
 
 ## Overlays
 

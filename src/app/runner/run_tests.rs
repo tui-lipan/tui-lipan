@@ -1176,6 +1176,7 @@ impl Component for DragDropSmoke {
     fn view(&self, _ctx: &Context<Self>) -> Element {
         let log = self.log.clone();
         let mut source = DragSource::new()
+            .focusable(true)
             .child(
                 Frame::new()
                     .title("Source")
@@ -1851,7 +1852,7 @@ fn procedural_spinners_animate_even_when_their_fallback_glyphs_are_identical() {
         let NodeKind::Spinner(node) = &mut runner.core.tree.node_mut(id).kind else {
             panic!("spinner")
         };
-        node.spinner_style = style;
+        node.spinner_style = style.into();
         runner.animation.spinner_frame = 1;
         assert!(!runner.update_spinner_frames());
         runner.animation.spinner_frame = 2;
@@ -3058,6 +3059,55 @@ fn tab_marquee_schedules_paint_ticks_only_while_a_truncated_title_is_hovered() {
 }
 
 #[test]
+fn ascii_playback_stops_waking_the_runner_on_an_untimed_frame() {
+    use crate::{
+        AnimationFrame, AsciiCanvas, AsciiCanvasBuffer, AsciiPlayback, FrameSequence, Mockup,
+    };
+    let frame = |ch| {
+        let mut cells = AsciiCanvasBuffer::new(1, 1);
+        cells.fill_char(ch);
+        AnimationFrame::new(cells)
+    };
+    let sequence = std::sync::Arc::new(
+        [frame('A').duration(80), frame('B'), frame('C').duration(50)]
+            .into_iter()
+            .collect::<FrameSequence>(),
+    );
+    let component = || {
+        let sequence = sequence.clone();
+        Mockup::new(move || {
+            AsciiCanvas::from_sequence(sequence.clone())
+                .playback(AsciiPlayback::Loop)
+                .into()
+        })
+    };
+    let mut runner = AppRunner::new(App::new(), component(), ());
+    init_runner(
+        &mut runner,
+        component(),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+        },
+    );
+    assert_eq!(runner.capture_painted_frame().to_fixed_grid().trim(), "A");
+    assert_eq!(
+        runner.core.tree.animated_effect_scope_interval(),
+        Some(Duration::from_millis(80))
+    );
+    runner
+        .core
+        .ctx
+        .env()
+        .advance_clock(Duration::from_millis(90));
+    assert!(runner.advance_effect_phase());
+    assert_eq!(runner.capture_painted_frame().to_fixed_grid().trim(), "B");
+    assert_eq!(runner.until_next_effect_tick(), None);
+}
+
+#[test]
 fn once_marquee_stops_scheduling_after_its_configured_traversal() {
     use crate::{Marquee, Mockup};
     let component = || {
@@ -3833,6 +3883,53 @@ fn drag_drop_does_not_start_before_threshold() {
 
     assert_eq!(runner.handle_drag_release(sx.saturating_add(1), sy), None);
     assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn keyboard_drag_routes_native_keys_and_announces_the_destination_without_pointer_capture() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let component = DragDropSmoke {
+        log: log.clone(),
+        source_group: None,
+        left_group: None,
+        right_group: None,
+    };
+    let mut runner = AppRunner::new(App::new().mouse(false), component.clone(), ());
+    init_runner(
+        &mut runner,
+        component,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 10,
+        },
+    );
+    runner.focus.focused = Some(node_id_by_key(&runner.core.tree, "source"));
+    let mut dirty = DirtyTracker::default();
+    for code in [KeyCode::Char(' '), KeyCode::Right, KeyCode::End] {
+        runner.handle_key(key(code), &mut dirty);
+    }
+    assert!(!runner.drag.is_active());
+    let tree = runner.core.semantic_tree(runner.focus.focused);
+    assert!(
+        tree.nodes()
+            .any(|node| node.live == crate::automation::SemanticLive::Polite
+                && node.value.as_ref().and_then(|v| v.text.as_deref()) == Some("Insert after"))
+    );
+    runner.handle_key(key(KeyCode::Enter), &mut dirty);
+    assert_eq!(
+        *log.borrow(),
+        [
+            "start",
+            "over:left",
+            "leave:left",
+            "over:right",
+            "over:right",
+            "drop:right:Card A",
+            "leave:right"
+        ]
+    );
 }
 
 #[test]
@@ -14713,6 +14810,35 @@ fn closing_modal_runner() -> AppRunner<ClosingModalHost> {
     );
     closing_modal_send(&mut runner, &link, false);
     runner
+}
+
+#[test]
+fn motion_preference_releases_the_modal_and_restores_focus_in_the_closing_frame() {
+    for motion in [
+        crate::MotionPreference::Reduced,
+        crate::MotionPreference::Off,
+    ] {
+        let link = Rc::new(RefCell::new(None));
+        let host = ClosingModalHost { link: link.clone() };
+        let mut runner = AppRunner::new(App::new().motion(motion), host, ());
+        runner.start_off_screen(CLOSING_MODAL_VIEWPORT);
+        runner.set_focus(closing_modal_node(&runner, "before"));
+        closing_modal_send(&mut runner, &link, true);
+        assert_eq!(
+            closing_modal_focused_key(&runner).as_deref(),
+            Some("inside")
+        );
+        closing_modal_send(&mut runner, &link, false);
+        assert_eq!(
+            closing_modal_focused_key(&runner).as_deref(),
+            Some("before")
+        );
+        assert!(runner.core.tree.overlay_roots().is_empty());
+        assert!(!runner.core.tree.has_animated_widgets());
+        runner.set_focus(closing_modal_node(&runner, "after"));
+        finish_closing_modal(&mut runner);
+        assert_eq!(closing_modal_focused_key(&runner).as_deref(), Some("after"));
+    }
 }
 
 fn finish_closing_modal(runner: &mut AppRunner<ClosingModalHost>) {

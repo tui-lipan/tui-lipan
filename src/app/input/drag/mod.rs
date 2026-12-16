@@ -168,7 +168,21 @@ pub(crate) fn apply_splitter_drag_target(
         crate::widgets::Orientation::Vertical => x as i16 - start_pos,
         crate::widgets::Orientation::Horizontal => y as i16 - start_pos,
     };
-    let mut sizes = start_sizes.to_vec();
+    if !resize_splitter(splitter, handle, start_sizes.to_vec(), delta) {
+        return false;
+    }
+    splitter.active_handle = Some(handle);
+    splitter.emit_resize(&splitter.on_resize_live);
+    true
+}
+
+/// Both input paths clamp the same pair of panes against the same bounds.
+pub(crate) fn resize_splitter(
+    splitter: &mut crate::widgets::internal::SplitterNode,
+    handle: usize,
+    mut sizes: Vec<u16>,
+    delta: i16,
+) -> bool {
     let total = sizes[handle].saturating_add(sizes[handle + 1]);
     if total == 0 {
         return false;
@@ -211,13 +225,6 @@ pub(crate) fn apply_splitter_drag_target(
     }
 
     splitter.set_drag_sizes(sizes);
-    splitter.active_handle = Some(handle);
-    if let Some(callback) = &splitter.on_resize_live {
-        callback.emit(crate::widgets::SplitterResizeEvent {
-            split_id: splitter.split_id.clone(),
-            weights: splitter.weights.clone(),
-        });
-    }
     true
 }
 

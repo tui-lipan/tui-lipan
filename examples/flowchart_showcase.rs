@@ -25,7 +25,7 @@ impl Component for FlowchartShowcase {
 
     fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
         ctx.state.status = match msg {
-            Msg::NodeClicked(event) => format!("clicked node {} ({})", event.id, event.label),
+            Msg::NodeClicked(event) => format!("activated node {} ({})", event.id, event.label),
             Msg::EdgeClicked(event) => format!("clicked edge {} -> {}", event.from, event.to),
             Msg::ItemHovered(label) => format!("hovered {label}"),
         };
@@ -65,10 +65,12 @@ impl Component for FlowchartShowcase {
             .class_def("highlight", Style::new().fg(Color::Black).bg(Color::Yellow))
             .assign_class("B", "highlight")
             .node_style(Style::new().fg(Color::LightCyan))
+            .node_focus_style(Style::new().fg(Color::Black).bg(Color::LightCyan).bold())
             .edge_style(Style::new().fg(Color::Gray))
             .item_hover_style(Style::new().fg(Color::Black).bg(Color::LightGreen))
             .border(true)
             .padding(1)
+            .on_node_activate(node_click.clone())
             .on_node_click(node_click)
             .on_edge_click(edge_click)
             .on_node_hover(node_hover)
@@ -92,6 +94,9 @@ impl Component for FlowchartShowcase {
             .edge(FlowchartEdge::solid("C", "E"))
             .edge(FlowchartEdge::solid("D", "E"))
             .node_style(Style::new().fg(Color::LightYellow))
+            .node_focus_style(Style::new().fg(Color::Black).bg(Color::LightCyan).bold())
+            .on_node_activate(ctx.link().callback(Msg::NodeClicked))
+            .on_node_click(ctx.link().callback(Msg::NodeClicked))
             .edge_style(Style::new().fg(Color::Gray))
             .item_hover_style(Style::new().fg(Color::Black).bg(Color::LightGreen))
             .border(true)
@@ -107,16 +112,19 @@ impl Component for FlowchartShowcase {
                             .title("Flowchart showcase")
                             .border(true)
                             .padding(1)
-                            .child(chart),
+                            .child(PanView::new().child(chart.key("chart").automation_id("chart"))),
                     )
                     .child(
                         Frame::new()
                             .title("Decision flowchart")
                             .border(true)
                             .padding(1)
-                            .child(decision_chart),
+                            .child(PanView::new().child(decision_chart)),
                     ),
             )
+            .child(Text::new(
+                "Tab to focus · ↑ ↓ nodes · ← → edges · Enter to activate",
+            ))
             .child(Text::new(format!("Status: {}", ctx.state.status)))
             .into()
     }

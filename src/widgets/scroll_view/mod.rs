@@ -225,8 +225,8 @@ impl ScrollView {
     ///
     /// This is useful for command-driven navigation such as page up/down or
     /// jump-to-top/bottom without continuously controlling the settled offset.
-    /// When set, it takes priority over `.offset(...)` but not over
-    /// `.scroll_to_key(...)`.
+    /// A new request takes priority over both [`Self::offset`] and
+    /// [`Self::scroll_to`]. Clear it before repeating an identical request.
     pub fn scroll_request(mut self, request: ScrollRequest) -> Self {
         self.scroll_request = Some(request);
         self
@@ -257,8 +257,8 @@ impl ScrollView {
     /// Scroll so the first child subtree containing `key` is brought into view.
     ///
     /// This is useful for jump-to-result flows, such as scrolling a message list
-    /// to a matched entry after search. When set, it takes priority over
-    /// `.offset(...)`.
+    /// to a matched entry after search. A target takes priority over the
+    /// initial offset. A new request or later explicit offset change cancels it.
     pub fn scroll_to_key(self, key: impl Into<Key>) -> Self {
         self.scroll_to(ScrollTarget::Key(key.into()))
     }

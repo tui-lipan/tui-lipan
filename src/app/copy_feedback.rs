@@ -482,6 +482,7 @@ pub(crate) struct CopyFeedbackDispatch {
 }
 
 pub(crate) struct CopyFeedbackState {
+    pub(crate) motion: crate::MotionPreference,
     clock: crate::core::runtime_env::SessionClock,
     flashes: HashMap<NodeId, CopyFeedbackFlash>,
     /// When an animated flash next needs a repaint.
@@ -492,6 +493,7 @@ impl CopyFeedbackState {
     pub(crate) fn new(clock: crate::core::runtime_env::SessionClock) -> Self {
         Self {
             clock,
+            motion: Default::default(),
             flashes: HashMap::new(),
             next_frame: None,
         }
@@ -535,6 +537,10 @@ impl CopyFeedbackState {
         range: Option<CopyFeedbackRange>,
         clear: ClearOnEnd,
     ) {
+        let mut feedback = feedback;
+        if !self.motion.full() && feedback.is_visible() {
+            feedback.effect = CopyFeedbackEffect::Flash;
+        }
         self.flashes.insert(
             id,
             CopyFeedbackFlash {

@@ -11,6 +11,12 @@ use super::{
 
 #[derive(Clone)]
 pub struct SplitterNode {
+    pub focusable: bool,
+    pub tab_stop: bool,
+    pub on_focus: Option<Callback<()>>,
+    pub on_blur: Option<Callback<()>>,
+    pub selected_handle: usize,
+    pub reset_weights: Option<Arc<[f32]>>,
     pub orientation: Orientation,
     pub weights: Vec<f32>,
     pub weights_nonce: u32,
@@ -43,6 +49,15 @@ impl SplitterNode {
             .position(|rect| rect.contains(x, y))
     }
 
+    pub(crate) fn emit_resize(&self, callback: &Option<Callback<SplitterResizeEvent>>) {
+        if let Some(callback) = callback {
+            callback.emit(SplitterResizeEvent {
+                split_id: self.split_id.clone(),
+                weights: self.weights.clone(),
+            });
+        }
+    }
+
     pub(crate) fn set_drag_sizes(&mut self, sizes: Vec<u16>) {
         self.pane_sizes = sizes;
         self.weights = sizes_to_weights(&self.pane_sizes);
@@ -50,6 +65,19 @@ impl SplitterNode {
 }
 
 impl WidgetNode for SplitterNode {
+    fn is_focusable(&self) -> bool {
+        self.focusable && !self.handle_rects.is_empty()
+    }
+    fn is_tab_stop(&self) -> bool {
+        self.is_focusable() && self.tab_stop
+    }
+    fn on_focus_callback(&self) -> Option<&Callback<()>> {
+        self.on_focus.as_ref()
+    }
+    fn on_blur_callback(&self) -> Option<&Callback<()>> {
+        self.on_blur.as_ref()
+    }
+
     fn interactive_pointer_shape_at(
         &self,
         x: i16,
@@ -98,6 +126,12 @@ impl WidgetNode for SplitterNode {
 impl From<Splitter> for SplitterNode {
     fn from(value: Splitter) -> Self {
         Self {
+            focusable: value.focusable,
+            tab_stop: value.tab_stop,
+            on_focus: value.on_focus,
+            on_blur: value.on_blur,
+            selected_handle: 0,
+            reset_weights: None,
             orientation: value.orientation,
             weights: value.weights,
             weights_nonce: value.weights_nonce,

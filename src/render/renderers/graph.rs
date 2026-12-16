@@ -93,19 +93,19 @@ pub(crate) fn render_graph(
             w: graph_node.rect.w,
             h: graph_node.rect.h,
         };
-        let style = base_style.patch(node_style).patch(graph_node.style);
+        let Some(current) = node.node_at_path(&graph_node.path) else {
+            continue;
+        };
+        let style = base_style.patch(node_style).patch(current.style);
         let is_hovered = Some(index) == hovered_index;
         let is_node_focused = focused_path
             .as_ref()
             .is_some_and(|focused_path| &graph_node.path == focused_path);
         let hover_style = node_hover_style
             .unwrap_or_default()
-            .patch(graph_node_hover_style(graph_node.hover_style).unwrap_or_default());
-        let focus_style = graph_focus_style.patch(resolve_slot(
-            theme,
-            ThemeRole::Focus,
-            &graph_node.focus_style,
-        ));
+            .patch(graph_node_hover_style(current.hover_style).unwrap_or_default());
+        let focus_style =
+            graph_focus_style.patch(resolve_slot(theme, ThemeRole::Focus, &current.focus_style));
         let style = graph_node_interactive_style(
             style,
             hover_style,

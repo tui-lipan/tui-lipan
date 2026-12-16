@@ -86,6 +86,42 @@ pub struct ClassRelation {
     pub label: Option<Arc<str>>,
 }
 
+impl ClassRelation {
+    /// Connect two classes without requiring positional optional arguments.
+    pub fn new(
+        from: impl Into<Arc<str>>,
+        to: impl Into<Arc<str>>,
+        kind: ClassRelationKind,
+    ) -> Self {
+        Self {
+            from: from.into(),
+            to: to.into(),
+            kind,
+            multiplicity_from: None,
+            multiplicity_to: None,
+            label: None,
+        }
+    }
+
+    /// Set the edge label.
+    pub fn label(mut self, label: impl Into<Arc<str>>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Set the source multiplicity.
+    pub fn multiplicity_from(mut self, value: impl Into<Arc<str>>) -> Self {
+        self.multiplicity_from = Some(value.into());
+        self
+    }
+
+    /// Set the target multiplicity.
+    pub fn multiplicity_to(mut self, value: impl Into<Arc<str>>) -> Self {
+        self.multiplicity_to = Some(value.into());
+        self
+    }
+}
+
 /// A static UML class diagram laid out automatically from classes and relations.
 /// Build it with the chaining setters and convert into an [`Element`].
 #[derive(Clone)]
@@ -188,10 +224,18 @@ impl ClassDiagram {
         });
         self
     }
+    /// Append one relationship built with [ClassRelation::new].
+    pub fn add_relation(mut self, relation: ClassRelation) -> Self {
+        let mut relations = self.relations.to_vec();
+        relations.push(relation);
+        self.relations = relations.into();
+        self
+    }
+
     /// Adds a relationship between two classes with the given kind, multiplicities,
     /// and optional label.
     pub fn relation(
-        mut self,
+        self,
         from: impl Into<Arc<str>>,
         to: impl Into<Arc<str>>,
         kind: ClassRelationKind,
@@ -199,16 +243,18 @@ impl ClassDiagram {
         multiplicity_to: impl Into<Option<Arc<str>>>,
         label: impl Into<Option<Arc<str>>>,
     ) -> Self {
-        let mut v = self.relations.to_vec();
-        v.push(ClassRelation {
+        self.add_relation(ClassRelation {
             from: from.into(),
             to: to.into(),
             kind,
             multiplicity_from: multiplicity_from.into(),
             multiplicity_to: multiplicity_to.into(),
             label: label.into(),
-        });
-        self.relations = v.into();
+        })
+    }
+    /// Set the diagram's glyph and label theme.
+    pub fn theme(mut self, theme: ClassDiagramTheme) -> Self {
+        self.theme = theme;
         self
     }
     /// Sets the base style of the diagram container.

@@ -93,6 +93,9 @@ fn parse_task(line: &str, line_no: usize) -> Result<GanttTask, MermaidParseError
     task.milestone = milestone;
     if milestone {
         task.duration = GanttDuration::days(0);
+    } else if task.duration.days == 0 {
+        // Documents written before milestones were checked draw `0d` as a one-day bar.
+        task.duration = GanttDuration::days(1);
     }
     if let Some(id) = id {
         task.id = Some(Arc::from(strip_quotes(id)));
@@ -169,6 +172,7 @@ section Build
 Design :done, design, 2026-01-01, 2d
 Implement :active, impl, after design, 3d
 Ship :milestone, ship, after impl, 0d
+Kickoff :kickoff, 2026-01-01, 0d
 "#,
         )
         .unwrap();
@@ -179,9 +183,12 @@ Ship :milestone, ship, after impl, 0d
         assert_eq!(spec.title.as_deref(), Some("Release Plan"));
         assert_eq!(spec.sections.len(), 1);
         assert_eq!(spec.sections[0].title.as_ref(), "Build");
-        assert_eq!(spec.sections[0].tasks.len(), 3);
+        assert_eq!(spec.sections[0].tasks.len(), 4);
         assert_eq!(spec.sections[0].tasks[0].status, GanttTaskStatus::Done);
         assert!(spec.sections[0].tasks[2].milestone);
+        let kickoff = &spec.sections[0].tasks[3];
+        assert!(!kickoff.milestone);
+        assert_eq!(kickoff.duration, GanttDuration::days(1));
     }
 
     #[test]

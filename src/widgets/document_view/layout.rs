@@ -180,6 +180,9 @@ pub(crate) fn measure_document_view_with(
     dv: &DocumentView,
     parent: ParentIntegrated,
 ) -> (u16, u16) {
+    if dv.image_resolver.is_some() && matches!(dv.width, crate::style::Length::Auto) {
+        return measure_formatted_unconstrained(dv, parent);
+    }
     let line_count = dv.value.split('\n').count().max(1);
     let max_line_w = dv
         .value
@@ -451,6 +454,7 @@ fn document_measure_base_key(dv: &DocumentView) -> u64 {
         .map(|f| f.measure_cache_key())
         .hash(&mut h);
 
+    dv.image_resolver.as_ref().map(|r| r.id).hash(&mut h);
     dv.width.hash(&mut h);
     dv.resolved_height().hash(&mut h);
     dv.wrap.hash(&mut h);

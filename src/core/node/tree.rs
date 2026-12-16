@@ -39,26 +39,31 @@ fn kind_forwards_pixel_mouse(kind: &NodeKind) -> bool {
 
 fn node_kind_has_spinners(kind: &NodeKind) -> bool {
     match kind {
-        NodeKind::Spinner(_) => true,
+        NodeKind::Spinner(node) => node.auto_frame && node.spinner_style.animated(),
         NodeKind::DraggableTabBar(tab_bar) => tab_bar.tabs.iter().any(|tab| {
             tab.leading
                 .as_ref()
-                .is_some_and(|leading| leading.has_spinner())
+                .is_some_and(|leading| leading.has_animated_spinner())
         }),
         NodeKind::List(list) => list.items.iter().any(|item| {
             item.status
                 .as_ref()
-                .is_some_and(|status| status.has_spinner())
+                .is_some_and(|status| status.has_animated_spinner())
                 || item
                     .gutter
                     .as_ref()
-                    .is_some_and(|gutter| gutter.has_spinner())
-                || item.description_spinner.is_some()
-                || item.label_spinner.is_some()
+                    .is_some_and(|gutter| gutter.has_animated_spinner())
                 || item
-                    .extra_lines
-                    .iter()
-                    .any(|line| line.description_spinner.is_some() || line.label_spinner.is_some())
+                    .description_spinner
+                    .as_ref()
+                    .is_some_and(|s| s.animated())
+                || item.label_spinner.as_ref().is_some_and(|s| s.animated())
+                || item.extra_lines.iter().any(|line| {
+                    line.description_spinner
+                        .as_ref()
+                        .is_some_and(|s| s.animated())
+                        || line.label_spinner.as_ref().is_some_and(|s| s.animated())
+                })
         }),
         _ => false,
     }
@@ -92,6 +97,7 @@ fn node_kind_animated_effect_interval(kind: &NodeKind) -> Option<std::time::Dura
             .into_iter()
             .chain(bar.label_clocks.interval())
             .min(),
+        NodeKind::AsciiCanvas(canvas) => canvas.clock.as_ref()?.interval.get(),
         NodeKind::Text(text) => text.label_clock.interval(),
         NodeKind::Tabs(tabs) => tabs.animated_effect_interval(),
         NodeKind::List(list) => list.animated_effect_interval(),
@@ -104,6 +110,7 @@ fn node_kind_tracks_animated_effects(kind: &NodeKind) -> bool {
     match kind {
         // Marquees can start or stop during a paint without reconciling the widget.
         NodeKind::DraggableTabBar(bar) if bar.label_presentation.tracks_animation() => true,
+        NodeKind::AsciiCanvas(canvas) => canvas.clock.is_some(),
         NodeKind::Text(text) => text.presentation.tracks_animation(),
         _ => node_kind_animated_effect_interval(kind).is_some(),
     }
@@ -355,6 +362,7 @@ struct DiffLineRangePreview {
 
 #[derive(Clone)]
 pub(crate) struct NodeTree {
+    pub(crate) motion: crate::MotionPreference,
     /// Root id.
     pub root: NodeId,
     arena: Arena<Node, NodeId>,
@@ -448,6 +456,7 @@ impl NodeTree {
     /// Create an empty tree.
     pub fn new() -> Self {
         Self {
+            motion: Default::default(),
             root: NodeId::INVALID,
             arena: Arena::new(),
             scrollbar_zones_by_x: FxHashMap::default(),
@@ -787,15 +796,20 @@ impl NodeTree {
             .min()
     }
 
-    /// Track which marquee clocks were visited by a full paint. Region paints can omit
+    /// Track which animation clocks were visited by a full paint. Region paints can omit
     /// still-visible nodes, so they must not invalidate clocks they didn't visit.
-    pub(crate) fn marquee_full_paint(&self, phase: crate::widgets::label::FullPaint) {
+    pub(crate) fn animation_full_paint(&self, phase: crate::widgets::label::FullPaint) {
         for &id in &self.animated_effect_scope_ids {
             if !self.is_valid(id) {
                 continue;
             }
             match &self.node(id).kind {
                 NodeKind::DraggableTabBar(bar) => bar.label_clocks.full_paint(phase),
+                NodeKind::AsciiCanvas(canvas) => {
+                    if let Some(clock) = &canvas.clock {
+                        clock.full_paint(phase);
+                    }
+                }
                 NodeKind::Text(text) => text.label_clock.full_paint(phase),
                 _ => {}
             }
@@ -860,7 +874,7 @@ impl NodeTree {
     /// Returns true if any animated image nodes exist in the tree.
     #[cfg(feature = "image")]
     pub fn has_animated_images(&self) -> bool {
-        self.has_animated_images
+        self.motion.full() && self.has_animated_images
     }
 
     /// Returns the animated image node ids collected during reconciliation.
@@ -1122,9 +1136,9 @@ impl NodeTree {
         }
     }
 
-    /// The `ScrollView` a linked [`Scrollbar`](crate::widgets::Scrollbar) names: the nearest one
+    /// The scroll target a linked [`Scrollbar`](crate::widgets::Scrollbar) names: the nearest one
     /// with its key, searching outwards from the scrollbar and level by level within each ancestor.
-    pub(crate) fn linked_scroll_view(&self, scrollbar: NodeId) -> Option<NodeId> {
+    pub(crate) fn linked_scroll_target(&self, scrollbar: NodeId) -> Option<NodeId> {
         if !self.is_valid(scrollbar) {
             return None;
         }
@@ -1141,7 +1155,14 @@ impl NodeTree {
                 }
                 let node = self.node(id);
                 if node.key.as_ref() == Some(&link.target)
-                    && matches!(node.kind, NodeKind::ScrollView(_))
+                    && matches!(
+                        node.kind,
+                        NodeKind::ScrollView(_)
+                            | NodeKind::List(_)
+                            | NodeKind::Table(_)
+                            | NodeKind::TextArea(_)
+                            | NodeKind::DocumentView(_)
+                    )
                 {
                     return Some(id);
                 }
@@ -1157,19 +1178,15 @@ impl NodeTree {
     /// is missing, fits, or does not scroll along its axis, or its own track has no room. Such a
     /// scrollbar neither paints nor takes pointer input.
     pub(crate) fn linked_scrollbar(&self, id: NodeId) -> Option<(NodeId, ScrollbarMetrics)> {
-        let view = self.linked_scroll_view(id)?;
+        let view = self.linked_scroll_target(id)?;
         let node = self.node(id);
-        let (NodeKind::Scrollbar(scrollbar), NodeKind::ScrollView(scroll_view)) =
-            (&node.kind, &self.node(view).kind)
-        else {
+        let NodeKind::Scrollbar(scrollbar) = &node.kind else {
             return None;
         };
-        if scrollbar.track(node.rect).is_empty()
-            || (scrollbar.axis == ScrollbarAxis::Vertical && !scroll_view.axis.vertical_enabled())
-        {
+        if scrollbar.track(node.rect).is_empty() {
             return None;
         }
-        let metrics = scroll_view.scrollbar_metrics(
+        let metrics = self.node(view).scrollbar_metrics(
             scrollbar.axis,
             scrollbar.track_len(node.rect),
             scrollbar.half_cell(),
@@ -1186,7 +1203,7 @@ impl NodeTree {
     /// The node whose content a scrollbar on `id` scrolls: the linked view for a `Scrollbar`,
     /// and `id` itself for every widget that draws its own.
     pub(crate) fn scrolled_node(&self, id: NodeId) -> NodeId {
-        self.linked_scroll_view(id).unwrap_or(id)
+        self.linked_scroll_target(id).unwrap_or(id)
     }
 
     pub(crate) fn scrollbar_target_at(&self, x: i16, y: i16) -> Option<ScrollbarTarget> {
@@ -1842,7 +1859,7 @@ impl NodeTree {
         if matches!(&node.kind, NodeKind::Text(text) if text.source.is_some()) {
             self.live_text_ids.push(id);
         }
-        let has_spinner = node_kind_has_spinners(&node.kind);
+        let has_spinner = self.motion.full() && node_kind_has_spinners(&node.kind);
         if !self.has_spinners && has_spinner {
             self.has_spinners = true;
         }
@@ -1861,7 +1878,8 @@ impl NodeTree {
                 self.animated_scroll_ids.push(id);
             }
         }
-        if node_kind_tracks_animated_effects(&node.kind)
+        if self.motion.full()
+            && node_kind_tracks_animated_effects(&node.kind)
             && !self.animated_effect_scope_ids.contains(&id)
         {
             self.animated_effect_scope_ids.push(id);
@@ -2312,7 +2330,7 @@ impl NodeTree {
             if matches!(&node.kind, NodeKind::Text(text) if text.source.is_some()) {
                 full_live_text_ids.push(node.id);
             }
-            if node_kind_has_spinners(&node.kind) {
+            if self.motion.full() && node_kind_has_spinners(&node.kind) {
                 full_spinners = true;
                 full_spinner_ids.push(node.id);
             }
@@ -2324,7 +2342,7 @@ impl NodeTree {
                 full_animated_scrolls = true;
                 full_animated_scroll_ids.push(node.id);
             }
-            if node_kind_tracks_animated_effects(&node.kind) {
+            if self.motion.full() && node_kind_tracks_animated_effects(&node.kind) {
                 full_animated_effect_scope_ids.push(node.id);
             }
             #[cfg(feature = "image")]

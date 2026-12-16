@@ -11,7 +11,9 @@ pub(crate) use super::ascii_canvas::{
     AsciiCanvasNode, measure_ascii_canvas, reconcile_ascii_canvas,
 };
 #[cfg(feature = "big-text")]
-pub(crate) use super::big_text::{BigTextNode, measure_big_text, reconcile_big_text};
+pub(crate) use super::big_text::{
+    BigTextElement, BigTextNode, measure_big_text, reconcile_big_text,
+};
 pub(crate) use super::button::{ButtonNode, measure_button, reconcile_button};
 pub(crate) use super::canvas::{CanvasNode, CanvasReconcile, measure_canvas, reconcile_canvas};
 pub(crate) use super::center::{CenterNode, measure_center, reconcile_center};
@@ -80,7 +82,7 @@ pub(crate) use super::mouse_region::{
 };
 pub(crate) use super::pan_view::reconcile::{PanViewReconcile, reconcile_pan_view};
 pub(crate) use super::pan_view::{
-    PanAction, PanViewNode, apply_pan_action, apply_pan_delta, bound_pan_offset, measure_pan_view,
+    PanAction, PanViewNode, apply_pan_action, apply_pan_delta, measure_pan_view,
     pan_action_from_key, pan_metrics,
 };
 pub(crate) use super::progress::{ProgressNode, measure_progress_bar, reconcile_progress_bar};

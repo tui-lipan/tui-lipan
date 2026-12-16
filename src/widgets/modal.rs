@@ -36,6 +36,7 @@ pub struct Modal {
     title_style: Style,
     title_alignment: Align,
     dismiss_on_escape: bool,
+    dismiss_on_click_outside: bool,
     animation: Option<VisibilityAnimation>,
     chrome: Option<OverlayChrome>,
 }
@@ -63,6 +64,7 @@ impl Modal {
             title_style: Style::default(),
             title_alignment: Align::Start,
             dismiss_on_escape: true,
+            dismiss_on_click_outside: true,
             animation: None,
             chrome: None,
         }
@@ -135,7 +137,14 @@ impl Modal {
         self
     }
 
-    /// Control whether Escape triggers the close callback.
+    /// Allow a click on the backdrop to request closure (default true).
+    /// Disabling dismissal keeps the backdrop in place in both scopes.
+    pub fn dismiss_on_click_outside(mut self, dismiss: bool) -> Self {
+        self.dismiss_on_click_outside = dismiss;
+        self
+    }
+
+    /// Control whether Escape triggers the close callback in root scope.
     pub fn dismiss_on_escape(mut self, dismiss_on_escape: bool) -> Self {
         self.dismiss_on_escape = dismiss_on_escape;
         self
@@ -236,10 +245,15 @@ impl Default for Modal {
     }
 }
 
-fn root_dismiss_policy(has_on_close: bool, dismiss_on_escape: bool) -> DismissPolicy {
-    match (has_on_close, dismiss_on_escape) {
+fn root_dismiss_policy(modal: &Modal) -> DismissPolicy {
+    let close = modal.on_close.is_some();
+    match (
+        close && modal.dismiss_on_click_outside,
+        modal.dismiss_on_escape,
+    ) {
         (true, true) => DismissPolicy::ClickOutsideOrEscape,
         (true, false) => DismissPolicy::ClickOutsidePassthroughEscape,
+        (false, true) if close => DismissPolicy::Escape,
         (false, true) => DismissPolicy::None,
         (false, false) => DismissPolicy::PassthroughEscape,
     }
@@ -247,6 +261,7 @@ fn root_dismiss_policy(has_on_close: bool, dismiss_on_escape: bool) -> DismissPo
 
 impl From<Modal> for Element {
     fn from(modal: Modal) -> Self {
+        let dismiss_policy = root_dismiss_policy(&modal);
         let semantic_name = modal.title.clone();
         // Default to the terminal background in both scopes: `Backdrop` would keep the colors
         // beneath the dialog and put its text on them.
@@ -287,10 +302,11 @@ impl From<Modal> for Element {
                     );
                 }
 
-                if let Some(on_close) = modal.on_close {
-                    let cb = on_close.clone();
-                    backdrop =
-                        backdrop.on_click(Callback::new(move |_: MouseRegionEvent| cb.emit(())));
+                if modal.dismiss_on_click_outside
+                    && let Some(on_close) = modal.on_close
+                {
+                    backdrop = backdrop
+                        .on_click(Callback::new(move |_: MouseRegionEvent| on_close.emit(())));
                 } else {
                     backdrop = backdrop.disabled(true);
                 }
@@ -324,10 +340,11 @@ impl From<Modal> for Element {
                     .width(local_frame_width)
                     .height(local_frame_height);
 
-                let content = Center::new()
+                let mut content = Center::new()
                     .width(local_width)
                     .height(local_height)
                     .child(frame);
+                content.fit_child = true;
                 let content: Element = match modal.max_height {
                     Some(max_height) => Element::from(content).max_height(max_height),
                     None => content.into(),
@@ -336,8 +353,6 @@ impl From<Modal> for Element {
             }
             OverlayScope::RootPortal => {
                 let frame = base_frame.width(modal.width).height(modal.height);
-                let dismiss_policy =
-                    root_dismiss_policy(modal.on_close.is_some(), modal.dismiss_on_escape);
                 let portal = Portal {
                     layer: OverlayLayer::Modal,
                     content: Box::new(frame.into()),

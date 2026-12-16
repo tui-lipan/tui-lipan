@@ -79,6 +79,7 @@ pub struct GridItem {
 #[derive(Clone)]
 pub struct Grid {
     pub(crate) props: GridProps,
+    pub(crate) auto_fit: Option<u16>,
     pub(crate) items: Vec<GridItem>,
 }
 
@@ -87,13 +88,26 @@ impl Grid {
     pub fn new() -> Self {
         Self {
             props: GridProps::default(),
+            auto_fit: None,
             items: Vec::new(),
         }
     }
 
     /// Sets explicit column track sizes.
     pub fn columns<I: IntoIterator<Item = Length>>(mut self, columns: I) -> Self {
+        self.auto_fit = None;
         self.props.columns = columns.into_iter().collect();
+        self
+    }
+
+    /// Fit as many equal columns as the inner width and horizontal gap allow.
+    ///
+    /// The minimum is at least one cell. A narrower grid uses one clipped
+    /// column. Unbounded measurement uses one column at the minimum width.
+    /// Empty trailing columns collapse. The last column builder wins.
+    pub fn auto_fit(mut self, min_cell_width: u16) -> Self {
+        self.props.columns.clear();
+        self.auto_fit = Some(min_cell_width.max(1));
         self
     }
 
@@ -105,6 +119,7 @@ impl Grid {
 
     /// Sets `n` equally sized [`Auto`](Length::Auto) columns (at least one).
     pub fn uniform_columns(mut self, n: usize) -> Self {
+        self.auto_fit = None;
         self.props.columns = vec![Length::Auto; n.max(1)];
         self
     }
@@ -245,7 +260,27 @@ impl From<Grid> for Element {
         let has_children = !value.items.is_empty();
         let is_flex_h = matches!(value.props.height, Length::Flex(_));
         let is_flex_w = matches!(value.props.width, Length::Flex(_));
-        let chrome_h = value.props.padding.vertical() + if value.props.border { 2 } else { 0 };
+        let chrome_h = value
+            .props
+            .padding
+            .vertical()
+            .saturating_add(if value.props.border { 2 } else { 0 });
+
+        // An unbounded one-column probe would reserve every wrapped row
+        // before the parent has assigned the real width.
+        if value.auto_fit.is_some() {
+            let chrome_w = value
+                .props
+                .padding
+                .horizontal()
+                .saturating_add(if value.props.border { 2 } else { 0 });
+            return Element::new(ElementKind::Grid(value)).with_layout(
+                LayoutConstraints::default()
+                    .reflows(true)
+                    .min_width(Length::Px(chrome_w))
+                    .min_height(Length::Px(chrome_h)),
+            );
+        }
 
         let (min_w, min_h) = match (is_flex_w, is_flex_h) {
             (true, true) => {
@@ -261,7 +296,7 @@ impl From<Grid> for Element {
                 (w, h)
             }
             (true, false) => {
-                let (_, h) = measure_grid(&value.props, &value.items, None, None);
+                let (_, h) = measure_grid(&value, None, None);
                 let mut min_w = value.props.padding.horizontal();
                 if value.props.border {
                     min_w += 2;
@@ -269,14 +304,14 @@ impl From<Grid> for Element {
                 (min_w, h)
             }
             (false, true) => {
-                let (w, _) = measure_grid(&value.props, &value.items, None, None);
+                let (w, _) = measure_grid(&value, None, None);
                 let mut chrome_h = value.props.padding.vertical();
                 if value.props.border {
                     chrome_h += 2;
                 }
                 (w, chrome_h.max(1))
             }
-            (false, false) => measure_grid(&value.props, &value.items, None, None),
+            (false, false) => measure_grid(&value, None, None),
         };
 
         let children_need_width = value
@@ -304,6 +339,7 @@ impl LayoutHash for Grid {
         hasher: &mut impl std::hash::Hasher,
         recurse: &dyn Fn(&Element) -> Option<u64>,
     ) -> Option<()> {
+        self.auto_fit.hash(hasher);
         crate::layout::hash::hash_grid_props(&self.props, hasher);
         for item in &self.items {
             recurse(&item.element)?.hash(hasher);

@@ -18,6 +18,7 @@ use crate::style::{
     Align, BorderStyle, Color, LayoutConstraints, Length, Padding, Style, StyleSlot,
 };
 use crate::widgets::CapStyle;
+use crate::{CommandId, CommandRegistry};
 
 /// Visual variant for a [`Button`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -141,6 +142,26 @@ impl Button {
             on_focus: None,
             on_blur: None,
         }
+    }
+
+    /// Build a button from a registered command. Rebuild in the view to refresh
+    /// its label, enabled state and executable shortcut hints after registry edits.
+    /// Missing commands show their id disabled. Activation always checks the live registry.
+    pub fn command(registry: &CommandRegistry, id: impl Into<CommandId>) -> Self {
+        let id = id.into();
+        let Some(entry) = registry.entry(&id) else {
+            return Self::new(id.as_str()).disabled(true).focusable(false);
+        };
+        let hint = registry.display_hint(&entry);
+        let registry = registry.clone();
+        let mut button = Self::new(entry.label)
+            .disabled(!entry.enabled)
+            .focusable(entry.enabled)
+            .on_click(Callback::new(move |_| {
+                registry.execute(id.clone());
+            }));
+        button.shortcut = hint;
+        button
     }
 
     /// Create a background-filled button.

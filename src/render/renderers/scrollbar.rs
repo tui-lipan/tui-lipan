@@ -1,6 +1,6 @@
-use crate::core::node::{Node, NodeKind, ScrollbarAxis};
+use crate::core::node::{Node, ScrollbarAxis};
 use crate::render::common::{
-    DEFAULT_SCROLLBAR_THUMB, ScrollbarAppearance, ScrollbarScrollState, render_hscrollbar,
+    DEFAULT_SCROLLBAR_THUMB, ScrollbarAppearance, render_hscrollbar_with_metrics,
     render_vscrollbar_half_block, render_vscrollbar_with_metrics, resolve_scrollbar_thumb_style,
     to_buffer_rect,
 };
@@ -17,9 +17,6 @@ pub(crate) fn render_scrollbar_node(
     clip_bounds: Option<Rect>,
 ) {
     let Some((target, metrics)) = state.ctx.tree.linked_scrollbar(node.id) else {
-        return;
-    };
-    let NodeKind::ScrollView(scroll_view) = &state.ctx.tree.node(target).kind else {
         return;
     };
 
@@ -62,14 +59,10 @@ pub(crate) fn render_scrollbar_node(
             }
         }
         ScrollbarAxis::Horizontal => {
-            render_hscrollbar(
+            render_hscrollbar_with_metrics(
                 state.f,
                 track,
-                ScrollbarScrollState {
-                    offset: scroll_view.h_offset,
-                    visible: scroll_view.viewport_width as usize,
-                    total: scroll_view.content_width as usize,
-                },
+                metrics,
                 ScrollbarAppearance {
                     thumb_char,
                     thumb_style,

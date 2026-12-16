@@ -71,6 +71,14 @@ and add `..` to struct patterns (`|DropEvent { local_y, .. }|`). New fields can 
 without a source-breaking release. Build a `KeyEvent` with `KeyEvent::new`. `MouseEvent` is the
 exception: apps build it to drive `TestBackend` and custom backends, so it stays constructible.
 
+### `DocumentClickEvent`
+
+`DocumentView::on_click` reports the zero-based `source_line: usize` and
+`link: Option<Arc<str>>`. A resolved image preview and its label both report the
+image destination. Unresolved labels remain clickable. `on_context_menu` pairs
+the same event with the mouse event. `on_select` reports the selected text
+through `DocumentSelectEvent::selected_text`, including image labels once.
+
 ### `ListEvent`
 
 Emitted by: `List::on_select`, `List::on_activate`, `List::on_ctrl_activate`, `List::on_item_click`
@@ -459,9 +467,16 @@ impl GraphNodePath {
 }
 ```
 
+### `StateNodeEvent`
+
+`StateDiagram::on_state_focus` reports cursor changes. Enter and Space emit
+`on_state_activate`. Both callbacks receive a `StateNodeEvent` with `id: Arc<str>`,
+`label: Arc<str>` and `kind: StateKind`, including for pseudo-states.
+
 ### `SequenceItemEvent`
 
-Emitted by: `SequenceDiagram::on_item_click`, `SequenceDiagram::on_item_hover`
+Emitted by: `SequenceDiagram::on_item_click`, `SequenceDiagram::on_item_hover`,
+`SequenceDiagram::on_item_focus` and `SequenceDiagram::on_item_activate`
 
 ```rust
 pub struct SequenceItemEvent {
@@ -489,6 +504,7 @@ external data.
 
 Emitted by: `Flowchart::on_node_click`, `Flowchart::on_edge_click`,
 `Flowchart::on_subgraph_click` and their `*_hover` siblings.
+`on_node_focus` and `on_node_activate` also receive `FlowchartNodeEvent`.
 
 ```rust
 pub struct FlowchartNodeEvent {
@@ -514,10 +530,22 @@ pub enum FlowchartItemPath {
 }
 ```
 
+### `SplitterResizeEvent`
+
+`Splitter::on_resize_live` and `Splitter::on_resize` receive the optional
+`split_id: Option<Arc<str>>` and normalized `weights: Vec<f32>` in pane order.
+An effective keyboard resize or reset sends live then final. A pointer drag
+sends live changes as the handle moves and a final event on release.
+
 ### Drag And Drop Events
 
 Emitted by: `DragSource`, `DropTarget`. Drags from other applications through the host terminal
 are covered in [Drag and drop](drag-and-drop.md).
+
+Keyboard activation uses the source center for the start and the destination
+center for over and drop. Use `event.insertion(DragSlotAxis::Vertical)` for a
+row or `Horizontal` for a column to honor the keyboard side and pointer position.
+See [keyboard pickup](widgets/input.md#dragsource) for the callback order.
 
 ```rust
 pub struct DragStartEvent {
@@ -536,6 +564,7 @@ pub struct DragOverEvent {
     pub local_y: u16,      // Y relative to the drop target top edge
     pub local_width: u16,  // Drop target width in cells
     pub local_height: u16, // Drop target height in cells
+    pub keyboard_insertion: Option<DropInsertion>, // None for pointer input
     pub payload: Arc<dyn DragPayload>,
 }
 
@@ -546,6 +575,7 @@ pub struct DropEvent {
     pub local_y: u16,      // Y relative to the drop target top edge
     pub local_width: u16,  // Drop target width in cells
     pub local_height: u16, // Drop target height in cells
+    pub keyboard_insertion: Option<DropInsertion>, // None for pointer input
     pub payload: Arc<dyn DragPayload>,
 }
 ```
@@ -905,6 +935,26 @@ Emitted by: `HexArea::on_change`
 ```rust
 pub struct HexAreaChangeEvent {
     pub bytes: Arc<[u8]>,
+    pub cursor: usize,
+    pub anchor: Option<usize>,
+}
+```
+
+### `HexAreaDeltaEvent`
+
+`HexArea::on_delta` emits this non-exhaustive event for each applied nibble,
+insertion, deletion, restoring cancellation, undo and redo. An undo of a
+deletion reports an insertion. Return the shared buffer and selection to the
+widget on the next render. Subscribing to `on_change` also requests a
+contiguous copy. `on_edit` remains an observer of direct edits only.
+
+```rust
+#[non_exhaustive]
+pub struct HexAreaDeltaEvent {
+    pub edit: HexAreaEditEvent,
+    pub buffer: HexBuffer,
+    pub cursor: usize,
+    pub anchor: Option<usize>,
 }
 ```
 
@@ -1045,18 +1095,29 @@ Quick lookup - which callbacks does each widget support?
 | `on_key` | `KeyHandler` | Focused key dispatch |
 | `on_focus`, `on_blur` | `()` | Focus enters or leaves |
 
+### Navigation and menus
+
+| Widget and callback | Payload | When |
+|---|---|---|
+| `Breadcrumb::on_select` | `usize` | Original segment index, including selections from the ancestor menu |
+| `PaginationBar::on_action` | `PaginationAction` | First, previous, next or last button activation |
+| `PaginationBar::on_jump` | `usize` | A submitted page changes the destination. Apply the zero-based index with `set_page` |
+| `ContextMenu::on_action` | `Arc<str>` | Structured leaf activation, followed by `on_close` |
+| `ContextMenu::on_select` | `usize` | Flat item activation. The owner chooses whether to close |
+| `CommandPalette::on_close` | `()` | Modal dismissal or successful command execution |
+
 ### Toast
 
 | Callback | Payload | When |
 |----------|---------|------|
-| `on_click` | `()` | Left click on the toast; default dismissal still applies |
+| `on_click` | `()` | Left click, `ToastHandle::activate(id)` or `activate_latest()` |
 
 ### Hyperlink
 
 | Callback | Payload | When |
 |----------|---------|------|
 | `on_activate` | `HyperlinkEvent` | Click, Enter, or Space |
-| `on_key` | `KeyHandler` | Non-activation keys while focused |
+| `on_key` | `KeyHandler` | First chance at focused keys, including Enter and Space |
 
 ### Input
 
@@ -1254,7 +1315,8 @@ or receive a terminal mouse report.
 | Callback | Payload | When |
 |----------|---------|------|
 | `on_cursor_change` | `HexAreaCursorEvent` | Cursor movement |
-| `on_change` | `HexAreaChangeEvent` | Bytes modified |
+| `on_change` | `HexAreaChangeEvent` | Contiguous output after every change |
+| `on_delta` | `HexAreaDeltaEvent` | Applied edit and shared version including undo and redo |
 | `on_edit` | `HexAreaEditEvent` | Per-edit metadata |
 | `on_scroll` | `ScrollEvent` | Navigation/wheel scroll |
 | `on_key` | `KeyHandler` | Custom key handler |

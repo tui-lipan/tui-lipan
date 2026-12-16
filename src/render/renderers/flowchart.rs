@@ -14,6 +14,7 @@ pub(crate) fn render_flowchart(
     theme: &Theme,
     rect: Rect,
     clip_rect: Rect,
+    focused: bool,
     mouse_pos: Option<(u16, u16)>,
 ) {
     if rect.w == 0 || rect.h == 0 {
@@ -185,6 +186,7 @@ pub(crate) fn render_flowchart(
                 style = style.patch(node_hover_style);
             }
         }
+        style = style.patch(node.focus.overlay(theme, focused, &flow_node.id));
         render_node_shape(
             &mut paint,
             rect,

@@ -34,6 +34,9 @@ ui! {
 - Write leaf widgets as expressions without a children block.
 - Items are separated by `,` or `;`.
 
+Setters can change the builder type. For example, `rsx! { Spinner { frames: [".", ".."], label: "Saving" } }`
+and `ui! { Spinner::new().frames([".", ".."]).label("Saving") }` both use a custom frame sequence.
+
 ### Nesting
 
 Nest `=> { }` blocks for deep trees:
@@ -214,6 +217,7 @@ For `ListItem`, use `label`: its `content:` key sets a composed row element
 | `ListItem` | `label` | `ListItem { label: "Item 1" }` |
 | `Checkbox` | `checked` | `Checkbox { checked: true }` |
 | `ProgressBar` | `progress` | `ProgressBar { progress: 0.75 }` |
+| `QrCode` | `data` | `QrCode { data: "hello", fit_within: (36, 18) }` (feature `qr-code`) |
 | `Radio` | `options` | `Radio { options: ["A", "B"] }` |
 | `Heatmap` | `data` | `Heatmap { data: values.clone() }` |
 | `Sparkline` | `data` | `Sparkline { data: [1, 2, 3] }` |

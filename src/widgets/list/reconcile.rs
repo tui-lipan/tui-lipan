@@ -226,6 +226,7 @@ pub fn reconcile_list(tree: &mut NodeTree, id: NodeId, list: &List, rect: Rect) 
 
         // Create the new ListNode
         let mut list_node = crate::widgets::internal::ListNode {
+            composed_row: list.composed_row,
             items: wrapped_items,
             selected,
             scroll_keys: list.scroll_keys,

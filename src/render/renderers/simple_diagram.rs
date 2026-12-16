@@ -8,6 +8,8 @@ use crate::widgets::common::simple_diagram::{
 use unicode_width::UnicodeWidthChar;
 
 pub(crate) struct SimpleDiagramRenderCtx<'a> {
+    pub focus: Option<(&'a str, Style)>,
+    pub row_styles: Option<&'a std::collections::HashMap<(usize, usize), Style>>,
     pub style: Style,
     pub padding: Padding,
     pub node_padding: Padding,
@@ -24,6 +26,8 @@ pub(crate) fn render_simple_diagram(
     ctx: SimpleDiagramRenderCtx<'_>,
 ) {
     let SimpleDiagramRenderCtx {
+        focus,
+        row_styles,
         style,
         padding,
         node_padding,
@@ -63,45 +67,27 @@ pub(crate) fn render_simple_diagram(
                 edge_style,
             );
         }
-        if let Some((x, y)) = edge.from_pos {
-            draw_endpoint(
-                f,
-                &clip,
-                &bounds,
-                inner.x.saturating_add(x),
-                inner.y.saturating_add(y),
-                spec.from_glyph,
-                edge_style,
-            );
-        }
-        if let Some((x, y)) = edge.to_pos {
-            draw_endpoint(
-                f,
-                &clip,
-                &bounds,
-                inner.x.saturating_add(x),
-                inner.y.saturating_add(y),
-                spec.to_glyph,
-                edge_style,
-            );
-        }
     }
 
     for node in &output.boxes {
         let Some(spec) = boxes.get(node.spec_index) else {
             continue;
         };
+        let overlay = focus
+            .filter(|(id, _)| *id == spec.id.as_ref())
+            .map(|(_, style)| style)
+            .unwrap_or_default();
         let fill_style = base_style.patch(spec.fill_style);
-        let border_style = fill_style.patch(spec.border_style_fg);
-        let label_style = fill_style.patch(spec.label_style);
+        let border_style = fill_style.patch(spec.border_style_fg).patch(overlay);
+        let label_style = fill_style.patch(spec.label_style).patch(overlay);
         let r = Rect {
             x: inner.x.saturating_add(node.rect.x),
             y: inner.y.saturating_add(node.rect.y),
             w: node.rect.w,
             h: node.rect.h,
         };
-        if style_paints_bg(spec.fill_style) {
-            fill_rect(f, &clip, r, fill_style);
+        if style_paints_bg(spec.fill_style) || style_paints_bg(overlay) {
+            fill_rect(f, &clip, r, fill_style.patch(overlay));
         }
         draw_box(f, &clip, &bounds, r, spec.border_style, border_style);
         let content = r.inner(true, node_padding);
@@ -121,7 +107,9 @@ pub(crate) fn render_simple_diagram(
                     .saturating_add(row_idx as i16)
                     .saturating_add(consumed_dividers),
                 row,
-                label_style,
+                row_styles
+                    .and_then(|styles| styles.get(&(node.spec_index, row_idx)))
+                    .map_or(label_style, |s| label_style.patch(*s)),
             );
         }
         for (divider_idx, divider) in dividers.iter().enumerate() {
@@ -221,21 +209,50 @@ pub(crate) fn render_simple_diagram(
             );
         }
     }
+
+    // Routes end on the box border. Paint the marker one cell out along
+    // the stem. Layout reserves these cells. Paint them last because clearing
+    // the space around a nearby label can otherwise erase a return arrow.
+    for edge in &output.edges {
+        let Some(spec) = edges.get(edge.spec_index) else {
+            continue;
+        };
+        for (port, glyph) in [
+            (edge.from_pos, spec.from_glyph),
+            (edge.to_pos, spec.to_glyph),
+        ] {
+            if glyph == EndpointGlyph::None {
+                continue;
+            }
+            let Some(cell) = edge.cells.iter().find(|c| Some((c.x, c.y)) == port) else {
+                continue;
+            };
+            let (dx, dy, text) = endpoint_marker(glyph, cell.bits);
+            draw_text(
+                f,
+                &clip,
+                &bounds,
+                inner.x.saturating_add(cell.x).saturating_add(dx),
+                inner.y.saturating_add(cell.y).saturating_add(dy),
+                text,
+                base_style.patch(line_style).patch(spec.line_style),
+            );
+        }
+    }
 }
 
-fn draw_endpoint(
-    f: &mut crate::render::Frame<'_>,
-    clip: &ClipBounds,
-    bounds: &ClipBounds,
-    x: i16,
-    y: i16,
-    glyph: EndpointGlyph,
-    style: Style,
-) {
+fn endpoint_marker(glyph: EndpointGlyph, stem: u8) -> (i16, i16, &'static str) {
+    use crate::widgets::common::box_glyphs::{EAST, NORTH, SOUTH};
+    let (dx, dy, arrow, triangle) = match stem {
+        NORTH => (0, -1, "▼", "▽"),
+        SOUTH => (0, 1, "▲", "△"),
+        EAST => (1, 0, "◀", "◁"),
+        _ => (-1, 0, "▶", "▷"),
+    };
     let text = match glyph {
-        EndpointGlyph::None => return,
-        EndpointGlyph::Arrow => "▶",
-        EndpointGlyph::Triangle => "▷",
+        EndpointGlyph::None => "",
+        EndpointGlyph::Arrow => arrow,
+        EndpointGlyph::Triangle => triangle,
         EndpointGlyph::Diamond => "◆",
         EndpointGlyph::Circle => "○",
         EndpointGlyph::CrowZeroOrOne => "o|",
@@ -243,7 +260,12 @@ fn draw_endpoint(
         EndpointGlyph::CrowZeroOrMore => "}o",
         EndpointGlyph::CrowOneOrMore => "}|",
     };
-    draw_text(f, clip, bounds, x, y, text, style);
+    let dx = if dx < 0 && text.chars().count() == 2 {
+        -2
+    } else {
+        dx
+    };
+    (dx, dy, text)
 }
 
 fn edge_glyph(bits: u8, dashed: bool) -> char {

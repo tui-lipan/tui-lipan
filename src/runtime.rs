@@ -160,6 +160,7 @@ pub(crate) struct RuntimeCore<C: Component> {
 }
 
 pub(crate) struct RuntimeCoreConfig {
+    pub motion: crate::MotionPreference,
     pub viewport: Rect,
     pub theme: Theme,
     pub theme_explicit: bool,
@@ -262,6 +263,7 @@ where
 
     pub(crate) fn new(component: C, props: C::Properties, config: RuntimeCoreConfig) -> Self {
         let RuntimeCoreConfig {
+            motion,
             viewport,
             theme,
             theme_explicit,
@@ -299,10 +301,11 @@ where
         let focus = Rc::new(FocusContext::default());
         let hover = Rc::new(HoverContext::default());
         let scroll = Rc::new(ScrollContext::default());
-        let animations = Rc::new(crate::animation::AnimationRegistry::default());
+        let animations = Rc::new(crate::animation::AnimationRegistry::new(motion));
         let focus_request = Rc::new(RefCell::new(None));
         let clock = crate::core::runtime_env::SessionClock::new(clock_mode);
         let overlay_manager = Rc::new(RefCell::new(OverlayManager::with_clock(clock.clone())));
+        overlay_manager.borrow_mut().motion = motion;
         overlay_manager
             .borrow_mut()
             .set_inline_mode(surface_mode.is_inline());
@@ -424,6 +427,7 @@ where
         let scope = ScopeId(1);
         let ctx = Context::new(&component, scope, dispatcher, props, env, viewport);
         let mut tree = NodeTree::new();
+        tree.motion = motion;
         tree.set_base_active_theme(theme.clone());
 
         Self {
@@ -550,6 +554,7 @@ where
             component,
             props,
             RuntimeCoreConfig {
+                motion: Default::default(),
                 viewport,
                 theme,
                 theme_explicit: false,
@@ -576,6 +581,7 @@ where
             component,
             props,
             RuntimeCoreConfig {
+                motion: Default::default(),
                 viewport,
                 theme,
                 theme_explicit: false,
@@ -768,7 +774,9 @@ where
     }
 
     pub(crate) fn set_effect_phase(&self, phase: u64) {
-        self.ctx.env().set_effect_phase(phase);
+        if self.tree.motion.full() {
+            self.ctx.env().set_effect_phase(phase);
+        }
     }
 
     pub(crate) fn update_from_boxed(

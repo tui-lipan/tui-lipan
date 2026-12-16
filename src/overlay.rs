@@ -71,6 +71,7 @@ pub enum DismissPolicy {
     ClickOutside,
     ClickInside,
     ClickOutsideOrEscape,
+    Escape,
     ClickOutsidePassthroughEscape,
     PassthroughEscape,
 }
@@ -88,7 +89,7 @@ impl DismissPolicy {
     }
 
     pub(crate) fn dismiss_on_escape(self) -> bool {
-        matches!(self, Self::ClickOutsideOrEscape)
+        matches!(self, Self::Escape | Self::ClickOutsideOrEscape)
     }
 
     pub(crate) fn escape_passthrough(self) -> bool {
@@ -249,6 +250,7 @@ pub(crate) struct TickResult {
 }
 
 pub(crate) struct OverlayManager {
+    pub(crate) motion: crate::MotionPreference,
     clock: crate::core::runtime_env::SessionClock,
     entries: Vec<OverlayEntry>,
     next_id: u64,
@@ -270,6 +272,7 @@ impl OverlayManager {
     pub(crate) fn with_clock(clock: crate::core::runtime_env::SessionClock) -> Self {
         Self {
             clock,
+            motion: Default::default(),
             entries: Vec::new(),
             next_id: 0,
             generation: 0,
@@ -329,6 +332,23 @@ impl OverlayManager {
         &self.entries
     }
 
+    /// Static overlays only wake for expiration or the end of copy feedback.
+    pub(crate) fn next_expiration(&self) -> Option<Instant> {
+        self.entries
+            .iter()
+            .filter_map(|entry| {
+                let expiration = entry
+                    .timeout
+                    .filter(|_| entry.hover_remaining.is_none())
+                    .and_then(|timeout| entry.created_at.checked_add(timeout));
+                expiration
+                    .into_iter()
+                    .chain(entry.copy_feedback_until)
+                    .min()
+            })
+            .min()
+    }
+
     pub(crate) fn has_active_transitions(&self) -> bool {
         self.entries
             .iter()
@@ -353,19 +373,24 @@ impl OverlayManager {
         entry.order = id.value();
         entry.created_at = now;
         entry.pending_dismiss = false;
-        entry.opacity_transition = Some(Transition::new(
-            0.0,
-            1.0,
-            entry.animation.enter.duration,
-            entry.animation.enter.easing,
-        ));
-        entry.transition_tick_at = Some(entry.created_at);
+        entry.opacity_transition = self.motion.full().then(|| {
+            Transition::new(
+                0.0,
+                1.0,
+                entry.animation.enter.duration,
+                entry.animation.enter.easing,
+            )
+        });
+        entry.transition_tick_at = self.motion.full().then_some(entry.created_at);
         self.entries.push(entry);
         self.bump_generation();
         id
     }
 
     pub(crate) fn dismiss(&mut self, id: OverlayId) -> bool {
+        if !self.motion.full() {
+            return self.dismiss_immediately(id);
+        }
         let now = self.now();
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             let changed = Self::begin_dismiss(entry, now);
@@ -477,6 +502,13 @@ impl OverlayManager {
                     .map(|timeout| now.duration_since(entry.created_at) >= timeout)
                     .unwrap_or(false);
                 if expired {
+                    if !self.motion.full() {
+                        if let Some(cb) = entry.on_dismiss.take() {
+                            cb.emit(());
+                        }
+                        structural_dirty = true;
+                        return false;
+                    }
                     structural_dirty |= Self::begin_dismiss(entry, now);
                 }
             }
@@ -609,6 +641,22 @@ impl OverlayManager {
     }
 
     pub(crate) fn dismiss_toasts(&mut self) {
+        if !self.motion.full() {
+            let count = self.entries.len();
+            self.entries.retain_mut(|entry| {
+                if entry.layer != OverlayLayer::Toast {
+                    return true;
+                }
+                if let Some(cb) = entry.on_dismiss.take() {
+                    cb.emit(());
+                }
+                false
+            });
+            if count != self.entries.len() {
+                self.bump_generation();
+            }
+            return;
+        }
         let mut changed = false;
         let now = self.now();
         for entry in &mut self.entries {
@@ -731,6 +779,44 @@ impl ToastHandle {
         self.manager.borrow_mut().push_toast(toast)
     }
 
+    /// Invoke a live toast's click action from an app shortcut or command.
+    /// Honors `dismiss_on_click`. Returns false for a missing, closing or passive toast.
+    pub fn activate(&self, id: OverlayId) -> bool {
+        let callback = {
+            let mut manager = self.manager.borrow_mut();
+            let Some(entry) = manager
+                .entries()
+                .iter()
+                .find(|e| e.id == id && e.layer == OverlayLayer::Toast && !e.pending_dismiss)
+            else {
+                return false;
+            };
+            let Some(callback) = entry.on_click.clone() else {
+                return false;
+            };
+            if entry.dismiss_policy.dismiss_on_click_inside() {
+                manager.dismiss(id);
+            }
+            callback
+        };
+        callback.emit(());
+        true
+    }
+
+    /// Invoke the newest live actionable toast, skipping passive notifications.
+    /// Bind this in `Component::on_key` to leave normal focus traversal intact.
+    pub fn activate_latest(&self) -> bool {
+        let id = self
+            .manager
+            .borrow()
+            .entries()
+            .iter()
+            .rev()
+            .find(|e| e.layer == OverlayLayer::Toast && !e.pending_dismiss && e.on_click.is_some())
+            .map(|e| e.id);
+        id.is_some_and(|id| self.activate(id))
+    }
+
     /// Dismiss a specific toast by ID.
     pub fn dismiss(&self, id: OverlayId) {
         let _ = self.manager.borrow_mut().dismiss(id);
@@ -829,6 +915,35 @@ mod tests {
             }
             crate::core::component::Update::full()
         }
+    }
+
+    #[test]
+    fn shortcut_skips_passive_and_closing_toasts_and_releases_the_manager_before_callbacks() {
+        let handle = ToastHandle::new(Rc::new(RefCell::new(OverlayManager::new())));
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let action = |name| {
+            let handle = handle.clone();
+            let calls = calls.clone();
+            Callback::new(move |_| {
+                calls.borrow_mut().push(name);
+                handle.push(Toast::new("Updated"));
+            })
+        };
+        let pinned = handle.push(
+            Toast::new("Details")
+                .dismiss_on_click(false)
+                .on_click(action("details")),
+        );
+        let undo = handle.push(Toast::new("Undo").on_click(action("undo")));
+        let info = handle.push(Toast::new("Ready"));
+        assert!(!handle.activate(info));
+        assert!(handle.activate_latest());
+        assert!(!handle.activate(undo));
+        assert!(handle.activate_latest());
+        assert!(handle.activate(pinned));
+        assert_eq!(*calls.borrow(), ["undo", "details", "details"]);
+        handle.dismiss_immediately(pinned);
+        assert!(!handle.activate_latest());
     }
 
     #[test]
@@ -1054,6 +1169,35 @@ mod tests {
         age_entry_timeout(&mut manager.entries[0], Duration::from_millis(2));
         manager.tick_at(Instant::now());
         assert!(manager.entries[0].pending_dismiss);
+    }
+
+    #[test]
+    fn motion_preference_delivers_one_callback_per_dismissal() {
+        for motion in [
+            crate::MotionPreference::Reduced,
+            crate::MotionPreference::Off,
+        ] {
+            let mut manager = OverlayManager::new();
+            manager.motion = motion;
+            let dismissed = Rc::new(RefCell::new(Vec::new()));
+            let first = manager.push_toast(Toast::new("one").duration(1.0));
+            let second = manager.push_toast(Toast::new("two").duration(2.0));
+            let third = manager.push_toast(Toast::new("three").duration(3.0));
+            for entry in &mut manager.entries {
+                let dismissed = dismissed.clone();
+                let id = entry.id;
+                entry.on_dismiss = Some(Callback::new(move |()| dismissed.borrow_mut().push(id)));
+            }
+            manager.set_hovered_toast(Some(first));
+            assert!(manager.dismiss(second));
+            assert!(!manager.dismiss(second));
+            assert!(manager.tick_at(manager.next_expiration().unwrap()).dirty);
+            assert!(manager.next_expiration().is_none());
+            manager.dismiss_toasts();
+            manager.dismiss_toasts();
+            assert!(manager.entries().is_empty());
+            assert_eq!(dismissed.borrow().as_slice(), [second, third, first]);
+        }
     }
 
     #[test]

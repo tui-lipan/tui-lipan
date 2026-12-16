@@ -9,6 +9,7 @@ enum Msg {
 
 struct State {
     show_modal: bool,
+    dismiss_outside: bool,
     modal_height_percent: u16,
     scope: OverlayScope,
 }
@@ -21,6 +22,7 @@ impl Component for ModalPercentRepro {
     fn create_state(&self, _props: &Self::Properties) -> Self::State {
         State {
             show_modal: true,
+            dismiss_outside: true,
             modal_height_percent: 50,
             scope: OverlayScope::RootPortal,
         }
@@ -43,6 +45,10 @@ impl Component for ModalPercentRepro {
             }
             KeyCode::Char('m') | KeyCode::Char('M') => {
                 ctx.state.show_modal = !ctx.state.show_modal;
+                KeyUpdate::handled(Update::render())
+            }
+            KeyCode::Char('o') => {
+                ctx.state.dismiss_outside = !ctx.state.dismiss_outside;
                 KeyUpdate::handled(Update::render())
             }
             KeyCode::Char('1') => {
@@ -101,6 +107,7 @@ impl Component for ModalPercentRepro {
                 Modal::new()
                     .title("Percent Height Modal")
                     .scope(ctx.state.scope)
+                    .dismiss_on_click_outside(ctx.state.dismiss_outside)
                     .width(Length::Percent(70))
                     .height(Length::Percent(ctx.state.modal_height_percent))
                     .padding(1)
@@ -110,7 +117,9 @@ impl Component for ModalPercentRepro {
                     .child(
                         VStack::new()
                             .gap(1)
-                            .child(Text::new("Short content to make under-sizing obvious."))
+                            .child(
+                                Button::new("Close").on_click(ctx.link().callback(|_| Msg::Close)),
+                            )
                             .child(Text::new(
                                 "The modal body should still respect percent height.",
                             ))
@@ -136,11 +145,11 @@ impl Component for ModalPercentRepro {
                     .gap(1)
                     .child(Text::new("Goal: compare RootPortal vs Local modal behavior."))
                     .child(Text::new(
-                        "Controls: m toggle modal | 1 root portal | 2 local | +/- or up/down adjust percent | q quit",
+                        "M toggle   1 root   2 local   O toggle outside click   +/− height   Q quit",
                     ))
                     .child(Text::new(format!(
-                        "Current: visible={} | scope={} | modal height={}%%",
-                        ctx.state.show_modal, scope_label, ctx.state.modal_height_percent
+                        "Visible {}   Scope {}   Height {}%   Outside click closes {}",
+                        ctx.state.show_modal, scope_label, ctx.state.modal_height_percent, ctx.state.dismiss_outside
                     )))
                     .child(Text::new(
                         "Expected: RootPortal affects full viewport. Local is constrained to panel host only.",

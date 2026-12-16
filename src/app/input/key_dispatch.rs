@@ -32,13 +32,14 @@ pub enum TerminalKeyPolicy {
     TerminalOnly,
 }
 
-/// Policy for resolving app command shortcut conflicts.
+/// Policy for resolving single-key app command shortcut conflicts.
+/// Identical multi-step chords use the first registered completion.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CommandConflictPolicy {
     /// Prefer the first registered command for a conflicting shortcut.
     #[default]
     FirstRegistered,
-    /// Prefer the highest priority command, then first registered.
+    /// Prefer the highest priority command, then the last registered among ties.
     HighestPriority,
 }
 

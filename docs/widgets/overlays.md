@@ -1,5 +1,9 @@
 # Overlays & Navigation Widgets
 
+With [reduced motion or motion off](../components.md#motion-preference), modals and popovers
+open and close immediately. A toast still observes its timeout and hover pause. Dismissal
+and restacking need no animation frames.
+
 ## Overlay Z-Ordering
 
 Overlays are rendered above the main content at the root level:
@@ -12,11 +16,15 @@ Overlays are rendered above the main content at the root level:
 
 ## Modal
 
-Centered dialog overlay. Portals to root level regardless of declaration location.
+Create a centered dialog with `Modal::new().title("Title")`. By default the dialog
+opens at the root regardless of declaration location.
 Root-portal modals capture keyboard focus and backdrop pointer routing; if the
 modal content has no focusable descendants, focus is suspended until the modal is
 dismissed. Use `OverlayScope::Local` only for inline composition without full
-modal focus/backdrop semantics.
+modal focus/backdrop semantics. A local backdrop handles clicks inside its panel
+but outside the dialog frame. Local scope leaves Escape and focus traversal to
+the enclosing component. Run `cargo run --example modal_percent_repro` to compare
+both scopes.
 
 Root capture is independent of `FocusPolicy`: `auto_focus: true` also focuses and traps under
 `Manual`. With `auto_focus: false`, capture and trapping remain active while focus is suspended.
@@ -25,14 +33,15 @@ controlled overlay closed.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `title` | `impl Into<String>` | **Constructor** - dialog title |
+| `title` | `impl Into<RichText>` | Optional dialog title set after `Modal::new()` |
 | `child` | `Element` | Dialog content |
 | `scope` | `OverlayScope` | `RootPortal` (default) or `Local` |
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in enter/exit timing and custom paint effects for a complete root-portal frame; `None` disables it |
 | `chrome` | `impl Into<Option<OverlayChrome>>` | Opt-in host-drawn rounded corners and soft drop shadow (`None` inherits `Theme::overlay_chrome.modal`, off by default; `Some(OverlayChrome::NONE)` forces square/unshadowed). Ignored in a terminal |
 | `auto_focus` | `bool` | Focus the first focusable descendant (`true` by default); `false` suspends focus while retaining the modal trap |
 | `on_close` | `Callback<()>` | Close callback (Esc/backdrop click) |
-| `dismiss_on_escape` | `bool` | Whether Esc fires `on_close` (`true` by default). Without `on_close`, the default traps Esc. `false` always lets Esc reach focused widgets; backdrop clicks still close when `on_close` is set |
+| `dismiss_on_escape` | `bool` | Root scope only. Defaults to true, which fires `on_close` or traps Esc when absent. False lets Esc reach focused widgets |
+| `dismiss_on_click_outside` | `bool` | Both scopes. Defaults to true. False keeps backdrop clicks from calling `on_close` and preserves root pointer capture |
 | `width` | `Length` | Dialog width |
 | `height` | `Length` | Dialog height |
 | `max_height` | `Length` | Cap the modal height; pair with `height(Length::Auto)` so the modal hugs its content but never exceeds the cap (inner content scrolls past it) |
@@ -49,7 +58,8 @@ controlled overlay closed.
 
 ```rust
 if ctx.state.show_confirm {
-    Modal::new("Confirm Delete")
+    Modal::new().title("Confirm Delete")
+        .dismiss_on_click_outside(false)
         .child(
             VStack::new()
                 .gap(1)
@@ -65,6 +75,8 @@ if ctx.state.show_confirm {
         )
         .on_close(ctx.link().callback(|_| Msg::CancelDelete))
         .into()
+} else {
+    Element::empty()
 }
 ```
 
@@ -74,7 +86,7 @@ content while staying capped, without drifting toward the vertical center as it
 shrinks:
 
 ```rust
-Modal::new("Commands")
+Modal::new().title("Commands")
     .height(Length::Auto)              // hug the visible rows
     .reserve_height(Length::Percent(50)) // center a 50%-tall band; top-align in it
     .max_height(Length::Percent(75))   // ...but never grow past 75% of the viewport
@@ -242,15 +254,16 @@ let toast = Toast::new("Saved")
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `message` | `impl Into<String>` | **Constructor** - toast text |
+| `message` | `impl Into<Arc<str>>` | **Constructor** - toast text |
 | `Toast::rich` | `impl Into<RichText>` | **Constructor** - toast text with per-span styles |
-| `duration` | `f32` | Auto-dismiss seconds (0 = permanent) |
+| `duration` | `f64` | Auto-dismiss delay in seconds |
 | `copyable` | `bool` | Allow copying text by right-clicking the toast; bordered toasts also show a copy glyph by default |
 | `copy_text` | `impl Into<Arc<str>>` | Copy this text instead of the displayed message; enables copying |
-| `on_click` | `Callback<()>` | Run an action on a left click |
+| `on_click` | `Callback<()>` | Run an action on a left click or activation through the toast handle |
+| `dismiss_on_click` | `bool` | Dismiss on click or keyboard activation (default true) |
 | `copy_affordance` | `ToastCopyAffordance` | Optional visual copy control (`BorderGlyph` or `None`) |
-| `title` | `String` | Optional title |
-| `title_prefix` | `String` | Title prefix symbol |
+| `title` | `Option<impl Into<Arc<str>>>` | Optional title |
+| `title_prefix` | `impl Into<RichText>` | Title prefix symbol |
 | `title_suffix` | `String` | Title suffix |
 | `title_alignment` | `Align` | Title alignment |
 | `title_style` | `Style` | Title style |
@@ -294,6 +307,15 @@ right-click copy behavior without showing the glyph. Successful toast copies bri
 `ClipboardConfig::copy_feedback.style` for its `duration`, matching selection-copy feedback, unless
 the effect is `CopyFeedbackEffect::Off`.
 
+**Keyboard actions.** Bind an app shortcut in `Component::on_key` or a command
+to `ctx.toast().activate(id)` for the `OverlayId` returned by `push`, or to
+`ctx.toast().activate_latest()` for the newest live actionable toast. Both
+return `bool`, call the same action as a left click and respect `dismiss_on_click`.
+Missing, passive and closing toasts are skipped. These calls leave focus alone.
+Include the shortcut in the message and keep a persistent route to consequential
+actions. The [workspace example](../../examples/keyboard_workspace.rs) binds U
+to the toast and keeps an Undo link available after it expires.
+
 Hovering a toast pauses its auto-dismiss countdown without resetting it. If the pointer catches a
 toast during its automatic fade-out, the toast fades back in and remains paused; after the pointer
 leaves, it stays active for up to one additional second before fading out again.
@@ -304,7 +326,18 @@ leaves, it stays active for up to one additional second before fading out again.
 
 ## Popover
 
-Floating content panel triggered by an element.
+A controlled floating panel. Set `open` from app state and clear it in
+`on_close`. Choose the focus and pointer policy for the content.
+
+| Root-portal use | Configuration | Behavior |
+|---|---|---|
+| Passive help | Prefer [Tooltip](#tooltip) for hover or focus. For explicit placement use `capture_focus(false).capture_pointer(false)` with static content | The trigger keeps focus. Empty popup space passes clicks through. |
+| Autocomplete | `capture_focus(false).fit_trigger_width(true)` with pointer capture left on | Keep typing and handling navigation in the editor. Clickable suggestions still receive pointer input. |
+| Interactive panel | Default `capture_focus(true).auto_focus(true).capture_pointer(true)` | Focus moves into the panel, Tab stays inside and dismissal restores prior focus. |
+
+If the editor handles Escape itself, set `close_on_escape(false)`. Turning off
+`auto_focus` alone suspends focus inside a capturing popup. Use
+`capture_focus(false)` to continue typing in the trigger.
 
 Root-portal popovers are suppressed while an ancestor ScrollView fully clips
 the trigger. Their content stays mounted and their controlled open state is
@@ -446,11 +479,10 @@ and to widgets that show tooltips for parts of themselves, such as
 Tooltip::new("This button saves your work")
     .auto(true)
     .delay(Duration::from_millis(800))
-    .placement(PopoverPlacement::Top)
+    .placement(PopoverPlacement::AboveCenter)
     .child(
         Button::new("Save")
             .on_click(ctx.link().callback(|_| Msg::Save))
-            .into()
     )
 
 // Rich content: a hover card beside a list row
@@ -464,6 +496,22 @@ Tooltip::new(
 .offset((2, 0))
 .max_width(Length::Px(56))
 .child(row)
+```
+
+When help needs a button, move the card into a controlled [Popover](#popover).
+Here the trigger opens it with click, Enter or Space. Handle `Msg::Help(false)`
+by clearing `help_open` on either dismissal path.
+
+```rust
+Popover::new()
+    .trigger(Button::new("Help").on_click(ctx.link().callback(|_| Msg::Help(true))))
+    .open(ctx.state.help_open)
+    .content(
+        VStack::new()
+            .child(Text::new("Save writes the current document."))
+            .child(Button::new("Done").on_click(ctx.link().callback(|_| Msg::Help(false)))),
+    )
+    .on_close(ctx.link().callback(|_| Msg::Help(false)))
 ```
 
 ---
@@ -521,32 +569,27 @@ scopes immediately while their inert visuals finish the exit; reopening mounts f
 Custom effects are optional; an ordinary recipe fades
 and clips the content while neighboring sections move.
 
-## SearchPalette
-
-A fuzzy search widget that composes an `Input` and `List` into a filterable, keyboard-navigable search panel. See [Matching config](#matching-config) for the `Fuzzy` (default) and `Hybrid` matching strategies.
-
-SearchPalette is **not** an overlay by itself - wrap it in `Modal` for the classic command-palette experience, or embed it inline in a `Frame`, sidebar, or any other container.
-
-| Prop | Type | Description |
-|------|------|-------------|
-| `tab_stop` | `bool` | Include internal focus targets in sequential Tab traversal (default: `true`) |
-| `on_focus` / `on_blur` | `Callback<()>` | Internal focus target gained / lost focus |
-
----
-
 ## CommandPalette
 
 `CommandPalette` is a composite overlay widget that reads commands from `ctx.command_registry()` and renders them through `SearchPalette<CommandId>` inside a `Modal`.
 
 Use `ctx.register_command(...)` inside a component to register component-scoped commands, or `ctx.command_registry().register(...)` for app-wide commands.
 
-With an empty query the palette lists commands under their categories. Typing ranks every match
+With an empty query the palette lists commands under their categories. By default, typing ranks every match
 by score in one list: a command whose label matches leads one that only matches through its
 description or keybinding hint.
 
 | Prop | Type | Description |
 |------|------|-------------|
 | `on_close` | `Callback<()>` | Fired when the modal closes or a command executes |
+| `match_mode` | `SearchMatchMode` | `Fuzzy` by default, `Hybrid` for tiered ranking or `External` for an unfiltered registry |
+| `case_matching` / `normalization` | `CaseMatching` / `Normalization` | Smart defaults, normalization applies to fuzzy search |
+| `typo_tolerance` | `bool` | Enable one edit per eligible fuzzy term |
+| `preserve_groups` | `bool` | Keep categories and their order while searching |
+| `match_style` | `Style` | Style matching text |
+| `placeholder` / `input_prefix` | `impl Into<Arc<str>>` | Empty field hint and persistent query prefix |
+| `input_padding` / `input_style` | `impl Into<Padding>` / `Style` | Search field padding and base style |
+| `input_border` / `input_divider` | `bool` | Field border (off) and result divider (on) |
 | `show_disabled` | `bool` | Include disabled commands in results (muted and non-activating) |
 | `title` | `impl Into<RichText>` | Modal title |
 | `width` | `Length` | Modal width |
@@ -571,7 +614,7 @@ fn init(&mut self, ctx: &mut Context<Self>) -> Update {
             .label("Toggle word wrap")
             .description("Enable or disable editor wrapping")
             .category("Application")
-            .keybinding_hint("p")
+            .shortcut("ctrl-w".parse().unwrap())
             .handler(Callback::new(move |_| link.send(Msg::ToggleWrap)))
             .build(),
     );
@@ -582,6 +625,9 @@ fn view(&self, ctx: &Context<Self>) -> Element {
     if ctx.state.show_palette {
         CommandPalette::new()
             .title("Commands")
+            .match_mode(tui_lipan::SearchMatchMode::Hybrid)
+            .input_prefix("> ")
+            .placeholder("Find command")
             .show_disabled(true)
             .on_close(ctx.link().callback(|_| Msg::ClosePalette))
             .into()
@@ -591,16 +637,36 @@ fn view(&self, ctx: &Context<Self>) -> Element {
 }
 ```
 
-Command ids are open-ended (`CommandId`) and can be grouped with optional categories and right-aligned keybinding hints.
+The palette and [command buttons](input.md#button) share
+[shortcut labels](../keybindings.md#layered-dispatch-rust-api). The palette refreshes
+registry entries on render and checks the live id before executing. A successful
+activation emits `on_close` after the handler runs. Clear the app's open flag
+there. See [matching config](#matching-config) for the mode differences. For
+app-supplied results and query callbacks use [SearchPalette](#searchpalette).
+
+---
+
+## SearchPalette
+
+A fuzzy search widget that composes an `Input` and `List` into a filterable, keyboard-navigable search panel. See [Matching config](#matching-config) for `Fuzzy` (default), `Hybrid` and `External` strategies.
+
+SearchPalette is **not** an overlay by itself - wrap it in `Modal` for the classic command-palette experience, or embed it inline in a `Frame`, sidebar, or any other container.
+
+| Prop | Type | Description |
+|------|------|-------------|
+| `tab_stop` | `bool` | Include internal focus targets in sequential Tab traversal (default: `true`) |
+| `on_focus` / `on_blur` | `Callback<()>` | Internal focus target gained / lost focus |
+
+### Search entries
 
 Items can be provided flat via `.items()` or grouped via `.entries()` using `SearchEntry::item(...)`, `SearchEntry::header(...)`, and `SearchEntry::spacer()`.
 
 Headers and spacers are **display-only** rows (not searchable/selectable). Group rendering rules:
 
 - With an empty query, all item rows are shown and headers/spacers render in entry order.
-- With a non-empty query, grouped chrome is hidden and matches render as a flat list, ranked by
+- With a non-empty query, groups are hidden by default. Matched rows are ranked by
   score unless `preserve_item_order(true)` is set. Rows carrying `SearchItem::priority` lead
-  that list regardless of which ordering rule applies to the rest.
+  that list in local search modes. Set `preserve_groups(true)` to retain matching groups in definition order.
 
 Item text is typically built from `SearchItem::new(label, value)` and optional
 `.description("...")`. By default, description renders inline as
@@ -611,12 +677,13 @@ Per-item builders:
 | Builder | Type | Default / behaviour |
 |---------|------|---------------------|
 | `label_style` | `Style` | No override; patches the palette label style |
-| `right_style` | `Style` | No override; patches right-hand metadata styling |
+| `right_style` | `Style` | Patches right-hand metadata styling |
+| `focused_right_style` | `Style` | Replaces the per-item right style on the focused row |
 | `disabled` | `bool` | `false`; muted and selectable, activation blocked |
 
 When migrating code that constructs `SearchItem` with a struct literal, prefer
 `SearchItem::new(label, value)` and its builders. Otherwise add `label_style: None`,
-`right_style: None`, and `disabled: false` to the literal. Exhaustive matches on
+`right_style: None`, `focused_right_style: None` and `disabled: false` to the literal. Exhaustive matches on
 `SearchMatchMode` must handle the new `External` variant.
 
 Labels split on `\n` in the default renderer, including empty and trailing lines.
@@ -879,6 +946,13 @@ SearchPalette::new()
 
 ### Matching config
 
+| Mode | Result order and fields | Options honored |
+|---|---|---|
+| `Fuzzy` (default) | Scored subsequences, all terms within a field | Case, normalization, typo tolerance |
+| `Hybrid` | Exact, prefix, word prefix, substring, then strong fuzzy matches. Different terms may match different fields | Case. Normalization and typo tolerance are ignored |
+| `External` | Every supplied item in source order. The app supplies filtered results to `SearchPalette` | Skips built-in matching, scoring, priority sorting and the sync cap |
+
+
 `SearchMatchMode::Hybrid` allows separate whitespace-delimited query terms to
 match different item fields. For example, `openai 5.6` can match `OpenAI` in an
 item description and `5.6` in its label. Every term must match, and characters
@@ -895,7 +969,7 @@ a match that respects word boundaries: `tabs` lists `Sidebar tabs` above
 | `normalization` | `Normalization` | Unicode normalization (default: `Smart`) |
 | `typo_tolerance` | `bool` | Allow one edit per fuzzy term of 4–64 folded characters (default: `false`) |
 
-> Matching uses synchronous updates for lists up to `sync_match_limit`
+> Fuzzy and hybrid matching use synchronous updates for lists up to `sync_match_limit`
 > items and background searches for larger lists; items do not need
 > `Send`/`Sync`.
 
@@ -984,6 +1058,7 @@ layout meets your needs.
 **As a modal overlay** - wrap in `Modal` and set `on_close`/size there:
 
 ```rust
+use std::sync::Arc;
 use tui_lipan::SearchEntry;
 
 if ctx.state.show_palette {
@@ -1000,13 +1075,16 @@ if ctx.state.show_palette {
         .list_item_hover_style(Style::new().bg(Color::DarkGray))
         .on_activate(ctx.link().callback(Msg::Activated));
 
-    Modal::new("Open File")
+    Modal::new().title("Open File")
         .child(palette)
         .width(Length::Px(60))
         .height(Length::Px(20))
         .border_style(BorderStyle::Rounded)
         .padding(0)
         .on_close(ctx.link().callback(|_| Msg::ClosePalette))
+        .into()
+} else {
+    Element::empty()
 }
 ```
 
@@ -1023,16 +1101,48 @@ Frame::new()
 
 ## ContextMenu
 
-A popup menu backed by `Popover` + `List`. Typically triggered by right-click or a keyboard shortcut. Supports flat `items` (`on_select`) or structured `entries` (`ContextMenuEntry` + `on_action`) with cascading submenus, horizontal separators, headers, icons, radio checkmarks, right-aligned details, disabled items, and destructive styling.
+Start with structured `entries` for stable action ids and cascading submenus.
+The trigger owns opening. Store the open flag in app state, set it from a
+button or context-click callback and clear it in `on_close`.
+
+```rust
+ContextMenu::new(
+    Button::new("Options").on_click(ctx.link().callback(|_| Msg::ToggleMenu))
+)
+    .entries([
+        ContextMenuEntry::action("rename", "Rename").icon("󰲶"),
+        ContextMenuEntry::submenu("copy", "Copy", [
+            ContextMenuEntry::action("copy-path", "Path"),
+            ContextMenuEntry::action("copy-id", "ID"),
+        ]),
+        ContextMenuEntry::separator(),
+        ContextMenuEntry::action("delete", "Delete").destructive(true),
+    ])
+    .open(ctx.state.menu_open)
+    .on_action(ctx.link().callback(Msg::MenuAction))
+    .on_close(ctx.link().callback(|_| Msg::CloseMenu))
+```
+
+| Interaction | Structured `entries` | Flat `items` |
+|---|---|---|
+| Move the highlight | No action | No action |
+| Activate an enabled leaf | `on_action(id)` followed by `on_close(())` | `on_select(index)` only. Close in that handler if desired |
+| Escape | Close the deepest submenu first, then request root dismissal | Request dismissal through `on_close` |
+| Outside click | Request dismissal through `on_close` | Request dismissal through `on_close` |
+
+Enter and left click activate rows. Right-clicking a flat item also emits its
+zero-based index. In structured menus Right opens a submenu and Left returns
+to the parent. Headers, separators and disabled items never run an action.
+The last call to `entries` or `items` chooses the mode.
 
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
-| `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup animation, forwarded to Popover |
+| `animation` | `impl Into<Option<VisibilityAnimation>>` | `None` | Opt-in popup animation, forwarded to Popover |
 | `trigger` | `impl IntoElement` | **Constructor** | The element that owns the menu |
 | `items` | `impl IntoIterator<Item = impl Into<ListItem>>` | `[]` | Flat menu items |
 | `entries` | `impl IntoIterator<Item = impl Into<ContextMenuEntry>>` | `None` | Structured menu entries with actions, submenus, separators, and headers |
 | `open` | `bool` | `false` | Controlled open state |
-| `on_select` | `Callback<usize>` | - | Activates a flat item on Enter or left click; highlight movement does not invoke it |
+| `on_select` | `Callback<usize>` | - | Flat item activation by Enter, click or context click |
 | `on_action` | `Callback<Arc<str>>` | - | Fires with the activated leaf action `id` in structured `entries` mode |
 | `on_close` | `Callback<()>` | - | Fires when menu should close |
 | `anchor` | `Option<(u16, u16)>` | `None` | Absolute anchor position (content coordinates). A menu too tall for either side of it slides over it to stay whole |
@@ -1083,21 +1193,3 @@ A popup menu backed by `Popover` + `List`. Typically triggered by right-click or
 
 With trailing checkmarks, narrow menus drop shortcut details first. Checkmarks and submenu arrows
 stay visible when they fit beside the full action label.
-
-```rust
-ContextMenu::new(
-    Button::new("Options").on_click(ctx.link().callback(|_| Msg::ToggleMenu))
-)
-    .entries([
-        ContextMenuEntry::action("rename", "Rename").icon("󰲶"),
-        ContextMenuEntry::submenu("copy", "Copy", [
-            ContextMenuEntry::action("copy-path", "Path"),
-            ContextMenuEntry::action("copy-id", "ID"),
-        ]),
-        ContextMenuEntry::separator(),
-        ContextMenuEntry::action("delete", "Delete").destructive(true),
-    ])
-    .open(ctx.state.menu_open)
-    .on_action(ctx.link().callback(Msg::MenuAction))
-    .on_close(ctx.link().callback(|_| Msg::CloseMenu))
-```

@@ -3,7 +3,12 @@ use crate::style::{Length, Rect};
 
 use super::{Spinner, SpinnerNode, measure_spinner};
 
-pub fn reconcile_spinner(tree: &mut NodeTree, id: NodeId, spinner: &Spinner, rect: Rect) -> NodeId {
+pub fn reconcile_spinner(
+    tree: &mut NodeTree,
+    id: NodeId,
+    spinner: &Spinner<super::SpinnerFrames>,
+    rect: Rect,
+) -> NodeId {
     let (w, h) = measure_spinner(spinner);
 
     let mut rect = rect;
@@ -18,7 +23,12 @@ pub fn reconcile_spinner(tree: &mut NodeTree, id: NodeId, spinner: &Spinner, rec
     // If spinner frame is None (auto), preserve existing frame if reusing.
     let next_frame = if let Some(frame) = spinner.frame {
         frame
-    } else if let NodeKind::Spinner(SpinnerNode { frame, .. }) = &node.kind {
+    } else if let NodeKind::Spinner(SpinnerNode {
+        frame,
+        auto_frame: true,
+        ..
+    }) = &node.kind
+    {
         *frame
     } else {
         0

@@ -18,6 +18,7 @@ pub(crate) struct SliderRenderCtx<'a> {
     pub label: Option<&'a str>,
     pub label_style: Style,
     pub show_value: bool,
+    pub format: crate::widgets::common::number::NumberFormat,
     pub padding: Padding,
     pub is_focused: bool,
     pub is_hovered: bool,
@@ -51,6 +52,7 @@ pub(crate) fn render_slider(
         label,
         label_style,
         show_value,
+        format,
         padding,
         is_focused,
         is_hovered,
@@ -97,9 +99,8 @@ pub(crate) fn render_slider(
     }
 
     if show_value {
-        let value_w = crate::widgets::slider::value_slot_width(min, max) as i32;
-        let value_text = format!("{:.1}", value);
-        let value_text = format!("{:>width$}", value_text, width = value_w.max(0) as usize);
+        let value_w = format.slot(min, max) as i32;
+        let value_text = format.fit(value, value_w as u16);
 
         if w > value_w {
             render_text_clipped(
@@ -251,6 +252,7 @@ pub(crate) fn render_slider_node(
             label: node.label.as_deref(),
             label_style: resolve_base_style(theme, node.label_style),
             show_value: node.show_value,
+            format: node.format,
             padding: node.padding,
             is_focused,
             is_hovered,

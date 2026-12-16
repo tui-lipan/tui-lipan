@@ -36,8 +36,20 @@ impl Component for ChartShowcase {
                     .label("critical")
                     .style(Style::new().fg(Color::LightRed)),
             ])
-            .x_axis(ChartAxis::new().ticks(6).label("samples"))
-            .y_axis(ChartAxis::new().ticks(5).range(0.0, 100.0).label("usage %"))
+            .x_axis(
+                ChartAxis::new()
+                    .ticks(6)
+                    .range(0.0, 4.5)
+                    .precision(1)
+                    .label("elapsed seconds"),
+            )
+            .y_axis(
+                ChartAxis::new()
+                    .ticks(5)
+                    .range(0.0, 100.0)
+                    .precision(0)
+                    .label("usage %"),
+            )
             .show_grid(true)
             .show_legend(true)
             .legend_separator("   ")

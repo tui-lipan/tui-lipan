@@ -51,13 +51,20 @@ pub(crate) fn state_boxes(diagram: &StateDiagram) -> Vec<SimpleDiagramBox> {
                     }
                 }
             }
+            let mut style = diagram.state_style;
+            if diagram.current.as_ref() == Some(&state.id) {
+                style = style.bold().underline();
+            }
+            if let Some(emphasis) = diagram.emphasis.get(&state.id) {
+                style = style.patch(*emphasis);
+            }
             SimpleDiagramBox {
                 id: state.id.clone(),
                 rows,
                 divider_after: Vec::new(),
-                fill_style: diagram.state_style,
-                border_style_fg: diagram.state_style,
-                label_style: diagram.state_style,
+                fill_style: style,
+                border_style_fg: style,
+                label_style: style,
                 border_style: diagram.border_style,
                 shape: SimpleDiagramBoxShape::Rect,
             }

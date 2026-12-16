@@ -23,6 +23,45 @@ pub use visibility_animation::{
     VisibilityAnimation, VisibilityAnimationContext, VisibilityAnimationPhase,
 };
 
+/// How much motion the framework uses for one app.
+///
+/// Set with [`App::motion`](crate::App::motion). Components can read
+/// [`Context::motion`](crate::Context::motion) for their own timers and media.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MotionPreference {
+    /// Use the animation settings requested by the app.
+    #[default]
+    Full,
+    /// Keep brief color and opacity transitions. Snap movement and freeze loops.
+    Reduced,
+    /// Show state changes immediately, without decorative frames.
+    Off,
+}
+
+impl MotionPreference {
+    pub(crate) fn full(self) -> bool {
+        self == Self::Full
+    }
+
+    pub(crate) fn fade(self, mut config: TransitionConfig) -> TransitionConfig {
+        use std::time::Duration;
+        config.duration = match self {
+            Self::Full => config.duration,
+            Self::Reduced => config.duration.min(Duration::from_millis(100)),
+            Self::Off => Duration::ZERO,
+        };
+        config
+    }
+
+    pub(crate) fn scroll(self, requested: crate::ScrollBehavior) -> crate::ScrollBehavior {
+        if self.full() {
+            requested
+        } else {
+            crate::ScrollBehavior::Instant
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -80,12 +80,12 @@ impl<C: Component> AppRunner<C> {
             }
             HostSemanticActionKind::Increment => {
                 if let Some(runtime_id) = node.runtime_node {
-                    self.step_semantic_slider(runtime_id, KeyCode::Right, dirty);
+                    self.step_semantic_control(runtime_id, KeyCode::Right, dirty);
                 }
             }
             HostSemanticActionKind::Decrement => {
                 if let Some(runtime_id) = node.runtime_node {
-                    self.step_semantic_slider(runtime_id, KeyCode::Left, dirty);
+                    self.step_semantic_control(runtime_id, KeyCode::Left, dirty);
                 }
             }
             HostSemanticActionKind::Scroll(direction) => {
@@ -177,7 +177,7 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    fn step_semantic_slider(
+    fn step_semantic_control(
         &mut self,
         runtime_id: NodeId,
         key_code: KeyCode,
@@ -188,6 +188,18 @@ impl<C: Component> AppRunner<C> {
         }
         if self.core.tree.node(runtime_id).is_focusable() {
             self.focus_semantic_node(runtime_id, dirty);
+            let key_code = match &self.core.tree.node(runtime_id).kind {
+                NodeKind::Splitter(split)
+                    if split.orientation == crate::Orientation::Horizontal =>
+                {
+                    if key_code == KeyCode::Right {
+                        KeyCode::Down
+                    } else {
+                        KeyCode::Up
+                    }
+                }
+                _ => key_code,
+            };
             self.press_key(KeyEvent::new(key_code, KeyMods::NONE), dirty);
             return;
         }

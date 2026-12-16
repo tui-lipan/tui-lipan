@@ -21,9 +21,49 @@ supported Mermaid subset (flowchart, sequence, class, state, ER, pie, gantt).
 
 ---
 
+## Keyboard navigation
+
+Use `.focusable(true)` to explore a diagram. Its item focus and activation callbacks
+also opt it into focus. Click and hover callbacks alone leave Tab traversal unchanged.
+An empty diagram has no tab stop. Enter or Space invokes the activation callback.
+A left click moves the cursor to the hit item and preserves the existing click
+callback. Right-click context menus preserve the cursor.
+
+| Widget | Arrow keys | Home and End |
+|---|---|---|
+| Graph | Follow the [tree direction](#graph) | First and last rendered node |
+| Flowchart and StateDiagram | Up and Down visit nodes in declaration order, including disconnected nodes. Right follows the first outgoing edge and Left follows the first incoming edge. Both skip self-loops and missing targets. | First and last declared node |
+| SequenceDiagram | Left and Right walk participants. From a message they return to the first or last participant. Down and Up step through messages, including self-messages. Up from the first message returns to the first participant. | First participant and last message, or last participant if there are no messages |
+
+Use PageUp and PageDown in a sequence to include notes, dividers and fragment
+headers in visual reading order. Place a diagram inside a [PanView](layout.md#panview)
+to reveal the cursor on focus, keyboard movement, a change to the controlled
+cursor, or a resize of the nearest viewport. Ordinary redraws preserve manual
+panning. When controlling the offset, store the `on_pan` result and feed it
+back on the next render.
+
+Flowchart, StateDiagram and SequenceDiagram share these controls.
+
+| Prop | Type | Behavior |
+|---|---|---|
+| `focusable` | `bool` | Enable keyboard exploration, off by default |
+| `tab_stop` | `bool` | Include the focusable diagram in Tab traversal, on by default |
+| `on_focus`, `on_blur` | `Callback<()>` | Notify when focus enters or leaves the widget |
+| `focus_node` / `focus_state` / `focus_item` | `impl Into<FlowchartNodeId>` / `impl Into<Arc<str>>` / `SequenceItemPath` | Supply the cursor on every render, or omit to retain it internally |
+| `on_node_focus`, `on_node_activate` | `Callback<FlowchartNodeEvent>` | Flowchart cursor changes and activation |
+| `on_state_focus`, `on_state_activate` | `Callback<StateNodeEvent>` | State or pseudo-state changes and activation |
+| `on_item_focus`, `on_item_activate` | `Callback<SequenceItemEvent>` | Sequence cursor changes and activation |
+| `node_focus_style` / `state_focus_style` / `item_focus_style` | `Style` | Replace the theme focus overlay. The corresponding `extend_*`, `inherit_*` and `*_slot(StyleSlot)` setters support composition. |
+
+Keep a controlled cursor in sync via its focus callback. If the item disappears,
+the cursor falls back to the first available item. Sequence paths use indices,
+so update them when reordering steps. See [automation](../automation.md#semantic-tree)
+for the current item's relationships and the full diagram description.
+
 ## Graph
 
-Node-edge structural visualization for trees, with boxed labels and orthogonal box-drawing edges.
+Graph renders a single rooted tree with boxed labels and orthogonal edges.
+Use [Flowchart](#flowchart) for multiple parents or cycles.
 
 | Prop | Type | Description |
 |------|------|-------------|
@@ -342,32 +382,38 @@ SequenceDiagram::new()
     .actor_glyph("󰋦 ")
 ```
 
-For long diagrams, wrap `SequenceDiagram` in a `ScrollView`; the widget itself is
-static content and does not keep internal scroll state.
+For long interactive sequences, wrap `SequenceDiagram` in a `PanView` for keyboard reveal.
 
 ---
 
 ## ClassDiagram, StateDiagram, and ErDiagram
 
-Static diagram primitives for UML class diagrams, UML state diagrams, and
+Diagram primitives for UML class diagrams, UML state diagrams, and
 entity-relationship diagrams. They use builder-owned data (`Arc<str>` labels,
 plain Rust enums, `Style`, `BorderStyle`, `Padding`, and `Length`) so parsers can
 lower external syntaxes such as Mermaid into widget data without backend types.
 
+| Prop | Type | Behavior |
+|---|---|---|
+| `ClassDiagram::theme` | `ClassDiagramTheme` | Change public, private, protected and package visibility glyphs |
+| `ClassDiagram::add_relation` | `ClassRelation` | Append one relation with named options. The positional `relation` and bulk `relations` remain available. |
+| `StateDiagram::theme` | `StateDiagramTheme` | Change start, end, choice and fork/join glyphs |
+| `StateDiagram::current_state` | `impl Into<Arc<str>>` | Mark the current state by ID with bold underline, independently of focus |
+| `StateDiagram::emphasize_state` | `(id, Style)` | Patch one state after the current-state marking |
+| `ErDiagram::theme` | `ErDiagramTheme` | Customize primary, foreign and unique key badges |
+| `ErDiagram::emphasize_entity` | `(name, Style)` | Patch an entity box and its text |
+| `ErDiagram::emphasize_attribute` | `(entity, name, Style)` | Patch a column including badges and wrapped lines |
+
 ```rust
+use tui_lipan::ClassRelation;
+
 ClassDiagram::new()
-    .class("Animal")
-    .attribute("Animal", ClassVisibility::Protected, "name", "String")
-    .method("Animal", ClassVisibility::Public, "speak", "()")
+    .class("Owner")
     .class("Dog")
-    .relation(
-        "Animal",
-        "Dog",
-        ClassRelationKind::Inheritance,
-        None::<std::sync::Arc<str>>,
-        None::<std::sync::Arc<str>>,
-        None::<std::sync::Arc<str>>,
-    )
+    .add_relation(ClassRelation::new("Owner", "Dog", ClassRelationKind::Association)
+        .multiplicity_from("1")
+        .multiplicity_to("0..*")
+        .label("owns"))
 ```
 
 `ClassDiagram::max_node_width(width)`, `StateDiagram::max_node_width(width)`,
@@ -382,6 +428,8 @@ StateDiagram::new()
     .state("Processing")
     .transition("Idle", "Processing", Some("submit".into()))
     .end_from("Processing")
+    .current_state("Idle")
+    .focusable(true)
 ```
 
 ```rust
@@ -435,7 +483,7 @@ GanttDiagram::new()
             .task(
                 GanttTask::new("Design")
                     .id("a1")
-                    .start_date("2026-05-01")
+                    .start_date(tui_lipan::GanttDate::new(2026, 5, 1))
                     .duration_days(3)
                     .done(),
             )
@@ -453,5 +501,28 @@ GanttDiagram::new()
 ```
 
 `GanttTask::after(id)` starts a task at the exclusive end of the referenced task.
-Date parsing currently supports `YYYY-MM-DD`; `GanttDate::parse_ymd(...)` is
-available when you need fallible parsing before constructing a task.
+Use `GanttDate::try_new(year, month, day)` for numbers, `GanttDate::parse_ymd(text)`
+or `GanttTask::try_start_date(text)` for user input.
+When upgrading, replace `task.start_date(text)` with `task.try_start_date(text)?`
+and `GanttDate::from(text)` with `GanttDate::try_from(text)?`. Handle invalid
+task IDs, durations and overflow in matches on `GanttError` and add a wildcard
+arm for future errors. A zero-day task now needs `.milestone()`; otherwise give it
+one day. Mermaid `0d` without the `milestone` tag still draws a one-day bar. The const `GanttDate::new` is unchecked. Call `date.validate()` after editing public fields.
+
+```rust
+use tui_lipan::{GanttDiagram, GanttError, GanttSection, GanttTask};
+
+fn schedule(input: &str) -> Result<GanttDiagram, GanttError> {
+    let task = GanttTask::new("Review").try_start_date(input)?.duration_days(2);
+    let chart = GanttDiagram::new().section(GanttSection::new("Release").task(task));
+    chart.validate()?;
+    Ok(chart)
+}
+```
+
+Both `GanttSpec::validate()` and `GanttDiagram::validate()` return `Result<(), GanttError>`.
+Rendering runs the same checks and displays a diagnostic on failure. Give ordinary tasks
+at least one day and call `.milestone()` for zero duration. A milestone occupies one
+calendar day for the next dependency. IDs must be unique and nonblank when supplied.
+Each task needs a valid start or a resolvable predecessor. Cycles and dates that would
+overflow the supported year range produce errors.

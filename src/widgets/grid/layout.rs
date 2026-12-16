@@ -4,7 +4,7 @@ use crate::layout::axis::{Axis, align_x, requested_main_axis};
 use crate::layout::measure::min_size_constrained;
 use crate::style::{Align, Justify, Length, Rect};
 
-use super::{GridItem, GridProps};
+use super::{Grid, GridItem, GridProps};
 
 pub(crate) struct GridResolved {
     pub placements: Vec<(u16, u16)>,
@@ -229,9 +229,9 @@ fn span_main_axis(sizes: &[u16], gap: u16, start: usize, count: usize) -> u16 {
 fn track_start(sizes: &[u16], gap: u16, idx: usize) -> i16 {
     let mut p = 0i16;
     for i in 0..idx.min(sizes.len()) {
-        p = p.saturating_add(sizes[i] as i16);
+        p = p.saturating_add_unsigned(sizes[i]);
         if i + 1 < sizes.len() {
-            p = p.saturating_add(gap as i16);
+            p = p.saturating_add_unsigned(gap);
         }
     }
     p
@@ -424,14 +424,62 @@ pub(crate) fn compute_intrinsic_mins(
     (col_mins, row_mins)
 }
 
-pub(crate) fn resolve_grid(
-    props: &GridProps,
-    items: &[GridItem],
-    max_w: Option<u16>,
-    max_h: Option<u16>,
-) -> GridResolved {
-    let (col_tracks, row_tracks) = normalize_tracks(&props.columns, &props.rows);
+fn fit_columns(grid: &Grid, minimum: u16, max_w: Option<u16>) -> Vec<Length> {
+    let width = max_w.map_or(minimum, |w| w.saturating_sub(chrome_min(&grid.props).0));
+    let gap = usize::from(grid.props.gap_x);
+    let capacity = ((usize::from(width) + gap) / (usize::from(minimum) + gap)).max(1);
+    // Keep room for explicit placements and spans even with few children.
+    let mut demand = 0;
+    let mut explicit_end = 0;
+    for item in &grid.items {
+        let span = usize::from(item.span.1);
+        let start = item.placement.map_or(0, |(_, col)| usize::from(col));
+        demand += span;
+        if start + span <= capacity {
+            explicit_end = explicit_end.max(start + span);
+        }
+        if demand >= capacity {
+            break;
+        }
+    }
+    let count = capacity.min(demand.max(explicit_end).max(1));
+    distribute_columns(width, gap, count)
+}
+
+fn distribute_columns(width: u16, gap: usize, count: usize) -> Vec<Length> {
+    let cells = usize::from(width) - gap * (count - 1);
+    (0..count)
+        .map(|col| Length::Px((cells / count + usize::from(col < cells % count)) as u16))
+        .collect()
+}
+
+fn resolve_grid(grid: &Grid, max_w: Option<u16>, max_h: Option<u16>) -> GridResolved {
+    let props = &grid.props;
+    let items = &grid.items;
+    let (mut col_tracks, row_tracks) = normalize_tracks(&props.columns, &props.rows);
+    if let Some(minimum) = grid.auto_fit {
+        col_tracks = fit_columns(grid, minimum, max_w);
+    }
     let (placements, row_tracks) = resolve_placements(items, &col_tracks, row_tracks);
+    // Explicit cells on separate rows can share a column. Preserve holes
+    // before those cells and redistribute only the unused trailing tracks.
+    if grid.auto_fit.is_some()
+        && let Some(width) = max_w
+    {
+        let used = placements
+            .iter()
+            .zip(items)
+            .map(|(&(_, col), item)| usize::from(col) + clamp_span(item.span.1, col_tracks.len()))
+            .max()
+            .unwrap_or(1);
+        if used < col_tracks.len() {
+            col_tracks = distribute_columns(
+                width.saturating_sub(chrome_min(props).0),
+                usize::from(props.gap_x),
+                used,
+            );
+        }
+    }
     let (col_mins, row_mins) = compute_intrinsic_mins(
         props,
         items,
@@ -450,17 +498,13 @@ pub(crate) fn resolve_grid(
     }
 }
 
-pub(crate) fn measure_grid(
-    props: &GridProps,
-    items: &[GridItem],
-    max_w: Option<u16>,
-    max_h: Option<u16>,
-) -> (u16, u16) {
-    if items.is_empty() {
+pub(crate) fn measure_grid(grid: &Grid, max_w: Option<u16>, max_h: Option<u16>) -> (u16, u16) {
+    let props = &grid.props;
+    if grid.items.is_empty() {
         return chrome_min(props);
     }
 
-    let g = resolve_grid(props, items, max_w, max_h);
+    let g = resolve_grid(grid, max_w, max_h);
     let inner_w_avail = max_w.map(|w| {
         w.saturating_sub(props.padding.horizontal())
             .saturating_sub(if props.border { 2 } else { 0 })
@@ -542,13 +586,15 @@ fn justify_in_cell(bounds: Rect, child_h: u16, justify: Justify) -> i16 {
     }
 }
 
-pub(crate) fn layout_grid(props: &GridProps, items: &[GridItem], bounds: Rect) -> Vec<Rect> {
+pub(crate) fn layout_grid(grid: &Grid, bounds: Rect) -> Vec<Rect> {
+    let props = &grid.props;
+    let items = &grid.items;
     if items.is_empty() {
         return Vec::new();
     }
 
     let inner = bounds.inner(props.border, props.padding);
-    let g = resolve_grid(props, items, Some(inner.w), Some(inner.h));
+    let g = resolve_grid(grid, Some(bounds.w), Some(bounds.h));
     let col_sizes = resolve_line_sizes(&g.col_tracks, &g.col_mins, props.gap_x, inner.w, true);
     let row_sizes = resolve_line_sizes(&g.row_tracks, &g.row_mins, props.gap_y, inner.h, true);
 

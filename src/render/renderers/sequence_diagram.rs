@@ -18,6 +18,7 @@ pub(crate) fn render_sequence_diagram(
     theme: &Theme,
     rect: Rect,
     clip_rect: Rect,
+    focused: bool,
     mouse_pos: Option<(u16, u16)>,
 ) {
     if rect.w == 0 || rect.h == 0 {
@@ -26,6 +27,7 @@ pub(crate) fn render_sequence_diagram(
 
     let base_style = resolve_base_style(theme, node.style);
     let diagram_theme = &node.theme;
+    let focus = |path: &SequenceItemPath| node.focus.overlay(theme, focused, path);
     let participant_style = resolve_accent_style(theme, diagram_theme.participant_style);
     let lifeline_style = resolve_muted_style(theme, diagram_theme.lifeline.style);
     let message_label_style = resolve_base_style(theme, diagram_theme.message_label_style);
@@ -114,7 +116,8 @@ pub(crate) fn render_sequence_diagram(
             &hover_style,
             hovered_path.as_ref(),
             fragment,
-        );
+        )
+        .patch(focus(&fragment.path));
         draw_fragment(
             &mut paint,
             inner,
@@ -146,7 +149,8 @@ pub(crate) fn render_sequence_diagram(
             hovered_path.as_ref(),
             &path,
             message,
-        );
+        )
+        .patch(focus(&path));
         draw_message(
             &mut paint,
             inner,
@@ -163,7 +167,8 @@ pub(crate) fn render_sequence_diagram(
             hovered_path.as_ref(),
             &path,
             message.label_style,
-        );
+        )
+        .patch(focus(&path));
         draw_multiline_text(
             &mut paint,
             offset_rect(inner, message.label_rect),
@@ -179,7 +184,8 @@ pub(crate) fn render_sequence_diagram(
             hovered_path.as_ref(),
             &note.path,
             note.style,
-        );
+        )
+        .patch(focus(&note.path));
         let style = to_cell_style(style);
         let rect = offset_rect(inner, note.rect);
         fill_rect(&mut paint, rect, style);
@@ -194,7 +200,8 @@ pub(crate) fn render_sequence_diagram(
 
     for divider in &node.output.dividers {
         let mut style = base_style.patch(lifeline_style);
-        style = patch_hover(style, &hover_style, hovered_path.as_ref(), &divider.path);
+        style = patch_hover(style, &hover_style, hovered_path.as_ref(), &divider.path)
+            .patch(focus(&divider.path));
         let style = to_cell_style(style);
         let rect = offset_rect(inner, divider.rect);
         draw_horizontal(
@@ -227,7 +234,8 @@ pub(crate) fn render_sequence_diagram(
                     .replace("{n}", &number.to_string());
                 let rect = offset_rect(inner, local_rect);
                 let mut style = base_style.patch(autonumber_style);
-                style = patch_hover(style, &hover_style, hovered_path.as_ref(), path);
+                style = patch_hover(style, &hover_style, hovered_path.as_ref(), path)
+                    .patch(focus(path));
                 draw_rect_text(&mut paint, rect, &text, to_cell_style(style));
             }
         }
@@ -240,7 +248,8 @@ pub(crate) fn render_sequence_diagram(
             &hover_style,
             hovered_path.as_ref(),
             &participant.path,
-        );
+        )
+        .patch(focus(&participant.path));
         let style = to_cell_style(style);
         draw_participant(
             &mut paint,

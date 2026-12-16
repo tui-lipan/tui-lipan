@@ -297,6 +297,33 @@ impl Sparkline {
         }
     }
 
+    /// Plot signed or fractional samples, scaling the finite values to their
+    /// full extent before downsampling. Use [Self::from_f64_range] when
+    /// successive windows need a common scale.
+    pub fn from_f64(data: impl IntoIterator<Item = f64>) -> Self {
+        let data: Vec<_> = data.into_iter().filter(|v| v.is_finite()).collect();
+        let min = data.iter().copied().reduce(f64::min).unwrap_or(0.0);
+        let max = data.iter().copied().reduce(f64::max).unwrap_or(1.0);
+        Self::from_f64_range(data, min, max)
+    }
+
+    /// Map finite samples onto a fixed scale. Samples outside the domain
+    /// saturate at its edges. Non-finite samples are omitted. The resulting
+    /// Sparkline uses the integer range 0..=2^52, so the zero policy applies
+    /// to the low end of the scale. Existing integer inputs keep full precision.
+    pub fn from_f64_range(data: impl IntoIterator<Item = f64>, min: f64, max: f64) -> Self {
+        const SCALE: u64 = 1 << 52;
+        if !min.is_finite() || !max.is_finite() {
+            return Self::from_f64(data);
+        }
+        let (lo, hi) = (min.min(max), min.max(max));
+        let scaled = data.into_iter().filter(|v| v.is_finite()).map(|value| {
+            let t = crate::widgets::common::number::normalize(value, lo, hi);
+            (t * SCALE as f64).round() as u64
+        });
+        Self::new(scaled).min(0).max(SCALE)
+    }
+
     /// Replace data points.
     pub fn data(mut self, data: impl IntoIterator<Item = u64>) -> Self {
         self.data = data.into_iter().collect::<Vec<_>>().into();

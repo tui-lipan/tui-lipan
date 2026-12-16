@@ -384,12 +384,12 @@ Terminal-focused key ordering. See [`widgets/terminal.md`](widgets/terminal.md).
 
 ### `CommandConflictPolicy`
 
-Resolves duplicate executable shortcuts on `CommandEntry`.
+Resolves competing single-key shortcuts on `CommandEntry`. Identical chords keep their first registered completion.
 
 | Variant | Behavior |
 |---------|----------|
-| `FirstRegistered` **(default)** | Stable registration order among equal priorities |
-| `HighestPriority` | Highest `CommandEntry::priority(i32)`, then first registered |
+| `FirstRegistered` **(default)** | First enabled registration regardless of priority |
+| `HighestPriority` | Highest `CommandBuilder::priority(i32)`, with the last equal maximum winning |
 
 ### `ChordMismatchPolicy`
 
@@ -744,6 +744,12 @@ child leaves the viewport.
 | `ScrollChildExitDirection::Below` | The child is now fully below the viewport |
 | `ScrollChildExitDirection::Removed` | The child identity is gone or no longer has measurable geometry |
 
+### `MotionPreference`
+
+`App::motion` accepts `MotionPreference::Full` (default), `MotionPreference::Reduced` or
+`MotionPreference::Off`. Read the active value with `ctx.motion()`. See
+[Motion preference](components.md#motion-preference) for timing and callback behavior.
+
 ### `Easing`
 
 Built-in transition curves used by `TransitionConfig` and animated widgets.
@@ -1058,6 +1064,10 @@ diagram-local chrome.
 
 ### Gantt diagram enums
 
+`GanttError` reports `InvalidDate`, `DateOverflow`, `InvalidDuration`, `InvalidTaskId`,
+`DuplicateTaskId`, `UnresolvedStart`, `MissingDependency` or `CyclicDependency`.
+See [validating schedules](widgets/diagrams.md#ganttdiagram).
+
 | Type | Variants |
 |------|----------|
 | `GanttTaskStatus` | `Pending` **(default)**, `Active`, `Done`, `Critical` |
@@ -1173,6 +1183,16 @@ style directly.
 | `DragReorderMode::Live` | Emit reorder events as the drag crosses tab boundaries **(default)** |
 | `DragReorderMode::OnDrop` | Preview the reordered tabs in the bar while dragging and emit one reorder event when the mouse is released |
 
+### `DropInsertion`
+
+`tui_lipan::DropInsertion` has two variants, `Before` and `After`. The
+[drag and drop event helpers](widgets/input.md#droptarget) resolve a placement
+along `DragSlotAxis::Vertical` or `DragSlotAxis::Horizontal`.
+`DropInsertion::from_cell(offset, extent)` splits the cell extent at the midpoint.
+Use `side.index(target)` for a new item, or `side.move_index(source, target)`
+when removing an item from the same list before inserting it again. Pass the
+original zero-based indices to both methods.
+
 ### `DragPreview`
 
 Visual shown near the pointer during a `DragSource` drag. The enum is exhaustive: a `match` must handle every variant, including `Element`.
@@ -1280,7 +1300,11 @@ How a `DragPreview::Element` tracks the pointer. The enum is exhaustive.
 | `Normalization::Smart` | Fold common Latin and Greek accents when the fuzzy search term has none **(default)** |
 | `Normalization::Never` | Preserve accents |
 
-### `SearchMatchMode` *(SearchPalette)*
+### `SearchMatchMode` *(SearchPalette, CommandPalette)*
+
+See the [matching matrix](widgets/overlays.md#matching-config) for case,
+normalization and typo handling. In `CommandPalette`, `External` displays the
+eligible registry entries in category order.
 
 | Variant | Description |
 |---------|-------------|
@@ -1354,6 +1378,24 @@ Implicit rows are added as `Auto` when auto-flow runs out of space.
 | `expanded_weight` | `u16` | `2` | Flex weight multiplier for focused child |
 | `squash_threshold` | `u16` | `28` | Viewport height to enter squashed mode |
 | `tiny_threshold` | `u16` | `21` | Viewport height to enter tiny mode |
+
+### `TextAreaPreset`
+
+`TextArea::preset` applies these settings in builder order. Each enables the
+vertical scrollbar and resets literal Tab insertion. Configure custom gutters,
+literal tabs and other overrides afterward. Syntax, Vim and callbacks remain
+independent.
+
+| Variant | Editing | Layout |
+| --- | --- | --- |
+| `Prose` | Editable, Tab traverses focus | Wrapped, no line numbers, eight-column literal tabs |
+| `Code` | Editable, four-space Tab stops, selection indentation and auto-indent | Unwrapped, numbered, horizontal scrolling, four-column literal tabs |
+| `Review` | Read-only, selectable | Wrapped, numbered, eight-column literal tabs |
+
+### `HexAreaEditKind`
+
+`Replace` supplies both byte values, `Insert` supplies only `after` and
+`Delete` supplies only `before`. See [binary edit events](events.md#hexareadeltaevent).
 
 ### `TextAreaNewlineBinding`
 
@@ -1959,6 +2001,19 @@ The non-exhaustive enum identifies the item under the pointer:
 | `Subgraph` | `FlowchartSubgraphEvent`, including subgraph id and label |
 
 Available from the crate root (`tui_lipan::FlowchartItemEvent`).
+
+## AsciiPlayback
+
+Import `tui_lipan::AsciiPlayback` for [ASCII canvas sequences](widgets/display.md#frame-sequence-api).
+
+| Mode | Behavior |
+| --- | --- |
+| `Manual` | Default. Hold the selected frame |
+| `Once` | Start at the selected frame and hold the final frame |
+| `Loop` | Start at the selected frame and wrap to frame zero |
+
+`AnimationFrame::duration(ms)` sets the delay before advancing. An omitted duration
+holds indefinitely, even in a loop. A zero delay counts as one millisecond.
 
 ## MarkdownSpacing
 

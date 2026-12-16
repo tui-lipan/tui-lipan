@@ -24,7 +24,7 @@ use crate::core::element::{Element, ElementKind};
 use crate::style::{Length, Style};
 use crate::utils::gradient::{ColorGradient, GradientDirection};
 
-use self::animation::FrameSequence;
+use self::animation::{AsciiPlayback, FrameSequence};
 
 /// A single cell in an ASCII canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -341,6 +341,19 @@ impl AsciiCanvas {
         self
     }
 
+    /// Advance a sequence from the selected frame using each frame's duration.
+    /// A frame without a duration holds indefinitely. Zero milliseconds counts as one.
+    /// Share the same sequence across views to retain the clock. Changing the sequence,
+    /// start frame or playback mode restarts it. Has no effect on a static canvas.
+    pub fn playback(mut self, playback: AsciiPlayback) -> Self {
+        if let Some(seq) = &mut self.sequence
+            && seq.playback != playback
+        {
+            Arc::make_mut(seq).playback = playback;
+        }
+        self
+    }
+
     /// Set the current frame index (for sequence mode).
     pub fn frame(mut self, idx: usize) -> Self {
         if let Some(ref seq) = self.sequence {
@@ -532,10 +545,10 @@ impl crate::layout::hash::LayoutHash for AsciiCanvas {
         self.height.hash(hasher);
         self.grid_size.hash(hasher);
 
-        // Hash sequence identity + current frame for multi-frame mode
+        // Playback only changes paint. The first frame supplies the natural dimensions.
         if let Some(ref seq) = self.sequence {
-            std::sync::Arc::as_ptr(seq).hash(hasher);
-            self.current_frame.hash(hasher);
+            seq.width().hash(hasher);
+            seq.height().hash(hasher);
         }
 
         let needs_content =

@@ -1051,3 +1051,40 @@ excluding backend flushes; `host_write_us` measures backend flush duration, incl
 Use an outgoing-wire trace for actual partial-write traffic and whole-process sampling for CPU,
 RSS/PSS and producer/page-cache memory. These counters do not measure producer work before PTY
 output or GPU scanout completion.
+
+## Binary editing
+
+For large in-memory files, keep a [HexBuffer](widgets/input.md#hexarea) in
+component state and use `HexArea::on_delta`. Reusing the event's buffer gives
+the editor a constant-time identity check. Rebuilding equivalent input from
+a different allocation can require a byte comparison. The first delta indexes
+the original allocation in 4 KiB pages. Each edit copies the page descriptors
+and replaces the affected page. Insertions and deletions adjust following
+offsets. Untouched pages can keep the original allocation alive. Rendering
+reads visible bytes directly. Saving can stream `buffer.chunks()`.
+
+The following Linux sample used the unoptimized test profile with debug
+symbols off. Each process sent 100 alternating B and C hex keys to a 10 MiB
+document through `TestBackend`, starting with a selection. One key is one
+edit, so this replaces 50 bytes. Timings include key dispatch, component
+updates and layout. Each probe then undoes all 100 steps and redoes them,
+checking every byte, the cursor and the anchor.
+
+| Output callback | Payload copied | Snapshot requests | Median per key | p95 per key | Peak RSS through typing |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `on_delta` | 409,600 B | 0 | 202 µs | 238 µs | 62,756 KiB |
+| `on_change` | 1,048,576,000 B | 100 | 815 µs | 952 µs | 82,940 KiB |
+
+Test-only counters measure byte payloads at the editor's copy sites, excluding
+page descriptors, allocation metadata and initial input construction. RSS is
+the process high-water mark from `/proc/self/status`, including initialization
+and the test harness. Timings and RSS vary with hardware and load. Both paths
+use the same 64 KiB default undo/redo budget. The contiguous results measure
+the current compatibility callback with delta history.
+
+Run each probe separately for independent RSS readings.
+
+```bash
+cargo test --lib measure_hex_delta -- --ignored --nocapture
+cargo test --lib measure_hex_contiguous -- --ignored --nocapture
+```

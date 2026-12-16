@@ -161,6 +161,9 @@ pub(crate) fn handle_key(
     let vim_keymap = ta.vim_keymap.clone();
     let on_vim_mode_change = ta.on_vim_mode_change.clone();
     let newline_binding_widget = ta.newline_binding;
+    let indent_selection = ta.indent_selection;
+    let auto_indent = ta.auto_indent;
+    let line_comment = ta.line_comment.clone();
     let tab_width = ta.tab_width;
     let insert_tab = ta.insert_tab;
     let tab_stop = ta.tab_display_width as usize;
@@ -484,19 +487,46 @@ pub(crate) fn handle_key(
             }
         }
 
-        let mut handled = if text_area_should_insert_newline(key, newline_binding) {
-            editor.insert_char('\n')
-        } else if text_area_should_block_enter(key, newline_binding) {
+        let tab = key.code == KeyCode::Tab && key.mods == crate::KeyMods::NONE;
+        let back_tab = matches!(
+            (key.code, key.mods),
+            (
+                KeyCode::BackTab,
+                crate::KeyMods::NONE | crate::KeyMods::SHIFT
+            ) | (KeyCode::Tab, crate::KeyMods::SHIFT)
+        );
+        let line_tabs = indent_selection && (insert_tab || tab_width > 0) && !from_chord;
+        let mut handled = if text_area_should_block_enter(key, newline_binding) {
             false
-        } else if insert_tab
-            && key.code == KeyCode::Tab
-            && key.mods == crate::core::event::KeyMods::default()
+        } else if text_area_should_insert_newline(key, newline_binding)
+            || action == Action::InsertNewline
         {
+            if auto_indent {
+                editor.insert_indented_newline()
+            } else {
+                editor.insert_char('\n')
+            }
+        } else if !from_chord
+            && key.code == KeyCode::Char('/')
+            && key.mods == crate::KeyMods::CTRL
+            && let Some(marker) = line_comment.as_deref()
+        {
+            editor.toggle_line_comment(marker)
+        } else if line_tabs && back_tab {
+            editor.outdent_lines(if insert_tab {
+                tab_stop.max(1) as u8
+            } else {
+                tab_width
+            })
+        } else if line_tabs && tab && editor.selection().is_some_and(|(lo, hi)| lo != hi) {
+            if insert_tab {
+                editor.indent_lines("\t")
+            } else {
+                editor.indent_lines(&" ".repeat(tab_width as usize))
+            }
+        } else if insert_tab && tab {
             editor.insert_char('\t')
-        } else if tab_width > 0
-            && key.code == KeyCode::Tab
-            && key.mods == crate::core::event::KeyMods::default()
-        {
+        } else if tab_width > 0 && tab {
             let tab = tab_width as usize;
             let text = editor.text();
             let cursor = crate::utils::text::clamp_cursor(text, editor.cursor());

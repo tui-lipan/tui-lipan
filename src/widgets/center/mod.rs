@@ -13,6 +13,7 @@ use crate::style::{LayoutConstraints, Length, Size, Style};
 #[derive(Clone, Default)]
 pub struct Center {
     pub(crate) child: Option<Box<Element>>,
+    pub(crate) fit_child: bool,
     pub(crate) style: Style,
     pub(crate) width: Size,
     pub(crate) height: Size,
@@ -67,6 +68,7 @@ impl crate::layout::hash::LayoutHash for Center {
         recurse: &dyn Fn(&Element) -> Option<u64>,
     ) -> Option<()> {
         use std::hash::Hash;
+        self.fit_child.hash(hasher);
         self.width.hash(hasher);
         self.height.hash(hasher);
         if let Some(child) = self.child.as_ref() {

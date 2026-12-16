@@ -749,8 +749,7 @@ fn parse_inline(
                 Tag::Emphasis => style_stack.push(styles.emphasis_style),
                 Tag::Strong => style_stack.push(styles.strong_style),
                 Tag::Strikethrough => style_stack.push(styles.strikethrough_style),
-                // An image cannot be drawn inline, so it reads as a link to its
-                // source, labelled by its alt text.
+                // Preserve image labels as links even when previews are enabled.
                 Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                     style_stack.push(styles.link_style);
                     link_stack.push((Arc::from(dest_url.as_ref()), byte_cursor));
@@ -817,6 +816,7 @@ fn parse_inline(
                     && byte_cursor > start
                 {
                     links.push(FormattedLink {
+                        is_image: end == TagEnd::Image,
                         start,
                         end: byte_cursor,
                         url,

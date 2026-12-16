@@ -16,9 +16,10 @@ mod layout;
 mod node;
 mod reconcile;
 
-pub use layout::{GlyphLayout, measure_big_text};
+pub use layout::GlyphLayout;
+pub(crate) use layout::measure_big_text;
 pub use node::BigTextNode;
-pub use reconcile::reconcile_big_text;
+pub(crate) use reconcile::reconcile_big_text;
 
 use self::font::{
     ANSI_SHADOW_FONT, BLOODY_FONT, COLOSSAL_FONT, DOS_REBEL_FONT, NANCYJ_FONT, POISON_FONT,
@@ -190,6 +191,17 @@ impl Default for BigText {
 }
 
 impl BigText {
+    /// Finish the heading with a one-line styled label when the art would
+    /// exceed its allocated width. The label truncates with an ellipsis.
+    /// Without this opt-in the original art clips as before.
+    pub fn plain_fallback(self) -> Element {
+        Element::new(ElementKind::BigText(BigTextElement {
+            widget: self,
+            plain_fallback: true,
+        }))
+        .reflows(true)
+    }
+
     /// Create a new BigText widget with default settings.
     pub fn new() -> Self {
         Self {
@@ -733,23 +745,43 @@ impl BigText {
     }
 }
 
-impl From<BigText> for Element {
-    fn from(val: BigText) -> Self {
-        Element::new(ElementKind::BigText(val))
+// Keep the public BigText struct constructible with existing struct literals.
+#[derive(Clone)]
+pub(crate) struct BigTextElement {
+    pub(crate) widget: BigText,
+    pub(crate) plain_fallback: bool,
+}
+
+impl BigTextElement {
+    fn fallback_width(&self, output: &BigTextRenderOutput, max_w: Option<u16>) -> Option<u16> {
+        let width = max_w?;
+        (self.plain_fallback && output.width > width).then(|| {
+            crate::utils::spans::spans_width(&self.widget.text.spans).min(usize::from(width)) as u16
+        })
     }
 }
 
-impl crate::layout::hash::LayoutHash for BigText {
+impl From<BigText> for Element {
+    fn from(val: BigText) -> Self {
+        Element::new(ElementKind::BigText(BigTextElement {
+            widget: val,
+            plain_fallback: false,
+        }))
+    }
+}
+
+impl crate::layout::hash::LayoutHash for BigTextElement {
     fn layout_hash(
         &self,
         hasher: &mut impl std::hash::Hasher,
         _recurse: &dyn Fn(&crate::core::element::Element) -> Option<u64>,
     ) -> Option<()> {
         use std::hash::Hash;
-        self.font.hash(hasher);
-        crate::layout::hash::hash_spans_content(&self.text.spans, hasher);
-        self.shadow.hash(hasher);
-        self.custom_figlet.hash(hasher);
+        self.plain_fallback.hash(hasher);
+        self.widget.font.hash(hasher);
+        crate::layout::hash::hash_spans_content(&self.widget.text.spans, hasher);
+        self.widget.shadow.hash(hasher);
+        self.widget.custom_figlet.hash(hasher);
         Some(())
     }
 }
