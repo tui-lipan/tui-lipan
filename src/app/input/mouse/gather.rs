@@ -888,11 +888,8 @@ pub(crate) fn gather_hit_actions(
                     table.offset.saturating_add(1)
                 };
                 Some(TableSelect::Indicator { offset, height })
-            } else if let Some(column) = layout.handle_at(table, x_i16, y_i16) {
-                Some(TableSelect::Resize {
-                    column,
-                    width: layout.columns[column].w,
-                })
+            } else if let Some((column, width)) = layout.handle_at(table, x_i16, y_i16) {
+                Some(TableSelect::Resize { column, width })
             } else if layout.header.contains(x_i16, y_i16) && table.grid.on_header.is_some() {
                 col.map(TableSelect::Header)
             } else if table.can_select() || table.can_activate() {

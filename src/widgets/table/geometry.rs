@@ -9,7 +9,15 @@ pub(crate) struct TableGeometry {
     pub content: Rect,
     pub header: Rect,
     pub body: Rect,
-    pub columns: Vec<Rect>,
+    columns: Vec<ColumnGeometry>,
+}
+
+struct ColumnGeometry {
+    x: i16,
+    /// Painted width after clipping to the table and pinned region.
+    visible: u16,
+    /// Resolved width before clipping, used for incremental resizing.
+    width: u16,
 }
 
 impl TableNode {
@@ -46,7 +54,7 @@ impl TableNode {
         }
     }
 
-    fn layout_columns(&self, content: Rect) -> Vec<Rect> {
+    fn layout_columns(&self, content: Rect) -> Vec<ColumnGeometry> {
         let widths = self.effective_widths();
         let gap = self.column_spacing;
         let area = crate::render::layout::Rect::new(0, 0, content.w, 1);
@@ -55,10 +63,10 @@ impl TableNode {
         if self.grid.columns.is_empty() {
             return sizes
                 .into_iter()
-                .map(|col| Rect {
+                .map(|col| ColumnGeometry {
                     x: content.x.saturating_add_unsigned(col.x),
-                    w: col.width,
-                    ..content
+                    visible: col.width,
+                    width: col.width,
                 })
                 .collect();
         }
@@ -107,10 +115,10 @@ impl TableNode {
                 } else {
                     size.width.min(end.saturating_sub(offset))
                 };
-                let col = Rect {
+                let col = ColumnGeometry {
                     x: content.x.saturating_add_unsigned(offset),
-                    w,
-                    ..content
+                    visible: w,
+                    width: size.width,
                 };
                 if !hidden {
                     offset = offset.saturating_add(w).saturating_add(gap).min(end);
@@ -122,21 +130,28 @@ impl TableNode {
 }
 
 impl TableGeometry {
+    pub fn column_width(&self, index: usize) -> Option<u16> {
+        self.columns.get(index).map(|col| col.width)
+    }
+
     pub fn column_at(&self, x: i16) -> Option<usize> {
-        self.columns.iter().position(|col| col.contains(x, col.y))
+        self.columns.iter().position(|col| {
+            let offset = i32::from(x) - i32::from(col.x);
+            (0..i32::from(col.visible)).contains(&offset)
+        })
     }
     pub fn resize_handle(&self, table: &TableNode, i: usize) -> Option<Rect> {
         let col = self.columns.get(i)?;
-        if col.w == 0 || !table.grid.resize_enabled(i) {
+        if col.visible == 0 || !table.grid.resize_enabled(i) {
             return None;
         }
-        let edge = col.x.saturating_add_unsigned(col.w);
+        let edge = col.x.saturating_add_unsigned(col.visible);
         let gap = table.column_spacing > 0
             && self.header.contains(edge, self.header.y)
             && self.columns.get(i + 1).is_none_or(|next| next.x != edge);
         let x = if gap {
             edge
-        } else if col.w > 2 || table.grid.on_header.is_none() {
+        } else if col.visible > 2 || table.grid.on_header.is_none() {
             edge.saturating_sub(1)
         } else {
             // Keep at least the center of a narrow header available for activation.
@@ -149,13 +164,14 @@ impl TableGeometry {
         })
     }
 
-    pub fn handle_at(&self, table: &TableNode, x: i16, y: i16) -> Option<usize> {
+    pub fn handle_at(&self, table: &TableNode, x: i16, y: i16) -> Option<(usize, u16)> {
         if !self.header.contains(x, y) {
             return None;
         }
-        (0..self.columns.len()).find(|&i| {
-            self.resize_handle(table, i)
-                .is_some_and(|rect| rect.contains(x, y))
+        self.columns.iter().enumerate().find_map(|(i, col)| {
+            self.resize_handle(table, i)?
+                .contains(x, y)
+                .then_some((i, col.width))
         })
     }
 
@@ -205,7 +221,7 @@ impl TableGeometry {
         };
         Rect {
             x: col.x,
-            w: col.w,
+            w: col.visible,
             ..row
         }
     }

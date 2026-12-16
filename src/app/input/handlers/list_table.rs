@@ -99,17 +99,21 @@ pub(crate) fn handle_table_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent, r
         return false;
     }
     let cursor = node.grid.cursor();
-    let selected = node.selected.filter(|&i| i < node.rows.len());
+    // Preserve index navigation when the rows shrink. Unresolved IDs already
+    // have no selection, so they never activate the last row as a fallback.
+    let selected = node
+        .selected
+        .zip(node.rows.len().checked_sub(1))
+        .map(|(index, last)| index.min(last));
     if let Some(column) = cursor {
         if key.mods == KeyMods::CTRL {
             match key.code {
                 KeyCode::Enter if node.grid.header(column) => return true,
                 KeyCode::Left | KeyCode::Right if node.grid.resize_enabled(column) => {
                     let geometry = node.geometry(rect, parent);
-                    let Some(cell) = geometry.columns.get(column) else {
+                    let Some(width) = geometry.column_width(column) else {
                         return false;
                     };
-                    let width = cell.w;
                     let next = if key.code == KeyCode::Right {
                         width.saturating_add(1)
                     } else {
@@ -164,11 +168,9 @@ pub(crate) fn handle_table_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent, r
             }),
         };
         if let Some(next) = target {
-            let forward = match key.code {
-                KeyCode::Home => true,
-                KeyCode::End => false,
-                _ => selected.map_or(next == 0, |i| next > i),
-            };
+            // Home and its configured aliases search forward from the first
+            // row. End and its aliases search backward from the last row.
+            let forward = seed == Some(SeedDirection::Forward);
             let valid = |&i: &usize| {
                 let row = &node.rows[i];
                 node.row_enabled(i)
@@ -579,6 +581,13 @@ mod tests {
         let handled = handle_table_key(&mut tree, id, key, rect);
         let emitted = emitted.borrow().clone();
         (handled, emitted)
+    }
+
+    #[test]
+    fn table_index_navigation_after_shrinking_starts_at_last_row() {
+        let (handled, emitted) = table_selection_after(Some(99), key(KeyCode::Up));
+        assert!(handled);
+        assert_eq!(emitted, [28]);
     }
 
     #[test]

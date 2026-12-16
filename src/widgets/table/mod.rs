@@ -275,24 +275,22 @@ pub(crate) fn visible_rows_for_height(
         return 0;
     }
 
-    let mut used = 0u16;
+    let mut remaining = available_height;
     let mut count = 0usize;
-    for (idx, row) in rows.iter().enumerate().skip(offset) {
-        let row_h = resolved_row_total_height(row).max(1);
-        let gap_before = if count > 0 && idx > offset {
-            row_gap
-        } else {
-            0
-        };
-        let needed = gap_before.saturating_add(row_h);
-        if used.saturating_add(needed) > available_height {
+    for row in rows.iter().skip(offset) {
+        let height = resolved_row_height(row);
+        if height > remaining {
             break;
         }
-        used = used.saturating_add(needed);
-        count = count.saturating_add(1);
+        count += 1;
+        // A margin only consumes room for the next row. Clipping a trailing
+        // blank line must not replace the last complete row with an indicator.
+        remaining = remaining
+            .saturating_sub(height)
+            .saturating_sub(row.bottom_margin)
+            .saturating_sub(row_gap);
     }
-
-    if count == 0 { 1 } else { count }
+    count.max(1)
 }
 
 impl<I, C> From<I> for TableRow

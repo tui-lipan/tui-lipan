@@ -166,6 +166,31 @@ mod tests {
     }
 
     #[test]
+    fn clipping_trailing_margin_does_not_hide_the_last_row_behind_an_indicator() {
+        let mut tree = NodeTree::new();
+        let id = tree.alloc();
+        let table = Table::new()
+            .rows([
+                TableRow::new(["first"]),
+                TableRow::new(["last"]).bottom_margin(1),
+            ])
+            .show_scroll_indicators(true)
+            .selected(1);
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 2,
+        };
+        reconcile_table(&mut tree, id, &table, rect);
+        let NodeKind::Table(node) = &tree.node(id).kind else {
+            panic!("expected table node");
+        };
+        assert_eq!(node.item_at(0, 1, rect, None), Some(1));
+        assert!(!node.bottom_indicator);
+    }
+
+    #[test]
     fn selected_none_still_reports_overflow_indicators() {
         // A read-only table must keep its "N more below" affordance; the
         // no-selection scroll branch used to hardcode the indicators off.

@@ -157,6 +157,7 @@ impl Component for Grid {
             ])
             .column_spacing(2)
             .pinned_columns(1)
+            .scroll_keys(ScrollKeymap::DEFAULT | ScrollKeymap::VIM_JUMP)
             .rows(ctx.state.rows.iter().map(|&id| {
                 TableRow::new([id.to_string(), format!("name-{id}"), format!("state-{id}")])
                     .id(id)
@@ -259,6 +260,33 @@ fn sort_and_reveal_keep_business_identity_across_order_and_size_changes() {
         TableSortDirection::Descending
     );
     assert_eq!(b.state().current, Some(0usize.into()));
+}
+
+#[test]
+fn clipped_header_resizes_from_the_requested_width() {
+    // The pinned ID yields all six cells to the eight-cell Name column.
+    let mut b = grid(6);
+    press(&mut b, KeyCode::Right, KeyMods::CTRL);
+    assert_eq!(b.state().width, 9);
+    press(&mut b, KeyCode::Left, KeyMods::CTRL);
+    assert_eq!(b.state().width, 8);
+    mouse(&mut b, 5, 0, MouseKind::Down(MouseButton::Left));
+    mouse(&mut b, 4, 0, MouseKind::Drag(MouseButton::Left));
+    mouse(&mut b, 4, 0, MouseKind::Up(MouseButton::Left));
+    assert_eq!(b.state().width, 7);
+}
+
+#[test]
+fn vim_jumps_skip_disabled_endpoints_in_the_same_direction_as_home_and_end() {
+    let mut b = grid(32);
+    b.state_mut().rows = vec![1, 2, 0, 3];
+    b.render();
+    press(&mut b, KeyCode::Char('g'), KeyMods::NONE);
+    assert_eq!(b.state().current, Some(2usize.into()));
+    b.state_mut().rows = vec![2, 0, 3, 1];
+    b.render();
+    press(&mut b, KeyCode::Char('G'), KeyMods::NONE);
+    assert_eq!(b.state().current, Some(3usize.into()));
 }
 
 #[test]
