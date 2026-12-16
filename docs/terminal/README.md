@@ -5,6 +5,9 @@ widget. Rozi is the client and server we used to test live sessions. Start with 
 below or [read the logs in order](#experiment-logs).
 
 For a decision about making Native the default, use the [release criteria](../native-terminal-readiness.md).
+The [independent Native audit](experiments/native-correctness-audit.md) shows where a restored
+screen diverges from a running session.
+
 “Adopted” means the idea ran in the cited revision. [#689](https://github.com/tui-lipan/tui-lipan/pull/689)
 restored review fixes that the original integration missed. The [before-and-after probes](experiments/production-qualification.md#what-reached-main-codex)
 show which behaviors changed on `main`. Repeat the relevant probe on the release commit
@@ -149,6 +152,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Insert mode and line redraws](experiments/insert-and-redraw.md) | vt-boost-runs | When can moving text once per row speed up an attached client? |
 | [Character shifts and backspaces](experiments/character-shifts.md) | vt-boost-ich | How much does batching cursor moves help when editing a command line? |
 | [Rozi output and terminal row edits](experiments/output-pipeline.md) | vt-boost-pipeline | Why did the same Bash output run faster on a fresh line? |
+| [Native correctness audit](experiments/native-correctness-audit.md) | Independent review | What changes on the first input after reconnecting? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the

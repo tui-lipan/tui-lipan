@@ -6,6 +6,9 @@ selectable for comparison and rollback. A change to the default affects
 `TerminalScreen::new`, managed PTYs and session restoration, even for
 applications that never select a specific engine.
 
+The [independent audit of Native](terminal/experiments/native-correctness-audit.md)
+includes failing reconnect, resize and redraw probes for the next candidate.
+
 ## Proposed release gates
 
 | Area | Evidence required to change the default |
@@ -242,7 +245,7 @@ enters the alternate buffer with 47 before 1049. Receivers without mode
 47, such as Alacritty, still switch buffers on 1049 but lose that saved
 cursor. Compare the state restored by a replay
 across producers. Check exact replay bytes when comparing different
-input partitions on the same engine. Native restores custom tab stops,
+input partitions on the same engine. Full Native replay restores custom tab stops,
 pending advances after backtab (using a temporary tab stop when needed),
 and pending advances on rows ending in safe-to-redraw width-changing or
 wide grapheme clusters, including on one-row grids.
