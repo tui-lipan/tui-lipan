@@ -71,13 +71,12 @@ cursor sentinel. Counting each original seed once gives the following.
 | Alacritty and Ghostty only | 2 | 4 |
 | None | 18 | 10 |
 
-The two extra reference agreements involve deleting or erasing cells at
-the right margin, seeds 3434 and 88313. Keep the existing Native expectation
-that these operations cancel pending wrap. See xterm's [delete](https://github.com/ThomasDickey/xterm-snapshots/blob/master/util.c#L1892-L1927)
-and [erase](https://github.com/ThomasDickey/xterm-snapshots/blob/master/util.c#L2116-L2154)
-paths and `erasing_or_shifting_cells_cancels_a_pending_wrap`. The ten
-unmatched inputs still need independent expectations. This probe cannot
-decide history, style or reply semantics.
+**Correction after independent testing.** The original analysis attributed
+seeds 3434 and 88313 to deleting or erasing cells. Stepping through them
+in xterm located the first different print after a vertical index.
+The [next qualification](margin-and-pty-qualification.md#right-margin-motion)
+covers the fix and tests the ten unmatched inputs. These comparisons
+cannot decide history, style or reply semantics.
 
 ## Throughput and the small-read regression
 

@@ -1,0 +1,10 @@
+engine	input	sample_count	slowest_percent_count	elapsed_us	to_child_us	child_us	after_child_us	largest_wait_us	client_cpu_us	server_cpu_us	wait_over_half_count
+alacritty	burst	4000	40	2208.19	1569.52	20.59	832.54	1573.5	453.0	198.5	32
+alacritty	paced	8000	80	2067.7	983.94	17.61	1051.69	1593.0	321.5	141.0	66
+alacritty	rapid	8000	80	1593.06	906.65	13.15	808.23	1192.5	245.5	107.0	67
+ghostty	burst	4000	40	1126.87	664.81	13.11	478.81	800.5	338.0	160.5	35
+ghostty	paced	8000	80	1614.77	650.76	15.77	1014.11	1214.5	315.5	126.0	70
+ghostty	rapid	8000	80	701.33	311.43	9.22	369.55	476.5	185.0	85.0	64
+native	burst	4000	40	1183.01	700.96	12.07	446.92	749.0	297.5	144.0	32
+native	paced	8000	80	1418.11	372.36	13.51	996.13	997.0	269.0	111.0	69
+native	rapid	8000	80	994.38	463.82	10.79	526.28	755.5	188.5	85.5	70

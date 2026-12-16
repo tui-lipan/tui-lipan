@@ -14,7 +14,10 @@ The [qualification of af4cf10](terminal/experiments/default-engine-qualification
 adds cross-platform checks, paired latency under compilation and an
 additional Unicode replay case. [Unicode recovery and loaded input](terminal/experiments/continuation-and-latency.md)
 covers the fix in `5af58f0` and measures the variation between sessions
-running the same engine.
+running the same engine. The [lipan-pty qualification](terminal/experiments/margin-and-pty-qualification.md)
+covers the right-margin and Windows fixes in the next candidate. Keep Native
+opt-in on `dd8c038`. Loaded paced input missed the 10% limit in six of ten
+rounds, including when alternating engines every 100 observations.
 
 ## Proposed release gates
 

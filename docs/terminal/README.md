@@ -12,6 +12,8 @@ The [default engine decision](experiments/default-engine-qualification.md)
 compares the repaired build on three platforms and shows how to reproduce
 the loss on reconnect. [Unicode recovery and loaded input](experiments/continuation-and-latency.md)
 covers the fix and shows what happened when all three benchmark slots ran Native.
+[Right-margin motion and input on lipan-pty](experiments/margin-and-pty-qualification.md)
+explains the next two cursor fixes and why the loaded input check still blocks a switch.
 
 “Adopted” means the idea ran in the cited revision. [#689](https://github.com/tui-lipan/tui-lipan/pull/689)
 restored review fixes that the original integration missed. The [before-and-after probes](experiments/production-qualification.md#what-reached-main-codex)
@@ -161,6 +163,7 @@ original measurements, discarded ideas and reasons for each decision.
 | [Replay, reflow and full captures](experiments/native-replay-repairs.md) | Audit follow-up | Does a reattached client match the original after the next command? |
 | [Default engine decision](experiments/default-engine-qualification.md) | Qualification | Which checks still block the switch after the replay repairs? |
 | [Unicode recovery and loaded input](experiments/continuation-and-latency.md) | Qualification follow-up | Does a character survive reconnect if its width changes, and can the latency test distinguish engines? |
+| [Right-margin motion and input on lipan-pty](experiments/margin-and-pty-qualification.md) | Cross-platform qualification | Does Native agree with xterm after indexing, and does it meet the input target on the new PTY stack? |
 
 Compare variants within a run. The host changed from an Intel Core Ultra 5 338H to a Ryzen 7
 9700X at vt8. Paths under `vt*-results/` refer to external archives. See the
