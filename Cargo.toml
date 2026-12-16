@@ -41,7 +41,8 @@ all-features = true
 [workspace]
 members = ["crates/lipan-cli", "crates/lipan-vt", "crates/tui-lipan-macro", "crates/ghostty-vt-sys", "crates/lipan-game", "crates/lipan-media", "crates/lipan-bridge"]
 # Generated and published on its own; see scripts/package-ghostty-src.sh.
-exclude = ["crates/ghostty-vt-src", "fuzz"]
+# Keep the four-engine benchmark dependencies and lockfile in a separate workspace.
+exclude = ["crates/ghostty-vt-src", "fuzz", "benches/standalone-vt"]
 
 [profile.dev]
 debug = 0

@@ -1,0 +1,11 @@
+[package]
+name = "bench-rio"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rio-vt = { version = "=0.5.32", default-features = false }
+standalone-vt-common = { path = "../common" }

@@ -36,3 +36,18 @@ of the modifyOtherKeys mode. `image-placeholders` reserves Kitty's image
 placeholder for a graphics-aware host. `alacritty` adds compatible cell
 readers for the tui-lipan adapter. It does not change the emulator used
 by `Terminal`.
+
+## Standalone benchmarks
+
+The [four-engine benchmark](https://github.com/tui-lipan/tui-lipan/tree/main/benches/standalone-vt)
+runs lipan-vt, alacritty_terminal, libghostty-vt and rio-vt in separate release
+executables. It measures the engine directly, without PTY transport or rendering.
+
+On Linux with a Ryzen 7 9700X, the local lipan-vt build at `4c140430` had the
+highest median throughput in **52 of 67** ingestion cases where all four engines
+were ranked. It also used the least active memory in both history tests.
+Ghostty used less memory after idle compression. Rio led on 64-byte Japanese
+reads and Alacritty led on one-byte ASCII writes.
+
+See the [raw trials and summaries](https://github.com/tui-lipan/tui-lipan/tree/main/benches/standalone-vt/results)
+for per-case medians, engine versions, verification and exclusions.
