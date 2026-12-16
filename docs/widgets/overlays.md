@@ -524,7 +524,9 @@ Collapsible content sections.
 | Prop | Type | Description |
 |------|------|-------------|
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in reversible section reveal and height reflow |
-| `exclusive` | `bool` | Only one section open at a time |
+| `exclusive` | `bool` | Show the first expanded section only, default false |
+| `expansion` | `AccordionExpansion` | Optional controlled ID set, overrides legacy flags |
+| `on_expansion` | `Callback<AccordionExpansionEvent>` | Proposal with ID, index and next expansion |
 | `gap` | `u16` | Gap between sections |
 | `padding` | `impl Into<Padding>` | Outer padding |
 | `border` | `bool` | Section border |
@@ -537,30 +539,39 @@ Collapsible content sections.
 | `content_padding` | `impl Into<Padding>` | Content area padding |
 | `content_border` | `bool` | Content area border |
 | `content_style` | `Style` | Content area style |
-| `expanded_icon` | `char` | Expanded section icon |
-| `collapsed_icon` | `char` | Collapsed section icon |
+| `expanded_icon` | `impl Into<Arc<str>>` | Expanded section icon |
+| `collapsed_icon` | `impl Into<Arc<str>>` | Collapsed section icon |
 | `disabled_style` | `Style` | Style when disabled |
 | `focusable` | `bool` | Whether accordion headers can accept focus (default: `false`) |
 | `tab_stop` | `bool` | Include focusable headers in sequential Tab traversal (default: `true`) |
 | `on_focus` / `on_blur` | `Callback<()>` | Header focus gained / lost |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
-| `on_toggle` | `Callback<AccordionEvent>` | Section toggle event |
+| `on_toggle` | `Callback<usize>` | Section index requested by click, Space or Enter |
+
+With `exclusive(true)` the first `AccordionItem::expanded(true)` wins in display
+order. Commit an `on_toggle` request by clearing the previous flag and setting the
+requested flag, or clearing it too when closing the current section. Remove
+`exclusive(true)` to keep multiple flags open. Opt into keyboard headers with
+`focusable(true)`. Disabled headers skip activation.
+
+For dynamic sections, use `AccordionItem::id(impl Into<ItemId>)` and supply
+`AccordionExpansion::Single(Option<ItemId>)` or `Multi(BTreeSet<ItemId>)`.
+Return the proposed `event.next` on the next render to commit. A multi proposal
+keeps IDs that are currently filtered out. Unidentified and duplicate sections
+stay collapsed and disabled in ID mode. The framework diagnoses duplicate IDs
+and mixing expansion with `exclusive` or individual `expanded` flags.
+See `cargo run --example visibility_animation`.
 
 ```rust
-Accordion::new()
-    .exclusive(true)
-    .item(AccordionItem::new(
-        "Section 1",
-        Text::new("Content for section 1").into()
-    ))
-    .item(AccordionItem::new(
-        "Section 2",
-        Text::new("Content for section 2").into()
-    ))
-```
+use tui_lipan::{Accordion, AccordionExpansion, AccordionItem, Text};
 
----
+let sections = Accordion::new()
+    .focusable(true)
+    .expansion(AccordionExpansion::Single(Some("one".into())))
+    .item(AccordionItem::new("Section 1", Text::new("First body")).id("one"))
+    .item(AccordionItem::new("Section 2", Text::new("Second body")).id("two"));
+```
 
 `Accordion::animation(VisibilityAnimation::new())` uses `Animated::visibility` to retain closing
 section content, disable its input immediately, and reflow its height with visibility progress.

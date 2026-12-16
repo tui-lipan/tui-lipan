@@ -425,29 +425,39 @@ Msg::SaveError(e) => {
 
 ### 10. Dynamic Tab Management
 
-```rust
-struct State {
-    tabs: Vec<String>,
-    active: usize,
-}
+Keep a unique document ID as the active value across reorder. In the following
+view and update fragments, each document has an `ItemId` and a shared title.
 
-// In update:
-Msg::OpenFile(path) => {
-    ctx.state.tabs.push(path);
-    ctx.state.active = ctx.state.tabs.len() - 1;
-    Update::render()
-}
-Msg::CloseTab(idx) => {
-    ctx.state.tabs.remove(idx);
-    ctx.state.active = ctx.state.active.min(ctx.state.tabs.len().saturating_sub(1));
-    Update::render()
-}
-Msg::ReorderTabs(e) => {
-    ctx.state.tabs.swap(e.from, e.to);
-    ctx.state.active = if ctx.state.active == e.from { e.to } else { ctx.state.active };
-    Update::render()
-}
+```rust
+DraggableTabBar::new()
+    .focusable(true)
+    .tabs(ctx.state.docs.iter().map(|doc| {
+        DraggableTab::new(doc.title.clone()).id(doc.id.clone()).closeable(true)
+    }))
+    .selected_id(ctx.state.active.clone())
+    .on_select_id(ctx.link().callback(|ev: tui_lipan::TabIdEvent| Msg::Select(ev.id)))
+    .on_close_id(ctx.link().callback(|ev: tui_lipan::TabIdEvent| Msg::Close(ev.id)))
+    .on_reorder(ctx.link().callback(Msg::Move))
 ```
+
+```rust
+match msg {
+    Msg::Select(id) => ctx.state.active = Some(id),
+    Msg::Close(id) => {
+        ctx.state.docs.retain(|doc| doc.id != id);
+        if ctx.state.active.as_ref() == Some(&id) {
+            ctx.state.active = None;
+        }
+    }
+    Msg::Move(event) => {
+        let doc = ctx.state.docs.remove(event.from);
+        ctx.state.docs.insert(event.to, doc);
+    }
+}
+Update::render()
+```
+
+For strips with vacant slots use `event.order`. See [tab events](widgets/tabs.md#events).
 
 ---
 

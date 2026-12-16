@@ -94,7 +94,7 @@ pub struct DraggableTabTransferIdEvent {
     pub transfer: DraggableTabTransferEvent,
 }
 
-/// Event emitted when an action tab is clicked.
+/// Event emitted when an action tab is activated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct DraggableTabActionEvent {
@@ -102,7 +102,7 @@ pub struct DraggableTabActionEvent {
     pub index: usize,
 }
 
-/// Event emitted when a tab is closed via its close button or middle-click.
+/// Event emitted when a close is requested by pointer or keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct DraggableTabCloseEvent {
@@ -2610,7 +2610,7 @@ impl From<DraggableTabBar> for Element {
         value.on_transfer = with_identity(
             value.on_transfer,
             value.on_transfer_id.take(),
-            ids.clone(),
+            ids,
             |event| event.from,
             |event, id| DraggableTabTransferIdEvent {
                 transfer: event.clone(),

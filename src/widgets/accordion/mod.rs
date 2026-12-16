@@ -315,7 +315,7 @@ impl From<Accordion> for Element {
         let expansion = accordion.expansion.map(std::rc::Rc::new);
         let mut already_open = false;
         for (i, item) in accordion.items.into_iter().enumerate() {
-            let id = ids.get(i);
+            let id = ids.get(i).cloned();
             let disabled = item.disabled || (expansion.is_some() && id.is_none());
             let expanded = match &expansion {
                 Some(value) => id.as_ref().is_some_and(|id| value.contains(id)),

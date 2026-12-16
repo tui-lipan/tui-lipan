@@ -127,14 +127,19 @@ fn actions_and_disabled_documents_never_become_navigation_targets() {
 
 #[test]
 fn action_only_strip_has_no_implicit_selection() {
-    let mut s = session(
-        DraggableTabBar::new()
-            .focusable(true)
-            .tabs([DraggableTab::action("+"), DraggableTab::action("…")])
-            .on_select(Callback::new(|_| panic!("action selected"))),
-    );
+    let mut s = session(rsx! {
+        DraggableTabBar {
+            focusable: true,
+            tab: DraggableTab::action("+").id("new"),
+            tab: DraggableTab::action("…").disabled(true),
+            on_select_id: Callback::new(|_| panic!("action selected by ID")),
+            on_select: Callback::new(|_| panic!("action selected")),
+            on_action: Callback::new(|_| panic!("disabled action invoked")),
+        }
+    });
     s.execute(AutomationStep::focus(Selector::role(SemanticRole::TabList)))
         .unwrap();
+    press(&mut s, KeyCode::Char('2'), KeyMods::ALT);
     for code in [KeyCode::Left, KeyCode::Right, KeyCode::Home, KeyCode::End] {
         press(&mut s, code, KeyMods::NONE);
     }
@@ -225,6 +230,39 @@ fn simple_tabs_keep_id_control_separate_from_indices_and_skip_disabled_hits() {
 }
 
 #[test]
+fn draggable_selection_follows_identity_through_reorder_removal_and_resize() {
+    let view = |names: &[&str]| {
+        DraggableTabBar::new()
+            .focusable(true)
+            .tabs(names.iter().map(|&name| DraggableTab::new(name).id(name)))
+            .selected_id(ItemId::from("editor"))
+            .active_style(Style::new().bg(Color::Blue))
+            .on_select(Callback::new(|_| panic!("model changes must be silent")))
+            .key("documents")
+    };
+    let mut b = TestBackend::new(View(view(&["editor", "settings"])));
+    b.render();
+    b.focus_next();
+    for (width, labels, expected) in [
+        (24, vec!["settings", "logs", "history", "editor"], true),
+        (24, vec!["settings", "logs", "history"], false),
+        (48, vec!["settings", "editor", "logs"], true),
+    ] {
+        b.set_viewport(Rect { x: 0, y: 0, w: width, h: 2 });
+        b.component_mut().0 = view(&labels);
+        b.render();
+        assert_eq!(b.focused_key(), Some(&"documents".into()));
+        let frame = b.capture_frame();
+        let line = &frame.to_fixed_grid_lines()[0];
+        let active: String = (0..width)
+            .map(|x| frame.cell(x, 0))
+            .filter(|cell| cell.bg == Color::Blue)
+            .map(|cell| cell.symbol.as_str()).collect();
+        assert_eq!(active.trim(), if expected { "editor" } else { "" }, "{line}");
+    }
+}
+
+#[test]
 fn exclusive_accordion_renders_first_and_requests_without_committing() {
     let request = Rc::new(Cell::new(None));
     let sink = request.clone();
@@ -267,14 +305,15 @@ impl Component for Sections {
         Update::render()
     }
     fn view(&self, ctx: &Context<Self>) -> Element {
-        Accordion::new()
+        ui! {
+          Accordion::new()
             .focusable(true)
             .expansion(ctx.state.clone())
             .animation(VisibilityAnimation::new())
             .on_expansion(ctx.link().callback(|event| event))
             .item(AccordionItem::new("A", Button::new("old").key("old")).id("a"))
             .item(AccordionItem::new("B", Button::new("new").key("new")).id("b"))
-            .into()
+        }
     }
 }
 

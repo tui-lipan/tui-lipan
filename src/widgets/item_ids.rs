@@ -26,8 +26,8 @@ impl ItemIds {
         )
     }
 
-    pub fn get(&self, index: usize) -> Option<ItemId> {
-        self.0.get(index)?.clone()
+    pub fn get(&self, index: usize) -> Option<&ItemId> {
+        self.0.get(index)?.as_ref()
     }
 
     pub fn index(&self, id: &ItemId) -> Option<usize> {

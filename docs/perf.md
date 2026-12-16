@@ -293,6 +293,11 @@ compared on every streamed update:
   `SearchPalette::items_arc` / `entries_arc`, `LogView::entries_arc`). Prefer
   holding the `Arc` in component state and passing it through `_arc` when the
   collection is unchanged between frames.
+- For streaming updates pass `LogView::buffer(&logs)` to retain generation and
+  entry numbers. With a fixed query, matching visits the appended tail and
+  retains surviving hits. Repeated snapshots share their storage. A write
+  invalidates the live snapshot, so batch appends before rendering to amortize
+  copying into contiguous entry and list slices. See [streaming logs](widgets/data.md#streaming-and-events).
 - Tiny label collections (`Radio`, `Breadcrumb`, `ComboBox`), recursive trees
   (`Tree` children), filesystem-sourced `FileTree`, and text-content widgets
   (`DiffView`, `DocumentView`) intentionally skip the convention — the clone

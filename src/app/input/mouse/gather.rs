@@ -731,7 +731,7 @@ pub(crate) fn gather_hit_actions(
     let draggable_tab_bar_action = match &node.kind {
         NodeKind::DraggableTabBar(node_tabs) => {
             let len = node_tabs.tabs.len();
-            if len == 0 {
+            if len == 0 || node_tabs.disabled {
                 None
             } else {
                 let has_handlers = node_tabs.on_select.is_some()
@@ -747,7 +747,7 @@ pub(crate) fn gather_hit_actions(
                 } else {
                     let selected = node_tabs.selected.map(|s| s.min(len.saturating_sub(1)));
                     let inner = node.rect.inner(node_tabs.border, node_tabs.padding);
-                    if !inner.contains(x_i16, y_i16) {
+                    if !inner.contains(x_i16, y_i16) || y_i16 != inner.y {
                         None
                     } else {
                         let col = (x_i16 as i32).saturating_sub(inner.x as i32) as usize;
@@ -760,14 +760,10 @@ pub(crate) fn gather_hit_actions(
                         .filter(|target| match target {
                             crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(hit) => {
                                 let tab = &node_tabs.tabs[hit.index];
-                                !node_tabs.disabled
-                                    && y_i16 == inner.y
-                                    && (crate::widgets::draggable_tab_bar::is_selectable_tab(tab)
-                                        || (!tab.disabled
-                                            && tab.kind
-                                                == crate::widgets::DraggableTabKind::Action))
+                                crate::widgets::draggable_tab_bar::is_selectable_tab(tab)
+                                    || (!tab.disabled && tab.kind == crate::widgets::DraggableTabKind::Action)
                             }
-                            _ => !node_tabs.disabled,
+                            _ => true,
                         })
                         .map(|target| match target {
                             crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Overflow(

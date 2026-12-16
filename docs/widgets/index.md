@@ -124,7 +124,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `List` | Selectable list with headers, gutters and mixed text and interactive rows |
 | `Tree` | Hierarchical tree or forest with text or composed rows and expand/collapse |
 | `FileTree` | Lazy local/async-provided filesystem explorer with git status, ignore state, and changed-only view |
-| `LogView` | High-throughput log stream with fuzzy, substring and exact filtering |
+| `LogView` | Bounded log streams, frozen snapshots and incremental fuzzy, substring or exact filtering |
 
 ## Feedback & Status → [feedback.md](feedback.md)
 
@@ -145,7 +145,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Toast` | Notifications with pointer and keyboard actions via `ctx.toast()` |
 | `Popover` | Floating content panel |
 | `Tooltip` | Help text or a rich card on hover/focus |
-| `Accordion` | Collapsible sections |
+| `Accordion` | Controlled single or multi expansion by ID, or individual section flags |
 | `CommandPalette` | Registry commands with configurable matching and search field |
 | `SearchPalette` | Search palette with fuzzy, hybrid and external matching, optional typo tolerance, grouped entries, hidden aliases, and a results header for tabs or controls; per-item styles, disabled rows, external filtering, multiline labels, optional single-click activation and result context menus |
 | `ContextMenu` | Structured actions, cascading submenus and flat indexed items |
@@ -154,8 +154,8 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
-| `Tabs` | Simple tab bar |
-| `DraggableTabBar` | Editor-style tabs with drag, close, file icons, shrink-then-scroll overflow, and configurable label presentation |
+| `Tabs` | Lightweight navigation with index or ID selection and disabled items |
+| `DraggableTabBar` | Editor tabs with keyboard and drag reorder, close, actions, stable IDs and overflow |
 
 ## Terminal → [terminal.md](terminal.md) *(`terminal` or `terminal-rust`)*
 

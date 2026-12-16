@@ -467,3 +467,18 @@ TextArea::new(value).newline_binding(TextAreaNewlineBinding::ShiftEnter)
 `TextArea::tab_display_width(width)` controls the visual width of inserted literal tab characters.
 It was renamed from `tab_stop`; `.tab_stop(bool)` now consistently means focus-ring membership on
 focusable widgets.
+
+## Focused tabs and section headers
+
+Enable `focusable(true)` on [tab strips](widgets/tabs.md) or
+[accordion headers](widgets/overlays.md#accordion).
+
+| Keys | Request |
+|---|---|
+| Left / Right / Home / End | Select the previous, next, first or last enabled document |
+| Ctrl+W or Delete | Close the current closeable draggable tab |
+| Shift+Left / Shift+Right | Move one place within a draggable run |
+| Alt+1 through Alt+9 | Invoke a numbered action in strip order |
+| Enter / Space | Toggle the focused accordion header |
+
+A draggable bar's `on_key` may intercept close, move and action shortcuts.

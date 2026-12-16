@@ -1154,11 +1154,14 @@ snapshot, mode change or broader query starts a fresh search.
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `entries_arc` | `Arc<[LogEntry]>` | Shared entries, for example from `LogBuffer::snapshot()` |
+| `entries_arc` | `Arc<[LogEntry]>` | Shared replacement slice |
+| `buffer` | `&LogBuffer` | Snapshot with stream identity for incremental updates |
+| `filter` | `impl Into<Arc<str>>` | Search query, empty by default |
+| `match_style` / `extend_match_style` / `inherit_match_style` | `Style` / `Style` / `()` | Replace, extend or inherit effective selection styling for search hits |
 | `filter_mode` | `LogFilterMode` | `Fuzzy`, `Substring`, `Exact` |
 | `case_sensitive` | `bool` | Case-sensitive filtering |
 | `auto_follow` | `bool` | Auto-scroll to newest entry |
-| `paused` | `bool` | Pause log streaming display |
+| `paused` | `bool` | Suspend auto-follow and use explicit selection |
 | `trace_style` | `Style` | TRACE level style |
 | `debug_style` | `Style` | DEBUG level style |
 | `info_style` | `Style` | INFO level style |
@@ -1179,21 +1182,30 @@ let mut buffer = LogBuffer::new(10_000);
 buffer.push(LogEntry::info("build started"));
 
 LogView::new()
-    .entries_arc(buffer.snapshot())
+    .buffer(&buffer)
     .filter_mode(LogFilterMode::Fuzzy)
     .auto_follow(true)
     .info_style(Style::new().fg(Color::Green))
-    .error_style(Style::new().fg(Color::Red).bold())
+    .error_style(Style::new().fg(Color::Red).bold());
 ```
 
-### Events
+### Streaming and events
 
-```rust
-// LogViewEvent { visible_index: usize, source_index: usize, entry: LogEntry }
-```
+Call `buffer(&logs)` on each render. A fixed query examines only newly retained
+entries, discards evicted matches and rebases source indices. Filtering runs in a
+keyed command. If the stream advances during a query, the next batch catches up.
+Unchanged snapshots share one allocation. Creating a snapshot after a write
+copies the retained entries into a contiguous slice. The backing list also uses
+a contiguous row slice, so updates can copy retained items.
 
-### LogViewProps migration
+`LogBuffer::set_paused(true)` freezes the shared snapshot while the bounded ring
+continues rolling. Resume to see the newest retained rows. Clearing empties both
+slices and keeps the pause setting. `LogView::paused(true)` only stops following.
+Try pausing and appending in `cargo run --example log_viewer`.
 
-Code constructing `LogViewProps` with an exhaustive struct literal must add
-`on_context_menu: None`, or set it to the new callback. `LogView::new()` and its
-builder methods keep their existing behavior without a handler.
+Selection, activation and context menus report the displayed `LogViewEvent`
+with `visible_index: usize`, `source_index: usize`, `entry: LogEntry` and
+`entry_id: Option<LogEntryId>`, including while a replacement is pending.
+Only `buffer` supplies IDs. Compare with `logs.entry_id(index)` before using an
+index from an older frame. Each ID pairs a process-local generation with a
+monotonic entry number. New, cloned and cleared buffers have distinct generations.

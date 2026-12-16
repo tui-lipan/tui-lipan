@@ -14,6 +14,8 @@ inherit scoped theme roles.
 | `tabs` | `Arc<[Tab]>` / `tabs_arc` | Tab items (`tabs(...)` collects into `Arc`; prefer `tabs_arc` when sharing) |
 | `tab(Tab)` | method | Add a single tab |
 | `selected` | `impl Into<Option<usize>>` | Selected tab index (`None` highlights no tab) |
+| `selected_id` | `impl Into<Option<ItemId>>` | Controlled ID or explicit empty selection |
+| `on_select_id` | `Callback<TabIdEvent>` | Selection request with unique ID and current index |
 | `divider` | `char` | Separator between tabs |
 | `caps` | `Option<(char, char)>` | End-cap glyphs drawn around the active and hovered tabs, plus any tab opted in with `Tab::capped(true)`. Each cap replaces one padding cell (the tab keeps its measured width), painted in the tab's own background over the strip background, so the tab reads as a rounded/pointed pill. `None` (default) keeps flat padding. Pass `CapStyle::Round.chars()` / `CapStyle::Arrow.chars()` / `CapStyle::Half.chars()` for the named sets; `CapStyle::Padded.chars()` is `None`. A tab falls back to flat padding when it overflow-truncates, when its background matches the strip's, or when either cap is not single-width. |
 | `border` | `bool` | Show border |
@@ -53,7 +55,38 @@ Tabs::new()
     .on_select(ctx.link().callback(|e: TabsEvent| Msg::TabChanged(e.index)))
 ```
 
-**Tab construction:**
+### Selection and identity on both strips
+
+Use `Tab::id(impl Into<ItemId>)` or `DraggableTab::id(impl Into<ItemId>)` for a
+collection-local string or integer ID. Adding IDs alone preserves index selection.
+To follow a document across reorder, pass `selected_id(ItemId::from("editor"))`.
+Use `selected_id(None)` to clear. ID control wins in either builder order.
+Conflicting controls and duplicate IDs produce framework diagnostics.
+
+A missing or ambiguous selected ID leaves the strip focused with no current tab.
+Restoring a unique match restores selection without sending an event. In ID mode,
+give each document a unique ID. Unidentified or ambiguous documents are disabled.
+An ID callback fires for a unique ID and can coexist with the original index callback.
+On transfer the destination receives the incoming ID at its insertion index.
+Use IDs unique across the drag group to avoid collisions.
+
+Both item builders accept `disabled(bool)`, defaulting to false. A disabled document
+can remain selected. It gets disabled styling and no new pointer, close, reorder
+or keyboard activation. With `focusable(true)`, Left, Right, Home and End skip
+disabled items and actions. With no selection, Right starts at the first eligible
+document and Left at the last. A fixed document remains selectable.
+
+```rust
+use tui_lipan::{ItemId, Tab, Tabs};
+
+let tabs = Tabs::new()
+    .tab(Tab::new("Editor").id("editor"))
+    .tab(Tab::new("Upload").id("upload").disabled(true))
+    .selected_id(ItemId::from("editor"))
+    .focusable(true);
+```
+
+**Tab construction fragments**
 
 ```rust
 Tab::new("Label")
@@ -88,6 +121,14 @@ override for an entire element instead.
 
 Editor-style tab bar with drag reordering, per-tab close buttons, file icons, and cross-bar transfer.
 
+Enable `focusable(true)` to use **Ctrl+W** or **Delete** to request a close and
+**Shift+Left/Right** to move the selected document by one place. A move requires
+`draggable(true)` and stays within the current run of reorderable documents.
+Use **Alt+1** through **Alt+9** to invoke actions in strip order. Disabled actions
+keep their number. Actions appear as buttons to assistive technology and never
+become selected, even in an all-action strip. A custom `on_key` can handle these
+shortcuts first. Try `cargo run --example tabs_hub`.
+
 Closeable tabs (`DraggableTab::closeable(true)`) can be closed by clicking their
 close button or by middle-clicking anywhere on the tab (even when
 `show_close_buttons(false)` or `close_on_hover_only(true)` hides the symbol).
@@ -110,7 +151,12 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `tabs` | `Vec<DraggableTab>` | Tab items |
 | `tab(DraggableTab)` | method | Add a single tab |
 | `selected` | `impl Into<Option<usize>>` | Selected tab index (`None` highlights no tab) |
-| `on_action` | `Callback<DraggableTabActionEvent>` | Action tab clicked |
+| `selected_id` | `impl Into<Option<ItemId>>` | Controlled ID or explicit empty selection |
+| `on_select_id` | `Callback<TabIdEvent>` | Selection request with unique ID and current index |
+| `on_action` | `Callback<DraggableTabActionEvent>` | Action activated |
+| `on_action_id` / `on_close_id` | `Callback<TabIdEvent>` | Action or close request with ID and index |
+| `on_reorder_id` | `Callback<DraggableTabReorderIdEvent>` | Source ID and reorder request |
+| `on_transfer_id` | `Callback<DraggableTabTransferIdEvent>` | Source ID and transfer request |
 | `variant` | `DraggableTabBarVariant` | `Bordered` or `FrameLine` |
 | `draggable` | `bool` | Enable drag reordering |
 | `drag_preview` | `bool` | Floating snapshot of the tab near the pointer while dragging (default: `true`). Cap cells keep the destination background so a pill floats instead of a rectangle. |
@@ -164,9 +210,9 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 | `on_select` | `Callback<TabsEvent>` | Selected tab changed |
-| `on_close` | `Callback<DraggableTabCloseEvent>` | Close button clicked or closeable tab middle-clicked |
+| `on_close` | `Callback<DraggableTabCloseEvent>` | Closeable tab closed by pointer or keyboard |
 | `on_context_menu` | `Callback<(Option<usize>, MouseEvent)>` | Right-button press with hit tab index and content coordinates; empty space, border/padding and overflow report `None`. Does not change the active tab |
-| `on_reorder` | `Callback<DraggableTabReorderEvent>` | Tab dragged to new position |
+| `on_reorder` | `Callback<DraggableTabReorderEvent>` | Move requested by drag or keyboard |
 | `on_transfer` | `Callback<DraggableTabTransferEvent>` | Tab transferred to another bar |
 | `on_drag_start` | `Callback<DraggableTabDragStartEvent>` | Tab drag crossed its threshold and began. This bar keeps the lifecycle for the whole gesture |
 | `on_drag_end` | `Callback<DraggableTabDragEndEvent>` | That same bar is told when the drag ends, after any drop or cancel. `Esc` cancels |
@@ -339,7 +385,7 @@ attention state rather than adding index-based alert styling.
 // DraggableTabActionEvent { index: usize }
 // DraggableTabCloseEvent { index: usize }
 // DraggableTabReorderEvent { from: usize, to: usize }
-// DraggableTabTransferEvent { from_bar: String, to_bar: String, from: usize, to: usize }
+// DraggableTabTransferEvent { from_bar: Arc<str>, to_bar: Arc<str>, from: usize, to: usize }
 ```
 
 ### File Icons

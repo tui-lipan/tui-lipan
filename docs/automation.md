@@ -99,6 +99,13 @@ projection carries them onto the hoisted root and omits the placeholder: a
 invisible `Dialog` beside a `Group` that holds the real thing. A declaration on
 the content itself always wins over the one on the portal.
 
+A tab strip exposes a `TabList` with `Tab` children for documents. A draggable
+action exposes a `Button` with no selection state. Disabled items carry no
+actions even when selected. The strip owns keyboard focus. Accordion headers
+report their effective expansion, and a closing body's retained paint is
+excluded from the semantic tree. Collection `ItemId` values remain separate
+from automation IDs.
+
 An `Image` uses nonblank alt text as its accessible name unless the app sets
 `semantic_name` explicitly. The source path or bytes are never used as a name.
 A [document preview](widgets/display.md#image-links-and-previews) keeps its

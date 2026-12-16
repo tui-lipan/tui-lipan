@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::buffer::Source;
-use super::matching::{LogSearchResult, filter_entries};
+use super::matching::{FilterBatch, LogSearchResult, filter_entries};
 use super::{LogViewEvent, LogViewProps};
 use crate::callback::Callback;
 use crate::core::component::{Component, Context, TaskPolicy, Update};
@@ -61,9 +61,7 @@ pub struct LogViewState {
 
 pub struct LogViewMsg {
     query_id: u64,
-    results: Vec<LogSearchResult>,
-    #[cfg(test)]
-    examined: usize,
+    batch: FilterBatch,
 }
 
 pub struct LogViewComponent;
@@ -96,9 +94,9 @@ impl Component for LogViewComponent {
         };
         #[cfg(test)]
         {
-            ctx.state.examined += msg.examined;
+            ctx.state.examined += msg.batch.examined;
         }
-        ctx.state.install(pending, msg.results);
+        ctx.state.install(pending, msg.batch.rows);
         // An advancing stream never cancels a useful in-flight search. Catch up with
         // just the retained part of the tail, even after multiple ring rollovers.
         if ctx.state.displayed.source != ctx.props.source {
@@ -201,14 +199,18 @@ impl LogViewState {
         let cache = self.cache.get_mut();
         let displayed = &mut self.displayed;
         if let Some(evicted) = pending.evicted {
-            let rows = Arc::make_mut(&mut displayed.rows);
-            let dropped = rows.partition_point(|row| row.source_index < evicted);
-            rows.drain(..dropped);
-            cache.skip += dropped;
-            for row in rows.iter_mut() {
-                row.source_index -= evicted;
+            let dropped = displayed.rows.partition_point(|row| row.source_index < evicted);
+            if !results.is_empty() || (evicted != 0 && !displayed.rows.is_empty()) {
+                let rows = Arc::make_mut(&mut displayed.rows);
+                if evicted != 0 {
+                    rows.drain(..dropped);
+                    cache.skip += dropped;
+                    for row in rows.iter_mut() {
+                        row.source_index -= evicted;
+                    }
+                }
+                rows.append(&mut results);
             }
-            rows.append(&mut results);
         } else {
             displayed.rows = Arc::new(results);
             *cache = RowCache::default();
@@ -246,16 +248,8 @@ fn start_filter(
             let candidates = previous.as_ref().and_then(|(old, rows)| {
                 matcher.can_refine(&compile(old)).then_some(rows.as_slice())
             });
-            let mut results = filter_entries(&entries[start..], &mut matcher, candidates);
-            for row in &mut results {
-                row.source_index += start;
-            }
-            link.send(LogViewMsg {
-                query_id,
-                results,
-                #[cfg(test)]
-                examined: candidates.map_or(entries.len() - start, <[_]>::len),
-            });
+            let batch = filter_entries(&entries, start, &mut matcher, candidates);
+            link.send(LogViewMsg { query_id, batch });
         });
     Update::render_with_command(command)
 }

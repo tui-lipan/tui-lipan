@@ -47,7 +47,7 @@ impl TabsNode {
 impl WidgetNode for TabsNode {
     fn hit_test_refinement(&self, x: i16, y: i16, rect: crate::Rect) -> Option<bool> {
         let inner = rect.inner(self.border, self.padding);
-        if y != inner.y || !inner.contains(x, y) {
+        if y != inner.y || !inner.contains(x, y) || !self.tabs.iter().any(|tab| tab.disabled) {
             return None;
         }
         let index = Tabs::index_at_col(
@@ -140,11 +140,7 @@ impl WidgetNode for TabsNode {
             usize::from(inner.w),
             col,
         )?;
-        self.tabs
-            .get(index)?
-            .selectable()
-            .then_some(self.tabs[index].pointer_shape)
-            .flatten()
+        self.tabs.get(index).filter(|tab| tab.selectable())?.pointer_shape
     }
 
     fn is_disabled(&self) -> bool {

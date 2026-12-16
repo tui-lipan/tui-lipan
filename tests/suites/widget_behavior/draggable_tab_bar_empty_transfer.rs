@@ -21,12 +21,16 @@ struct State {
     right: Vec<String>,
     selected: Option<usize>,
     epoch: usize,
+    identified_transfer: Option<(ItemId, usize)>,
+    identified_selection: Option<(ItemId, usize)>,
 }
 
 #[derive(Clone)]
 enum Msg {
     Transfer(Option<usize>, DraggableTabTransferEvent),
     Select(TabsEvent),
+    SelectId(tui_lipan::TabIdEvent),
+    TransferId(tui_lipan::DraggableTabTransferIdEvent),
 }
 
 impl Component for EmptyTransfer {
@@ -58,6 +62,10 @@ impl Component for EmptyTransfer {
                 state.epoch += 1;
             }
             Msg::Select(event) => ctx.state.selected = Some(event.index),
+            Msg::SelectId(event) => ctx.state.identified_selection = Some((event.id, event.index)),
+            Msg::TransferId(event) => {
+                ctx.state.identified_transfer = Some((event.id, event.transfer.from))
+            }
         }
         Update::full()
     }
@@ -70,7 +78,7 @@ impl Component for EmptyTransfer {
                     if tab == "+" {
                         DraggableTab::action(tab.as_str())
                     } else {
-                        DraggableTab::new(tab.as_str())
+                        DraggableTab::new(tab.as_str()).id(tab.as_str())
                     }
                 }))
                 .disabled(self.disabled_destination && id == "bottom")
@@ -82,12 +90,15 @@ impl Component for EmptyTransfer {
                 })
                 .reorder_mode(self.mode)
                 .height(Length::Px(1))
+                .on_select_id(ctx.link().callback(Msg::SelectId))
                 .on_select(ctx.link().callback(Msg::Select));
             if !self.source_only_callback || id == "top" {
-                bar = bar.on_transfer(
-                    ctx.link()
-                        .callback(move |event| Msg::Transfer(epoch, event)),
-                );
+                bar = bar
+                    .on_transfer_id(ctx.link().callback(Msg::TransferId))
+                    .on_transfer(
+                        ctx.link()
+                            .callback(move |event| Msg::Transfer(epoch, event)),
+                    );
             }
             if self.body_targets {
                 bar = bar.drop_area(id);
@@ -220,6 +231,8 @@ fn panel_bodies_accept_transfers_in_both_reorder_modes() {
         assert!(b.state().left.is_empty());
         assert_eq!(b.state().right, ["Existing", "Agents"]);
         assert_eq!(b.state().selected, Some(1));
+        assert_eq!(b.state().identified_transfer, Some(("Agents".into(), 0)));
+        assert_eq!(b.state().identified_selection, Some(("Agents".into(), 1)));
     }
 }
 

@@ -252,6 +252,27 @@ pub struct TabsEvent {
 }
 ```
 
+### Identified tabs and accordion sections
+
+Import these non-exhaustive event types from `tui_lipan`. Each identified
+callback reports the unique source ID at interaction time. The corresponding
+index callback still fires if both are registered.
+
+| Event | Fields | Callback |
+|---|---|---|
+| `TabIdEvent` | `id: ItemId`, `index: usize` | Both strips' `on_select_id`, draggable `on_close_id` and `on_action_id` |
+| `DraggableTabReorderIdEvent` | `id: ItemId`, `reorder: DraggableTabReorderEvent` | `on_reorder_id` |
+| `DraggableTabTransferIdEvent` | `id: ItemId`, `transfer: DraggableTabTransferEvent` | `on_transfer_id` |
+| `AccordionExpansionEvent` | `id: ItemId`, `index: usize`, `next: AccordionExpansion` | `on_expansion` with controlled expansion. Legacy `on_toggle` receives `usize` |
+
+### `LogViewEvent`
+
+`on_select` and `on_activate` receive the displayed `entry: LogEntry`,
+`visible_index: usize`, `source_index: usize` and `entry_id: Option<LogEntryId>`.
+`on_context_menu` pairs the same event with a `MouseEvent`.
+A buffer-backed ID contains `generation: usize` and `number: u64`.
+See [stream updates](widgets/data.md#streaming-and-events).
+
 ### `ScrollEvent`
 
 Emitted by: `ScrollView::on_scroll` (including reconcile-time sync when the controlled offset differs), `DocumentView::on_scroll`, `TextArea::on_scroll`
@@ -1282,9 +1303,9 @@ Quick lookup - which callbacks does each widget support?
 | Callback | Payload | When |
 |----------|---------|------|
 | `on_select` | `TabsEvent` | Selected tab changed |
-| `on_action` | `DraggableTabActionEvent` | Action tab clicked |
-| `on_close` | `DraggableTabCloseEvent` | Tab close button clicked or closeable tab middle-clicked |
-| `on_reorder` | `DraggableTabReorderEvent` | Tab dragged to new position |
+| `on_action` | `DraggableTabActionEvent` | Action invoked by keyboard or pointer |
+| `on_close` | `DraggableTabCloseEvent` | Close requested by keyboard or pointer |
+| `on_reorder` | `DraggableTabReorderEvent` | Tab moved by keyboard or drag |
 | `on_transfer` | `DraggableTabTransferEvent` | Tab transferred to another bar; destination `on_select` follows |
 | `on_drag_start` | `DraggableTabDragStartEvent` | Tab drag crossed its threshold and began |
 | `on_drag_end` | `DraggableTabDragEndEvent` | Drag ended on the bar that started it (after any drop or cancel) |

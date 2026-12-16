@@ -389,7 +389,7 @@ pub(crate) fn handle_draggable_tab_bar_drag(
                     event: Some(DraggableTabDragEvent::Transfer {
                         event,
                         on_transfer,
-                        on_change: selection.clone(),
+                        on_change: selection,
                     }),
                     dirty: true,
                 })
@@ -398,7 +398,7 @@ pub(crate) fn handle_draggable_tab_bar_drag(
                 drag.pending_id = target_id;
                 drag.pending_bar_id = target_bar.bar_id.clone();
                 drag.pending_index = to_index;
-                drag.pending_on_change = selection.clone();
+                drag.pending_on_change = selection;
                 Some(DraggableTabBarDragStep {
                     drag,
                     event: None,

@@ -1160,6 +1160,19 @@ style directly.
 | `SpinnerSpeed::Fast` | Approx. 50 ms per frame |
 | `SpinnerSpeed::Custom { frame_ms }` | Custom milliseconds per frame, quantized to the runtime spinner tick |
 
+### `ItemId`
+
+`ItemId::Text(Arc<str>)` and `ItemId::Number(u64)` are distinct even when
+their displayed strings match. Convert from strings, `Arc<str>`, `u64` or
+`usize`. IDs are local to the collection. Use `automation_id` separately.
+
+### `AccordionExpansion`
+
+| Variant | Meaning |
+|---|---|
+| `Single(Option<ItemId>)` | Open one section or none |
+| `Multi(BTreeSet<ItemId>)` | Open each section whose unique ID belongs to the set |
+
 ### `DraggableTabKind`
 
 | Variant | Description |

@@ -450,3 +450,10 @@ After the focused widget declines pasted text, `Component::on_paste` receives it
 in the owning component, then its ancestors. Editable children keep normal paste
 handling. The hook sees current focus, and `KeyUpdate::handled` stops bubbling.
 See [paste routing](components.md#paste-routing) for an editor-opening example.
+
+## Focus in dynamic collections
+
+Both tab strips retain focus on the strip when a controlled ID disappears.
+An enabled fixed document can still receive selection. Actions and disabled items
+are skipped by navigation. Each focusable accordion header is its own stop.
+A collapsing body releases focus as exit begins. See the [focused widget keys](keybindings.md#focused-tabs-and-section-headers).

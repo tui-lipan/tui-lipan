@@ -78,7 +78,7 @@ pub(super) fn with_identity<E: 'static, I: 'static>(
     };
     Some(Callback::new(move |event| {
         if let Some(id) = ids.get(index(&event)) {
-            identified.emit(map(&event, id));
+            identified.emit(map(&event, id.clone()));
         }
         if let Some(cb) = &legacy {
             cb.emit(event);
@@ -622,8 +622,8 @@ impl From<Tabs> for Element {
         }
         value.on_select = with_identity(
             value.on_select,
-            value.selection.callback.clone(),
-            ids.clone(),
+            value.selection.callback.take(),
+            ids,
             |event| event.index,
             |event, id| TabIdEvent {
                 index: event.index,

@@ -17,7 +17,9 @@ Source: `src/widgets/accordion/mod.rs` (`Accordion`).
 |---|---|
 | `items` | `Vec::new()` |
 | `on_toggle` | `None` |
-| `exclusive` | `false` |
+| `exclusive` | `None` |
+| `expansion` | `None` |
+| `on_expansion` | `None` |
 | `gap` | `0` |
 | `padding` | `Padding::default()` |
 | `border` | `false` |
@@ -948,6 +950,7 @@ Source: `src/widgets/tabs/mod.rs` (`Tabs`).
 |---|---|
 | `tabs` | `Arc::new([])` |
 | `selected` | `Some(0)` |
+| `selection` | `TabSelection::default()` |
 | `style` | `Style::default()` |
 | `focus_style` | `StyleSlot::Inherit` |
 | `hover_style` | `StyleSlot::Inherit` |
@@ -980,6 +983,12 @@ Source: `src/widgets/draggable_tab_bar/mod.rs` (`DraggableTabBar`).
 |---|---|
 | `tabs` | `Arc::default()` |
 | `selected` | `Some(0)` |
+| `on_action_id` | `None` |
+| `on_close_id` | `None` |
+| `on_reorder_id` | `None` |
+| `on_transfer_id` | `None` |
+| `selection` | `TabSelection::default()` |
+| `transfer_select` | `None` |
 | `style` | `Style::default()` |
 | `focus_style` | `StyleSlot::Inherit` |
 | `hover_style` | `StyleSlot::Inherit` |
