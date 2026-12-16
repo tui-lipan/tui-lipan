@@ -2,6 +2,8 @@
 
 Every widget entry point below is available via `use tui_lipan::prelude::*;` along with a small set of high-frequency companion types; specialised companion types import from the crate root (`tui_lipan::*`).
 
+For video and mixed audio, the optional `lipan-media` companion exports [`VideoView`](display.md#videoview) and a native file player.
+
 ## Selection & Highlight Contract
 
 List-like and choice widgets share one vocabulary:
