@@ -67,26 +67,34 @@ pub(crate) fn render_simple_diagram(
                 edge_style,
             );
         }
-        if let Some((x, y)) = edge.from_pos {
-            draw_endpoint(
+    }
+
+    // Routes end on the box border. Paint the marker one cell out along
+    // the stem, after all lines, so neither the border nor a crossing
+    // erases the direction of a transition.
+    for edge in &output.edges {
+        let Some(spec) = edges.get(edge.spec_index) else {
+            continue;
+        };
+        for (port, glyph) in [
+            (edge.from_pos, spec.from_glyph),
+            (edge.to_pos, spec.to_glyph),
+        ] {
+            if glyph == EndpointGlyph::None {
+                continue;
+            }
+            let Some(cell) = edge.cells.iter().find(|c| Some((c.x, c.y)) == port) else {
+                continue;
+            };
+            let (dx, dy, text) = endpoint_marker(glyph, cell.bits);
+            draw_text(
                 f,
                 &clip,
                 &bounds,
-                inner.x.saturating_add(x),
-                inner.y.saturating_add(y),
-                spec.from_glyph,
-                edge_style,
-            );
-        }
-        if let Some((x, y)) = edge.to_pos {
-            draw_endpoint(
-                f,
-                &clip,
-                &bounds,
-                inner.x.saturating_add(x),
-                inner.y.saturating_add(y),
-                spec.to_glyph,
-                edge_style,
+                inner.x.saturating_add(cell.x).saturating_add(dx),
+                inner.y.saturating_add(cell.y).saturating_add(dy),
+                text,
+                base_style.patch(line_style).patch(spec.line_style),
             );
         }
     }
@@ -233,19 +241,18 @@ pub(crate) fn render_simple_diagram(
     }
 }
 
-fn draw_endpoint(
-    f: &mut crate::render::Frame<'_>,
-    clip: &ClipBounds,
-    bounds: &ClipBounds,
-    x: i16,
-    y: i16,
-    glyph: EndpointGlyph,
-    style: Style,
-) {
+fn endpoint_marker(glyph: EndpointGlyph, stem: u8) -> (i16, i16, &'static str) {
+    use crate::widgets::common::box_glyphs::{EAST, NORTH, SOUTH};
+    let (dx, dy, arrow, triangle) = match stem {
+        NORTH => (0, -1, "▼", "▽"),
+        SOUTH => (0, 1, "▲", "△"),
+        EAST => (1, 0, "◀", "◁"),
+        _ => (-1, 0, "▶", "▷"),
+    };
     let text = match glyph {
-        EndpointGlyph::None => return,
-        EndpointGlyph::Arrow => "▶",
-        EndpointGlyph::Triangle => "▷",
+        EndpointGlyph::None => "",
+        EndpointGlyph::Arrow => arrow,
+        EndpointGlyph::Triangle => triangle,
         EndpointGlyph::Diamond => "◆",
         EndpointGlyph::Circle => "○",
         EndpointGlyph::CrowZeroOrOne => "o|",
@@ -253,7 +260,12 @@ fn draw_endpoint(
         EndpointGlyph::CrowZeroOrMore => "}o",
         EndpointGlyph::CrowOneOrMore => "}|",
     };
-    draw_text(f, clip, bounds, x, y, text, style);
+    let dx = if dx < 0 && text.chars().count() == 2 {
+        -2
+    } else {
+        dx
+    };
+    (dx, dy, text)
 }
 
 fn edge_glyph(bits: u8, dashed: bool) -> char {

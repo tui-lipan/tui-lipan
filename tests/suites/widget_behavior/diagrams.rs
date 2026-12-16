@@ -175,6 +175,7 @@ fn state_focus_survives_relayout_and_is_independent_of_current_state() {
     assert_eq!(events.borrow()[0].id.as_ref(), "Busy");
     let frame = app.capture_frame();
     assert!(frame.plain_text().contains('@'));
+    assert!(frame.plain_text().contains('▼'), "{}", frame.plain_text());
     assert!(
         frame
             .cells
@@ -302,7 +303,9 @@ fn themes_and_named_relationships_reach_cells_and_semantics() {
                     .label("owns"),
             ),
     );
-    assert!(classes.snapshot().frame.plain_text().contains("!name"));
+    let class_text = classes.snapshot().frame.plain_text();
+    assert!(class_text.contains("!name"));
+    assert!(class_text.contains('▼'), "{class_text}");
     assert!(value(&classes).contains("Owner → Dog [0..*] (owns)"));
     let er = session(
         ErDiagram::new()
@@ -337,6 +340,11 @@ fn themes_and_named_relationships_reach_cells_and_semantics() {
             .cells
             .iter()
             .any(|c| c.symbol == "R" && c.fg == Color::Red)
+    );
+    let er_text = er.snapshot().frame.plain_text();
+    assert!(
+        er_text.contains("||") && er_text.contains("}o"),
+        "{er_text}"
     );
     assert!(value(&er).contains("exactly one User → zero or more Log (writes)"));
     let states = StateDiagram::new()
