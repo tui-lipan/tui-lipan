@@ -1,0 +1,419 @@
+use tui_lipan::prelude::*;
+use tui_lipan::{
+    AutomationOptions, AutomationSession, AutomationStep, CalendarLocale, DateRangeEvent,
+    FormState, Key, NumberInputEvent, NumberInputState, Selector, SemanticRole, StringValidator,
+    TestBackend, TimeOfDay, ValidationError, Validator, Weekday,
+};
+
+fn failure(message: &'static str) -> ValidationError {
+    ValidationError {
+        message: message.into(),
+    }
+}
+
+#[test]
+fn validation_tracks_dependencies_focus_order_and_late_results() {
+    let mut form = FormState::new()
+        .field("name", "")
+        .focus_key("name", "account:name")
+        .validator("name", StringValidator::new().required("Required"))
+        .require_async("name", true)
+        .field("repeat", "")
+        .cross_validator(
+            "repeat",
+            Validator::new().rule(|state: &FormState| {
+                if state.value("name") == state.value("repeat") {
+                    Ok(())
+                } else {
+                    Err(failure("Mismatch"))
+                }
+            }),
+        );
+    assert!(form.visible_error("name").is_none());
+    assert!(form.begin_validation("name").is_none());
+    assert!(!form.validate());
+    assert_eq!(form.first_invalid(), Some(Key::from("account:name")));
+    assert_eq!(form.visible_error("name"), Some(failure("Required")));
+    assert!(form.set_value("name", "A"));
+    let old = form.begin_validation("name").unwrap();
+    assert!(form.pending("name"));
+    assert!(form.set_value("name", "B"));
+    assert!(form.set_value("name", "A"));
+    assert!(!form.finish_validation(old, Ok(())));
+    assert!(!form.is_valid());
+    let first = form.begin_validation("name").unwrap();
+    let latest = form.begin_validation("name").unwrap();
+    assert!(!form.finish_validation(first, Err(failure("Late"))));
+    assert!(form.finish_validation(latest.clone(), Ok(())));
+    assert!(!form.finish_validation(latest, Err(failure("Duplicate"))));
+    assert_eq!(form.first_invalid(), Some(Key::from("repeat")));
+    assert_eq!(form.visible_error("repeat"), Some(failure("Mismatch")));
+    assert!(form.set_value("repeat", "A"));
+    assert!(form.is_dirty() && form.validate());
+    form.mark_clean();
+    assert!(!form.dirty("name") && !form.touched("repeat"));
+    let after_save = form.begin_validation("name").unwrap();
+    assert!(form.set_value("repeat", "B"));
+    form.reset();
+    assert_eq!(form.value("repeat"), Some("A"));
+    assert!(!form.is_dirty() && !form.finish_validation(after_save, Ok(())));
+}
+
+struct Editor;
+enum Edit {
+    Number(NumberInputEvent),
+    Submit,
+}
+
+impl Component for Editor {
+    type Message = Edit;
+    type Properties = ();
+    type State = (NumberInputState, FormState);
+
+    fn create_state(&self, _: &()) -> Self::State {
+        (
+            NumberInputState::default(),
+            FormState::new()
+                .field("pin", "secret")
+                .validator("pin", StringValidator::new().min_length(8, "Too short")),
+        )
+    }
+
+    fn update(&mut self, msg: Edit, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            Edit::Number(ev) => ctx.state.0.apply(&ev),
+            Edit::Submit => {
+                if !ctx.state.1.validate()
+                    && let Some(key) = ctx.state.1.first_invalid()
+                {
+                    ctx.request_focus(key);
+                }
+            }
+        }
+        Update::render()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let form = &ctx.state.1;
+        ui! {
+            Form::new().name("Account") => {
+                Field::new("Rate").reserve_error_row(true) => {
+                    NumberInput::bound(&ctx.state.0)
+                        .min(-2.0)
+                        .max(2.0)
+                        .step(0.1)
+                        .on_change(ctx.link().callback(Edit::Number))
+                        .key("rate"),
+                },
+                form.field_view("pin", "PIN").required(true).reserve_error_row(true) => {
+                    form.input("pin").unwrap().mask(Some('*')).automation_id("private"),
+                },
+                Button::new("Save")
+                    .on_click(ctx.link().callback(|_| Edit::Submit))
+                    .automation_id("save"),
+            }
+        }
+    }
+}
+
+fn press<C: Component>(app: &mut TestBackend<C>, key: KeyCode) {
+    app.send_key(KeyEvent::new(key, KeyMods::NONE)).unwrap();
+}
+
+#[test]
+fn number_accepts_intermediate_paste_and_honors_cancel_bounds_and_blur() {
+    let mut app = TestBackend::new(Editor);
+    app.render();
+    assert!(app.focus_key(&Key::from("rate")));
+    press(&mut app, KeyCode::Char('-'));
+    assert_eq!(app.state().0.draft().text(), "-");
+    assert_eq!(app.state().0.value(), None);
+    assert!(app.send_paste("1.").unwrap());
+    assert_eq!(app.state().0.draft().text(), "-1.");
+    assert_eq!(app.state().0.value(), None);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.state().0.value(), Some(-1.0));
+    assert!(app.send_paste("0").unwrap());
+    press(&mut app, KeyCode::Enter);
+    assert!(app.state().0.error().is_some());
+    assert_eq!(app.state().0.value(), Some(-1.0));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.state().0.draft().text(), "-1");
+    assert!(app.state().0.error().is_none());
+    assert!(app.send_paste(".2").unwrap());
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.state().0.value(), Some(-1.2));
+    assert_eq!(app.focused_key(), Some(&Key::from("pin")));
+    app.focus_prev();
+    press(&mut app, KeyCode::Down);
+    assert_eq!(app.state().0.draft().text(), "-1.3");
+    press(&mut app, KeyCode::PageDown);
+    assert_eq!(app.state().0.value(), Some(-2.0));
+}
+
+#[test]
+fn submit_names_and_focuses_invalid_input_without_unmasking_or_moving_controls() {
+    let mut app =
+        AutomationSession::new(Editor, AutomationOptions::default().viewport(36, 18)).unwrap();
+    let before = app
+        .snapshot()
+        .semantics
+        .nodes()
+        .find(|n| n.name.as_deref() == Some("Save"))
+        .unwrap()
+        .bounds;
+    app.execute(AutomationStep::click(Selector::id("save")))
+        .unwrap();
+    assert_eq!(app.discover(&Selector::id("private")).len(), 1);
+    let snap = app.snapshot();
+    let pin = snap
+        .semantics
+        .nodes()
+        .find(|n| n.role == SemanticRole::TextBox && n.name.as_deref() == Some("PIN *"))
+        .unwrap();
+    assert!(pin.focused && pin.invalid);
+    assert_eq!(pin.description.as_deref(), Some("Too short"));
+    assert!(pin.text.as_ref().unwrap().masked);
+    assert!(
+        !snap
+            .frame
+            .to_fixed_grid_lines()
+            .join("\n")
+            .contains("secret")
+    );
+    assert!(app.discover(&Selector::text_contains("secret")).is_empty());
+    assert_eq!(
+        snap.semantics
+            .nodes()
+            .find(|n| n.name.as_deref() == Some("Save"))
+            .unwrap()
+            .bounds,
+        before
+    );
+}
+
+fn date(month: u32, day: u32) -> DateEvent {
+    DateEvent::new(2024, month, day).unwrap()
+}
+fn time(h: u8, m: u8) -> TimeOfDay {
+    TimeOfDay::new(h, m).unwrap()
+}
+fn calendar() -> DatePicker {
+    DatePicker::new()
+        .locale(
+            CalendarLocale::new(
+                [
+                    "Januar",
+                    "Februar",
+                    "März",
+                    "April",
+                    "Mai",
+                    "Juni",
+                    "Juli",
+                    "August",
+                    "September",
+                    "Oktober",
+                    "November",
+                    "Dezember",
+                ],
+                ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"],
+            )
+            .week_start(Weekday::Monday),
+        )
+        .disabled_day(|d| d.day == 28 || matches!(d.weekday(), Weekday::Sunday | Weekday::Saturday))
+        .min_date(date(2, 26))
+        .max_date(date(3, 5))
+}
+
+struct Schedule;
+enum Change {
+    Date(DateEvent),
+    Range(DateRangeEvent),
+    Time(TimeOfDay),
+}
+
+impl Component for Schedule {
+    type Message = Change;
+    type State = (DateEvent, DateEvent, DateEvent, TimeOfDay);
+    type Properties = ();
+    fn create_state(&self, _: &()) -> Self::State {
+        (date(2, 27), date(2, 26), date(2, 29), time(9, 0))
+    }
+    fn update(&mut self, msg: Change, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            Change::Date(d) => ctx.state.0 = d,
+            Change::Range(r) => {
+                ctx.state.1 = r.start;
+                ctx.state.2 = r.end;
+            }
+            Change::Time(t) => ctx.state.3 = t,
+        }
+        Update::render()
+    }
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        VStack::new()
+            .child(
+                calendar()
+                    .date(ctx.state.0)
+                    .focus_key("date")
+                    .on_select(ctx.link().callback(Change::Date)),
+            )
+            .child(
+                DateRangePicker::new()
+                    .calendar(calendar().border(true).focus_key("booking"))
+                    .start(ctx.state.1)
+                    .end(ctx.state.2)
+                    .on_change(ctx.link().callback(Change::Range)),
+            )
+            .child(
+                TimePicker::new()
+                    .value(ctx.state.3)
+                    .step(15)
+                    .min(time(9, 0))
+                    .max(time(10, 30))
+                    .disabled_time(|t| t == time(9, 15))
+                    .focus_key("clock")
+                    .on_change(ctx.link().callback(Change::Time)),
+            )
+            .into()
+    }
+}
+
+#[test]
+fn calendar_skips_disabled_days_and_range_and_time_enforce_limits() {
+    assert!(DateEvent::new(2023, 2, 29).is_none());
+    assert!(TimeOfDay::new(24, 0).is_none());
+    let mut app = TestBackend::new(Schedule);
+    app.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 65,
+        h: 36,
+    });
+    app.render();
+    assert!(app.focus_key(&Key::from("date")));
+    assert!(
+        app.capture_frame()
+            .plain_text()
+            .contains("Mo Di Mi Do Fr Sa So")
+    );
+    press(&mut app, KeyCode::Right);
+    assert_eq!(app.state().0, date(2, 29));
+    press(&mut app, KeyCode::Right);
+    assert_eq!(app.state().0, date(3, 1));
+    press(&mut app, KeyCode::Right);
+    assert_eq!(app.state().0, date(3, 4));
+    press(&mut app, KeyCode::End);
+    press(&mut app, KeyCode::Right);
+    assert_eq!(app.state().0, date(3, 5));
+    assert!(app.focus_key(&Key::from("booking:start")));
+    press(&mut app, KeyCode::End);
+    press(&mut app, KeyCode::Right);
+    assert_eq!(app.state().1, date(2, 29));
+    app.focus_next();
+    assert_eq!(app.focused_key(), Some(&Key::from("booking:end")));
+    press(&mut app, KeyCode::Left);
+    assert_eq!(app.state().2, date(2, 29));
+    app.focus_next();
+    assert_eq!(app.focused_key(), Some(&Key::from("clock")));
+    press(&mut app, KeyCode::Up);
+    assert_eq!(app.state().3, time(9, 30));
+    press(&mut app, KeyCode::PageUp);
+    press(&mut app, KeyCode::Up);
+    assert_eq!(app.state().3, time(10, 30));
+    press(&mut app, KeyCode::Home);
+    assert_eq!(app.state().3, time(9, 0));
+}
+
+#[test]
+fn disabled_days_are_inert_and_selected_day_is_exposed() {
+    let mut app =
+        AutomationSession::new(Schedule, AutomationOptions::default().viewport(65, 36)).unwrap();
+    let day = |name: &str| {
+        let node = app
+            .snapshot()
+            .semantics
+            .nodes()
+            .find(|n| n.name.as_deref() == Some(name))
+            .unwrap();
+        (node.enabled, node.selected, node.bounds)
+    };
+    assert_eq!(day("27 Februar 2024").1, Some(true));
+    assert!(!day("28 Februar 2024").0);
+    let target = day("29 Februar 2024").2;
+    app.execute(AutomationStep::click(Selector::point(
+        target.x as u16,
+        target.y as u16,
+    )))
+    .unwrap();
+    assert_eq!(
+        app.snapshot()
+            .semantics
+            .nodes()
+            .find(|n| n.name.as_deref() == Some("29 Februar 2024"))
+            .unwrap()
+            .selected,
+        Some(true)
+    );
+}
+
+#[test]
+fn remote_rules_watch_only_declared_dependencies() {
+    let mut form = FormState::new()
+        .field("team", "one")
+        .field("user", "sam")
+        .field("notes", "")
+        .require_async("user", true)
+        .async_dependencies("user", ["team"]);
+    assert!(form.needs_validation("user"));
+    let first = form.begin_validation("user").unwrap();
+    assert!(!form.needs_validation("user"));
+    form.set_value("notes","Draft");
+    assert!(form.finish_validation(first,Ok(())) && form.is_valid());
+    let outdated = form.begin_validation("user").unwrap();
+    form.set_value("team","two");
+    assert!(form.needs_validation("user") && !form.is_valid());
+    assert!(!form.finish_validation(outdated,Ok(())));
+    let last = form.begin_validation("user").unwrap();
+    assert!(form.finish_validation(last,Err(failure("Already taken"))));
+    form.touch("user");
+    assert_eq!(form.visible_error("user"),Some(failure("Already taken")));
+}
+
+struct WideLabels;
+
+impl Component for WideLabels {
+    type State=DateEvent;
+    type Properties=();
+    type Message=DateEvent;
+
+    fn create_state(&self,_:&()) -> DateEvent { date(2,29) }
+    fn update(&mut self,day:DateEvent,ctx:&mut Context<Self>) -> Update {
+        ctx.state=day;
+        Update::render()
+    }
+    fn view(&self,ctx:&Context<Self>) -> Element {
+        DatePicker::new().date(ctx.state).width(Length::Px(29)).border(true)
+            .locale(CalendarLocale::new(["月の名前がとても長い";12],
+                ["日曜日","月曜日","火曜日","水曜日","木曜日","金曜日","土曜日"])
+                .week_start(Weekday::Monday))
+            .on_select(ctx.link().callback(|day|day)).into()
+    }
+}
+
+#[test]
+fn wide_labels_keep_days_aligned_and_visible_with_an_explicit_width() {
+    let app=AutomationSession::new(WideLabels,AutomationOptions::default().viewport(29,15)).unwrap();
+    let snap=app.snapshot();
+    let cells:Vec<_>=snap.semantics.nodes().filter(|n|n.selected.is_some()).collect();
+    assert_eq!(cells.len(),29);
+    for cell in &cells {
+        assert!(cell.in_view && cell.bounds == cell.clipped_bounds,"{cell:?}");
+        assert_eq!(cell.bounds.w,3);
+    }
+    let first=cells.first().unwrap().bounds;
+    let leap=cells.last().unwrap().bounds;
+    assert_eq!(first.x,leap.x);
+    assert_eq!(leap.y-first.y,4);
+    assert_eq!(first.x,13,"February 2024 starts in the fourth column with a Monday week start");
+}

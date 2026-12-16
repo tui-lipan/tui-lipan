@@ -109,7 +109,12 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `MultiSelect` | List with multi-row selection via space toggle |
 | `HexArea` | Hex/ASCII viewer and binary editor with shared deltas and bounded history |
 | `Slider` | Numeric slider with step-aware precision and gradients |
-| `DatePicker` | Calendar date picker |
+| `Form` | Named group of controls with ordered validation through `FormState` |
+| `Field` | Label, required marker, help, pending feedback and validation around one control |
+| `NumberInput` | Numeric editor with a separate draft, stepping, validation and cancellation |
+| `DatePicker` | Localized calendar with bounds and disabled days |
+| `DateRangePicker` | Linked inclusive start and end calendars |
+| `TimePicker` | Bounded clock with keyboard and pointer stepping |
 
 ## Data → [data.md](data.md)
 

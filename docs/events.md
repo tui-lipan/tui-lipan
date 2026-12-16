@@ -803,6 +803,19 @@ and does not replace `TextArea::on_change`. Commands such as `i`, `a`, `I`, `A`,
 mode-change callbacks. Mouse-created selections in Vim-enabled TextAreas
 (double/triple click or drag) also enter `Visual` mode and can emit this callback.
 
+### `NumberInputEvent`
+
+`NumberInput::on_change` proposes the next `draft: InputEvent`, accepted
+`value: Option<f64>`, `action: NumberInputAction` and `error: Option<ValidationError>`.
+Apply every message with `NumberInputState::apply(&event)`. See
+[NumberInput](widgets/input.md#numberinput) for the action rules.
+
+### `DateRangeEvent` and `TimeOfDay`
+
+`DateRangePicker::on_change` proposes an inclusive `start: DateEvent` and
+`end: DateEvent`. `TimePicker::on_change` proposes a `TimeOfDay`. Read its
+`hour()` and `minute()` or use its 24-hour display. Both pickers are controlled.
+
 ### `InputEvent`
 
 Emitted by: `Input::on_change`, `Input::on_submit`

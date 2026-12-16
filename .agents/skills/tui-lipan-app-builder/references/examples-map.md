@@ -13,7 +13,8 @@ Check each example’s required features in the framework’s `Cargo.toml` or `d
 
 ## Use Case Guide
 
-- Forms and field widgets (includes ComboBox): `examples/forms.rs`
+- See `examples/booking_form.rs` for field validation, numeric drafts and calendar controls.
+- See `examples/forms.rs` for choices including ComboBox.
 - Multi-select flows: `examples/multi_select.rs`
 - Search palettes: `examples/search_palette_hub.rs`
 - Logs and filtering: `examples/log_viewer.rs`

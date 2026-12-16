@@ -1225,6 +1225,16 @@ How a `DragPreview::Element` tracks the pointer. The enum is exhaustive.
 | `ButtonVariant::Filled` | Background-filled (no brackets) | `Button::filled("Label")` |
 | `ButtonVariant::Outlined` | Border-only (no background) | `Button::outlined("Label")` |
 
+### `NumberInputAction` and `Weekday`
+
+`NumberInputAction` distinguishes `Edit`, `Submit`, `Blur`, `Step` and `Cancel`.
+The event retains the last accepted value when an edit or validation attempt
+does not commit. See [NumberInput](widgets/input.md#numberinput).
+
+`Weekday` runs from `Sunday` through `Saturday`. `Weekday::ALL` gives the
+input order for localized labels. Use [DatePicker](widgets/input.md#datepicker)
+to choose the first displayed column.
+
 ### `CheckboxVariant`
 
 | Variant | Checked | Unchecked | Indeterminate |

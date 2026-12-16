@@ -222,6 +222,7 @@ For `ListItem`, use `label`: its `content:` key sets a composed row element
 | `Heatmap` | `data` | `Heatmap { data: values.clone() }` |
 | `Sparkline` | `data` | `Sparkline { data: [1, 2, 3] }` |
 | `Tree` | `root` | `Tree { root: node }` |
+| `Field` | `label` | `Field { label: "Name", Input { value: "" } }` |
 | `FileTree` | `root` | `FileTree { root: "/home/user" }` |
 | `Flowchart` | `direction` | `Flowchart { direction: FlowDirection::LeftRight }` |
 | `Toast` | `content` | `Toast { content: "Saved!" }` |
@@ -237,6 +238,7 @@ For `ListItem`, use `label`: its `content:` key sets a composed row element
 | `AsciiCanvas` | `lines` | `AsciiCanvas { lines: vec!["..."] }` |
 | `ContextMenu` | `trigger` | `ContextMenu { trigger: btn }` |
 | `HexArea` | `bytes` | `HexArea { bytes: vec![0u8, 1] }` |
+| `NumberInput` | `value` | `NumberInput { value: 12.5 }` |
 | `PaginationBar` | `state` | `PaginationBar { state: pg.clone() }` |
 
 ### Grid

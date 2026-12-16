@@ -212,3 +212,5 @@ mod terminal_graphics_blockers;
 mod widget_first_chords;
 #[path = "suites/widget_behavior/tab_selection.rs"]
 mod tab_selection;
+#[path = "suites/widget_behavior/form_controls.rs"]
+mod form_controls;

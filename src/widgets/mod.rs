@@ -55,6 +55,7 @@ mod er_diagram;
 mod file_tree;
 mod flow;
 mod flowchart;
+mod form;
 mod frame;
 mod gantt_diagram;
 mod graph;
@@ -73,6 +74,7 @@ pub(crate) mod log_view;
 #[cfg(feature = "terminal-core")]
 mod managed_terminal;
 mod marquee;
+mod number_input;
 pub use label::LabelPresentation;
 pub use marquee::{Marquee, MarqueeDirection, MarqueeRepeat, MarqueeTrigger};
 mod item_ids;
@@ -111,6 +113,7 @@ pub(crate) use terminal::presentation;
 mod text;
 mod text_area;
 pub(crate) mod theme_provider;
+mod time_picker;
 pub(crate) mod toast;
 mod tooltip;
 mod tree;
@@ -162,7 +165,9 @@ pub use context_menu::{
 };
 pub use context_provider::ContextProvider;
 pub use custom::{CustomCanvas, CustomWidget};
-pub use date_picker::{DateEvent, DatePicker};
+pub use date_picker::{
+    CalendarLocale, DateEvent, DatePicker, DateRangeEvent, DateRangePicker, Weekday,
+};
 #[cfg(feature = "diff-view")]
 pub(crate) use diff_view::{
     DiffColorStrategy, DiffContextSeparatorClickConfig, DiffDocumentFormatter, DiffLineClickConfig,
@@ -230,6 +235,7 @@ pub use flowchart::{
     FlowchartItemEvent, FlowchartItemPath, FlowchartNodeEvent, FlowchartNodeId,
     FlowchartSubgraphEvent, FlowchartTheme, NodeShape,
 };
+pub use form::{Field, Form, FormState, ValidationTicket};
 pub use frame::{
     BorderLabels, BorderMergeMode, DecorationGlyph, DecorationPlacement, EdgeDecoration, Frame,
     FrameLabel, TabEdge,
@@ -270,6 +276,7 @@ pub use multi_select::{
     MultiSelect, MultiSelectChangeEvent, MultiSelectCommitEvent, MultiSelectDescriptionOverflow,
     MultiSelectDescriptionPlacement, MultiSelectItem, MultiSelectToggleEvent,
 };
+pub use number_input::{NumberInput, NumberInputAction, NumberInputEvent, NumberInputState};
 pub use pagination::{
     PaginationAction, PaginationBar, PaginationButtonOverrides, PaginationInfo, PaginationLabels,
     PaginationState,
@@ -380,6 +387,7 @@ pub(crate) use text_area::{
     text_area_virtual_text_hash,
 };
 pub use theme_provider::ThemeProvider;
+pub use time_picker::{TimeOfDay, TimePicker};
 
 #[cfg(feature = "syntax-lipan")]
 pub use text_area::LipanSyntax;

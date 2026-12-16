@@ -35,6 +35,7 @@ cargo run --example markdown_editor_sync --features markdown,syntax-syntect
 | `dashboard` | Multi-panel dashboard: `Grid`, `Sparkline`, `StatusBar`, `Badge` |
 | `process_monitor` | Dense process inspector with metric cards, selectable process table, memory chart, and command bar |
 | `forms` | Form patterns: `Radio`, `Select`, `ComboBox`, `Slider`, `DatePicker` |
+| `booking_form` | Linked calendars, time, numeric drafts, validation commands and focus on errors |
 | `custom_widget` | [Color palette](widgets/custom.md) with intrinsic measurement, clipped drawing, arrow keys and pointer selection |
 | `form_validation` | Login-style validation: `Validator`, `Input::error(...)`, Enter-to-submit |
 | `mockup` | Dashboard-style layout prototyping with `mockup!` (no `Component` code) |

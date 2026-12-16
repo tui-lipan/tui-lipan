@@ -1,5 +1,8 @@
 //! Date picker widget.
 
+mod navigation;
+mod range;
+pub use range::{DateRangeEvent, DateRangePicker};
 mod types;
 mod utils;
 
@@ -8,26 +11,37 @@ pub(crate) use utils::*;
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::{Element, IntoElement};
-use crate::core::event::{KeyCode, KeyEvent, MouseEvent};
+use crate::core::event::MouseEvent;
 use crate::style::{BorderStyle, Length, Padding, Style, StyleSlot};
 use crate::widgets::{BorderLabels, Button, Center, Frame, FrameLabel, HStack, Text, VStack};
+use crate::{Overflow, SemanticRole};
+use navigation::Limits;
+use std::rc::Rc;
 use std::sync::Arc;
+use unicode_width::UnicodeWidthStr;
+
+type DayButton = Rc<dyn Fn(DateEvent, Button) -> Button>;
 
 /// A simple calendar-based date selection widget.
 ///
 /// Keyboard model (WAI-ARIA grid / roving tabindex):
-/// - The selected day is the sole tab stop and focus entry.
+/// - The selected day is the sole tab stop and focus entry. When it is disabled,
+///   focus enters at the nearest selectable day in the month.
 /// - Other in-month days stay mouse-activatable but are not focusable, so Tab
 ///   cannot walk cell-by-cell.
 /// - Left/Right move ±1 day, Up/Down ±7 days (emitting [`DateEvent`] via
 ///   `on_select`, including across month boundaries).
 /// - PageUp / PageDown move to the previous / next month with the day clamped
-///   to that month's length (via `on_select` when set, otherwise the month
-///   callbacks).
+///   to that month's length and adjusted to the nearest enabled day.
 /// - Home / End go to the first / last day of the **month** (a picker-oriented
 ///   variant of the ARIA grid pattern, which uses week bounds).
 #[derive(Clone)]
 pub struct DatePicker {
+    locale: CalendarLocale,
+    weekday_width: Option<u16>,
+    limits: Limits,
+    day_button: Option<DayButton>,
+    interval: Option<(DateEvent, DateEvent, Style)>,
     pub(crate) year: i32,
     pub(crate) month: u32,
     pub(crate) day: u32,
@@ -73,6 +87,11 @@ impl DatePicker {
     /// Create a new date picker.
     pub fn new() -> Self {
         Self {
+            locale: CalendarLocale::default(),
+            weekday_width: None,
+            limits: Limits::default(),
+            day_button: None,
+            interval: None,
             year: 2024,
             month: 1,
             day: 1,
@@ -106,6 +125,56 @@ impl DatePicker {
             on_next_month: None,
             on_key: None,
         }
+    }
+
+    /// Set the selected date and displayed month.
+    pub fn date(mut self, date: DateEvent) -> Self {
+        self.year = date.year;
+        self.month = date.month;
+        self.day = date.day;
+        self
+    }
+
+    /// Set month, weekday and navigation labels and week start.
+    pub fn locale(mut self, locale: CalendarLocale) -> Self {
+        self.locale = locale;
+        self
+    }
+
+    /// Set the first column of the week, overriding the current locale.
+    pub fn week_start(mut self, start: Weekday) -> Self {
+        self.locale.start = start;
+        self
+    }
+
+    /// Set a uniform weekday cell width of at least two columns.
+    /// Defaults to the widest weekday label, limited by an explicit pixel width.
+    pub fn weekday_width(mut self, cells: u16) -> Self {
+        self.weekday_width = Some(cells.max(2)); self
+    }
+
+    /// Earliest selectable day, inclusive.
+    pub fn min_date(mut self, min: DateEvent) -> Self {
+        self.limits.min = Some(min);
+        self
+    }
+
+    /// Latest selectable day, inclusive.
+    pub fn max_date(mut self, max: DateEvent) -> Self {
+        self.limits.max = Some(max);
+        self
+    }
+
+    /// Prevent selection by click or keyboard where the predicate returns true.
+    pub fn disabled_day(mut self, predicate: impl Fn(DateEvent) -> bool + 'static) -> Self {
+        self.limits.disabled = Some(Rc::new(predicate));
+        self
+    }
+
+    /// Customize an in-month button before the calendar assigns its interaction and dimensions.
+    pub fn day_button(mut self, customize: impl Fn(DateEvent, Button) -> Button + 'static) -> Self {
+        self.day_button = Some(Rc::new(customize));
+        self
     }
 
     /// Set the year.
@@ -350,237 +419,208 @@ impl Default for DatePicker {
     }
 }
 
+impl DatePicker {
+    fn nav(&self, date: DateEvent, forward: bool) -> Element {
+        let (label, name, callback) = if forward {
+            ("▶", self.locale.next.clone(), self.on_next_month.clone())
+        } else {
+            (
+                "◀",
+                self.locale.previous.clone(),
+                self.on_prev_month.clone(),
+            )
+        };
+        let mut button = Button::filled(label)
+            .padding(0)
+            .style(self.nav_style)
+            .hover_style_slot(self.nav_hover_style)
+            .width(Length::Px(2))
+            .focusable(false)
+            .tab_stop(false)
+            .disabled_style(self.nav_disabled_style);
+        match (
+            self.limits.page(date, forward),
+            callback,
+            self.on_select.clone(),
+        ) {
+            (Some(_), Some(cb), _) if !self.disabled => {
+                button = button.on_click(Callback::new(move |_| cb.emit(())));
+            }
+            (Some(target), None, Some(cb)) if !self.disabled => {
+                button = button.on_click(Callback::new(move |_| cb.emit(target)));
+            }
+            _ => button = button.disabled(true),
+        }
+        Element::from(button).semantic_name(name)
+    }
+
+    fn cell(
+        &self,
+        date: DateEvent,
+        selected: DateEvent,
+        active: Option<DateEvent>,
+        width: u16,
+        focus_key: &Arc<str>,
+    ) -> Element {
+        let is_selected = date == selected;
+        let enabled = !self.disabled && self.on_select.is_some() && self.limits.allows(date);
+        let focused_cell = enabled && Some(date) == active;
+        let style = if is_selected {
+            self.selected_style
+        } else if let Some((start, end, style)) = self.interval
+            && (start..=end).contains(&date)
+        {
+            style
+        } else {
+            self.day_style
+        };
+        let mut button = Button::filled(format!("{:>2}", date.day))
+            .padding(0)
+            .style(style)
+            .hover_style_slot(self.day_hover_style);
+        if let Some(customize) = &self.day_button {
+            button = customize(date, button);
+        }
+        button = button
+            .width(Length::Px(width))
+            .disabled(!enabled)
+            .focusable(self.focusable && focused_cell)
+            .tab_stop(self.tab_stop && focused_cell);
+        if !enabled {
+            button = button.disabled_style(if self.disabled || self.on_select.is_some() {
+                self.disabled_style
+            } else {
+                style
+            });
+        } else if let Some(cb) = self.on_select.clone() {
+            button = button.on_click(Callback::new(move |_: MouseEvent| cb.emit(date)));
+        }
+        let cell: Element = if focused_cell {
+            if let Some(cb) = self.on_focus.clone() {
+                button = button.on_focus(Callback::new(move |_| cb.emit(date)));
+            }
+            if let Some(cb) = self.on_blur.clone() {
+                button = button.on_blur(Callback::new(move |_| cb.emit(date)));
+            }
+            let on_key = self.on_key.clone();
+            let select = self.on_select.clone();
+            let limits = self.limits.clone();
+            button
+                .on_key(KeyHandler::new(move |key| {
+                    if on_key.as_ref().is_some_and(|cb| cb.handle(key)) {
+                        return true;
+                    }
+                    let Some(target) = limits.navigate(date, key) else {
+                        return false;
+                    };
+                    if let (Some(target), Some(cb)) = (target, &select) {
+                        cb.emit(target);
+                    }
+                    true
+                }))
+                .key(focus_key.clone())
+        } else {
+            button.into()
+        };
+        cell.semantic_name(format!(
+            "{} {} {}",
+            date.day,
+            self.locale.months[(date.month - 1) as usize],
+            date.year
+        ))
+        .semantic_selected(is_selected)
+    }
+}
+
 impl From<DatePicker> for Element {
     fn from(picker: DatePicker) -> Self {
-        let months = [
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December",
-        ];
-
         let year = picker.year;
         let month = picker.month.clamp(1, 12);
-        let day = picker.day.clamp(1, days_in_month(year, month));
+        let count = days_in_month(year, month);
+        let selected = DateEvent {
+            year,
+            month,
+            day: picker.day.clamp(1, count),
+        };
+        let active = picker.limits.nearest(selected);
         let focus_key = picker
             .focus_key
             .clone()
             .unwrap_or_else(|| derived_focus_key(picker.title.as_deref()));
-
-        let header_label = format!(
-            "{} {}",
-            months[(month.saturating_sub(1) % 12) as usize],
-            year
-        );
-
-        let mut prev_button = Button::filled("◀")
-            .padding(0)
-            .style(picker.nav_style)
-            .hover_style_slot(picker.nav_hover_style)
-            .width(Length::Px(2))
-            .focusable(false)
-            .tab_stop(false);
-        let mut next_button = Button::filled("▶")
-            .padding(0)
-            .style(picker.nav_style)
-            .hover_style_slot(picker.nav_hover_style)
-            .width(Length::Px(2))
-            .focusable(false)
-            .tab_stop(false);
-
-        if picker.disabled {
-            prev_button = prev_button
-                .disabled(true)
-                .disabled_style(picker.nav_disabled_style);
-            next_button = next_button
-                .disabled(true)
-                .disabled_style(picker.nav_disabled_style);
-        } else if let Some(cb) = picker.on_prev_month.clone() {
-            prev_button = prev_button.on_click(Callback::new(move |_: MouseEvent| cb.emit(())));
-        } else {
-            prev_button = prev_button
-                .disabled(true)
-                .disabled_style(picker.nav_disabled_style);
-        }
-
-        if !picker.disabled {
-            if let Some(cb) = picker.on_next_month.clone() {
-                next_button = next_button.on_click(Callback::new(move |_: MouseEvent| cb.emit(())));
-            } else {
-                next_button = next_button
-                    .disabled(true)
-                    .disabled_style(picker.nav_disabled_style);
-            }
-        }
-
+        let heading = format!("{} {}", picker.locale.months[(month - 1) as usize], year);
         let header = HStack::new()
             .gap(1)
             .height(Length::Px(1))
-            .child(prev_button)
-            .child(Center::new().child(Text::new(header_label).style(picker.header_style)))
-            .child(next_button);
+            .child(picker.nav(selected, false))
+            .child(
+                Center::new().child(
+                    Text::new(heading.clone())
+                        .style(picker.header_style)
+                        .overflow(Overflow::Ellipsis),
+                ),
+            )
+            .child(picker.nav(selected, true));
 
-        let days_header = HStack::new()
-            .gap(1)
-            .height(Length::Px(1))
-            .child(
-                Text::new("Su")
+        let offset = picker.locale.start as usize;
+        let mut weekdays = HStack::new().gap(1).height(Length::Px(1));
+        let width = picker
+            .locale
+            .weekdays
+            .iter()
+            .map(|name| name.width())
+            .max()
+            .unwrap_or(2)
+            .clamp(2, u16::MAX as usize) as u16;
+        let mut width = picker.weekday_width.unwrap_or(width);
+        if let Length::Px(total) = picker.width {
+            let frame = picker.padding.horizontal().saturating_add(if picker.border { 2 } else { 0 });
+            let available = total.saturating_sub(frame).saturating_sub(6);
+            width = width.min((available / 7).max(2));
+        }
+        for i in 0..7 {
+            let label = picker.locale.weekdays[(i + offset) % 7].clone();
+            weekdays = weekdays.child(
+                Text::new(label)
                     .style(picker.weekday_style)
-                    .width(Length::Px(2)),
-            )
-            .child(
-                Text::new("Mo")
-                    .style(picker.weekday_style)
-                    .width(Length::Px(2)),
-            )
-            .child(
-                Text::new("Tu")
-                    .style(picker.weekday_style)
-                    .width(Length::Px(2)),
-            )
-            .child(
-                Text::new("We")
-                    .style(picker.weekday_style)
-                    .width(Length::Px(2)),
-            )
-            .child(
-                Text::new("Th")
-                    .style(picker.weekday_style)
-                    .width(Length::Px(2)),
-            )
-            .child(
-                Text::new("Fr")
-                    .style(picker.weekday_style)
-                    .width(Length::Px(2)),
-            )
-            .child(
-                Text::new("Sa")
-                    .style(picker.weekday_style)
-                    .width(Length::Px(2)),
+                    .overflow(Overflow::Ellipsis)
+                    .width(Length::Px(width)),
             );
+        }
 
-        let first_weekday = weekday(year, month, 1) as usize;
-        let days_in_current_month = days_in_month(year, month);
-        let (prev_year, prev_month_val) = prev_month(year, month);
-        let days_in_prev = days_in_month(prev_year, prev_month_val);
-
+        let first = (weekday(year, month, 1) as usize + 7 - offset) % 7;
         let mut calendar = VStack::new().gap(0).height(Length::Auto);
-        let mut day_counter = 1u32;
-        let mut next_day = 1u32;
-
         for week in 0..6 {
             let mut row = HStack::new().gap(1).height(Length::Px(1));
-            for weekday_idx in 0..7 {
-                let cell_index = week * 7 + weekday_idx;
-
-                if cell_index < first_weekday {
-                    if picker.show_outside_days {
-                        let day_val = days_in_prev - (first_weekday as u32 - cell_index as u32) + 1;
-                        let label = format!("{:>2}", day_val);
-                        let cell = Text::new(label)
-                            .style(picker.outside_month_style)
-                            .width(Length::Px(2));
-                        row = row.child(cell);
-                    } else {
-                        row = row.child(Text::new("  ").width(Length::Px(2)));
-                    }
-                    continue;
-                }
-
-                if day_counter <= days_in_current_month {
-                    let is_selected = day_counter == day;
-                    let label = format!("{:>2}", day_counter);
-                    let cell_event = DateEvent {
+            for column in 0..7 {
+                let delta = week * 7 + column - first as i32;
+                let cell = if (0..count as i32).contains(&delta) {
+                    let date = DateEvent {
                         year,
                         month,
-                        day: day_counter,
+                        day: delta as u32 + 1,
                     };
-                    let mut button = Button::filled(label)
-                        .padding(0)
-                        .width(Length::Px(2))
-                        .style(if is_selected {
-                            picker.selected_style
-                        } else {
-                            picker.day_style
-                        })
-                        .hover_style_slot(picker.day_hover_style)
-                        // Only the selected day is focusable so arrow-driven
-                        // selection can reclaim focus via `focus_key`.
-                        .focusable(picker.focusable && is_selected && !picker.disabled)
-                        .tab_stop(picker.tab_stop && is_selected && !picker.disabled);
-
-                    if is_selected {
-                        if let Some(cb) = picker.on_focus.clone() {
-                            button = button.on_focus(Callback::new(move |_| cb.emit(cell_event)));
-                        }
-                        if let Some(cb) = picker.on_blur.clone() {
-                            button = button.on_blur(Callback::new(move |_| cb.emit(cell_event)));
-                        }
-                    }
-
-                    if picker.disabled {
-                        button = button.disabled(true).disabled_style(picker.disabled_style);
-                    } else if let Some(cb) = picker.on_select.clone() {
-                        let event = cell_event;
-                        button =
-                            button.on_click(Callback::new(move |_: MouseEvent| cb.emit(event)));
-                    } else {
-                        button = button.disabled(true).disabled_style(picker.day_style);
-                    }
-
-                    if is_selected && !picker.disabled {
-                        let on_select = picker.on_select.clone();
-                        let on_prev = picker.on_prev_month.clone();
-                        let on_next = picker.on_next_month.clone();
-                        let caller_on_key = picker.on_key.clone();
-                        button = button.on_key(KeyHandler::new(move |key: KeyEvent| {
-                            if caller_on_key
-                                .as_ref()
-                                .is_some_and(|handler| handler.handle(key))
-                            {
-                                return true;
-                            }
-                            handle_datepicker_key(
-                                key, year, month, day, &on_select, &on_prev, &on_next,
-                            )
-                        }));
-                    }
-
-                    let cell: Element = if is_selected {
-                        button.key(focus_key.clone())
-                    } else {
-                        button.into()
-                    };
-                    row = row.child(cell);
-                    day_counter = day_counter.saturating_add(1);
-                } else if picker.show_outside_days {
-                    let label = format!("{:>2}", next_day);
-                    let cell = Text::new(label)
-                        .style(picker.outside_month_style)
-                        .width(Length::Px(2));
-                    row = row.child(cell);
-                    next_day = next_day.saturating_add(1);
+                    picker.cell(date, selected, active, width, &focus_key)
                 } else {
-                    row = row.child(Text::new("  ").width(Length::Px(2)));
-                }
+                    let label = if picker.show_outside_days {
+                        let (_, _, day) = shift_day(year, month, 1, delta);
+                        format!("{day:>2}")
+                    } else {
+                        "  ".to_owned()
+                    };
+                    Text::new(label)
+                        .style(picker.outside_month_style)
+                        .width(Length::Px(width))
+                        .into()
+                };
+                row = row.child(cell);
             }
             calendar = calendar.child(row);
         }
-
         let content = VStack::new()
             .gap(1)
             .child(header)
-            .child(days_header)
+            .child(weekdays)
             .child(calendar);
-
         let mut frame = Frame::new()
             .border(picker.border)
             .border_style(picker.border_style)
@@ -589,115 +629,13 @@ impl From<DatePicker> for Element {
             .child(content)
             .width(picker.width)
             .height(picker.height);
-
-        if let Some(title) = picker.title.clone() {
+        let name = picker.title.clone().unwrap_or_else(|| heading.into());
+        if let Some(title) = picker.title {
             frame = frame
                 .titles(BorderLabels::new().left(FrameLabel::new(title).style(picker.title_style)));
         }
-
-        frame.into()
+        Element::from(frame)
+            .semantic_role(SemanticRole::Group)
+            .semantic_name(name)
     }
-}
-
-fn handle_datepicker_key(
-    key: KeyEvent,
-    year: i32,
-    month: u32,
-    day: u32,
-    on_select: &Option<Callback<DateEvent>>,
-    on_prev: &Option<Callback<()>>,
-    on_next: &Option<Callback<()>>,
-) -> bool {
-    if key.mods.ctrl || key.mods.alt || key.mods.super_key {
-        return false;
-    }
-
-    match key.code {
-        KeyCode::Left => {
-            emit_day_delta(year, month, day, -1, on_select);
-            true
-        }
-        KeyCode::Right => {
-            emit_day_delta(year, month, day, 1, on_select);
-            true
-        }
-        KeyCode::Up => {
-            emit_day_delta(year, month, day, -7, on_select);
-            true
-        }
-        KeyCode::Down => {
-            emit_day_delta(year, month, day, 7, on_select);
-            true
-        }
-        KeyCode::PageUp => {
-            let (y, m) = prev_month(year, month);
-            let d = day.min(days_in_month(y, m));
-            if let Some(cb) = on_select {
-                cb.emit(DateEvent {
-                    year: y,
-                    month: m,
-                    day: d,
-                });
-            } else if let Some(cb) = on_prev {
-                cb.emit(());
-            }
-            true
-        }
-        KeyCode::PageDown => {
-            let (y, m) = next_month(year, month);
-            let d = day.min(days_in_month(y, m));
-            if let Some(cb) = on_select {
-                cb.emit(DateEvent {
-                    year: y,
-                    month: m,
-                    day: d,
-                });
-            } else if let Some(cb) = on_next {
-                cb.emit(());
-            }
-            true
-        }
-        KeyCode::Home => {
-            if let Some(cb) = on_select {
-                cb.emit(DateEvent {
-                    year,
-                    month,
-                    day: 1,
-                });
-            }
-            true
-        }
-        KeyCode::End => {
-            if let Some(cb) = on_select {
-                cb.emit(DateEvent {
-                    year,
-                    month,
-                    day: days_in_month(year, month),
-                });
-            }
-            true
-        }
-        _ => false,
-    }
-}
-
-fn emit_day_delta(
-    year: i32,
-    month: u32,
-    day: u32,
-    delta: i32,
-    on_select: &Option<Callback<DateEvent>>,
-) {
-    let Some(cb) = on_select else {
-        return;
-    };
-    let (y, m, d) = shift_day(year, month, day, delta);
-    if y == year && m == month && d == day {
-        return;
-    }
-    cb.emit(DateEvent {
-        year: y,
-        month: m,
-        day: d,
-    });
 }

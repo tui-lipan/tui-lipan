@@ -1729,8 +1729,16 @@ Calendar-based date selection.
 |------|------|-------------|
 | `year` | `i32` | Current year |
 | `month` | `u32` | Current month (1–12) |
-| `day` | `Option<u32>` | Selected day |
-| `title` | `String` | Calendar title |
+| `day` | `u32` | Selected day, clamped to the displayed month |
+| `date` | `DateEvent` | Set year, month and day together |
+| `locale` | `CalendarLocale` | Month names, weekday labels, week start and month navigation names |
+| `week_start` | `Weekday` | Override the current locale's first column |
+| `weekday_width` | `u16` | Uniform cell width, at least two columns. Defaults to the widest weekday label. Explicit picker width caps this to fit seven cells. |
+| `min_date` / `max_date` | `DateEvent` | Inclusive endpoint limits |
+| `disabled_day` | `Fn(DateEvent) -> bool` | Exclude dates from both pointer and keyboard selection |
+| `day_button` | `Fn(DateEvent, Button) -> Button` | Customize day rendering before the picker sets size and event routing |
+| `title` | `Option<impl Into<Arc<str>>>` | Calendar title |
+| `title_style` | `Style` | Border title style |
 | `show_outside_days` | `bool` | Show days from adjacent months |
 | `border` | `bool` | Draw border (default: `false`) |
 | `border_style` | `BorderStyle` | Border appearance |
@@ -1757,17 +1765,23 @@ Calendar-based date selection.
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
 | `on_select` | `Callback<DateEvent>` | Day selected (year, month, day) |
-| `on_prev_month` | `Callback<()>` | Previous month navigation (header buttons; also PageUp/PageDown when `on_select` is unset) |
-| `on_next_month` | `Callback<()>` | Next month navigation (header buttons; also PageUp/PageDown when `on_select` is unset) |
+| `on_prev_month` / `on_next_month` | `Callback<()>` | Optional header button handlers. Otherwise the button proposes a valid date through `on_select`. |
 
-Roving focus (WAI-ARIA calendar grid): only the selected day is focusable and a
-tab stop. Other in-month days remain mouse-activatable but are not focusable, so
-Tab cannot walk cell-by-cell. Month nav buttons are mouse-only (not focusable).
-Keyboard: Left/Right ±1 day, Up/Down ±7 days (via `on_select`, including across
-months), PageUp/PageDown move a month with the day clamped to that month's
-length (prefer `on_select` so year/month/day stay coherent; otherwise the month
-callbacks — clamp `day` in the app if you only wire those), Home/End → first /
-last day of the **month** (picker-oriented; the ARIA grid pattern uses week
-bounds). The default `focus_key` is derived from `title` when set so titled
-pickers do not collide; override for untitled duplicates. The key must stay
-stable across month changes.
+Build a date with `DateEvent::new(2028, 2, 29)`. Invalid dates return `None`.
+Supply `CalendarLocale::new(months, weekdays)` with twelve names starting with
+January and seven labels starting with Sunday. The first displayed column
+comes from `week_start`. Set `navigation_labels(previous, next)` to translate
+the accessible names of month buttons. English and Sunday-first remain the
+defaults. The day buttons expose a full date name and the selected state.
+
+Use `on_select` to update the controlled date. The selected day is one Tab
+stop. If it becomes disabled, focus enters on the nearest enabled day in
+that month while the selected date remains visible. Give repeated pickers
+distinct stable `focus_key` values. The default derives from `title`.
+
+Left/Right move one day and Up/Down one week. A disabled target advances in
+the same direction for up to another 31 days. PageUp/PageDown and the header
+buttons target the adjacent month, choosing the nearest enabled day to the
+current day number. A fully disabled adjacent month blocks that move.
+Home/End select the first or last enabled day of this month. Apply the same
+bounds and exclusions in any custom header handlers.
