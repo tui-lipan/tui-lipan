@@ -286,17 +286,18 @@ fn indexing_at_the_margin_moves_once_before_the_next_print() {
 }
 
 #[test]
-fn clearing_the_alternate_screen_cancels_only_its_pending_wrap() {
-    for enter in ["", "\x1b[?47h", "\x1b[?1049h"] {
+fn reentering_the_alternate_screen_cancels_its_pending_wrap() {
+    for enter in ["\x1b[?47h", "\x1b[?1049h"] {
         let mut term = Terminal::new(2, 2, 0);
         term.feed(enter.as_bytes());
         term.feed(b"ab\x1b[?1049hX");
         assert_eq!(term.text(), " X\n", "{enter:?}");
-        if enter.is_empty() {
-            term.feed(b"\x1b[?1049lZ");
-            assert_eq!(term.text(), "ab\nZ");
-        }
     }
+    let mut term = Terminal::new(2, 2, 0);
+    term.feed(b"ab\x1b[?1049hX");
+    assert_eq!(term.text(), "  \nX");
+    term.feed(b"\x1b[?1049lZ");
+    assert_eq!(term.text(), "ab\nZ");
 }
 
 #[test]

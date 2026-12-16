@@ -551,35 +551,8 @@ pub fn write_cursor<E: TerminalEngine, W: Write>(
                 false,
                 line.wrapped(),
             )?;
-            // IND and RI preserve the pending advance in Native. If a
-            // width-changing glyph straddles the margin, use an adjacent
-            // row instead of corrupting the glyph by printing it again.
-            if !placed
-                && let Some(s) = &state
-                && s.margins.contains(&y)
-            {
-                for (other, motion) in [(y.wrapping_sub(1), b"\x1bD"), (y + 1, b"\x1bM")] {
-                    if !s.margins.contains(&other) {
-                        continue;
-                    }
-                    let line = engine.row(history + other);
-                    if write_pending(
-                        writer,
-                        line.cells(),
-                        other - top + 1,
-                        x,
-                        modes,
-                        tabs,
-                        false,
-                        false,
-                        line.wrapped(),
-                    )? {
-                        writer.write_all(motion)?;
-                        placed = true;
-                        break;
-                    }
-                }
-            }
+            // Indexing from another row cancels pending wrap. If even
+            // a cluster redraw is unsafe, restore it via DECRSPS below.
             if !placed {
                 let prev_leading = prev_row_has_leading_spacer(engine, history, y);
                 placed = write_pending(
