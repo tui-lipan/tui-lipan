@@ -582,7 +582,7 @@ pub(crate) enum ElementKind {
     /// Slider.
     Slider(Box<crate::widgets::common::number::Numeric<crate::widgets::Slider>>),
     /// Loading spinner.
-    Spinner(Spinner),
+    Spinner(Spinner<crate::SpinnerFrames>),
     /// Resizable splitter container.
     Splitter(Splitter),
     /// Read-only rich text document viewer.

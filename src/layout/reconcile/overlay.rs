@@ -149,9 +149,10 @@ pub(crate) fn reconcile_portal(
     focus: Option<&FocusContext>,
     overlay_state: &mut OverlayState,
 ) -> NodeId {
+    let recipe = portal.animation.as_ref().filter(|_| tree.motion.full());
     let old_children = {
         let node = tree.node_mut(id);
-        let animation = match (&node.kind, &portal.animation) {
+        let animation = match (&node.kind, recipe) {
             (NodeKind::Portal(existing), Some(recipe)) => {
                 let mut state = existing.animation.clone().unwrap_or_else(|| {
                     crate::animation::VisibilityAnimationState::new(recipe.clone())

@@ -208,7 +208,7 @@ pub use crate::mockup::Mockup;
 
 pub use crate::animation::{
     AnimationHandle, CubicBezier, CubicBezierCoordinate, CubicBezierError, Easing, ExitAnimation,
-    ExitQueue, ExitTransfer, Transition, TransitionConfig, VisibilityAnimation,
+    ExitQueue, ExitTransfer, MotionPreference, Transition, TransitionConfig, VisibilityAnimation,
     VisibilityAnimationContext, VisibilityAnimationPhase,
 };
 pub use crate::automation::{
@@ -345,9 +345,7 @@ pub use crate::widgets::{
     SequenceDiagram, SequenceDiagramTheme, SequenceDiagramVariant, SequenceItemEvent,
     SequenceItemPath, SequenceMessage, SequenceStep, Slider, Spacer, Sparkline,
     SparklineAggregation, SparklineBarsPreset, SparklineLineGlyphs, SparklineLinePreset,
-    SparklineVariant, SparklineZeroPolicy, Spinner, SpinnerSpeed, SpinnerStyle, Splitter,
-    SplitterHandleMode, SplitterPaneLimits, SplitterResizeEvent, StateDiagram, StateDiagramTheme,
-    StateKind, StateNodeEvent, StateSpec, StateTransition, StatusBar, StatusBarItemSize, Tab,
+    SparklineVariant, SparklineZeroPolicy, Spinner, SpinnerSpeed, SpinnerStyle, Splitter, SplitterHandleMode, SplitterPaneLimits, SplitterResizeEvent, StateDiagram, StateDiagramTheme, StateKind, StateNodeEvent, StateSpec, StateTransition, StatusBar, StatusBarItemSize, Tab, SpinnerFrames,
     TabEdge, TabVariant, Table, TableCell, TableDisclosureState, TableEvent, TableRow,
     TableRowRole, TableRowSeparators, Tabs, TabsEvent, TabsOverflow, TerminalGraphicsMetrics, Text,
     TextArea, TextAreaClipboardTransform, TextAreaClipboardTransformEvent, TextAreaColorInput,

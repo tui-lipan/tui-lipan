@@ -2046,7 +2046,7 @@ fn render_node(
         NodeKind::Spinner(node) => {
             render_spinner(
                 state.f,
-                node.spinner_style,
+                &node.spinner_style,
                 rect,
                 rrect,
                 SpinnerRenderCtx {

@@ -6682,6 +6682,209 @@ mod tests {
     }
 
     #[test]
+    fn motion_preference_snaps_scroll_targets_and_wheel_input() {
+        for motion in [
+            crate::MotionPreference::Reduced,
+            crate::MotionPreference::Off,
+        ] {
+            let backend = TestBackend::new_with_app_and_viewport(
+                crate::App::new().motion(motion),
+                AdvanceSmoothScrollHarness,
+                (),
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 40,
+                    h: 4,
+                },
+            );
+            assert_eq!(document_offset_by_key(&backend, "smooth-scroll"), 6);
+            assert!(!backend.runner.core.tree.has_animated_scrolls());
+
+            let view = crate::Mockup::new(|| {
+                VStack::new()
+                    .child(
+                        ScrollView::new()
+                            .height(Length::Px(4))
+                            .border(false)
+                            .show_scroll_indicators(false)
+                            .scroll_to_bottom()
+                            .scroll_behavior(crate::ScrollBehavior::smooth_adaptive())
+                            .smooth_wheel_scroll(true)
+                            .children((0..20).map(|i| Text::new(format!("row {i}")).into()))
+                            .key("scroll"),
+                    )
+                    .child(
+                        TextArea::new("zero\none\ntwo\nthree\nfour\nfive\nsix")
+                            .height(Length::Px(3))
+                            .border(false)
+                            .scroll_to_line(6)
+                            .scroll_transition(TransitionConfig::default()),
+                    )
+                    .into()
+            });
+            let mut backend = TestBackend::new_with_app(crate::App::new().motion(motion), view, ());
+            assert_eq!(scroll_offset_by_key(&backend, "scroll"), 16);
+            assert!(backend.capture_frame().plain_text().contains("six"));
+            assert!(
+                backend
+                    .send_mouse(MouseEvent {
+                        x: 1,
+                        y: 1,
+                        kind: MouseKind::ScrollUp,
+                        mods: KeyMods::default()
+                    })
+                    .unwrap()
+            );
+            let offset = scroll_offset_by_key(&backend, "scroll");
+            assert!(offset < 16);
+            assert!(!backend.runner.core.tree.has_animated_scrolls());
+            backend.advance_frame(Duration::from_millis(50));
+            assert_eq!(scroll_offset_by_key(&backend, "scroll"), offset);
+        }
+    }
+
+    #[test]
+    fn motion_preference_settles_exits_and_notifies_once() {
+        for motion in [
+            crate::MotionPreference::Reduced,
+            crate::MotionPreference::Off,
+        ] {
+            let visible = Rc::new(Cell::new(true));
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let component = {
+                let visible = visible.clone();
+                let events = events.clone();
+                crate::Mockup::new(move || {
+                    let event = |name| {
+                        let events = events.clone();
+                        Callback::new(move |()| events.borrow_mut().push(name))
+                    };
+                    let open = visible.get();
+                    let mut stack = VStack::new();
+                    if open {
+                        stack = stack.child(
+                            Animated::new(Text::new("retained"))
+                                .auto_exit(500)
+                                .key("retained"),
+                        );
+                    }
+                    stack
+                        .child(
+                            Animated::new(Text::new("details"))
+                                .visibility(open, crate::VisibilityAnimation::new())
+                                .collapse_visibility(true)
+                                .key("details"),
+                        )
+                        .child(
+                            Animated::new(Text::new("manual"))
+                                .exit(open, 500)
+                                .on_exit_complete(event("exit"))
+                                .on_opacity_transition_end(event("opacity"))
+                                .key("manual"),
+                        )
+                        .child(
+                            Animated::new(Text::new("end"))
+                                .position_transition(true)
+                                .size_transition(true)
+                                .on_position_transition_end(event("position"))
+                                .key("end"),
+                        )
+                        .into()
+                })
+            };
+            let mut backend =
+                TestBackend::new_with_app(crate::App::new().motion(motion), component, ());
+            assert!(backend.capture_frame().plain_text().contains("details"));
+            assert!(events.borrow().is_empty(), "a visible mount is not an exit");
+            visible.set(false);
+            backend.render();
+            assert_eq!(rect_by_key(&backend, "end").y, 0);
+            assert!(backend.rect_of_key(&Key::from("retained")).is_none());
+            assert!(!backend.runner.core.tree.has_animated_widgets());
+            backend.advance(Duration::from_secs(1));
+            backend.render();
+            let mut observed = events.borrow().clone();
+            observed.sort();
+            assert_eq!(observed, ["exit", "opacity", "position"]);
+        }
+    }
+
+    #[test]
+    fn motion_preference_limits_fades_and_freezes_the_render_clock_only() {
+        for motion in [
+            crate::MotionPreference::Reduced,
+            crate::MotionPreference::Off,
+        ] {
+            let mut backend = TestBackend::new_with_app(
+                crate::App::new().motion(motion),
+                AdvanceTransitionsHarness,
+                (),
+            );
+            backend.dispatch(AdvanceTransitionsMessage::Start).unwrap();
+            assert_eq!(
+                backend.runner.core.tree.has_animated_widgets(),
+                motion == crate::MotionPreference::Reduced
+            );
+            backend.advance(Duration::from_millis(100));
+            assert!(!backend.runner.core.tree.has_animated_widgets());
+            assert_eq!(
+                backend.runner.core.ctx.elapsed(),
+                Duration::from_millis(100)
+            );
+            let text = backend.capture_frame().plain_text();
+            assert!(
+                text.contains("property") && !text.contains("animated"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn motion_preference_preserves_custom_spinner_labels_and_busy_semantics() {
+        use crate::session::OperationHost;
+        for motion in [
+            crate::MotionPreference::Reduced,
+            crate::MotionPreference::Off,
+        ] {
+            let view = crate::Mockup::new(|| {
+                VStack::new()
+                    .child(
+                        Spinner::new()
+                            .frames([".", "界界"])
+                            .label("Sync")
+                            .key("sync"),
+                    )
+                    .child(Spinner::new().frames(["a", "b"]).frame(3).label("Manual"))
+                    .child(
+                        Text::new("abcdefgh")
+                            .width(Length::Px(4))
+                            .overflow(crate::Overflow::Ellipsis)
+                            .marquee(true),
+                    )
+                    .into()
+            });
+            let mut backend = TestBackend::new_with_app(crate::App::new().motion(motion), view, ());
+            assert_eq!(rect_by_key(&backend, "sync").w, 9);
+            let before = backend.capture_frame().plain_text();
+            assert!(
+                before.contains(".    Sync")
+                    && before.contains("b Manual")
+                    && before.contains("abc…"),
+                "{before}"
+            );
+            backend.advance(Duration::from_secs(3));
+            assert_eq!(before, backend.capture_frame().plain_text());
+            assert!(
+                backend
+                    .semantics()
+                    .nodes()
+                    .any(|node| node.busy && node.name.as_deref() == Some("Sync"))
+            );
+        }
+    }
+
+    #[test]
     fn advance_ticks_smooth_scrolls() {
         let mut backend = TestBackend::new(AdvanceSmoothScrollHarness);
         backend.set_viewport(Rect {

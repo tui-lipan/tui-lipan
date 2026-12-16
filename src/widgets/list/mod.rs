@@ -10,7 +10,7 @@ use crate::core::event::{KeyEvent, MouseEvent};
 use crate::style::{BorderStyle, Length, Padding, Paint, ScrollbarConfig, Span, Style, StyleSlot};
 use unicode_width::UnicodeWidthStr;
 
-use super::{Spinner, SpinnerSpeed, SpinnerStyle};
+use super::{Spinner, SpinnerFrames, SpinnerSpeed};
 use crate::core::event::KeyCode;
 use crate::widgets::scroll::{
     ScrollAction, ScrollKeymap, has_command_modifier, scroll_action_from_key,
@@ -487,14 +487,14 @@ pub(crate) enum ListItemStatusKind {
 /// Keep the two styles out of the four optional slots in every ListItem.
 /// Wrapped rows share them while their animation frames advance independently.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ListSpinnerStyles {
+pub(crate) struct ListSpinnerFramess {
     pub glyph: Style,
     pub label: Style,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ListItemSpinnerSlot {
-    pub spinner_style: SpinnerStyle,
+    pub spinner_style: SpinnerFrames,
     pub speed: SpinnerSpeed,
     pub frame: usize,
     pub auto_frame: bool,
@@ -502,16 +502,16 @@ pub(crate) struct ListItemSpinnerSlot {
     pub gap: u16,
     /// Blank cells before the glyph, so a 1-cell frame can match text markers like `" ●"`.
     pub leading: u16,
-    pub styles: Option<Arc<ListSpinnerStyles>>,
+    pub styles: Option<Arc<ListSpinnerFramess>>,
     /// Keep semantic foregrounds when the row selection supplies its own colour.
     pub preserve_foreground: bool,
 }
 
 impl ListItemSpinnerSlot {
     /// Build a spinner slot from a public [`Spinner`].
-    pub(crate) fn from_spinner(spinner: Spinner) -> Self {
+    pub(crate) fn from_spinner(spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         Self {
-            spinner_style: spinner.spinner_style,
+            spinner_style: spinner.spinner_style.into(),
             speed: spinner.speed,
             frame: spinner.frame.unwrap_or(0),
             auto_frame: spinner.frame.is_none(),
@@ -519,7 +519,7 @@ impl ListItemSpinnerSlot {
             gap: spinner.gap,
             leading: 0,
             styles: (!spinner.style.is_empty() || !spinner.label_style.is_empty()).then(|| {
-                Arc::new(ListSpinnerStyles {
+                Arc::new(ListSpinnerFramess {
                     glyph: spinner.style,
                     label: spinner.label_style,
                 })
@@ -578,7 +578,7 @@ impl ListItemGutter {
     }
 
     /// Create a spinner gutter.
-    pub fn spinner(spinner: Spinner) -> Self {
+    pub fn spinner(spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         spinner.into()
     }
 
@@ -615,8 +615,8 @@ impl ListItemGutter {
     }
 }
 
-impl From<Spinner> for ListItemGutter {
-    fn from(spinner: Spinner) -> Self {
+impl<S: Into<SpinnerFrames>> From<Spinner<S>> for ListItemGutter {
+    fn from(spinner: Spinner<S>) -> Self {
         Self {
             kind: ListItemGutterKind::Spinner(ListItemSpinnerSlot::from_spinner(spinner)),
         }
@@ -637,7 +637,7 @@ impl ListItemStatus {
     }
 
     /// Create an animated spinner status symbol.
-    pub fn spinner(spinner: Spinner) -> Self {
+    pub fn spinner(spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         spinner.into()
     }
 
@@ -664,8 +664,8 @@ impl ListItemStatus {
     }
 }
 
-impl From<Spinner> for ListItemStatus {
-    fn from(mut spinner: Spinner) -> Self {
+impl<S: Into<SpinnerFrames>> From<Spinner<S>> for ListItemStatus {
+    fn from(mut spinner: Spinner<S>) -> Self {
         // Only the glyph belongs in the status column.
         spinner.label = None;
         spinner.gap = 0;
@@ -876,7 +876,7 @@ impl ListItemLine {
     /// [`ListItemLine::description_spinner_position`]); it never mixes into the
     /// description spans, so description truncation and wrapping stay stable while it
     /// animates. Leaving [`Spinner::frame`] unset lets the runtime animate it.
-    pub fn description_spinner(mut self, spinner: Spinner) -> Self {
+    pub fn description_spinner(mut self, spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         self.description_spinner = Some(ListItemSpinnerSlot::from_spinner(spinner));
         self
     }
@@ -892,7 +892,7 @@ impl ListItemLine {
     ///
     /// Like [`ListItemLine::description_spinner`], the spinner keeps its own reserved
     /// cells, so label truncation stays stable while it animates.
-    pub fn label_spinner(mut self, spinner: Spinner) -> Self {
+    pub fn label_spinner(mut self, spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         self.label_spinner = Some(ListItemSpinnerSlot::from_spinner(spinner));
         self
     }
@@ -1181,7 +1181,7 @@ impl ListItem {
     ///     .description("building")
     ///     .description_spinner(Spinner::new());
     /// ```
-    pub fn description_spinner(mut self, spinner: Spinner) -> Self {
+    pub fn description_spinner(mut self, spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         self.description_spinner = Some(ListItemSpinnerSlot::from_spinner(spinner));
         self
     }
@@ -1208,7 +1208,7 @@ impl ListItem {
     ///     .label_spinner(Spinner::new())
     ///     .label_spinner_position(ListSymbolPosition::Right);
     /// ```
-    pub fn label_spinner(mut self, spinner: Spinner) -> Self {
+    pub fn label_spinner(mut self, spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         self.label_spinner = Some(ListItemSpinnerSlot::from_spinner(spinner));
         self
     }
@@ -1254,7 +1254,7 @@ impl ListItem {
     }
 
     /// Set an animated per-row status spinner.
-    pub fn status_spinner(self, spinner: Spinner) -> Self {
+    pub fn status_spinner(self, spinner: Spinner<impl Into<SpinnerFrames>>) -> Self {
         self.status(ListItemStatus::spinner(spinner))
     }
 

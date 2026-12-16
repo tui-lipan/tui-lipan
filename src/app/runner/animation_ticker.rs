@@ -51,7 +51,8 @@ impl<C: Component> AppRunner<C> {
     /// Only software-blinking carets need paint ticks. Static carets never schedule them, nor does
     /// one an input method composes at: it stays lit, with the preedit drawn from it.
     pub(super) fn caret_blinks(&self) -> bool {
-        self.focus.window_focused
+        self.core.tree.motion.full()
+            && self.focus.window_focused
             && self.focused_preedit().is_none()
             && crate::app::caret::focused_caret(&self.core.tree, self.focus.focused, None)
                 .is_some_and(|caret| caret.framework_blinks && caret.blinking)
@@ -133,6 +134,9 @@ impl<C: Component> AppRunner<C> {
 
     fn overlay_deadline(&self) -> Option<Instant> {
         let overlay_manager = self.core.overlay_manager.borrow();
+        if !overlay_manager.motion.full() {
+            return overlay_manager.next_expiration();
+        }
         if overlay_manager.entries().is_empty() {
             return None;
         }
@@ -423,12 +427,10 @@ impl<C: Component> AppRunner<C> {
             }
         }
 
-        let overlay_interval = {
-            let overlay_manager = self.core.overlay_manager.borrow();
-            overlay_tick_interval(&overlay_manager)
-        };
-
-        if self.clock_elapsed(self.animation.last_overlay_tick) >= overlay_interval {
+        if self
+            .overlay_deadline()
+            .is_some_and(|due| due <= self.clock_now())
+        {
             let tick_result = self
                 .core
                 .overlay_manager

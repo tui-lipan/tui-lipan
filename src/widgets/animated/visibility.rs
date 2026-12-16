@@ -127,6 +127,11 @@ fn sync_visibility_layout(tree: &NodeTree, element: &Element, old: Option<NodeId
     {
         return layout.take_dirty();
     }
+    if !tree.motion.full() {
+        layout.set_progress(f32::from(*visible));
+        layout.take_dirty();
+        return true;
+    }
     let mut state = existing
         .and_then(|node| node.visibility.clone())
         .unwrap_or_else(|| {

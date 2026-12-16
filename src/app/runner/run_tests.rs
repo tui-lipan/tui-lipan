@@ -1852,7 +1852,7 @@ fn procedural_spinners_animate_even_when_their_fallback_glyphs_are_identical() {
         let NodeKind::Spinner(node) = &mut runner.core.tree.node_mut(id).kind else {
             panic!("spinner")
         };
-        node.spinner_style = style;
+        node.spinner_style = style.into();
         runner.animation.spinner_frame = 1;
         assert!(!runner.update_spinner_frames());
         runner.animation.spinner_frame = 2;
@@ -14761,6 +14761,35 @@ fn closing_modal_runner() -> AppRunner<ClosingModalHost> {
     );
     closing_modal_send(&mut runner, &link, false);
     runner
+}
+
+#[test]
+fn motion_preference_releases_the_modal_and_restores_focus_in_the_closing_frame() {
+    for motion in [
+        crate::MotionPreference::Reduced,
+        crate::MotionPreference::Off,
+    ] {
+        let link = Rc::new(RefCell::new(None));
+        let host = ClosingModalHost { link: link.clone() };
+        let mut runner = AppRunner::new(App::new().motion(motion), host, ());
+        runner.start_off_screen(CLOSING_MODAL_VIEWPORT);
+        runner.set_focus(closing_modal_node(&runner, "before"));
+        closing_modal_send(&mut runner, &link, true);
+        assert_eq!(
+            closing_modal_focused_key(&runner).as_deref(),
+            Some("inside")
+        );
+        closing_modal_send(&mut runner, &link, false);
+        assert_eq!(
+            closing_modal_focused_key(&runner).as_deref(),
+            Some("before")
+        );
+        assert!(runner.core.tree.overlay_roots().is_empty());
+        assert!(!runner.core.tree.has_animated_widgets());
+        runner.set_focus(closing_modal_node(&runner, "after"));
+        finish_closing_modal(&mut runner);
+        assert_eq!(closing_modal_focused_key(&runner).as_deref(), Some("after"));
+    }
 }
 
 fn finish_closing_modal(runner: &mut AppRunner<ClosingModalHost>) {

@@ -31,7 +31,7 @@ use crate::widgets::list::{
     item_symbol_width_for_reserved, item_uses_gutter, max_numbered_prefix_width_for_items,
     reserved_gutter_width_for_items, reserved_symbol_width_for_items,
 };
-use crate::widgets::{ListItem, ListSymbolPosition, ListTruncation, SpinnerStyle};
+use crate::widgets::{ListItem, ListSymbolPosition, ListTruncation, SpinnerFrames};
 
 /// Separate tree chrome from the label so a left spinner follows the guides.
 fn split_label_prefix(spans: Vec<Span<'_>>, mut width: usize) -> (Vec<Span<'_>>, Vec<Span<'_>>) {
@@ -216,7 +216,7 @@ fn auxiliary_row_override(mut style: Style, preserve_foreground: bool) -> Style 
 }
 
 struct SpinnerSlotDraw {
-    spinner_style: SpinnerStyle,
+    spinner_style: SpinnerFrames,
     frame: usize,
     label: Option<std::sync::Arc<str>>,
     gap: u16,
@@ -403,7 +403,7 @@ fn push_gutter_spans<'v, 's>(
                 contrast_policy,
             );
             spinner_draws.push(SpinnerSlotDraw {
-                spinner_style: spinner.spinner_style,
+                spinner_style: spinner.spinner_style.clone(),
                 frame: spinner.frame,
                 label: spinner.label.clone(),
                 gap: spinner.gap,
@@ -498,7 +498,7 @@ fn push_line_spinner_draw(
         contrast_policy,
     );
     spinner_draws.push(SpinnerSlotDraw {
-        spinner_style: spinner.spinner_style,
+        spinner_style: spinner.spinner_style.clone(),
         frame: spinner.frame,
         label: spinner.label.clone(),
         gap: spinner.gap,
@@ -580,7 +580,7 @@ fn push_status_symbol_spans<'v, 's>(
                 contrast_policy,
             );
             spinner_draws.push(SpinnerSlotDraw {
-                spinner_style: spinner.spinner_style,
+                spinner_style: spinner.spinner_style.clone(),
                 frame: spinner.frame,
                 label: None,
                 gap: 0,
@@ -1606,7 +1606,7 @@ pub(crate) fn render_list(params: ListRenderParams<'_, '_, '_>) {
     for draw in spinner_draws {
         render_spinner(
             f,
-            draw.spinner_style,
+            &draw.spinner_style,
             draw.rect,
             to_buffer_rect(draw.rect),
             SpinnerRenderCtx {

@@ -533,7 +533,7 @@ pub fn reconcile_document_view(
             old_offset,
             target,
             max_offset,
-            dv_node.scroll_behavior,
+            tree.motion.scroll(dv_node.scroll_behavior),
         )
     } else if let Some(forced) = current_override {
         let offset = forced.min(max_offset);

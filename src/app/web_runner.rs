@@ -90,6 +90,18 @@ impl<C: Component> WebTerminal<C> {
         cols: u16,
         rows: u16,
     ) -> Result<Self> {
+        Self::new_with_app(crate::App::new(), component, props, term, cols, rows)
+    }
+
+    /// Mount with app settings, including the shared motion preference.
+    pub fn new_with_app(
+        app: crate::App,
+        component: C,
+        props: C::Properties,
+        term: JsValue,
+        cols: u16,
+        rows: u16,
+    ) -> Result<Self> {
         #[cfg(target_arch = "wasm32")]
         console_error_panic_hook::set_once();
         let viewport = Rect {
@@ -99,7 +111,7 @@ impl<C: Component> WebTerminal<C> {
             h: rows.max(1),
         };
         let mut backend = TestBackend::new_with_app_clock(
-            crate::app::App::new(),
+            app,
             component,
             props,
             crate::automation::ClockMode::Realtime,

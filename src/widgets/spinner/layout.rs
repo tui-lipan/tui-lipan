@@ -2,7 +2,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::Spinner;
 
-pub fn measure_spinner(spinner: &Spinner) -> (u16, u16) {
+pub fn measure_spinner(spinner: &Spinner<super::SpinnerFrames>) -> (u16, u16) {
     let symbol_w = spinner.spinner_style.width() as usize;
     let label_w = spinner
         .label

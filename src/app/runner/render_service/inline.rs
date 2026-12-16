@@ -189,6 +189,7 @@ impl<C: Component> AppRunner<C> {
         };
 
         let mut tree = NodeTree::new();
+        tree.motion = self.core.tree.motion;
         reconcile_with_overlays_mode(&mut tree, &element, bounds, None, &[], true);
         let join_index = crate::render::tree::build_join_index(&tree);
         let scrollbar_metrics_cache = RefCell::new(Default::default());

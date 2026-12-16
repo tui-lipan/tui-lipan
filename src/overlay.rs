@@ -250,6 +250,7 @@ pub(crate) struct TickResult {
 }
 
 pub(crate) struct OverlayManager {
+    pub(crate) motion: crate::MotionPreference,
     clock: crate::core::runtime_env::SessionClock,
     entries: Vec<OverlayEntry>,
     next_id: u64,
@@ -271,6 +272,7 @@ impl OverlayManager {
     pub(crate) fn with_clock(clock: crate::core::runtime_env::SessionClock) -> Self {
         Self {
             clock,
+            motion: Default::default(),
             entries: Vec::new(),
             next_id: 0,
             generation: 0,
@@ -330,6 +332,23 @@ impl OverlayManager {
         &self.entries
     }
 
+    /// Static overlays only wake for expiration or the end of copy feedback.
+    pub(crate) fn next_expiration(&self) -> Option<Instant> {
+        self.entries
+            .iter()
+            .filter_map(|entry| {
+                let expiration = entry
+                    .timeout
+                    .filter(|_| entry.hover_remaining.is_none())
+                    .and_then(|timeout| entry.created_at.checked_add(timeout));
+                expiration
+                    .into_iter()
+                    .chain(entry.copy_feedback_until)
+                    .min()
+            })
+            .min()
+    }
+
     pub(crate) fn has_active_transitions(&self) -> bool {
         self.entries
             .iter()
@@ -354,19 +373,24 @@ impl OverlayManager {
         entry.order = id.value();
         entry.created_at = now;
         entry.pending_dismiss = false;
-        entry.opacity_transition = Some(Transition::new(
-            0.0,
-            1.0,
-            entry.animation.enter.duration,
-            entry.animation.enter.easing,
-        ));
-        entry.transition_tick_at = Some(entry.created_at);
+        entry.opacity_transition = self.motion.full().then(|| {
+            Transition::new(
+                0.0,
+                1.0,
+                entry.animation.enter.duration,
+                entry.animation.enter.easing,
+            )
+        });
+        entry.transition_tick_at = self.motion.full().then_some(entry.created_at);
         self.entries.push(entry);
         self.bump_generation();
         id
     }
 
     pub(crate) fn dismiss(&mut self, id: OverlayId) -> bool {
+        if !self.motion.full() {
+            return self.dismiss_immediately(id);
+        }
         let now = self.now();
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             let changed = Self::begin_dismiss(entry, now);
@@ -478,6 +502,13 @@ impl OverlayManager {
                     .map(|timeout| now.duration_since(entry.created_at) >= timeout)
                     .unwrap_or(false);
                 if expired {
+                    if !self.motion.full() {
+                        if let Some(cb) = entry.on_dismiss.take() {
+                            cb.emit(());
+                        }
+                        structural_dirty = true;
+                        return false;
+                    }
                     structural_dirty |= Self::begin_dismiss(entry, now);
                 }
             }
@@ -610,6 +641,22 @@ impl OverlayManager {
     }
 
     pub(crate) fn dismiss_toasts(&mut self) {
+        if !self.motion.full() {
+            let count = self.entries.len();
+            self.entries.retain_mut(|entry| {
+                if entry.layer != OverlayLayer::Toast {
+                    return true;
+                }
+                if let Some(cb) = entry.on_dismiss.take() {
+                    cb.emit(());
+                }
+                false
+            });
+            if count != self.entries.len() {
+                self.bump_generation();
+            }
+            return;
+        }
         let mut changed = false;
         let now = self.now();
         for entry in &mut self.entries {

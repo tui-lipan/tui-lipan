@@ -1810,6 +1810,93 @@ mod tests {
     }
 
     #[test]
+    fn motion_preference_leaves_decorations_idle_but_keeps_status_and_expiration() {
+        use crate::MotionPreference;
+        struct Busy;
+        impl Component for Busy {
+            type State = ();
+            type Properties = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+                ctx.toast().push(Toast::new("Saved").duration(2.0));
+                Update::none()
+            }
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let pulse = ctx.pulsing_amount("pulse", crate::EffectPulse::new(0.0, 0.8));
+                VStack::new()
+                    .child(Spinner::new().frames([".", "界", "..."]).label("Loading"))
+                    .child(Text::new("abcdefgh").width(Length::Px(4)).marquee(true))
+                    .child(
+                        EffectScope::new()
+                            .tint_by(Color::Red, pulse)
+                            .effect(VisualEffect::RainbowWave {
+                                blend: 1.0,
+                                frequency: 1.0,
+                                speed: 1.0,
+                                axis: crate::EffectAxis::Horizontal,
+                            })
+                            .child(Text::new(format!("{:?}", ctx.motion()))),
+                    )
+                    .child(List::new().items([ListItem::new("job").gutter(Spinner::new())]))
+                    .into()
+            }
+        }
+
+        for motion in [MotionPreference::Reduced, MotionPreference::Off] {
+            let profile = HostProfile {
+                clock: ClockMode::Controlled,
+                ..HostProfile::new(40, 12, CELL)
+            };
+            let mut app = HostedApp::new(App::new().motion(motion), Busy, (), profile, ()).unwrap();
+            assert_eq!(app.advance().unwrap(), Wait::Now);
+            let first = shown(&mut app, PresentOutcome::Presented).unwrap();
+            assert!(
+                first.contains(".   Loading") && first.contains("Saved"),
+                "{first}"
+            );
+            assert!(first.contains(&format!("{motion:?}")), "{first}");
+            let now = app.runner.clock_now();
+            assert_eq!(
+                app.advance().unwrap(),
+                Wait::Until(now + Duration::from_secs(2))
+            );
+            app.advance_clock(Duration::from_secs(2));
+            assert_eq!(app.advance().unwrap(), Wait::Now);
+            let expired = shown(&mut app, PresentOutcome::Presented).unwrap();
+            assert!(!expired.contains("Saved") && expired.contains(".   Loading"));
+            assert_eq!(app.advance().unwrap(), Wait::Idle);
+            app.advance_clock(Duration::from_secs(60));
+            assert_eq!(app.advance().unwrap(), Wait::Idle);
+            assert!(app.frame().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn custom_spinner_uses_the_shared_clock_and_holds_its_label_still() {
+        let profile = HostProfile {
+            clock: ClockMode::Controlled,
+            ..HostProfile::new(18, 3, CELL)
+        };
+        let spinner = Mockup::new(|| {
+            Spinner::new()
+                .frames([".", "wide", "界"])
+                .label("Sync")
+                .into()
+        });
+        let mut app = HostedApp::new(App::new(), spinner, (), profile, ()).unwrap();
+        for prefix in [".    Sync", "wide Sync", "界   Sync", ".    Sync"] {
+            assert_eq!(app.advance().unwrap(), Wait::Now);
+            let text = shown(&mut app, PresentOutcome::Presented).unwrap();
+            assert!(text.starts_with(prefix), "{text:?}");
+            app.advance_clock(Duration::from_millis(100));
+        }
+    }
+
+    #[test]
     fn a_driven_clock_passes_only_when_the_host_lets_it() {
         let profile = HostProfile {
             clock: ClockMode::Controlled,

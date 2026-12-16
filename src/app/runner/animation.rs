@@ -27,7 +27,7 @@ fn advance_list_spinner(
             &mut spinner.frame,
             tick,
             spinner.speed,
-            spinner.spinner_style,
+            &spinner.spinner_style,
             next_tick,
         );
     }
@@ -39,19 +39,21 @@ fn advance_spinner_frame(
     frame: &mut usize,
     tick: usize,
     speed: crate::widgets::SpinnerSpeed,
-    style: crate::widgets::SpinnerStyle,
+    style: &crate::SpinnerFrames,
     next_tick: &mut usize,
 ) -> bool {
+    if !style.animated() {
+        return false;
+    }
     *next_tick = (*next_tick).min(next_spinner_frame_tick(tick, speed));
     let next = spinner_frame_for_speed(tick, speed);
-    let frames = style.frames();
-    let changed = match style {
+    let changed = match style.preset {
         // These styles animate position and color in a procedural renderer whose cycle is not
         // the length of their fallback `frames()`, so any frame change is treated as visible.
         crate::widgets::SpinnerStyle::OpenCode | crate::widgets::SpinnerStyle::Lightsaber => {
             *frame != next
         }
-        _ => frames[*frame % frames.len()] != frames[next % frames.len()],
+        _ => style.at(*frame) != style.at(next),
     };
     *frame = next;
     changed
@@ -90,7 +92,7 @@ fn advance_tab_spinners(
                 &mut frame,
                 tick,
                 spinner.spinner.speed,
-                spinner.spinner.spinner_style,
+                &spinner.spinner.spinner_style,
                 next_tick,
             );
             spinner.spinner.frame = Some(frame);
@@ -132,7 +134,7 @@ fn advance_node_spinners(kind: &mut NodeKind, tick: usize, next_tick: &mut usize
             &mut node.frame,
             tick,
             node.speed,
-            node.spinner_style,
+            &node.spinner_style,
             next_tick,
         ),
         NodeKind::DraggableTabBar(node) => advance_tab_spinners(node, tick, next_tick),

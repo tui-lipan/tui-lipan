@@ -355,6 +355,7 @@ struct DiffLineRangePreview {
 
 #[derive(Clone)]
 pub(crate) struct NodeTree {
+    pub(crate) motion: crate::MotionPreference,
     /// Root id.
     pub root: NodeId,
     arena: Arena<Node, NodeId>,
@@ -448,6 +449,7 @@ impl NodeTree {
     /// Create an empty tree.
     pub fn new() -> Self {
         Self {
+            motion: Default::default(),
             root: NodeId::INVALID,
             arena: Arena::new(),
             scrollbar_zones_by_x: FxHashMap::default(),
@@ -637,7 +639,7 @@ impl NodeTree {
 
     /// Returns true if any spinner glyphs exist in the tree.
     pub fn has_spinners(&self) -> bool {
-        self.has_spinners
+        self.motion.full() && self.has_spinners
     }
 
     pub fn spinner_ids(&self) -> &[NodeId] {
@@ -777,6 +779,9 @@ impl NodeTree {
 
     /// Returns the smallest requested animation interval among animated effect scopes and items.
     pub fn animated_effect_scope_interval(&self) -> Option<std::time::Duration> {
+        if !self.motion.full() {
+            return None;
+        }
         self.animated_effect_scope_ids
             .iter()
             .filter_map(|id| {
@@ -860,7 +865,7 @@ impl NodeTree {
     /// Returns true if any animated image nodes exist in the tree.
     #[cfg(feature = "image")]
     pub fn has_animated_images(&self) -> bool {
-        self.has_animated_images
+        self.motion.full() && self.has_animated_images
     }
 
     /// Returns the animated image node ids collected during reconciliation.

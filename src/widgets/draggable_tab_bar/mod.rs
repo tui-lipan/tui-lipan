@@ -228,7 +228,7 @@ pub(crate) enum TabLeadingContent {
 
 #[derive(Clone, Debug)]
 pub(crate) struct TabLeadingSpinner {
-    pub spinner: Spinner,
+    pub spinner: Spinner<crate::SpinnerFrames>,
     pub auto_frame: bool,
 }
 
@@ -265,9 +265,14 @@ impl TabLeadingContent {
     pub(crate) fn to_span(&self) -> Span {
         match self {
             Self::Spinner(spinner) => {
-                let frames = spinner.spinner.spinner_style.frames();
-                let frame_str = frames[spinner.spinner.frame.unwrap_or(0) % frames.len()];
-                let mut span = Span::new(frame_str);
+                let frame_str = spinner.spinner.current_frame();
+                let width = usize::from(spinner.spinner.spinner_style.width());
+                let pad = width.saturating_sub(unicode_width::UnicodeWidthStr::width(frame_str));
+                let mut span = if pad == 0 {
+                    Span::new(frame_str)
+                } else {
+                    Span::new(format!("{frame_str}{}", " ".repeat(pad)))
+                };
                 span.style = spinner.spinner.style;
                 span
             }

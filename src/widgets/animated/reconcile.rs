@@ -19,6 +19,7 @@ pub(crate) fn reconcile_animated(
     focus: Option<&FocusContext>,
     overlay_state: &mut OverlayState,
 ) -> NodeId {
+    let motion = tree.motion;
     let mut child_rect = rect;
     let (old_children, height_animating) = {
         let node = tree.node_mut(id);
@@ -36,29 +37,52 @@ pub(crate) fn reconcile_animated(
             unreachable!("the wrapper was just mounted");
         };
 
-        next.visibility = animated.visibility.as_ref().map(|(visible, recipe)| {
-            let mut state = next.visibility.take().unwrap_or_else(|| {
-                crate::animation::VisibilityAnimationState::for_visibility(recipe.clone(), *visible)
-            });
-            state.set_visible(*visible, recipe);
-            state
-        });
+        next.visibility =
+            animated
+                .visibility
+                .as_ref()
+                .filter(|_| motion.full())
+                .map(|(visible, recipe)| {
+                    let mut state = next.visibility.take().unwrap_or_else(|| {
+                        crate::animation::VisibilityAnimationState::for_visibility(
+                            recipe.clone(),
+                            *visible,
+                        )
+                    });
+                    state.set_visible(*visible, recipe);
+                    state
+                });
         next.collapse_visibility = animated.collapse_visibility;
         next.visibility_layout = animated
             .visibility_layout
             .as_ref()
             .map(super::VisibilityLayoutHandle::shared);
-        if let (Some(layout), Some(state)) = (&next.visibility_layout, &next.visibility) {
-            layout.set_progress(state.progress());
+        if let (Some(layout), Some((visible, _))) = (&next.visibility_layout, &animated.visibility)
+        {
+            layout.set_progress(
+                next.visibility
+                    .as_ref()
+                    .map_or(f32::from(*visible), |s| s.progress()),
+            );
         }
-        retarget_opacity(next, animated);
 
-        retarget_foreground(next, animated);
-
-        retarget_background(next, animated);
+        // Reuse the zero-duration completion paths, including callbacks. A collapse must
+        // finish its opacity change before the height callback can remove the content.
+        let fade = motion.fade(animated.transition);
+        let mut opacity = motion.fade(animated.opacity_transition.unwrap_or(animated.transition));
+        if !motion.full() && animated.height == Some(Length::Px(0)) {
+            opacity.duration = std::time::Duration::ZERO;
+        }
+        retarget_opacity(next, animated, opacity);
+        retarget_foreground(next, animated, fade);
+        retarget_background(next, animated, fade);
 
         next.transition_easing = animated.transition.easing;
-        next.transition_duration = animated.transition.duration;
+        next.transition_duration = if motion.full() {
+            animated.transition.duration
+        } else {
+            std::time::Duration::ZERO
+        };
         next.opacity_fg_only = animated.opacity_fg_only;
         next.opacity_target = animated.opacity_target;
         next.position_transition = animated.position_transition;
@@ -69,12 +93,16 @@ pub(crate) fn reconcile_animated(
         next.surface_chrome = animated.surface_chrome;
         next.surface_see_through = animated.surface_see_through;
         next.caret_rest_offset = animated.caret_rest_offset;
-        next.auto_exit = animated.auto_exit;
+        next.auto_exit = animated.auto_exit.filter(|_| motion.full());
 
+        next.on_height_transition_end = animated
+            .on_height_transition_end
+            .as_ref()
+            .filter(|_| !animated.exit_only || animated.height == Some(Length::Px(0)))
+            .cloned();
         retarget_height(next, animated, rect, overlay_state);
 
         next.on_opacity_transition_end = animated.on_opacity_transition_end.clone();
-        next.on_height_transition_end = animated.on_height_transition_end.clone();
         next.on_position_transition_end = animated.on_position_transition_end.clone();
 
         if overlay_state.resized && !next.exit_owned.position {
@@ -156,9 +184,12 @@ pub(crate) fn reconcile_animated(
     id
 }
 
-fn retarget_opacity(next: &mut AnimatedNode, animated: &Animated) {
+fn retarget_opacity(
+    next: &mut AnimatedNode,
+    animated: &Animated,
+    transition: crate::TransitionConfig,
+) {
     let target_opacity = animated.opacity.clamp(0.0, 1.0);
-    let transition = animated.opacity_transition.unwrap_or(animated.transition);
     if (next.target_opacity - target_opacity).abs() > f32::EPSILON {
         next.target_opacity = target_opacity;
         if transition.duration.is_zero() {
@@ -178,18 +209,17 @@ fn retarget_opacity(next: &mut AnimatedNode, animated: &Animated) {
     }
 }
 
-fn retarget_foreground(next: &mut AnimatedNode, animated: &Animated) {
+fn retarget_foreground(
+    next: &mut AnimatedNode,
+    animated: &Animated,
+    fade: crate::TransitionConfig,
+) {
     if next.target_fg != animated.fg {
         next.target_fg = animated.fg;
         match next.target_fg {
-            Some(target) if !animated.transition.duration.is_zero() => {
+            Some(target) if !fade.duration.is_zero() => {
                 let start = next.current_fg.unwrap_or(crate::style::Color::Reset);
-                next.fg_anim = Some(Transition::new(
-                    start,
-                    target,
-                    animated.transition.duration,
-                    animated.transition.easing,
-                ));
+                next.fg_anim = Some(Transition::new(start, target, fade.duration, fade.easing));
             }
             Some(target) => {
                 next.current_fg = Some(target);
@@ -204,18 +234,17 @@ fn retarget_foreground(next: &mut AnimatedNode, animated: &Animated) {
     }
 }
 
-fn retarget_background(next: &mut AnimatedNode, animated: &Animated) {
+fn retarget_background(
+    next: &mut AnimatedNode,
+    animated: &Animated,
+    fade: crate::TransitionConfig,
+) {
     if next.target_bg != animated.bg {
         next.target_bg = animated.bg;
         match next.target_bg {
-            Some(target) if !animated.transition.duration.is_zero() => {
+            Some(target) if !fade.duration.is_zero() => {
                 let start = next.current_bg.unwrap_or(crate::style::Color::Reset);
-                next.bg_anim = Some(Transition::new(
-                    start,
-                    target,
-                    animated.transition.duration,
-                    animated.transition.easing,
-                ));
+                next.bg_anim = Some(Transition::new(start, target, fade.duration, fade.easing));
             }
             Some(target) => {
                 next.current_bg = Some(target);
@@ -248,10 +277,10 @@ fn retarget_height(
                 .or(next.target_height)
                 .unwrap_or(rect.h);
             next.target_height = Some(target_height);
-            if animated.transition.duration.is_zero() {
+            if next.transition_duration.is_zero() {
                 next.prev_height = Some(target_height);
                 next.height_anim = None;
-                if let Some(cb) = &animated.on_height_transition_end {
+                if let Some(cb) = &next.on_height_transition_end {
                     cb.emit(());
                 }
             } else {
@@ -259,7 +288,7 @@ fn retarget_height(
                 next.height_anim = Some(Transition::new(
                     current_height as f32,
                     target_height as f32,
-                    animated.transition.duration,
+                    next.transition_duration,
                     animated.transition.easing,
                 ));
             }
@@ -283,7 +312,7 @@ fn retarget_position(
     let position_changed = old_rect.x != rect.x || old_rect.y != rect.y;
     if !animated.position_transition {
         settle_position(next, false);
-    } else if animated.transition.duration.is_zero() {
+    } else if next.transition_duration.is_zero() {
         settle_position(
             next,
             was_animated && (position_changed || next.position_is_animating()),
@@ -300,13 +329,13 @@ fn retarget_position(
             next.x_position_anim = Some(Transition::new(
                 start_x_offset,
                 0.0,
-                animated.transition.duration,
+                next.transition_duration,
                 animated.transition.easing,
             ));
             next.y_position_anim = Some(Transition::new(
                 start_y_offset,
                 0.0,
-                animated.transition.duration,
+                next.transition_duration,
                 animated.transition.easing,
             ));
         } else {
@@ -325,7 +354,7 @@ fn retarget_size(
     rect: Rect,
 ) {
     let size_changed = old_rect.w != rect.w || old_rect.h != rect.h;
-    if !animated.size_transition || animated.transition.duration.is_zero() {
+    if !animated.size_transition || next.transition_duration.is_zero() {
         clear_size_transition(next);
     } else if was_animated && size_changed {
         let start_w = next.current_size_w.unwrap_or(f32::from(old_rect.w));
@@ -340,7 +369,7 @@ fn retarget_size(
                 next.size_w_anim = Some(Transition::new(
                     start_w,
                     f32::from(rect.w),
-                    animated.transition.duration,
+                    next.transition_duration,
                     animated.transition.easing,
                 ));
                 let start_w_cells = start_w.ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
@@ -355,7 +384,7 @@ fn retarget_size(
                 next.size_h_anim = Some(Transition::new(
                     start_h,
                     f32::from(rect.h),
-                    animated.transition.duration,
+                    next.transition_duration,
                     animated.transition.easing,
                 ));
                 let start_h_cells = start_h.ceil().clamp(0.0, f32::from(u16::MAX)) as u16;
@@ -388,7 +417,8 @@ fn reconcile_visibility_content(
     epoch: u32,
 ) -> bool {
     if let Some((visible, _)) = &animated.visibility {
-        let closed = matches!(&tree.node(id).kind, NodeKind::Animated(node)
+        let closed = !tree.motion.full()
+            || matches!(&tree.node(id).kind, NodeKind::Animated(node)
             if node.visibility.as_ref().is_some_and(|state| state.exit_finished()));
         if !visible {
             if !closed && let Some(child) = old_children.first().copied() {

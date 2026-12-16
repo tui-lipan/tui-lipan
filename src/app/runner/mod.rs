@@ -532,6 +532,7 @@ impl<C: Component> AppRunner<C> {
             component,
             props,
             RuntimeCoreConfig {
+                motion: app.motion,
                 viewport: Rect::default(),
                 theme: app.theme.clone(),
                 theme_explicit: app.theme_explicit
@@ -573,7 +574,9 @@ impl<C: Component> AppRunner<C> {
             .env()
             .command_chord_reveal_delay
             .set(app.command_chord_reveal_delay);
-        core.ctx.env().cursor_trail.set(app.cursor_trail);
+        if app.motion.full() {
+            core.ctx.env().cursor_trail.set(app.cursor_trail);
+        }
         core.ctx
             .env()
             .scroll_multiplier
@@ -678,8 +681,9 @@ impl<C: Component> AppRunner<C> {
         };
         let last_mouse = core.ctx.env().last_mouse.clone();
         let drag = DragState::with_clock(core.ctx.env().clock.clone());
-        let copy_feedback =
+        let mut copy_feedback =
             crate::app::copy_feedback::CopyFeedbackState::new(core.ctx.env().clock.clone());
+        copy_feedback.motion = app.motion;
         let frame_interval = crate::app::context::frame_interval(app.frame_rate);
         // A style-only fade is a subset of self-driven frames and must never outrun the app-wide
         // ceiling, even when the two setters are called in the opposite order.

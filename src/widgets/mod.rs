@@ -307,7 +307,7 @@ pub use sparkline::{
     Sparkline, SparklineAggregation, SparklineBarsPreset, SparklineLineGlyphs, SparklineLinePreset,
     SparklineVariant, SparklineZeroPolicy,
 };
-pub use spinner::{Spinner, SpinnerSpeed, SpinnerStyle};
+pub use spinner::{Spinner, SpinnerFrames, SpinnerSpeed, SpinnerStyle};
 pub use splitter::{Splitter, SplitterHandleMode, SplitterPaneLimits, SplitterResizeEvent};
 pub use state_diagram::{
     StateDiagram, StateDiagramTheme, StateKind, StateNodeEvent, StateSpec, StateTransition,

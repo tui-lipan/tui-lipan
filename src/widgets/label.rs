@@ -104,7 +104,11 @@ impl LabelPresentation {
         active: bool,
     ) -> LabelPosition {
         let hidden = spec.full_width.saturating_sub(spec.width);
-        if hidden == 0 || spec.width == 0 || !active {
+        if hidden == 0
+            || spec.width == 0
+            || !active
+            || !crate::animation::registry::render_motion().full()
+        {
             return LabelPosition::REST;
         }
         let elapsed = clock.elapsed(target);

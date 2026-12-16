@@ -364,7 +364,7 @@ impl<C: Component> AppRunner<C> {
                 dirty.mark_paint();
             }
         }
-        if by_pixels && self.max_surfaces > 1 {
+        if by_pixels && self.max_surfaces > 1 && self.core.tree.motion.full() {
             self.update_pixel_scroll(mouse, last.modifiers, dirty);
         } else if self.pixel_scroll.active.is_some() {
             self.clear_pixel_scroll_overscan(dirty);

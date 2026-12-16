@@ -120,7 +120,7 @@ pub(crate) struct SpinnerRenderCtx<'a> {
 
 pub(crate) fn render_spinner(
     f: &mut crate::render::Frame<'_>,
-    spinner_style: SpinnerStyle,
+    frames: &crate::SpinnerFrames,
     rect: Rect,
     _rrect: crate::render::layout::Rect,
     ctx: SpinnerRenderCtx<'_>,
@@ -138,6 +138,7 @@ pub(crate) fn render_spinner(
         return;
     }
 
+    let spinner_style = frames.preset;
     if matches!(spinner_style, SpinnerStyle::OpenCode) {
         render_opencode_spinner(
             f,
@@ -170,10 +171,9 @@ pub(crate) fn render_spinner(
         return;
     }
 
-    let frames = spinner_style.frames();
-    let idx = frame % frames.len();
-    let symbol = frames[idx];
-    let symbol_w = UnicodeWidthStr::width(symbol);
+    let idx = frame % frames.count();
+    let symbol = frames.at(idx);
+    let symbol_w = usize::from(frames.width());
 
     let glyph_rt_style = paint_glyph_caches.as_ref().map_or_else(
         || to_cell_style(style),
@@ -198,8 +198,8 @@ pub(crate) fn render_spinner(
     let clip_opt = Some(draw_clip);
     let y_row = rect.y as i32;
     let gap_rt = to_cell_style(Style::default());
-    let mut cx = rect.x as i32;
-    cx = advance_painted_x(buf, cx, y_row, symbol, glyph_rt_style, clip_opt);
+    let mut cx = rect.x as i32 + symbol_w as i32;
+    advance_painted_x(buf, rect.x as i32, y_row, symbol, glyph_rt_style, clip_opt);
 
     if let Some(lbl) = label.filter(|s| !s.is_empty()) {
         cx = draw_gap_cells(buf, cx, y_row, gap, clip_opt, gap_rt);
