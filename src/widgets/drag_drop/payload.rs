@@ -69,9 +69,9 @@ pub enum DropInsertion {
 }
 
 impl DropInsertion {
-    /// Split a target at its midpoint. The middle cell of an odd extent goes after.
+    /// Split a target at its midpoint. The middle cell of an odd extent goes before.
     pub fn from_cell(offset: u16, extent: u16) -> Self {
-        if offset < extent / 2 {
+        if offset < extent.div_ceil(2) {
             Self::Before
         } else {
             Self::After

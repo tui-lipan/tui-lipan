@@ -168,7 +168,7 @@ pub(crate) fn apply_splitter_drag_target(
         crate::widgets::Orientation::Vertical => x as i16 - start_pos,
         crate::widgets::Orientation::Horizontal => y as i16 - start_pos,
     };
-    if !resize_splitter(splitter, handle, start_sizes, delta) {
+    if !resize_splitter(splitter, handle, start_sizes.to_vec(), delta) {
         return false;
     }
     splitter.active_handle = Some(handle);
@@ -180,10 +180,9 @@ pub(crate) fn apply_splitter_drag_target(
 pub(crate) fn resize_splitter(
     splitter: &mut crate::widgets::internal::SplitterNode,
     handle: usize,
-    start_sizes: &[u16],
+    mut sizes: Vec<u16>,
     delta: i16,
 ) -> bool {
-    let mut sizes = start_sizes.to_vec();
     let total = sizes[handle].saturating_add(sizes[handle + 1]);
     if total == 0 {
         return false;

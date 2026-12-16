@@ -129,14 +129,30 @@ impl Component for Workspace {
             Some((name, DropInsertion::After)) => format!("Insert after {name}"),
             None => "Tab to a panel".into(),
         };
-        let details=VStack::new().gap(1)
+        let instructions =
+            "Space pick/drop · ↑↓ move\nHome before · End after\nEsc cancel";
+        let details = VStack::new()
+            .gap(1)
             .child(Text::new(hint).style(Style::new().bold()))
-            .child(Text::new("Space picks up or drops. Arrows move. Home or End chooses a side. Esc cancels.").overflow(Overflow::Wrap))
-            .child(Hyperlink::new("Record a shortcut").focusable(true)
-                .on_activate(ctx.link().callback(|_|Msg::Record)).key("record").automation_id("record"))
-            .child(Text::new(format!("Last key   {}",ctx.state.recorded.as_deref().unwrap_or("—"))))
-            .child(Hyperlink::new("Undo last move").disabled(ctx.state.undo.is_none()).focusable(true)
-                .on_activate(ctx.link().callback(|_|Msg::Undo)).key("undo"));
+            .child(Text::new(instructions).overflow(Overflow::Wrap))
+            .child(
+                Hyperlink::new("Record a shortcut")
+                    .focusable(true)
+                    .on_activate(ctx.link().callback(|_| Msg::Record))
+                    .key("record")
+                    .automation_id("record"),
+            )
+            .child(Text::new(format!(
+                "Last key   {}",
+                ctx.state.recorded.as_deref().unwrap_or("—")
+            )))
+            .child(
+                Hyperlink::new("Undo last move")
+                    .disabled(ctx.state.undo.is_none())
+                    .focusable(true)
+                    .on_activate(ctx.link().callback(|_| Msg::Undo))
+                    .key("undo"),
+            );
         let split = Splitter::vertical()
             .focusable(true)
             .weights(vec![1., 2.])
@@ -147,7 +163,7 @@ impl Component for Workspace {
             .semantic_name("Panel width");
         let mut root = ZStack::new().child(
             VStack::new().child(split).child(
-                Text::new("Tab to divider · ←/→ resize · Home resets · Q quits")
+                Text::new("Tab focus · ←/→ resize · Home reset · Q quit")
                     .overflow(Overflow::Wrap),
             ),
         );
@@ -190,6 +206,16 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
     use tui_lipan::TestBackend;
+
+    #[test]
+    fn compact_view_keeps_placement_and_cancel_keys_visible() {
+        let mut app = TestBackend::new_with_viewport(Workspace, Rect { x: 0, y: 0, w: 48, h: 16 });
+        app.render();
+        let text = app.capture_frame().plain_text();
+        for hint in ["Home before", "End after", "Esc cancel", "Undo last move", "Q quit"] {
+            assert!(text.contains(hint), "missing {hint} in {text}");
+        }
+    }
 
     #[test]
     fn reorder_undo_and_record_or_escape_restore_focus() {

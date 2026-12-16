@@ -530,10 +530,22 @@ pub enum FlowchartItemPath {
 }
 ```
 
+### `SplitterResizeEvent`
+
+`Splitter::on_resize_live` and `Splitter::on_resize` receive the optional
+`split_id: Option<Arc<str>>` and normalized `weights: Vec<f32>` in pane order.
+An effective keyboard resize or reset sends live then final. A pointer drag
+sends live changes as the handle moves and a final event on release.
+
 ### Drag And Drop Events
 
 Emitted by: `DragSource`, `DropTarget`. Drags from other applications through the host terminal
 are covered in [Drag and drop](drag-and-drop.md).
+
+Keyboard activation uses the source center for the start and the destination
+center for over and drop. Use `event.insertion(DragSlotAxis::Vertical)` for a
+row or `Horizontal` for a column to honor the keyboard side and pointer position.
+See [keyboard pickup](widgets/input.md#dragsource) for the callback order.
 
 ```rust
 pub struct DragStartEvent {
@@ -552,6 +564,7 @@ pub struct DragOverEvent {
     pub local_y: u16,      // Y relative to the drop target top edge
     pub local_width: u16,  // Drop target width in cells
     pub local_height: u16, // Drop target height in cells
+    pub keyboard_insertion: Option<DropInsertion>, // None for pointer input
     pub payload: Arc<dyn DragPayload>,
 }
 
@@ -562,6 +575,7 @@ pub struct DropEvent {
     pub local_y: u16,      // Y relative to the drop target top edge
     pub local_width: u16,  // Drop target width in cells
     pub local_height: u16, // Drop target height in cells
+    pub keyboard_insertion: Option<DropInsertion>, // None for pointer input
     pub payload: Arc<dyn DragPayload>,
 }
 ```
@@ -1096,14 +1110,14 @@ Quick lookup - which callbacks does each widget support?
 
 | Callback | Payload | When |
 |----------|---------|------|
-| `on_click` | `()` | Left click on the toast; default dismissal still applies |
+| `on_click` | `()` | Left click, `ToastHandle::activate(id)` or `activate_latest()` |
 
 ### Hyperlink
 
 | Callback | Payload | When |
 |----------|---------|------|
 | `on_activate` | `HyperlinkEvent` | Click, Enter, or Space |
-| `on_key` | `KeyHandler` | Non-activation keys while focused |
+| `on_key` | `KeyHandler` | First chance at focused keys, including Enter and Space |
 
 ### Input
 

@@ -16,11 +16,15 @@ Overlays are rendered above the main content at the root level:
 
 ## Modal
 
-Centered dialog overlay. Portals to root level regardless of declaration location.
+Create a centered dialog with `Modal::new().title("Title")`. By default the dialog
+opens at the root regardless of declaration location.
 Root-portal modals capture keyboard focus and backdrop pointer routing; if the
 modal content has no focusable descendants, focus is suspended until the modal is
 dismissed. Use `OverlayScope::Local` only for inline composition without full
-modal focus/backdrop semantics.
+modal focus/backdrop semantics. A local backdrop handles clicks inside its panel
+but outside the dialog frame. Local scope leaves Escape and focus traversal to
+the enclosing component. Run `cargo run --example modal_percent_repro` to compare
+both scopes.
 
 Root capture is independent of `FocusPolicy`: `auto_focus: true` also focuses and traps under
 `Manual`. With `auto_focus: false`, capture and trapping remain active while focus is suspended.
@@ -36,7 +40,8 @@ controlled overlay closed.
 | `chrome` | `impl Into<Option<OverlayChrome>>` | Opt-in host-drawn rounded corners and soft drop shadow (`None` inherits `Theme::overlay_chrome.modal`, off by default; `Some(OverlayChrome::NONE)` forces square/unshadowed). Ignored in a terminal |
 | `auto_focus` | `bool` | Focus the first focusable descendant (`true` by default); `false` suspends focus while retaining the modal trap |
 | `on_close` | `Callback<()>` | Close callback (Esc/backdrop click) |
-| `dismiss_on_escape` | `bool` | Whether Esc fires `on_close` (`true` by default). Without `on_close`, the default traps Esc. `false` always lets Esc reach focused widgets; backdrop clicks still close when `on_close` is set |
+| `dismiss_on_escape` | `bool` | Root scope only. Defaults to true, which fires `on_close` or traps Esc when absent. False lets Esc reach focused widgets |
+| `dismiss_on_click_outside` | `bool` | Both scopes. Defaults to true. False keeps backdrop clicks from calling `on_close` and preserves root pointer capture |
 | `width` | `Length` | Dialog width |
 | `height` | `Length` | Dialog height |
 | `max_height` | `Length` | Cap the modal height; pair with `height(Length::Auto)` so the modal hugs its content but never exceeds the cap (inner content scrolls past it) |
@@ -54,6 +59,7 @@ controlled overlay closed.
 ```rust
 if ctx.state.show_confirm {
     Modal::new().title("Confirm Delete")
+        .dismiss_on_click_outside(false)
         .child(
             VStack::new()
                 .gap(1)
@@ -248,15 +254,16 @@ let toast = Toast::new("Saved")
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `message` | `impl Into<String>` | **Constructor** - toast text |
+| `message` | `impl Into<Arc<str>>` | **Constructor** - toast text |
 | `Toast::rich` | `impl Into<RichText>` | **Constructor** - toast text with per-span styles |
-| `duration` | `f32` | Auto-dismiss seconds (0 = permanent) |
+| `duration` | `f64` | Auto-dismiss delay in seconds |
 | `copyable` | `bool` | Allow copying text by right-clicking the toast; bordered toasts also show a copy glyph by default |
 | `copy_text` | `impl Into<Arc<str>>` | Copy this text instead of the displayed message; enables copying |
-| `on_click` | `Callback<()>` | Run an action on a left click |
+| `on_click` | `Callback<()>` | Run an action on a left click or activation through the toast handle |
+| `dismiss_on_click` | `bool` | Dismiss on click or keyboard activation (default true) |
 | `copy_affordance` | `ToastCopyAffordance` | Optional visual copy control (`BorderGlyph` or `None`) |
-| `title` | `String` | Optional title |
-| `title_prefix` | `String` | Title prefix symbol |
+| `title` | `Option<impl Into<Arc<str>>>` | Optional title |
+| `title_prefix` | `impl Into<RichText>` | Title prefix symbol |
 | `title_suffix` | `String` | Title suffix |
 | `title_alignment` | `Align` | Title alignment |
 | `title_style` | `Style` | Title style |
@@ -299,6 +306,15 @@ Bordered toasts also render a copy glyph by default. Use
 right-click copy behavior without showing the glyph. Successful toast copies briefly apply
 `ClipboardConfig::copy_feedback.style` for its `duration`, matching selection-copy feedback, unless
 the effect is `CopyFeedbackEffect::Off`.
+
+**Keyboard actions.** Bind an app shortcut in `Component::on_key` or a command
+to `ctx.toast().activate(id)` for the `OverlayId` returned by `push`, or to
+`ctx.toast().activate_latest()` for the newest live actionable toast. Both
+return `bool`, call the same action as a left click and respect `dismiss_on_click`.
+Missing, passive and closing toasts are skipped. These calls leave focus alone.
+Include the shortcut in the message and keep a persistent route to consequential
+actions. The [workspace example](../../examples/keyboard_workspace.rs) binds U
+to the toast and keeps an Undo link available after it expires.
 
 Hovering a toast pauses its auto-dismiss countdown without resetting it. If the pointer catches a
 toast during its automatic fade-out, the toast fades back in and remains paused; after the pointer

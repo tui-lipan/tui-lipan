@@ -383,7 +383,7 @@ impl Splitter {
         self
     }
 
-    /// Set handle active style (while dragging).
+    /// Set the active handle style. Keyboard focus also applies reverse video.
     pub fn handle_active_style(mut self, style: Style) -> Self {
         self.handle_active_style = style;
         self

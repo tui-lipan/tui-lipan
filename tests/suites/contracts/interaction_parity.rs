@@ -185,6 +185,16 @@ fn interaction_chain_hyperlink() {
 
 #[test]
 fn interaction_parity_builders_compile() {
+    let _ = Splitter::vertical()
+        .focusable(true)
+        .tab_stop(false)
+        .on_focus(Callback::new(|_| {}))
+        .on_blur(Callback::new(|_| {}));
+    let _ = DragSource::new()
+        .focusable(true)
+        .tab_stop(false)
+        .on_focus(Callback::new(|_| {}))
+        .on_blur(Callback::new(|_| {}));
     interaction_chain_button();
     interaction_chain_checkbox();
     interaction_chain_input();

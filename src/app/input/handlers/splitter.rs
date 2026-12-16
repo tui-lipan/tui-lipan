@@ -44,7 +44,7 @@ pub(crate) fn handle_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) -> bool
         }
         let delta = direction as i16 * if key.mods.shift { 10 } else { 1 };
         let sizes = split.pane_sizes.clone();
-        resize_splitter(split, handle, &sizes, delta)
+        resize_splitter(split, handle, sizes, delta)
     };
     if changed {
         split.emit_resize(&split.on_resize_live);

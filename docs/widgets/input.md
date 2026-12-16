@@ -105,9 +105,28 @@ Button::new("Save")
 
 Wrapper that turns a single child into a generic drag source.
 
+With `.focusable(true)`, Enter or Space picks up the focused source. Its child
+stays visible in place, even with a pointer preview configured. Pickup calls
+`on_drag_start` once with the center cell, then `on_drag_started` if it returned
+a payload. Focus stays on the source. Use stable keys for both source and target.
+
+- Right or Down goes to the next compatible destination in tree order. Left or
+  Up goes back. Both wrap. Pickup starts on the enclosing target if compatible,
+  otherwise the first available target.
+- Home selects **before**, End selects **after**. Enter or Space drops once.
+- Esc cancels before an enclosing modal handles Esc. Tab and Shift+Tab cancel
+  and continue normal traversal. A pointer press or losing focus also cancels.
+
+The selected destination uses reverse video and announces its insertion side.
+Set a semantic name on each target and show a placement hint from `on_drag_over`.
+Run `cargo run --example keyboard_workspace` to reorder panels and undo a move.
+
 | Prop | Type | Description |
 |------|------|-------------|
 | `child` | `impl Into<Element>` | Wrapped draggable content |
+| `focusable` | `bool` | Enable keyboard pickup when `on_drag_start` is set (default false) |
+| `tab_stop` | `bool` | Include the focusable source in Tab traversal (default true) |
+| `on_focus` / `on_blur` | `Callback<()>` | Focus gained or lost |
 | `on_drag_start` | `Fn(DragStartEvent) -> Option<Box<dyn DragPayload>>` | Drag-start handler that returns payload; `None` aborts drag. `x`/`y` is where the threshold was exceeded, `from_x`/`from_y` where the button went down, and `from_local_x`/`from_local_y` the same point relative to the source as it was laid out at press time (use it to pick what was grabbed) |
 | `on_drag_cancel` | `Callback<DragCancelEvent>` | Fired when drag is canceled or dropped on invalid target |
 | `on_drag_started` | `Callback<DragStartedEvent>` | Fired once when the drag activates (after the movement threshold); includes `payload` |
@@ -135,6 +154,7 @@ Wrapper that turns a single child into a generic drag source.
 
 ```rust
 DragSource::new()
+    .focusable(true)
     .child(Text::new("main.rs"))
     .on_drag_start(|ev| {
         let _ = (ev.x, ev.y);
@@ -181,7 +201,20 @@ DropTarget::new()
     .on_drop(ctx.link().callback(|ev| Msg::Dropped(ev.payload)))
 ```
 
-**Tip — per-item targets instead of stride math:** for sortable lists, wrap **each item** in its own `DropTarget` and map the pointer's top/bottom half (`local_y * 2 < local_height`) to insert-before/insert-after. Combined with a constant-height indicator row per item (restyled, never inserted), the layout never shifts while hovering, so there is no hover flicker. See `examples/sidebar_tabs.rs` for the full pattern; `examples/drag_drop_kanban.rs` shows the single-target-per-column alternative.
+Keyboard destinations are visible, enabled targets with an `on_drop` callback
+in the source's overlay and focus scope. They add no tab stops. The same
+`accept_group` and `can_accept` checks apply at pickup, movement and drop.
+Changing the destination emits leave before over. Changing only the insertion
+side emits over again. A successful drop emits drop then leave.
+
+For sortable lists, wrap each item in a target. Both `DragOverEvent` and
+`DropEvent` expose `.insertion(axis)`. Use `tui_lipan::DragSlotAxis::Vertical`
+for rows or `Horizontal` for columns. A pointer chooses the nearer half of
+the item. The explicit keyboard choice works even on a one-cell item.
+The returned [DropInsertion](../enums.md#dropinsertion) computes the slot
+before removal with `.index(target)` or after removal with
+`.move_index(source, target)` for a move within one list. See the complete
+[workspace example](../../examples/keyboard_workspace.rs).
 
 **Examples:** `examples/sidebar_tabs.rs`, `examples/drag_drop_kanban.rs`
 
@@ -241,6 +274,11 @@ MouseRegion::new()
 
 ## KeyCapture
 
+Run `cargo run --example keyboard_workspace` and activate **Record a shortcut**.
+The modal shows the recording state and the escape key. Tab records a binding.
+Esc is declined by the capture and closes the modal without changing the last
+binding. Both paths return focus to the link.
+
 Invisible focus target that hands every key to one handler. Use it where a view needs keyboard
 input without a visible control: a shortcut recorder, a "press any key" prompt, or a card whose
 keys are all app-defined.
@@ -273,6 +311,9 @@ KeyCapture::new()
 ## Hyperlink
 
 Clickable text link built on top of `Button` with link-style defaults.
+Opt in with `.focusable(true)`. The focused link tries `on_key` first. If it
+declines, Enter or Space activates the link once. Shift is accepted with either
+key. Other modifiers leave the key available to shortcuts.
 
 | Prop | Type | Description |
 |------|------|-------------|
@@ -289,7 +330,7 @@ Clickable text link built on top of `Button` with link-style defaults.
 | `padding` | `impl Into<Padding>` | Inner padding |
 | `width` | `Length` | Width |
 | `height` | `Length` | Height |
-| `focusable` | `bool` | Whether link accepts focus |
+| `focusable` | `bool` | Whether link accepts focus (default false) |
 | `tab_stop` | `bool` | Include in sequential Tab traversal (default: `true`) |
 | `on_focus` / `on_blur` | `Callback<()>` | Focus gained / lost |
 | `disabled` | `bool` | Disable interaction |
@@ -299,6 +340,7 @@ Clickable text link built on top of `Button` with link-style defaults.
 
 ```rust
 Hyperlink::new("Open docs")
+    .focusable(true)
     .href("https://example.com/docs")
     .visited(self.docs_opened)
     .visited_style(Style::new().fg(Color::Magenta).underline())

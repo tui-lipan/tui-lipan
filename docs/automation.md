@@ -53,6 +53,13 @@ names, roles and live settings take precedence. `.sensitive_value(true)` redacts
 the value and suppresses the generated description. To navigate, focus the
 diagram's automation ID, then send [diagram keys](widgets/diagrams.md#keyboard-navigation).
 
+A focusable splitter exposes a separator with increment and decrement actions.
+Its focused value announces the active handle and adjacent pane sizes. During
+keyboard pickup the source reports “Picked up” and the selected target reports
+“Insert before” or “Insert after” as a polite live update. Give each wrapper
+an explicit semantic name. Drag payloads stay private. Actionable toast alerts
+expose Click for the lifetime of the action.
+
 For a [custom leaf](widgets/custom.md) set a semantic name and role explicitly.
 The semantic tree includes supplied state and derives focus and click actions
 from the enabled control. Mark private values with `sensitive_value(true)`.

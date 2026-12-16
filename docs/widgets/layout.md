@@ -1082,13 +1082,31 @@ T-junctions, and crossings. Custom `ch` glyphs keep last-write-wins rendering.
 
 Resizable container with draggable handles between panes.
 
+Use `.focusable(true)` to add one Tab stop for all handles. The focused handle uses
+the active style with reverse video. For side-by-side panes, Left and Right resize
+while Up and Down select the previous or next handle. For stacked panes, Up and
+Down resize while Left and Right select. Hold Shift to resize ten cells instead
+of one. The same shared and per-pane limits apply to dragging and keys.
+
+Home resets all panes to their initial proportions, or the latest explicit
+`weights_nonce` replacement. Feeding live weights back without increasing the
+nonce preserves that reset point. Each change emits `on_resize_live` followed
+by `on_resize`. A blocked step emits neither. The focused separator reports its
+handle number and both adjacent sizes in rows or columns to accessibility clients.
+Give it a stable key and `.semantic_name(...)` when there are multiple splitters.
+Run `cargo run --example splitter` to try nested horizontal and vertical handles.
+
 | Prop | Type | Description |
 |------|------|-------------|
 | `orientation` | - | Use `Splitter::horizontal()` (top/bottom) or `Splitter::vertical()` (left/right) |
 | `weights` | `Vec<f32>` | Initial weight for each pane |
 | `weights_nonce` | `u32` | Increase to apply programmatic weights to an existing split |
+| `focusable` | `bool` | Enable keyboard resize (default false) |
+| `tab_stop` | `bool` | Include the focusable splitter in Tab traversal (default true) |
+| `on_focus` / `on_blur` | `Callback<()>` | Focus gained or lost |
+| `split_id` | `impl Into<Arc<str>>` | Optional resize event identifier and default accessible name |
 | `on_resize_live` | `Callback<SplitterResizeEvent>` | Receive normalized weights as the handle moves |
-| `on_resize` | `Callback<SplitterResizeEvent>` | Receive normalized weights at the end of a drag |
+| `on_resize` | `Callback<SplitterResizeEvent>` | Receive normalized weights at the end of a drag or after each keyboard change |
 | `min_size` | `u16` | Minimum size in cells, shared by every pane |
 | `pane_limits` | `Vec<SplitterPaneLimits>` | Per-pane size bounds, indexed like the children |
 | `handle_size` | `u16` | Handle gutter width/height |
@@ -1104,6 +1122,7 @@ Resizable container with draggable handles between panes.
 
 ```rust
 Splitter::vertical()   // Left/Right split
+    .focusable(true)
     .weights(vec![30.0, 70.0])
     .min_size(10)
     .child(sidebar)

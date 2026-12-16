@@ -361,6 +361,12 @@ alternatives must be written `comma`.
 
 ### Recording and checking bindings
 
+See the [keyboard workspace](../examples/keyboard_workspace.rs) for a visible
+`KeyCapture` recorder that declines Escape to dismiss its modal. It also shows
+how to bind an unhandled key to `ctx.toast().activate_latest()` without reserving
+a framework shortcut. During a [keyboard drag](widgets/input.md#dragsource),
+plain Escape cancels the move before overlay dismissal.
+
 `KeyBinding::from_key_event(event)` builds the one-step binding an event stands for. Modifiers come
 only from what the event reports: a character's case never implies Shift, because Caps Lock
 produces capitals without it and legacy terminal encodings cannot report Shift alongside Ctrl.

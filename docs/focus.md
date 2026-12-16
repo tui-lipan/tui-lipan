@@ -57,9 +57,16 @@ A widget with `.focusable(true).tab_stop(false)` is omitted from Tab traversal b
 reachable by pointer focus and `ctx.request_focus(key)`. A non-focusable widget cannot become a
 focus target. An element subtree with `.pointer_focus(false)` keeps hit testing and pointer
 callbacks, Tab traversal, and explicit `request_focus` behavior; only pointer acquisition is
-disabled. Incidental controls such as `Accordion`, `DraggableTabBar`, `Hyperlink`, `PanView`, and
-`Tabs` are not focusable by default; opt in when their keyboard behavior belongs in the app's focus
+disabled. Incidental controls such as `Accordion`, `DraggableTabBar`, `DragSource`, `Hyperlink`, `PanView`,
+`Splitter`, and `Tabs` are not focusable by default; opt in when their keyboard behavior belongs in the app's focus
 ring. Input, editor, and primary data surfaces remain focusable by default.
+
+A [splitter](widgets/layout.md#splitter) uses one stop for all its handles.
+A [keyboard drag](widgets/input.md#dragsource) keeps focus on its source,
+with destinations chosen using arrows. Tab cancels and proceeds to the
+next stop. When moving a keyed item across parents, request focus on its
+key after updating the model. [Toast actions](widgets/overlays.md#toast-notifications)
+never add stops or steal focus.
 
 ### Disabled Widgets
 
@@ -277,8 +284,7 @@ The results accept pointer input and stay out of Tab traversal. Use the input’
 
 ## Widget Focus Controls
 
-`Accordion`, `Button`, `Checkbox`, `CustomWidget`, `DocumentView`, `DraggableTabBar`, `FileTree`, `Flowchart`, `HexArea`,
-`Hyperlink`, `Input`, `List`, `ManagedTerminal`, `PanView`, `SearchPalette`, `SequenceDiagram`, `Slider`, `StateDiagram`, `Table`,
+`Accordion`, `Button`, `Checkbox`, `CustomWidget`, `DocumentView`, `DragSource`, `DraggableTabBar`, `FileTree`, `Flowchart`, `HexArea`, `Hyperlink`, `Input`, `KeyCapture`, `List`, `ManagedTerminal`, `PanView`, `SearchPalette`, `SequenceDiagram`, `Slider`, `Splitter`, `StateDiagram`, `Table`,
 `Tabs`, `Terminal`, `TextArea`, and `Tree` expose `tab_stop`, `on_focus`, and `on_blur`.
 `ScrollView` exposes `tab_stop` for focusable scrolling surfaces. Every element supports the
 last-in-chain `.pointer_focus(...)` control.

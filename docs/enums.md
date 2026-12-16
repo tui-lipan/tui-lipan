@@ -1183,6 +1183,16 @@ style directly.
 | `DragReorderMode::Live` | Emit reorder events as the drag crosses tab boundaries **(default)** |
 | `DragReorderMode::OnDrop` | Preview the reordered tabs in the bar while dragging and emit one reorder event when the mouse is released |
 
+### `DropInsertion`
+
+`tui_lipan::DropInsertion` has two variants, `Before` and `After`. The
+[drag and drop event helpers](widgets/input.md#droptarget) resolve a placement
+along `DragSlotAxis::Vertical` or `DragSlotAxis::Horizontal`.
+`DropInsertion::from_cell(offset, extent)` splits the cell extent at the midpoint.
+Use `side.index(target)` for a new item, or `side.move_index(source, target)`
+when removing an item from the same list before inserting it again. Pass the
+original zero-based indices to both methods.
+
 ### `DragPreview`
 
 Visual shown near the pointer during a `DragSource` drag. The enum is exhaustive: a `match` must handle every variant, including `Element`.

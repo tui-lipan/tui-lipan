@@ -1,7 +1,9 @@
 //! Exercise ordinary traversal, drag cancellation and activation through the shared runner.
 use tui_lipan::core::event::{MouseButton, MouseKind};
 use tui_lipan::prelude::*;
-use tui_lipan::{DragOverEvent, DragSlotAxis, DropInsertion, SplitterPaneLimits, TestBackend};
+use tui_lipan::{
+    DragOverEvent, DragSlotAxis, DropInsertion, SplitterHandleMode, SplitterPaneLimits, TestBackend,
+};
 
 fn key<C: Component>(app: &mut TestBackend<C>, code: KeyCode) {
     assert!(
@@ -10,7 +12,7 @@ fn key<C: Component>(app: &mut TestBackend<C>, code: KeyCode) {
     );
 }
 
-struct Panes;
+struct Panes(SplitterHandleMode);
 
 impl Component for Panes {
     type Properties = ();
@@ -27,6 +29,7 @@ impl Component for Panes {
     fn view(&self, ctx: &Context<Self>) -> Element {
         Splitter::vertical()
             .split_id("files")
+            .handle_mode(self.0)
             .focusable(true)
             .weights(
                 ctx.state
@@ -39,7 +42,7 @@ impl Component for Panes {
             ])
             .on_resize_live(ctx.link().callback(|ev| (true, ev)))
             .on_resize(ctx.link().callback(|ev| (false, ev)))
-            .child(Text::new("one"))
+            .child(Text::new("123456789X"))
             .child(Text::new("two"))
             .child(Button::new("end").key("end"))
             .key("split")
@@ -48,7 +51,7 @@ impl Component for Panes {
 
 #[test]
 fn one_tab_stop_selects_and_clamps_independent_handles_and_resets_despite_weight_feedback() {
-    let mut app = TestBackend::new(Panes);
+    let mut app = TestBackend::new(Panes(SplitterHandleMode::Gutter));
     app.set_viewport(Rect {
         x: 0,
         y: 0,
@@ -79,6 +82,98 @@ fn one_tab_stop_selects_and_clamps_independent_handles_and_resets_despite_weight
     assert_eq!(app.state().len(), 4);
     key(&mut app, KeyCode::Tab);
     assert!(app.has_focus_within_key("end"));
+}
+
+#[test]
+fn focused_borderless_seam_preserves_text_and_marks_blank_cells() {
+    let mut app = TestBackend::new_with_viewport(
+        Panes(SplitterHandleMode::Border),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 30,
+            h: 5,
+        },
+    );
+    app.render();
+    assert!(app.focus_key(&"split".into()));
+    let frame = app.capture_frame();
+    assert_eq!(frame.cell(9, 0).symbol, "X");
+    assert!(frame.cell(9, 0).modifiers.reverse);
+    assert!(frame.cell(9, 2).modifiers.reverse);
+    key(&mut app, KeyCode::Tab);
+    assert!(!app.capture_frame().cell(9, 0).modifiers.reverse);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn hosted_increment_resizes_rows_and_alert_activation_undoes_it() {
+    use tui_lipan::host::{
+        HostEvent, HostProfile, HostSemanticAction, HostSemanticActionKind, HostedApp, PixelSize,
+        PresentOutcome, Wait,
+    };
+    use tui_lipan::{SemanticAction, SemanticRole};
+
+    struct Rows;
+    enum Msg {
+        Resize,
+        Undo,
+    }
+    impl Component for Rows {
+        type Properties = ();
+        type State = u32;
+        type Message = Msg;
+        fn create_state(&self, _: &()) -> u32 {
+            0
+        }
+        fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+            match msg {
+                Msg::Resize => {
+                    ctx.toast().push(Toast::new("Undo resize").on_click(ctx.link().callback(|_| Msg::Undo)));
+                }
+                Msg::Undo => ctx.state += 1,
+            }
+            Update::render()
+        }
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            Splitter::horizontal()
+                .focusable(true)
+                .weights([1., 1.])
+                .weights_nonce(ctx.state)
+                .on_resize(ctx.link().callback(|_| Msg::Resize))
+                .child(Spacer::new())
+                .child(Spacer::new())
+                .into()
+        }
+    }
+
+    let profile = HostProfile::new(60, 21, PixelSize { width: 10, height: 20 });
+    let mut app = HostedApp::new(App::new(), Rows, (), profile, ()).unwrap();
+    let pump = |app: &mut HostedApp<Rows>| {
+        while app.advance().unwrap() == Wait::Now {
+            if let Some(frame) = app.frame().unwrap() {
+                let generation = frame.generation;
+                app.presented(generation, PresentOutcome::Presented);
+            }
+        }
+    };
+    pump(&mut app);
+    let tree = app.semantics();
+    let handle = tree.nodes().find(|n| n.role == SemanticRole::Separator).unwrap().id;
+    app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+        handle, HostSemanticActionKind::Increment,
+    )));
+    pump(&mut app);
+    let tree = app.semantics();
+    let value = |tree: &tui_lipan::SemanticTree| tree.node(handle).unwrap().value.as_ref().unwrap().text.clone().unwrap();
+    assert_eq!(value(&tree), "Handle 1 of 1, 11 and 9 rows");
+    let alert = tree.nodes().find(|n| n.role == SemanticRole::Alert).unwrap();
+    assert!(alert.actions.contains(&SemanticAction::Click));
+    app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+        alert.id, HostSemanticActionKind::Activate,
+    )));
+    pump(&mut app);
+    assert_eq!(value(&app.semantics()), "Handle 1 of 1, 10 and 10 rows");
 }
 
 struct Board;
@@ -291,6 +386,31 @@ fn outside_click_can_be_disabled_in_both_scopes_without_disabling_root_escape() 
                 assert_eq!(*app.state(), usize::from(allow) + 1);
             }
         }
+    }
+}
+
+#[test]
+fn switching_input_or_losing_window_focus_cancels_once() {
+    for pointer in [true, false] {
+        let mut app = board();
+        key(&mut app, KeyCode::Char(' '));
+        if pointer {
+            app.send_mouse(MouseEvent {
+                kind: MouseKind::Down(MouseButton::Left),
+                x: 0,
+                y: 0,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+        } else {
+            app.set_window_focused(false).unwrap();
+        }
+        app.pump().unwrap();
+        assert_eq!(
+            app.state().iter().filter(|e| **e == Event::Cancel).count(),
+            1
+        );
+        assert!(app.state().contains(&Event::Leave("first")));
     }
 }
 

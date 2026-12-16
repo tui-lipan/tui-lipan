@@ -172,7 +172,7 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.has_focus_within_key(key)` | Check if focus is within a subtree |
 | `ctx.text_area_scrollbars(key)` | Read resolved vertical/horizontal scrollbar visibility for a keyed `TextArea` from the previous frame |
 | `ctx.has_focus_within_scope(id)` | Check focus within a scope |
-| `ctx.toast()` | Show toast notifications |
+| `ctx.toast()` | Show, dismiss or [activate a notification](widgets/overlays.md#toast-notifications) |
 | `ctx.clipboard()` | Programmatic clipboard access (copy/read) |
 | `ctx.quit()` | Exit the application |
 | `ctx.set_title(title)` | Replace the host terminal window title set by `App::title`; written with the next frame, and only when it changed |

@@ -43,7 +43,7 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `Spacer` | Flexible empty space |
 | `Divider` | Visual separator line |
 | `MouseRegion` | Pointer click, middle-click, context-menu, move and drag wrapper with optional hover style |
-| `Splitter` | Resizable panes with draggable handles and [pane bounds for responsive layouts](layout.md#splitter) |
+| `Splitter` | Resizable panes with keyboard and pointer handles and [pane bounds for responsive layouts](layout.md#splitter) |
 | `ThemeProvider` | Applies a `Theme` to a subtree (see [styling.md](../styling.md)) |
 | `ContextProvider` | Provides typed context to a subtree (`ctx.use_context::<T>()`) |
 
@@ -85,10 +85,10 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 |--------|-------------|
 | `Button` | Interactive button with icons, hints and registry command binding |
 | `CustomWidget` | [Application-defined measurement, cell drawing and input](custom.md) |
-| `DragSource` | Wrapper that initiates generic drag-and-drop |
-| `DropTarget` | Wrapper that receives generic drag-and-drop payloads |
-| `KeyCapture` | Invisible focus target that hands every key to one handler |
-| `Hyperlink` | Clickable text link with keyboard activation |
+| `DragSource` | Keyboard pickup and pointer drag with typed payloads |
+| `DropTarget` | Compatible destinations with before/after insertion |
+| `KeyCapture` | Invisible focus target for [shortcut recording](input.md#keycapture) |
+| `Hyperlink` | Clickable text link with opt-in keyboard activation |
 | `Input` | Single-line text field |
 | `TextArea` | Multi-line editor with presets, block indentation, position jumps, Vim, syntax, images and sentinels |
 | `DiffView` | Diff viewer with source navigation and an optional shared scroll viewport for inline blocks (feature: `diff-view`) |
@@ -126,8 +126,8 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
-| `Modal` | Centered dialog with opt-in enter/exit animation and custom effects (portals to root level) |
-| `Toast` | Transient notifications with optional click actions via `ctx.toast()` |
+| `Modal` | Root or local dialog with outside-click control and optional root animation |
+| `Toast` | Notifications with pointer and keyboard actions via `ctx.toast()` |
 | `Popover` | Floating content panel |
 | `Tooltip` | Help text or a rich card on hover/focus |
 | `Accordion` | Collapsible sections |

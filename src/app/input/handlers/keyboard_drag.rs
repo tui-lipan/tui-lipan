@@ -15,6 +15,7 @@ use crate::widgets::{
 
 pub(crate) struct KeyboardDrag {
     source: NodeId,
+    checked_epoch: u32,
     target: Option<NodeId>,
     insertion: DropInsertion,
     group: Option<Arc<str>>,
@@ -81,6 +82,7 @@ pub(crate) fn pickup(
         group: source.drag_group.clone(),
         payload,
         cancel: source.on_drag_cancel.clone(),
+        checked_epoch: tree.epoch(),
     };
     let targets = session.targets(tree);
     let initial = targets
@@ -126,6 +128,7 @@ impl KeyboardDrag {
             if visible.is_empty()
                 || node.inert
                 || node.portal_suppressed
+                || matches!(node.kind, NodeKind::Portal(_))
                 || (id != scope
                     && matches!(
                         node.focus_scope(),
@@ -168,7 +171,9 @@ impl KeyboardDrag {
         }
         self.target = next;
         self.insertion = insertion;
-        let Some(id) = next else { return };
+        let Some(id) = next.filter(|id| tree.is_valid(*id)) else {
+            return;
+        };
         let node = tree.node_mut(id);
         let NodeKind::DropTarget(target) = &mut node.kind else {
             return;
@@ -241,10 +246,15 @@ impl DragState {
         if let Some(session) = &mut self.keyboard {
             if !session.source_valid(tree, focused) {
                 self.cancel_keyboard_drag(tree);
-            } else if let Some(id) = session.target
-                && !session.targets(tree).contains(&id)
-            {
-                session.leave(tree);
+            } else if session.checked_epoch != tree.epoch() {
+                // Focus notifications also run after pointer motion. Recheck
+                // destinations only when the layout or widget model changed.
+                session.checked_epoch = tree.epoch();
+                if let Some(id) = session.target
+                    && !session.targets(tree).contains(&id)
+                {
+                    session.leave(tree);
+                }
             }
         }
     }
@@ -282,19 +292,17 @@ impl DragState {
                     let targets = session.targets(tree);
                     let prev = matches!(key.code, KeyCode::Left | KeyCode::Up);
                     let index = targets.iter().position(|id| Some(*id) == session.target);
-                    let next = match index {
-                        Some(i) if prev => {
-                            i.checked_sub(1).or_else(|| targets.len().checked_sub(1))
-                        }
-                        Some(i) => Some((i + 1) % targets.len()),
-                        None if prev => targets.len().checked_sub(1),
-                        None => Some(0),
+                    let next = if prev {
+                        index
+                            .and_then(|i| i.checked_sub(1))
+                            .and_then(|i| targets.get(i))
+                            .or_else(|| targets.last())
+                    } else {
+                        index
+                            .and_then(|i| targets.get(i + 1))
+                            .or_else(|| targets.first())
                     };
-                    session.select(
-                        tree,
-                        next.and_then(|i| targets.get(i).copied()),
-                        session.insertion,
-                    );
+                    session.select(tree, next.copied(), session.insertion);
                 }
                 KeyCode::Home | KeyCode::End => {
                     let side = if key.code == KeyCode::Home {

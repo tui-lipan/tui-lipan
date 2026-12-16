@@ -382,6 +382,8 @@ fn view(&self, ctx: &Context<Self>) -> Element {
             if ctx.state.show_delete_confirm {
                 Modal {
                     title: "Confirm Delete",
+                    dismiss_on_click_outside: false,
+                    on_close: ctx.link().callback(|_| Msg::CancelDelete),
                     VStack {
                         gap: 1,
                         Text { content: "This cannot be undone." }
@@ -414,7 +416,7 @@ Msg::SaveSuccess => {
     Update::none()
 }
 Msg::SaveError(e) => {
-    ctx.toast().push(Toast::new(format!("Error: {e}")).title("Error"));
+    ctx.toast().push(Toast::new(format!("Error: {e}")).title(Some("Error")));
     Update::none()
 }
 ```
