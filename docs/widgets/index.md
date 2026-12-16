@@ -6,6 +6,16 @@ For video and mixed audio, the optional `lipan-media` companion exports [`VideoV
 
 ## Selection & Highlight Contract
 
+Assign collection-local `ItemId` values with [Choice](input.md#options-with-stable-ids),
+[ListItem](data.md#list) or [TreeNode](data.md#tree). Text and numeric IDs are
+distinct. Keep reconciliation keys and automation IDs separate. Adding IDs
+leaves index control unchanged. Explicit `selected_id`, `highlighted_id` and
+`selected_ids` take precedence over their index equivalents in either builder
+order, even for `None` or an empty set. Duplicate IDs and conflicting control
+modes produce framework debug logs. Missing and ambiguous IDs show no current
+item and emit no change. Restore the same ID to recover the selection when
+the item returns. A selected disabled item stays visible and skips activation.
+
 List-like and choice widgets share one vocabulary:
 
 - **`selected(impl Into<Option<usize>>)`**: the widget's current item on `List`, `Table`, `Tree`, `Tabs`, `DraggableTabBar`, `Select`, `Radio`, and `ComboBox`. Pass `None` for no current item (no row, tab, or option highlighted); bare `usize` values work via `From<usize> for Option<usize>`.

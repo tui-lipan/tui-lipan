@@ -16,12 +16,13 @@ pub(super) fn has_content(node: &TreeNode) -> bool {
 }
 
 pub(super) fn toggle(ctx: &mut Context<TreeComponent>, index: usize) -> Update {
-    let Some(entry) = entry_at_index(&ctx.props, &ctx.state, index) else {
+    let Some(entry) = entry_at_index(ctx, index) else {
         return Update::none();
     };
-    if !entry.node.is_collapsible() {
+    if entry.node.item.disabled || !entry.node.is_collapsible() {
         return Update::none();
     }
+    let id = entry.node.item.id.clone();
     let path = entry.path.clone();
     let expanded = if ctx.props.controlled_expansion {
         !entry.expanded
@@ -30,6 +31,7 @@ pub(super) fn toggle(ctx: &mut Context<TreeComponent>, index: usize) -> Update {
     };
     if let Some(cb) = &ctx.props.on_toggle {
         cb.emit(TreeToggleEvent {
+            id,
             index,
             path,
             expanded,
@@ -40,9 +42,10 @@ pub(super) fn toggle(ctx: &mut Context<TreeComponent>, index: usize) -> Update {
 
 pub(super) fn hover(ctx: &mut Context<TreeComponent>, index: usize, hovered: bool) -> Update {
     if let Some(cb) = &ctx.props.on_hover
-        && let Some(entry) = entry_at_index(&ctx.props, &ctx.state, index)
+        && let Some(entry) = entry_at_index(ctx, index)
     {
         cb.emit(TreeHoverEvent {
+            id: entry.node.item.id.clone(),
             index,
             path: entry.path,
             hovered,
@@ -53,23 +56,23 @@ pub(super) fn hover(ctx: &mut Context<TreeComponent>, index: usize, hovered: boo
 
 pub(super) fn pointer_move(ctx: &Context<TreeComponent>, index: usize) -> Update {
     if let Some(cb) = &ctx.props.on_pointer_move
-        && let Some(entry) = entry_at_index(&ctx.props, &ctx.state, index)
+        && let Some(entry) = entry_at_index(ctx, index)
     {
-        cb.emit(TreeEvent {
-            index,
-            path: entry.path,
-        });
+        cb.emit(entry.event(index));
     }
     Update::none()
 }
 
 pub(super) fn action(ctx: &mut Context<TreeComponent>, action: TreeAction) -> Update {
-    let Some(index) = selected_index(ctx) else {
-        return Update::none();
-    };
     let expanded = resolved_expanded(ctx);
     let entries = visible_entries(&ctx.props, expanded.as_ref());
-    let Some(entry) = entries.get(index) else {
+    let Some(index) = selected_index(ctx, &entries) else {
+        return Update::none();
+    };
+    let Some(entry) = entries
+        .get(index)
+        .filter(|entry| entry.node.item.is_selectable())
+    else {
         return Update::none();
     };
     if should_toggle(entry, action) {
@@ -114,12 +117,9 @@ fn parent_index(entries: &[TreeEntry<'_>], entry: &TreeEntry<'_>) -> Option<usiz
 fn select(ctx: &mut Context<TreeComponent>, index: usize) -> Update {
     ctx.state.selected = Some(index);
     if let Some(cb) = &ctx.props.on_select
-        && let Some(entry) = entry_at_index(&ctx.props, &ctx.state, index)
+        && let Some(entry) = entry_at_index(ctx, index)
     {
-        cb.emit(TreeEvent {
-            index,
-            path: entry.path,
-        });
+        cb.emit(entry.event(index));
     }
     Update::full()
 }
@@ -131,7 +131,14 @@ pub(super) fn item(entry: &TreeEntry<'_>) -> ListItem {
     if item.key.is_none() {
         item.key = Some(format!("tree-path-{:?}", entry.path.segments()).into());
     }
-    item
+    let name = item.plain_content();
+    item.with_semantic(crate::widgets::list::ListItemSemantic {
+        role: Some(crate::automation::SemanticRole::TreeItem),
+        level: Some(entry.branch.depth.saturating_add(1)),
+        expanded: entry.node.is_collapsible().then_some(entry.expanded),
+        name: (!name.is_empty()).then(|| Arc::from(name)),
+        ..Default::default()
+    })
 }
 
 /// Composed rows render through the list's composed-row engine, which owns selection, hover,
@@ -185,10 +192,6 @@ struct RowParts {
     index: usize,
     prefix: Prefix,
     collapsible: bool,
-    selected: bool,
-    expanded: Option<bool>,
-    level: usize,
-    label: Option<Arc<str>>,
     selectable: bool,
     icon: Option<ElementSlot>,
     leading: Option<ElementSlot>,
@@ -205,24 +208,11 @@ impl RowParts {
     ) -> Self {
         let prefix = prefix(entry, &ctx.props, max_depth);
         let continuation = continuation_spans(entry, &ctx.props, max_depth, prefix.width());
-        let label_text: String = entry
-            .node
-            .item
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect();
-        let selectable = entry.node.item.is_selectable();
-        let selected = selectable && selected_index(ctx) == Some(index);
         Self {
             index,
             prefix,
-            collapsible: entry.node.is_collapsible(),
-            selected,
-            expanded: entry.node.is_collapsible().then_some(entry.expanded),
-            level: entry.branch.depth.saturating_add(1),
-            label: (!label_text.is_empty()).then(|| Arc::from(label_text)),
-            selectable,
+            collapsible: entry.node.is_collapsible() && !entry.node.item.disabled,
+            selectable: entry.node.item.is_selectable(),
             icon: entry.node.icon.clone(),
             leading: entry.node.leading.clone(),
             continuation,
@@ -300,20 +290,7 @@ impl RowParts {
         if let Some(leading) = &self.leading {
             row_el = row_el.child(leading.element());
         }
-        let mut el: Element = row_el.child(column).child(content).into();
-        el = el
-            .semantic_role(crate::automation::SemanticRole::TreeItem)
-            .semantic_level(self.level);
-        if self.selectable {
-            el = el.semantic_selected(self.selected);
-        }
-        if let Some(expanded) = self.expanded {
-            el = el.semantic_expanded(expanded);
-        }
-        if let Some(label) = &self.label {
-            el = el.semantic_name(label.clone());
-        }
-        el
+        row_el.child(column).child(content).into()
     }
 
     /// The arrow of a collapsible row toggles it; with Ctrl activation, a Ctrl+click activates it.
@@ -362,5 +339,5 @@ fn chrome(spans: Vec<crate::style::Span>, style: crate::style::Style, hovered: b
 }
 
 fn row_interactive(entry: &TreeEntry<'_>) -> bool {
-    entry.node.item.is_selectable() || entry.node.is_collapsible()
+    !entry.node.item.disabled && (entry.node.item.is_selectable() || entry.node.is_collapsible())
 }

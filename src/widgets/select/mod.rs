@@ -4,11 +4,13 @@ use crate::animation::VisibilityAnimation;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::ItemId;
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::Element;
 use crate::core::event::{KeyCode, KeyEvent, MouseEvent};
 use crate::style::{Align, BorderStyle, Length, Padding, Paint, ScrollbarConfig, Style, StyleSlot};
 use crate::widgets::button::ButtonVariant;
+use crate::widgets::choice::{Choice, IdControl, IdIndex};
 use crate::widgets::scroll::{
     ScrollAction, ScrollKeymap, has_command_modifier, scroll_action_from_key,
 };
@@ -20,6 +22,8 @@ use crate::widgets::{
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct SelectEvent {
+    /// Application ID of the option, when supplied.
+    pub id: Option<ItemId>,
     /// Selected option index.
     pub index: usize,
     /// Selected option label.
@@ -29,8 +33,9 @@ pub struct SelectEvent {
 /// A dropdown select widget (expands in-place).
 #[derive(Clone)]
 pub struct Select {
-    pub(crate) options: Vec<Arc<str>>,
-    pub(crate) selected: Option<usize>,
+    pub(crate) options: Vec<Choice>,
+    identity: IdControl,
+    selected: Option<usize>,
     pub(crate) placeholder: Arc<str>,
     pub(crate) expanded: bool,
     pub(crate) animation: Option<VisibilityAnimation>,
@@ -72,6 +77,7 @@ impl Default for Select {
     fn default() -> Self {
         Self {
             options: Vec::new(),
+            identity: Default::default(),
             selected: None,
             placeholder: "Select...".into(),
             expanded: false,
@@ -126,7 +132,19 @@ impl Select {
 
     /// Set options.
     pub fn options(mut self, options: impl IntoIterator<Item = impl Into<Arc<str>>>) -> Self {
-        self.options = options.into_iter().map(Into::into).collect();
+        self.options = options.into_iter().map(Choice::plain).collect();
+        self
+    }
+
+    /// Replace the source with options carrying identity, detail and availability.
+    pub fn choices(mut self, choices: impl IntoIterator<Item = Choice>) -> Self {
+        self.options = choices.into_iter().collect();
+        self
+    }
+
+    /// Control the committed option by ID. Even `None` overrides an index.
+    pub fn selected_id(mut self, id: impl Into<Option<ItemId>>) -> Self {
+        self.identity.by_id = Some(id.into());
         self
     }
 
@@ -135,6 +153,7 @@ impl Select {
     /// Pass `None` for no current selection (shows `placeholder`). Bare integers
     /// still work via `From<T> for Option<T>` (`select.selected(0)`).
     pub fn selected(mut self, selected: impl Into<Option<usize>>) -> Self {
+        self.identity.index_set = true;
         self.selected = selected.into();
         self
     }
@@ -522,24 +541,38 @@ impl Select {
 }
 
 impl From<Select> for Element {
-    fn from(select: Select) -> Self {
+    fn from(mut select: Select) -> Self {
+        let ids = IdIndex::choices(
+            "Select",
+            &mut select.options,
+            select.identity.by_id.is_some(),
+        );
+        select.selected = select.identity.resolve(&ids, select.selected);
+        let committed = select
+            .selected
+            .and_then(|index| select.options.get(index))
+            .map(|option| (option.label.clone(), option.disabled));
         let label = if let Some(idx) = select.selected {
             select
                 .options
                 .get(idx)
-                .cloned()
+                .map(|option| option.label.clone())
                 .unwrap_or(select.placeholder.clone())
         } else {
             select.placeholder.clone()
         };
         let semantic_name = label.clone();
-        let semantic_selected = select.selected.is_some();
-        let semantic_expanded = select.expanded;
+        let semantic_selected = committed.is_some();
+        let semantic_expanded = select.expanded && !select.disabled;
 
         let mut button = Button::new(label)
             .variant(select.button_variant)
             .width(select.width)
-            .style(select.button_style)
+            .style(if matches!(committed, Some((_, true))) {
+                select.button_style.dim()
+            } else {
+                select.button_style
+            })
             .hover_style_slot(select.button_hover_style)
             .focus_style_slot(select.button_focus_style)
             .disabled_style(select.button_disabled_style)
@@ -588,7 +621,8 @@ impl From<Select> for Element {
             button = button.on_click(Callback::new(move |_: MouseEvent| cb.emit(!expanded)));
         }
 
-        let options: Arc<[Arc<str>]> = select.options.into();
+        let options: Arc<[Choice]> = select.options.into();
+        let items: Rc<[ListItem]> = options.iter().map(Choice::list_item).collect();
 
         let height = select
             .list_config
@@ -617,6 +651,7 @@ impl From<Select> for Element {
             } else {
                 let options = options.clone();
                 let selected = select.selected;
+                let items = items.clone();
                 let on_select = select.on_select.clone();
                 let caller_on_key = select.on_key.clone();
                 let page_size = select.list_config.dropdown_page_size(height, options.len());
@@ -632,11 +667,15 @@ impl From<Select> for Element {
                         return false;
                     };
 
-                    if let Some(next) = next_closed_selection(selected, options.len(), action)
+                    if let Some(next) = next_closed_selection(selected, &items, action)
                         && let Some(cb) = &on_select
-                        && let Some(label) = options.get(next).cloned()
+                        && let Some(option) = options.get(next)
                     {
-                        cb.emit(SelectEvent { index: next, label });
+                        cb.emit(SelectEvent {
+                            index: next,
+                            label: option.label.clone(),
+                            id: option.id.clone(),
+                        });
                     }
 
                     true
@@ -649,13 +688,14 @@ impl From<Select> for Element {
         let mut list = select
             .list_config
             .into_dropdown(height, select.list_border_color)
-            .items(options.iter().map(|s| ListItem::new(s.clone())))
+            .items_rc(items)
             .selected(select.selected)
             .title_style(select.list_title_style)
             .width(select.list_width.unwrap_or(select.width))
             .disabled_style(select.list_disabled_style)
             .disabled(select.disabled);
 
+        list.exact_selection = true;
         if let Some(title) = select.list_title {
             list = list.title(title);
         }
@@ -668,11 +708,12 @@ impl From<Select> for Element {
             let on_toggle = select.on_toggle.clone();
             list = list.on_activate(Callback::new(move |ev: ListEvent| {
                 if let Some(cb) = &on_select
-                    && let Some(label) = options.get(ev.index).cloned()
+                    && let Some(option) = options.get(ev.index).filter(|item| !item.disabled)
                 {
                     cb.emit(SelectEvent {
                         index: ev.index,
-                        label,
+                        label: option.label.clone(),
+                        id: option.id.clone(),
                     });
                 }
                 if let Some(toggle) = &on_toggle {
@@ -686,6 +727,7 @@ impl From<Select> for Element {
             SelectListProps {
                 list: Rc::new(list),
                 selected: select.selected,
+                identity: select.identity.by_id,
                 expanded: select.expanded,
             },
         ));
@@ -701,6 +743,7 @@ impl From<Select> for Element {
             popover = popover.on_close(Callback::new(move |_| cb.emit(false)));
         }
 
+        popover.committed = committed;
         Element::from(popover)
             .semantic_role(crate::automation::SemanticRole::ComboBox)
             .semantic_name(semantic_name)
@@ -714,6 +757,7 @@ impl From<Select> for Element {
 #[derive(Clone)]
 struct SelectListProps {
     list: Rc<List>,
+    identity: Option<Option<ItemId>>,
     selected: Option<usize>,
     expanded: bool,
 }
@@ -743,7 +787,22 @@ impl crate::Component for SelectList {
         ctx: &mut crate::Context<Self>,
     ) -> crate::Update {
         let len = ctx.props.list.items.len();
-        if (!old.expanded && ctx.props.expanded) || old.selected != ctx.props.selected {
+        if (!old.expanded && ctx.props.expanded) || old.identity != ctx.props.identity {
+            ctx.state = ctx.props.selected.filter(|&i| i < len);
+        } else if ctx.props.identity.is_some() {
+            if ctx.state == old.selected {
+                ctx.state = ctx.props.selected;
+            } else if let Some(id) = ctx
+                .state
+                .and_then(|index| old.list.items.get(index)?.id.as_ref())
+            {
+                let ids = IdIndex::new(
+                    "Select",
+                    ctx.props.list.items.iter().map(|item| item.id.as_ref()),
+                );
+                ctx.state = ids.get(id);
+            }
+        } else if old.selected != ctx.props.selected {
             ctx.state = ctx.props.selected.filter(|&i| i < len);
         } else if old.list.items.len() != len {
             ctx.state = ctx.state.filter(|&i| i < len);
@@ -786,21 +845,22 @@ fn closed_trigger_action(key: &KeyEvent, page_size: usize) -> Option<ScrollActio
 
 fn next_closed_selection(
     current: Option<usize>,
-    len: usize,
+    items: &[ListItem],
     action: ScrollAction,
 ) -> Option<usize> {
+    let len = items.len();
     if len == 0 {
         return None;
     }
     match current {
         Some(selected) => {
             let clamped = selected.min(len.saturating_sub(1));
-            List::selection_for_action_in_len(clamped, len, action, false)
+            List::selection_for_action(clamped, items, action, false)
                 .filter(|&next| next != clamped)
         }
         None => match action {
-            ScrollAction::LineDown(_) | ScrollAction::Home => Some(0),
-            ScrollAction::LineUp(_) | ScrollAction::End => Some(len - 1),
+            ScrollAction::LineDown(_) | ScrollAction::Home => List::first_selectable_index(items),
+            ScrollAction::LineUp(_) | ScrollAction::End => List::last_selectable_index(items),
             ScrollAction::LineLeft(_) | ScrollAction::LineRight(_) => None,
         },
     }

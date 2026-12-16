@@ -73,6 +73,8 @@ pub struct Popover {
     pub(crate) open: bool,
     pub(crate) animation: Option<VisibilityAnimation>,
     pub(crate) chrome: Option<OverlayChrome>,
+    /// Controlled value and availability, independent of the popup cursor.
+    pub(crate) committed: Option<(std::sync::Arc<str>, bool)>,
     pub(crate) scope: OverlayScope,
     pub(crate) placement: PopoverPlacement,
     pub(crate) offset: PopoverOffset,
@@ -125,6 +127,7 @@ impl Popover {
             open: false,
             animation: None,
             chrome: None,
+            committed: None,
             scope: OverlayScope::RootPortal,
             placement: PopoverPlacement::default(),
             offset: PopoverOffset::ZERO,

@@ -24,6 +24,9 @@ State-style setters use [StyleSlot semantics](../styling.md#state-style-slots):
 |------|------|-------------|
 | `items` | `impl IntoIterator<Item = ListItem>` | List items |
 | `items_rc` | `Rc<[ListItem]>` | Reuse an existing slice of rows |
+| `ListItem::id` | `impl Into<ItemId>` | Stable row identity for text or composed rows |
+| `selected_id` | `impl Into<Option<ItemId>>` | Select a unique row by ID, including a disabled row. Give every selectable row an ID in this mode |
+| `on_select_id` / `on_activate_id` | `Callback<ChoiceEvent>` | Current ID and index alongside the corresponding ListEvent callback |
 | `selected` | `Option<usize>` | Selected index; pass `None` for no current row (no selection highlight). Bare integers still work (`list.selected(0)`) |
 | `scroll_keys` | `bool` | Enable keyboard scroll keys; Ctrl, Alt, and Super chords are left to the app |
 | `navigation_wrap` | `bool` | Wrap Up/Down at the first and last selectable rows (default: `false`). Page/Home/End still stop at the ends. |
@@ -485,9 +488,19 @@ Table::new()
 
 Hierarchical tree view with expand/collapse.
 
+Assign `TreeNode::id` across the whole forest, including closed branches.
+`Tree::selected_id` follows a node moved between parents or reordered among
+siblings. Collapsing its ancestor temporarily clears the visible selection.
+For expansion that follows moves too, use `controlled_expansion(true)` and
+derive each node's `expanded` flag from an app-owned ID set. Row gaps have no
+index. Both text and composed rows report the current visible index and path.
+
 | Prop | Type | Description |
 |------|------|-------------|
 | `root` | `TreeNode` | **Constructor** - root node; use `Tree::forest(roots)` for multiple roots |
+| `TreeNode::id` | `impl Into<ItemId>` | Application ID, separate from the composed content key |
+| `TreeNode::disabled` | `bool` | Block new row selection, activation and expansion changes |
+| `selected_id` | `impl Into<Option<ItemId>>` | Controlled selection by ID, overriding `selected` |
 | `controlled_expansion` | `bool` | Node `expanded` flags are authoritative; defaults to `false` |
 | `toggle_on_activate` | `bool` | Activation also toggles expandable nodes; defaults to `true` |
 | `item_hover_effect` | `Option<VisualEffect>` | Paint effect over hovered selectable or collapsible composed rows, including their interactive descendants |
@@ -734,8 +747,8 @@ row's own column while a later sibling follows, at the same width as `spans`.
 ### Events
 
 ```rust
-// TreeEvent { index: usize, path: Vec<usize> }
-// TreeToggleEvent { index: usize, path: Vec<usize>, expanded: bool }
+// TreeEvent { id: Option<ItemId>, index: usize, path: TreePath }
+// TreeToggleEvent { id: Option<ItemId>, index: usize, path: TreePath, expanded: bool }
 
 .on_select(ctx.link().callback(|e: TreeEvent| Msg::NodeSelected(e.path)))
 .on_toggle(ctx.link().callback(|e: TreeToggleEvent| Msg::NodeToggled(e.path, e.expanded)))

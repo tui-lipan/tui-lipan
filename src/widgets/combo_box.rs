@@ -5,18 +5,34 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::ItemId;
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::Element;
 use crate::core::event::{KeyCode, KeyEvent};
 use crate::style::{BorderStyle, Length, Padding, Paint, ScrollbarConfig, Style, StyleSlot};
+use crate::widgets::choice::{Choice, IdControl, IdIndex};
 use crate::widgets::{
-    Input, InputEvent, ListConfig, ListEvent, ListItem, Popover, PopoverOffset, PopoverPlacement,
+    Input, InputEvent, ListConfig, ListEvent, Popover, PopoverOffset, PopoverPlacement,
 };
+
+/// What Enter commits when the user has typed a nonempty query.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ComboBoxCustomValue {
+    /// Only commit enabled options.
+    #[default]
+    Never,
+    /// Prefer the highlighted option, otherwise commit text (legacy opt-in).
+    WhenNoSelection,
+    /// Commit the query even if there is a suggestion. Click still picks a row.
+    PreferQuery,
+}
 
 /// Commit event emitted by [`ComboBox`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ComboBoxCommitEvent {
+    /// Application ID of the option, when supplied.
+    pub id: Option<ItemId>,
     /// Index in the source `items` list when an existing item is committed.
     pub index: Option<usize>,
     /// Committed value.
@@ -28,14 +44,19 @@ pub struct ComboBoxCommitEvent {
 /// A controlled input + dropdown list widget.
 #[derive(Clone)]
 pub struct ComboBox {
-    items: Vec<Arc<str>>,
+    items: Vec<Choice>,
     query: Arc<str>,
     placeholder: Option<Arc<str>>,
     open: bool,
     pub(crate) animation: Option<VisibilityAnimation>,
     highlighted: Option<usize>,
+    identity: IdControl,
     selected: Option<usize>,
-    allow_custom_value: bool,
+    custom_value_policy: ComboBoxCustomValue,
+    committed_custom_value: Option<Arc<str>>,
+    external: Option<(Arc<str>, Vec<ItemId>)>,
+    highlight_identity: IdControl,
+    on_highlight_id: Option<Callback<crate::ChoiceEvent>>,
     width: Length,
     list_width: Option<Length>,
     list_height: Option<Length>,
@@ -80,8 +101,13 @@ impl Default for ComboBox {
             open: false,
             animation: None,
             highlighted: None,
+            identity: Default::default(),
             selected: None,
-            allow_custom_value: false,
+            custom_value_policy: ComboBoxCustomValue::Never,
+            committed_custom_value: None,
+            external: None,
+            highlight_identity: Default::default(),
+            on_highlight_id: None,
             width: Length::Flex(1),
             list_width: None,
             list_height: None,
@@ -134,7 +160,7 @@ impl ComboBox {
 
     /// Set source items.
     pub fn items(mut self, items: impl IntoIterator<Item = impl Into<Arc<str>>>) -> Self {
-        self.items = items.into_iter().map(Into::into).collect();
+        self.items = items.into_iter().map(Choice::plain).collect();
         self
     }
 
@@ -161,7 +187,20 @@ impl ComboBox {
     /// Pass `None` to clear the explicit highlight. Bare integers still work
     /// via `From<T> for Option<T>` (`combo.highlighted(0)`).
     pub fn highlighted(mut self, highlighted: impl Into<Option<usize>>) -> Self {
+        self.highlight_identity.index_set = true;
         self.highlighted = highlighted.into();
+        self
+    }
+
+    /// Replace the source with options carrying identity, detail and availability.
+    pub fn choices(mut self, choices: impl IntoIterator<Item = Choice>) -> Self {
+        self.items = choices.into_iter().collect();
+        self
+    }
+
+    /// Control the committed option by ID. Even `None` overrides an index.
+    pub fn selected_id(mut self, id: impl Into<Option<ItemId>>) -> Self {
+        self.identity.by_id = Some(id.into());
         self
     }
 
@@ -170,14 +209,55 @@ impl ComboBox {
     /// Pass `None` for no current selection. Bare integers still work via
     /// `From<T> for Option<T>` (`combo.selected(0)`).
     pub fn selected(mut self, selected: impl Into<Option<usize>>) -> Self {
+        self.identity.index_set = true;
         self.selected = selected.into();
         self
     }
 
-    /// Allow Enter to commit free-form query text when no item is chosen.
-    pub fn allow_custom_value(mut self, allow_custom_value: bool) -> Self {
-        self.allow_custom_value = allow_custom_value;
+    /// Control the active suggestion by ID. An absent, disabled or filtered
+    /// ID clears the cursor instead of picking another result.
+    pub fn highlighted_id(mut self, id: impl Into<Option<ItemId>>) -> Self {
+        self.highlight_identity.by_id = Some(id.into());
         self
+    }
+
+    /// Report the highlighted source option alongside `on_highlight`.
+    pub fn on_highlight_id(mut self, cb: Callback<crate::ChoiceEvent>) -> Self {
+        self.on_highlight_id = Some(cb);
+        self
+    }
+
+    /// Show externally ranked IDs in the given order, bypassing local matching.
+    /// Results for another query are ignored. Use LatestOnly for repeated queries.
+    pub fn external_results(
+        mut self,
+        query: impl Into<Arc<str>>,
+        ids: impl IntoIterator<Item = ItemId>,
+    ) -> Self {
+        self.external = Some((query.into(), ids.into_iter().collect()));
+        self
+    }
+
+    /// Set the Enter policy. Mouse activation always chooses the clicked option.
+    pub fn custom_value_policy(mut self, policy: ComboBoxCustomValue) -> Self {
+        self.custom_value_policy = policy;
+        self
+    }
+
+    /// Expose a committed free-form value independently of in-progress edits.
+    /// A selected source option or explicit ID control takes precedence.
+    pub fn committed_custom_value(mut self, value: impl Into<Arc<str>>) -> Self {
+        self.committed_custom_value = Some(value.into());
+        self
+    }
+
+    /// Allow Enter to commit free-form query text when no item is chosen.
+    pub fn allow_custom_value(self, allow: bool) -> Self {
+        self.custom_value_policy(if allow {
+            ComboBoxCustomValue::WhenNoSelection
+        } else {
+            ComboBoxCustomValue::Never
+        })
     }
 
     /// Set width.
@@ -556,18 +636,63 @@ impl ComboBox {
 }
 
 impl From<ComboBox> for Element {
-    fn from(combo: ComboBox) -> Self {
-        let filtered_indices = filtered_item_indices(&combo.items, combo.query.as_ref());
-        let effective_highlight = normalized_highlighted(
-            combo.highlighted,
-            combo.selected,
-            filtered_indices.as_slice(),
-        );
-        let list_selected = effective_highlight.and_then(|source_index| {
-            filtered_indices
-                .iter()
-                .position(|&candidate| candidate == source_index)
-        });
+    fn from(mut combo: ComboBox) -> Self {
+        let controlled = combo.identity.by_id.is_some() || combo.highlight_identity.by_id.is_some();
+        let ids = IdIndex::choices("ComboBox", &mut combo.items, controlled);
+        let selected = combo.identity.resolve(&ids, combo.selected);
+        let highlighted = combo.highlight_identity.resolve(&ids, combo.highlighted);
+        let items: Rc<[Choice]> = combo.items.into();
+        let committed = selected
+            .and_then(|index| items.get(index))
+            .map(|option| (option.label.clone(), option.disabled))
+            .or_else(|| {
+                combo
+                    .committed_custom_value
+                    .filter(|_| combo.identity.by_id.is_none())
+                    .map(|value| (value, false))
+            });
+        let filtered_indices: Rc<[usize]> = match combo.external {
+            Some((query, results)) if query == combo.query => {
+                let mut seen = rustc_hash::FxHashSet::default();
+                results
+                    .iter()
+                    .filter_map(|id| ids.get(id))
+                    .filter(|&index| seen.insert(index))
+                    .collect()
+            }
+            Some(_) => Rc::from([]),
+            None => filtered_item_indices(&items, &combo.query).into(),
+        };
+        let enabled: Vec<usize> = filtered_indices
+            .iter()
+            .copied()
+            .filter(|&index| !items[index].disabled)
+            .collect();
+        let effective_highlight = if combo.highlight_identity.by_id.is_some() {
+            highlighted.filter(|index| enabled.contains(index))
+        } else if combo.identity.by_id.is_some() {
+            highlighted
+                .or(selected)
+                .filter(|index| enabled.contains(index))
+        } else {
+            normalized_highlighted(highlighted, selected, &enabled)
+        };
+        let list_selected =
+            effective_highlight.and_then(|index| filtered_indices.iter().position(|&i| i == index));
+        let on_highlight = {
+            let items = items.clone();
+            let legacy = combo.on_highlight;
+            let with_id = combo.on_highlight_id;
+            Callback::new(move |index: usize| {
+                if let Some(cb) = &legacy {
+                    cb.emit(Some(index));
+                }
+                if let Some(cb) = &with_id {
+                    cb.emit(items[index].event(index));
+                }
+            })
+        };
+        let open = combo.open && !combo.disabled;
 
         let height = combo
             .list_config
@@ -582,7 +707,7 @@ impl From<ComboBox> for Element {
             .disabled_style(combo.input_disabled_style)
             .placeholder_style(combo.input_placeholder_style)
             .focus_placeholder_style(combo.input_focus_placeholder_style)
-            .suffix(if combo.open {
+            .suffix(if open {
                 combo.input_suffix_open.clone()
             } else {
                 combo.input_suffix_closed.clone()
@@ -623,20 +748,19 @@ impl From<ComboBox> for Element {
         }
 
         {
-            let filtered_indices = filtered_indices.clone();
-            let open = combo.open;
             let on_open_change = combo.on_open_change.clone();
-            let on_highlight = combo.on_highlight.clone();
+            let on_highlight = on_highlight.clone();
             let caller_on_key = combo.on_key.clone();
             let rows = viewport_rows.clone();
             // Plain arrows navigate results before the single-line editor can
             // interpret them as Home/End. Leave modified keys to the editor.
             input = input.key_interceptor(KeyHandler::new(move |key: KeyEvent| {
-                if !key.mods.is_empty() {
+                if combo.disabled || !key.mods.is_empty() {
                     return false;
                 }
                 let step = match key.code {
                     KeyCode::Up | KeyCode::Down => 1,
+                    KeyCode::Home | KeyCode::End if open => usize::MAX,
                     KeyCode::PageUp | KeyCode::PageDown if open => {
                         rows.get().saturating_sub(1).max(1)
                     }
@@ -645,18 +769,21 @@ impl From<ComboBox> for Element {
                 if caller_on_key
                     .as_ref()
                     .is_some_and(|handler| handler.handle(key))
-                    || filtered_indices.is_empty()
+                    || enabled.is_empty()
                 {
                     return true;
                 }
-                let current = list_selected.unwrap_or(0);
-                let next_pos = if matches!(key.code, KeyCode::Down | KeyCode::PageDown) {
-                    current.saturating_add(step).min(filtered_indices.len() - 1)
-                } else {
-                    current.saturating_sub(step)
+                let forward = matches!(key.code, KeyCode::Down | KeyCode::PageDown | KeyCode::End);
+                let current =
+                    effective_highlight.and_then(|index| enabled.iter().position(|&i| i == index));
+                let next_pos = match (current, forward) {
+                    (None, true) => 0,
+                    (None, false) => enabled.len() - 1,
+                    (Some(pos), true) => pos.saturating_add(step).min(enabled.len() - 1),
+                    (Some(pos), false) => pos.saturating_sub(step),
                 };
-                if let Some(cb) = on_highlight.as_ref() {
-                    cb.emit(Some(filtered_indices[next_pos]));
+                if current != Some(next_pos) {
+                    on_highlight.emit(enabled[next_pos]);
                 }
                 if !open && let Some(cb) = on_open_change.as_ref() {
                     cb.emit(true);
@@ -666,14 +793,16 @@ impl From<ComboBox> for Element {
         }
 
         {
-            let items = combo.items.clone();
+            let items = items.clone();
             let query = combo.query.clone();
-            let allow_custom_value = combo.allow_custom_value;
-            let open = combo.open;
+            let policy = combo.custom_value_policy;
             let on_open_change = combo.on_open_change.clone();
             let on_commit = combo.on_commit.clone();
             let caller_on_key = combo.on_key;
             input = input.on_key(KeyHandler::new(move |key: KeyEvent| {
+                if combo.disabled {
+                    return false;
+                }
                 if caller_on_key
                     .as_ref()
                     .is_some_and(|handler| handler.handle(key))
@@ -698,19 +827,24 @@ impl From<ComboBox> for Element {
                     KeyCode::Enter => {
                         let mut handled = false;
                         if let Some(cb) = on_commit.as_ref() {
-                            if let Some(index) = effective_highlight {
-                                cb.emit(ComboBoxCommitEvent {
-                                    index: Some(index),
-                                    value: items[index].clone(),
-                                    from_custom_value: false,
-                                });
-                                handled = true;
-                            } else if allow_custom_value && !query.is_empty() {
+                            let custom = !query.is_empty()
+                                && match policy {
+                                    ComboBoxCustomValue::Never => false,
+                                    ComboBoxCustomValue::WhenNoSelection => {
+                                        effective_highlight.is_none()
+                                    }
+                                    ComboBoxCustomValue::PreferQuery => true,
+                                };
+                            if custom {
                                 cb.emit(ComboBoxCommitEvent {
                                     index: None,
+                                    id: None,
                                     value: query.clone(),
                                     from_custom_value: true,
                                 });
+                                handled = true;
+                            } else if let Some(index) = effective_highlight {
+                                cb.emit(commit_option(&items[index], index));
                                 handled = true;
                             }
                         }
@@ -733,7 +867,7 @@ impl From<ComboBox> for Element {
             .items(
                 filtered_indices
                     .iter()
-                    .map(|&index| ListItem::new(combo.items[index].clone())),
+                    .map(|&index| items[index].list_item()),
             )
             .selected(list_selected)
             .width(combo.list_width.unwrap_or(combo.width))
@@ -747,29 +881,23 @@ impl From<ComboBox> for Element {
             list = list.empty_text(empty_text);
         }
 
-        if let Some(cb) = combo.on_highlight.clone() {
-            let filtered_indices = filtered_indices.clone();
-            list = list.on_select(Callback::new(move |event: ListEvent| {
-                if let Some(source_index) = filtered_indices.get(event.index).copied() {
-                    cb.emit(Some(source_index));
-                }
-            }));
-        }
+        let sources = filtered_indices.clone();
+        list = list.on_select(Callback::new(move |event: ListEvent| {
+            if let Some(&index) = sources.get(event.index) {
+                on_highlight.emit(index);
+            }
+        }));
 
         if combo.on_commit.is_some() || combo.on_open_change.is_some() {
             let filtered_indices = filtered_indices.clone();
             let on_commit = combo.on_commit.clone();
             let on_open_change = combo.on_open_change.clone();
-            let items = combo.items.clone();
+
             list = list.on_activate(Callback::new(move |event: ListEvent| {
                 if let Some(source_index) = filtered_indices.get(event.index).copied()
                     && let Some(cb) = on_commit.as_ref()
                 {
-                    cb.emit(ComboBoxCommitEvent {
-                        index: Some(source_index),
-                        value: items[source_index].clone(),
-                        from_custom_value: false,
-                    });
+                    cb.emit(commit_option(&items[source_index], source_index));
                 }
                 if let Some(cb) = on_open_change.as_ref() {
                     cb.emit(false);
@@ -781,7 +909,7 @@ impl From<ComboBox> for Element {
             .on_open_change
             .unwrap_or_else(|| Callback::new(|_| {}));
 
-        Popover::new()
+        let mut popup = Popover::new()
             .animation(combo.animation.clone())
             .trigger(input)
             .capture_focus(false)
@@ -793,25 +921,46 @@ impl From<ComboBox> for Element {
             .auto_flip(combo.auto_flip)
             .fit_trigger_width(fit_trigger_width)
             .min_trigger_width(false)
-            .on_close(Callback::new(move |_| on_close.emit(false)))
-            .into()
+            .on_close(Callback::new(move |_| on_close.emit(false)));
+        let selected = committed.is_some();
+        popup.committed = committed;
+        let mut element = Element::from(popup)
+            .semantic_role(crate::automation::SemanticRole::ComboBox)
+            .semantic_expanded(open)
+            .semantic_selected(selected);
+        if let Some(name) = combo.placeholder {
+            element = element.semantic_name(name);
+        }
+        element
     }
 }
 
-fn filtered_item_indices(items: &[Arc<str>], query: &str) -> Vec<usize> {
+fn commit_option(option: &Choice, index: usize) -> ComboBoxCommitEvent {
+    ComboBoxCommitEvent {
+        index: Some(index),
+        id: option.id.clone(),
+        value: option.label.clone(),
+        from_custom_value: false,
+    }
+}
+
+fn filtered_item_indices(items: &[Choice], query: &str) -> Vec<usize> {
+    use crate::utils::matcher::{CaseMatching, MatchMode, Matcher, Normalization};
     if query.is_empty() {
         return (0..items.len()).collect();
     }
-
-    let query = query.to_ascii_lowercase();
+    // Preserve literal substring matching, including runs of spaces.
+    let mut matcher = Matcher::new(
+        &query.replace(' ', "\\ "),
+        MatchMode::Substring,
+        CaseMatching::Ignore,
+        Normalization::Smart,
+    );
+    let mut hits = Vec::new();
     items
         .iter()
         .enumerate()
-        .filter_map(|(index, item)| {
-            item.to_ascii_lowercase()
-                .contains(query.as_str())
-                .then_some(index)
-        })
+        .filter_map(|(index, item)| matcher.indices(&item.label, &mut hits).map(|_| index))
         .collect()
 }
 
@@ -836,14 +985,14 @@ mod tests {
 
     #[test]
     fn filter_returns_all_for_empty_query() {
-        let items = ["Alpha".into(), "Beta".into(), "Gamma".into()];
+        let items = ["Alpha", "Beta", "Gamma"].map(super::Choice::plain);
         let filtered = filtered_item_indices(&items, "");
         assert_eq!(filtered, vec![0, 1, 2]);
     }
 
     #[test]
     fn filter_is_case_insensitive() {
-        let items = ["Alpha".into(), "Beta".into(), "Gamma".into()];
+        let items = ["Alpha", "Beta", "Gamma"].map(super::Choice::plain);
         let filtered = filtered_item_indices(&items, "AL");
         assert_eq!(filtered, vec![0]);
     }

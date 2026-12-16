@@ -34,6 +34,7 @@ mod center;
 mod center_pin;
 mod chart;
 mod checkbox;
+mod choice;
 mod class_diagram;
 mod combo_box;
 mod command_palette;
@@ -147,11 +148,12 @@ pub use center::Center;
 pub use center_pin::CenterPin;
 pub use chart::{Chart, ChartAxis, ChartSeries, ChartSeriesMode, ChartThreshold};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxState, CheckboxVariant};
+pub use choice::{Choice, ChoiceEvent};
 pub use class_diagram::{
     ClassDiagram, ClassDiagramTheme, ClassMember, ClassRelation, ClassRelationKind, ClassSpec,
     ClassVisibility,
 };
-pub use combo_box::{ComboBox, ComboBoxCommitEvent};
+pub use combo_box::{ComboBox, ComboBoxCommitEvent, ComboBoxCustomValue};
 pub use command_palette::CommandPalette;
 pub use containers::{FocusAccordion, FocusScope, FocusSizing, HStack, TabVariant, VStack};
 pub use context_menu::{

@@ -1312,6 +1312,14 @@ eligible registry entries in category order.
 | `SearchMatchMode::Fuzzy` | Built-in fuzzy matching across label, aliases, and description; label matches outrank synonym-only alias hits **(default)** |
 | `SearchMatchMode::Hybrid` | Exact/prefix/word-prefix/substring/fuzzy tiers evaluated independently per field (label, aliases, description, right-hand hint) and ranked in that priority order; any label hit outranks a synonym-only alias hit; weak scattered fuzzy matches are quality-gated and rejected. See `docs/widgets/overlays.md` (Matching config). |
 
+### `ComboBoxCustomValue`
+
+`ComboBox::custom_value_policy` controls Enter. `Never` (default) accepts only
+an enabled suggestion. `WhenNoSelection` accepts nonempty query text if there
+is no active suggestion. `PreferQuery` commits nonempty query text even with
+a match. An empty query can still commit an active suggestion. Clicking a row
+always chooses that enabled option.
+
 ### `MultiSelectDescriptionPlacement`
 
 | Variant | Description |

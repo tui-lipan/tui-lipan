@@ -72,7 +72,10 @@ impl Component for TreeComponent {
             return Update::full();
         }
 
-        if old_props.selected != ctx.props.selected {
+        if old_props.selected != ctx.props.selected
+            || old_props.selected_id != ctx.props.selected_id
+            || (ctx.props.selected_id.is_some() && old_props.root != ctx.props.root)
+        {
             sync_selection_from_props(&ctx.props, &mut ctx.state);
             return Update::full();
         }
@@ -88,58 +91,43 @@ impl Component for TreeComponent {
             TreeMsg::Select(index) => {
                 ctx.state.selected = Some(index);
                 if let Some(cb) = ctx.props.on_select.as_ref()
-                    && let Some(entry) = entry_at_index(&ctx.props, &ctx.state, index)
+                    && let Some(entry) = entry_at_index(ctx, index)
                 {
-                    cb.emit(TreeEvent {
-                        index,
-                        path: entry.path.clone(),
-                    });
+                    cb.emit(entry.event(index));
                 }
                 Update::full()
             }
-            TreeMsg::Click(index, click) => match entry_at_index(&ctx.props, &ctx.state, index) {
+            TreeMsg::Click(index, click) => match entry_at_index(ctx, index) {
                 Some(entry) if click.toggles(entry.node, &ctx.props) => rich::toggle(ctx, index),
                 _ => Update::none(),
             },
             TreeMsg::ContextMenu(index, mouse) => {
                 if let Some(cb) = &ctx.props.on_context_menu
-                    && let Some(entry) = entry_at_index(&ctx.props, &ctx.state, index)
+                    && let Some(entry) = entry_at_index(ctx, index)
                     && entry.node.item.is_selectable()
                 {
-                    cb.emit((
-                        TreeEvent {
-                            index,
-                            path: entry.path.clone(),
-                        },
-                        mouse,
-                    ));
+                    cb.emit((entry.event(index), mouse));
                 }
                 Update::none()
             }
             TreeMsg::CtrlActivate(index) => {
-                if let Some(entry) = entry_at_index(&ctx.props, &ctx.state, index)
-                    .filter(|entry| entry.node.item.is_selectable())
+                if let Some(entry) =
+                    entry_at_index(ctx, index).filter(|entry| entry.node.item.is_selectable())
                     && let Some(cb) = &ctx.props.on_ctrl_activate
                 {
-                    cb.emit(TreeEvent {
-                        index,
-                        path: entry.path,
-                    });
+                    cb.emit(entry.event(index));
                 }
                 Update::none()
             }
             TreeMsg::Activate(index) => {
-                let Some(entry) = entry_at_index(&ctx.props, &ctx.state, index)
-                    .filter(|entry| entry.node.item.is_selectable())
+                let Some(entry) =
+                    entry_at_index(ctx, index).filter(|entry| entry.node.item.is_selectable())
                 else {
                     return Update::none();
                 };
 
                 if let Some(cb) = ctx.props.on_activate.as_ref() {
-                    cb.emit(TreeEvent {
-                        index,
-                        path: entry.path.clone(),
-                    });
+                    cb.emit(entry.event(index));
                 }
 
                 if !ctx.props.toggle_on_activate || !entry.node.is_collapsible() {
@@ -211,7 +199,7 @@ fn list(
     entries: &[TreeEntry<'_>],
     composed: bool,
 ) -> crate::widgets::List {
-    let selected = selected_index(ctx)
+    let selected = selected_index(ctx, entries)
         .map(|s| s.min(entries.len().saturating_sub(1)))
         .and_then(|s| rows.position(s));
 
@@ -286,12 +274,17 @@ fn list(
         .on_item_click(on_item_click)
         .on_activate(on_activate)
         .on_key(on_key);
+    list.exact_selection = ctx.props.selected_id.is_some();
     if let Some(drag) = ctx.props.host_drag.clone() {
         let rows = rows.clone();
-        let paths: Arc<[TreePath]> = entries.iter().map(|entry| entry.path.clone()).collect();
+        let events: Arc<[TreeEvent]> = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| entry.event(index))
+            .collect();
         list = list.host_drag(crate::dnd::HostDragItems::new(move |position| {
             let row = rows.row_at(position)?;
-            drag.offer(row, paths.get(row)?.clone())
+            drag.offer(events.get(row)?)
         }));
     }
     if ctx.props.on_hover.is_some() {
@@ -352,6 +345,16 @@ struct TreeEntry<'a> {
     branch: TreeBranch,
     /// Some node in the tree has an icon, so every row keeps the column icons share.
     icon_column: bool,
+}
+
+impl TreeEntry<'_> {
+    fn event(&self, index: usize) -> TreeEvent {
+        TreeEvent {
+            index,
+            path: self.path.clone(),
+            id: self.node.item.id.clone(),
+        }
+    }
 }
 
 fn collect_expanded_paths(node: &TreeNode, path: &mut Vec<usize>, out: &mut HashSet<TreePath>) {
@@ -441,10 +444,8 @@ fn resolved_expanded(ctx: &Context<TreeComponent>) -> Cow<'_, HashSet<TreePath>>
         return Cow::Borrowed(&ctx.state.expanded);
     }
 
-    let Some(selected) = ctx.state.selected else {
-        return Cow::Borrowed(&ctx.state.expanded);
-    };
-    let Some(entry) = entry_at_index(&ctx.props, &ctx.state, selected) else {
+    let entries = visible_entries(&ctx.props, &ctx.state.expanded);
+    let Some(entry) = selected_index(ctx, &entries).and_then(|index| entries.get(index)) else {
         return Cow::Borrowed(&ctx.state.expanded);
     };
 
@@ -508,16 +509,21 @@ impl ListRows {
     }
 }
 
-fn selected_index(ctx: &Context<TreeComponent>) -> Option<usize> {
-    let preferred = match ctx.props.selected {
-        Some(selected) => selected?,
-        None => ctx.state.selected?,
-    };
-    let items = visible_entries(&ctx.props, &ctx.state.expanded)
+fn selected_index(ctx: &Context<TreeComponent>, entries: &[TreeEntry<'_>]) -> Option<usize> {
+    if let Some(id) = &ctx.props.selected_id {
+        let id = id.as_ref()?;
+        return entries
+            .iter()
+            .position(|entry| entry.node.item.id.as_ref() == Some(id));
+    }
+    let preferred = ctx.props.selected.unwrap_or(ctx.state.selected)?;
+    let preferred = preferred.min(entries.len().saturating_sub(1));
+    entries
         .iter()
-        .map(|entry| entry.node.item.clone())
-        .collect::<Vec<_>>();
-    crate::widgets::List::nearest_selectable_index(&items, preferred)
+        .enumerate()
+        .filter(|(_, entry)| entry.node.item.is_selectable())
+        .min_by_key(|(index, _)| (index.abs_diff(preferred), *index < preferred))
+        .map(|(index, _)| index)
 }
 
 fn push_entries<'a>(
@@ -599,18 +605,11 @@ impl Click {
     }
 }
 
-fn entry_at_index<'a>(
-    props: &'a TreeProps,
-    state: &TreeState,
-    index: usize,
-) -> Option<TreeEntry<'a>> {
-    let expanded = if props.controlled_expansion {
-        Cow::Owned(expanded_paths_from_root(&props.root))
-    } else {
-        Cow::Borrowed(&state.expanded)
-    };
-    let entries = visible_entries(props, expanded.as_ref());
-    entries.into_iter().nth(index)
+fn entry_at_index(ctx: &Context<TreeComponent>, index: usize) -> Option<TreeEntry<'_>> {
+    let expanded = resolved_expanded(ctx);
+    visible_entries(&ctx.props, &expanded)
+        .into_iter()
+        .nth(index)
 }
 
 fn toggle_path(expanded: &mut HashSet<TreePath>, path: &TreePath) -> bool {

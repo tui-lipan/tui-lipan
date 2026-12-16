@@ -45,8 +45,7 @@ pub(crate) fn handle_list_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) ->
         let offset_val = node.offset;
         let items = node.items.clone();
 
-        let selected = selected_val
-            .and_then(|s| crate::widgets::List::nearest_selectable_index(items.as_ref(), s));
+        let selected = selected_val;
 
         if let Some(cb) = on_select.as_ref() {
             let node_ref = tree.node(id);
@@ -75,7 +74,8 @@ pub(crate) fn handle_list_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) ->
         if !handled
             && matches!(key.code, KeyCode::Enter)
             && let Some(cb) = on_activate.as_ref()
-            && let Some(selected) = selected
+            && let Some(selected) =
+                selected.filter(|&index| crate::widgets::List::is_selectable_index(&items, index))
         {
             cb.emit(ListEvent::key(selected));
             handled = true;

@@ -1268,12 +1268,39 @@ Toggle widget for boolean values.
 
 ---
 
+## Options with stable IDs
+
+Run `cargo run --example choice_identity` and reverse the route. Two stops have
+the same label, so the app stores their IDs and shows their cities as descriptions.
+
+```rust
+use tui_lipan::{Choice, ItemId, Select};
+
+let stop = Select::new()
+    .choices([
+        Choice::new("pl", "Central").description("Łódź"),
+        Choice::new("ch", "Central").description("Zürich"),
+        Choice::new(4_u64, "Museum").disabled(true),
+    ])
+    .selected_id(ItemId::from("ch"));
+```
+
+Use the same `Choice` values with `ComboBox::new().choices(...)`,
+`MultiSelect::new().choices(...)` and `Radio::choices(...)`. The original
+string constructors still work. `Choice::new(id, label)` accepts
+`impl Into<ItemId>` and `impl Into<Arc<str>>`. Both `description(impl Into<Arc<str>>)`
+and `disabled(bool)` are optional. Disabled options keep an existing selection
+or check. Navigation and activation skip them. Supply a unique ID for every
+option under [ID control](index.md#selection-highlight-contract).
+
 ## Radio
 
 Radio button group.
 
 | Prop | Type | Description |
 |------|------|-------------|
+| `Radio::choices` | `impl IntoIterator<Item = Choice>` | Options with IDs, descriptions and disabled states |
+| `selected_id` | `impl Into<Option<ItemId>>` | Committed option by ID, including an explicit empty selection |
 | `options` | `Vec<Arc<str>>` | **Constructor** - option labels |
 | `selected` | `impl Into<Option<usize>>` | Selected index (`None` clears selection) |
 | `layout` | `RadioLayout` | `Vertical` or `Horizontal` |
@@ -1294,13 +1321,13 @@ Radio button group.
 | `focus_key` | `impl Into<Arc<str>>` | Key on the active option so focus follows arrows. Default: derived from option labels |
 | `on_focus` / `on_blur` | `Callback<usize>` | Active option gained / lost focus (payload = option index) |
 | `on_key` | `KeyHandler` | Key while the active option is focused (runs before arrows) |
-| `on_select` | `Callback<RadioEvent>` | Selection changed (`RadioEvent { index, label }`) |
+| `on_select` | `Callback<RadioEvent>` | Selection changed (`RadioEvent { id, index, label }`) |
 
-Roving focus: only the selected option (or the first option when none is
-selected) is focusable and a tab stop. Other options remain mouse-activatable
-but are not focusable. Arrow keys (and Home/End) move the selection; focus
-follows via `focus_key`. The default key is hashed from the option labels so
-distinct groups rarely collide; override when two groups share the same labels.
+The selected enabled option owns the tab stop. If the selection is missing or
+disabled, focus enters on the first enabled option. Arrows wrap and Home/End
+move to the first/last enabled option. The default focus key depends on option
+labels. Give groups with changing or identical labels distinct stable keys,
+such as `.focus_key("billing")` and `.focus_key("shipping")`.
 
 ```rust
 Radio::new(vec!["Option A".into(), "Option B".into(), "Option C".into()])
@@ -1327,6 +1354,8 @@ to match an existing text foreground.
 
 | Prop | Type | Description |
 |------|------|-------------|
+| `choices` | `impl IntoIterator<Item = Choice>` | Options with IDs, descriptions and disabled states |
+| `selected_id` | `impl Into<Option<ItemId>>` | Committed option by ID, including an explicit empty selection |
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup entry/exit effects and timing, forwarded to Popover |
 | `options` | `Vec<String>` | Available options |
 | `selected` | `impl Into<Option<usize>>` | Selected index (`None` shows `placeholder` and leaves popup unhighlighted) |
@@ -1338,7 +1367,7 @@ to match an existing text foreground.
 | `tab_stop` | `bool` | Include trigger in Tab traversal (default: `true`) |
 | `on_focus` / `on_blur` | `Callback<()>` | Trigger focus gained / lost |
 | `on_key` | `KeyHandler` | Key while trigger focused (caller-first) |
-| `on_select` | `Callback<SelectEvent>` | Option selected (`SelectEvent { index, label }`): fires on closed-trigger navigation or when committing a pick in the open popup (Enter or mouse click); moving the highlight inside an open popup does not emit `on_select` |
+| `on_select` | `Callback<SelectEvent>` | Option selected (`SelectEvent { id, index, label }`): fires on closed-trigger navigation or when committing a pick in the open popup (Enter or mouse click); moving the highlight inside an open popup does not emit `on_select` |
 | `on_toggle` | `Callback<bool>` | Dropdown opened/closed |
 | `button_variant` | `ButtonVariant` | Trigger button variant |
 | `button_padding` | `impl Into<Padding>` | Trigger button padding (default: 1 cell horizontally) |
@@ -1399,6 +1428,13 @@ The input filters a controlled list of options. The popup follows the
 
 | Prop | Type | Description |
 |------|------|-------------|
+| `choices` | `impl IntoIterator<Item = Choice>` | Options with IDs, descriptions and disabled states |
+| `selected_id` | `impl Into<Option<ItemId>>` | Committed option by ID, including an explicit empty selection |
+| `highlighted_id` | `impl Into<Option<ItemId>>` | Independent cursor by ID, or `None` for no highlight |
+| `on_highlight_id` | `Callback<ChoiceEvent>` | Cursor movement with ID and source index |
+| `external_results` | `(impl Into<Arc<str>>, impl IntoIterator<Item = ItemId>)` | Query and ranked source IDs, bypassing local filtering |
+| `custom_value_policy` | [`ComboBoxCustomValue`](../enums.md#comboboxcustomvalue) | Enter behavior, default `Never` |
+| `committed_custom_value` | `impl Into<Arc<str>>` | Committed free-form text for accessibility, independent of the query |
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup entry/exit effects and timing, forwarded to Popover |
 | `items` | `Vec<Arc<str>>` | Source options |
 | `query` | `Arc<str>` | Controlled input value |
@@ -1406,7 +1442,7 @@ The input filters a controlled list of options. The popup follows the
 | `open` | `bool` | Controlled dropdown state |
 | `highlighted` | `impl Into<Option<usize>>` | Highlighted source index in the dropdown |
 | `selected` | `impl Into<Option<usize>>` | Selected source index (`None` clears selection) |
-| `allow_custom_value` | `bool` | Allow Enter to commit free-form query |
+| `allow_custom_value` | `bool` | Shorthand for `WhenNoSelection` when true and `Never` when false |
 | `width` | `Length` | Input width |
 | `list_width` | `Length` | Dropdown width override |
 | `list_height` | `Length` | Override the total height including borders and padding |
@@ -1444,14 +1480,30 @@ The input filters a controlled list of options. The popup follows the
 | `on_highlight` | `Callback<Option<usize>>` | Highlighted source index changed |
 | `on_commit` | `Callback<ComboBoxCommitEvent>` | Enter/activate commit event |
 
+Local substring search ignores Unicode case. Plain terms like `cafe` match
+`Café`, while an explicit accent remains significant. For remote search, pass
+`.external_results(response.query, response.ids)` with the complete source
+in `.choices(...)`. Results keep server order and ignore unknown, duplicate
+or ambiguous IDs. When the response query differs from the current input
+the list is empty. Use `TaskPolicy::LatestOnly` or an application request
+counter to discard older responses, including repeated identical queries.
+
+With ID control a missing, filtered, disabled or explicitly empty cursor
+leaves no suggestion active. Arrow navigation can establish a new cursor.
+Index control retains the selected/first enabled fallback. Keep the query in
+app state and update it on commit. For a committed custom value, omit
+`selected_id` and pass `committed_custom_value`. Selecting a source option or
+using explicit ID control takes precedence over that value.
+
 `ComboBoxCommitEvent` contains:
+- `id: Option<ItemId>`
 - `index: Option<usize>`
 - `value: Arc<str>`
 - `from_custom_value: bool`
 
 Interaction notes:
 - The input keeps focus while the popup is open. Type to filter, move the highlight with
-  `Up` and `Down`, and page through matches with `PageUp` and `PageDown`. The app receives
+  `Up` and `Down`, jump to the ends with `Home` and `End` while open, and page through matches with `PageUp` and `PageDown`. The app receives
   source indices through `on_highlight`. Enter commits a match and Esc dismisses the popup.
   Tab and Shift+Tab request dismissal and continue focus traversal.
 - With `match_input_width(true)`, dropdown width follows the rendered trigger/input width.
@@ -1466,12 +1518,18 @@ Controlled list for selecting multiple items with `Space` toggle and `Enter` com
 
 | Prop | Type | Description |
 |------|------|-------------|
+| `choices` | `impl IntoIterator<Item = Choice>` | Options with IDs, descriptions and disabled states |
+| `highlighted_id` | `impl Into<Option<ItemId>>` | Independent cursor by ID, or `None` for no highlight |
+| `on_highlight_id` | `Callback<ChoiceEvent>` | Cursor movement with ID and source index |
+| `selected_ids` | `impl IntoIterator<Item = ItemId>` | Controlled checked set, including an empty set |
+| `on_toggle_id` | `Callback<(ChoiceEvent, bool)>` | Option and proposed checked state |
 | `items` | `Arc<[MultiSelectItem]>` / `items_arc` | Source rows (`items(...)` collects into `Arc`; prefer `items_arc` when sharing) |
 | `highlighted` | `impl Into<Option<usize>>` | Highlighted cursor source index (`None` clears highlight) |
 | `selected_indices` | `Vec<usize>` | Controlled selected source indices |
 | `max_selected` | `usize` | Optional maximum selected rows |
-| `selected_prefix` | `String` | Prefix for selected rows (default: `[x]`) |
-| `unselected_prefix` | `String` | Prefix for unselected rows (default: `[ ]`) |
+| `active_symbol` | `Option<impl Into<Arc<str>>>` | Checked marker, default `[x] ` |
+| `unselected_symbol` | `Option<impl Into<Arc<str>>>` | Unchecked marker, default `[ ] ` |
+| `selection_symbol` | `Option<impl Into<Arc<str>>>` | Highlighted unchecked marker, default `[ ] ` |
 | `description_style` | `Style` | Style used for item descriptions |
 | `description_placement` | `MultiSelectDescriptionPlacement` | Description placement: `Inline`, `Right`, `Above`, `Below` |
 | `description_overflow` | `MultiSelectDescriptionOverflow` | Description overflow policy: `Truncate` or `Wrap` (`Wrap` applies to `Above`/`Below`) |
@@ -1502,11 +1560,13 @@ Controlled list for selecting multiple items with `Space` toggle and `Enter` com
 
 Event payloads:
 - `MultiSelectToggleEvent { index, selected }`
-- `MultiSelectChangeEvent { selected_indices }`
-- `MultiSelectCommitEvent { selected_indices }`
+- `MultiSelectChangeEvent { selected_ids, selected_indices }`
+- `MultiSelectCommitEvent { selected_ids, selected_indices }`
 
 Interaction notes:
-- Space toggles the highlighted row.
+- Space toggles the highlighted row. Checked IDs outside the current source
+  survive toggles and count towards `max_selected`. Indices reflect only
+  currently resolved rows. Keep the returned ID set when filtering.
 - Mouse click on a row toggles that row and updates the highlighted row.
 - Enter emits `on_commit` (mouse click does not commit).
 

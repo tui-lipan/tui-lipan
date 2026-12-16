@@ -37,6 +37,8 @@ impl AsRef<[usize]> for TreePath {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TreeEvent {
+    /// Application identity of the node, if supplied.
+    pub id: Option<crate::ItemId>,
     /// Visible row index.
     pub index: usize,
     /// Path to the selected node.
@@ -47,6 +49,8 @@ pub struct TreeEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TreeToggleEvent {
+    /// Application identity of the node, if supplied.
+    pub id: Option<crate::ItemId>,
     /// Visible row index.
     pub index: usize,
     /// Path to the toggled node.
@@ -175,6 +179,8 @@ mod tests {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TreeHoverEvent {
+    /// Application identity of the node, if supplied.
+    pub id: Option<crate::ItemId>,
     /// Visible row index.
     pub index: usize,
     /// Index path to the row.
@@ -310,6 +316,18 @@ impl TreeNode {
         self
     }
 
+    /// Stable application identity across moves, distinct from the reconciliation key.
+    pub fn id(mut self, id: impl Into<crate::ItemId>) -> Self {
+        self.item = self.item.id(id);
+        self
+    }
+
+    /// Keep a row visible but unavailable for selection, activation and toggling.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.item = self.item.disabled(disabled);
+        self
+    }
+
     /// Stable reconciliation identity for composed content, independent of its index path.
     pub fn key(mut self, key: impl Into<Arc<str>>) -> Self {
         self.item = self.item.key(key);
@@ -383,8 +401,8 @@ impl PartialEq for TreeHostDrag {
 
 impl TreeHostDrag {
     /// The offer of the row `index` at `path`.
-    pub(crate) fn offer(&self, index: usize, path: TreePath) -> Option<crate::dnd::HostDrag> {
-        (self.0)(&TreeEvent { index, path })
+    pub(crate) fn offer(&self, event: &TreeEvent) -> Option<crate::dnd::HostDrag> {
+        (self.0)(event)
     }
 }
 
@@ -399,6 +417,7 @@ pub(crate) struct TreeProps {
     pub on_pointer_move: Option<Callback<TreeEvent>>,
     pub on_viewport_change: Option<Callback<crate::widgets::ScrollViewportEvent>>,
     pub selected: Option<Option<usize>>,
+    pub selected_id: Option<Option<crate::ItemId>>,
     pub force_scroll_to_selected: bool,
     pub gap: u16,
     pub indent: u16,

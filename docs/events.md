@@ -71,6 +71,12 @@ and add `..` to struct patterns (`|DropEvent { local_y, .. }|`). New fields can 
 without a source-breaking release. Build a `KeyEvent` with `KeyEvent::new`. `MouseEvent` is the
 exception: apps build it to drive `TestBackend` and custom backends, so it stays constructible.
 
+### `ChoiceEvent`
+
+`ChoiceEvent { id: Option<ItemId>, index: usize }` reports the current source
+position together with the app-supplied ID. String-only options have no ID.
+ID callbacks can coexist with the original index callbacks.
+
 ### `DocumentClickEvent`
 
 `DocumentView::on_click` reports the zero-based `source_line: usize` and
@@ -202,6 +208,7 @@ Emitted by: `Radio::on_select`
 
 ```rust
 pub struct RadioEvent {
+    pub id: Option<ItemId>,
     pub index: usize,       // Selected option index
     pub label: Arc<str>,    // Selected option label
 }
@@ -213,6 +220,7 @@ Emitted by: `Select::on_select`
 
 ```rust
 pub struct SelectEvent {
+    pub id: Option<ItemId>,
     pub index: usize,       // Selected option index
     pub label: Arc<str>,    // Selected option label
 }
@@ -880,6 +888,7 @@ Emitted by: `ComboBox::on_commit`
 
 ```rust
 pub struct ComboBoxCommitEvent {
+    pub id: Option<ItemId>,
     pub index: Option<usize>,   // Source index (None if custom value)
     pub value: Arc<str>,         // Committed text
     pub from_custom_value: bool, // true if free-form input
@@ -903,6 +912,7 @@ Emitted by: `MultiSelect::on_change`
 
 ```rust
 pub struct MultiSelectChangeEvent {
+    pub selected_ids: BTreeSet<ItemId>,
     pub selected_indices: Vec<usize>,
 }
 ```
@@ -913,6 +923,7 @@ Emitted by: `MultiSelect::on_commit`
 
 ```rust
 pub struct MultiSelectCommitEvent {
+    pub selected_ids: BTreeSet<ItemId>,
     pub selected_indices: Vec<usize>,
 }
 ```
@@ -1152,6 +1163,7 @@ Quick lookup - which callbacks does each widget support?
 
 | Callback | Payload | When |
 |----------|---------|------|
+| `on_select_id` / `on_activate_id` | `ChoiceEvent` | Row selection or activation |
 | `on_select` | `ListEvent` | Selection changes (keyboard or mouse) |
 | `on_activate` | `ListEvent` | Enter key (or click if `activate_on_click` is true) |
 | `on_ctrl_activate` | `ListEvent` | Ctrl+Enter or Ctrl+click; replaces ordinary activation when configured |
@@ -1193,6 +1205,7 @@ Quick lookup - which callbacks does each widget support?
 | `on_query_change` | `Arc<str>` | Input text changed |
 | `on_open_change` | `bool` | Dropdown open/close requested |
 | `on_highlight` | `Option<usize>` | Highlighted row changed |
+| `on_highlight_id` | `ChoiceEvent` | Active suggestion changed |
 | `on_commit` | `ComboBoxCommitEvent` | Enter/activate commit |
 | `on_focus` / `on_blur` | `()` | Input focus gained / lost |
 | `on_key` | `KeyHandler` | Key while input focused |
@@ -1202,6 +1215,8 @@ Quick lookup - which callbacks does each widget support?
 | Callback | Payload | When |
 |----------|---------|------|
 | `on_highlight` | `usize` | Highlighted row changed |
+| `on_highlight_id` | `ChoiceEvent` | Cursor moved |
+| `on_toggle_id` | `(ChoiceEvent, bool)` | Row and proposed check state |
 | `on_toggle` | `MultiSelectToggleEvent` | Row toggled |
 | `on_change` | `MultiSelectChangeEvent` | Selected set changed |
 | `on_commit` | `MultiSelectCommitEvent` | Enter pressed |
@@ -1349,6 +1364,12 @@ Most widgets with focus-event props expose `on_focus(Callback<()>)` and
 Mounted components receive `Component::on_focus_changed` with optional `old` and `new`
 `FocusEntry` values. The runtime calls the hooks in tree order after emitting the widget's
 blur and focus callbacks. See [Focus events](focus.md#focus-events) for the transition rules.
+
+### Tree events
+
+`TreeEvent`, `TreeToggleEvent` and `TreeHoverEvent` carry `id: Option<ItemId>`,
+`index: usize` and `path: TreePath`. The index counts visible nodes, excluding
+gap rows. Toggle events propose `expanded: bool`.
 
 ### TreeHoverEvent
 

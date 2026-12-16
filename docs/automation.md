@@ -100,6 +100,12 @@ Each semantic node reports:
   semantic action;
 - supported semantic actions and child nodes.
 
+For MultiSelect rows, `checked` reports membership and `selected` identifies
+the keyboard cursor. A ComboBox root reports `expanded` and the committed
+`value`. Its TextBox child holds the query and the selected ListItem in the
+popup is the active suggestion. A disabled option has `enabled = false` even
+if it remains checked or selected.
+
 Internal `NodeId` values are absent from public snapshots and wire protocols.
 `exists` means a matching node is present in the semantic tree. It is a query
 condition, not a stored visibility flag.

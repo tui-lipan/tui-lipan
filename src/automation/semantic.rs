@@ -714,6 +714,14 @@ fn project_node(
         .intersection(&ancestor_clip)
         .intersection(&viewport);
     let mut actions = semantic_actions(node);
+    let enabled = !node.kind.is_disabled()
+        && match &node.kind {
+            NodeKind::MouseRegion(region) => region.enabled,
+            NodeKind::Popover(popup) if node.semantic_role == Some(SemanticRole::ComboBox) => {
+                !tree.node(*popup.trigger).kind.is_disabled()
+            }
+            _ => true,
+        };
     // Scripted clicks target the centre of the clipped bounds. Gutters,
     // gaps and the unfilled part of the final row cannot move a byte cursor.
     if let NodeKind::HexArea(hex) = &node.kind
@@ -726,7 +734,6 @@ fn project_node(
             actions.push(SemanticAction::Click);
         }
     }
-    let enabled = !node.kind.is_disabled();
     let mut children = project_children(
         tree,
         node,
@@ -994,7 +1001,7 @@ fn synthetic_semantic_children(
                     };
                     let item_enabled = enabled && !item.disabled;
                     let selectable = item.is_selectable();
-                    let selected = selectable
+                    let selected = (selectable || item.disabled)
                         .then(|| list.selected.map(|selected| selected == index))
                         .flatten();
                     let actions = if selectable && item_enabled {
@@ -1470,6 +1477,9 @@ fn description_for_node(node: &Node) -> Option<String> {
         {
             diagrams::summary(kind, false)
         }
+        NodeKind::Popover(popup) if matches!(popup.committed, Some((_, true))) => {
+            Some("Selected option is disabled".into())
+        }
         _ => None,
     }
 }
@@ -1517,6 +1527,10 @@ fn value_for_node(node: &Node) -> Option<SemanticValue> {
         return Some(SemanticValue::redacted(ValueSensitivity::Sensitive));
     }
     match &node.kind {
+        NodeKind::Popover(popup) => popup
+            .committed
+            .as_ref()
+            .map(|(value, _)| SemanticValue::public(value.to_string())),
         NodeKind::Input(input) if input.mask.is_some() => {
             Some(SemanticValue::redacted(ValueSensitivity::Masked))
         }
