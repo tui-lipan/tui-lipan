@@ -9,10 +9,10 @@ repository = "https://github.com/tui-lipan/tui-lipan"
 
 [dependencies]
 thiserror = "2.0.19"
-tui-lipan = { path = "../..", version = "0.55", default-features = false }
+tui-lipan = { path = "../..", version = "0.56", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tui-lipan = { path = "../..", version = "0.55", default-features = false, features = ["image"] }
+tui-lipan = { path = "../..", version = "0.56", default-features = false, features = ["image"] }
 png = "0.18"
 serde_json = "1.0.151"
 
