@@ -138,6 +138,7 @@ pub struct TextAreaNode {
     pub gutter_col_width: u16,
     /// Fixed empty cells between gutter and text content.
     pub gutter_gap: u16,
+    pub(crate) line_bar: Option<crate::widgets::internal::LineBar>,
     /// Peer logical source lines for split-wrap synchronization padding.
     pub peer_source_lines: Option<Arc<Vec<Arc<str>>>>,
     #[cfg(feature = "diff-view")]
@@ -669,6 +670,7 @@ impl TextAreaNode {
             gutter_lines: value.gutter_lines,
             gutter_col_width: value.gutter_col_width,
             gutter_gap: value.gutter_gap,
+            line_bar: value.line_bar,
             peer_source_lines: value.peer_source_lines,
             #[cfg(feature = "diff-view")]
             split_wrap_sync: value.split_wrap_sync,

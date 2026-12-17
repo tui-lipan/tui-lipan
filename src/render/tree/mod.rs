@@ -988,6 +988,7 @@ fn render_subtree_skipping(
     skip_nodes: &[NodeId],
 ) {
     let tree = state.ctx.tree;
+    let mut line_bars = line_bar::LineBars::default();
     let mut divider_junctions = crate::render::renderers::divider::DividerJunctionState::default();
     enum RenderStackItem {
         Node(NodeId, Option<crate::style::Rect>, RenderOffset),
@@ -1082,7 +1083,7 @@ fn render_subtree_skipping(
                     defer_splitter_render,
                     defer_drag_feedback,
                     defer_mouse_region_post,
-                ) = render_node(state, node, node_clip, node_offset);
+                ) = render_node(state, node, node_clip, node_offset, &mut line_bars);
                 #[cfg(feature = "image")]
                 if !defer_effect_scope_render && !defer_animated_render {
                     state.images.image_effects_applied(id);
@@ -1304,7 +1305,18 @@ fn render_subtree_skipping(
                 let mut rect = node_offset.apply_to_rect(node.rect);
                 rect.x = rect.x.saturating_add(state.content.x as i16);
                 rect.y = rect.y.saturating_add(state.content.y as i16);
-                render_splitter_node(state, id, splitter, rect, current_clip);
+                let hovered = render_splitter_node(state, id, splitter, rect, current_clip);
+                let focused_handle = (state.ctx.focused == Some(id)
+                    && splitter.active_handle.is_none())
+                .then_some(splitter.selected_handle);
+                line_bars.finish(
+                    state,
+                    id,
+                    hovered,
+                    splitter.active_handle,
+                    focused_handle,
+                    current_clip,
+                );
             }
             RenderStackItem::DragFeedback(id, current_clip, node_offset) => {
                 if !tree.is_valid(id) {
@@ -1444,88 +1456,6 @@ fn patch_diff_line_range_preview_row(
     }
 }
 
-#[cfg(feature = "diff-view")]
-fn render_diff_line_range_preview(
-    f: &mut crate::render::Frame<'_>,
-    tree: &NodeTree,
-    node: &crate::core::node::Node,
-    rect: Rect,
-    clip_rect: Option<Rect>,
-) {
-    match &node.kind {
-        NodeKind::DocumentView(doc) => {
-            let Some(config) = doc.diff_line_click.as_ref() else {
-                return;
-            };
-            let inner = rect.inner(doc.border, doc.padding);
-            let content = doc.content_layout(inner);
-            let row_width = u16::try_from(content.content_x.saturating_sub(inner.x))
-                .unwrap_or(0)
-                .saturating_add(content.content_width);
-            for visible_row in 0..usize::from(content.content_height) {
-                let visual_idx = doc.scroll_offset.saturating_add(visible_row);
-                let Some(source_line) = doc.visual_cache.source_line_map.get(visual_idx).copied()
-                else {
-                    continue;
-                };
-                let Some(style) = tree.diff_line_range_preview_style(node.id, config, source_line)
-                else {
-                    continue;
-                };
-                patch_diff_line_range_preview_row(
-                    f,
-                    Rect {
-                        x: inner.x,
-                        y: inner.y.saturating_add(visible_row as i16),
-                        w: row_width,
-                        h: 1,
-                    },
-                    clip_rect,
-                    style,
-                );
-            }
-        }
-        NodeKind::TextArea(area) => {
-            let Some(config) = area.diff_line_click.as_ref() else {
-                return;
-            };
-            let metrics = area.metrics(rect);
-            let row_width =
-                u16::try_from(metrics.content_rect.x.saturating_sub(metrics.inner_rect.x))
-                    .unwrap_or(0)
-                    .saturating_add(metrics.content_rect.w);
-            let Some(lines) = area.visual_cache.latest_lines() else {
-                return;
-            };
-            for visible_row in 0..usize::from(metrics.content_rect.h) {
-                let visual_idx = area.scroll_offset.saturating_add(visible_row);
-                let Some(source_line) = lines
-                    .get(visual_idx)
-                    .map(|line| line.line_num.saturating_sub(1))
-                else {
-                    continue;
-                };
-                let Some(style) = tree.diff_line_range_preview_style(node.id, config, source_line)
-                else {
-                    continue;
-                };
-                patch_diff_line_range_preview_row(
-                    f,
-                    Rect {
-                        x: metrics.inner_rect.x,
-                        y: metrics.inner_rect.y.saturating_add(visible_row as i16),
-                        w: row_width,
-                        h: 1,
-                    },
-                    clip_rect,
-                    style,
-                );
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Every cell a node's paint can reach: its own rectangle where it sits on screen, clipped to
 /// what its ancestors let it paint, plus the cells a few kinds deliberately paint beyond it.
 ///
@@ -1602,6 +1532,7 @@ fn render_node(
     node: &crate::core::node::Node,
     clip_rect: Option<crate::style::Rect>,
     offset: RenderOffset,
+    line_bars: &mut line_bar::LineBars,
 ) -> (Option<crate::style::Rect>, bool, bool, bool, bool, bool) {
     let mut rect = state.placed_rect(node.rect, offset);
 
@@ -1886,8 +1817,7 @@ fn render_node(
         }
         NodeKind::TextArea(ta) => {
             render_text_area_node(state, node, ta, rect, rrect, clip_bounds);
-            #[cfg(feature = "diff-view")]
-            render_diff_line_range_preview(state.f, state.ctx.tree, node, rect, clip_bounds);
+            line_bars.paint(state, node, rect, clip_bounds);
         }
         #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(terminal) => {
@@ -2228,8 +2158,7 @@ fn render_node(
                     content_override: None,
                 },
             );
-            #[cfg(feature = "diff-view")]
-            render_diff_line_range_preview(state.f, state.ctx.tree, node, rect, clip_bounds);
+            line_bars.paint(state, node, rect, clip_bounds);
         }
     }
 
@@ -3552,6 +3481,7 @@ fn flush_occluded_image_cells(
 
 mod drag_preview;
 mod frame_integration;
+mod line_bar;
 mod offset;
 mod overlay;
 mod surfaces;

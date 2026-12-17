@@ -325,6 +325,7 @@ pub struct DocumentView {
     pub gutter_col_width: u16,
     /// Fixed empty cells before the gutter / line numbers.
     pub gutter_gap: u16,
+    pub(crate) line_bar: Option<crate::widgets::internal::LineBar>,
     /// Logical source-line indices (0-based) to exclude from clipboard copy.
     pub copy_excluded_source_lines: Option<Arc<Vec<usize>>>,
     /// Optional peer source lines used for split-view wrap synchronization.
@@ -448,6 +449,7 @@ impl Default for DocumentView {
             gutter_lines: None,
             gutter_col_width: 0,
             gutter_gap: 0,
+            line_bar: None,
             copy_excluded_source_lines: None,
             peer_source_lines: None,
             peer_source_fingerprint: Cell::new(None),
@@ -936,6 +938,20 @@ impl DocumentView {
     ) -> Self {
         self.gutter_lines = Some(lines);
         self.gutter_col_width = col_width;
+        self
+    }
+
+    /// Mark source lines on the adjacent left border or splitter. The function
+    /// receives a zero-based source line and the active theme. Return `None` to
+    /// leave a line unmarked. Wrapped lines carry the bar through each row.
+    ///
+    /// The bar uses no layout space. Without an edge it can use an empty cell
+    /// in the gutter. Use [`Self::gutter_inset`] with line numbers to provide one.
+    pub fn line_bar(
+        mut self,
+        color: impl Fn(usize, &crate::Theme) -> Option<crate::Color> + 'static,
+    ) -> Self {
+        self.line_bar = Some(Rc::new(color));
         self
     }
 

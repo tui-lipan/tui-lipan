@@ -498,6 +498,7 @@ use zero-based coordinates.
 | `line_numbers` | `bool` | Show line number gutter |
 | `line_number_mode` | `TextAreaLineNumberMode` | `Absolute` by default; `Relative` shows Vim-style distances from the cursor line while keeping the cursor line absolute |
 | `gutter_inset` | `u16` | Empty cells before the gutter / line numbers |
+| `line_bar` | `impl Fn(usize, &Theme) -> Option<Color> + 'static` | Mark each visible wrap of a zero-based source line with a heavy left stroke. Return `None` to skip a line. Uses a touching border, frame decoration, vertical divider or single-cell splitter handle, then an existing blank gutter cell. Reserves no width. Hover and drag keep the handle visible. |
 | `wrap` | `bool` | Word wrap (default: true) |
 | `scroll_offset` | `usize` | Controlled vertical scroll |
 | `scroll_to_line` | `usize` | Zero-based logical/source line target; resolves through wrapped visual rows |
@@ -964,6 +965,7 @@ Line numbers in `DiffView` are source-mapped (git-style), not visual-row counter
 | `line_numbers` | `bool` | Toggle line numbers in both backends |
 | `min_line_number_width` | `u8` | Minimum gutter digits in both backends |
 | `gutter_inset` | `u16` | Empty cells before the gutter / line numbers in both backends |
+| `change_bar` | `bool` | Draw a left stroke on added and removed rows using the diff palette's marker colors. Both backends use `line_bar` and skip split alignment padding. Off by default. Enable `vertical_separator(true)` to use the center divider in borderless split mode. |
 | `border` | `bool` | Toggle outer border around the whole DiffView |
 | `panels_border` | `bool` | Toggle per-pane wrapper borders |
 | `scrollbar` | `bool` | Toggle vertical scrollbar in both backends |

@@ -354,7 +354,7 @@ pub(crate) fn render_splitter_node(
     splitter: &crate::widgets::internal::SplitterNode,
     _rect: Rect,
     clip_bounds: Option<Rect>,
-) {
+) -> Option<usize> {
     let handle_rects = splitter
         .handle_rects
         .iter()
@@ -425,4 +425,5 @@ pub(crate) fn render_splitter_node(
             clip_rect: clip_bounds,
         },
     );
+    hovered_handle
 }
