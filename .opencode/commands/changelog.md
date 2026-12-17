@@ -5,8 +5,9 @@ model: openai/gpt-6-luna
 ---
 
 Create `release-notes.md` from `release-notes-input.md`.
-If `release-notes.md` already exists, ignore its contents completely. Do not preserve, merge, or
-reuse its text.
+On a first attempt `release-notes.md` does not exist. When the text at the end reports a rejected
+previous draft, `release-notes.md` holds that draft: keep its correct entries and change only what
+the listed problems require, adding every missing entry. Otherwise never reuse existing text.
 
 The input already contains the exact FROM and TO tags and commits, the candidate commits with
 subjects, PR URLs, summaries, and changed paths, and the commits conservatively excluded as obvious
@@ -84,6 +85,6 @@ publication order, feature policy, MSRV, or security policy.
 
 Write the final Markdown to `release-notes.md`. Do not modify any other file.
 
-If the text below reports a rejected previous draft, fix every listed problem in the new draft:
+If the text below reports a rejected previous draft, fix every listed problem in `release-notes.md`:
 
 $ARGUMENTS

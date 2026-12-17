@@ -56,13 +56,14 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$OPENAI_API_KEY"
-          # The writer is not deterministic. Each retry gets the previous validation error, so it
-          # repairs the draft instead of rolling the dice again. A writer crash (such as a model
-          # server error) spends an attempt and backs off, keeping the last validator feedback.
+          # The writer is not deterministic. A rejected draft stays in release-notes.md and the
+          # retry gets the validator's list, so it repairs that draft instead of rewriting a long
+          # range from scratch and dropping different entries each time. A writer crash (such as a
+          # model server error) spends an attempt and backs off, keeping the last feedback.
           feedback=""
+          rm -f release-notes.md
           for attempt in 1 2 3 4; do
-            rm -f release-notes.md
-            if ! opencode run --variant low --command changelog ${feedback:+"$feedback"}; then
+            if ! opencode run --variant medium --command changelog ${feedback:+"$feedback"}; then
               echo "::warning::Release notes attempt $attempt: the writer exited with an error"
               if [ "$attempt" -lt 4 ]; then sleep $((attempt * 20)); fi
               continue
