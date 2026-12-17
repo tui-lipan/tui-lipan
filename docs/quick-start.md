@@ -34,7 +34,7 @@ the mouse. Press / to search the bundled widget reference, Enter to read a
 topic, and Esc to return. Press q in the playground to quit.
 
 `doctor` reports the Rust tools, terminal streams and color settings.
-`new` creates a fresh Cargo project using the published 0.55 series.
+`new` creates a fresh Cargo project that depends on the current release series.
 It refuses to overwrite an existing directory. `check` and `run` invoke
 Cargo in the current directory. Use them only in projects you trust.
 
