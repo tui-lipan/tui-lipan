@@ -20,6 +20,13 @@ impl RenderOffset {
         }
     }
 
+    pub(crate) fn sub_cells(self, (x, y): (i16, i16)) -> Self {
+        Self {
+            x: self.x.saturating_sub(i32::from(x)),
+            y: self.y.saturating_sub(i32::from(y)),
+        }
+    }
+
     pub(crate) fn add(self, other: Self) -> Self {
         Self {
             x: self.x.saturating_add(other.x),
@@ -81,4 +88,19 @@ pub(crate) fn render_offset_for_node(tree: &NodeTree, id: NodeId) -> RenderOffse
     }
 
     offset
+}
+
+/// Convert `node_offset` (the active offset when painting `id`) to the offset active at `id`'s
+/// parent by backing out `id`'s own `Animated` translation, if any.
+pub(crate) fn parent_render_offset(
+    tree: &NodeTree,
+    id: NodeId,
+    node_offset: RenderOffset,
+) -> RenderOffset {
+    match &tree.node(id).kind {
+        NodeKind::Animated(animated) => {
+            node_offset.sub_cells(animated.visual_position_offset_cells())
+        }
+        _ => node_offset,
+    }
 }

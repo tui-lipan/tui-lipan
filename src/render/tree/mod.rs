@@ -167,7 +167,7 @@ pub(crate) struct RenderState<'a, 'b, 'c> {
 }
 
 impl RenderState<'_, '_, '_> {
-    fn placed_rect(&self, rect: Rect, offset: RenderOffset) -> Rect {
+    pub(crate) fn placed_rect(&self, rect: Rect, offset: RenderOffset) -> Rect {
         let mut rect = offset.apply_to_rect(rect);
         rect.x = rect.x.saturating_add(self.content.x as i16);
         rect.y = rect.y.saturating_add(self.content.y as i16);
@@ -1069,7 +1069,12 @@ fn render_subtree_skipping(
                         .is_none_or(|clip| !rect.intersection(&clip).is_empty())
                         .then(|| {
                             let rendered = crate::render::renderers::divider::rendered_divider(
-                                state, node, divider, rect, node_clip,
+                                state,
+                                node,
+                                divider,
+                                rect,
+                                node_clip,
+                                node_offset,
                             );
                             divider_junctions.prepare(state.f, rendered)
                         })
@@ -1305,7 +1310,8 @@ fn render_subtree_skipping(
                 let mut rect = node_offset.apply_to_rect(node.rect);
                 rect.x = rect.x.saturating_add(state.content.x as i16);
                 rect.y = rect.y.saturating_add(state.content.y as i16);
-                let hovered = render_splitter_node(state, id, splitter, rect, current_clip);
+                let hovered =
+                    render_splitter_node(state, id, splitter, rect, current_clip, node_offset);
                 let focused_handle = (state.ctx.focused == Some(id)
                     && splitter.active_handle.is_none())
                 .then_some(splitter.selected_handle);
@@ -1487,7 +1493,7 @@ fn node_paint_area(
     if !hosts_integrated_scrollbar {
         return area;
     }
-    match ancestor_frame_integrated_tracks(state, node.parent) {
+    match ancestor_frame_integrated_tracks(state, node, offset) {
         Some(tracks) => area
             .with(tracks.v.map_or_else(Default::default, |track| track.strip))
             .with(tracks.h.map_or_else(Default::default, |track| track.strip)),
@@ -1713,6 +1719,7 @@ fn render_node(
                 rect,
                 rrect,
                 clip_bounds,
+                offset,
             ));
         }
         NodeKind::PanView(_) => {
@@ -1816,18 +1823,18 @@ fn render_node(
             }
         }
         NodeKind::TextArea(ta) => {
-            render_text_area_node(state, node, ta, rect, rrect, clip_bounds);
-            line_bars.paint(state, node, rect, clip_bounds);
+            render_text_area_node(state, node, ta, rect, rrect, clip_bounds, offset);
+            line_bars.paint(state, node, rect, clip_bounds, offset);
         }
         #[cfg(feature = "terminal-core")]
         NodeKind::Terminal(terminal) => {
-            render_terminal_node(state, node_id, node, terminal, rect, rrect, clip_bounds);
+            render_terminal_node(state, node, terminal, rect, rrect, clip_bounds, offset);
         }
         NodeKind::List(list_node) => {
-            render_list_node(state, node_id, node, list_node, rect, rrect, clip_bounds);
+            render_list_node(state, node, list_node, rect, rrect, clip_bounds, offset);
         }
         NodeKind::Table(table_node) => {
-            render_table_node(state, node_id, node, table_node, rect, rrect, clip_bounds);
+            render_table_node(state, node, table_node, rect, rrect, clip_bounds, offset);
         }
         NodeKind::Tabs(node) => {
             render_tabs_node(state, node_id, node, rect, rrect, clip_bounds);
@@ -1940,7 +1947,7 @@ fn render_node(
             );
         }
         NodeKind::Divider(divider_node) => {
-            render_divider_node(state, node, divider_node, rect, clip_bounds);
+            render_divider_node(state, node, divider_node, rect, clip_bounds, offset);
         }
         NodeKind::Scrollbar(scrollbar) => {
             crate::render::renderers::scrollbar::render_scrollbar_node(
@@ -2131,7 +2138,7 @@ fn render_node(
                     || (dv.h_scrollbar
                         && matches!(dv.h_scrollbar_variant, ScrollbarVariant::Integrated)))
             {
-                ancestor_frame_integrated_tracks(state, node.parent)
+                ancestor_frame_integrated_tracks(state, node, offset)
             } else {
                 None
             };
@@ -2158,7 +2165,7 @@ fn render_node(
                     content_override: None,
                 },
             );
-            line_bars.paint(state, node, rect, clip_bounds);
+            line_bars.paint(state, node, rect, clip_bounds, offset);
         }
     }
 

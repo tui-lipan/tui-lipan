@@ -1,21 +1,45 @@
-use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::core::node::{Node, NodeId, NodeKind, NodeTree};
 use crate::style::{BorderStyle, Edge, Rect, ScrollbarVariant, Style};
 use crate::widgets::DecorationPlacement;
 use crate::widgets::internal::{FrameGeometry, FrameJoinOverlap, compute_frame_geometry};
 
 use super::RenderState;
+use super::offset::{RenderOffset, parent_render_offset};
 
 pub(crate) fn scroll_view_clip_rect(
     tree: &NodeTree,
+    parent_id: Option<NodeId>,
+    content: crate::render::layout::Rect,
+) -> Option<Rect> {
+    scroll_view_clip_rect_inner(tree, parent_id, content, RenderOffset::ZERO, false)
+}
+
+pub(crate) fn scroll_view_clip_rect_with_offset(
+    state: &RenderState<'_, '_, '_>,
+    node: &Node,
+    node_offset: RenderOffset,
+) -> Option<Rect> {
+    let cur_offset = parent_render_offset(state.ctx.tree, node.id, node_offset);
+    scroll_view_clip_rect_inner(state.ctx.tree, node.parent, state.content, cur_offset, true)
+}
+
+fn scroll_view_clip_rect_inner(
+    tree: &NodeTree,
     mut parent_id: Option<NodeId>,
     content: crate::render::layout::Rect,
+    mut cur_offset: RenderOffset,
+    track_offset: bool,
 ) -> Option<Rect> {
     let mut clip: Option<Rect> = None;
 
     while let Some(id) = parent_id {
         let node = tree.node(id);
         if let NodeKind::ScrollView(scroll_view) = &node.kind {
-            let mut rect = node.rect;
+            let mut rect = if track_offset {
+                cur_offset.apply_to_rect(node.rect)
+            } else {
+                node.rect
+            };
             rect.x = rect.x.saturating_add(content.x as i16);
             rect.y = rect.y.saturating_add(content.y as i16);
 
@@ -56,6 +80,9 @@ pub(crate) fn scroll_view_clip_rect(
             });
         }
 
+        if track_offset {
+            cur_offset = parent_render_offset(tree, id, cur_offset);
+        }
         parent_id = node.parent;
     }
 
@@ -114,13 +141,6 @@ pub(crate) fn frame_contains_hovered_node(
     })
 }
 
-fn parent_frame_screen_rect(state: &RenderState<'_, '_, '_>, parent_rect: Rect) -> Rect {
-    let mut r = parent_rect;
-    r.x = r.x.saturating_add(state.content.x as i16);
-    r.y = r.y.saturating_add(state.content.y as i16);
-    r
-}
-
 /// Shared context for resolving integrated tracks on a single `Frame` node.
 struct FrameTrackCtx {
     active: bool,
@@ -134,13 +154,14 @@ struct FrameTrackCtx {
 fn frame_track_ctx<'a>(
     state: &'a RenderState<'_, '_, '_>,
     frame_id: NodeId,
+    frame_offset: RenderOffset,
 ) -> Option<(FrameTrackCtx, &'a crate::widgets::internal::FrameNode)> {
     let parent = state.ctx.tree.node(frame_id);
     let NodeKind::Frame(props) = &parent.kind else {
         return None;
     };
     let (active, is_hovered) = frame_parent_hover_active(state, frame_id, props);
-    let screen_rect = parent_frame_screen_rect(state, parent.rect);
+    let screen_rect = state.placed_rect(parent.rect, frame_offset);
     let geometry = compute_frame_geometry(props, screen_rect, FrameJoinOverlap::default(), true);
 
     let (border_render_style, border_style) = if props.has_border() {
@@ -281,16 +302,18 @@ fn frame_integrated_htrack_from(
 fn frame_integrated_vtrack_at(
     state: &RenderState<'_, '_, '_>,
     frame_id: NodeId,
+    frame_offset: RenderOffset,
 ) -> Option<FrameIntegratedVTrack> {
-    let (ctx, props) = frame_track_ctx(state, frame_id)?;
+    let (ctx, props) = frame_track_ctx(state, frame_id, frame_offset)?;
     frame_integrated_vtrack_from(&ctx, props)
 }
 
 fn frame_integrated_tracks_at(
     state: &RenderState<'_, '_, '_>,
     frame_id: NodeId,
+    frame_offset: RenderOffset,
 ) -> Option<ParentFrameIntegratedTracks> {
-    let (ctx, props) = frame_track_ctx(state, frame_id)?;
+    let (ctx, props) = frame_track_ctx(state, frame_id, frame_offset)?;
     let v = frame_integrated_vtrack_from(&ctx, props);
     let h = frame_integrated_htrack_from(&ctx, props);
     if v.is_none() && h.is_none() {
@@ -299,16 +322,21 @@ fn frame_integrated_tracks_at(
     Some(ParentFrameIntegratedTracks { v, h })
 }
 
-/// Vertical integrated track: walk from `start` (typically a widget's `parent` id) up to the root
-/// and use the first ancestor [`Frame`](crate::widgets::Frame) that exposes a right/left edge.
+/// Vertical integrated track: walk from `node`'s parent up to the root and use the first ancestor
+/// [`Frame`](crate::widgets::Frame) that exposes a right/left edge, placed at that frame's active
+/// [`RenderOffset`] (including any split-surface origin shift or overlay slide).
 pub(crate) fn ancestor_frame_integrated_vtrack(
     state: &RenderState<'_, '_, '_>,
-    mut cur: Option<NodeId>,
+    node: &Node,
+    node_offset: RenderOffset,
 ) -> Option<FrameIntegratedVTrack> {
+    let mut cur_offset = parent_render_offset(state.ctx.tree, node.id, node_offset);
+    let mut cur = node.parent;
     while let Some(id) = cur {
-        if let Some(t) = frame_integrated_vtrack_at(state, id) {
+        if let Some(t) = frame_integrated_vtrack_at(state, id, cur_offset) {
             return Some(t);
         }
+        cur_offset = parent_render_offset(state.ctx.tree, id, cur_offset);
         cur = state.ctx.tree.node(id).parent;
     }
     None
@@ -320,18 +348,22 @@ pub(crate) fn ancestor_frame_integrated_vtrack(
 /// edge while a farther frame provides the vertical edge, or vice versa.
 pub(crate) fn ancestor_frame_integrated_tracks(
     state: &RenderState<'_, '_, '_>,
-    mut cur: Option<NodeId>,
+    node: &Node,
+    node_offset: RenderOffset,
 ) -> Option<ParentFrameIntegratedTracks> {
     let mut tracks = ParentFrameIntegratedTracks { v: None, h: None };
+    let mut cur_offset = parent_render_offset(state.ctx.tree, node.id, node_offset);
+    let mut cur = node.parent;
 
     while let Some(id) = cur {
-        if let Some(t) = frame_integrated_tracks_at(state, id) {
+        if let Some(t) = frame_integrated_tracks_at(state, id, cur_offset) {
             tracks.v = tracks.v.or(t.v);
             tracks.h = tracks.h.or(t.h);
             if tracks.v.is_some() && tracks.h.is_some() {
                 break;
             }
         }
+        cur_offset = parent_render_offset(state.ctx.tree, id, cur_offset);
         cur = state.ctx.tree.node(id).parent;
     }
 

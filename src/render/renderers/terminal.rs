@@ -18,7 +18,7 @@ use crate::render::common::{
 };
 use crate::render::decorations;
 use crate::render::tree::{
-    FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack,
+    FrameIntegratedVTrack, RenderOffset, RenderState, ancestor_frame_integrated_vtrack,
     apply_copy_feedback_to_selection_style,
 };
 use crate::style::resolve::{
@@ -1275,13 +1275,14 @@ fn select_columns_by_grapheme(
 #[cfg(feature = "terminal-core")]
 pub(crate) fn render_terminal_node(
     state: &mut RenderState<'_, '_, '_>,
-    node_id: NodeId,
     node: &crate::core::node::Node,
     term: &crate::widgets::internal::TerminalNode,
     rect: Rect,
     rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
+    render_offset: RenderOffset,
 ) {
+    let node_id = node.id;
     let is_focused = Some(node_id) == state.ctx.focused;
     let is_hovered = Some(node_id) == state.ctx.hovered;
 
@@ -1289,7 +1290,7 @@ pub(crate) fn render_terminal_node(
         && term.scrollbar
         && matches!(term.scrollbar_variant, ScrollbarVariant::Integrated)
     {
-        ancestor_frame_integrated_vtrack(state, node.parent)
+        ancestor_frame_integrated_vtrack(state, node, render_offset)
     } else {
         None
     };
