@@ -281,6 +281,7 @@ Source: `src/widgets/text_area/mod.rs` (`TextArea`).
 | `gutter_lines` | `None` |
 | `gutter_col_width` | `0` |
 | `gutter_gap` | `0` |
+| `line_bar` | `None` |
 | `gutter` | `None` |
 | `peer_source_lines` | `None` |
 | `split_wrap_sync` | `None` |
@@ -1121,6 +1122,7 @@ Source: `src/widgets/document_view/mod.rs` (`DocumentView`).
 | `gutter_lines` | `None` |
 | `gutter_col_width` | `0` |
 | `gutter_gap` | `0` |
+| `line_bar` | `None` |
 | `copy_excluded_source_lines` | `None` |
 | `peer_source_lines` | `None` |
 | `peer_source_fingerprint` | `Cell::new(None)` |
@@ -1528,6 +1530,7 @@ Note: `DiffView::new()` delegates to `new_internal("", "", None)`; argument-back
 | `outer_border` | `false` |
 | `pane_border` | `true` |
 | `highlight_full_width` | `false` |
+| `change_bar` | `false` |
 | `single_scrollbar` | `false` |
 | `join_frame` | `false` |
 | `vertical_separator` | `false` |

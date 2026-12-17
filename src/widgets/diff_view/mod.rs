@@ -196,6 +196,7 @@ pub struct DiffView {
     outer_border: bool,
     pane_border: bool,
     highlight_full_width: bool,
+    change_bar: bool,
     single_scrollbar: bool,
     join_frame: bool,
     vertical_separator: bool,
@@ -311,6 +312,7 @@ impl DiffView {
             outer_border: false,
             pane_border: true,
             highlight_full_width: false,
+            change_bar: false,
             single_scrollbar: false,
             join_frame: false,
             vertical_separator: false,
@@ -598,6 +600,14 @@ impl DiffView {
     /// Highlight changed-line backgrounds to full row width.
     pub fn highlight_full_width(mut self, enabled: bool) -> Self {
         self.highlight_full_width = enabled;
+        self
+    }
+
+    /// Mark added and removed lines on each pane's adjacent left edge, or in
+    /// the gutter when space is available. Uses the diff palette marker colors.
+    /// Off by default. This does not change content width or mouse targets.
+    pub fn change_bar(mut self, enabled: bool) -> Self {
+        self.change_bar = enabled;
         self
     }
 
@@ -1285,6 +1295,22 @@ impl DiffView {
         let split_selected_rows = selected_line_rows(&split_anchors, &view.inline_blocks);
         let unified_selected_rows = selected_line_rows(&unified_anchors, &view.inline_blocks);
 
+        // Keep the parsed rows shared. Wrapped rows and inline comment bands
+        // use the source indices of their own pane, including in split mode.
+        let change_bar = |render: &DiffRender| -> crate::widgets::internal::LineBar {
+            let lines = Arc::clone(&render.lines);
+            let added = view.diff_style.added_marker.fg;
+            let removed = view.diff_style.removed_marker.fg;
+            Rc::new(move |source, theme| {
+                match lines.get(source)?.kind {
+                    DiffLineKind::Added => added.or(theme.diff.added_marker.fg),
+                    DiffLineKind::Removed => removed.or(theme.diff.removed_marker.fg),
+                    _ => None,
+                }
+                .map(|paint| paint.color())
+            })
+        };
+
         let base_strategy = view
             .base_color_strategy
             .clone()
@@ -1397,6 +1423,9 @@ impl DiffView {
 
             area = area.line_numbers(false);
 
+            if view.change_bar {
+                area.line_bar = Some(change_bar(&render));
+            }
             area.peer_source_lines = peer_source_lines;
             area.split_wrap_sync = split_wrap_state;
             area.split_wrap_side = match pane {
@@ -1537,6 +1566,9 @@ impl DiffView {
             doc.gutter_col_width = gutter_col_width;
             doc.copy_excluded_source_lines = Some(excluded_source_lines);
             doc.shared_selection_id = pane_shared_selection_id(pane);
+            if view.change_bar {
+                doc.line_bar = Some(change_bar(&render));
+            }
             doc.peer_source_lines = peer_source_lines;
             doc.split_wrap_sync = split_wrap_state;
             doc.split_wrap_side = match pane {

@@ -835,3 +835,66 @@ fn interactive_splitter_pointers_follow_the_handle_axis_during_hover_and_drag() 
         assert_eq!(backend.pointer_shape(), None);
     }
 }
+
+struct MarkedLines;
+
+impl Component for MarkedLines {
+    type State = ();
+    type Message = ();
+    type Properties = ();
+
+    fn create_state(&self, _: &()) {}
+    fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, _: &Context<Self>) -> Element {
+        Splitter::vertical()
+            .weights(vec![0.5, 0.5])
+            .child(Spacer::new())
+            .child(
+                DocumentView::new("context\nabcdefghijklm\nend")
+                    .line_bar(|n, _| (n == 1).then_some(Color::Green))
+                    .wrap(true)
+                    .border(false)
+                    .scrollbar(false),
+            )
+            .into()
+    }
+}
+
+#[test]
+fn line_bar_shares_the_seam_without_moving_text_or_stealing_resize() {
+    let mut backend = TestBackend::new(MarkedLines);
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 21,
+        h: 6,
+    });
+    backend.render();
+    let f = backend.capture_frame();
+    assert_eq!(f.cell(10, 0).symbol, "│", "{}", f.plain_text());
+    assert_eq!(f.cell(10, 1).symbol, "┃", "{}", f.plain_text());
+    assert_eq!(f.cell(11, 1).symbol, "a");
+    assert_eq!(f.cell(10, 2).symbol, "┃");
+    assert_eq!(f.cell(10, 3).symbol, "│");
+    backend.send_mouse(mouse(10, 1, MouseKind::Moved)).unwrap();
+    backend.render();
+    assert_eq!(backend.capture_frame().cell(10, 1).symbol, "│");
+    backend
+        .send_mouse(mouse(10, 1, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    backend
+        .send_mouse(mouse(6, 1, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    backend
+        .send_mouse(mouse(6, 1, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+    backend.send_mouse(mouse(0, 0, MouseKind::Moved)).unwrap();
+    backend.render();
+    let f = backend.capture_frame();
+    assert_eq!(f.cell(6, 1).symbol, "┃", "{}", f.plain_text());
+    assert_eq!(f.cell(6, 2).symbol, "│");
+    assert_eq!(f.cell(7, 2).symbol, "e");
+}

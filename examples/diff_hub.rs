@@ -363,6 +363,7 @@ impl Component for DiffHub {
                     .border(false)
                     .panels_border(false)
                     .highlight_full_width(true)
+                    .change_bar(true)
                     .single_scrollbar(true)
                     .on_scroll(ctx.link().callback(Msg::TextSplitScrolled));
 
@@ -387,6 +388,7 @@ impl Component for DiffHub {
                     .join_frame(false)
                     .single_scrollbar(true)
                     .highlight_full_width(true)
+                    .change_bar(true)
                     .context_lines(3)
                     .context_separator_text("{arrow} {count} {line_word} omitted {direction}")
                     .document_view(base_doc.clone())

@@ -68,7 +68,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | Widget | Feature | Description |
 |--------|---------|-------------|
 | `Text` | - | Styled text with fixed or content-sized live labels |
-| `DocumentView` | `markdown` *(optional formatter)* | Read-only documents with tables, code and optional image previews (`image`) |
+| `DocumentView` | `markdown` *(optional formatter)* | Read-only documents with tables, code, optional image previews (`image`) and source line bars |
 | `AsciiCanvas` | - | ASCII art, cell grids and timed sprite playback |
 | `BigText` | `big-text` | FIGlet or pixel headings with optional narrow-width label |
 | `Image` | `image` | Protocol-aware image (Kitty, iTerm2, Sixel, halfblocks) |
@@ -100,8 +100,8 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `KeyCapture` | Invisible focus target for [shortcut recording](input.md#keycapture) |
 | `Hyperlink` | Clickable text link with opt-in keyboard activation |
 | `Input` | Single-line text field |
-| `TextArea` | Multi-line editor with presets, block indentation, position jumps, Vim, syntax, images and sentinels |
-| `DiffView` | Diff viewer with source navigation and an optional shared scroll viewport for inline blocks (feature: `diff-view`) |
+| `TextArea` | Multi-line editor with presets, block indentation, position jumps, Vim, syntax, source line bars, images and sentinels |
+| `DiffView` | Diff viewer with source navigation, optional change bars and an optional shared scroll viewport for inline blocks (feature: `diff-view`) |
 | `Checkbox` | Toggle with indeterminate state |
 | `Radio` | Radio button group |
 | `Select` | Dropdown that fits up to eight options by default |

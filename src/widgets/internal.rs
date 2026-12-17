@@ -135,3 +135,7 @@ pub(crate) use super::zstack::{ZStackNode, measure_zstack, reconcile_zstack};
 
 #[cfg(feature = "terminal-core")]
 pub(crate) use super::terminal::damage::TerminalDamage;
+
+/// Per-source-line foreground for an integrated left bar. This runs at paint
+/// time with the subtree's theme and never participates in measurement.
+pub(crate) type LineBar = std::rc::Rc<dyn Fn(usize, &crate::Theme) -> Option<crate::Color>>;

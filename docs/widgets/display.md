@@ -150,6 +150,7 @@ display content differs from source text.
 | `line_number_content_gap` | `u16` | Empty cells between built-in line numbers and content |
 | `line_number_style` | `Style` | Style override for built-in line-number gutter text |
 | `gutter_inset` | `u16` | Empty cells before the gutter / line numbers |
+| `line_bar` | `impl Fn(usize, &Theme) -> Option<Color> + 'static` | Mark each visible wrap of a zero-based source line with a heavy left stroke. Return `None` to skip a line. Uses a touching border, frame decoration, vertical divider or single-cell splitter handle, then an existing blank gutter cell. Reserves no width. Hover and drag keep the handle visible. |
 | `style` | `Style` | Base style |
 | `hover_style` | `Style` | Hover style |
 | `extend_hover_style` / `inherit_hover_style` | `Style` / `()` | Extend or inherit the hover theme role instead of replacing it |

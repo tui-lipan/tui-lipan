@@ -317,6 +317,7 @@ pub struct TextArea {
     pub(crate) gutter_col_width: u16,
     /// Fixed empty cells before the gutter / line numbers.
     pub(crate) gutter_gap: u16,
+    pub(crate) line_bar: Option<crate::widgets::internal::LineBar>,
     pub(crate) gutter: Option<TextAreaGutter>,
     /// Peer logical source lines for split-wrap synchronization padding.
     pub(crate) peer_source_lines: Option<Arc<Vec<Arc<str>>>>,
@@ -441,6 +442,7 @@ impl Default for TextArea {
             gutter_lines: None,
             gutter_col_width: 0,
             gutter_gap: 0,
+            line_bar: None,
             gutter: None,
             peer_source_lines: None,
             #[cfg(feature = "diff-view")]
@@ -1219,6 +1221,20 @@ impl TextArea {
     pub fn gutter(mut self, gutter: TextAreaGutter) -> Self {
         self.apply_gutter(&gutter);
         self.gutter = Some(gutter);
+        self
+    }
+
+    /// Mark source lines on the adjacent left border or splitter. The function
+    /// receives a zero-based source line and the active theme. Return `None` to
+    /// leave a line unmarked. Wrapped lines carry the bar through each row.
+    ///
+    /// The bar uses no layout space. Without an edge it can use an empty cell
+    /// in the gutter. Use [`Self::gutter_inset`] with line numbers to provide one.
+    pub fn line_bar(
+        mut self,
+        color: impl Fn(usize, &crate::Theme) -> Option<crate::Color> + 'static,
+    ) -> Self {
+        self.line_bar = Some(Rc::new(color));
         self
     }
 

@@ -1584,3 +1584,139 @@ fn code_block_inset_yields_to_wide_glyph() {
     let row = capture_code_row("中", Length::Flex(1), 3, 4);
     assert!(row.contains('中'), "{row:?}");
 }
+
+#[cfg(feature = "diff-view")]
+mod change_bar {
+    use super::*;
+    use tui_lipan::{DiffPalette, DiffView, DiffViewBackend, DiffViewMode};
+
+    struct Changes(DiffViewBackend, bool, usize);
+    impl Component for Changes {
+        type State = ();
+        type Message = ();
+        type Properties = ();
+
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let palette = DiffPalette {
+                added_marker: Style::new().fg(Color::rgb(20, 184, 80)),
+                removed_marker: Style::new().fg(Color::rgb(220, 20, 45)),
+                ..Default::default()
+            };
+            DiffView::with_content("keep\nold\nend", "keep\nnew\nend")
+                .backend(self.0)
+                .mode(DiffViewMode::Unified)
+                .diff_style(palette)
+                .change_bar(true)
+                .panels_border(self.1)
+                .show_prefixes(false)
+                .scrollbar(false)
+                .h_scrollbar(false)
+                .scroll_offset(self.2)
+                .into()
+        }
+    }
+
+    #[test]
+    fn changes_follow_scrolled_rows_on_the_frame_or_in_the_existing_gutter() {
+        for mode in [DiffViewBackend::DocumentView, DiffViewBackend::TextArea] {
+            for frame in [true, false] {
+                let mut b = TestBackend::new(Changes(mode, frame, 1));
+                b.set_viewport(Rect {
+                    x: 0,
+                    y: 0,
+                    w: 32,
+                    h: if frame { 4 } else { 2 },
+                });
+                b.render();
+                let f = b.capture_frame();
+                let x = if frame {
+                    0
+                } else {
+                    (0..32)
+                        .find(|&x| f.cell(x, 0).symbol == "┃")
+                        .unwrap_or_else(|| panic!("{mode:?} {}", f.plain_text()))
+                };
+                let y = u16::from(frame);
+                for (dy, label, color) in [
+                    (0, "old", Color::rgb(220, 20, 45)),
+                    (1, "new", Color::rgb(20, 184, 80)),
+                ] {
+                    assert!(
+                        f.plain_text()
+                            .lines()
+                            .nth(usize::from(y + dy))
+                            .unwrap()
+                            .contains(label),
+                        "{mode:?} {}",
+                        f.plain_text()
+                    );
+                    assert_eq!(f.cell(x, y + dy).symbol, "┃", "{mode:?} {}", f.plain_text());
+                    assert_eq!(f.cell(x, y + dy).fg, color);
+                }
+            }
+        }
+    }
+
+    struct Split(DiffViewBackend);
+
+    impl Component for Split {
+        type State = ();
+        type Message = ();
+        type Properties = ();
+
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            DiffView::with_content("old\nend", "changed line that wraps over several rows\nend")
+                .backend(self.0)
+                .mode(DiffViewMode::Split)
+                .wrap(true)
+                .change_bar(true)
+                .vertical_separator(true)
+                .panels_border(false)
+                .gutter_inset(1)
+                .show_prefixes(false)
+                .scrollbar(false)
+                .h_scrollbar(false)
+                .into()
+        }
+    }
+
+    #[test]
+    fn split_changes_use_the_divider_and_skip_alignment_padding() {
+        for mode in [DiffViewBackend::DocumentView, DiffViewBackend::TextArea] {
+            let mut b = TestBackend::new(Split(mode));
+            b.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 41,
+                h: 8,
+            });
+            b.render();
+            let f = b.capture_frame();
+            let text = f.plain_text();
+            let start = text.lines().position(|row| row.contains("old")).unwrap() as u16;
+            let end = text
+                .lines()
+                .position(|row| row.chars().skip(21).collect::<String>().contains("end"))
+                .unwrap();
+            assert!(end > usize::from(start) + 1, "{mode:?} {text}");
+            for y in 0..=end as u16 {
+                assert_eq!(f.cell(0, y).symbol == "┃", y == start, "{mode:?} {text}");
+                assert_eq!(
+                    f.cell(20, y).symbol == "┃",
+                    (start..end as u16).contains(&y),
+                    "{mode:?} {text}"
+                );
+            }
+        }
+    }
+}

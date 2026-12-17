@@ -442,6 +442,7 @@ pub(crate) struct DocumentViewNode {
     pub gutter_col_width: u16,
     /// Fixed empty cells between gutter and text content.
     pub gutter_gap: u16,
+    pub(crate) line_bar: Option<crate::widgets::internal::LineBar>,
     /// Logical source-line indices (0-based) to exclude from clipboard copy.
     /// Byte ranges are derived at copy time from the visual cache.
     pub copy_excluded_source_lines: Option<Arc<Vec<usize>>>,
@@ -997,6 +998,7 @@ impl From<DocumentView> for DocumentViewNode {
             gutter_lines: dv.gutter_lines,
             gutter_col_width: dv.gutter_col_width,
             gutter_gap: dv.gutter_gap,
+            line_bar: dv.line_bar,
             copy_excluded_source_lines: dv.copy_excluded_source_lines,
             #[cfg(feature = "diff-view")]
             peer_source_lines: dv.peer_source_lines,
