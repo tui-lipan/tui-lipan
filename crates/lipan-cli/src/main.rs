@@ -48,6 +48,12 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The dependency `lipan new` adds. `scripts/check-install-snippets.py` keeps
+/// it on the current release series, like the install snippets in the docs.
+const DEPENDENCY: &str = r#"
+tui-lipan = "0.56"
+"#;
+
 fn scaffold(dir: &Path) -> io::Result<()> {
     // Let Cargo validate the package name and escape the manifest. Never
     // replace an existing tree. The template is compiled as a test module.
@@ -60,7 +66,7 @@ fn scaffold(dir: &Path) -> io::Result<()> {
     }
     let manifest = dir.join("Cargo.toml");
     let mut contents = fs::read_to_string(&manifest)?;
-    contents.push_str("tui-lipan = \"0.55\"\n");
+    contents.push_str(DEPENDENCY.trim_start());
     fs::write(manifest, contents)?;
     fs::write(dir.join("src/main.rs"), include_str!("starter.rs"))?;
     println!(

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Verify documented install snippets stay in sync with the crate version.
 
-Every `tui-lipan = "..."` dependency snippet in the shipped Markdown should name
-the current release series. Snippets are pinned at the minor level (`"0.4"`),
+Every `tui-lipan = "..."` dependency snippet in the shipped Markdown, and the
+one `lipan new` writes, should name the current release series. Snippets are pinned at the minor level (`"0.4"`),
 so a patch release leaves them alone and only a series bump rewrites them.
 
 Placeholder versions (`"*"`, `"..."`) and `path = ` snippets are intentional and
@@ -30,6 +30,10 @@ DOC_ROOTS = [
     ROOT / "docs",
 ]
 
+# Source that writes the same dependency line: `lipan new` puts it in the
+# projects it creates.
+SOURCES = [ROOT / "crates" / "lipan-cli" / "src" / "main.rs"]
+
 SKIP_DIRS = {"node_modules", ".vitepress", "public"}
 
 # `tui-lipan = "0.4"` and `tui-lipan = { version = "0.4", features = [..] }`.
@@ -50,7 +54,7 @@ def release_series() -> str:
 
 
 def documents() -> list[Path]:
-    paths: list[Path] = []
+    paths: list[Path] = list(SOURCES)
     for root in DOC_ROOTS:
         if root.is_file():
             paths.append(root)
