@@ -220,10 +220,13 @@ The framework release workflow only publishes the macro and framework.
    GitHub or crates.io publication token.
 2. From a clean, up-to-date `main`, run
    `python3 scripts/bump_version.py X.Y.Z --commit`. It bumps the framework and
-   macro crate versions and the root `tui-lipan-macro` dependency, rewrites the
-   documented install snippets when the release series changes, runs
-   `cargo check --workspace`, and creates the signed-off `release: vX.Y.Z`
-   commit and `vX.Y.Z` tag. Use `--dry-run` to preview, or omit `--commit` to
+   macro crate versions, the root `tui-lipan-macro` dependency and any
+   companion crate's `tui-lipan` requirement, rewrites the documented install
+   snippets when the release series changes, runs `cargo check --workspace`,
+   and creates the signed-off `release: vX.Y.Z` commit and `vX.Y.Z` tag. It
+   stops first if a path dependency such as `lipan-vt` is not on crates.io;
+   `--check-published` runs that check alone, and the release workflow repeats
+   it before publishing. Use `--dry-run` to preview, or omit `--commit` to
    review the diff before committing by hand.
 3. Run `python3 -m unittest scripts.test_release_notes scripts.test_bump_version`
    with the normal formatting, lint, documentation, and test checks.

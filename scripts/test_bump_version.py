@@ -1,12 +1,16 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 from scripts.bump_version import (
     ROOT_MANIFEST,
     MACRO_MANIFEST,
     BumpError,
+    bump_companion_manifest,
     bump_macro_manifest,
     bump_root_manifest,
     parse_version,
+    path_dependencies,
 )
 
 
@@ -69,6 +73,44 @@ class ManifestRewriteTests(unittest.TestCase):
         self.assertEqual(bumped.count('"99.0.0"'), 2)
         macro = bump_macro_manifest(MACRO_MANIFEST.read_text("utf-8"), "99.0.0")
         self.assertEqual(macro.count('"99.0.0"'), 1)
+
+
+class CompanionTests(unittest.TestCase):
+    def test_requirements_follow_the_release_at_their_precision(self):
+        text = (
+            'tui-lipan = { path = "../..", version = "0.55", default-features = false }\n'
+            'tui-lipan = { path = "../..", version = "0.55.0", features = ["image"] }\n'
+            'tui-lipan-macro = { path = "../tui-lipan-macro", version = "0.55" }\n'
+            'tui-lipan = { path = "../.." }\n'
+        )
+        self.assertEqual(
+            bump_companion_manifest(text, "0.56.0"),
+            'tui-lipan = { path = "../..", version = "0.56", default-features = false }\n'
+            'tui-lipan = { path = "../..", version = "0.56.0", features = ["image"] }\n'
+            'tui-lipan-macro = { path = "../tui-lipan-macro", version = "0.55" }\n'
+            'tui-lipan = { path = "../.." }\n',
+        )
+
+    def test_path_dependencies_name_published_crates_by_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, version in [("vt", "0.1.1"), ("sys", "0.3.2"), ("macro", "0.55.0"), ("local", "0.0.1")]:
+                (root / name).mkdir()
+                (root / name / "Cargo.toml").write_text(f'[package]\nname = "{name}"\nversion = "{version}"\n')
+            (root / "Cargo.toml").write_text(
+                '[package]\nname = "tui-lipan"\nversion = "0.55.0"\n'
+                '[dependencies]\n'
+                'lipan-vt = { version = "=0.1.1", path = "vt", optional = true }\n'
+                'tui-lipan-macro = { path = "macro", version = "0.55.0" }\n'
+                '[target.\'cfg(unix)\'.dependencies]\n'
+                'ghostty = { package = "tui-lipan-ghostty-vt-sys", version = "0.3.2", path = "sys" }\n'
+                '[dev-dependencies]\n'
+                'local = { path = "local" }\n'
+            )
+            self.assertEqual(
+                path_dependencies(root / "Cargo.toml"),
+                [("lipan-vt", "0.1.1"), ("tui-lipan-ghostty-vt-sys", "0.3.2")],
+            )
 
 
 if __name__ == "__main__":
