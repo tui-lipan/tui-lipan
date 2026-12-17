@@ -785,6 +785,11 @@ to `None` (off: square corners, no shadow), and terminal frontends ignore `Overl
 - Per-widget `.chrome(...)` on `Modal`, `CommandPalette`, `Popover`, and `Toast` overrides the
   theme slot.
 
+Chrome needs an overlay that paints a background in every cell. A cell left on the default
+background shows what is beneath it, so the host draws the overlay with the screen instead,
+square and unshadowed. Give the frame a `bg`, such as
+`Modal::frame_style(Style::new().bg(color))`, or `Color::Reset` to keep the terminal's own.
+
 ```rust
 use tui_lipan::style::{OverlayChrome, OverlayChromePalette, OverlayShadow};
 
