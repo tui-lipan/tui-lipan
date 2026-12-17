@@ -34,6 +34,11 @@ These ideas are open for discussion and carry no commitment.
 - Hot reload with state preservation and a debugger that can replay input.
 - Language server integration, React and Solid adapters, and a widget registry.
 - Reconnectable SSH sessions and richer audio, video and game tooling.
+- **Native app panes in Rozi Desktop.** Embed a [`HostedApp`](docs/hosting.md#driving-an-app)
+  alongside terminal panes with GPU-rendered images, animations and smooth scrolling.
+  Prototype focus and resizing in one process, then explore a reusable protocol
+  so apps launched from a shell can use the pane directly and fall back to
+  terminal rendering when the host lacks support.
 
 ## Contribute
 
