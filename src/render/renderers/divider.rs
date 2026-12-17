@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::node::NodeKind;
 use crate::render::common::{ClipBounds, DrawCellClip, draw_cell, to_cell_style};
-use crate::render::tree::{RenderState, render_offset_for_node, scroll_view_clip_rect};
+use crate::render::tree::{
+    RenderOffset, RenderState, parent_render_offset, scroll_view_clip_rect_with_offset,
+};
 use crate::style::resolve::resolve_border_style;
 use crate::style::{Rect, Style};
 use crate::widgets::BorderMergeMode;
@@ -127,8 +129,9 @@ pub(crate) fn render_divider_node(
     divider_node: &crate::widgets::internal::DividerNode,
     rect: Rect,
     clip_bounds: Option<Rect>,
+    render_offset: RenderOffset,
 ) {
-    let label_rect = divider_label_rect(state, node);
+    let label_rect = divider_label_rect(state, node, render_offset);
     render_divider(
         state.f,
         divider_node.orientation,
@@ -142,23 +145,27 @@ pub(crate) fn render_divider_node(
     );
 
     if divider_node.join_frame {
-        render_frame_junctions(state, node, divider_node, rect, label_rect);
+        render_frame_junctions(state, node, divider_node, rect, label_rect, render_offset);
     }
 }
 
 fn divider_label_rect(
     state: &RenderState<'_, '_, '_>,
     node: &crate::core::node::Node,
+    render_offset: RenderOffset,
 ) -> Option<Rect> {
     node.children.first().and_then(|child_id| {
         if !state.ctx.tree.is_valid(*child_id) {
             return None;
         }
-        let child_offset = render_offset_for_node(state.ctx.tree, *child_id);
-        let mut child_rect = child_offset.apply_to_rect(state.ctx.tree.node(*child_id).rect);
-        child_rect.x = child_rect.x.saturating_add(state.content.x as i16);
-        child_rect.y = child_rect.y.saturating_add(state.content.y as i16);
-        Some(child_rect)
+        let child = state.ctx.tree.node(*child_id);
+        let child_offset = match &child.kind {
+            NodeKind::Animated(animated) => {
+                render_offset.add_cells(animated.visual_position_offset_cells())
+            }
+            _ => render_offset,
+        };
+        Some(state.placed_rect(child.rect, child_offset))
     })
 }
 
@@ -168,21 +175,20 @@ pub(crate) fn rendered_divider(
     divider: &crate::widgets::internal::DividerNode,
     mut rect: Rect,
     clip_rect: Option<Rect>,
+    render_offset: RenderOffset,
 ) -> RenderedDivider {
     match divider.orientation {
         Orientation::Horizontal => rect.h = rect.h.min(1),
         Orientation::Vertical => rect.w = rect.w.min(1),
     }
     if divider.join_frame {
+        let mut cur_offset = parent_render_offset(state.ctx.tree, node.id, render_offset);
         let mut parent_id = node.parent;
         while let Some(id) = parent_id {
             let parent = state.ctx.tree.node(id);
             if let NodeKind::Frame(props) = &parent.kind {
                 if props.has_border() {
-                    let parent_offset = render_offset_for_node(state.ctx.tree, id);
-                    let mut frame_rect = parent_offset.apply_to_rect(parent.rect);
-                    frame_rect.x = frame_rect.x.saturating_add(state.content.x as i16);
-                    frame_rect.y = frame_rect.y.saturating_add(state.content.y as i16);
+                    let frame_rect = state.placed_rect(parent.rect, cur_offset);
                     match divider.orientation {
                         Orientation::Horizontal => {
                             rect.x = frame_rect.x;
@@ -196,10 +202,11 @@ pub(crate) fn rendered_divider(
                 }
                 break;
             }
+            cur_offset = parent_render_offset(state.ctx.tree, id, cur_offset);
             parent_id = parent.parent;
         }
     }
-    let label_gap_rect = divider_label_rect(state, node);
+    let label_gap_rect = divider_label_rect(state, node, render_offset);
 
     RenderedDivider {
         orientation: divider.orientation,
@@ -444,7 +451,9 @@ fn render_frame_junctions(
     divider_node: &crate::widgets::internal::DividerNode,
     rect: Rect,
     label_rect: Option<Rect>,
+    render_offset: RenderOffset,
 ) {
+    let mut cur_offset = parent_render_offset(state.ctx.tree, node.id, render_offset);
     let mut parent_id = node.parent;
     let mut frame_rect = None;
     let mut frame_style = None;
@@ -458,16 +467,13 @@ fn render_frame_junctions(
                 let (style, _) = crate::render::renderers::frame::render::resolve_block_style(
                     props, active, is_hovered,
                 );
-                let parent_offset = render_offset_for_node(state.ctx.tree, id);
-                let mut absolute = parent_offset.apply_to_rect(parent.rect);
-                absolute.x = absolute.x.saturating_add(state.content.x as i16);
-                absolute.y = absolute.y.saturating_add(state.content.y as i16);
-                frame_rect = Some(absolute);
+                frame_rect = Some(state.placed_rect(parent.rect, cur_offset));
                 frame_style = Some(style);
                 frame_merge_mode = Some(props.border_merge_mode);
             }
             break;
         }
+        cur_offset = parent_render_offset(state.ctx.tree, id, cur_offset);
         parent_id = parent.parent;
     }
     if let (Some(frame_rect), Some(frame_style), Some(frame_merge_mode)) =
@@ -475,6 +481,7 @@ fn render_frame_junctions(
         && frame_rect.w > 1
         && frame_rect.h > 1
     {
+        let scroll_clip = scroll_view_clip_rect_with_offset(state, node, render_offset);
         let buf = state.f.buffer_mut();
         let buf_bounds = ClipBounds::from_rrect(buf.area);
         let border_style = to_cell_style(frame_style);
@@ -483,7 +490,6 @@ fn render_frame_junctions(
             divider_node.style,
         ));
         let symbol = divider_node.ch.to_string();
-        let scroll_clip = scroll_view_clip_rect(state.ctx.tree, node.parent, state.content);
         let mut clip_rect = frame_rect;
         if let Some(clip) = scroll_clip {
             clip_rect = clip_rect.intersection(&clip);

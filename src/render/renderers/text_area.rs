@@ -12,8 +12,8 @@ use crate::render::common::{
     style_uses_backdrop_bg, to_buffer_rect, to_cell_style,
 };
 use crate::render::tree::{
-    FrameIntegratedHTrack, FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_tracks,
-    apply_copy_feedback_to_selection_style,
+    FrameIntegratedHTrack, FrameIntegratedVTrack, RenderOffset, RenderState,
+    ancestor_frame_integrated_tracks, apply_copy_feedback_to_selection_style,
 };
 use crate::style::resolve::{
     resolve_base_style, resolve_focus_style_defaults, resolve_muted_style, resolve_scrollbar_theme,
@@ -2115,8 +2115,18 @@ pub(crate) fn render_text_area_node(
     rect: Rect,
     rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
+    render_offset: RenderOffset,
 ) {
-    render_text_area_node_inner(state, node, ta, rect, rrect, clip_bounds, None);
+    render_text_area_node_inner(
+        state,
+        node,
+        ta,
+        rect,
+        rrect,
+        clip_bounds,
+        render_offset,
+        None,
+    );
 }
 
 /// Render only the inner text content of a `TextArea` into an overscanned pixel-scroll surface.
@@ -2135,10 +2145,12 @@ pub(crate) fn render_text_area_content_only(
         rect,
         rrect,
         Some(rect),
+        RenderOffset::ZERO,
         Some(content_override),
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_text_area_node_inner(
     state: &mut RenderState<'_, '_, '_>,
     node: &crate::core::node::Node,
@@ -2146,6 +2158,7 @@ fn render_text_area_node_inner(
     rect: Rect,
     rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
+    render_offset: RenderOffset,
     content_override: Option<TextAreaContentOverride>,
 ) {
     let is_focused = Some(node.id) == state.ctx.focused && !ta.disabled;
@@ -2300,7 +2313,7 @@ fn render_text_area_node_inner(
         && ((ta.scrollbar && matches!(ta.scrollbar_variant, ScrollbarVariant::Integrated))
             || (ta.h_scrollbar && matches!(ta.h_scrollbar_variant, ScrollbarVariant::Integrated)))
     {
-        ancestor_frame_integrated_tracks(state, node.parent)
+        ancestor_frame_integrated_tracks(state, node, render_offset)
     } else {
         None
     };

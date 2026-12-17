@@ -1,6 +1,7 @@
 //! Paint source-line markers in existing chrome. A splitter owns its seam
 //! until its post-pass, so only those marks need to be deferred.
 use super::frame_integration::frame_join_overlap_indexed;
+use super::offset::{RenderOffset, parent_render_offset};
 use super::{NodeId, NodeKind, Rect, RenderState, Style, to_cell_style};
 use crate::core::node::Node;
 use crate::style::{Color, Edge};
@@ -31,13 +32,15 @@ fn track(
     inner: Rect,
     gutter: u16,
     inset: u16,
+    node_offset: RenderOffset,
 ) -> Option<Track> {
     let x = inner.x.saturating_sub(1);
     let mut child = node.id;
     let mut current = Some(node.id);
+    let mut cur_offset = node_offset;
     while let Some(id) = current {
         let parent = state.ctx.tree.node(id);
-        let left = parent.rect.x.saturating_add(state.content.x as i16);
+        let left = state.placed_rect(parent.rect, cur_offset).x;
         match &parent.kind {
             NodeKind::Frame(frame) => {
                 let join = frame_join_overlap_indexed(state.ctx.join_index, id, frame, parent.rect);
@@ -65,7 +68,7 @@ fn track(
                     .map(|&id| state.ctx.tree.node(id));
                 if let Some(prev) = previous
                     && matches!(&prev.kind,NodeKind::Divider(d) if d.orientation == Orientation::Vertical)
-                    && prev.rect.x.saturating_add(state.content.x as i16) == x
+                    && state.placed_rect(prev.rect, cur_offset).x == x
                     && prev.rect.w == 1
                     && prev.rect.y <= node.rect.y
                     && i32::from(prev.rect.y) + i32::from(prev.rect.h)
@@ -75,17 +78,17 @@ fn track(
                 }
             }
             NodeKind::Splitter(split) if split.orientation == Orientation::Vertical => {
-                let local_x = x.saturating_sub(state.content.x as i16);
                 if let Some(index) = split
                     .handle_rects
                     .iter()
-                    .position(|r| r.w == 1 && r.x == local_x)
+                    .position(|r| r.w == 1 && state.placed_rect(*r, cur_offset).x == x)
                 {
                     return Some(Track::Handle(id, index, x));
                 }
             }
             _ => {}
         }
+        cur_offset = parent_render_offset(state.ctx.tree, id, cur_offset);
         child = id;
         current = parent.parent;
     }
@@ -147,6 +150,7 @@ impl LineBars {
         node: &Node,
         rect: Rect,
         clip: Option<Rect>,
+        render_offset: RenderOffset,
     ) {
         #[cfg(feature = "diff-view")]
         let preview = match &node.kind {
@@ -199,9 +203,14 @@ impl LineBars {
         if visible.is_empty() {
             return;
         }
-        let marker = bar
-            .filter(|_| visible.x == inner.x)
-            .zip(track(state, node, inner, gutter, inset));
+        let marker = bar.filter(|_| visible.x == inner.x).zip(track(
+            state,
+            node,
+            inner,
+            gutter,
+            inset,
+            render_offset,
+        ));
         if marker.is_none() && !preview_enabled {
             return;
         }

@@ -1,6 +1,6 @@
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::render::common::{ClipBounds, to_buffer_rect, to_cell_style};
-use crate::render::tree::RenderState;
+use crate::render::tree::{RenderOffset, RenderState};
 use crate::style::resolve::{
     resolve_base_style, resolve_splitter_active_style, resolve_splitter_hover_style,
 };
@@ -354,16 +354,12 @@ pub(crate) fn render_splitter_node(
     splitter: &crate::widgets::internal::SplitterNode,
     _rect: Rect,
     clip_bounds: Option<Rect>,
+    render_offset: RenderOffset,
 ) -> Option<usize> {
     let handle_rects = splitter
         .handle_rects
         .iter()
-        .map(|rect| Rect {
-            x: rect.x.saturating_add(state.content.x as i16),
-            y: rect.y.saturating_add(state.content.y as i16),
-            w: rect.w,
-            h: rect.h,
-        })
+        .map(|rect| state.placed_rect(*rect, render_offset))
         .collect::<Vec<_>>();
     let hovered_handle = (state.ctx.hovered == Some(node_id))
         .then_some(())
@@ -390,12 +386,13 @@ pub(crate) fn render_splitter_node(
             to_cell_style(active_style.reverse()),
         );
     }
+    let (ox, oy) = render_offset.cells();
     let junctions = splitter_junctions(
         state.ctx.tree,
         node_id,
         splitter,
-        i32::from(state.content.x),
-        i32::from(state.content.y),
+        i32::from(state.content.x).saturating_add(ox),
+        i32::from(state.content.y).saturating_add(oy),
     );
     render_splitter_handles(
         state.f,

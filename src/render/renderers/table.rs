@@ -7,7 +7,6 @@ use crate::render::text::{Line, Span, Text};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::ContrastPolicy;
-use crate::core::node::NodeId;
 use crate::render::common::{
     DEFAULT_SCROLLBAR_THUMB, IndicatorDirection, IntegratedScrollbarAppearance,
     ScrollbarAppearance, ScrollbarScrollState, calculate_visible_borders, finalize_style,
@@ -19,7 +18,9 @@ use crate::render::renderers::theme::{
     scrollbar_styles, with_theme_accent, with_theme_muted, with_theme_optional_primary,
     with_theme_primary,
 };
-use crate::render::tree::{FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack};
+use crate::render::tree::{
+    FrameIntegratedVTrack, RenderOffset, RenderState, ancestor_frame_integrated_vtrack,
+};
 use crate::style::resolve::{Durability, StateLayer, resolve_state_cascade};
 use crate::style::{
     BorderStyle, Padding, Rect, ScrollbarVariant, Style, StyleSlot, ThemeRole, resolve_slot,
@@ -837,13 +838,14 @@ fn build_inspector_prefix(
 
 pub(crate) fn render_table_node(
     state: &mut RenderState<'_, '_, '_>,
-    node_id: NodeId,
     node: &crate::core::node::Node,
     table_node: &crate::widgets::internal::TableNode,
     rect: Rect,
     rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
+    render_offset: RenderOffset,
 ) {
+    let node_id = node.id;
     let is_focused = Some(node_id) == state.ctx.focused && !table_node.disabled;
     let is_hovered = Some(node_id) == state.ctx.hovered && !table_node.disabled;
     let pointer_item_hover_mouse = if state
@@ -875,7 +877,7 @@ pub(crate) fn render_table_node(
         && table_node.scrollbar
         && matches!(table_node.scrollbar_variant, ScrollbarVariant::Integrated)
     {
-        ancestor_frame_integrated_vtrack(state, node.parent)
+        ancestor_frame_integrated_vtrack(state, node, render_offset)
     } else {
         None
     };

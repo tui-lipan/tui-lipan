@@ -18,7 +18,9 @@ use crate::render::renderers::spinner::{SpinnerRenderCtx, render_spinner};
 use crate::render::renderers::theme::{
     scrollbar_styles, with_theme_muted, with_theme_optional_primary, with_theme_primary,
 };
-use crate::render::tree::{FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack};
+use crate::render::tree::{
+    FrameIntegratedVTrack, RenderOffset, RenderState, ancestor_frame_integrated_vtrack,
+};
 use crate::style::resolve::{Durability, StateLayer, resolve_state_cascade};
 use crate::style::theme::merge_channel;
 use crate::style::{
@@ -1755,21 +1757,22 @@ fn render_list_with_columns(
 
 pub(crate) fn render_list_node(
     state: &mut RenderState<'_, '_, '_>,
-    node_id: NodeId,
     node: &crate::core::node::Node,
     list_node: &crate::widgets::internal::ListNode,
     rect: Rect,
     rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
+    render_offset: RenderOffset,
 ) {
     render_list_node_inner(
         state,
-        node_id,
+        node.id,
         node,
         list_node,
         rect,
         rrect,
         clip_bounds,
+        render_offset,
         None,
     );
 }
@@ -1792,6 +1795,7 @@ pub(crate) fn render_list_content_only(
         rect,
         rrect,
         Some(rect),
+        RenderOffset::ZERO,
         Some(offset_override),
     );
 }
@@ -1805,6 +1809,7 @@ fn render_list_node_inner(
     rect: Rect,
     rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
+    render_offset: RenderOffset,
     content_only_offset: Option<usize>,
 ) {
     let is_focused = list_node
@@ -1851,7 +1856,7 @@ fn render_list_node_inner(
         && list_node.scrollbar
         && matches!(list_node.scrollbar_variant, ScrollbarVariant::Integrated)
     {
-        ancestor_frame_integrated_vtrack(state, node.parent)
+        ancestor_frame_integrated_vtrack(state, node, render_offset)
     } else {
         None
     };

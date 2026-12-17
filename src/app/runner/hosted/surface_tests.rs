@@ -3770,3 +3770,373 @@ fn cursor_trail_aims_at_where_an_app_moved_panel_comes_to_rest() {
         "without the offset the trail chases the panel, which this test must tell apart"
     );
 }
+
+#[test]
+fn split_modal_integrated_scrollbars_render_on_modal_border() {
+    use crate::SearchEntry;
+
+    #[derive(Clone, Copy, Debug)]
+    enum ModalBody {
+        SearchPalette,
+        Table,
+        TextArea,
+        DocumentView,
+    }
+
+    struct IntegratedModalApp(ModalBody);
+
+    impl Component for IntegratedModalApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+        fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let v_config = ScrollbarConfig::new()
+                .variant(ScrollbarVariant::Integrated)
+                .thumb('▐');
+            let child: Element = match self.0 {
+                ModalBody::SearchPalette => {
+                    let entries = (0..25)
+                        .map(|i| SearchEntry::item(format!("Action {i:02}"), i))
+                        .collect::<Vec<_>>();
+                    SearchPalette::new()
+                        .entries(entries)
+                        .input_border(false)
+                        .list_border(false)
+                        .list_scrollbar(true)
+                        .list_scrollbar_config(v_config)
+                        .into()
+                }
+                ModalBody::Table => {
+                    let mut table = Table::new()
+                        .border(false)
+                        .scrollbar(true)
+                        .scrollbar_config(v_config)
+                        .header(["Name"]);
+                    for i in 0..25 {
+                        table = table.row([format!("Table row {i:02}")]);
+                    }
+                    table.into()
+                }
+                ModalBody::TextArea => {
+                    let text = (0..25)
+                        .map(|i| {
+                            format!(
+                                "Editor line {i:02}: alpha beta gamma delta epsilon zeta eta theta iota"
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    TextArea::new(text)
+                        .border(false)
+                        .wrap(false)
+                        .scrollbar(true)
+                        .scrollbar_config(v_config)
+                        .h_scrollbar(true)
+                        .h_scrollbar_variant(ScrollbarVariant::Integrated)
+                        .into()
+                }
+                ModalBody::DocumentView => {
+                    let text = (0..25)
+                        .map(|i| {
+                            format!(
+                                "Document line {i:02}: alpha beta gamma delta epsilon zeta eta theta iota"
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    DocumentView::new(text)
+                        .border(false)
+                        .wrap(false)
+                        .scrollbar(true)
+                        .scrollbar_config(v_config)
+                        .h_scrollbar(true)
+                        .h_scrollbar_variant(ScrollbarVariant::Integrated)
+                        .into()
+                }
+            };
+
+            let modal = Modal::new()
+                .title("Picker")
+                .width(Length::Px(40))
+                .height(Length::Px(10))
+                .padding(0)
+                .border(true)
+                .frame_style(Style::new().bg(Color::Rgb(24, 24, 36)))
+                .backdrop_style(Style::new().dim_by(0.35))
+                .child(child);
+
+            ZStack::new()
+                .child(
+                    Frame::new()
+                        .style(Style::new().bg(Color::Rgb(12, 12, 18)))
+                        .child(Text::new("Workspace behind picker")),
+                )
+                .child(modal)
+                .into()
+        }
+    }
+
+    for kind in [
+        ModalBody::SearchPalette,
+        ModalBody::Table,
+        ModalBody::TextArea,
+        ModalBody::DocumentView,
+    ] {
+        let mut single = make_host(IntegratedModalApp(kind), 80, 24, 1);
+        let single_flat = drive_to_rest(&mut single);
+
+        let mut multi = make_host(IntegratedModalApp(kind), 80, 24, 8);
+        let _ = multi.advance().expect("advance");
+        let frame = multi.frame().expect("frame").expect("initial frame");
+        assert_eq!(
+            frame.surfaces.len(),
+            2,
+            "{kind:?}: modal should split onto its own surface"
+        );
+        let overlay = &frame.surfaces[1];
+        assert!(
+            overlay.origin.x > 0,
+            "{kind:?}: modal must be centered away from column 0"
+        );
+        let right_col = usize::from(overlay.cells.width().saturating_sub(1));
+        let has_v_thumb = overlay.cells.rows().any(|row| {
+            row.into_iter()
+                .nth(right_col)
+                .is_some_and(|cell| cell.symbol() == "▐")
+        });
+        assert!(
+            has_v_thumb,
+            "{kind:?}: integrated vertical scrollbar thumb must render on the modal's right border"
+        );
+        if matches!(kind, ModalBody::TextArea | ModalBody::DocumentView) {
+            let bottom_row = usize::from(overlay.cells.height().saturating_sub(1));
+            let has_h_thumb = overlay
+                .cells
+                .rows()
+                .nth(bottom_row)
+                .is_some_and(|row| row.into_iter().any(|cell| cell.symbol() == "█"));
+            assert!(
+                has_h_thumb,
+                "{kind:?}: integrated horizontal scrollbar thumb must render on the modal's bottom border"
+            );
+        }
+        let multi_flat = flatten_frame(&frame);
+        let generation = frame.generation;
+        drop(frame);
+        multi.presented(generation, PresentOutcome::Presented);
+
+        assert_eq!(
+            multi_flat, single_flat,
+            "{kind:?}: split modal surface must match single-surface render cell-for-cell"
+        );
+    }
+}
+
+#[test]
+fn split_modal_divider_splitter_and_line_bar_match_single_surface() {
+    struct ChromeModalApp;
+
+    impl Component for ChromeModalApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+        fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let left_doc = DocumentView::new("left 1\nleft 2\nleft 3")
+                .border(false)
+                .line_bar(|line, _| (line == 1).then_some(Color::Green));
+            let right_doc = DocumentView::new("right 1\nright 2\nright 3")
+                .border(false)
+                .line_bar(|line, _| (line == 0).then_some(Color::Red));
+            let split = Splitter::new(Orientation::Vertical)
+                .child(left_doc)
+                .child(right_doc);
+
+            let body = VStack::new()
+                .child(Text::new("Header").height(Length::Px(1)))
+                .child(
+                    Divider::horizontal()
+                        .join_frame(true)
+                        .label(Text::new("Diff")),
+                )
+                .child(split);
+
+            let panel = Frame::new()
+                .title("Changes")
+                .border(true)
+                .padding(0)
+                .style(Style::new().bg(Color::Rgb(24, 24, 36)))
+                .child(body);
+
+            let modal = Modal::new()
+                .width(Length::Px(44))
+                .height(Length::Px(10))
+                .padding(0)
+                .border(false)
+                .frame_style(Style::new().bg(Color::Rgb(24, 24, 36)))
+                .backdrop_style(Style::new().dim_by(0.35))
+                .child(panel);
+
+            ZStack::new()
+                .child(Frame::new().style(Style::new().bg(Color::Rgb(12, 12, 18))))
+                .child(modal)
+                .into()
+        }
+    }
+
+    let mut single = make_host(ChromeModalApp, 80, 24, 1);
+    let single_flat = drive_to_rest(&mut single);
+
+    let mut multi = make_host(ChromeModalApp, 80, 24, 8);
+    let _ = multi.advance().expect("advance");
+    let frame = multi.frame().expect("frame").expect("initial frame");
+    assert_eq!(frame.surfaces.len(), 2, "modal should split onto surface 1");
+    let overlay = &frame.surfaces[1];
+    let has_left_junction = overlay
+        .cells
+        .rows()
+        .any(|row| row.into_iter().next().is_some_and(|c| c.symbol() == "├"));
+    let right_col = usize::from(overlay.cells.width().saturating_sub(1));
+    let has_right_junction = overlay.cells.rows().any(|row| {
+        row.into_iter()
+            .nth(right_col)
+            .is_some_and(|c| c.symbol() == "┤")
+    });
+    assert!(
+        has_left_junction && has_right_junction,
+        "join_frame divider junctions must render on the split modal's border"
+    );
+    let multi_flat = flatten_frame(&frame);
+    let generation = frame.generation;
+    drop(frame);
+    multi.presented(generation, PresentOutcome::Presented);
+
+    assert_eq!(
+        multi_flat, single_flat,
+        "split modal with divider, splitter and line bars must match single-surface render"
+    );
+}
+
+#[test]
+fn promoted_pane_integrated_scrollbar_renders_on_frame_border() {
+    use crate::style::OverlayChrome;
+
+    #[derive(Clone, Copy, Debug)]
+    enum PaneBody {
+        List,
+        ScrollView,
+    }
+
+    struct FloatingPaneApp(PaneBody);
+
+    impl Component for FloatingPaneApp {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+        fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            let config = ScrollbarConfig::new()
+                .variant(ScrollbarVariant::Integrated)
+                .thumb('▐');
+            let body: Element = match self.0 {
+                PaneBody::List => {
+                    let items = (0..25)
+                        .map(|i| ListItem::new(format!("Pane item {i:02}")))
+                        .collect::<Vec<_>>();
+                    List::new()
+                        .items(items)
+                        .border(false)
+                        .scrollbar(true)
+                        .scrollbar_config(config)
+                        .into()
+                }
+                PaneBody::ScrollView => {
+                    let mut rows = VStack::new();
+                    for i in 0..25 {
+                        rows = rows.child(Text::new(format!("Scroll row {i:02}")));
+                    }
+                    ScrollView::new()
+                        .border(false)
+                        .scrollbar(true)
+                        .scrollbar_config(config)
+                        .child(rows)
+                        .into()
+                }
+            };
+            let pane = Animated::new(
+                Frame::new()
+                    .border(true)
+                    .style(Style::new().bg(Color::Rgb(24, 24, 36)))
+                    .child(body),
+            )
+            .surface_chrome(Some(OverlayChrome::rounded(0.75)))
+            .key("floating-pane");
+
+            Canvas::new()
+                .style(Style::new().bg(Color::Rgb(12, 12, 18)))
+                .child_at(
+                    Rect {
+                        x: 20,
+                        y: 4,
+                        w: 40,
+                        h: 12,
+                    },
+                    pane,
+                )
+                .into()
+        }
+    }
+
+    for kind in [PaneBody::List, PaneBody::ScrollView] {
+        let mut single = make_host(FloatingPaneApp(kind), 80, 24, 1);
+        let single_flat = drive_to_rest(&mut single);
+
+        let mut multi = make_host(FloatingPaneApp(kind), 80, 24, 8);
+        let _ = multi.advance().expect("advance");
+        let frame = multi.frame().expect("frame").expect("initial frame");
+        assert_eq!(
+            frame.surfaces.len(),
+            2,
+            "{kind:?}: floating pane should promote to its own surface"
+        );
+        let pane_surface = &frame.surfaces[1];
+        let right_col = usize::from(pane_surface.cells.width().saturating_sub(1));
+        let has_v_thumb = pane_surface.cells.rows().any(|row| {
+            row.into_iter()
+                .nth(right_col)
+                .is_some_and(|cell| cell.symbol() == "▐")
+        });
+        assert!(
+            has_v_thumb,
+            "{kind:?}: promoted pane's integrated scrollbar thumb must render on its right border"
+        );
+        let multi_flat = flatten_frame(&frame);
+        let generation = frame.generation;
+        drop(frame);
+        multi.presented(generation, PresentOutcome::Presented);
+
+        assert_eq!(
+            multi_flat, single_flat,
+            "{kind:?}: promoted pane surface with integrated scrollbar must match single-surface render"
+        );
+    }
+}

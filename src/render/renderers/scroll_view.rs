@@ -11,7 +11,9 @@ use crate::render::common::{
     render_vscrollbar_with_metrics, resolve_scrollbar_thumb_style, scroll_indicator_line,
     style_paints_bg, to_buffer_rect, to_cell_style_with_terminal_bg,
 };
-use crate::render::tree::{FrameIntegratedVTrack, RenderState, ancestor_frame_integrated_vtrack};
+use crate::render::tree::{
+    FrameIntegratedVTrack, RenderOffset, RenderState, ancestor_frame_integrated_vtrack,
+};
 use crate::style::resolve::{resolve_base_style, resolve_scrollbar_theme};
 use crate::style::{Color, Rect, ScrollbarVariant, Style};
 use crate::utils::scrollbar::ScrollbarMetricsCache;
@@ -318,13 +320,14 @@ pub(crate) fn render_scroll_view_node(
     rect: Rect,
     rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
+    render_offset: RenderOffset,
 ) -> Rect {
     let is_focused = state.focus_chain.contains(&node.id);
     let parent_integrated_v = if !scroll_view.props.border
         && scroll_view.scrollbar
         && matches!(scroll_view.scrollbar_variant, ScrollbarVariant::Integrated)
     {
-        ancestor_frame_integrated_vtrack(state, node.parent)
+        ancestor_frame_integrated_vtrack(state, node, render_offset)
     } else {
         None
     };
