@@ -69,11 +69,13 @@ impl Component for Counter {
 
     fn view(&self, ctx: &Context<Self>) -> Element {
         ui! {
-            VStack::new().gap(1).padding(2) => {
-                Text::new(format!("Count: {}", ctx.state.count)),
-                HStack::new().gap(1) => {
-                    Button::new("-").on_click(ctx.link().callback(|_| Msg::Decrement)),
-                    Button::new("+").on_click(ctx.link().callback(|_| Msg::Increment)),
+            Center::new() => {
+                VStack::new().gap(1).align(Align::Center) => {
+                    Text::new(format!("Count: {}", ctx.state.count)),
+                    HStack::new().gap(1) => {
+                        Button::new("-").on_click(ctx.link().callback(|_| Msg::Decrement)),
+                        Button::new("+").on_click(ctx.link().callback(|_| Msg::Increment)),
+                    },
                 },
             }
         }

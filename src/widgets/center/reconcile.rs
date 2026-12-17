@@ -1,7 +1,7 @@
 use crate::core::component::FocusContext;
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::layout::axis::resolve_size;
-use crate::layout::measure::min_size_constrained;
+use crate::layout::measure::min_size_within;
 use crate::layout::reconcile::{
     OverlayState, ReconcileCtx, SingleChildReconcile, reconcile_single_child,
 };
@@ -26,7 +26,11 @@ pub(crate) fn reconcile_center(
     };
 
     let child_rect = center.child.as_deref().map(|child| {
-        let (min_w, min_h) = min_size_constrained(child, Some(rect.w), Some(rect.h));
+        // Natural height: measured without a height bound, so a flexible child
+        // inside a stack does not take the slack and stretch the stack to the
+        // whole area. Percentages still resolve against this area, and the
+        // width stays bounded so text wraps to it.
+        let (min_w, min_h) = min_size_within(child, Some(rect.w), None, rect.w, rect.h);
 
         let w = resolve_size(center.width, rect.w, min_w);
         let h = resolve_size(center.height, rect.h, min_h);

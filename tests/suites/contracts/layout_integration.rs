@@ -62,15 +62,55 @@ impl Component for CenterTestComponent {
     }
 }
 
-/// Test that Center with VStack can be created and rendered without panic.
-/// This is a regression test for the width collapse bug.
-#[test]
-fn center_with_vstack_does_not_panic() {
-    let component = CenterTestComponent { content_width: 20 };
+struct CenteredColumn;
 
-    // This should not panic - before the fix, the layout system would
-    // produce an invalid state when measuring VStack width
-    let _backend = tui_lipan::TestBackend::new(component);
+impl Component for CenteredColumn {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, _props: &Self::Properties) -> Self::State {}
+
+    fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, _ctx: &Context<Self>) -> Element {
+        ui! {
+            Center::new() => {
+                VStack::new().gap(1).align(Align::Center) => {
+                    Text::new("top"),
+                    HStack::new() => {
+                        Text::new("bottom"),
+                    },
+                },
+            }
+        }
+    }
+}
+
+/// A column whose last child is a flexible stack keeps its natural height:
+/// the stack must not take the area's slack and pin the column to the top.
+#[test]
+fn center_places_a_column_at_its_natural_height() {
+    let mut backend = tui_lipan::TestBackend::new_with_viewport(
+        CenteredColumn,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 9,
+        },
+    );
+    backend.render();
+    let frame = backend.capture_frame().plain_text();
+    let rows: Vec<&str> = frame.lines().collect();
+    let row_of = |text: &str| rows.iter().position(|row| row.contains(text));
+    assert_eq!(
+        (row_of("top"), row_of("bottom")),
+        (Some(3), Some(5)),
+        "{frame}"
+    );
 }
 
 /// Test various content widths to ensure layout is stable.
