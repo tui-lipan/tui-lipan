@@ -546,3 +546,37 @@ fn large_shifts_move_wide_and_colored_cells_and_drop_the_clipped_pair() {
         );
     }
 }
+
+#[test]
+fn clipboard_limits_keep_an_ordered_prefix_until_drained() {
+    let mut term = Terminal::new(1, 8, 0);
+    // Empty writes consume event slots too. RIS preserves pending host requests.
+    term.feed(b"\x1b]52;c;YQ==\x07");
+    term.feed(&b"\x1b]52;c;\x07".repeat(1023));
+    term.feed(b"\x1bc\x1b]52;c;Yg==\x07");
+    let requests = term.drain_clipboard_events();
+    assert_eq!(requests.len(), 1024);
+    assert_eq!(requests[0].text, "a");
+    assert!(requests[1..].iter().all(|r| r.text.is_empty()));
+
+    // Each payload decodes to 1.5 MiB. The third would exceed 4 MiB.
+    // Once a write is dropped, smaller requests cannot overtake it.
+    for _ in 0..3 {
+        term.feed(b"\x1b]52;p;");
+        for _ in 0..512 {
+            term.feed(&[b'A'; 4096]);
+        }
+        term.feed(b"\x07");
+    }
+    term.feed(b"\x1bc\x1b]52;c;Yg==\x07");
+    let requests = term.drain_clipboard_events();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests
+            .iter()
+            .all(|r| r.target == TerminalClipboardTarget::Selection && r.text.len() == 1536 * 1024)
+    );
+
+    term.feed(b"\x1b]52;c;Yw==\x07");
+    assert_eq!(term.drain_clipboard_events()[0].text, "c");
+}

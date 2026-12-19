@@ -4,6 +4,12 @@ use super::*;
 use std::borrow::Cow;
 use std::rc::Rc;
 
+#[derive(Default)]
+struct ClipboardQueue {
+    events: Vec<TerminalClipboardEvent>,
+    used: usize,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 struct Style {
     fg: CellColor,
@@ -259,7 +265,7 @@ struct State {
     cursor_color: Option<(u8, u8, u8)>,
     palette: Palette,
     geometry: (u16, u16, TerminalCellSize),
-    clipboard: Vec<TerminalClipboardEvent>,
+    clipboard: ClipboardQueue,
     title: Option<String>,
     titles: Vec<Option<String>>,
     bells: u64,
@@ -308,7 +314,7 @@ impl State {
             cursor_color: None,
             palette: Palette::default(),
             geometry: (config.rows, config.cols, TerminalCellSize::default()),
-            clipboard: Vec::new(),
+            clipboard: ClipboardQueue::default(),
             title: None,
             titles: Vec::new(),
             bells: 0,
@@ -953,10 +959,10 @@ impl TerminalEngine for NativeEngine {
     }
     #[inline]
     fn clipboard_event_count(&self) -> usize {
-        self.state.clipboard.len()
+        self.state.clipboard.events.len()
     }
     fn drain_clipboard_events(&mut self) -> Vec<TerminalClipboardEvent> {
-        std::mem::take(&mut self.state.clipboard)
+        std::mem::take(&mut self.state.clipboard).events
     }
     fn row(&self, i: usize) -> Self::Row<'_> {
         let grid = &self.state.screen.grid;

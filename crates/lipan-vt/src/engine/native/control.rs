@@ -3,6 +3,8 @@ use super::*;
 use crate::TerminalClipboardTarget;
 
 const MAX_TITLE_LEN: usize = 1024;
+const MAX_CLIPBOARD_EVENTS: usize = 1024;
+const MAX_CLIPBOARD_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -823,6 +825,10 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             (b"8", [_, uri @ ..]) => s.link(&String::from_utf8_lossy(&uri.join(&b';'))),
             (b"52", [target, text, ..]) => {
                 use base64::Engine as _;
+                let queue = &mut s.clipboard;
+                if queue.events.len() >= MAX_CLIPBOARD_EVENTS || queue.used >= MAX_CLIPBOARD_BYTES {
+                    return;
+                }
                 let target = match target.first() {
                     Some(b'p' | b's') => TerminalClipboardTarget::Selection,
                     Some(b'c') | None => TerminalClipboardTarget::Clipboard,
@@ -831,7 +837,12 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
                 if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(text)
                     && let Ok(text) = String::from_utf8(bytes)
                 {
-                    s.clipboard.push(TerminalClipboardEvent { target, text });
+                    // Keep the first requests in order. A write that exceeds
+                    // the budget also blocks smaller writes until the next drain.
+                    queue.used += text.len();
+                    if queue.used <= MAX_CLIPBOARD_BYTES {
+                        queue.events.push(TerminalClipboardEvent { target, text });
+                    }
                 }
             }
             (b"4", _) => {

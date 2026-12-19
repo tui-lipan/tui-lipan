@@ -26,7 +26,10 @@ rows with newlines, including soft wraps and trailing empty rows.
 
 Use `feed_with` for interactive programs and queue replies back to the
 child process. `feed` discards replies. Handle any pending OSC 52 writes
-with `drain_clipboard_events`. The library never touches the host clipboard.
+with `drain_clipboard_events` after each batch. The queue retains the first
+1,024 requests up to 4 MiB of decoded text. It drops a write that exceeds
+either limit and ignores subsequent writes until drained. The library never
+touches the host clipboard.
 Hosts choose a deadline for synchronized updates and call `flush_sync` if
 the application leaves one open. Keyboard encoding, shell integration,
 image rendering and session transport belong to the host.

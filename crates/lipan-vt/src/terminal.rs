@@ -152,6 +152,9 @@ impl Terminal {
         self.engine.bell_count()
     }
     /// Take pending OSC 52 writes. The library never modifies a system clipboard.
+    /// The queue holds at most 1,024 requests and 4 MiB of decoded text.
+    /// Once full or a write would exceed the budget, further requests are
+    /// ignored until drained. A child-issued RIS preserves the queue.
     pub fn drain_clipboard_events(&mut self) -> Vec<TerminalClipboardEvent> {
         self.engine.drain_clipboard_events()
     }
