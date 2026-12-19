@@ -10,7 +10,7 @@ from scripts.bump_version import (
     bump_macro_manifest,
     bump_root_manifest,
     parse_version,
-    release_dependencies,
+    path_dependencies,
 )
 
 
@@ -91,7 +91,7 @@ class CompanionTests(unittest.TestCase):
             'tui-lipan = { path = "../.." }\n',
         )
 
-    def test_release_dependencies_name_published_crates_by_package(self):
+    def test_path_dependencies_name_published_crates_by_package(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name, version in [("sys", "0.3.2"), ("macro", "0.55.0"), ("local", "0.0.1")]:
@@ -100,7 +100,7 @@ class CompanionTests(unittest.TestCase):
             (root / "Cargo.toml").write_text(
                 '[package]\nname = "tui-lipan"\nversion = "0.55.0"\n'
                 '[dependencies]\n'
-                'lipan-vt = { version = "=0.2.0", git = "https://github.com/tui-lipan/lipan-vt", optional = true }\n'
+                'lipan-vt = { version = "=0.2.0", optional = true }\n'
                 'tui-lipan-macro = { path = "macro", version = "0.55.0" }\n'
                 '[target.\'cfg(unix)\'.dependencies]\n'
                 'ghostty = { package = "tui-lipan-ghostty-vt-sys", version = "0.3.2", path = "sys" }\n'
@@ -108,8 +108,8 @@ class CompanionTests(unittest.TestCase):
                 'local = { path = "local" }\n'
             )
             self.assertEqual(
-                release_dependencies(root / "Cargo.toml"),
-                [("lipan-vt", "0.2.0"), ("tui-lipan-ghostty-vt-sys", "0.3.2")],
+                path_dependencies(root / "Cargo.toml"),
+                [("tui-lipan-ghostty-vt-sys", "0.3.2")],
             )
 
 

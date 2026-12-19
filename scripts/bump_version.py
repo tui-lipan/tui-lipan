@@ -10,8 +10,8 @@ Rewrites the `tui-lipan` and `tui-lipan-macro` package versions, the root
 companion crates under `crates/`, then runs `check-install-snippets.py --fix` so a
 series bump (0.12 -> 0.13) also updates the documented install snippets, and
 finishes with `cargo check --workspace`. Before it writes anything, it asks
-crates.io whether every path or Git dependency tui-lipan publishes with, such as
-lipan-vt, is already there: the release workflow publishes only tui-lipan-macro
+crates.io whether every path dependency tui-lipan publishes with, such as
+tui-lipan-ghostty-vt-sys, is already there. the release workflow publishes only tui-lipan-macro
 and tui-lipan, so a missing one would stop the release halfway.
 
     python3 scripts/bump_version.py --check-published   # that check alone
@@ -115,8 +115,8 @@ def companion_manifests() -> list[Path]:
     ]
 
 
-def release_dependencies(manifest: Path) -> list[tuple[str, str]]:
-    """(crate, local version) for every path or Git dependency that is published with a version.
+def path_dependencies(manifest: Path) -> list[tuple[str, str]]:
+    """(crate, local version) for every path dependency that is published with a version.
 
     tui-lipan-macro is left out: the release workflow publishes it first.
     """
@@ -128,17 +128,12 @@ def release_dependencies(manifest: Path) -> list[tuple[str, str]]:
     found = {}
     for table in tables:
         for key, spec in table.items():
-            if not isinstance(spec, dict) or "version" not in spec:
+            if not isinstance(spec, dict) or "path" not in spec or "version" not in spec:
                 continue
             name = spec.get("package", key)
             if name == "tui-lipan-macro":
                 continue
-            if "path" in spec:
-                found[name] = package_version(manifest.parent / spec["path"] / "Cargo.toml")
-            elif "git" in spec:
-                if not spec["version"].startswith("="):
-                    raise BumpError(f"{name} needs an exact version for the crates.io release check")
-                found[name] = spec["version"][1:]
+            found[name] = package_version(manifest.parent / spec["path"] / "Cargo.toml")
     return sorted(found.items())
 
 
@@ -161,7 +156,7 @@ def published(name: str, version: str) -> bool:
 def check_published() -> None:
     missing = [
         f"{name} {version}"
-        for name, version in release_dependencies(ROOT_MANIFEST)
+        for name, version in path_dependencies(ROOT_MANIFEST)
         if not published(name, version)
     ]
     if missing:
@@ -201,7 +196,7 @@ def main() -> int:
     parser.add_argument(
         "--check-published",
         action="store_true",
-        help="only check that tui-lipan's path and Git dependencies are on crates.io",
+        help="only check that tui-lipan's path dependencies are on crates.io",
     )
     parser.add_argument(
         "--commit",
@@ -218,7 +213,7 @@ def main() -> int:
     try:
         if args.check_published:
             check_published()
-            print("every path or Git dependency of tui-lipan is on crates.io")
+            print("every path dependency of tui-lipan is on crates.io")
             return 0
         new = parse_version(args.version)
         current_version = package_version(ROOT_MANIFEST)

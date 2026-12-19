@@ -209,9 +209,8 @@ At each release, remove shipped items from [ROADMAP.md](ROADMAP.md).
 Keep migration steps and completed work in [GitHub Releases](https://github.com/tui-lipan/tui-lipan/releases).
 
 [lipan-vt](https://github.com/tui-lipan/lipan-vt) releases independently.
-Use a full Git revision and an exact version while testing an unreleased engine.
-After it reaches crates.io, remove the Git source and revision and keep the
-exact version in Cargo.toml before tagging the framework.
+Pin the exact published version in Cargo.toml. Use a local Cargo patch in
+a scratch workspace when testing a candidate before publication.
 The framework release workflow only publishes the macro and framework.
 
 1. Keep `OPENAI_API_KEY` configured in the protected `release`
@@ -223,7 +222,7 @@ The framework release workflow only publishes the macro and framework.
    companion crate's `tui-lipan` requirement, rewrites the documented install
    snippets when the release series changes, runs `cargo check --workspace`,
    and creates the signed-off `release: vX.Y.Z` commit and `vX.Y.Z` tag. It
-   stops first if a path or Git dependency is not on crates.io;
+   stops first if a path dependency is not on crates.io;
    `--check-published` runs that check alone, and the release workflow repeats
    it before publishing. Use `--dry-run` to preview, or omit `--commit` to
    review the diff before committing by hand.
