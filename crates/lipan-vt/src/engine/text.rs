@@ -1,6 +1,9 @@
 use super::{CellAttrs, CellRead, RowRead};
 #[cfg(feature = "image-placeholders")]
 use crate::PLACEHOLDER;
+
+/// Half-open byte and column ranges for one glyph in a mapped line.
+/// Bytes are offsets in the output string. Columns start at zero in the row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LogicalTextCell {
     pub byte_start: usize,
@@ -8,6 +11,8 @@ pub struct LogicalTextCell {
     pub column_start: usize,
     pub column_end: usize,
 }
+
+/// Append a glyph and its combining marks, masking hidden text.
 #[inline]
 pub fn push_cell_text_str(out: &mut String, cell: &impl CellRead) {
     push_cell_text(out, cell, cell.attrs());
@@ -35,13 +40,16 @@ pub fn push_cell_text(out: &mut String, cell: &impl CellRead, attrs: CellAttrs) 
         out.push(*ch);
     }
 }
+
+/// Append text without a newline. Trim trailing empty cells on hard breaks.
 #[inline]
 pub fn push_plain_line_text(row: &impl RowRead, out: &mut String) {
-    push_plain_line_text_impl(row, out, |_| {});
+    push_mapped_line_text(row, out, |_| {});
 }
 
+/// Like [`push_plain_line_text`], also reporting each glyph's byte and column ranges.
 #[inline]
-pub fn push_plain_line_text_impl(
+pub fn push_mapped_line_text(
     row: &impl RowRead,
     out: &mut String,
     mut record_cell: impl FnMut(LogicalTextCell),

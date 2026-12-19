@@ -1,6 +1,6 @@
 //! Replay streams: terminal state written back out as VT bytes, for any engine.
 
-pub(super) use lipan_vt::replay::{
+pub(super) use lipan_vt::integration::replay::{
     write_cursor, write_dec_mode, write_grid_repaint, write_protection,
 };
 /// Only the suffix starting at the last ESC can still be open. Keep

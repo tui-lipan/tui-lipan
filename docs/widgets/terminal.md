@@ -1817,7 +1817,7 @@ export. The reader enforces traversal and restoration deadlines and bounds retai
 
 The Native parser and grid live in [lipan-vt](https://crates.io/crates/lipan-vt).
 Use it directly when you already own the byte stream and need a headless
-emulator. A standalone application can depend on `lipan-vt = "0.1"` without
+emulator. A standalone application can depend on `lipan-vt = "0.2"` without
 tui-lipan, a PTY backend, Zig or another emulator.
 
 ```rust

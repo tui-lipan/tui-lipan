@@ -74,7 +74,7 @@ pub(super) const ENGINES: &[TerminalEngineKind] = &[
     TerminalEngineKind::Ghostty,
 ];
 
-pub(super) use lipan_vt::engine::*;
+pub(super) use lipan_vt::integration::*;
 /// The engine a screen runs, dispatched once per call.
 ///
 /// Held inline: there is one per screen, and boxing the large Alacritty variant would put an

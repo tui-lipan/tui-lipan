@@ -190,8 +190,8 @@ impl SavedRow {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        AlacrittyEngine, EngineConfig, EngineCursorShape, EngineCursorStyle, ResizeRequest,
-        RowRead, TerminalEngine,
+        AlacrittyEngine, CellView, EngineConfig, EngineCursorShape, EngineCursorStyle,
+        ResizeRequest, RowRead, TerminalEngine, TransparentWrapper,
     };
     use super::*;
     use alacritty_terminal::event::VoidListener;
@@ -217,7 +217,7 @@ mod tests {
         for absolute in 0..dense.total_lines() {
             let row = &dense.grid()[Line(dense.topmost_line().0 + absolute as i32)];
             assert_eq!(
-                engine.row(absolute).cells(),
+                CellView::peel_slice(engine.row(absolute).cells()),
                 &row[Column(0)..],
                 "line {absolute}"
             );

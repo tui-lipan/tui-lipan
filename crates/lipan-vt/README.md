@@ -33,9 +33,19 @@ image rendering and session transport belong to the host.
 
 The default build has no optional features. `serde` enables serialization
 of the modifyOtherKeys mode. `image-placeholders` reserves Kitty's image
-placeholder for a graphics-aware host. `alacritty` adds compatible cell
-readers for the tui-lipan adapter. It does not change the emulator used
-by `Terminal`.
+placeholder for a graphics-aware host.
+
+## Integrating an engine
+
+Use `Terminal` for direct emulation. Hosts that also support other engines
+can use [`integration::TerminalEngine`] to read borrowed rows and receive
+ordered events through [`integration::EngineObserver`]. The native
+implementation is [`integration::NativeEngine`].
+
+When upgrading from 0.1, replace `lipan_vt::engine` imports with
+`lipan_vt::integration` and `lipan_vt::replay` with
+`lipan_vt::integration::replay`. Remove the `alacritty` feature. The
+Alacritty adapter now lives in tui-lipan under its `terminal` feature.
 
 ## Standalone benchmarks
 

@@ -4,11 +4,10 @@ mod types;
 pub use types::*;
 mod damage;
 pub use damage::{DamagedRow, TerminalDamage};
-#[doc(hidden)]
-pub mod engine;
+mod engine;
+pub mod integration;
 mod palette;
-#[doc(hidden)]
-pub mod replay;
+mod replay;
 #[cfg(feature = "image-placeholders")]
 const PLACEHOLDER: char = '\u{10EEEE}';
 

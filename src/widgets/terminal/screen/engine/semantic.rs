@@ -1,9 +1,9 @@
 #[cfg(test)]
 use super::EngineObserver;
 #[cfg(feature = "terminal")]
-pub(super) use lipan_vt::engine::semantic::*;
+pub(super) use lipan_vt::integration::semantic::*;
 #[cfg(all(test, not(feature = "terminal")))]
-use lipan_vt::engine::semantic::{ProgramModes, SemanticPerform};
+use lipan_vt::integration::semantic::{ProgramModes, SemanticPerform};
 #[cfg(test)]
 use vte::Parser;
 /// Drives a [`SemanticObserver`](crate::widgets::terminal::osc::SemanticObserver) directly, for

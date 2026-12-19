@@ -1,4 +1,4 @@
-pub(crate) use lipan_vt::engine::DamageAccumulator;
+pub(crate) use lipan_vt::integration::DamageAccumulator;
 pub use lipan_vt::{DamagedRow, TerminalDamage};
 
 #[cfg(test)]

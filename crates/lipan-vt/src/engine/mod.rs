@@ -5,8 +5,6 @@ use crate::{TerminalCellSize, TerminalClipboardEvent, TerminalDamage};
 pub mod semantic;
 mod text;
 pub use text::*;
-#[cfg(feature = "alacritty")]
-mod alacritty;
 mod native;
 pub use native::{Cell, DecodedHistorySnapshot, NativeEngine, Row};
 /// DEC private mode for SGR-pixel mouse reporting.
