@@ -3,18 +3,17 @@ use super::EngineObserver;
 #[cfg(feature = "terminal")]
 pub(super) use lipan_vt::integration::semantic::*;
 #[cfg(all(test, not(feature = "terminal")))]
-use lipan_vt::integration::semantic::{ProgramModes, SemanticPerform};
-#[cfg(test)]
-use vte::Parser;
+use lipan_vt::integration::semantic::{ProgramModes, SemanticParser, advance_until_anchor};
+
 /// Drives a [`SemanticObserver`](crate::widgets::terminal::osc::SemanticObserver) directly, for
 /// tests of the observer itself.
 #[cfg(test)]
-pub(in crate::widgets::terminal) struct SemanticTestDriver(Parser);
+pub(in crate::widgets::terminal) struct SemanticTestDriver(SemanticParser);
 
 #[cfg(test)]
 impl SemanticTestDriver {
     pub(in crate::widgets::terminal) fn new() -> Self {
-        Self(Parser::new())
+        Self(SemanticParser::default())
     }
 
     pub(in crate::widgets::terminal) fn advance(
@@ -54,8 +53,11 @@ impl SemanticTestDriver {
                 match *self {}
             }
         }
-        self.0.advance(
-            &mut SemanticPerform(&mut Forward(observer), None, &mut ProgramModes::default()),
+        advance_until_anchor(
+            &mut self.0,
+            &mut Forward(observer),
+            None,
+            &mut ProgramModes::default(),
             bytes,
         );
     }

@@ -1,6 +1,5 @@
-//! Rust grid and VT handler. The byte parser is the same vte
-//! state machine already used for semantic events. Both consumers see each
-//! dispatch before the next character, so cursor anchors need no scan ahead.
+//! Grid edits and semantic callbacks share a single incremental decoder.
+//! Both see each dispatch before the next character, preserving cursor anchors.
 use super::*;
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -144,12 +143,12 @@ impl RowRead for Row<'_> {
         self.wrapped
     }
 }
+use super::stream::{Params, Perform};
 use crate::ModifyOtherKeys;
 use grid::Grid;
 pub use grid::snapshot::DecodedHistorySnapshot;
 use parser::BoundedParser;
 use semantic::{ProgramModes, SemanticPerform};
-use vte::{Params, Perform};
 
 mod control;
 mod dcs;
@@ -373,8 +372,6 @@ struct Dispatch<'a, O> {
     observer: &'a mut O,
     total: GridStep,
     ascii: [u8; 128],
-    printed_unicode: bool,
-    stop_at_sync: bool,
     len: usize,
 }
 
@@ -411,7 +408,7 @@ pub struct NativeEngine {
     parser: BoundedParser,
     state: State,
     held: Vec<u8>,
-    // The held frame began in vte's Ground state.
+    // The held frame began in Ground state.
     held_ground: bool,
     painted_cursor: Option<GridPoint>,
     painted_cursor_style: EngineCursorStyle,
@@ -459,8 +456,6 @@ impl NativeEngine {
             observer,
             total: GridStep::default(),
             ascii: [0; 128],
-            printed_unicode: false,
-            stop_at_sync: true,
             len: 0,
         };
         if !self.parser.stash.is_empty() {
@@ -468,156 +463,67 @@ impl NativeEngine {
             // A completed sequence can open a synchronized update.
             self.held_ground = d.state.sync && self.held.is_empty();
         }
-        // A reset or other control prefix can precede a large block of
-        // text (e.g. session replay). Let vte handle the first record,
-        // then probe for Ground again before batching the following rows.
-        if !d.state.sync
-            && bytes.len() >= 1024
-            && bytes[0] == 0x1b
-            && let Some(n) = memchr::memchr(b'\n', bytes)
-            && bytes[n + 1..]
-                .get(..512)
-                .is_some_and(|s| !s.contains(&0x1b))
-        {
-            let read = self.parser.advance_until_terminated(&mut d, &bytes[..=n]);
-            bytes = &bytes[read..];
-            // The prefix may have stopped at a synchronized update.
-            // Dispatching the mode set leaves vte in Ground.
-            self.held_ground = d.state.sync && self.held.is_empty();
-            d.print_pending();
-            d.printed_unicode = false;
-        }
-        let mut bail = false;
-        'runs: loop {
-            // Completing a split escape can leave only a few bytes, perhaps
-            // already starting another escape. Only the probe for an unknown
-            // parser state needs 16 bytes. In Ground we can take any run.
-            let mut ground = self.parser.in_ground();
-            if !d.state.sync && !bytes.is_empty() && (ground || bytes.len() >= 16) {
-                if !ground && bytes[0].is_ascii() {
-                    // A buffered ASCII print after the first byte proves we
-                    // have left a control string or a fragmented codepoint.
-                    let prefix = 1 + bytes[1..16]
-                        .iter()
-                        .take_while(|&&b| (32..127).contains(&b))
-                        .count();
-                    let read = self
-                        .parser
-                        .advance_until_terminated(&mut d, &bytes[..prefix]);
-                    bytes = &bytes[read..];
-                    ground = d.len > 0;
-                    self.held_ground = d.state.sync && self.held.is_empty();
+        while !bytes.is_empty() {
+            if !d.state.sync {
+                if self.parser.in_ground() {
                     d.print_pending();
-                } else if !ground {
-                    // A stream of wide scalars can span many reads without
-                    // any ASCII. Probe at most one scalar, one byte at a time
-                    // to avoid consuming the start of the next character.
-                    for _ in 0..4 {
-                        if bytes[0].is_ascii() {
-                            break;
-                        }
-                        let n = self.parser.advance_until_terminated(&mut d, &bytes[..1]);
-                        bytes = &bytes[n..];
-                        if d.printed_unicode {
-                            ground = true;
-                            break;
-                        }
-                    }
-                }
-                if ground {
                     if bytes.len() >= parser::MIN_LINE_BATCH_BYTES && !bytes[..64].contains(&0x1b) {
                         bytes = &bytes[d.state.ingest_lines(bytes)..];
                     }
                     bytes = self.parser.ingest_runs(&mut d, bytes);
-                    // A sequence the run parser leaves to vte. Return to
-                    // runs once vte has passed it instead of feeding vte
-                    // the rest of a large read.
-                    bail = !bytes.is_empty();
                     if !d.state.sync && bytes.len() <= parser::STASH && parser::partial(bytes) {
                         self.parser.stash.extend_from_slice(bytes);
-                        bytes = &[];
+                        break;
                     }
-                    self.held_ground = d.state.sync && self.held.is_empty();
-                } else {
-                    // The read began inside or right after a sequence vte
-                    // owns. Probe again after the next escape.
-                    bail = true;
                 }
+                if !d.state.sync && !bytes.is_empty() {
+                    let n = self.parser.resume(&mut d, bytes);
+                    bytes = &bytes[n..];
+                }
+                self.held_ground = d.state.sync && self.held.is_empty();
+                continue;
             }
-            while !bytes.is_empty() {
-                if !d.state.sync {
-                    // vte 0.15 can count a valid byte *after* a partial UTF-8
-                    // character as consumed if a second scalar is cut short
-                    // (e.g. "é" split before its continuation, then " 😀").
-                    // Complete a leading continuation one byte at a time.
-                    let cut = if matches!(bytes[0], 0x80..=0xbf) {
-                        1
-                    } else if bail {
-                        memchr::memchr(0x1b, &bytes[1..]).map_or(bytes.len(), |i| i + 1)
-                    } else {
-                        bytes.len()
-                    };
-                    let read = self.parser.advance_until_terminated(&mut d, &bytes[..cut]);
-                    bytes = &bytes[read..];
-                    // Stopped by a synchronized update: vte has just dispatched
-                    // the mode set and is in Ground.
-                    self.held_ground = d.state.sync && self.held.is_empty();
-                    if bail && !d.state.sync && read == cut && bytes.len() >= 16 {
-                        d.print_pending();
-                        d.printed_unicode = false;
-                        continue 'runs;
-                    }
-                    continue;
-                }
-                // Search before copying. A replay can contain hundreds of
-                // short frames in one read. Copying the whole unread suffix
-                // on each iteration used to make these reads quadratic.
-                let input = &bytes[..bytes.len().min(LIMIT - self.held.len())];
-                let end = parser::sync_end(&self.held, input);
-                let take = end.unwrap_or(input.len());
-                if end.is_none() && self.held.len() + take < LIMIT {
-                    self.held.extend_from_slice(input);
-                    break;
-                }
-                let (frame, remaining) = bytes.split_at(take);
-                bytes = remaining;
-                // Borrow a complete frame directly. Only a fragmented frame
-                // needs contiguous storage for the run parser.
-                let mut rest = if self.held.is_empty() {
-                    frame
-                } else {
-                    self.held.extend_from_slice(frame);
-                    &self.held[..]
-                };
-                if std::mem::take(&mut self.held_ground) {
-                    rest = self.parser.ingest_runs(&mut d, rest);
-                }
-                // A frame the run parser took whole leaves it in Ground.
-                if !rest.is_empty() {
-                    self.parser.advance(&mut d, rest);
-                }
-                self.held.clear();
-                // A forced commit at LIMIT also ends the mode, after any
-                // queries in the buffered bytes have observed it set.
-                d.state.sync = false;
-                if !bytes.is_empty() {
-                    if self.parser.in_ground() {
-                        if let Some(after) = bytes.strip_prefix(START) {
-                            d.print_pending();
-                            d.state.dcs.cancel_pending();
-                            d.anchor();
-                            d.state.sync = true;
-                            self.held_ground = true;
-                            bytes = after;
-                        } else {
-                            continue 'runs;
-                        }
-                    } else {
-                        bail = true;
-                    }
-                }
+            // Search before copying. A replay can contain hundreds of
+            // short frames in one read. Copying the whole unread suffix
+            // on each iteration used to make these reads quadratic.
+            let input = &bytes[..bytes.len().min(LIMIT - self.held.len())];
+            let end = parser::sync_end(&self.held, input);
+            let take = end.unwrap_or(input.len());
+            if end.is_none() && self.held.len() + take < LIMIT {
+                self.held.extend_from_slice(input);
+                break;
             }
-            break;
+            let (frame, remaining) = bytes.split_at(take);
+            bytes = remaining;
+            // Borrow a complete frame directly. Only a fragmented frame
+            // needs contiguous storage for the run parser.
+            let mut rest = if self.held.is_empty() {
+                frame
+            } else {
+                self.held.extend_from_slice(frame);
+                &self.held[..]
+            };
+            if std::mem::take(&mut self.held_ground) {
+                rest = self.parser.ingest_runs(&mut d, rest);
+            }
+            // A frame the run parser took whole leaves it in Ground.
+            if !rest.is_empty() {
+                self.parser.advance(&mut d, rest);
+            }
+            self.held.clear();
+            // A forced commit at LIMIT also ends the mode, after any
+            // queries in the buffered bytes have observed it set.
+            d.state.sync = false;
+            if self.parser.in_ground()
+                && let Some(after) = bytes.strip_prefix(START)
+            {
+                d.print_pending();
+                d.state.dcs.cancel_pending();
+                d.anchor();
+                d.state.sync = true;
+                self.held_ground = true;
+                bytes = after;
+            }
         }
         d.flush();
         d.total
@@ -834,8 +740,6 @@ impl TerminalEngine for NativeEngine {
             observer,
             total: GridStep::default(),
             ascii: [0; 128],
-            printed_unicode: false,
-            stop_at_sync: true,
             len: 0,
         };
         self.parser.advance(&mut d, &self.held);
@@ -847,7 +751,7 @@ impl TerminalEngine for NativeEngine {
     }
     fn resume_sync<O: EngineObserver>(&mut self, observer: &mut O) -> GridStep {
         if !self.parser.stash.is_empty() {
-            // Keep byte order: vte sees the cut sequence before held bytes.
+            // Keep byte order: the decoder sees the cut sequence before held bytes.
             // An incomplete sequence dispatches nothing.
             let stash = std::mem::take(&mut self.parser.stash);
             let mut d = Dispatch {
@@ -855,8 +759,6 @@ impl TerminalEngine for NativeEngine {
                 observer,
                 total: GridStep::default(),
                 ascii: [0; 128],
-                printed_unicode: false,
-                stop_at_sync: true,
                 len: 0,
             };
             self.parser.advance(&mut d, &stash);
@@ -1107,7 +1009,7 @@ impl TerminalEngine for NativeEngine {
         }
         self.state.screen.grid.push_saved_text(i, out, true, cache)
             && (*clustered != Some(true) || out.is_ascii())
-            // HT carries positioning semantics and vte can print DEL.
+            // HT carries positioning semantics and the decoder can print DEL.
             && memchr::memchr2(b'\t', 0x7f, out.as_bytes()).is_none()
     }
     fn row_wrapped(&self, i: usize) -> bool {

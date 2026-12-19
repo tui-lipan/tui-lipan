@@ -778,7 +778,7 @@ impl DecodedHistorySnapshot {
         if vt_bytes.len() < row_count {
             return Err(invalid("truncated TLVH payload"));
         }
-        // `vte` can print DEL (0x7f) into cells; reject it upfront so hostile TLVH payloads can
+        // The decoder can print DEL (0x7f) into cells; reject it upfront so hostile TLVH payloads can
         // never leak control characters into decoded history.
         if memchr::memchr(0x7f, vt_bytes).is_some() {
             return Err(invalid("DEL byte in TLVH payload"));

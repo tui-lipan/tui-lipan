@@ -23,4 +23,3 @@ serde = { version = "1.0.229", optional = true, features = ["derive"] }
 smallvec = "1"
 unicode-segmentation = "1.10"
 unicode-width = "0.2.3"
-vte = { version = "0.15.0", default-features = false, features = ["ansi", "std"] }

@@ -440,7 +440,7 @@ impl State {
 impl<O: EngineObserver> Dispatch<'_, O> {
     /// Handle common cursor, margin and erase commands between printable runs.
     /// Leave all other private modes, intermediates, subparameters and
-    /// extra arguments to vte without changing state.
+    /// extra arguments to the decoder without changing state.
     pub(super) fn edit_csi(&mut self, sequence: &[u8]) -> bool {
         let [0x1b, b'[', params @ .., action] = sequence else {
             return false;
@@ -461,7 +461,7 @@ impl<O: EngineObserver> Dispatch<'_, O> {
         ) {
             return false;
         }
-        // Match vte's zero defaults and saturating numeric parameters.
+        // Match the decoder's zero defaults and saturating numeric parameters.
         let mut first = None;
         let mut value = 0u16;
         for &byte in params {
@@ -493,15 +493,10 @@ impl<O: EngineObserver> Dispatch<'_, O> {
 impl<O: EngineObserver> Perform for Dispatch<'_, O> {
     #[inline]
     fn print(&mut self, c: char) {
-        // vte calls print instead of execute for a C1 scalar split across reads.
-        if matches!(c, '\u{80}'..='\u{9f}') {
-            self.execute(c as u8);
-            return;
-        }
         if self.state.dcs.has_pending() {
             self.state.dcs.cancel_pending();
         }
-        // Batch printable ASCII only between dispatches. Let vte handle
+        // Batch printable ASCII only between dispatches. Let the decoder handle
         // controls, fragmented UTF-8 and strings, even inside long runs.
         if self.len == self.ascii.len() || !c.is_ascii() {
             self.print_pending();
@@ -510,16 +505,24 @@ impl<O: EngineObserver> Perform for Dispatch<'_, O> {
             self.ascii[self.len] = c as u8;
             self.len += 1;
         } else {
-            // A replacement may precede another incomplete codepoint.
-            self.printed_unicode = c != char::REPLACEMENT_CHARACTER;
-            // Keep the live row cache when vte completes a split letter.
+            // Keep the live row cache when the decoder completes a split letter.
             if c.len_utf8() != 2 || !self.state.append_letters(c.encode_utf8(&mut [0; 4])) {
                 self.state.put(c);
             }
         }
     }
-    fn terminated(&self) -> bool {
-        (self.stop_at_sync && self.state.sync) || self.state.dcs.has_pending()
+    fn cancel_dcs(&mut self) {
+        self.state.dcs.cancel_pending();
+    }
+
+    fn cancel_osc(&mut self, params: &[&[u8]]) {
+        // A cancelled prompt closes the shared lifecycle tap. Never
+        // publish other partial payloads, especially clipboard writes.
+        self.print_pending();
+        if matches!(params, [b"133", ..]) {
+            self.observer.osc(params);
+        }
+        self.anchor();
     }
 
     fn hook(&mut self, params: &Params, inter: &[u8], ignore: bool, action: char) {

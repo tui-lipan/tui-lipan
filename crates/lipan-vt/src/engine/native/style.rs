@@ -44,74 +44,12 @@ fn extended(values: &[u16], rest: &mut impl Iterator<Item = u16>) -> Option<Cell
     }
 }
 
-const MAX_PARAMS: usize = 32;
-
-/// CSI parameters split exactly as vte 0.15 does: decimal values saturate
-/// at u16, `:` extends the current group, and a sequence that fills all 32
-/// slots before its final byte is ignored.
-pub(super) struct SgrParams {
-    values: [u16; MAX_PARAMS],
-    // Group i covers values[starts[i]..starts[i + 1]].
-    starts: [u8; MAX_PARAMS + 1],
-    groups: usize,
-    len: usize,
-    ignore: bool,
-}
-
-impl SgrParams {
-    pub(super) fn parse(bytes: &[u8]) -> Self {
-        let mut p = Self {
-            values: [0; MAX_PARAMS],
-            starts: [0; MAX_PARAMS + 1],
-            groups: 0,
-            len: 0,
-            ignore: false,
-        };
-        let mut param: u16 = 0;
-        for &b in bytes {
-            if p.len == MAX_PARAMS {
-                p.ignore = true;
-                continue;
-            }
-            match b {
-                b'0'..=b'9' => param = param.saturating_mul(10).saturating_add(u16::from(b - b'0')),
-                b':' => {
-                    p.values[p.len] = param;
-                    p.len += 1;
-                    param = 0;
-                }
-                _ => {
-                    p.values[p.len] = param;
-                    p.len += 1;
-                    p.groups += 1;
-                    p.starts[p.groups] = p.len as u8;
-                    param = 0;
-                }
-            }
-        }
-        if p.len == MAX_PARAMS {
-            p.ignore = true;
-        } else {
-            p.values[p.len] = param;
-            p.len += 1;
-            p.groups += 1;
-            p.starts[p.groups] = p.len as u8;
-        }
-        p
-    }
-
-    fn iter(&self) -> impl Iterator<Item = &[u16]> {
-        (0..self.groups)
-            .map(|i| &self.values[usize::from(self.starts[i])..usize::from(self.starts[i + 1])])
-    }
-}
-
 /// Longest SGR parameter string remembered by the transition cache.
 pub(super) const SGR_KEY: usize = 23;
 const SGR_SLOTS: usize = 256; // sgr_slot keeps the top eight bits; two-way sets
 
 // The pen produced by one SGR parameter string from one pen. SGR is a
-// pure function of both, so a hit replaces vte dispatch, parameter
+// pure function of both, so a hit replaces the decoder dispatch, parameter
 // iteration, style cloning and interning. The key holds the old style so
 // its address cannot be reused while the entry exists.
 #[derive(Default)]
@@ -172,7 +110,7 @@ fn parse_u8(bytes: &[u8]) -> Option<u8> {
 }
 
 // A color component has at most three digits. Require its exact terminator
-// so compound attributes, partial reads and invalid colors fall back to vte
+// so compound attributes, partial reads and invalid colors fall back to the decoder
 // or the complete SGR parser without consuming any of that sequence.
 #[inline]
 fn component(bytes: &[u8], end: u8) -> Option<(u8, &[u8])> {
@@ -256,7 +194,7 @@ impl State {
         Some(bytes)
     }
 
-    /// Dispatch a complete plain SGR exactly as vte and `csi_dispatch` would.
+    /// Dispatch a complete plain SGR exactly as the decoder and `csi_dispatch` would.
     #[inline]
     pub(super) fn apply_sgr(&mut self, params: &[u8]) {
         self.dcs.cancel_pending();
@@ -429,12 +367,10 @@ impl State {
         self.sgr_groups(reset, params.iter());
     }
 
-    /// Apply a complete plain SGR parameter string without vte.
+    /// Apply a complete plain SGR parameter string without the decoder.
     pub(super) fn sgr_bytes(&mut self, bytes: &[u8]) {
-        let params = SgrParams::parse(bytes);
-        if !params.ignore {
-            let reset = params.len == 1 && params.values[0] == 0;
-            self.sgr_groups(reset, params.iter());
+        if let Some(params) = Params::parse(bytes) {
+            self.sgr(&params);
         }
     }
 

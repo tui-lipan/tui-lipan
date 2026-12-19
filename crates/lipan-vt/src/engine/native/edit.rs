@@ -540,7 +540,14 @@ impl State {
             self.wrap();
         }
         if self.screen.charsets[self.screen.charset] {
-            c = vte::ansi::StandardCharset::SpecialCharacterAndLineDrawing.map(c);
+            // DEC Special Graphics maps the last 32 printable ASCII codes.
+            if ('_'..='~').contains(&c) {
+                const GRAPHICS: [char; 32] = [
+                    ' ', '◆', '▒', '␉', '␌', '␍', '␊', '°', '±', '␤', '␋', '┘', '┐', '┌', '└', '┼',
+                    '⎺', '⎻', '─', '⎼', '⎽', '├', '┤', '┴', '┬', '│', '≤', '≥', 'π', '≠', '£', '·',
+                ];
+                c = GRAPHICS[c as usize - '_' as usize];
+            }
         }
         if width == 2 && self.grapheme_clustering && cluster::can_shrink(c) {
             self.remember_wide(c);

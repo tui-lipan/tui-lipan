@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::semantic::SemanticParser;
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
 use alacritty_terminal::grid::{Cursor, Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
@@ -31,7 +32,6 @@ use alacritty_terminal::vte::ansi::{
     CharsetIndex, CursorShape as TermCursorShape, CursorStyle as TermCursorStyle, Rgb as TermRgb,
     StandardCharset,
 };
-use vte::Parser as SemanticVteParser;
 
 use super::super::super::damage::{DamageAccumulator, TerminalDamage};
 use super::super::{TerminalCellSize, TerminalClipboardEvent, TerminalClipboardTarget};
@@ -187,7 +187,7 @@ pub(in super::super) struct AlacrittyEngine {
     listener: ResponseCapture,
     /// Reads raw bytes ahead of `processor` for the sequences the observer interprets; see
     /// [`semantic`](super::semantic).
-    semantic_parser: SemanticVteParser,
+    semantic_parser: SemanticParser,
     program_modes: ProgramModes,
     default_cursor_style: TermCursorStyle,
     cursor_overrides: CursorState,
@@ -622,7 +622,7 @@ impl TerminalEngine for AlacrittyEngine {
             processor: VteProcessor::new(),
             term,
             listener,
-            semantic_parser: SemanticVteParser::new(),
+            semantic_parser: SemanticParser::default(),
             program_modes: ProgramModes::default(),
             default_cursor_style,
             cursor_overrides: CursorState::default(),
@@ -652,7 +652,7 @@ impl TerminalEngine for AlacrittyEngine {
         self.history = History::default();
         self.processor = VteProcessor::new();
         // Drop any in-flight partial OSC/CSI sequence.
-        self.semantic_parser = SemanticVteParser::new();
+        self.semantic_parser = SemanticParser::default();
         self.program_modes = ProgramModes::default();
         self.pointer = PointerEncodings::default();
     }

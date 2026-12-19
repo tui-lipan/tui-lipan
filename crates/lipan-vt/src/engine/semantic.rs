@@ -4,8 +4,12 @@
 //! to the [`EngineObserver`], and stops right after any sequence the observer wants an anchor for,
 //! so the grid can be fed exactly up to that byte first. It never touches cell or caret state.
 
-use vte::Parser;
-use vte::{Params, Perform};
+use super::stream::{Params, Parser, Perform};
+
+/// Incremental lookahead for a host driving its own grid.
+/// Keep one scanner per byte stream, including across partial reads.
+#[derive(Default)]
+pub struct SemanticParser(Parser);
 
 use super::{EngineObserver, ModeFlags};
 use crate::ModifyOtherKeys;
@@ -156,17 +160,19 @@ impl ProgramModes {
 
 /// Parse `bytes` until the observer wants an anchor. Returns how many bytes were consumed.
 pub fn advance_until_anchor<O: EngineObserver>(
-    parser: &mut Parser,
+    parser: &mut SemanticParser,
     observer: &mut O,
     cursor: Option<&mut CursorRequests>,
     modes: &mut ProgramModes,
     bytes: &[u8],
 ) -> usize {
-    parser.advance_until_terminated(&mut SemanticPerform(observer, cursor, modes), bytes)
+    parser
+        .0
+        .advance_until_terminated(&mut SemanticPerform(observer, cursor, modes), bytes)
 }
 
 /// Shared parser callbacks, including locking shifts for the Ghostty cursor.
-pub struct SemanticPerform<'o, O>(
+pub(super) struct SemanticPerform<'o, O>(
     pub &'o mut O,
     pub Option<&'o mut CursorRequests>,
     pub &'o mut ProgramModes,
@@ -307,7 +313,7 @@ impl CharsetTracker {
         }
     }
 
-    pub fn csi(&mut self, params: &vte::Params, intermediates: &[u8], action: char) {
+    fn csi(&mut self, params: &Params, intermediates: &[u8], action: char) {
         match (intermediates, action) {
             (b"", 's') if !self.horizontal_margins && params.iter().eq([[0]]) => self.save(),
             (b"", 'u') => self.restore(),

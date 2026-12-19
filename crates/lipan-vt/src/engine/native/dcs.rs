@@ -1,6 +1,6 @@
 //! Bounded DCS queries and DEC cursor restoration.
 //!
-//! `vte` invokes [`Perform::unhook`] for `CAN`, `SUB`, `ESC`, and `0x9C` alike, so a
+//! The decoder invokes [`Perform::unhook`] for `CAN`, `SUB`, `ESC`, and `0x9C` alike, so a
 //! completed payload waits in [`DcsPhase::PendingSt`] until 7-bit `ST` (`ESC \`) arrives.
 //! Any other intervening dispatch discards the pending capture, preventing replies on
 //! aborted or malformed DCS strings and keeping behavior split-invariant across chunks.

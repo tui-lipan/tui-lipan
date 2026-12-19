@@ -3,6 +3,7 @@ pub use crate::damage::DamageAccumulator;
 pub use crate::palette::{Palette, query_color};
 use crate::{TerminalCellSize, TerminalClipboardEvent, TerminalDamage};
 pub mod semantic;
+mod stream;
 mod text;
 pub use text::*;
 mod native;
