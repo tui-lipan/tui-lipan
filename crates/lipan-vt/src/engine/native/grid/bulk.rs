@@ -750,11 +750,48 @@ impl Grid {
             || !cached.runs.is_empty()
             || text.is_empty()
             || text.len() > (self.cols - self.x) * 2
-            || !narrow_letters(text)
             || matches!(&cached.text, super::LiveText::Encoded(s)
-                if s.chars().next_back().is_some_and(|c| !independent(c)))
+                if s.strip_suffix(CONTINUATION).unwrap_or(s).chars().next_back().is_some_and(|c| !independent(c)))
         {
             return None;
+        }
+        if !narrow_letters(text) {
+            // Fragmented CJK often arrives as an ASCII prefix followed by
+            // multiple short runs of ideographs. Keep an unread row in the
+            // history format. A viewport reader already paid to expand the
+            // cells, so let editing append in place in that case.
+            if cached.used != 0
+                && cached
+                    .deferred
+                    .as_ref()
+                    .is_none_or(|view| view.get().is_some())
+            {
+                return None;
+            }
+            let prefix = text.bytes().take_while(|b| (32..=126).contains(b)).count();
+            let han = &text[prefix..];
+            let end = self.x + prefix + 2 * (han.len() / 3);
+            // UTF-8 is already validated. U+4E00..=U+9FFF has
+            // three-byte encodings E4 B8 80 through E9 BF BF.
+            let (triples, tail) = han.as_bytes().as_chunks::<3>();
+            if triples.is_empty()
+                || !tail.is_empty()
+                || end > self.cols
+                || !triples
+                    .iter()
+                    .all(|&[a, b, _]| matches!(a, 0xe5..=0xe9) || a == 0xe4 && b >= 0xb8)
+            {
+                return None;
+            }
+            let out = cached.text.append_encoded(&text[..prefix]);
+            out.reserve(han.len() / 3 * 4);
+            for c in han.chars() {
+                out.push(c);
+                out.push(CONTINUATION);
+            }
+            cached.deferred = Some(Default::default());
+            cached.used = end;
+            return Some(end);
         }
         let end = self.x + text.chars().count();
         // A narrow non-ASCII suffix makes the ASCII-only view invalid.

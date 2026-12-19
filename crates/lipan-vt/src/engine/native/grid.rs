@@ -102,16 +102,17 @@ impl LiveText {
         bytes
     }
 
-    fn append_encoded(&mut self, text: &str) {
-        match self {
-            Self::Encoded(s) => s.push_str(text),
-            Self::Ascii(bytes) => {
-                let mut s = String::from_utf8(std::mem::take(bytes))
-                    .expect("only ASCII bytes in a live ASCII row");
-                s.push_str(text);
-                *self = Self::Encoded(s);
-            }
+    fn append_encoded(&mut self, text: &str) -> &mut String {
+        if let Self::Ascii(bytes) = self {
+            let s = String::from_utf8(std::mem::take(bytes))
+                .expect("only ASCII bytes in a live ASCII row");
+            *self = Self::Encoded(s);
         }
+        let Self::Encoded(s) = self else {
+            unreachable!()
+        };
+        s.push_str(text);
+        s
     }
 }
 
@@ -1241,7 +1242,18 @@ impl Grid {
     }
 
     pub(super) fn starts_wide(&self, y: usize) -> bool {
-        self.live[y].width_cells()[0].flags & CellAttrs::WIDE_CHAR.bits() != 0
+        let row = &self.live[y];
+        if let Some(Cached {
+            text: LiveText::Encoded(text),
+            deferred: Some(_),
+            ..
+        }) = &row.cached
+        {
+            // Column zero is wide exactly when its scalar has a spacer.
+            // Avoid expanding a deferred line for the wrap padding check.
+            return text.chars().nth(1) == Some(CONTINUATION);
+        }
+        row.width_cells()[0].flags & CellAttrs::WIDE_CHAR.bits() != 0
     }
 
     #[inline]

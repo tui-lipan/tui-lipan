@@ -640,24 +640,35 @@ fn ascii_rows_survive_unicode_appends_and_reflow_with_or_without_a_read() {
 
     let first = "a plain line wider than forty columns that wraps";
     let prefix = "a second line with ";
-    let tail = "déjà vu in Zürich";
+
     // End the batch with a soft wrap followed by a partial ASCII line.
     let old = "old record\r\nother record\r\n".repeat(25);
     let batch = format!("{old}{first}\r\n{prefix}");
-    for read_first in [false, true] {
-        let mut term = Terminal::new(4, 40, 4);
-        term.feed(batch.as_bytes());
-        if read_first {
-            assert!(term.text().ends_with(prefix.trim_end()));
+    for tail in ["déjà vu in Zürich", "日本語日本語"] {
+        for read_first in [false, true] {
+            let mut term = Terminal::new(4, 40, 4);
+            term.feed(batch.as_bytes());
+            if read_first {
+                assert!(term.text().ends_with(prefix.trim_end()));
+            }
+            let (a, b) = tail.as_bytes().split_at(7);
+            term.feed(a);
+            if read_first {
+                let row = term.row(term.history_size() + term.cursor().row).unwrap();
+                assert_eq!(
+                    row.cells()[prefix.len()].character(),
+                    tail.chars().next().unwrap()
+                );
+            }
+            term.feed(b);
+            term.resize(4, 80);
+            assert!(term.text().ends_with(&format!("{first}\n{prefix}{tail}")));
+            term.feed(b"\r\n1\r\n2\r\n3\r\n4");
+            assert!(
+                term.text()
+                    .ends_with(&format!("{first}\n{prefix}{tail}\n1\n2\n3\n4"))
+            );
         }
-        term.feed(tail.as_bytes());
-        term.resize(4, 80);
-        assert!(term.text().ends_with(&format!("{first}\n{prefix}{tail}")));
-        term.feed(b"\r\n1\r\n2\r\n3\r\n4");
-        assert!(
-            term.text()
-                .ends_with(&format!("{first}\n{prefix}{tail}\n1\n2\n3\n4"))
-        );
     }
 }
 
