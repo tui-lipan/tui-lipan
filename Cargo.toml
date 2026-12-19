@@ -77,7 +77,7 @@ codegen-units = 16
 lipan-match = "0.1.0"
 lipan-diff = { version = "0.1.1", optional = true }
 lipan-syntax = { version = "0.2.0", optional = true }
-lipan-vt = { version = "=0.2.0", git = "https://github.com/tui-lipan/lipan-vt", rev = "7171399e3e064ceb94cf14f0bd87a79da504c61e", optional = true }
+lipan-vt = { version = "=0.2.0", git = "https://github.com/tui-lipan/lipan-vt", rev = "19ba349183c4c34cb2eacdd2591bc06a4a6d348c", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 tempfile = { version = "3.27.0", optional = true }
 
