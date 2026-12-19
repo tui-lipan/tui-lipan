@@ -135,9 +135,9 @@ jobs:
           grep -Fq "version = \"$VERSION\"" <(grep 'tui-lipan-macro = ' Cargo.toml) \
             || { echo "tui-lipan-macro dependency version in Cargo.toml does not match tag"; exit 1; }
 
-      # tui-lipan publishes with path dependencies such as lipan-vt that this workflow does
+      # tui-lipan publishes with path and Git dependencies such as lipan-vt that this workflow does
       # not publish. Stop here, before tui-lipan-macro goes out, if one is missing.
-      - name: Check that tui-lipan's path dependencies are on crates.io
+      - name: Check that tui-lipan's path and Git dependencies are on crates.io
         run: python3 scripts/bump_version.py --check-published
 
       - name: Test release-note range and format policy

@@ -60,7 +60,7 @@ does not have to be a fight.
 ---
 
 Embedded terminals use Native by default. For headless terminal emulation,
-[lipan-vt](https://crates.io/crates/lipan-vt)
+[lipan-vt](https://github.com/tui-lipan/lipan-vt)
 exposes the Native parser, styled grid and scrollback as a standalone Rust
 crate. See [choosing a terminal engine](docs/widgets/terminal.md#native-engine)
 for integration options.

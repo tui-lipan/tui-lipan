@@ -24,7 +24,7 @@ should be `abcX文!`. The old engine overwrote X with a spacer. With
 replay, Native now hides only structural padding while it redraws a
 character whose width might change after a variation selector.
 
-The [standalone regression](../../../crates/lipan-vt/tests/wide_margin.rs)
+The [standalone regression](https://github.com/tui-lipan/tui-lipan/blob/9ebf3c3d336835adc4c13b026de904a9fc45effe/crates/lipan-vt/tests/wide_margin.rs)
 covers a one-row viewport, history, byte-at-a-time reads and resizing.
 The [framework test](../../../src/widgets/terminal/screen/engine/differential_tests.rs)
 also checks replay. This corrects the [earlier expectation for seed 25573](continuation-and-latency.md#which-reference-differences-changed).
