@@ -263,7 +263,7 @@ impl BoundedParser {
     ) -> usize {
         // A malformed or C1-containing run has already been scanned for its
         // end. Decode it once to avoid rescanning long invalid tails.
-        if self.in_ground() && !input[0].is_ascii() {
+        if self.in_ground() && input[0] >= 32 {
             let end = memchr::memchr(0x1b, input).unwrap_or(input.len());
             self.vt.advance(p, &input[..end]);
             end
@@ -279,11 +279,13 @@ impl BoundedParser {
     // A cut scalar followed by another cut scalar is common on tiny
     // reads. Keep that suffix in the same buffer for the next read.
     fn printable_prefix(state: &mut super::State, buffer: &[u8]) -> Option<usize> {
-        let text = match str::from_utf8(buffer) {
-            Ok(text) => text,
-            Err(e) if e.error_len().is_none() => str::from_utf8(&buffer[..e.valid_up_to()]).ok()?,
-            _ => return None,
-        };
+        // A truncated scalar is common on tiny reads. Utf8Chunks returns
+        // the validated prefix without a second UTF-8 pass.
+        let chunk = buffer.utf8_chunks().next()?;
+        let text = chunk.valid();
+        if text.len() != buffer.len() && !partial(&buffer[text.len()..]) {
+            return None;
+        }
         if text.as_bytes().contains(&0xc2) && text.chars().any(char::is_control) {
             return None;
         }
@@ -317,33 +319,45 @@ impl BoundedParser {
         if old > 0 {
             self.stash.extend_from_slice(bytes);
             if self.stash[0] >= 0xc2 {
-                if !bytes.iter().any(|&b| b < 32 || b == 127)
-                    && let Some(n) = Self::printable_prefix(state, &self.stash)
-                {
+                let end = bytes
+                    .iter()
+                    .position(|&b| b < 32 || b == 127)
+                    .unwrap_or(bytes.len());
+                let Some(n) = Self::printable_prefix(state, &self.stash[..old + end]) else {
+                    self.stash.truncate(old);
+                    return bytes;
+                };
+                if end == bytes.len() {
                     self.stash.copy_within(n.., 0);
-                    self.stash.truncate(old + bytes.len() - n);
+                    self.stash.truncate(old + end - n);
                     return &[];
                 }
-                self.stash.truncate(old);
-                return bytes;
+                // A control broke the scalar. Let the decoder recover it.
+                if n == 0 {
+                    self.stash.truncate(old);
+                    return bytes;
+                }
+                self.stash.clear();
+                bytes = &bytes[n - old..];
+            } else {
+                if !self.stash.starts_with(b"\x1b[")
+                    || (old > 2 && (self.stash[2] > b';' || self.stash[old - 1] < b'0'))
+                {
+                    self.stash.truncate(old);
+                    return bytes;
+                }
+                let end = Self::sgr_end(&self.stash, old);
+                if end == self.stash.len() && end <= STASH {
+                    return &[];
+                }
+                if self.stash.get(end) != Some(&b'm') {
+                    self.stash.truncate(old);
+                    return bytes;
+                }
+                state.apply_sgr(&self.stash[2..end]);
+                self.stash.clear();
+                bytes = &bytes[end + 1 - old..];
             }
-            if !self.stash.starts_with(b"\x1b[")
-                || (old > 2 && (self.stash[2] > b';' || self.stash[old - 1] < b'0'))
-            {
-                self.stash.truncate(old);
-                return bytes;
-            }
-            let end = Self::sgr_end(&self.stash, old);
-            if end == self.stash.len() && end <= STASH {
-                return &[];
-            }
-            if self.stash.get(end) != Some(&b'm') {
-                self.stash.truncate(old);
-                return bytes;
-            }
-            state.apply_sgr(&self.stash[2..end]);
-            self.stash.clear();
-            bytes = &bytes[end + 1 - old..];
         }
         while !bytes.is_empty() {
             if bytes[0] == 0x1b {
@@ -371,11 +385,19 @@ impl BoundedParser {
             } else {
                 let n = ascii_prefix(bytes);
                 if bytes.get(n).is_some_and(|b| !b.is_ascii()) {
-                    if !bytes.iter().any(|&b| b < 32 || b == 127)
-                        && let Some(valid) = Self::printable_prefix(state, bytes)
-                    {
-                        self.stash.extend_from_slice(&bytes[valid..]);
-                        return &[];
+                    let end = bytes[n..]
+                        .iter()
+                        .position(|&b| b < 32 || b == 127)
+                        .map_or(bytes.len(), |i| n + i);
+                    if let Some(valid) = Self::printable_prefix(state, &bytes[..end]) {
+                        if end == bytes.len() {
+                            self.stash.extend_from_slice(&bytes[valid..]);
+                            return &[];
+                        }
+                        bytes = &bytes[valid..];
+                        if valid == end {
+                            continue;
+                        }
                     }
                     break;
                 }
