@@ -819,9 +819,9 @@ process. Repeat runs on the same cores before drawing conclusions.
 
 ### Standalone terminal throughput
 
-Run the [four-engine benchmark](https://github.com/tui-lipan/tui-lipan/tree/main/benches/standalone-vt)
+Run the [four-engine benchmark](https://github.com/tui-lipan/lipan-vt/tree/main/benches/standalone-vt)
 to compare lipan-vt, alacritty_terminal, libghostty-vt and rio-vt directly.
-Each engine runs in a separate release executable. From the repository root on
+Each engine runs in a separate release executable. From the lipan-vt repository root on
 Linux, pick an available logical CPU and run
 
 ```sh
@@ -829,9 +829,9 @@ python3 benches/standalone-vt/run.py --build --cpu 6
 ```
 
 Local results go to `target/standalone-vt-results/`. The
-[reference data](https://github.com/tui-lipan/tui-lipan/tree/main/benches/standalone-vt/results)
+[reference data](https://github.com/tui-lipan/lipan-vt/tree/main/benches/standalone-vt/results)
 includes the raw trials, median rates, exclusions and verification for each case.
-On a Ryzen 7 9700X, lipan-vt led 52 of 67 ingestion cases where all four engines
+In the historical 0.1.1 run on a Ryzen 7 9700X, lipan-vt led 52 of 67 ingestion cases where all four engines
 were ranked. It led 63 of 80 including cases with one engine excluded.
 Read size matters. With numbered Japanese lines, lipan-vt led at 4 KiB
 (1,017 MiB/s) and came fourth at 64 bytes (191 MiB/s).

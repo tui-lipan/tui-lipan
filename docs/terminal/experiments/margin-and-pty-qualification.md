@@ -32,7 +32,7 @@ and index back to reproduce a pending wrap without repainting the margin.
 That trick depends on the very bug we fixed. The final writer uses the
 existing cursor-state restore sequence (DECRSPS) when repainting would
 be unsafe. Both new regression tests live in
-[streams.rs](../../../crates/lipan-vt/tests/streams.rs). We tested matching
+[streams.rs](https://github.com/tui-lipan/tui-lipan/blob/9ebf3c3d336835adc4c13b026de904a9fc45effe/crates/lipan-vt/tests/streams.rs). We tested matching
 client and server revisions. Replay between these two experimental
 encodings remains unverified.
 

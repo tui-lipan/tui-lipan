@@ -16,11 +16,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::semantic::SemanticParser;
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
 use alacritty_terminal::grid::{Cursor, Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{
-    Cell as TermCell, CellExtra as TermCellExtra, Flags as CellFlags, Hyperlink as TermHyperlink,
+    Cell as TermCell, CellExtra as TermCellExtra, Flags as CellFlags,
 };
 use alacritty_terminal::term::{
     ClipboardType as TermClipboardType, Config as TermConfig, Term, TermDamage, TermMode,
@@ -31,7 +32,6 @@ use alacritty_terminal::vte::ansi::{
     CharsetIndex, CursorShape as TermCursorShape, CursorStyle as TermCursorStyle, Rgb as TermRgb,
     StandardCharset,
 };
-use vte::Parser as SemanticVteParser;
 
 use super::super::super::damage::{DamageAccumulator, TerminalDamage};
 use super::super::{TerminalCellSize, TerminalClipboardEvent, TerminalClipboardTarget};
@@ -44,8 +44,12 @@ use super::{
 };
 use alacritty_terminal::vte::ansi::{Color as TermColor, NamedColor as TermNamedColor};
 
+mod cells;
 mod history;
 mod ledger;
+
+use bytemuck::TransparentWrapper;
+use cells::{CellView, Link, RowView};
 use history::{History, RECENT};
 
 use super::semantic::{self, ProgramModes};
@@ -183,7 +187,7 @@ pub(in super::super) struct AlacrittyEngine {
     listener: ResponseCapture,
     /// Reads raw bytes ahead of `processor` for the sequences the observer interprets; see
     /// [`semantic`](super::semantic).
-    semantic_parser: SemanticVteParser,
+    semantic_parser: SemanticParser,
     program_modes: ProgramModes,
     default_cursor_style: TermCursorStyle,
     cursor_overrides: CursorState,
@@ -220,7 +224,8 @@ fn term_cursor_style(style: EngineCursorStyle) -> TermCursorStyle {
     }
 }
 
-fn cursor_pen(template: &TermCell) -> CursorTemplate<TermHyperlink> {
+fn cursor_pen(template: &TermCell) -> CursorTemplate<Link> {
+    let template = CellView::wrap_ref(template);
     CursorTemplate {
         fg: CellRead::fg(template),
         bg: CellRead::bg(template),
@@ -594,8 +599,8 @@ struct PromptResize {
 }
 
 impl TerminalEngine for AlacrittyEngine {
-    type Link = TermHyperlink;
-    type Row<'a> = std::borrow::Cow<'a, [TermCell]>;
+    type Link = Link;
+    type Row<'a> = RowView<'a>;
 
     fn new(config: EngineConfig) -> Self {
         let dimensions = TermDimensions {
@@ -617,7 +622,7 @@ impl TerminalEngine for AlacrittyEngine {
             processor: VteProcessor::new(),
             term,
             listener,
-            semantic_parser: SemanticVteParser::new(),
+            semantic_parser: SemanticParser::default(),
             program_modes: ProgramModes::default(),
             default_cursor_style,
             cursor_overrides: CursorState::default(),
@@ -647,7 +652,7 @@ impl TerminalEngine for AlacrittyEngine {
         self.history = History::default();
         self.processor = VteProcessor::new();
         // Drop any in-flight partial OSC/CSI sequence.
-        self.semantic_parser = SemanticVteParser::new();
+        self.semantic_parser = SemanticParser::default();
         self.program_modes = ProgramModes::default();
         self.pointer = PointerEncodings::default();
     }
@@ -970,7 +975,7 @@ impl TerminalEngine for AlacrittyEngine {
         self.term.colors()[TermNamedColor::Cursor].map(|rgb| (rgb.r, rgb.g, rgb.b))
     }
 
-    fn cursor_template(&self) -> CursorTemplate<TermHyperlink> {
+    fn cursor_template(&self) -> CursorTemplate<Link> {
         cursor_pen(&self.term.grid().cursor.template)
     }
 
@@ -1028,11 +1033,11 @@ impl TerminalEngine for AlacrittyEngine {
         let grid = self.term.grid();
         let archived = self.primary_history();
         if absolute_line < archived {
-            return self.history.row(absolute_line, grid.columns());
+            return RowView(self.history.row(absolute_line, grid.columns()));
         }
-        std::borrow::Cow::Borrowed(
+        RowView(std::borrow::Cow::Borrowed(
             &grid[Line(grid.topmost_line().0 + (absolute_line - archived) as i32)][Column(0)..],
-        )
+        ))
     }
 
     fn row_wrapped(&self, absolute_line: usize) -> bool {

@@ -208,11 +208,9 @@ After implementation:
 At each release, remove shipped items from [ROADMAP.md](ROADMAP.md).
 Keep migration steps and completed work in [GitHub Releases](https://github.com/tui-lipan/tui-lipan/releases).
 
-`lipan-vt` has its own version. When the engine changes, update
-`crates/lipan-vt/Cargo.toml` and the exact dependency in the root manifest
-together. Verify the package with `cargo test -p lipan-vt` and
-`cargo publish -p lipan-vt --dry-run`. Publish it with
-`cargo publish -p lipan-vt` before tagging a dependent framework release.
+[lipan-vt](https://github.com/tui-lipan/lipan-vt) releases independently.
+Pin the exact published version in Cargo.toml. Use a local Cargo patch in
+a scratch workspace when testing a candidate before publication.
 The framework release workflow only publishes the macro and framework.
 
 1. Keep `OPENAI_API_KEY` configured in the protected `release`
@@ -224,7 +222,7 @@ The framework release workflow only publishes the macro and framework.
    companion crate's `tui-lipan` requirement, rewrites the documented install
    snippets when the release series changes, runs `cargo check --workspace`,
    and creates the signed-off `release: vX.Y.Z` commit and `vX.Y.Z` tag. It
-   stops first if a path dependency such as `lipan-vt` is not on crates.io;
+   stops first if a path dependency is not on crates.io;
    `--check-published` runs that check alone, and the release workflow repeats
    it before publishing. Use `--dry-run` to preview, or omit `--commit` to
    review the diff before committing by hand.

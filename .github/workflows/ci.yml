@@ -88,20 +88,12 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch
 
-      - name: Test lipan-vt without the framework
-        run: |
-          cargo test -p lipan-vt
-          cargo tree -p lipan-vt --edges normal --prefix none > "$RUNNER_TEMP/lipan-vt.tree"
-          if grep -E '^(tui-lipan|portable-pty|alacritty_terminal|tui-lipan-ghostty-vt-sys) ' "$RUNNER_TEMP/lipan-vt.tree"; then
-            exit 1
-          fi
-
       - name: Check standalone Native terminal
         run: |
           cargo check --lib --features terminal-rust
           features=terminal-rust,terminal-core-images,terminal-core-serde
           cargo tree -p tui-lipan --features "$features" --edges normal --prefix none > "$RUNNER_TEMP/terminal-rust.tree"
-          if grep -E '^(alacritty_terminal|tui-lipan-ghostty-vt-sys) ' "$RUNNER_TEMP/terminal-rust.tree"; then
+          if grep -E '^(vte|alacritty_terminal|tui-lipan-ghostty-vt-sys) ' "$RUNNER_TEMP/terminal-rust.tree"; then
             exit 1
           fi
           cargo check --features terminal-rust \

@@ -21,7 +21,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use vte::Parser as SemanticVteParser;
+use super::semantic::SemanticParser;
 
 use super::super::super::damage::{DamageAccumulator, TerminalDamage};
 use super::super::super::ghostty::{
@@ -262,7 +262,7 @@ pub(in super::super) struct GhosttyEngine {
     painted_cursor_style: EngineCursorStyle,
     painted_cursor_color: Option<(u8, u8, u8)>,
     effects: Rc<Effects>,
-    semantic_parser: SemanticVteParser,
+    semantic_parser: SemanticParser,
     cursor_requests: CursorRequests,
     saved: [Option<ReplayPosition<GhosttyLink>>; 2],
     program_modes: ProgramModes,
@@ -684,7 +684,7 @@ impl TerminalEngine for GhosttyEngine {
             painted_cursor_color: None,
             painted_cursor_style: config.default_cursor_style,
             effects,
-            semantic_parser: SemanticVteParser::new(),
+            semantic_parser: SemanticParser::default(),
             cursor_requests: CursorRequests::default(),
             saved: [None, None],
             program_modes: ProgramModes::default(),
@@ -711,7 +711,7 @@ impl TerminalEngine for GhosttyEngine {
         self.effects.bells.set(0);
         self.effects.reset.set(false);
         *self.effects.title.borrow_mut() = None;
-        self.semantic_parser = SemanticVteParser::new();
+        self.semantic_parser = SemanticParser::default();
         self.cursor_requests = CursorRequests::default();
         self.saved = [None, None];
         self.program_modes = ProgramModes::default();
@@ -1210,7 +1210,7 @@ impl TerminalEngine for GhosttyEngine {
             // The live title, bells and geometry: `read` only gets `&Self`, and the copy has no
             // callbacks of its own that could write to them.
             effects: Rc::clone(&self.effects),
-            semantic_parser: SemanticVteParser::new(),
+            semantic_parser: SemanticParser::default(),
             cursor_requests: self.cursor_requests,
             saved: self.saved.clone(),
             program_modes: self.program_modes,

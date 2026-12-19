@@ -1,9 +1,0 @@
-case	engine	fill_50k_ms	median_rollover_50k_ms	active_pss_mib	idle_compress_ms	idle_pss_mib	extract_ms	after_read_pss_mib	history_rows	retained_lines	expected
-mem-styled-50k	lipan-vt	11.87	9.66	17.83	n/a	n/a	1.92	22.56	50000	50039	ok
-mem-styled-50k	alacritty_terminal	41.25	30.70	139.93	n/a	n/a	20.54	144.75	50000	50039	ok
-mem-styled-50k	libghostty-vt	11.10	5.93	52.25	11.70	4.61	21.42	60.01	49746	49785	ok
-mem-styled-50k	rio-vt	22.03	23.69	54.93	n/a	n/a	18.78	61.19	50000	50039	ok
-mem-ascii-50k	lipan-vt	3.37	2.96	3.60	n/a	n/a	1.39	8.40	50000	50039	ok
-mem-ascii-50k	alacritty_terminal	36.92	27.31	139.92	n/a	n/a	20.61	144.75	50000	50039	ok
-mem-ascii-50k	libghostty-vt	7.12	2.51	50.73	3.63	2.23	17.52	56.11	49689	49728	ok
-mem-ascii-50k	rio-vt	10.91	5.73	48.82	n/a	n/a	18.57	53.64	50000	50039	ok

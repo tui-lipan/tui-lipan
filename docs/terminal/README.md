@@ -39,7 +39,9 @@ before citing a shipping behavior.
 For a direct comparison of lipan-vt, Alacritty, Ghostty and Rio, start with
 [the standalone benchmark](../perf.md#standalone-terminal-throughput).
 It measures ingestion, playback, small writes, memory, resizing and screen reads
-without the framework or a PTY. The [full results](https://github.com/tui-lipan/tui-lipan/tree/main/benches/standalone-vt)
+without the framework or a PTY. The [0.2.0 report](https://github.com/tui-lipan/lipan-vt/tree/v0.2.0/docs/experiments/development-workloads)
+adds changing logs, compiler diagnostics, streamed Markdown and unique rows.
+The [earlier results](https://github.com/tui-lipan/lipan-vt/tree/main/benches/standalone-vt)
 explain why the original 21 cases have a different winner on btop when Rio starts
 with grapheme clustering disabled.
 

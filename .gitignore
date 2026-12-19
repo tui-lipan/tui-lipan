@@ -1,7 +1,6 @@
 # Rust
 target/
 Cargo.lock
-!benches/standalone-vt/Cargo.lock
 
 # Node / wasm-pack (examples/web/*)
 node_modules/

@@ -101,7 +101,7 @@ impl std::fmt::Debug for LogicalColumns<'_> {
     }
 }
 
-use lipan_vt::engine::LogicalTextCell;
+use lipan_vt::integration::LogicalTextCell;
 
 /// A borrowed logical line assembled from one or more soft-wrapped terminal grid rows.
 ///
@@ -4790,10 +4790,10 @@ fn push_plain_line_text_with_cells(
     out: &mut String,
     cells: &mut Vec<LogicalTextCell>,
 ) {
-    push_plain_line_text_impl(row, out, |cell| cells.push(cell));
+    push_mapped_line_text(row, out, |cell| cells.push(cell));
 }
 
-use lipan_vt::engine::{push_cell_text, push_cell_text_str, push_plain_line_text_impl};
+use lipan_vt::integration::{push_cell_text, push_cell_text_str, push_mapped_line_text};
 
 fn key_modes_from_modes(
     mode: ModeFlags,

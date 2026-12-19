@@ -11,7 +11,7 @@ companion crates under `crates/`, then runs `check-install-snippets.py --fix` so
 series bump (0.12 -> 0.13) also updates the documented install snippets, and
 finishes with `cargo check --workspace`. Before it writes anything, it asks
 crates.io whether every path dependency tui-lipan publishes with, such as
-lipan-vt, is already there: the release workflow publishes only tui-lipan-macro
+tui-lipan-ghostty-vt-sys, is already there. the release workflow publishes only tui-lipan-macro
 and tui-lipan, so a missing one would stop the release halfway.
 
     python3 scripts/bump_version.py --check-published   # that check alone
