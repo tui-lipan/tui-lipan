@@ -273,7 +273,10 @@ pub(crate) fn measure_document_view_constrained_with(
         return size;
     };
 
-    let (nat_w, nat_h) = measure_document_view_with(dv, parent);
+    // Only auto width depends on the widest source line. Other widths get
+    // their height from the visual plan, except when no content fits.
+    let natural = matches!(dv.width, crate::style::Length::Auto)
+        .then(|| measure_document_view_with(dv, parent));
 
     // Determine the effective outer width (mirrors reconcile logic).
     let border_w: u16 = if dv.border { 2 } else { 0 };
@@ -283,7 +286,7 @@ pub(crate) fn measure_document_view_constrained_with(
         dv.scrollbar_config.gap,
         dv.border || parent.v,
     );
-    let layout_w = dv.width.resolve(mw, nat_w).min(mw);
+    let layout_w = dv.width.resolve(mw, natural.map_or(0, |(w, _)| w)).min(mw);
 
     let inner_w = layout_w
         .saturating_sub(border_w)
@@ -305,6 +308,7 @@ pub(crate) fn measure_document_view_constrained_with(
         build_document_visual_metrics(&dv_node, &doc, inner_w, scrollbar_cols);
 
     if content_w == 0 {
+        let (_, nat_h) = natural.unwrap_or_else(|| measure_document_view_with(dv, parent));
         let size = (layout_w, nat_h);
         document_geometry_shared_store(cache_key, mw, size);
         cache_measured_size(dv, cache_key, max_w, size);
@@ -634,6 +638,17 @@ mod tests {
 
         let (w, _) = measure_document_view_constrained(&dv, Some(60));
         assert_eq!(w, 30);
+    }
+
+    #[test]
+    fn constrained_measure_preserves_source_height_when_border_consumes_width() {
+        let dv = DocumentView::new("界\na\u{301}\n")
+            .width(Length::Px(2))
+            .height(Length::Auto)
+            .wrap(true)
+            .border(true);
+
+        assert_eq!(measure_document_view_constrained(&dv, Some(40)), (2, 3));
     }
 
     #[test]
