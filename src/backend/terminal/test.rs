@@ -26,7 +26,7 @@ impl TestBackend {
     }
 
     fn scroll(&mut self, rows: Range<u16>, count: u16, down: bool) {
-        let width = self.cells.area.width as usize;
+        let width = self.cells.area().width as usize;
         let cells =
             &mut self.cells.as_mut_slice()[rows.start as usize * width..rows.end as usize * width];
         let n = cells.len().min(count as usize * width);
@@ -56,7 +56,7 @@ impl Backend for TestBackend {
         Ok(())
     }
     fn size(&self) -> io::Result<Size> {
-        Ok(self.cells.area.as_size())
+        Ok(self.cells.area().as_size())
     }
     fn get_cursor_position(&mut self) -> io::Result<Position> {
         Ok(self.cursor)
@@ -75,13 +75,13 @@ impl Backend for TestBackend {
         let start = if region == ClearType::All {
             0
         } else {
-            self.cursor.y as usize * self.cells.area.width as usize + self.cursor.x as usize
+            self.cursor.y as usize * self.cells.area().width as usize + self.cursor.x as usize
         };
         self.cells.as_mut_slice()[start..].fill(Cell::default());
         Ok(())
     }
     fn append_lines(&mut self, count: u16) -> io::Result<()> {
-        let height = self.cells.area.height;
+        let height = self.cells.area().height;
         let row = self.cursor.y.saturating_add(count);
         self.cursor.y = row.min(height.saturating_sub(1));
         self.scroll_region_up(0..height, row - self.cursor.y)

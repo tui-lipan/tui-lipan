@@ -67,7 +67,7 @@ pub(crate) fn render_divider(
     let clip = clip_rect
         .map(ClipBounds::from_rect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
     let rstyle = to_cell_style(style);
     let symbol = ch.to_string();
 
@@ -483,7 +483,7 @@ fn render_frame_junctions(
     {
         let scroll_clip = scroll_view_clip_rect_with_offset(state, node, render_offset);
         let buf = state.f.buffer_mut();
-        let buf_bounds = ClipBounds::from_rrect(buf.area);
+        let buf_bounds = ClipBounds::from_rrect(buf.area());
         let border_style = to_cell_style(frame_style);
         let line_style = to_cell_style(resolve_border_style(
             node.active_theme(),
@@ -541,7 +541,11 @@ fn render_frame_junctions(
                                 && is_box_drawing_symbol(merge_symbol);
 
                             if should_merge {
-                                cell.merge_symbol(merge_symbol, frame_merge_mode);
+                                crate::render::symbols::merge_symbol(
+                                    cell,
+                                    merge_symbol,
+                                    frame_merge_mode,
+                                );
                                 cell.set_style(border_style);
                             } else if at_border {
                                 // Keep existing border glyph/style when merge cannot apply.
@@ -589,7 +593,11 @@ fn render_frame_junctions(
                                 && is_box_drawing_symbol(merge_symbol);
 
                             if should_merge {
-                                cell.merge_symbol(merge_symbol, frame_merge_mode);
+                                crate::render::symbols::merge_symbol(
+                                    cell,
+                                    merge_symbol,
+                                    frame_merge_mode,
+                                );
                                 cell.set_style(border_style);
                             } else if at_border {
                                 // Keep existing border glyph/style when merge cannot apply.

@@ -153,8 +153,8 @@ impl Chrome {
         geometry: SurfaceGeometry,
         cell_size: PixelSize,
     ) -> PaintedOverlay {
-        let width = body.cells.area.width;
-        let height = body.cells.area.height;
+        let width = body.cells.area().width;
+        let height = body.cells.area().height;
         let x = if matches!(part, PaneEdge::Right | PaneEdge::Corner) {
             width - 1
         } else {

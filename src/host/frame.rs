@@ -1,13 +1,11 @@
 //! A painted frame, as a host presents it.
 
 use std::ops::Range;
-use std::sync::Arc;
 
 use crate::render::buffer::{Buffer, Cell};
 use crate::render::style::Modifier;
 
 use crate::capture::{CellModifiers, CursorShape};
-use crate::core::node::NodeId;
 use crate::render::common::from_cell_color;
 use crate::style::Color;
 
@@ -282,19 +280,19 @@ impl<'a> CellGrid<'a> {
     /// Columns.
     #[inline]
     pub fn width(&self) -> u16 {
-        self.cells.area.width
+        self.cells.area().width
     }
 
     /// Rows.
     #[inline]
     pub fn height(&self) -> u16 {
-        self.cells.area.height
+        self.cells.area().height
     }
 
     /// The cells of row `row`, left to right. Empty past the last row.
     #[inline]
     pub fn row(&self, row: u16) -> CellRow<'a> {
-        let area = self.cells.area;
+        let area = self.cells.area();
         let width = usize::from(area.width);
         let start = usize::from(row) * width;
         CellRow {
@@ -314,7 +312,7 @@ impl<'a> CellGrid<'a> {
 
     /// The cell at `column` of `row`, if both are inside.
     pub fn cell(&self, column: u16, row: u16) -> Option<CellRef<'a>> {
-        let area = self.cells.area;
+        let area = self.cells.area();
         let cell = self
             .cells
             .cell((area.x.checked_add(column)?, area.y.checked_add(row)?))?;
@@ -460,25 +458,4 @@ impl std::fmt::Debug for CellRef<'_> {
     }
 }
 
-/// The hyperlink (`OSC 8`) a cell belongs to.
-///
-/// Two cells belong to the same link when their hyperlinks are equal, which takes the same pane
-/// and the same destination. The destination is what a program wrote: show it, and leave opening
-/// it to the app, which applies its own policy when the link is activated.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Hyperlink {
-    pane: NodeId,
-    uri: Arc<str>,
-}
-
-impl Hyperlink {
-    #[cfg(feature = "terminal-core")]
-    pub(crate) fn new(pane: NodeId, uri: Arc<str>) -> Self {
-        Self { pane, uri }
-    }
-
-    /// The destination.
-    pub fn uri(&self) -> &str {
-        &self.uri
-    }
-}
+pub use lipan_render::Hyperlink;

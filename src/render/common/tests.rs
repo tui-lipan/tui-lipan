@@ -31,7 +31,7 @@ fn clipped_fills_leave_room_for_text_on_a_wide_glyph_boundary() {
         None,
     ] {
         let mut buf = Buffer::with_lines(["界ab界"]);
-        let area = buf.area;
+        let area = buf.area();
         let mut frame = Frame::new(&mut buf);
         let row = Rect {
             x: 0,
@@ -1152,7 +1152,7 @@ fn paint_scope(
 /// full paint draws it.
 fn assert_rows_paint_alone_as_in_a_full_paint(effect: &VisualEffect, scope: Rect, phase: u64) {
     let full = paint_scope(effect, scope, phase, None);
-    let area = full.area;
+    let area = full.area();
     for row in 0..area.height {
         let clip = Rect {
             x: 0,

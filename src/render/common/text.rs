@@ -60,7 +60,7 @@ pub(crate) fn render_line_clipped(
     let clip = clip_rect
         .map(ClipBounds::from_rect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
 
     // Early exit if entire line is outside clip bounds
     if y < clip.min_y || y >= clip.max_y || y < buf_bounds.min_y || y >= buf_bounds.max_y {

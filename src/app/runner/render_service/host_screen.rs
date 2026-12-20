@@ -58,7 +58,7 @@ fn frame_of(columns: u16, rows: u16) -> Buffer {
 
 impl Screen for HostScreen {
     fn size(&self) -> Result<Size> {
-        Ok(self.scratch.area.as_size())
+        Ok(self.scratch.area().as_size())
     }
 
     fn fit(&mut self) -> Result<()> {
@@ -66,7 +66,7 @@ impl Screen for HostScreen {
     }
 
     fn resized(&mut self, size: HostSize) {
-        let known = self.scratch.area.as_size();
+        let known = self.scratch.area().as_size();
         if (known.width, known.height) != (size.columns.max(1), size.rows.max(1)) {
             self.scratch = frame_of(size.columns, size.rows);
         }
@@ -79,7 +79,7 @@ impl Screen for HostScreen {
     fn forget(&mut self, _cause: Redraw) {}
 
     fn area(&mut self) -> BufferRect {
-        self.scratch.area
+        self.scratch.area()
     }
 
     fn draw_tree<C: Component>(
@@ -444,7 +444,7 @@ fn paint_cursor_trail_surface(
     host: Option<HostTerminalColors>,
     cell_size: PixelSize,
 ) -> Option<PaintedOverlay> {
-    let area = base.area;
+    let area = base.area();
     if area.width == 0 || area.height == 0 {
         return None;
     }
@@ -495,7 +495,7 @@ fn seed_under_trail(
     host: Option<HostTerminalColors>,
     cell_size: PixelSize,
 ) -> Buffer {
-    let area = base.area;
+    let area = base.area();
     let cw = i32::try_from(cell_size.width.max(1)).unwrap_or(1);
     let ch = i32::try_from(cell_size.height.max(1)).unwrap_or(1);
 
@@ -508,8 +508,8 @@ fn seed_under_trail(
             apply_backdrop(&mut seeded, backdrop, overlay.backdrop_channels, host);
         }
 
-        let ow = overlay.cells.area.width;
-        let oh = overlay.cells.area.height;
+        let ow = overlay.cells.area().width;
+        let oh = overlay.cells.area().height;
         if ow == 0 || oh == 0 {
             continue;
         }

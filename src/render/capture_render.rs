@@ -321,7 +321,7 @@ fn captured_frame(
     render: impl FnOnce() -> RenderedBuffer,
 ) -> CapturedFrame {
     let rendered = render();
-    let area = rendered.buffer.area;
+    let area = rendered.buffer.area();
     let len = rendered.buffer.as_slice().len();
     cells.truncate(len);
     cells.reserve(len - cells.len());

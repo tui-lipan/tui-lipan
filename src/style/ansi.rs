@@ -14,21 +14,7 @@ use super::color::Color;
 use super::text::{RowStylePolicy, Span};
 use super::theme::Style;
 
-/// Single, unambiguous two-column letters. Leave clusters, emoji and
-/// variation selectors to explicit cursor positioning.
-pub(crate) fn is_cjk_double_width(symbol: &str) -> bool {
-    symbol.len() == 3
-        && matches!(
-            symbol.chars().next(),
-            Some(
-                'ぁ'..='ゖ'
-                | 'ァ'..='ヺ'
-                | '\u{3400}'..='\u{4dbf}'
-                | '\u{4e00}'..='\u{9fff}'
-                | '가'..='힣',
-            )
-        )
-}
+pub(crate) use lipan_render::buffer::is_cjk_double_width;
 
 /// Parse an ANSI-escaped string into a list of styled spans.
 ///

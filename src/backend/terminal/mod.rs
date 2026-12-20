@@ -102,7 +102,7 @@ impl<B: Backend> Terminal<B> {
         self.backend.size()
     }
     pub(crate) fn area(&self) -> Rect {
-        self.scratch.area
+        self.scratch.area()
     }
     pub(crate) fn get_frame(&mut self) -> Frame<'_> {
         Frame::new(&mut self.scratch)
@@ -308,8 +308,8 @@ impl<B: Backend> Terminal<B> {
         if free > 0 {
             self.backend
                 .scroll_region_down(area.y..area.bottom() + free, free)?;
-            self.previous_mut().area.y = top;
-            self.scratch.area.y = top;
+            self.previous_mut().area().y = top;
+            self.scratch.area().y = top;
             self.write_rows(&lines, 0..free, area.y)?;
         }
         let mut first = free;
@@ -341,7 +341,7 @@ impl<B: Backend> Terminal<B> {
         let first = rows.start;
         self.backend.draw(rows.flat_map(|row| {
             let mut next = 0;
-            (0..lines.area.width).filter_map(move |x| {
+            (0..lines.area().width).filter_map(move |x| {
                 let cell = lines.output_cell(x, row);
                 if x < next || lines.output(x, row) == &Output::Skip || cell.width() == 0 {
                     return None;
@@ -362,8 +362,8 @@ struct TextScroll {
 /// optionally between fixed headers and footers. The middle row is just
 /// a cheap rejection test. Prove every retained row before moving the host.
 fn text_scroll(old: &Buffer, new: &Buffer) -> Option<TextScroll> {
-    let area = new.area;
-    if area.height < 6 || area.width == 0 || area.x != 0 || area.y != 0 || area != old.area {
+    let area = new.area();
+    if area.height < 6 || area.width == 0 || area.x != 0 || area.y != 0 || area != old.area() {
         return None;
     }
     let same = |a, b| -> Option<bool> {
@@ -417,12 +417,12 @@ fn text_scroll(old: &Buffer, new: &Buffer) -> Option<TextScroll> {
 /// Compare only the channels the terminal will receive. When graphics release a covered
 /// column its text has to be emitted even if the underlying logical cell did not change.
 pub(crate) fn changes<'a>(previous: Option<&'a Buffer>, next: &'a Buffer) -> Changes<'a> {
-    changes_in(previous, next, next.area)
+    changes_in(previous, next, next.area())
 }
 
 fn changes_in<'a>(previous: Option<&'a Buffer>, next: &'a Buffer, area: Rect) -> Changes<'a> {
-    let area = area.intersection(next.area);
-    let previous = previous.filter(|buf| buf.area.intersection(area) == area);
+    let area = area.intersection(next.area());
+    let previous = previous.filter(|buf| buf.area().intersection(area) == area);
 
     Changes {
         previous,
@@ -460,7 +460,7 @@ impl<'a> Changes<'a> {
             || self.old.is_some()
             || !self.before.is_empty()
             || !self.after.is_empty()
-            || self.area.width != self.next.area.width
+            || self.area.width != self.next.area().width
         {
             return None;
         }
@@ -484,7 +484,7 @@ impl<'a> Changes<'a> {
         };
         let actions = |buf: &'a Buffer| {
             buf.output_row(self.y)
-                .get(usize::from(self.area.x - buf.area.x)..)
+                .get(usize::from(self.area.x - buf.area().x)..)
                 .unwrap_or_default()
         };
         self.cells = row(self.next);
@@ -498,10 +498,10 @@ impl<'a> Changes<'a> {
             && let Some(old) = self.old
         {
             let range = if let Some(previous) = self.previous
-                && previous.area == self.next.area
-                && self.area.width == self.next.area.width
+                && previous.area() == self.next.area()
+                && self.area.width == self.next.area().width
                 && let Some(changes) =
-                    previous.ascii_damage(self.next, usize::from(self.y - self.next.area.y))
+                    previous.ascii_damage(self.next, usize::from(self.y - self.next.area().y))
             {
                 match changes {
                     AsciiDamage::All => {

@@ -205,7 +205,7 @@ impl<C: Component> AppRunner<C> {
         }
         let mut cells: Vec<Cell> =
             Vec::with_capacity((src_rect.width as usize) * (src_rect.height as usize));
-        let area = prev.area;
+        let area = prev.area();
         for dy in 0..src_rect.height {
             for dx in 0..src_rect.width {
                 let sx = src_rect.x + dx;
@@ -1240,7 +1240,7 @@ impl<C: Component> AppRunner<C> {
             return;
         };
         let full = self.with_render_context(&StdCell::new(None), |ctx| {
-            crate::render::capture_render::paint_offscreen(frame.area, ctx)
+            crate::render::capture_render::paint_offscreen(frame.area(), ctx)
         });
         let full = crate::app::presentation::RetainedFrame::new(full.buffer);
         if self.presentation.has_overlays() {
@@ -2543,7 +2543,7 @@ mod tests {
             runner.core.render_element(viewport, None, None, None);
             runner.last_scroll_frames = capture_scroll_frames(&runner.core.tree);
             let (before, _) = production_paint(&runner);
-            let area = before.area;
+            let area = before.area();
 
             runner.core.ctx.state = (outer, 1);
             runner.core.render_element(viewport, None, None, None);
@@ -2907,7 +2907,7 @@ mod tests {
         // state `reanchor_inline_viewport_to_top` is meant to reset.
         terminal
             .insert_before(3, |buf| {
-                Paragraph::new("line 1\nline 2\nline 3").render(buf.area, buf);
+                Paragraph::new("line 1\nline 2\nline 3").render(buf.area(), buf);
             })
             .expect("history insert should succeed");
         assert!(terminal.get_frame().area().y > 0);
@@ -2928,7 +2928,7 @@ mod tests {
 
         terminal
             .insert_before(2, |buf| {
-                Paragraph::new("history-1\nhistory-2").render(buf.area, buf);
+                Paragraph::new("history-1\nhistory-2").render(buf.area(), buf);
             })
             .expect("history insert should succeed");
 
@@ -2952,13 +2952,13 @@ mod tests {
         let rendered = runner
             .render_inline_element_commit_buffer(19, Text::new("first line").into())
             .expect("first inline element commit should produce a buffer");
-        assert_eq!(rendered.area.width, 19);
+        assert_eq!(rendered.area().width, 19);
 
         let scratch = runner
             .inline_commit_scratch
             .as_mut()
             .expect("scratch buffer should be initialized");
-        assert_eq!(scratch.area.width, 19);
+        assert_eq!(scratch.area().width, 19);
 
         terminal.backend_mut().resize(12, 8);
         terminal.autoresize().expect("autoresize should succeed");
@@ -2966,13 +2966,13 @@ mod tests {
         let rendered = runner
             .render_inline_element_commit_buffer(11, Text::new("second line").into())
             .expect("second inline element commit should produce a buffer");
-        assert_eq!(rendered.area.width, 11);
+        assert_eq!(rendered.area().width, 11);
 
         let scratch = runner
             .inline_commit_scratch
             .as_mut()
             .expect("scratch buffer should remain initialized");
-        assert_eq!(scratch.area.width, 11);
+        assert_eq!(scratch.area().width, 11);
     }
 
     #[test]

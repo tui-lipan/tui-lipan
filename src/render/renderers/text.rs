@@ -238,7 +238,7 @@ fn render_text_cell_aware(
     let terminal_bg = ctx.terminal_bg;
     let clip_rect = rect_from_buffer(effective_rrect);
     let clip = ClipBounds::from_rect(clip_rect);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
     let line_ctx = |alignment: Option<Alignment>| LipanLineRenderCtx {
         clip: &clip,
         buf_bounds: &buf_bounds,
@@ -853,7 +853,7 @@ mod tests {
                     },
                 );
             }
-            buf.normalize(buf.area);
+            buf.normalize(buf.area());
             let row: String = buf.as_slice().iter().map(|cell| cell.symbol()).collect();
             assert_eq!(row, " ab ");
         }

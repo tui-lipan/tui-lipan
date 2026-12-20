@@ -159,7 +159,7 @@ pub(crate) fn paint(
     caret: Option<Position>,
     host_bg: Option<(u8, u8, u8)>,
 ) {
-    let area = buffer.area;
+    let area = buffer.area();
     let mut cells: Vec<(Position, u32, f32)> = Vec::new();
     for spark in sparks {
         let (x, y) = (spark.position.x, spark.position.y);

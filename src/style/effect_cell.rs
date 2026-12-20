@@ -5,52 +5,7 @@ use crate::render::style::Modifier;
 
 use crate::capture::{CellModifiers, UnderlineStyle};
 
-/// A color as a painted cell holds it.
-///
-/// Unlike [`Color`](crate::style::Color), it carries no painting instructions such as
-/// [`Color::Backdrop`](crate::style::Color::Backdrop): `Reset` is the host's default color.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum TerminalColor {
-    /// The host's default foreground or background.
-    #[default]
-    Reset,
-    /// Black.
-    Black,
-    /// Red.
-    Red,
-    /// Green.
-    Green,
-    /// Yellow.
-    Yellow,
-    /// Blue.
-    Blue,
-    /// Magenta.
-    Magenta,
-    /// Cyan.
-    Cyan,
-    /// Gray.
-    Gray,
-    /// Dark gray.
-    DarkGray,
-    /// Light red.
-    LightRed,
-    /// Light green.
-    LightGreen,
-    /// Light yellow.
-    LightYellow,
-    /// Light blue.
-    LightBlue,
-    /// Light magenta.
-    LightMagenta,
-    /// Light cyan.
-    LightCyan,
-    /// White.
-    White,
-    /// A 24-bit color.
-    Rgb(u8, u8, u8),
-    /// An entry of the host's 256-color palette.
-    Indexed(u8),
-}
+pub use lipan_render::TerminalColor;
 
 impl From<TerminalColor> for crate::style::Color {
     fn from(color: TerminalColor) -> Self {

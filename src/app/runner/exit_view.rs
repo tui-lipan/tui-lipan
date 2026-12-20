@@ -94,7 +94,7 @@ fn render_to_writer(
 }
 
 fn write_buffer(writer: &mut impl Write, buffer: &Buffer) -> std::io::Result<()> {
-    let area = buffer.area;
+    let area = buffer.area();
     control::move_to_column(writer, 0)?;
     writer.flush()?;
 
@@ -109,7 +109,7 @@ fn write_buffer(writer: &mut impl Write, buffer: &Buffer) -> std::io::Result<()>
 }
 
 fn write_row(writer: &mut impl Write, buffer: &Buffer, y: u16) -> std::io::Result<()> {
-    let area = buffer.area;
+    let area = buffer.area();
     let last = row_content_end(buffer, y);
     let mut x = 0;
 
@@ -127,7 +127,7 @@ fn write_row(writer: &mut impl Write, buffer: &Buffer, y: u16) -> std::io::Resul
 }
 
 fn row_content_end(buffer: &Buffer, y: u16) -> u16 {
-    let area = buffer.area;
+    let area = buffer.area();
     let mut end = 0;
     let mut x = 0;
 

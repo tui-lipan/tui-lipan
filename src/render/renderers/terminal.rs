@@ -459,7 +459,7 @@ fn paint_terminal_rows(
     } = *paint;
     // `Paragraph` clips its area to the buffer before placing anything, which moves where a row
     // starts when the area hangs off the buffer's left or top. Rows are placed the same way here.
-    let area = area.intersection(buf.area);
+    let area = area.intersection(buf.area());
     if area.is_empty() {
         return;
     }
@@ -596,7 +596,10 @@ fn paint_row_extras(
             buf,
             area.y,
             columns(link.start_col, link.end_col),
-            Hyperlink::new(paint.pane, link.uri.clone()),
+            Hyperlink::new(
+                (u64::from(paint.pane.generation) << 32) | u64::from(paint.pane.index),
+                link.uri.clone(),
+            ),
         );
     }
 }
@@ -1612,7 +1615,10 @@ fn paint_terminal_overscan_row(
                 buf,
                 row_area.y,
                 (row_area.x + start as u16)..(row_area.x + end as u16),
-                Hyperlink::new(paint.pane, link.uri.clone()),
+                Hyperlink::new(
+                    (u64::from(paint.pane.generation) << 32) | u64::from(paint.pane.index),
+                    link.uri.clone(),
+                ),
             );
         }
     }

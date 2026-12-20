@@ -15,11 +15,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::style::{Span, Style};
 use crate::utils::text::push_span_slice_styled;
 
-/// Whether every byte of `text` is printable ASCII, which makes it exactly one cell per byte.
-#[inline]
-pub(crate) fn is_printable_ascii(text: &str) -> bool {
-    text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
-}
+pub(crate) use lipan_render::buffer::is_printable_ascii;
 
 /// Return the number of terminal columns occupied by `text`.
 ///

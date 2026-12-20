@@ -261,7 +261,7 @@ pub(crate) fn render_splitter_handles(
         .clip_rect
         .map(ClipBounds::from_rect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
 
     for (idx, rect) in render.handle_rects.iter().enumerate() {
         if rect.w == 0 || rect.h == 0 {

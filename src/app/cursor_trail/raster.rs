@@ -783,7 +783,7 @@ impl SmearPaint {
         let Some((left, top, right, bottom)) = union_bounds(pieces) else {
             return;
         };
-        let area = buffer.area;
+        let area = buffer.area();
         let (left, top) = (
             left.max(i32::from(area.left())),
             top.max(i32::from(area.top())),
