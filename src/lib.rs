@@ -2,9 +2,11 @@
 #![warn(missing_docs)]
 #![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
 
-//! tui-lipan: opinionated, component-based, modern TUI framework.
+//! A cross-platform, component-based Rust framework for terminal and native desktop applications.
 //!
-//! All hosts share the same cell renderer. Presentation stays internal.
+//! Build a tree of widgets and update it with typed messages. The same components
+//! can run in a terminal, a [native window](https://github.com/tui-lipan/tui-lipan-desktop),
+//! a [browser](https://tui-lipan.dev/#/showcase), or a headless test.
 
 #[cfg(all(
     target_arch = "wasm32",

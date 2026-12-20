@@ -1,7 +1,7 @@
 # tui-lipan-macro
 
-Procedural macros for [**tui-lipan**](https://crates.io/crates/tui-lipan), the
-opinionated, component-based TUI framework for Rust.
+Procedural macros for [**tui-lipan**](https://tui-lipan.dev), a component-based
+Rust framework for terminal and native desktop applications.
 
 Import `ui!` and `rsx!` from `tui-lipan`. These macros carry their defining
 crate through re-exports, so a library can expose them to downstream apps
