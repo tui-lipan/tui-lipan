@@ -435,6 +435,14 @@ pub(crate) mod pty_test {
         test_name: &str,
         interact: impl FnOnce(OwnedFd) -> T,
     ) -> HashMap<String, String> {
+        run_on_pty_with(test_name, |_| {}, interact)
+    }
+
+    pub(crate) fn run_on_pty_with<T>(
+        test_name: &str,
+        configure: impl FnOnce(&mut Command),
+        interact: impl FnOnce(OwnedFd) -> T,
+    ) -> HashMap<String, String> {
         let (master, slave) = open_pty();
 
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -452,6 +460,7 @@ pub(crate) mod pty_test {
             .stdin(Stdio::from(slave.try_clone().expect("dup slave")))
             .stdout(Stdio::from(slave.try_clone().expect("dup slave")))
             .stderr(Stdio::from(slave));
+        configure(&mut command);
         // SAFETY: only async-signal-safe calls between fork and exec.
         unsafe {
             command.pre_exec(|| {

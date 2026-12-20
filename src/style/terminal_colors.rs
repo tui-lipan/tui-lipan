@@ -307,7 +307,7 @@ static STARTUP_REPLY_OUTSTANDING: AtomicBool = AtomicBool::new(false);
 /// Kept separate from [`STARTUP_REPLY_OUTSTANDING`] so a color or image probe timeout preserves
 /// the startup drain's grace window without arming [`exit_flush_plan`]'s 500 ms teardown ceiling
 /// on hosts that never answer DSR or on runtime color refreshes. Reset at the start of every
-/// terminal entry in [`query_host_capabilities_with`].
+/// terminal entry in [`query_host_startup_probe`].
 #[cfg(unix)]
 static STARTUP_PROBE_UNSETTLED: AtomicBool = AtomicBool::new(false);
 
@@ -534,6 +534,17 @@ fn record_utf8(renders_utf8: Option<bool>) {
 #[cfg(unix)]
 const UTF8_SAMPLE: &str = "\u{f1}";
 
+/// Outcome of the unified startup host probe.
+#[derive(Default)]
+pub(crate) struct StartupProbeOutcome {
+    pub(crate) capabilities: HostCapabilities,
+    pub(crate) cursor_style: Option<TerminalCursorStyle>,
+    #[cfg(unix)]
+    pub(crate) colors: Option<HostTerminalColors>,
+    #[cfg(all(unix, feature = "image"))]
+    pub(crate) replies: Vec<u8>,
+}
+
 /// Ask the host what it implements, in one round trip with a short, bounded timeout.
 ///
 /// The keyboard half mirrors `crossterm::terminal::supports_keyboard_enhancement` (write `CSI ? u`,
@@ -559,20 +570,86 @@ const UTF8_SAMPLE: &str = "\u{f1}";
 /// that as "nothing supported".
 #[cfg(unix)]
 pub fn query_host_capabilities(graphics_probe: &[u8]) -> Option<HostCapabilities> {
-    query_host_capabilities_with(graphics_probe, false).map(|(capabilities, _)| capabilities)
+    query_host_startup_probe(graphics_probe, false, false).map(|outcome| outcome.capabilities)
 }
 
-/// Startup capabilities and current cursor style, with an optional UTF-8 rendering check.
-///
-/// The UTF-8 question rides the same batch: [`UTF8_SAMPLE`] goes between the leading cursor report
-/// and one more, and how far the cursor moved over it is the answer, recorded for
-/// [`host_renders_utf8`]. The sample is always printed, so a host asked about it always has the
-/// sample's cells blanked again afterwards, see [`erase_echoed_probe`].
+/// Build the single startup query batch ending in one `CSI c` (DA1) ordering sentinel.
 #[cfg(unix)]
-pub(crate) fn query_host_capabilities_with(
-    graphics_probe: &[u8],
+fn build_startup_probe_batch(extra_probe: &[u8], ask_utf8: bool, query_colors: bool) -> Vec<u8> {
+    let mut probe = Vec::with_capacity(extra_probe.len() + if query_colors { 288 } else { 48 });
+    // The cursor, before and after everything that could be echoed rather than consumed. Two
+    // reports in the same batch cost no extra round trip and are what `erase_echoed_probe` reads.
+    probe.extend_from_slice(b"\x1b[6n");
+    if ask_utf8 {
+        probe.extend_from_slice(UTF8_SAMPLE.as_bytes());
+        probe.extend_from_slice(b"\x1b[6n");
+    }
+    probe.extend_from_slice(b"\x1b[?u\x1b[?1016$p");
+    // DECRQSS for DECSCUSR, before anything changes the user's cursor.
+    probe.extend_from_slice(b"\x1bP$q q\x1b\\");
+    probe.extend_from_slice(extra_probe);
+    // Answered before the sentinel by a host that speaks the drag-and-drop protocol.
+    probe.extend_from_slice(b"\x1b]72;t=q\x1b\\");
+    if query_colors {
+        probe.extend(build_live_color_query_batch());
+    }
+    probe.extend_from_slice(b"\x1b[6n");
+    probe.extend_from_slice(b"\x1b[c");
+    probe
+}
+
+#[cfg(unix)]
+struct StartupProbeRead {
+    raw: Vec<u8>,
+    answered: Option<(HostCapabilities, Option<TerminalCursorStyle>)>,
+}
+
+#[cfg(unix)]
+fn read_startup_probe_from_fd(
+    fd: i32,
+    budget: Duration,
+    query_colors: bool,
+) -> Option<StartupProbeRead> {
+    let mut buffer = Vec::with_capacity(if query_colors { 1024 } else { 128 });
+    let deadline = Instant::now() + budget;
+    let mut answered = None;
+    while Instant::now() < deadline {
+        let timeout = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis() as i32;
+        if timeout <= 0 || !poll_readable(fd, timeout)? {
+            break;
+        }
+        let mut chunk = [0u8; 1024];
+        let n = tty_read(fd, &mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..n]);
+        let replies = super::startup_input::split(&buffer).replies;
+        if let Some(capabilities) = scan_host_capabilities(&replies) {
+            answered = Some((capabilities, scan_host_cursor_style(&replies)));
+            break;
+        }
+    }
+    Some(StartupProbeRead {
+        raw: buffer,
+        answered,
+    })
+}
+
+/// Unified startup probe for host capabilities, cursor style, optional UTF-8 check, optional
+/// extra protocol probes (shared-frame/image/cell-size), and optional host colors.
+///
+/// Everything rides one `CSI c` (DA1) ordering sentinel with a single 250 ms budget so real
+/// terminals settle in one round trip and silent hosts pay one timeout instead of serialized
+/// timeouts. Any user input that arrives meanwhile is preserved via [`super::startup_input`].
+#[cfg(unix)]
+pub(crate) fn query_host_startup_probe(
+    extra_probe: &[u8],
     ask_utf8: bool,
-) -> Option<(HostCapabilities, Option<TerminalCursorStyle>)> {
+    query_colors: bool,
+) -> Option<StartupProbeOutcome> {
     record_utf8(None);
     record_graphics_ok(Vec::new());
     // Cleared before the first thing that can fail. Opening the TTY and raw mode can both return
@@ -588,22 +665,7 @@ pub(crate) fn query_host_capabilities_with(
     let _fd_guard = FdGuard(fd);
     let _raw_guard = RawModeGuard::new(fd)?;
 
-    let mut probe = Vec::with_capacity(graphics_probe.len() + 32);
-    // The cursor, before and after everything that could be echoed rather than consumed. Two
-    // reports in the same batch cost no extra round trip and are what `erase_echoed_probe` reads.
-    probe.extend_from_slice(b"\x1b[6n");
-    if ask_utf8 {
-        probe.extend_from_slice(UTF8_SAMPLE.as_bytes());
-        probe.extend_from_slice(b"\x1b[6n");
-    }
-    probe.extend_from_slice(b"\x1b[?u\x1b[?1016$p");
-    // DECRQSS for DECSCUSR, before anything changes the user's cursor.
-    probe.extend_from_slice(b"\x1bP$q q\x1b\\");
-    probe.extend_from_slice(graphics_probe);
-    // Answered before the sentinel by a host that speaks the drag-and-drop protocol.
-    probe.extend_from_slice(b"\x1b]72;t=q\x1b\\");
-    probe.extend_from_slice(b"\x1b[6n");
-    probe.extend_from_slice(b"\x1b[c");
+    let probe = build_startup_probe_batch(extra_probe, ask_utf8, query_colors);
     // Timed from before the write: what teardown needs to budget for is the whole trip, including
     // however long the host sat on the request before answering it.
     let asked = Instant::now();
@@ -614,51 +676,53 @@ pub(crate) fn query_host_capabilities_with(
     // "The probe failed" is not "the host owes nothing" once the question has been asked.
     set_startup_reply_outstanding(true);
 
-    let mut buffer = Vec::with_capacity(64);
-    let deadline = Instant::now() + Duration::from_millis(250);
-    let mut answered = None;
-    while Instant::now() < deadline {
-        let timeout = deadline
-            .saturating_duration_since(Instant::now())
-            .as_millis() as i32;
-        if timeout <= 0 || !poll_readable(fd, timeout)? {
-            break;
-        }
-        let mut chunk = [0u8; 256];
-        let n = tty_read(fd, &mut chunk)?;
-        if n == 0 {
-            break;
-        }
-        buffer.extend_from_slice(&chunk[..n]);
-        if let Some(capabilities) = scan_host_capabilities(&buffer) {
-            record_round_trip(Some(asked.elapsed()));
-            // The sentinel came back and was consumed here, so nothing is owed downstream.
-            set_startup_reply_outstanding(false);
-            answered = Some((capabilities, scan_host_cursor_style(&buffer)));
-            break;
-        }
+    let StartupProbeRead {
+        raw: buffer,
+        answered,
+    } = read_startup_probe_from_fd(fd, Duration::from_millis(250), query_colors)?;
+    if answered.is_some() {
+        record_round_trip(Some(asked.elapsed()));
+        // The sentinel came back and was consumed here, so nothing is owed downstream.
+        set_startup_reply_outstanding(false);
     }
 
-    super::startup_input::keep(&super::startup_input::split(&buffer).input);
+    let split = super::startup_input::split(&buffer);
+    super::startup_input::keep(&split.input);
     if answered.is_some() {
-        record_graphics_ok(graphics_ok_ids(&buffer));
+        record_graphics_ok(graphics_ok_ids(&split.replies));
     }
     HOST_DRAG_AND_DROP.store(
-        answered.is_some() && answers_drag_and_drop_query(&buffer),
+        answered.is_some() && answers_drag_and_drop_query(&split.replies),
         Ordering::Relaxed,
     );
     let cursor_reports_asked = if ask_utf8 { 3 } else { 2 };
     if ask_utf8 {
-        record_utf8(utf8_from_reports(&buffer));
+        record_utf8(utf8_from_reports(&split.replies));
     }
-    erase_echoed_probe(fd, &buffer, cursor_reports_asked);
+    erase_echoed_probe(fd, &split.replies, cursor_reports_asked);
 
+    let colors = if query_colors {
+        let mut parser = HostColorResponseParser::default();
+        parser.start_query();
+        parser.push(&split.replies);
+        parser.finish_query(None)
+    } else {
+        None
+    };
+
+    let (capabilities, cursor_style) = answered.unwrap_or_default();
     // No decisive reply within the budget: treat as unsupported, and leave the round trip unknown -
     // nothing here measured one. The owed-reply flag stays set. An empty buffer does not prove the
     // host is silent, only that nothing arrived inside 250ms, which is also what a link slower than
     // that looks like with a reply still in flight. Erring towards "owed" costs one bounded wait at
     // the next flush; erring the other way is the leak.
-    Some(answered.unwrap_or_default())
+    Some(StartupProbeOutcome {
+        capabilities,
+        cursor_style,
+        colors,
+        #[cfg(feature = "image")]
+        replies: split.replies,
+    })
 }
 
 /// Wipe the probe off the screen when the host printed it instead of consuming it.
@@ -804,10 +868,11 @@ pub fn query_host_capabilities(_graphics_probe: &[u8]) -> Option<HostCapabilitie
 /// Query stub for non-Unix hosts. The UTF-8 question is not asked there: the Windows console takes
 /// UTF-16 through its own API rather than interpreting bytes.
 #[cfg(not(unix))]
-pub(crate) fn query_host_capabilities_with(
-    _graphics_probe: &[u8],
+pub(crate) fn query_host_startup_probe(
+    _extra_probe: &[u8],
     _ask_utf8: bool,
-) -> Option<(HostCapabilities, Option<TerminalCursorStyle>)> {
+    _query_colors: bool,
+) -> Option<StartupProbeOutcome> {
     None
 }
 
@@ -833,15 +898,14 @@ fn startup_drain_poll_ms(reply_outstanding: bool) -> i32 {
 
 /// Discard any capability-probe responses still sitting in the TTY input queue.
 ///
-/// The startup probes each send an ordering sentinel: the capability probe and
-/// host-color query end with Primary Device Attributes (`CSI c`), and (with the
-/// `image` feature) the graphics capability query ends with `CSI 5 n` (plus
-/// `CSI c` when probing graphics or colors). Terminals normally answer before
-/// those probes return and every sentinel is consumed, so a non-blocking poll
-/// drains any already-queued bytes without stalling startup. If any startup
-/// probe timed out before seeing its sentinel, a short grace poll catches a
-/// straggler before the event loop starts so it does not stay unread and leak
-/// onto the shell prompt when cooked mode returns.
+/// The startup probe sends a Primary Device Attributes (`CSI c`) ordering
+/// sentinel (and tmux passthrough or rare post-UTF-8 follow-up image probes end
+/// with `CSI 5 n`). Terminals normally answer before those probes return and
+/// every sentinel is consumed, so a non-blocking poll drains any already-queued
+/// bytes without stalling startup. If any startup probe timed out before seeing
+/// its sentinel, a short grace poll catches a straggler before the event loop
+/// starts so it does not stay unread and leak onto the shell prompt when cooked
+/// mode returns.
 ///
 /// Only replies are discarded. Whatever the user typed or clicked meanwhile is kept for the input
 /// reader; see [`super::startup_input`].
@@ -1586,12 +1650,13 @@ mod tests {
     use super::{
         EXIT_FLUSH_CEILING, EXIT_FLUSH_FLOOR, ExitFlush, HostCapabilities, HostColorResponseParser,
         Parsed, ProbeCleanup, STARTUP_DRAIN_GRACE_MS, UTF8_SAMPLE, build_query_batch,
-        cursor_reports, drain_pending_terminal_responses_from_fd, exit_flush_plan,
-        host_color_query_settled, probe_cleanup, probe_round_trip, read_host_colors_from_fd,
-        record_round_trip, record_startup_probe_settled, reset_startup_probe_unsettled,
-        resolve_host_colors, scan_host_capabilities, set_startup_reply_outstanding,
-        settle_startup_reply, startup_drain_poll_ms, startup_probe_unsettled,
-        startup_reply_outstanding, utf8_from_reports,
+        build_startup_probe_batch, cursor_reports, drain_pending_terminal_responses_from_fd,
+        exit_flush_plan, host_color_query_settled, probe_cleanup, probe_round_trip,
+        read_host_colors_from_fd, read_startup_probe_from_fd, record_round_trip,
+        record_startup_probe_settled, reset_startup_probe_unsettled, resolve_host_colors,
+        scan_host_capabilities, set_startup_reply_outstanding, settle_startup_reply,
+        startup_drain_poll_ms, startup_probe_unsettled, startup_reply_outstanding,
+        utf8_from_reports,
     };
     use crate::style::{Color, HostTerminalColors};
     use std::io::Write;
@@ -2386,5 +2451,47 @@ mod tests {
         assert!(got_answer);
         assert_eq!(bytes, b"\x1b_Gi=31;OK\x1b\\\x1b[0n");
         drop(writer);
+    }
+
+    #[test]
+    fn startup_probe_batch_brackets_extra_and_color_queries_before_one_da1_sentinel() {
+        let batch = build_startup_probe_batch(b"\x1b[16t", false, true);
+        assert!(batch.starts_with(b"\x1b[6n"));
+        assert!(batch.ends_with(b"\x1b[6n\x1b[c"));
+        assert_eq!(batch.windows(3).filter(|s| *s == b"\x1b[c").count(), 1);
+        assert!(batch.windows(5).any(|s| s == b"\x1b[16t"));
+        assert!(batch.windows(6).any(|s| s == b"\x1b]4;0;"));
+        assert!(batch.windows(6).any(|s| s == b"\x1b]11;?"));
+    }
+
+    #[test]
+    fn startup_probe_ignores_pasted_da1_and_waits_for_real_sentinel() {
+        let (reader, mut writer) = UnixStream::pair().expect("unix stream pair");
+        let sender = std::thread::spawn(move || {
+            // A bracketed paste containing a literal DA1 must not settle the probe early.
+            writer
+                .write_all(b"x\x1b[200~\x1b[?62c\x1b[201~\x1b]10;rgb:ee/ee/ee\x07")
+                .expect("write paste and partial color");
+            std::thread::sleep(Duration::from_millis(20));
+            writer
+                .write_all(b"\x1b[?5u\x1b]11;rgb:11/11/11\x07y\x1b[?62;1;6c")
+                .expect("write real replies and sentinel");
+        });
+
+        let read = read_startup_probe_from_fd(reader.as_raw_fd(), Duration::from_millis(250), true)
+            .expect("probe read");
+        sender.join().expect("sender");
+
+        let (caps, _) = read.answered.expect("settled on real DA1");
+        assert!(caps.keyboard_enhancement);
+        let split = crate::style::startup_input::split(&read.raw);
+        assert_eq!(split.input, b"x\x1b[200~\x1b[?62c\x1b[201~y");
+
+        let mut parser = HostColorResponseParser::default();
+        parser.start_query();
+        parser.push(&split.replies);
+        let colors = parser.finish_query(None).expect("colors parsed");
+        assert_eq!(colors.fg, Color::Rgb(0xee, 0xee, 0xee));
+        assert_eq!(colors.bg, Color::Rgb(0x11, 0x11, 0x11));
     }
 }

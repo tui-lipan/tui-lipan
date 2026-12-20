@@ -113,6 +113,47 @@ pub(crate) fn enter_plan(
     TerminalTransitionPlan::new(ops)
 }
 
+/// Enable raw mode and enter the alternate screen before probing on fullscreen surfaces that do not
+/// need a primary-screen UTF-8 refusal check.
+///
+/// Keeping raw mode continuously active across the probe eliminates the cooked-mode gap where late
+/// replies could echo onto the primary screen, and keeps APC/DECRQM probe traffic off the user's
+/// primary scrollback.
+#[cfg(unix)]
+pub(crate) fn enter_screen_plan(policy: SurfaceTerminalPolicy) -> TerminalTransitionPlan {
+    let mut ops = vec![TerminalOp::EnableRawMode];
+    if policy.uses_alternate_screen {
+        ops.push(TerminalOp::EnterAlternateScreen);
+    }
+    TerminalTransitionPlan::new(ops)
+}
+
+/// Finish terminal entry after [`enter_screen_plan`] and the startup capability probe.
+#[cfg(unix)]
+pub(crate) fn enter_modes_plan(
+    policy: SurfaceTerminalPolicy,
+    mouse_enabled: bool,
+    keyboard_enhancement: bool,
+) -> TerminalTransitionPlan {
+    let mut ops = vec![TerminalOp::DisablePixelMouse];
+    if mouse_enabled {
+        ops.push(TerminalOp::EnableMouseCapture);
+    }
+    ops.push(TerminalOp::EnableBracketedPaste);
+    if policy.disable_auto_wrap {
+        ops.push(TerminalOp::DisableAutoWrap);
+    }
+    ops.push(TerminalOp::EnableFocusChange);
+    if policy.clear_on_start {
+        ops.push(TerminalOp::ClearScreen);
+        ops.push(TerminalOp::Flush);
+    }
+    if keyboard_enhancement {
+        ops.push(TerminalOp::PushKeyboardEnhancement);
+    }
+    TerminalTransitionPlan::new(ops)
+}
+
 pub(crate) fn exit_plan(
     policy: SurfaceTerminalPolicy,
     keyboard_enhancement: bool,
@@ -255,6 +296,14 @@ fn rollback_applied<E: TerminalTransitionExecutor>(executor: &mut E, applied: &[
     for op in applied.iter().rev().filter_map(|op| op.rollback()) {
         let _ = executor.execute_op(op);
     }
+}
+
+#[cfg(unix)]
+pub(crate) fn rollback_plan<E: TerminalTransitionExecutor>(
+    executor: &mut E,
+    plan: &TerminalTransitionPlan,
+) {
+    rollback_applied(executor, plan.ops());
 }
 
 pub(crate) struct TransitionWriter<W> {
@@ -479,6 +528,57 @@ mod tests {
         assert_eq!(
             plan.ops().last(),
             Some(&TerminalOp::PushKeyboardEnhancement)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn split_fullscreen_enter_plans_cover_every_enter_op_and_roll_back_cleanly() {
+        let policy = fullscreen_policy();
+        let pre = enter_screen_plan(policy);
+        let post = enter_modes_plan(policy, true, true);
+        assert_eq!(
+            pre.ops(),
+            &[TerminalOp::EnableRawMode, TerminalOp::EnterAlternateScreen]
+        );
+        assert_eq!(
+            post.ops(),
+            &[
+                TerminalOp::DisablePixelMouse,
+                TerminalOp::EnableMouseCapture,
+                TerminalOp::EnableBracketedPaste,
+                TerminalOp::EnableFocusChange,
+                TerminalOp::ClearScreen,
+                TerminalOp::Flush,
+                TerminalOp::PushKeyboardEnhancement,
+            ]
+        );
+
+        let mut executor = MockExecutor {
+            fail_on: Some(TerminalOp::PushKeyboardEnhancement),
+            ..MockExecutor::default()
+        };
+        execute_plan_with_rollback(&mut executor, &pre).unwrap();
+        let err = execute_plan_with_rollback(&mut executor, &post).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+        rollback_plan(&mut executor, &pre);
+        assert_eq!(
+            executor.ops,
+            vec![
+                TerminalOp::EnableRawMode,
+                TerminalOp::EnterAlternateScreen,
+                TerminalOp::DisablePixelMouse,
+                TerminalOp::EnableMouseCapture,
+                TerminalOp::EnableBracketedPaste,
+                TerminalOp::EnableFocusChange,
+                TerminalOp::ClearScreen,
+                TerminalOp::Flush,
+                TerminalOp::DisableFocusChange,
+                TerminalOp::DisableBracketedPaste,
+                TerminalOp::DisableMouseCapture,
+                TerminalOp::LeaveAlternateScreen,
+                TerminalOp::DisableRawMode,
+            ]
         );
     }
 

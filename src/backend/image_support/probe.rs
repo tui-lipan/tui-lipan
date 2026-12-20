@@ -1,14 +1,44 @@
 //! A single bounded exchange at terminal entry. The final status report orders the
 //! graphics and cell-size replies, which can arrive together or in separate reads.
 use super::{ImageCapabilities, ImageProtocol, Size};
+#[cfg(not(unix))]
 use crate::style::HostTerminalColors;
 use std::time::Duration;
 
 const QUERY_BUDGET: Duration = Duration::from_millis(200);
+const KITTY_QUERY: &[u8] = b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\";
 const STATUS: &[u8] = b"\x1b[0n";
 
 fn has_env(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+fn is_tmux() -> bool {
+    has_env("TMUX")
+        || std::env::var("TERM").is_ok_and(|value| value.starts_with("tmux"))
+        || std::env::var("TERM_PROGRAM").is_ok_and(|value| value == "tmux")
+}
+
+fn should_probe_graphics() -> bool {
+    // These hosts advertise protocols they do not reliably display.
+    !has_env("WEZTERM_EXECUTABLE") && !has_env("KONSOLE_VERSION")
+}
+
+fn finalize(tmux: bool, probe_graphics: bool, response: Response) -> (ImageCapabilities, bool) {
+    let mut host = ImageCapabilities {
+        tmux,
+        ..ImageCapabilities::default()
+    };
+    let Some(size) = response.cell.or_else(window_cell_size) else {
+        return (host, false);
+    };
+    host.cell = size;
+    host.protocol = match response.protocol.filter(|_| probe_graphics) {
+        Some(protocol) => protocol,
+        None if iterm_compatible(tmux) => ImageProtocol::Iterm2,
+        None => ImageProtocol::Halfblocks,
+    };
+    (host, response.cell.is_some())
 }
 
 fn iterm_compatible(tmux: bool) -> bool {
@@ -31,10 +61,83 @@ fn iterm_compatible(tmux: bool) -> bool {
         })
 }
 
+#[cfg(unix)]
+pub(crate) enum StartupProbePlan {
+    /// tmux routes passthrough graphics to the outer terminal independently of its own DA1/palette
+    /// replies, so run passthrough graphics after the unified tmux probe.
+    Tmux { probe_graphics: bool },
+    /// Outside tmux, cell size, SIXEL (via the shared DA1 sentinel), and usually the Kitty query
+    /// ride the unified startup probe with no second round trip.
+    Batched {
+        probe_graphics: bool,
+        kitty_probed: bool,
+    },
+}
+
+#[cfg(unix)]
+pub(super) fn startup_query(allow_apc_graphics: bool) -> (StartupProbePlan, Vec<u8>) {
+    let tmux = is_tmux();
+    let probe_graphics = should_probe_graphics();
+    if tmux {
+        return (StartupProbePlan::Tmux { probe_graphics }, Vec::new());
+    }
+    let kitty_probed = probe_graphics && allow_apc_graphics;
+    let mut query = Vec::with_capacity(if kitty_probed {
+        KITTY_QUERY.len() + 5
+    } else {
+        5
+    });
+    if kitty_probed {
+        query.extend_from_slice(KITTY_QUERY);
+    }
+    query.extend_from_slice(b"\x1b[16t");
+    (
+        StartupProbePlan::Batched {
+            probe_graphics,
+            kitty_probed,
+        },
+        query,
+    )
+}
+
+#[cfg(unix)]
+pub(super) fn finish_startup(plan: StartupProbePlan, replies: &[u8]) -> (ImageCapabilities, bool) {
+    match plan {
+        StartupProbePlan::Tmux { probe_graphics } => {
+            // Only at real terminal entry. Offscreen renderers never touch tmux.
+            let _ = std::process::Command::new("tmux")
+                .args(["set", "-p", "allow-passthrough", "on"])
+                .output();
+            let mut query = String::new();
+            if probe_graphics {
+                query.push_str(std::str::from_utf8(KITTY_QUERY).unwrap_or_default());
+                query.push_str("\x1b[c");
+            }
+            query.push_str("\x1b[16t\x1b[5n");
+            let response = exchange(super::passthrough(query, true).as_bytes());
+            finalize(true, probe_graphics, response)
+        }
+        StartupProbePlan::Batched {
+            probe_graphics,
+            kitty_probed,
+        } => {
+            let mut response = Response::parse(replies, |_| {});
+            if probe_graphics && !kitty_probed {
+                let mut follow_up = Vec::with_capacity(KITTY_QUERY.len() + 4);
+                follow_up.extend_from_slice(KITTY_QUERY);
+                follow_up.extend_from_slice(b"\x1b[5n");
+                if let Some(protocol) = exchange(&follow_up).protocol {
+                    response.protocol = Some(protocol);
+                }
+            }
+            finalize(false, probe_graphics, response)
+        }
+    }
+}
+
+#[cfg(not(unix))]
 pub(super) fn query(query_colors: bool) -> (ImageCapabilities, bool, Option<HostTerminalColors>) {
-    let tmux = has_env("TMUX")
-        || std::env::var("TERM").is_ok_and(|value| value.starts_with("tmux"))
-        || std::env::var("TERM_PROGRAM").is_ok_and(|value| value == "tmux");
+    let tmux = is_tmux();
     if tmux {
         // Only at real terminal entry. Offscreen renderers never touch tmux.
         let _ = std::process::Command::new("tmux")
@@ -42,66 +145,17 @@ pub(super) fn query(query_colors: bool) -> (ImageCapabilities, bool, Option<Host
             .output();
     }
 
-    // These hosts advertise protocols they do not reliably display.
-    let probe_graphics = !has_env("WEZTERM_EXECUTABLE") && !has_env("KONSOLE_VERSION");
-    let (response, colors) = query_host(tmux, probe_graphics, query_colors);
-    let mut host = ImageCapabilities {
-        tmux,
-        ..ImageCapabilities::default()
-    };
-    let Some(size) = response.cell.or_else(window_cell_size) else {
-        return (host, false, colors);
-    };
-    host.cell = size;
-    host.protocol = match response.protocol.filter(|_| probe_graphics) {
-        Some(protocol) => protocol,
-        None if iterm_compatible(tmux) => ImageProtocol::Iterm2,
-        None => ImageProtocol::Halfblocks,
-    };
-    (host, response.cell.is_some(), colors)
-}
-
-fn query_host(tmux: bool, graphics: bool, colors: bool) -> (Response, Option<HostTerminalColors>) {
+    let probe_graphics = should_probe_graphics();
     let mut query = String::new();
-    if graphics {
-        query.push_str("\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
-    }
-
-    // tmux routes graphics through to the outer terminal, but answers
-    // palette queries itself. Keep their ordering barriers independent.
-    #[cfg(unix)]
-    if colors && !tmux {
-        return exchange_with_colors(query.into_bytes());
-    }
-    if graphics {
+    if probe_graphics {
+        query.push_str(std::str::from_utf8(KITTY_QUERY).unwrap_or_default());
         query.push_str("\x1b[c");
     }
     query.push_str("\x1b[16t\x1b[5n");
     let response = exchange(super::passthrough(query, tmux).as_bytes());
-    (
-        response,
-        colors.then(crate::style::query_host_colors).flatten(),
-    )
-}
-
-#[cfg(unix)]
-fn exchange_with_colors(mut query: Vec<u8>) -> (Response, Option<HostTerminalColors>) {
-    use crate::style::terminal_colors::{
-        HostColorResponseParser, ask_host_during_startup, build_live_color_query_batch,
-        host_color_query_settled,
-    };
-    // A single DA1 serves as both the SIXEL capability query and the
-    // palette ordering barrier. Keep the final DSR for the image probe.
-    query.extend_from_slice(b"\x1b[16t");
-    query.extend(build_live_color_query_batch());
-    query.extend_from_slice(b"\x1b[c\x1b[5n");
-    let replies = ask_host_during_startup(&query, QUERY_BUDGET, |input| {
-        input.windows(STATUS.len()).any(|seq| seq == STATUS) && host_color_query_settled(input)
-    });
-    let mut colors = HostColorResponseParser::default();
-    colors.start_query();
-    colors.push(&replies);
-    (Response::parse(&replies, |_| {}), colors.finish_query(None))
+    let colors = query_colors.then(crate::style::query_host_colors).flatten();
+    let (host, cell_queried) = finalize(tmux, probe_graphics, response);
+    (host, cell_queried, colors)
 }
 
 #[derive(Default)]
@@ -276,19 +330,36 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn combined_image_and_palette_query_keeps_interleaved_input() {
-        use crate::backend::host_input::pty_test::{child_report, read_child_until, run_on_pty};
-        use crate::style::Color;
+    fn unified_startup_probe_batches_capabilities_image_and_palette_and_keeps_input() {
+        use crate::backend::host_input::pty_test::{
+            child_report, read_child_until, run_on_pty_with,
+        };
+        use crate::style::{CaretShape, Color, TerminalCursorStyle};
         use std::io::Write;
 
         if let Some(report) = child_report() {
             report.line("ready", 1);
-            let (response, colors) = query_host(false, true, true);
-            report.line("cell", response.cell == Some(Size::new(9, 21)));
-            report.line("sixel", response.protocol == Some(ImageProtocol::Sixel));
+            let (plan, image_query) = startup_query(true);
+            let outcome =
+                crate::style::terminal_colors::query_host_startup_probe(&image_query, false, true)
+                    .expect("startup probe");
+            let (host, cell_queried) = finish_startup(plan, &outcome.replies);
+            report.line("keyboard", outcome.capabilities.keyboard_enhancement);
+            report.line("pixel_mouse", outcome.capabilities.pixel_mouse);
+            report.line(
+                "cursor",
+                outcome.cursor_style
+                    == Some(TerminalCursorStyle {
+                        shape: CaretShape::Bar,
+                        blinking: false,
+                    }),
+            );
+            report.line("dnd", crate::style::host_speaks_drag_and_drop());
+            report.line("cell", cell_queried && host.font_size() == Size::new(9, 21));
+            report.line("sixel", host.protocol == ImageProtocol::Sixel);
             report.line(
                 "colors",
-                colors.is_some_and(|c| {
+                outcome.colors.is_some_and(|c| {
                     c.fg == Color::Rgb(255, 0, 0)
                         && c.bg == Color::Rgb(0, 0, 255)
                         && c.reported_ansi(3) == Some(Color::Rgb(0, 255, 0))
@@ -299,20 +370,56 @@ mod tests {
         }
 
         let (_, module) = module_path!().split_once("::").unwrap();
-        let name = format!("{module}::combined_image_and_palette_query_keeps_interleaved_input");
-        let report = run_on_pty(&name, |master| {
-            let mut tty = std::fs::File::from(master);
-            let mut output = Vec::new();
-            read_child_until(&mut tty, &mut output, b"\x1b[c\x1b[5n");
-            assert_eq!(output.windows(3).filter(|s| *s == b"\x1b[c").count(), 1);
-            assert!(output.windows(6).any(|s| s == b"\x1b]4;3;"));
-            tty.write_all(b"a\x1b[6;21;9t\x1b]10;rgb:ff/00/00\x07\x1b]11;rgb:00/00/ff\x07")
-                .unwrap();
-            tty.write_all(b"\x1b]4;3;rgb:00/ff/00\x07b\x1b[?64;4c\x1b[0n")
-                .unwrap();
-            tty
-        });
-        for field in ["cell", "sixel", "colors", "input"] {
+        let name = format!(
+            "{module}::unified_startup_probe_batches_capabilities_image_and_palette_and_keeps_input"
+        );
+        let report = run_on_pty_with(
+            &name,
+            |cmd| {
+                for key in [
+                    "TMUX",
+                    "TERM_PROGRAM",
+                    "WEZTERM_EXECUTABLE",
+                    "KONSOLE_VERSION",
+                    "TUI_LIPAN_IMAGE_PROTOCOL",
+                ] {
+                    cmd.env_remove(key);
+                }
+                cmd.env("TERM", "xterm-256color");
+            },
+            |master| {
+                let mut tty = std::fs::File::from(master);
+                let mut output = Vec::new();
+                read_child_until(&mut tty, &mut output, b"\x1b[6n\x1b[c");
+                assert_eq!(output.windows(3).filter(|s| *s == b"\x1b[c").count(), 1);
+                assert!(
+                    !output.windows(4).any(|s| s == b"\x1b[5n"),
+                    "outside tmux the unified probe uses a single DA1 sentinel without DSR"
+                );
+                assert!(output.windows(4).any(|s| s == b"\x1b[?u"));
+                assert!(output.windows(6).any(|s| s == b"\x1b]4;3;"));
+                assert!(output.windows(5).any(|s| s == b"\x1b[16t"));
+                tty.write_all(
+                b"a\x1b[1;1R\x1b[?5u\x1b[?1016;2$y\x1bP1$r6 q\x1b\\\x1b[6;21;9t\x1b]72;t=q\x1b\\",
+            )
+            .unwrap();
+                tty.write_all(
+                b"\x1b]4;3;rgb:00/ff/00\x07\x1b]10;rgb:ff/00/00\x07\x1b]11;rgb:00/00/ff\x07b\x1b[1;1R\x1b[?64;4c",
+            )
+            .unwrap();
+                tty
+            },
+        );
+        for field in [
+            "keyboard",
+            "pixel_mouse",
+            "cursor",
+            "dnd",
+            "cell",
+            "sixel",
+            "colors",
+            "input",
+        ] {
             assert_eq!(report[field], "true", "{field}");
         }
     }

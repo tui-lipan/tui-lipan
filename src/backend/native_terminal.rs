@@ -4,11 +4,13 @@ use std::time::Duration;
 
 use super::terminal::control;
 use super::terminal_handoff::reset_handoff_state_for_terminal_restore;
-#[cfg(unix)]
-use super::terminal_transition::theme_notification_plan;
 use super::terminal_transition::{
     TransitionWriter, enter_plan, execute_plan, execute_plan_with_rollback, exit_plan,
     modifier_key_reporting_plan,
+};
+#[cfg(unix)]
+use super::terminal_transition::{
+    enter_modes_plan, enter_screen_plan, rollback_plan, theme_notification_plan,
 };
 use crate::app::context::SurfaceMode;
 use crate::backend::terminal::{Backend, Changes, DrawStyle, draw_cells, draw_changes};
@@ -16,7 +18,7 @@ use crate::host::PresentOutcome;
 use crate::render::image_target::ImageTarget;
 use crate::style::{
     drain_pending_terminal_responses, flush_pending_terminal_responses_on_exit, host_renders_utf8,
-    query_host_capabilities_with,
+    query_host_startup_probe,
 };
 
 #[cfg(feature = "image")]
@@ -1127,12 +1129,27 @@ impl TerminalGuard {
         // only if it starts. Every early return below drops it.
         #[cfg(unix)]
         let startup_input = crate::style::startup_input::Claim::new();
+        // On fullscreen surfaces that do not need a primary-screen UTF-8 refusal check, enter raw
+        // mode and the alternate screen before probing. That keeps APC graphics and DECRQM probes
+        // off the user's primary scrollback and avoids a cooked-mode gap where late replies could
+        // echo before raw mode returns.
+        #[cfg(unix)]
+        let enter_screen_first = policy.uses_alternate_screen && !require_utf8;
+        let mut executor = TransitionWriter::new(stdout);
+        #[cfg(unix)]
+        let pre_plan = if enter_screen_first {
+            let plan = enter_screen_plan(policy);
+            execute_plan_with_rollback(&mut executor, &plan)?;
+            Some(plan)
+        } else {
+            None
+        };
         // The object outlives the query so a terminal that declines it still finds it there, and is
         // unlinked when this scope ends whether or not the terminal read it.
         //
-        // Nothing is asked of a host that cannot answer. This runs before the alternate screen is
-        // entered, so a terminal that prints an `APC` string instead of consuming one leaves the
-        // question in the user's scrollback for good.
+        // Nothing is asked of a host that cannot answer. When probing before the alternate screen,
+        // a terminal that prints an `APC` string instead of consuming one leaves the question in
+        // the user's scrollback for good.
         //
         // Both media are asked about in the one round trip, shared memory first because it is
         // cheaper: a terminal that declines it can still read a temporary file (Ghostty on macOS).
@@ -1152,19 +1169,32 @@ impl TerminalGuard {
         } else {
             Vec::new()
         };
-        #[cfg(feature = "terminal-core-images")]
-        let probe_bytes: Vec<u8> = graphics_probes
-            .iter()
-            .flat_map(|(_, _, (_, query))| query.bytes())
-            .collect();
-        #[cfg(feature = "terminal-core-images")]
-        let probe_bytes = probe_bytes.as_slice();
-        #[cfg(not(feature = "terminal-core-images"))]
-        let probe_bytes: &[u8] = &[];
+        #[cfg(all(unix, feature = "image"))]
+        let (image_plan, image_query) = {
+            let allow_apc_graphics = enter_screen_first || !policy.uses_alternate_screen;
+            image_support::startup_probe_query(allow_apc_graphics)
+        };
+        let extra_probe: Vec<u8> = {
+            #[cfg(any(feature = "terminal-core-images", all(unix, feature = "image")))]
+            let mut bytes = Vec::new();
+            #[cfg(not(any(feature = "terminal-core-images", all(unix, feature = "image"))))]
+            let bytes = Vec::new();
+            #[cfg(feature = "terminal-core-images")]
+            bytes.extend(
+                graphics_probes
+                    .iter()
+                    .flat_map(|(_, _, (_, query))| query.bytes()),
+            );
+            #[cfg(all(unix, feature = "image"))]
+            bytes.extend_from_slice(&image_query);
+            bytes
+        };
         #[cfg(unix)]
         crate::app::input::pixel_mouse::start_run();
-        let (capabilities, host_cursor_style) =
-            query_host_capabilities_with(probe_bytes, require_utf8).unwrap_or_default();
+        let outcome =
+            query_host_startup_probe(&extra_probe, require_utf8, query_colors).unwrap_or_default();
+        let capabilities = outcome.capabilities;
+        let host_cursor_style = outcome.cursor_style;
         // Refused here, before raw mode or the alternate screen, so the error lands on a terminal
         // that is exactly as the user left it. A probe reply still in flight is dropped first, or
         // it would surface at the shell prompt. The probe has already restored cooked mode, so raw
@@ -1207,17 +1237,35 @@ impl TerminalGuard {
                 })
                 .map(|(_, medium, _)| *medium),
         );
-        let plan = enter_plan(policy, mouse_enabled, keyboard_enhancement);
-        let mut executor = TransitionWriter::new(stdout);
-        execute_plan_with_rollback(&mut executor, &plan)?;
+        #[cfg(unix)]
+        if let Some(pre_plan) = pre_plan {
+            let post_plan = enter_modes_plan(policy, mouse_enabled, keyboard_enhancement);
+            if let Err(err) = execute_plan_with_rollback(&mut executor, &post_plan) {
+                flush_pending_terminal_responses_on_exit();
+                rollback_plan(&mut executor, &pre_plan);
+                return Err(err);
+            }
+        } else {
+            let plan = enter_plan(policy, mouse_enabled, keyboard_enhancement);
+            execute_plan_with_rollback(&mut executor, &plan)?;
+        }
+        #[cfg(not(unix))]
+        {
+            let plan = enter_plan(policy, mouse_enabled, keyboard_enhancement);
+            execute_plan_with_rollback(&mut executor, &plan)?;
+        }
         panic_keyboard_enhancement.store(keyboard_enhancement, Ordering::SeqCst);
         let main_screen_keyboard = keyboard_enhancement && !policy.uses_alternate_screen;
         MAIN_SCREEN_KEYBOARD_WANTED.store(main_screen_keyboard, Ordering::SeqCst);
         MAIN_SCREEN_KEYBOARD_PUSHED.store(main_screen_keyboard, Ordering::SeqCst);
 
-        #[cfg(feature = "image")]
+        #[cfg(all(unix, feature = "image"))]
+        image_support::finish_startup_probe(image_plan, &outcome.replies);
+        #[cfg(unix)]
+        let colors = outcome.colors;
+        #[cfg(all(not(unix), feature = "image"))]
         let colors = image_support::probe_image_capabilities(query_colors);
-        #[cfg(not(feature = "image"))]
+        #[cfg(all(not(unix), not(feature = "image")))]
         let colors = query_colors.then(crate::style::query_host_colors).flatten();
 
         // Every startup probe ends with an ordering sentinel (`CSI c` or `CSI 5 n`) and records
@@ -1524,6 +1572,165 @@ mod tests {
         let name = format!("{module}::inline_modifier_request_preserves_shifted_and_composed_text");
         let report = run_with_text(&name, "Ał");
         assert_eq!(report.get("text").map(String::as_str), Some("Ał"));
+    }
+
+    #[cfg(feature = "image")]
+    fn clean_pty_env(cmd: &mut std::process::Command) {
+        for key in [
+            "TMUX",
+            "TERM_PROGRAM",
+            "WEZTERM_EXECUTABLE",
+            "KONSOLE_VERSION",
+            "TUI_LIPAN_IMAGE_PROTOCOL",
+            "TUI_LIPAN_SHARED_MEMORY_FRAMES",
+            "KITTY_WINDOW_ID",
+            "GHOSTTY_RESOURCES_DIR",
+        ] {
+            cmd.env_remove(key);
+        }
+        cmd.env("TERM", "xterm-256color");
+    }
+
+    #[cfg(feature = "image")]
+    #[test]
+    fn fullscreen_enter_runs_one_unified_probe_on_the_alternate_screen() {
+        use crate::backend::host_input::pty_test::{read_child_until, run_on_pty_with};
+        use crate::style::{CaretShape, Color, TerminalCursorStyle};
+        use crate::widgets::ImageProtocol;
+        use std::io::Write;
+
+        if let Some(report) = child_report() {
+            report.line("ready", 1);
+            let panic_kb = AtomicBool::new(false);
+            let (_terminal, guard, colors) =
+                TerminalGuard::enter(SurfaceMode::Fullscreen, true, false, true, &panic_kb)
+                    .expect("fullscreen enter");
+            report.line("keyboard", guard.keyboard_enhancement);
+            report.line("panic_kb", panic_kb.load(Ordering::SeqCst));
+            report.line(
+                "cursor",
+                guard.host_cursor_style
+                    == Some(TerminalCursorStyle {
+                        shape: CaretShape::Bar,
+                        blinking: false,
+                    }),
+            );
+            report.line("dnd", crate::style::host_speaks_drag_and_drop());
+            report.line(
+                "colors",
+                colors.is_some_and(|c| {
+                    c.fg == Color::Rgb(0xee, 0xee, 0xee)
+                        && c.bg == Color::Rgb(0x11, 0x11, 0x11)
+                        && c.reported_ansi(2) == Some(Color::Rgb(0x00, 0xaa, 0x00))
+                }),
+            );
+            let image_caps = image_support::capabilities();
+            report.line("kitty_img", image_caps.protocol == ImageProtocol::Kitty);
+            report.line(
+                "cell",
+                image_support::queried_host_cell_size() == Some((9, 21)),
+            );
+            report.line("input", crate::style::startup_input::take() == b"hi");
+            drop(guard);
+            return;
+        }
+
+        let module = module_path!().split_once("::").unwrap().1;
+        let name =
+            format!("{module}::fullscreen_enter_runs_one_unified_probe_on_the_alternate_screen");
+        let report = run_on_pty_with(&name, clean_pty_env, |master| {
+            let mut tty = std::fs::File::from(master);
+            let mut output = Vec::new();
+            read_child_until(&mut tty, &mut output, b"\x1b[6n\x1b[c");
+            let alt_pos = output
+                .windows(8)
+                .position(|w| w == b"\x1b[?1049h")
+                .expect("alternate screen entered before probe");
+            let probe_pos = output
+                .windows(4)
+                .position(|w| w == b"\x1b[6n")
+                .expect("unified probe");
+            assert!(
+                alt_pos < probe_pos,
+                "alternate screen must be active before APC/DECRQM probe"
+            );
+            assert_eq!(output.windows(3).filter(|w| *w == b"\x1b[c").count(), 1);
+            assert!(!output.windows(4).any(|w| w == b"\x1b[5n"));
+
+            // Split replies across a short delay with interleaved user keys.
+            tty.write_all(
+                b"h\x1b[1;1R\x1b[?5u\x1b[?1016;2$y\x1bP1$r6 q\x1b\\\x1b_Gi=31;OK\x1b\\\x1b[6;21;9t",
+            )
+            .unwrap();
+            std::thread::sleep(Duration::from_millis(15));
+            tty.write_all(
+                b"\x1b]72;t=q\x1b\\\x1b]4;2;rgb:00/aa/00\x07\x1b]10;rgb:ee/ee/ee\x07\x1b]11;rgb:11/11/11\x07i\x1b[1;1R\x1b[?64;4c",
+            )
+            .unwrap();
+            read_child_until(&mut tty, &mut output, b"\x1b[>3u");
+            // Answer teardown DA1 sentinel so drop finishes immediately.
+            let _ = tty.write_all(b"\x1b[?64;4c");
+            tty
+        });
+        for field in [
+            "keyboard",
+            "panic_kb",
+            "cursor",
+            "dnd",
+            "colors",
+            "kitty_img",
+            "cell",
+            "input",
+        ] {
+            assert_eq!(report[field], "true", "{field}");
+        }
+    }
+
+    #[cfg(feature = "image")]
+    #[test]
+    fn silent_fullscreen_enter_pays_one_probe_budget_and_keeps_typed_keys() {
+        use crate::backend::host_input::pty_test::{read_child_until, run_on_pty_with};
+        use std::io::Write;
+
+        if let Some(report) = child_report() {
+            report.line("ready", 1);
+            let started = std::time::Instant::now();
+            let panic_kb = AtomicBool::new(false);
+            let (_terminal, guard, colors) =
+                TerminalGuard::enter(SurfaceMode::Fullscreen, true, false, true, &panic_kb)
+                    .expect("silent fullscreen enter");
+            let elapsed_ms = started.elapsed().as_millis();
+            report.line("elapsed_ms", elapsed_ms);
+            report.line("colors_none", colors.is_none());
+            report.line("keyboard_false", !guard.keyboard_enhancement);
+            report.line("input", crate::style::startup_input::take() == b"ok");
+            // Avoid waiting out the exit flush ceiling inside the test.
+            std::mem::forget(guard);
+            return;
+        }
+
+        let module = module_path!().split_once("::").unwrap().1;
+        let name =
+            format!("{module}::silent_fullscreen_enter_pays_one_probe_budget_and_keeps_typed_keys");
+        let report = run_on_pty_with(&name, clean_pty_env, |master| {
+            let mut tty = std::fs::File::from(master);
+            let mut output = Vec::new();
+            read_child_until(&mut tty, &mut output, b"\x1b[6n\x1b[c");
+            tty.write_all(b"ok").unwrap();
+            // Do not send any terminal replies; verify no second DA1/DSR is sent.
+            read_child_until(&mut tty, &mut output, b"\x1b[?1004h");
+            assert_eq!(output.windows(3).filter(|w| *w == b"\x1b[c").count(), 1);
+            assert!(!output.windows(4).any(|w| w == b"\x1b[5n"));
+            tty
+        });
+        let elapsed_ms: u128 = report["elapsed_ms"].parse().expect("elapsed_ms");
+        assert!(
+            (230..400).contains(&elapsed_ms),
+            "expected one 250ms probe budget (plus drain), got {elapsed_ms}ms"
+        );
+        assert_eq!(report["colors_none"], "true");
+        assert_eq!(report["keyboard_false"], "true");
+        assert_eq!(report["input"], "true");
     }
 }
 
