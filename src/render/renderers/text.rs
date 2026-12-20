@@ -60,7 +60,31 @@ pub(crate) fn render_text(
     // An ellipsis needs one more logical line to detect hidden content.
     let limit = visible_start + max_lines + usize::from(overflow == Overflow::Ellipsis);
 
-    if text_needs_cell_aware_render(spans, style) {
+    // A single span uses the same resolved style for the alpha check and
+    // the direct write. Patching twice also resolves color transforms twice.
+    let single = match spans {
+        [span] => {
+            // Even an empty overlay consumes pending base transforms.
+            let ink = if style.fg_transform.is_none()
+                && style.bg_transform.is_none()
+                && span.style.is_empty()
+            {
+                style
+            } else {
+                style.patch(span.style)
+            };
+            Some((span, ink))
+        }
+        _ => None,
+    };
+    let cell_aware = match single {
+        Some((_, ink)) => style_has_alpha_paint(ink),
+        None if spans.is_empty() => style_has_alpha_paint(style),
+        None => spans
+            .iter()
+            .any(|span| style_has_alpha_paint(style.patch(span.style))),
+    };
+    if cell_aware {
         render_text_cell_aware(
             f.buffer_for_rows(effective_rrect),
             spans,
@@ -75,7 +99,7 @@ pub(crate) fn render_text(
 
     // A fitting, left-aligned label needs no line vectors, wrapping or
     // ellipsis work. Keep clipping and cell writes in the native buffer.
-    if let [span] = spans
+    if let Some((span, ink)) = single
         && (matches!(overflow, Overflow::Clip | Overflow::Ellipsis)
             || (overflow == Overflow::Wrap && effective_rrect.width == ctx.rect.w))
         && i32::from(effective_rrect.x) == i32::from(ctx.rect.x)
@@ -89,14 +113,14 @@ pub(crate) fn render_text(
             effective_rrect.x,
             effective_rrect.y,
             &span.content[..visible],
-            to_cell_style_with_terminal_bg(style.patch(span.style), ctx.terminal_bg),
+            to_cell_style_with_terminal_bg(ink, ctx.terminal_bg),
         );
         return;
     }
 
     // A UTF-8 byte limit would reject fitting wide letters. Let the grid
     // validate complete glyphs and column count before consuming a fresh row.
-    if let [span] = spans
+    if let Some((span, ink)) = single
         && matches!(
             overflow,
             Overflow::Ellipsis | Overflow::Clip | Overflow::Wrap
@@ -108,7 +132,7 @@ pub(crate) fn render_text(
         && f.try_write_label(
             effective_rrect,
             &span.content,
-            to_cell_style_with_terminal_bg(style.patch(span.style), ctx.terminal_bg),
+            to_cell_style_with_terminal_bg(ink, ctx.terminal_bg),
         )
     {
         return;
@@ -117,7 +141,7 @@ pub(crate) fn render_text(
     // A logical line maps directly to a screen row until the first wrap.
     // Validate the skipped rows too, before painting anything. Rows below
     // the clip cannot affect this frame.
-    if let [span] = spans
+    if let Some((span, ink)) = single
         && matches!(overflow, Overflow::Wrap | Overflow::Clip)
         && i32::from(effective_rrect.x) == i32::from(ctx.rect.x)
         && effective_rrect.width == ctx.rect.w
@@ -128,7 +152,7 @@ pub(crate) fn render_text(
             .clone()
             .all(|row| row.len() <= usize::from(ctx.rect.w) && spans::is_printable_ascii(row))
         {
-            let ink = to_cell_style_with_terminal_bg(style.patch(span.style), ctx.terminal_bg);
+            let ink = to_cell_style_with_terminal_bg(ink, ctx.terminal_bg);
             for (y, row) in
                 (effective_rrect.y..effective_rrect.bottom()).zip(rows.skip(visible_start))
             {
@@ -234,16 +258,6 @@ pub(crate) fn render_text(
 }
 
 // ── Cell-aware alpha paint path ──────────────────────────────────────
-
-fn text_needs_cell_aware_render(spans: &[LipanSpan], base_style: Style) -> bool {
-    if spans.is_empty() {
-        return style_has_alpha_paint(base_style);
-    }
-
-    spans
-        .iter()
-        .any(|span| style_has_alpha_paint(base_style.patch(span.style)))
-}
 
 fn render_text_cell_aware(
     buf: &mut Buffer,

@@ -226,6 +226,12 @@ fn fill_style_defaults(style: Style, defaults: Style, include_bg: bool) -> Style
 /// Resolve a base themed style while preserving the legacy rule that base theme
 /// backgrounds are not inherited unless the widget set one explicitly.
 pub(crate) fn resolve_base_style(theme: &Theme, style: Style) -> Style {
+    if style.is_empty() {
+        return Style {
+            bg: None,
+            ..theme.primary
+        };
+    }
     fill_style_defaults(style, theme.primary, false)
 }
 
