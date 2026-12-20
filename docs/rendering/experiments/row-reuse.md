@@ -64,6 +64,81 @@ cache. Keep mixed-width cases and compare all logical attributes, including
 links, transparency and glyph coverage. Timing alone cannot establish
 correctness.
 
+## After extraction
+
+The [independent renderer](https://github.com/tui-lipan/lipan-render/tree/2a73398)
+uses the same row metadata. It compares full-width rows with the resolved
+text style, chooses the blank suffix on a half-width tie and checks actual
+bytes before reusing a row. A style-only update can retain the glyphs.
+For sparse changes, equal logical attributes in a tracked run let us scan
+the compact bytes. Other rows still receive the full logical comparison.
+Raw cell edits invalidate the affected run. No new cache is required.
+
+Four pairs of processes on CPU 7 each ran nine rotations. We alternated
+which binary ran first. Timings are medians in µs per hosted update.
+The benchmark driver and inputs were identical on 1ee3f1db and the
+integrated framework at 0c50c475. Only the base checkout needed the
+benchmark copied into it.
+
+| Input | One row before | After | All rows before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Unchanged | 23.01 | 8.20 | 22.85 | 8.14 |
+| A/B | 22.94 | 8.30 | 23.17 | 8.84 |
+| A/B/C | 23.00 | 8.36 | 23.24 | 12.28 |
+| Increasing counter | 23.01 | 8.35 | 24.20 | 12.37 |
+| Single character | 23.39 | 8.38 | 41.26 | 9.70 |
+| Changing ink | 23.02 | 8.38 | 23.58 | 12.64 |
+| Mixed widths | 137.36 | 137.74 | 120.47 | 120.55 |
+| 64-column A/B | 15.71 | 8.06 | 9.18 | 8.74 |
+| 64-column A/B/C | 15.76 | 8.17 | 13.59 | 13.80 |
+| 80-column A/B | 30.69 | 8.32 | 31.44 | 8.92 |
+| 80-column A/B/C | 30.67 | 8.44 | 31.43 | 15.84 |
+
+Alternating A/B now benefits more than A/B/C. Genuine replacements also
+improved. The all-row counter took 48.9% less time per update in paired
+observations. Mixed-width updates changed by at most 0.2% in the paired
+analysis. Increasing the cost of the general path to chase that workload
+would affect every painter. The 64-column A/B/C case was 1.9% slower
+on all rows and remains a useful control.
+
+### Application-level checks
+
+We timed the original `render_frame` suite separately, alternating four
+process pairs on CPU 7 with Criterion 0.8.2, 20 samples and one second
+each for warmup and measurement. Directly appending one-byte glyphs to
+the captured ANSI string saved about 29% in a [separate trial](https://github.com/tui-lipan/tui-lipan/blob/main/docs/rendering/data/row-reuse/capture-trial.tsv)
+against the first integration, where full ANSI capture had regressed.
+The final comparison below uses the original framework as reference.
+Times are µs per operation. The last column is the median within-pair
+time change. The machine was shared. Small effects can change sign.
+
+| Case | Original | Integrated | Paired |
+| --- | ---: | ---: | ---: |
+| Hosted, one row | 22.54 | 8.21 | −63.3% |
+| Hosted, all rows | 22.53 | 8.84 | −60.9% |
+| Hosted, themed row | 22.81 | 8.72 | −61.7% |
+| One active ASCII pane | 31.74 | 31.89 | +1.2% |
+| One active Unicode pane | 35.15 | 35.38 | +0.4% |
+| All four panes active | 116.55 | 113.93 | −1.4% |
+| New capture | 236.67 | 236.73 | +0.1% |
+| Reused capture | 58.06 | 54.10 | −6.6% |
+| ANSI row | 14.59 | 14.03 | −3.4% |
+| Record two updates | 30.02 | 29.93 | −1.6% |
+| ANSI full | 34.49 | 25.13 | −26.7% |
+
+Run `python3 docs/rendering/data/row-reuse/analyze.py` to recalculate
+both tables from [row batches](https://github.com/tui-lipan/tui-lipan/blob/main/docs/rendering/data/row-reuse/final.tsv)
+and [frame estimates](https://github.com/tui-lipan/tui-lipan/blob/main/docs/rendering/data/row-reuse/final-frame.tsv).
+Each pair compares the same case, batch and rotation. For fresh runs build
+`render_rows` using the commands below for each checkout and run
+`taskset -c 7 cargo bench --features terminal --bench render_frame -- --noplot --sample-size 20 --warm-up-time 1 --measurement-time 1`.
+Use the independent crate at 2a73398 next to the integration checkout or
+use the published dependency from the merged framework.
+
+See also the [grid and PTY qualification](https://github.com/tui-lipan/lipan-render/tree/main/docs/results).
+The grid harness uses one persistent scratch grid, so each A/B update
+must overwrite the changed text.
+
 ## Reproduce
 
 Run from the root of the checkout containing this report. Use a
