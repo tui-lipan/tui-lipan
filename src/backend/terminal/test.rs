@@ -264,7 +264,7 @@ fn a_scrolled_graphic_releases_text_only_in_the_cleared_patch() {
     next[(8, 7)].set_char('x');
     next[(6, 8)].set_char('y');
 
-    let sent: Vec<_> = changes_in(Some(&previous), &next, patch)
+    let sent: Vec<_> = Changes::in_area(Some(&previous), &next, patch)
         .map(|(x, y, c)| (x, y, c.symbol()))
         .collect();
     assert_eq!(sent, [(7, 7, "t"), (6, 8, "y")]);

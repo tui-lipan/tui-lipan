@@ -7,7 +7,14 @@ use crate::render::Frame;
 use crate::render::buffer::{Buffer, Cell, Output};
 use crate::render::layout::{Position, Rect, Size};
 
-pub(crate) use lipan_render::output::{Changes, changes, changes_in};
+// Both native writers map pane underlines to a single line. Keep richer
+// decoration in the logical grid for captures and graphical hosts.
+pub(crate) type Changes<'a> = lipan_render::output::Changes<'a, false>;
+
+pub(crate) fn changes<'a>(previous: Option<&'a Buffer>, next: &'a Buffer) -> Changes<'a> {
+    Changes::in_area(previous, next, next.area())
+}
+
 pub(crate) mod control;
 mod output;
 pub(crate) use output::{DrawStyle, draw_cells, draw_changes, reset_style, write_exit_cell};
@@ -208,7 +215,7 @@ impl<B: Backend> Terminal<B> {
             // Write the entire exposed row regardless of erase background.
             let result = result.and_then(|_| {
                 self.backend
-                    .draw_changes(changes_in(None, &self.scratch, row))
+                    .draw_changes(Changes::in_area(None, &self.scratch, row))
             });
             self.finish_present(cursor, result)?;
         } else {
@@ -222,7 +229,8 @@ impl<B: Backend> Terminal<B> {
     pub(crate) fn patch(&mut self, area: Rect) -> io::Result<&Buffer> {
         let result = {
             let mut updates =
-                changes_in(self.valid.then_some(&self.previous), &self.scratch, area).peekable();
+                Changes::in_area(self.valid.then_some(&self.previous), &self.scratch, area)
+                    .peekable();
             if updates.peek().is_some() || self.backend.has_pending_graphics() {
                 self.backend.draw(updates)
             } else {
@@ -369,7 +377,10 @@ fn text_scroll(old: &Buffer, new: &Buffer) -> Option<TextScroll> {
         return None;
     }
     let same = |a, b| -> Option<bool> {
-        Some(old.ascii_row(a)? == new.ascii_row(b)? && old[(0, a)].same_output(&new[(0, b)]))
+        Some(
+            old.ascii_row(a)? == new.ascii_row(b)?
+                && old[(0, a)].same_output_for::<false>(&new[(0, b)]),
+        )
     };
     let middle = area.height / 2;
     if same(middle, middle)? {
