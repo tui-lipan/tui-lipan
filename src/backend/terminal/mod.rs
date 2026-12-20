@@ -4,9 +4,10 @@
 use std::{io, ops::Range, rc::Rc};
 
 use crate::render::Frame;
-use crate::render::buffer::{AsciiDamage, Buffer, Cell, Output};
+use crate::render::buffer::{Buffer, Cell, Output};
 use crate::render::layout::{Position, Rect, Size};
 
+pub(crate) use lipan_render::output::{Changes, changes, changes_in};
 pub(crate) mod control;
 mod output;
 pub(crate) use output::{DrawStyle, draw_cells, draw_changes, reset_style, write_exit_cell};
@@ -308,8 +309,9 @@ impl<B: Backend> Terminal<B> {
         if free > 0 {
             self.backend
                 .scroll_region_down(area.y..area.bottom() + free, free)?;
-            self.previous_mut().area().y = top;
-            self.scratch.area().y = top;
+            let origin = Position::new(area.x, top);
+            self.previous_mut().set_origin(origin);
+            self.scratch.set_origin(origin);
             self.write_rows(&lines, 0..free, area.y)?;
         }
         let mut first = free;
@@ -412,200 +414,6 @@ fn text_scroll(old: &Buffer, new: &Buffer) -> Option<TextScroll> {
         rows: start..end,
         up,
     })
-}
-
-/// Compare only the channels the terminal will receive. When graphics release a covered
-/// column its text has to be emitted even if the underlying logical cell did not change.
-pub(crate) fn changes<'a>(previous: Option<&'a Buffer>, next: &'a Buffer) -> Changes<'a> {
-    changes_in(previous, next, next.area())
-}
-
-fn changes_in<'a>(previous: Option<&'a Buffer>, next: &'a Buffer, area: Rect) -> Changes<'a> {
-    let area = area.intersection(next.area());
-    let previous = previous.filter(|buf| buf.area().intersection(area) == area);
-
-    Changes {
-        previous,
-        next,
-        area,
-        y: area.y,
-        column: 0,
-        cells: &[],
-        old: None,
-        before: &[],
-        after: &[],
-    }
-}
-
-/// Resolve the two strides and the graphics instructions once per row.
-/// Keep row setup out of the encoder loop, which consumes one change at a time.
-pub(crate) struct Changes<'a> {
-    previous: Option<&'a Buffer>,
-    next: &'a Buffer,
-    area: Rect,
-    y: u16,
-    column: usize,
-    cells: &'a [Cell],
-    old: Option<&'a [Cell]>,
-    before: &'a [Output],
-    after: &'a [Output],
-}
-
-impl<'a> Changes<'a> {
-    /// An absent old row means every cell must be sent. Only consume
-    /// cached bytes if no graphics instructions override individual cells.
-    #[inline]
-    fn take_ascii_row(&mut self) -> Option<&'a [u8]> {
-        if self.column != 1
-            || self.old.is_some()
-            || !self.before.is_empty()
-            || !self.after.is_empty()
-            || self.area.width != self.next.area().width
-        {
-            return None;
-        }
-        let bytes = self.next.ascii_row(self.y)?;
-        self.column = self.cells.len();
-        Some(bytes)
-    }
-
-    #[inline(never)]
-    fn advance_row(&mut self) -> Option<()> {
-        if !self.cells.is_empty() {
-            self.y = self.y.checked_add(1)?;
-        }
-        if self.area.is_empty() || self.y >= self.area.bottom() {
-            return None;
-        }
-        self.column = 0;
-        let row = |buf: &'a Buffer| {
-            let start = buf.index_of(self.area.x, self.y);
-            &buf.as_slice()[start..start + usize::from(self.area.width)]
-        };
-        let actions = |buf: &'a Buffer| {
-            buf.output_row(self.y)
-                .get(usize::from(self.area.x - buf.area().x)..)
-                .unwrap_or_default()
-        };
-        self.cells = row(self.next);
-        self.old = self.previous.map(row);
-        self.before = self.previous.map_or(&[][..], actions);
-        self.after = actions(self.next);
-        // Text rows often change at just one column. Find both edges with
-        // paired slices so the encoder loop only visits the changed range.
-        if self.before.is_empty()
-            && self.after.is_empty()
-            && let Some(old) = self.old
-        {
-            let range = if let Some(previous) = self.previous
-                && previous.area() == self.next.area()
-                && self.area.width == self.next.area().width
-                && let Some(changes) =
-                    previous.ascii_damage(self.next, usize::from(self.y - self.next.area().y))
-            {
-                match changes {
-                    AsciiDamage::All => {
-                        self.old = None;
-                        return Some(());
-                    }
-                    AsciiDamage::Inspect(range) => range,
-                }
-            } else {
-                0..self.cells.len()
-            };
-            let end = range.end;
-            self.column =
-                range.start + unchanged(old[range.clone()].iter().zip(&self.cells[range]));
-            if self.column < end {
-                let end = last_change(&old[..end], &self.cells[..end], self.column);
-                self.cells = &self.cells[..end];
-            } else {
-                self.column = self.cells.len();
-            }
-        }
-        Some(())
-    }
-}
-
-fn unchanged<'a>(mut cells: impl Iterator<Item = (&'a Cell, &'a Cell)>) -> usize {
-    let mut count = 0;
-    while let Some((old, new)) = cells.next() {
-        if !old.same_plain_output(new) {
-            if old.same_output(new) {
-                count += 1 + cells.take_while(|(a, b)| a.same_output(b)).count();
-            }
-            break;
-        }
-        count += 1;
-    }
-    count
-}
-
-#[inline(never)]
-fn last_change(old: &[Cell], new: &[Cell], first: usize) -> usize {
-    let tail = first + 1;
-    let suffix = old[tail..].iter().zip(&new[tail..]);
-    new.len() - unchanged(suffix.rev())
-}
-
-impl<'a> Iterator for Changes<'a> {
-    type Item = (u16, u16, &'a Cell);
-    #[inline(always)]
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            while self.column == self.cells.len() {
-                self.advance_row()?;
-            }
-            let i = self.column;
-            self.column += 1;
-            let cell = &self.cells[i];
-            let x = self.area.x + i as u16;
-            if !self.before.is_empty() || !self.after.is_empty() {
-                if let Some(cell) = graphic_change(self.old, cell, self.before, self.after, i) {
-                    return Some((x, self.y, cell));
-                }
-            } else if cell.width() != 0
-                && !self.old.is_some_and(|prior| {
-                    prior[i].ascii() == cell.ascii() && prior[i].same_output(cell)
-                })
-            {
-                return Some((x, self.y, cell));
-            }
-        }
-    }
-}
-
-#[inline(never)]
-fn graphic_change<'a>(
-    previous: Option<&[Cell]>,
-    next: &'a Cell,
-    before: &[Output],
-    after: &'a [Output],
-    column: usize,
-) -> Option<&'a Cell> {
-    let cell = match after.get(column) {
-        Some(Output::Skip) => return None,
-        #[cfg(feature = "terminal-core-images")]
-        Some(Output::Force) => return (next.width() != 0).then_some(next),
-        #[cfg(feature = "image")]
-        Some(Output::Command(cell)) => cell.as_ref(),
-        _ => next,
-    };
-    if cell.width() == 0 {
-        return None;
-    }
-    if let Some(old) = previous {
-        let prior = match before.get(column) {
-            Some(Output::Skip) => return Some(cell),
-            #[cfg(feature = "image")]
-            Some(Output::Command(cell)) => cell.as_ref(),
-            _ => &old[column],
-        };
-        if prior.same_output(cell) {
-            return None;
-        }
-    }
-    Some(cell)
 }
 
 /// Reserve space by moving down from the physical cursor. On reflow the
