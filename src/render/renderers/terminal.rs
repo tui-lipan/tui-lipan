@@ -471,9 +471,9 @@ fn paint_terminal_rows(
     if area.is_empty() {
         return;
     }
-    // Terminal lines often alternate between styled text and padding.
-    // Reuse both resolved styles within this paint, never across animation frames.
-    let mut recent = [None; 2];
+    // A few inks commonly recur on every row. Keep borrowed keys local to
+    // this paint so theme, focus and animation changes always take effect.
+    let mut recent = [None; 4];
     let mut slot = 0;
     for (index, row) in rows.enumerate() {
         let Ok(index) = u16::try_from(index) else {
@@ -493,30 +493,41 @@ fn paint_terminal_rows(
             .screen
             .as_ref()
             .filter(|screen| flash_snapshot.is_none() && screen.uses_cell_layout(row));
-        if let Some(base) = clear {
-            debug_assert_eq!(dx, 0);
-            debug_assert!(row_area.width <= content_w);
-            if positioned.is_none()
-                && let Some(line) = node.lines.get(row)
-                && spans_are_printable_ascii(line)
-            {
-                let spans = line.iter().map(|span| {
-                    let style = match recent {
-                        [Some((key, style)), _] if key == &span.style => style,
-                        [_, Some((key, style))] if key == &span.style => style,
-                        _ => {
-                            let style = to_cell_style(paint.content_style.patch(span.style));
-                            recent[slot] = Some((&span.style, style));
-                            slot ^= 1;
-                            style
-                        }
-                    };
-                    crate::render::text::Span::styled(span.content.as_ref(), style)
-                });
-                buf.replace_ascii_row(row_area, base, spans);
-                paint_row_extras(buf, paint, row, row_area, dx);
-                continue;
+        if positioned.is_none()
+            && flash_range.is_none()
+            && node.link_hover.is_none()
+            && paint_selection.is_none()
+            && let Some(line) = node.lines.get(row)
+        {
+            let spans = line.iter().map(|span| {
+                let style = match recent.iter().flatten().find(|(key, _)| *key == &span.style) {
+                    Some((_, style)) => *style,
+                    None => {
+                        let style = to_cell_style(paint.content_style.patch(span.style));
+                        recent[slot] = Some((&span.style, style));
+                        slot = (slot + 1) % recent.len();
+                        style
+                    }
+                };
+                crate::render::text::Span::styled(span.content.as_ref(), style)
+            });
+            if dx == 0 && spans_are_printable_ascii(line) {
+                if let Some(base) = clear {
+                    debug_assert!(row_area.width <= content_w);
+                    buf.replace_ascii_row(row_area, base, spans);
+                } else {
+                    paint_ascii_row(buf, spans, row_area, content_w, paint.blank);
+                }
+            } else {
+                if let Some(base) = clear {
+                    buf.clear_styled(row_area, base);
+                }
+                paint_terminal_row(buf, spans, row_area, content_w, dx);
             }
+            paint_row_extras(buf, paint, row, row_area, dx);
+            continue;
+        }
+        if let Some(base) = clear {
             buf.clear_styled(row_area, base);
         }
         if let Some(screen) = positioned
