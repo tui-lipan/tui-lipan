@@ -46,6 +46,22 @@ impl Rows {
             "mixed" => ["a界b", "c語d", "e東f"]
                 .map(|s| Span::new(s.repeat(w / 4)))
                 .into(),
+            "mixed_static" => vec![Span::new("a界b".repeat(w / 4))],
+            "mixed_sparse" => ["a界b", "a語b", "a東b"]
+                .map(|mid| Span::new(format!("{}{mid}{}", "a界b".repeat(20), "a界b".repeat(19))))
+                .into(),
+            "mostly_ascii" => ["界", "語", "東"]
+                .map(|mid| Span::new(format!("{}{mid}{}", "x".repeat(79), "y".repeat(79))))
+                .into(),
+            "wide" => ["界", "語", "東"]
+                .map(|s| Span::new(s.repeat(w / 2)))
+                .into(),
+            "combining" => ["aé界", "cé語", "dé東"]
+                .map(|s| Span::new(s.repeat(w / 4)))
+                .into(),
+            "emoji" => ["a👩‍💻b", "c👩‍💻d", "e👩‍💻f"]
+                .map(|s| Span::new(s.repeat(w / 4)))
+                .into(),
             "short_ab" => letters("ab", 64),
             "short_abc" => letters("abc", 64),
             "padded_ab" => letters("ab", w / 2),
@@ -193,6 +209,12 @@ fn main() {
         "sparse",
         "style",
         "mixed",
+        "mixed_static",
+        "mixed_sparse",
+        "mostly_ascii",
+        "wide",
+        "combining",
+        "emoji",
         "short_ab",
         "short_abc",
         "padded_ab",
@@ -201,6 +223,10 @@ fn main() {
     .into_iter()
     .flat_map(|case| [(case, false), (case, true)])
     .collect();
+    if let Ok(filter) = std::env::var("RENDER_ROWS_CASE") {
+        cases.retain(|(case, _)| filter.split(',').any(|name| name == *case));
+        assert!(!cases.is_empty(), "unknown RENDER_ROWS_CASE");
+    }
     if !verify {
         println!("case\trows\trotation\tframes\ttotal_ns");
     }
@@ -216,6 +242,7 @@ fn main() {
                 );
             }
         }
-        cases.rotate_left(5);
+        let offset = 5 % cases.len();
+        cases.rotate_left(offset);
     }
 }
