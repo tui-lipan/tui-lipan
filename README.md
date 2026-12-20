@@ -9,8 +9,8 @@
 Build your UI from widgets and update it with typed messages. Run the same
 components in a terminal, a desktop window, or a browser. Test them headlessly.
 
-**[Explore tui-lipan.dev](https://tui-lipan.dev)** · **[Try the live demos →](https://tui-lipan.dev/#/showcase)**<br>
-[Documentation](https://docs.tui-lipan.dev) ·
+**[tui-lipan.dev](https://tui-lipan.dev)** · **[Live demos →](https://tui-lipan.dev/#/showcase)**<br>
+[Docs](https://docs.tui-lipan.dev) ·
 [Examples](examples/) ·
 [Roadmap](ROADMAP.md) ·
 [Releases](https://github.com/tui-lipan/tui-lipan/releases)
