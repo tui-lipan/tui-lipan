@@ -1,5 +1,6 @@
 //! Encode changed cells as runs of text with cursor and SGR transitions.
 
+use lipan_render::output::{self as runs, Presenter};
 use std::io::{self, Write};
 
 #[cfg(not(unix))]
@@ -39,16 +40,6 @@ fn terminal_symbol<'a>(cell: &'a Cell, _utf8: &'a mut [u8; 4]) -> &'a str {
     symbol
 }
 
-// Compare the original channels conservatively. Equal backgrounds can
-// resolve differently depending on which cell owns the paint.
-#[inline(always)]
-fn same_inks(first: &Cell, cell: &Cell, underline: Color) -> bool {
-    cell.fg == first.fg
-        && cell.bg == first.bg
-        && cell.solid_background == first.solid_background
-        && cell.terminal_underline_color() == underline
-}
-
 #[inline]
 fn write_ascii(out: &mut impl Write, run: &[u8], prefix: usize) -> io::Result<()> {
     #[cfg(unix)]
@@ -72,7 +63,9 @@ pub(crate) fn draw_cells<'a>(
     cells: impl Iterator<Item = (u16, u16, &'a Cell)>,
     style: &mut DrawStyle,
 ) -> io::Result<()> {
-    draw_runs(out, cells, style, |_| None)
+    let mut sink = TerminalWriter::new(out, style);
+    let painted = runs::draw_cells(&mut sink, cells)?;
+    sink.finish(painted)
 }
 
 pub(crate) fn draw_changes(
@@ -80,185 +73,132 @@ pub(crate) fn draw_changes(
     changes: super::Changes<'_>,
     style: &mut DrawStyle,
 ) -> io::Result<()> {
-    draw_runs(out, changes, style, super::Changes::take_ascii_row)
+    let mut sink = TerminalWriter::new(out, style);
+    let painted = runs::draw_changes(&mut sink, changes)?;
+    sink.finish(painted)
 }
 
-fn draw_runs<'a, I: Iterator<Item = (u16, u16, &'a Cell)>>(
-    out: &mut impl Write,
-    mut cells: I,
-    style: &mut DrawStyle,
-    take_run: impl Fn(&mut I) -> Option<&'a [u8]>,
-) -> io::Result<()> {
-    let mut painted = false;
-    let mut next = None;
-    let mut after_wide = false;
-    let mut modifiers = Modifier::empty();
-    let mut colors = (style.foreground.unwrap_or(Color::Reset), Color::Reset);
-    let mut escaped = false;
-    let mut underline = Color::Reset;
-    let mut current = cells.next();
-    // Keep one lookahead so a gap, style change or forced width starts
-    // the next run. Longer rows continue without an extra cursor move.
-    let mut bytes = [0; 512];
-    while let Some((x, y, cell)) = current {
-        painted = true;
-        let width = cell.width();
-        if next != Some((x, y)) || (after_wide && width != 2) {
-            #[cfg(not(unix))]
-            move_to(out, x, y)?;
+/// The run scanner is shared with headless output. Only the terminal
+/// backend decides when to carry foreground color or send trusted graphics.
+struct TerminalWriter<'a, W> {
+    out: &'a mut W,
+    style: &'a mut DrawStyle,
+    colors: (Color, Color),
+    modifiers: Modifier,
+    escaped: bool,
+    underline: Color,
+}
+impl<'a, W: Write> TerminalWriter<'a, W> {
+    fn new(out: &'a mut W, style: &'a mut DrawStyle) -> Self {
+        Self {
+            colors: (style.foreground.unwrap_or(Color::Reset), Color::Reset),
+            style,
+            out,
+            modifiers: Modifier::empty(),
+            escaped: false,
+            underline: Color::Reset,
+        }
+    }
+    fn finish(self, painted: bool) -> io::Result<()> {
+        let Self {
+            out,
+            style,
+            colors,
+            modifiers,
+            escaped,
+            underline,
+        } = self;
+        if painted {
+            // A nondefault background can leak into erased or scrolled cells.
+            // Never carry those, text attributes or opaque escapes over a boundary.
+            if let Some(fg) = &mut style.foreground {
+                let retain = cfg_select! {
+                    unix => !*ansi::NO_COLOR,
+                    _ => false,
+                };
+                if retain
+                    && !escaped
+                    && modifiers.is_empty()
+                    && colors.1 == Color::Reset
+                    && underline == Color::Reset
+                {
+                    *fg = colors.0;
+                    return Ok(());
+                }
+                *fg = Color::Reset;
+            }
             #[cfg(unix)]
-            move_to(out, x, y, if after_wide { None } else { next })?;
+            out.write_all(b"\x1b[0m")?;
+            #[cfg(not(unix))]
+            reset_style(out)?;
         }
-        if modifiers != cell.modifier {
-            set_modifiers(out, modifiers, cell.modifier)?;
-            modifiers = cell.modifier;
+        Ok(())
+    }
+}
+
+impl<W: Write> Presenter for TerminalWriter<'_, W> {
+    #[inline]
+    fn move_to(&mut self, x: u16, y: u16, _from: Option<(u16, u16)>) -> io::Result<()> {
+        #[cfg(not(unix))]
+        return move_to(self.out, x, y);
+        #[cfg(unix)]
+        move_to(self.out, x, y, _from)
+    }
+    #[inline]
+    fn style(&mut self, cell: &Cell, _ascii: bool, _bytes: &mut [u8; 512]) -> io::Result<usize> {
+        if self.modifiers != cell.modifier {
+            set_modifiers(self.out, self.modifiers, cell.modifier)?;
+            self.modifiers = cell.modifier;
         }
-        let background = if !cell.solid_background && Some(cell.bg) == style.default_background {
+        let background = if !cell.solid_background && Some(cell.bg) == self.style.default_background
+        {
             Color::Reset
         } else {
             cell.bg
         };
         let pair = (cell.fg, background);
-        let ascii = cell.ascii().filter(|b| width == 1 && !b.is_ascii_control());
-        #[cfg(unix)]
-        let mut prefix = 0;
-        #[cfg(not(unix))]
-        let prefix = 0;
-        if colors != pair {
+        if self.colors != pair {
+            let old = std::mem::replace(&mut self.colors, pair);
             #[cfg(unix)]
-            let join = ascii.is_some() && cell.terminal_underline_color() == underline;
-            #[cfg(unix)]
-            if join && let Some(n) = ansi::rgb_prefix(&mut bytes, colors, pair) {
-                prefix = n;
-            } else {
-                set_colors(out, colors, pair)?;
-            }
-            #[cfg(not(unix))]
-            set_colors(out, colors, pair)?;
-            colors = pair;
-        }
-        if cell.terminal_underline_color() != underline {
-            underline = cell.terminal_underline_color();
-            set_underline(out, underline)?;
-        }
-        if ascii.is_some()
-            && let Some(run) = take_run(&mut cells)
-        {
-            if prefix != 0 {
-                out.write_all(&bytes[..prefix])?;
-            }
-            // Keep each repeat count within the encoder's three-digit limit.
-            for part in run.chunks(bytes.len()) {
-                write_ascii(out, part, 0)?;
-            }
-            next = Some((x.saturating_add(run.len() as u16), y));
-            after_wide = false;
-            current = cells.next();
-            continue;
-        }
-        current = cells.next();
-        if let Some(byte) = ascii {
-            bytes[prefix] = byte;
-            let mut n = 1;
-            let plain =
-                (cell.fg == Color::Reset) & (cell.bg == Color::Reset) & (underline == Color::Reset);
-            while let Some((cx, cy, c)) = current
-                && prefix + n < bytes.len()
-                && let Some(b @ b' '..=b'~') = c.ascii()
-                && (cx == x.saturating_add(n as u16))
-                    & (cy == y)
-                    & (c.width() == 1)
-                    & (c.modifier == modifiers)
-                && if plain {
-                    (c.fg == Color::Reset)
-                        & (c.bg == Color::Reset)
-                        & (c.underline_color == Color::Reset)
-                } else {
-                    same_inks(cell, c, underline)
-                }
+            if _ascii
+                && cell.terminal_underline_color() == self.underline
+                && !*ansi::NO_COLOR
+                && let Some(n) = ansi::rgb_prefix(_bytes, old, pair)
             {
-                bytes[prefix + n] = b;
-                n += 1;
-                current = cells.next();
+                return Ok(n);
             }
-            write_ascii(out, &bytes[..prefix + n], prefix)?;
-            next = Some((x.saturating_add(n as u16), y));
-            after_wide = false;
-            continue;
+            set_colors(self.out, old, pair)?;
         }
+        if cell.terminal_underline_color() != self.underline {
+            self.underline = cell.terminal_underline_color();
+            set_underline(self.out, self.underline)?;
+        }
+        Ok(0)
+    }
+    #[inline]
+    fn ascii(&mut self, bytes: &[u8], prefix: usize) -> io::Result<()> {
+        write_ascii(self.out, bytes, prefix)
+    }
+    fn wide(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.out.write_all(bytes)
+    }
+    fn glyph(&mut self, cell: &Cell) -> io::Result<bool> {
         if let Some(byte) = cell.ascii() {
-            escaped |= byte == 0x1b;
-            out.write_all(&[byte])?;
-            next = None;
-            continue;
-        }
-        if width == 2
-            && let Some(wide) = cell.cjk()
-        {
-            bytes[..3].copy_from_slice(wide);
-            let mut n = 3;
-            let mut end = x.saturating_add(2);
-            while let Some((cx, cy, c)) = current
-                && n + 3 <= bytes.len()
-                && (cx == end) & (cy == y) & (c.width() == 2) & (c.modifier == modifiers)
-                && let Some(w) = c.cjk()
-                && same_inks(cell, c, underline)
-            {
-                bytes[n..n + 3].copy_from_slice(w);
-                n += 3;
-                end = end.saturating_add(2);
-                current = cells.next();
-            }
-            out.write_all(&bytes[..n])?;
-            next = Some((end, y));
-            after_wide = true;
-            continue;
+            self.escaped |= byte == 0x1b;
+            self.out.write_all(&[byte])?;
+            return Ok(false);
         }
         let mut utf8 = [0; 4];
         let symbol = terminal_symbol(cell, &mut utf8);
         let has_escape = symbol.contains('\x1b');
-        escaped |= has_escape;
-        out.write_all(symbol.as_bytes())?;
-        // Keep ordinary CJK runs together. Reanchor on returning to
-        // narrow text, after emoji and graphics, and after forced widths.
-        after_wide = width == 2;
-        next = match width {
-            1 if (!cfg!(windows) || symbol.chars().nth(1).is_none())
-                && !has_escape
-                && crate::render::buffer::glyph_width(symbol) == 1 =>
-            {
-                Some((x.saturating_add(1), y))
-            }
-            _ => None,
-        };
+        self.escaped |= has_escape;
+        self.out.write_all(symbol.as_bytes())?;
+        Ok(cell.width() == 1
+            && (!cfg!(windows) || symbol.chars().nth(1).is_none())
+            && !has_escape
+            && crate::render::buffer::glyph_width(symbol) == 1)
     }
-    if painted {
-        // A nondefault background can leak into erased or scrolled cells.
-        // Never carry those, text attributes or opaque escapes over a boundary.
-        if let Some(fg) = &mut style.foreground {
-            let retain = cfg_select! {
-                unix => !*ansi::NO_COLOR,
-                _ => false,
-            };
-            if retain
-                && !escaped
-                && modifiers.is_empty()
-                && colors.1 == Color::Reset
-                && underline == Color::Reset
-            {
-                *fg = colors.0;
-                return Ok(());
-            }
-            *fg = Color::Reset;
-        }
-        #[cfg(unix)]
-        out.write_all(b"\x1b[0m")?;
-        #[cfg(not(unix))]
-        reset_style(out)?;
-    }
-    Ok(())
 }
-
 #[cfg(all(test, unix))]
 #[test]
 fn ansi_matches_console_for_mixed_color_and_attribute_changes() {

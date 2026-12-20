@@ -68,7 +68,7 @@ pub(super) fn paint(
         let (Some(preedit), Some(caret)) = (slot.as_ref(), cursor.get()) else {
             return;
         };
-        let area = buffer.area;
+        let area = buffer.area();
         let line = TEXT_LINE.get().filter(|(at, _)| *at == caret);
         let right = line.map_or(area.x.saturating_add(area.width), |(_, end)| {
             end.min(area.x.saturating_add(area.width))

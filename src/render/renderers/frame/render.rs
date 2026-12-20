@@ -124,7 +124,7 @@ fn snapshot_transparent_decoration_backgrounds(
     let mut outside_offsets = crate::style::Padding::default();
     let mut snapshots = Vec::new();
     let buf = f.buffer_mut();
-    let bounds = ClipBounds::from_rrect(buf.area);
+    let bounds = ClipBounds::from_rrect(buf.area());
 
     for decoration in &props.decorations {
         let style = resolve_edge_decoration_style(decoration, ctx.active, ctx.is_hovered);
@@ -182,7 +182,7 @@ fn restore_decoration_backgrounds(
     }
 
     let buf = f.buffer_mut();
-    let bounds = ClipBounds::from_rrect(buf.area);
+    let bounds = ClipBounds::from_rrect(buf.area());
     for snapshot in snapshots {
         let mut rect = snapshot.rect;
         if let Some(clip) = clip_rect {
@@ -225,7 +225,7 @@ fn render_frame_decorations(
         .clip_rect
         .map(ClipBounds::from_rect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
 
     let mut outside_offsets = crate::style::Padding::default();
 
@@ -511,7 +511,7 @@ fn draw_border_cell(buf: &mut Buffer, x: i32, y: i32, draw: &BorderCellDraw<'_>)
         && is_box_drawing_symbol(draw.glyph.symbol())
     {
         let cell = &mut buf[pos];
-        cell.merge_symbol(draw.glyph.symbol(), draw.border_merge_mode);
+        crate::render::symbols::merge_symbol(cell, draw.glyph.symbol(), draw.border_merge_mode);
         set_border_style(cell, draw.style);
         return;
     }
@@ -968,7 +968,7 @@ fn render_border_frame(
         .clip_rect
         .map(ClipBounds::from_rect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
     let border_merge_mode = props.border_merge_mode;
     // Snapshot before we paint: only preserve titles on seams that already carry a neighbor's
     // border. Detecting after our own corners land would also "preserve" plain underlay text.

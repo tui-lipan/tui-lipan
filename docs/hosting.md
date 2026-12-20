@@ -4,6 +4,11 @@ For a remote terminal, use the native runner [over SSH](#openssh-forced-command)
 For a window or another environment that provides its own event loop, use
 `tui_lipan::host` and [drive the app](#driving-an-app) yourself.
 
+For a host that only needs to draw a cell grid or emit ANSI, see
+[lipan-render](https://github.com/tui-lipan/lipan-render). Hosted applications
+still receive the framework's borrowed presentation surfaces and acknowledge
+each generation. No application changes are required.
+
 ## OpenSSH forced command
 
 [The SSH example](../examples/ssh_host.rs) runs one session counter per login.

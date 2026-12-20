@@ -480,14 +480,14 @@ impl SceneRecorder {
         holes: &[RRect],
         keeps_text: bool,
     ) {
-        if self.area != buffer.area {
-            self.area = buffer.area;
+        if self.area != buffer.area() {
+            self.area = buffer.area();
             self.top = vec![0; buffer.as_slice().len()];
         }
         let ordinal = self.images.iter().filter(|image| image.owner.0 == owner);
         let owner = (owner, u32::try_from(ordinal.count()).unwrap_or(u32::MAX));
         let index = self.images.len();
-        let cells = self.cells(image.dest, clip.intersection(buffer.area));
+        let cells = self.cells(image.dest, clip.intersection(buffer.area()));
         let HostImage {
             identity,
             revision,
@@ -563,7 +563,7 @@ impl SceneRecorder {
 
     /// Take the marks out of `buffer`, and tell from them what shows.
     pub(super) fn finish(mut self, buffer: &mut Buffer) -> RecordedScene {
-        if !self.layers.is_empty() && self.area == buffer.area {
+        if !self.layers.is_empty() && self.area == buffer.area() {
             let width = usize::from(self.area.width.max(1));
             for (at, cell) in buffer.as_mut_slice().iter_mut().enumerate() {
                 if cell.symbol() != MARK {

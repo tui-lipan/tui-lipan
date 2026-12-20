@@ -188,7 +188,7 @@ where
             .frame
             .as_ref()
             .ok_or(DamageRejection::NoMatchingRetainedFrame)?;
-        if snapshot.area != frame_area || frame_area.width == 0 || frame_area.height == 0 {
+        if snapshot.area() != frame_area || frame_area.width == 0 || frame_area.height == 0 {
             return Err(DamageRejection::NoMatchingRetainedFrame);
         }
         Ok(())

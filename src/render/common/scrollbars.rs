@@ -199,7 +199,7 @@ pub(crate) fn render_vscrollbar_with_metrics(
     let clip = clip_rect
         .map(ClipBounds::from_rrect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
 
     for dy in 0..height {
         let is_thumb = dy >= thumb_start && dy < thumb_start + thumb_len;
@@ -260,7 +260,7 @@ pub(crate) fn render_vscrollbar_half_block(
     let clip = clip_rect
         .map(ClipBounds::from_rrect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
     let half_draw = HalfBlockCellDraw {
         thumb_style,
         clip: &clip,
@@ -425,7 +425,7 @@ pub(crate) fn render_integrated_scrollbar_with_metrics(
     let clip = clip_rect
         .map(ClipBounds::from_rrect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
 
     for dy in 0..height {
         let is_thumb = dy >= thumb_start && dy < thumb_start + thumb_len;
@@ -510,7 +510,7 @@ pub(crate) fn render_integrated_vscrollbar_half_block(
     let clip = clip_rect
         .map(ClipBounds::from_rrect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
     let half_draw = HalfBlockCellDraw {
         thumb_style,
         clip: &clip,
@@ -664,7 +664,7 @@ pub(crate) fn render_hscrollbar_with_metrics(
             .clip_rect
             .map(ClipBounds::from_rrect)
             .unwrap_or_else(ClipBounds::unbounded);
-        let buf_bounds = ClipBounds::from_rrect(buf.area);
+        let buf_bounds = ClipBounds::from_rrect(buf.area());
 
         for dx in 0..width {
             let is_thumb = dx >= thumb_start && dx < thumb_start + thumb_len;
@@ -726,7 +726,7 @@ fn render_hscrollbar_half_block(
     let clip = clip_rect
         .map(ClipBounds::from_rrect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
     let half_draw = HalfBlockCellDraw {
         thumb_style,
         clip: &clip,
@@ -838,7 +838,7 @@ pub(crate) fn render_integrated_hscrollbar(
         let clip = clip_rect
             .map(ClipBounds::from_rrect)
             .unwrap_or_else(ClipBounds::unbounded);
-        let buf_bounds = ClipBounds::from_rrect(buf.area);
+        let buf_bounds = ClipBounds::from_rrect(buf.area());
 
         for dx in 0..width {
             let is_thumb = dx >= thumb_start && dx < thumb_start + thumb_len;
@@ -924,7 +924,7 @@ fn render_integrated_hscrollbar_half_block(
     let clip = clip_rect
         .map(ClipBounds::from_rrect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
     let half_draw = HalfBlockCellDraw {
         thumb_style,
         clip: &clip,

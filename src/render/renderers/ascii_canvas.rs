@@ -27,7 +27,7 @@ pub(crate) fn render_ascii_canvas(
     let clip = clip_rect
         .map(ClipBounds::from_rect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(f.buffer_mut().area);
+    let buf_bounds = ClipBounds::from_rrect(f.buffer_mut().area());
 
     if let Some(bg) = background {
         let rrect = to_buffer_rect(rect);
@@ -387,7 +387,7 @@ mod tests {
                 assert_eq!(row(&buf), expected);
                 draw_cell_clipped(&mut buf, 1, 0, "x", Default::default(), None);
                 buf.set_string(3, 0, "y", Default::default());
-                buf.normalize(buf.area);
+                buf.normalize(buf.area());
                 assert_eq!(row(&buf), if w == 4 { " x y" } else { " x-y" });
             }
         }

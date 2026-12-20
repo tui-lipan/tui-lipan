@@ -730,14 +730,14 @@ mod tests {
     const CAP_BEHIND: Color = Color::Rgb(0x0e, 0x0e, 0x0e);
 
     fn row(buffer: &Buffer) -> String {
-        (0..buffer.area.width)
+        (0..buffer.area().width)
             .map(|x| buffer[(x, 0)].symbol().to_owned())
             .collect()
     }
 
     fn has_caps(buffer: &Buffer) -> bool {
         let (left, right) = CapStyle::Round.chars().expect("round caps");
-        let last = buffer.area.width - 1;
+        let last = buffer.area().width - 1;
         buffer[(0, 0)].symbol() == left.to_string()
             && buffer[(last, 0)].symbol() == right.to_string()
     }

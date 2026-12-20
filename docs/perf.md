@@ -646,7 +646,8 @@ a streamed update, cache miss, width change, reorder, or far scroll jump. Call
 `capture_frame()` when the benchmark should include backend painting.
 For repeated captures, `capture_frame_into(&mut frame)` reuses the cell strings.
 The `render_frame` benchmark measures both paths alongside hosted rendering,
-ANSI encoding and recording. In `document_view_wrap`, alternating between two
+ANSI encoding and recording. The [row study](rendering/experiments/row-reuse.md)
+separates painting into recycled storage from detecting changed cells. In `document_view_wrap`, alternating between two
 widths measures cache reuse. The resize sweeps measure fresh wrapping.
 
 Use a separate PTY/process harness for startup, ready-frame latency, aggregate

@@ -164,7 +164,7 @@ impl<C: Component> AppRunner<C> {
             }
 
             terminal.insert_before(height, |buf| {
-                Paragraph::new(wrapped_lines).render(buf.area, buf);
+                Paragraph::new(wrapped_lines).render(buf.area(), buf);
             })?;
         }
 
@@ -234,7 +234,7 @@ impl<C: Component> AppRunner<C> {
         let scratch = self
             .inline_commit_scratch
             .get_or_insert_with(|| crate::render::buffer::Buffer::empty(area));
-        if scratch.area != area {
+        if scratch.area() != area {
             scratch.resize(area);
         }
         scratch.reset();
@@ -253,7 +253,7 @@ impl<C: Component> AppRunner<C> {
         let Some(rendered) = self.render_inline_element_commit_buffer(width, element) else {
             return Ok(());
         };
-        let height = rendered.area.height;
+        let height = rendered.area().height;
 
         terminal.insert_before(height, |buf| {
             for y in 0..height {

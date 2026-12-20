@@ -11,6 +11,12 @@ For application code, see [choosing an update](../perf.md#choose-the-smallest-up
 The [terminal experiments](../terminal/README.md) cover the other direction,
 where the `Terminal` widget consumes a child program's output.
 
+The [row reuse investigation](experiments/row-reuse.md) explains why
+alternating labels rebuilt matching cells and how we tested the independent
+[renderer](https://github.com/tui-lipan/lipan-render). Its
+[qualification report](https://github.com/tui-lipan/lipan-render/tree/main/docs/results)
+includes the new grid and application runs.
+
 ## Experiment logs
 
 1. [From Ratatui to native cells](experiments/foundation.md) follows the

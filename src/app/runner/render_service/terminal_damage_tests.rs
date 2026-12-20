@@ -670,8 +670,8 @@ fn full_paint(
 }
 
 fn changed_cells(before: &Buffer, after: &Buffer) -> Vec<(u16, u16)> {
-    (before.area.y..before.area.bottom())
-        .flat_map(|y| (before.area.x..before.area.right()).map(move |x| (x, y)))
+    (before.area().y..before.area().bottom())
+        .flat_map(|y| (before.area().x..before.area().right()).map(move |x| (x, y)))
         .filter(|&(x, y)| before[(x, y)] != after[(x, y)])
         .collect()
 }
@@ -694,9 +694,9 @@ fn assert_host_matches(host: &Buffer, expected: &Buffer, what: &str) {
 }
 
 fn assert_same(actual: &Buffer, expected: &Buffer, what: &str) {
-    assert_eq!(actual.area, expected.area, "{what}: geometry differs");
-    for y in expected.area.y..expected.area.bottom() {
-        for x in expected.area.x..expected.area.right() {
+    assert_eq!(actual.area(), expected.area(), "{what}: geometry differs");
+    for y in expected.area().y..expected.area().bottom() {
+        for x in expected.area().x..expected.area().right() {
             assert_eq!(
                 actual[(x, y)],
                 expected[(x, y)],

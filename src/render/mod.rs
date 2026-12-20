@@ -1,14 +1,10 @@
 //! Shared cell painting. Only presenters interact with a display.
-pub(crate) mod buffer;
+pub(crate) use lipan_render::{Frame, buffer, layout, style, text};
+#[cfg(test)]
+mod buffer_tests;
 pub(crate) mod columns;
-mod frame;
-pub(crate) mod layout;
 pub(crate) mod primitives;
-pub(crate) mod style;
 pub(crate) mod symbols;
-pub(crate) mod text;
-
-pub(crate) use frame::Frame;
 
 pub(crate) mod capture_render;
 pub(crate) mod common;

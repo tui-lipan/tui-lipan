@@ -43,14 +43,12 @@ pub(crate) fn is_box_drawing_symbol(symbol: &str) -> bool {
     box_char(symbol).is_some()
 }
 
-impl Cell {
-    pub(crate) fn merge_symbol(&mut self, symbol: &str, mode: BorderMergeMode) {
-        if let (Some(old), Some(new)) = (box_char(self.symbol()), box_char(symbol)) {
-            let merged = junction(old, new, mode);
-            self.set_symbol_width(merged.encode_utf8(&mut [0; 4]), 1);
-        } else {
-            self.set_symbol(symbol);
-        }
+pub(crate) fn merge_symbol(cell: &mut Cell, symbol: &str, mode: BorderMergeMode) {
+    if let (Some(old), Some(new)) = (box_char(cell.symbol()), box_char(symbol)) {
+        let merged = junction(old, new, mode);
+        cell.set_symbol_width(merged.encode_utf8(&mut [0; 4]), 1);
+    } else {
+        cell.set_symbol(symbol);
     }
 }
 
@@ -165,7 +163,7 @@ mod tests {
             ] {
                 let mut cell = Cell::default();
                 cell.set_symbol(old);
-                cell.merge_symbol(new, mode);
+                merge_symbol(&mut cell, new, mode);
                 assert_eq!(
                     cell.symbol(),
                     expected,

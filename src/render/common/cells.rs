@@ -193,7 +193,7 @@ pub(crate) fn draw_cell_clipped(
     let clip = clip_rect
         .map(ClipBounds::from_rect)
         .unwrap_or_else(ClipBounds::unbounded);
-    let buf_bounds = ClipBounds::from_rrect(buf.area);
+    let buf_bounds = ClipBounds::from_rrect(buf.area());
 
     draw_cell(
         buf,

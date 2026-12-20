@@ -67,8 +67,10 @@ for integration options.
 
 ## Rendering performance
 
-The native renderer and these speed improvements are planned for the upcoming
-**tui-lipan 0.56.0** release.
+[lipan-render](https://github.com/tui-lipan/lipan-render) provides the grid,
+damage comparison and output runs. Use it independently for headless painting
+or ANSI output. See the [row reuse investigation](docs/rendering/experiments/row-reuse.md)
+for the current renderer. The comparisons below describe the earlier 0.56 work.
 
 In a 20-item list, the development build moved the selection **3.92× faster**
 than v0.55.0 under rapid input (38.38 → 9.79 µs per key) and sent **68% fewer

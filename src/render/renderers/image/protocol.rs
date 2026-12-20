@@ -172,7 +172,7 @@ impl EncodedProtocol {
                 for y in 0..size.height.min(area.height) {
                     for x in 0..size.width.min(area.width) {
                         let (col, row) = (area.x + x, area.y + y);
-                        if buffer.area.contains((col, row).into()) {
+                        if buffer.area().contains((col, row).into()) {
                             if (x, y) == (0, 0) {
                                 buffer.stage_graphic(col, row, Arc::clone(upload), false);
                             } else {
@@ -254,7 +254,7 @@ pub(super) fn block(upper: Rgb<u8>, lower: Rgb<u8>) -> (char, Color, Color) {
 
 fn paint_raster(buffer: &mut Buffer, area: Rect, size: Size, escape: &Arc<String>) {
     let raster = Rect::new(area.x, area.y, size.width, size.height);
-    if raster.intersection(area).intersection(buffer.area) != raster {
+    if raster.intersection(area).intersection(buffer.area()) != raster {
         // A single escape cannot be clipped. The caller must encode the visible crop.
         return;
     }

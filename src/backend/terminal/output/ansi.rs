@@ -4,32 +4,8 @@ use std::sync::LazyLock;
 
 use crate::render::buffer::Cell;
 use crate::render::style::{Color, Modifier};
-use crate::style::ansi::{append_components, modifier_sequences};
-
-pub(super) fn set_modifiers(out: &mut impl Write, old: Modifier, new: Modifier) -> io::Result<()> {
-    let removed = old - new;
-    let mut added = new - old;
-    // SGR 22 cancels both bold and dim, and SGR 25 cancels both blink modes.
-    // Reapply the surviving member of either pair after clearing it.
-    for (group, off) in [
-        (Modifier::BOLD | Modifier::DIM, "\x1b[22m"),
-        (Modifier::ITALIC, "\x1b[23m"),
-        (Modifier::UNDERLINED, "\x1b[24m"),
-        (Modifier::SLOW_BLINK | Modifier::RAPID_BLINK, "\x1b[25m"),
-        (Modifier::REVERSED, "\x1b[27m"),
-        (Modifier::HIDDEN, "\x1b[28m"),
-        (Modifier::CROSSED_OUT, "\x1b[29m"),
-    ] {
-        if removed.intersects(group) {
-            out.write_all(off.as_bytes())?;
-            added |= new & group;
-        }
-    }
-    for sequence in modifier_sequences(added) {
-        out.write_all(sequence.as_bytes())?;
-    }
-    Ok(())
-}
+use lipan_render::sgr::append_components;
+pub(super) use lipan_render::sgr::{move_to, rgb_prefix, set_modifiers};
 
 pub(super) static NO_COLOR: LazyLock<bool> =
     LazyLock::new(|| std::env::var("NO_COLOR").is_ok_and(|s| !s.is_empty()));
@@ -126,51 +102,6 @@ pub(crate) fn reset_style(out: &mut impl Write) -> io::Result<()> {
     })
 }
 
-// Write back to front so a cursor or repeat command takes one write.
-fn number(dst: &mut [u8], mut n: u32) -> usize {
-    let mut i = dst.len();
-    loop {
-        i -= 1;
-        dst[i] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            return i;
-        }
-    }
-}
-
-#[inline(never)]
-pub(super) fn move_to(
-    out: &mut impl Write,
-    x: u16,
-    y: u16,
-    from: Option<(u16, u16)>,
-) -> io::Result<()> {
-    let mut seq = *b"\x1b[65536;65536H";
-    let mut i = seq.len() - 1;
-    if let Some((col, row)) = from {
-        if row == y && col < x {
-            seq[i] = b'C';
-            let gap = x - col;
-            if gap > 1 {
-                i = number(&mut seq[..i], u32::from(gap));
-            }
-            seq[i - 2..i].copy_from_slice(b"\x1b[");
-            return out.write_all(&seq[i - 2..]);
-        }
-        if x == 0 && row.checked_add(1) == Some(y) {
-            return out.write_all(b"\x1b[E");
-        }
-    }
-    if x > 0 {
-        i = number(&mut seq[..i], u32::from(x) + 1) - 1;
-        seq[i] = b';';
-    }
-    i = number(&mut seq[..i], u32::from(y) + 1) - 2;
-    seq[i..i + 2].copy_from_slice(b"\x1b[");
-    out.write_all(&seq[i..])
-}
-
 // Generic xterm and multiplexer names do not guarantee REP support.
 // Only check the host once, and only for compressible printable ASCII.
 #[inline(never)]
@@ -183,31 +114,8 @@ pub(super) fn repeat(out: &mut impl Write, bytes: &[u8], prefix: usize) -> io::R
         )
     }) && bytes[prefix..].iter().all(|b| *b == bytes[prefix])
     {
-        let mut seq = *b"\x1b[511b";
-        let i = number(&mut seq[..5], (bytes.len() - prefix - 1) as u32) - 2;
-        seq[i..i + 2].copy_from_slice(b"\x1b[");
         out.write_all(&bytes[..=prefix])?;
-        return out.write_all(&seq[i..]);
+        return lipan_render::sgr::repeat_last(out, (bytes.len() - prefix - 1) as u16);
     }
     out.write_all(bytes)
-}
-
-// Emit a foreground gradient with its text when no underline change intervenes.
-#[inline]
-pub(super) fn rgb_prefix(
-    bytes: &mut [u8],
-    old: (Color, Color),
-    new: (Color, Color),
-) -> Option<usize> {
-    if old.1 == new.1
-        && let Color::Rgb(r, g, b) = new.0
-        && !*NO_COLOR
-    {
-        bytes[..6].copy_from_slice(b"\x1b[38;2");
-        let end = 6 + append_components(&mut bytes[6..], [r, g, b]);
-        bytes[end] = b'm';
-        Some(end + 1)
-    } else {
-        None
-    }
 }

@@ -208,7 +208,8 @@ After implementation:
 At each release, remove shipped items from [ROADMAP.md](ROADMAP.md).
 Keep migration steps and completed work in [GitHub Releases](https://github.com/tui-lipan/tui-lipan/releases).
 
-[lipan-vt](https://github.com/tui-lipan/lipan-vt) releases independently.
+[lipan-render](https://github.com/tui-lipan/lipan-render) and
+[lipan-vt](https://github.com/tui-lipan/lipan-vt) release independently.
 Pin the exact published version in Cargo.toml. Use a local Cargo patch in
 a scratch workspace when testing a candidate before publication.
 The framework release workflow only publishes the macro and framework.

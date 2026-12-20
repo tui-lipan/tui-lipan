@@ -74,7 +74,7 @@ impl<C: Component> AppRunner<C> {
         }
 
         let snapshot = self.presentation.frame.as_ref()?;
-        if snapshot.area != frame_area {
+        if snapshot.area() != frame_area {
             return None;
         }
 

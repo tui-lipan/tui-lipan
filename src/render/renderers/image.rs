@@ -543,7 +543,7 @@ fn record_capture_image(
     let mut underlays = vec![None; usize::from(area.width) * usize::from(area.height)];
     let mut symbols = vec![String::new(); underlays.len()];
     let buffer = f.buffer_mut();
-    let visible = area.intersection(buffer.area);
+    let visible = area.intersection(buffer.area());
     let holes = paint.combined_occlusions().into_owned();
     for y in visible.top()..visible.bottom() {
         for x in uncovered_x_spans(visible.left(), visible.right(), y, &holes)

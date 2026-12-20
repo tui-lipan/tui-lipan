@@ -14,21 +14,7 @@ use super::color::Color;
 use super::text::{RowStylePolicy, Span};
 use super::theme::Style;
 
-/// Single, unambiguous two-column letters. Leave clusters, emoji and
-/// variation selectors to explicit cursor positioning.
-pub(crate) fn is_cjk_double_width(symbol: &str) -> bool {
-    symbol.len() == 3
-        && matches!(
-            symbol.chars().next(),
-            Some(
-                'ぁ'..='ゖ'
-                | 'ァ'..='ヺ'
-                | '\u{3400}'..='\u{4dbf}'
-                | '\u{4e00}'..='\u{9fff}'
-                | '가'..='힣',
-            )
-        )
-}
+pub(crate) use lipan_render::buffer::is_cjk_double_width;
 
 /// Parse an ANSI-escaped string into a list of styled spans.
 ///
@@ -400,36 +386,7 @@ pub fn write_underline_color_sgr(out: &mut String, color: Color) {
     write_color_sgr(out, color, 58, &[]);
 }
 
-/// Append semicolon-prefixed color components to an SGR sequence.
-/// Reserve four bytes per component. Only the returned prefix is significant.
-#[inline]
-pub(crate) fn append_components<const N: usize>(dst: &mut [u8], components: [u8; N]) -> usize {
-    // Every component fits in one four-byte store. Subsequent components or
-    // the SGR terminator overwrite any padding after the significant digits.
-    static DECIMAL: [([u8; 4], u8); 256] = {
-        let mut table = [([0; 4], 0); 256];
-        let mut i = 0;
-        while i < 256 {
-            let v = i as u8;
-            let ones = b'0' + v % 10;
-            let tens = b'0' + v / 10 % 10;
-            table[i] = match v {
-                0..=9 => ([b';', ones, 0, 0], 2),
-                10..=99 => ([b';', tens, ones, 0], 3),
-                _ => ([b';', b'0' + v / 100, tens, ones], 4),
-            };
-            i += 1;
-        }
-        table
-    };
-    let mut len = 0;
-    for value in components {
-        let (digits, count) = DECIMAL[usize::from(value)];
-        dst[len..len + 4].copy_from_slice(&digits);
-        len += usize::from(count);
-    }
-    len
-}
+pub(crate) use lipan_render::sgr::{append_components, modifier_sequences};
 
 fn write_color_sgr(out: &mut String, color: Color, channel: u8, named: &[&str]) {
     use std::fmt::Write;
@@ -453,24 +410,6 @@ fn write_color_sgr(out: &mut String, color: Color, channel: u8, named: &[&str]) 
             }
         }
     }
-}
-
-/// Apply attributes in SGR order, both after a capture reset and after a terminal delta.
-pub(crate) fn modifier_sequences(flags: Modifier) -> impl Iterator<Item = &'static str> {
-    const SEQUENCES: &[(Modifier, &str)] = &[
-        (Modifier::BOLD, "\x1b[1m"),
-        (Modifier::DIM, "\x1b[2m"),
-        (Modifier::ITALIC, "\x1b[3m"),
-        (Modifier::UNDERLINED, "\x1b[4m"),
-        (Modifier::SLOW_BLINK, "\x1b[5m"),
-        (Modifier::RAPID_BLINK, "\x1b[6m"),
-        (Modifier::REVERSED, "\x1b[7m"),
-        (Modifier::HIDDEN, "\x1b[8m"),
-        (Modifier::CROSSED_OUT, "\x1b[9m"),
-    ];
-    SEQUENCES
-        .iter()
-        .filter_map(move |&(flag, sgr)| flags.contains(flag).then_some(sgr))
 }
 
 /// Write text-modifier SGR codes into `out`.

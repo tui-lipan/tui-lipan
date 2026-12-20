@@ -112,35 +112,7 @@ impl CellModifiers {
     }
 }
 
-/// Shape of an underline, as `SGR 4:n` selects it.
-///
-/// Widgets draw [`Self::Single`]; a terminal pane keeps what its program asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum UnderlineStyle {
-    /// One straight line (`SGR 4`).
-    Single,
-    /// Two straight lines (`SGR 4:2`).
-    Double,
-    /// A wavy line (`SGR 4:3`).
-    Curly,
-    /// A dotted line (`SGR 4:4`).
-    Dotted,
-    /// A dashed line (`SGR 4:5`).
-    Dashed,
-}
-
-impl UnderlineStyle {
-    /// The `SGR 4:n` sub-parameter, or `None` for plain `SGR 4`.
-    fn sgr_subparam(self) -> Option<u8> {
-        match self {
-            Self::Single => None,
-            Self::Double => Some(2),
-            Self::Curly => Some(3),
-            Self::Dotted => Some(4),
-            Self::Dashed => Some(5),
-        }
-    }
-}
+pub use lipan_render::UnderlineStyle;
 
 /// Shape of a captured cursor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -605,7 +577,11 @@ impl CapturedFrame {
                 if span == 2 && !can_chain {
                     out.push_str("\x1b[2X");
                 }
-                out.push_str(glyph);
+                if let [byte] = glyph.as_bytes() {
+                    out.push(char::from(*byte));
+                } else {
+                    out.push_str(glyph);
+                }
                 contiguous = can_chain;
                 x += span;
             }

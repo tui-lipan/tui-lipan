@@ -1,0 +1,132 @@
+diff --git a/src/app/presentation.rs b/src/app/presentation.rs
+index d80253f7..1a9d9867 100644
+--- a/src/app/presentation.rs
++++ b/src/app/presentation.rs
+@@ -159,6 +159,11 @@ impl RetainedFrame {
+     /// A hosted full paint owns its scratch storage. Compare the edges of
+     /// each changed row, then exchange the two grids without copying cells.
+     fn exchange(&mut self, painted: &mut Buffer) {
++        println!(
++            "exchange\t{:p}\t{:p}",
++            self.cells.as_slice().as_ptr(),
++            painted.as_slice().as_ptr()
++        );
+         painted.discard_output();
+         let area = self.cells.area;
+         if area != painted.area {
+@@ -169,6 +174,11 @@ impl RetainedFrame {
+             let new = painted.as_slice().chunks_exact(width);
+             for (row, (old, new)) in old.zip(new).enumerate() {
+                 let shared = self.cells.shared_run(painted, row);
++                if shared.is_empty() {
++                    println!("scan");
++                } else {
++                    println!("shared");
++                }
+                 let changed = changed_around_run(old, new, shared);
+                 #[cfg(test)]
+                 assert_eq!(changed, changed_columns(old, new), "damage on row {row}");
+diff --git a/src/render/buffer.rs b/src/render/buffer.rs
+index 58939c84..baa94372 100644
+--- a/src/render/buffer.rs
++++ b/src/render/buffer.rs
+@@ -1218,41 +1218,65 @@ impl Buffer {
+     /// Reuse a blank suffix and any matching label on a recycled row.
+     pub(super) fn reuse_ascii_row(&mut self, y: u16, text: &str, base: Style, ink: Style) -> bool {
+         let row = usize::from(y - self.area.y);
++        let width = usize::from(self.area.width);
++        let identical = self.content[row * width..(row + 1) * width]
++            .iter()
++            .enumerate()
++            .all(|(i, cell)| {
++                let expected = if let Some(byte) = text.as_bytes().get(i) {
++                    Cell::styled_ascii(*byte, base.patch(ink))
++                } else {
++                    Cell::styled_ascii(b' ', base)
++                };
++                *cell == expected
++            });
++        if identical {
++            println!("identical");
++        }
+         let Some(tracked) = self.rows.get_mut(row) else {
++            println!("untracked");
+             return false;
+         };
+-        let width = usize::from(self.area.width);
+         let run = &tracked.uniform;
+         let split = usize::from(run.start);
+         if run.end != self.area.width || split >= width || text.len() > width {
++            println!("range");
+             return false;
+         }
+         let start = row * width;
+         let bytes = &mut self.ascii[start..start + width];
+         let resolved = base.patch(ink);
+-        if !self.content[start + split].same_attributes(&Cell::styled_ascii(b' ', base))
+-            || (!tracked.padded
+-                && !bytes[text.len().max(split)..]
+-                    .iter()
+-                    .fold(true, |ok, &b| ok & (b == b' ')))
++        if !self.content[start + split].same_attributes(&Cell::styled_ascii(b' ', base)) {
++            println!("base");
++            return false;
++        }
++        if !tracked.padded
++            && !bytes[text.len().max(split)..]
++                .iter()
++                .fold(true, |ok, &b| ok & (b == b' '))
+         {
++            println!("suffix");
+             return false;
+         }
+         if split == 0 && (text.is_empty() || resolved == base) && bytes.starts_with(text.as_bytes())
+         {
++            println!("reuse");
+             self.clear_output(self.area.x, y, width);
+             return true;
+         }
+         if split != text.len() {
++            println!("split");
+             return false;
+         }
+         if tracked.padded
+             && bytes.starts_with(text.as_bytes())
+             && self.content[start].same_attributes(&Cell::styled_ascii(b' ', resolved))
+         {
++            println!("reuse");
+             self.clear_output(self.area.x, y, width);
+             return true;
+         }
++        println!("prefix");
+         bytes[..split].copy_from_slice(text.as_bytes());
+         tracked.padded = split > 0;
+         self.clear_output(self.area.x, y, width);
+@@ -1273,6 +1297,7 @@ impl Buffer {
+         base: Style,
+         spans: impl IntoIterator<Item = Span<'a>>,
+     ) {
++        println!("replace");
+         debug_assert_eq!(area.height, 1);
+         debug_assert_eq!(area.intersection(self.area), area);
+         self.invalidate_columns(area.x, area.y, area.width);
+diff --git a/src/render/frame.rs b/src/render/frame.rs
+index d8bf9e08..f8ecf76a 100644
+--- a/src/render/frame.rs
++++ b/src/render/frame.rs
+@@ -131,6 +131,7 @@ impl<'a> Frame<'a> {
+     /// A left-aligned label can initialize the next untouched row in one
+     /// pass. The tail still gets the pending background, even outside the label.
+     pub(super) fn write_ascii(&mut self, x: u16, y: u16, text: &str, style: Style) {
++        println!("ascii");
+         let bounds = self.area();
+         if x == bounds.x && y < bounds.bottom() {
+             let base = match self.background {
+@@ -151,6 +152,7 @@ impl<'a> Frame<'a> {
+                 return;
+             }
+         }
++        println!("partial");
+         self.buffer_for_rows(Rect::new(x, y, text.len() as u16, 1))
+             .put_run(x, y, TextRun::Ascii(text.as_bytes()), style);
+     }

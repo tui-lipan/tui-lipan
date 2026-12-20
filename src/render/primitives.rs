@@ -8,9 +8,7 @@ use super::style::{Color, Style};
 use super::text::{Line, Text};
 use crate::style::BorderStyle;
 
-pub(crate) trait Widget {
-    fn render(self, area: Rect, buf: &mut Buffer);
-}
+pub(crate) use lipan_render::Widget;
 
 pub(crate) struct Clear;
 
@@ -65,7 +63,7 @@ impl<'a> Block<'a> {
 
 impl Widget for Block<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let area = area.intersection(buf.area);
+        let area = area.intersection(buf.area());
         if area.is_empty() {
             return;
         }
@@ -164,7 +162,7 @@ impl<'a> Paragraph<'a> {
 
 impl Widget for Paragraph<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let area = area.intersection(buf.area);
+        let area = area.intersection(buf.area());
         if area.is_empty() {
             return;
         }
@@ -258,11 +256,11 @@ mod tests {
     #[test]
     fn overlay_border_replaces_a_wide_glyph_crossing_its_left_edge() {
         let mut buf = Buffer::empty(Rect::new(0, 0, 4, 1));
-        Paragraph::new("界ab").render(buf.area, &mut buf);
+        Paragraph::new("界ab").render(buf.area(), &mut buf);
         Block::default()
             .borders(Borders::LEFT, BorderStyle::Plain)
             .render(Rect::new(1, 0, 3, 1), &mut buf);
-        buf.normalize(buf.area);
+        buf.normalize(buf.area());
 
         let line: String = (0..4).map(|x| buf[(x, 0)].symbol()).collect();
         assert_eq!(line, " │ab");
@@ -271,7 +269,7 @@ mod tests {
     #[test]
     fn voiced_kana_leave_room_for_the_following_character() {
         let mut buf = Buffer::empty(Rect::new(0, 0, 3, 1));
-        Paragraph::new("ﾊﾞX").render(buf.area, &mut buf);
+        Paragraph::new("ﾊﾞX").render(buf.area(), &mut buf);
         assert_eq!(buf[(0, 0)].symbol(), "ﾊﾞ");
         assert_eq!(buf[(2, 0)].symbol(), "X");
     }
@@ -287,7 +285,7 @@ mod tests {
         buf[(7, 1)].set_char('.');
         Paragraph::new(line)
             .scroll((0, 1))
-            .render(buf.area, &mut buf);
+            .render(buf.area(), &mut buf);
 
         assert_eq!(buf[(4, 1)].symbol(), "界");
         assert_eq!(buf[(5, 1)].width(), 0);
