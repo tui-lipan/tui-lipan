@@ -430,6 +430,14 @@ struct TerminalRowPaint<'a> {
     pane: NodeId,
 }
 
+impl TerminalRowPaint<'_> {
+    fn hyperlink(&self, uri: std::sync::Arc<str>) -> Hyperlink {
+        // A recycled node index represents a different link owner.
+        let scope = (u64::from(self.pane.generation) << 32) | u64::from(self.pane.index);
+        Hyperlink::new(scope, uri)
+    }
+}
+
 /// Paint `rows` of terminal content into `area`, which is the region those rows occupy.
 ///
 /// The caller owns the mapping from content rows to screen rows, because the full path wants the
@@ -596,10 +604,7 @@ fn paint_row_extras(
             buf,
             area.y,
             columns(link.start_col, link.end_col),
-            Hyperlink::new(
-                (u64::from(paint.pane.generation) << 32) | u64::from(paint.pane.index),
-                link.uri.clone(),
-            ),
+            paint.hyperlink(link.uri.clone()),
         );
     }
 }
@@ -1615,10 +1620,7 @@ fn paint_terminal_overscan_row(
                 buf,
                 row_area.y,
                 (row_area.x + start as u16)..(row_area.x + end as u16),
-                Hyperlink::new(
-                    (u64::from(paint.pane.generation) << 32) | u64::from(paint.pane.index),
-                    link.uri.clone(),
-                ),
+                paint.hyperlink(link.uri.clone()),
             );
         }
     }

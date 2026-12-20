@@ -264,9 +264,12 @@ type; the conventions above are the load-bearing invariant.
 ## Rendering
 
 The [shared renderer](design/native-renderer.md) walks realized `NodeKind` values
-in `src/render/tree/`. Widget renderers paint directly into a clipped cell grid.
-The terminal presenter in `src/backend/terminal/` handles viewport placement,
-cell differences and output encoding. The terminal guard owns raw mode, alternate
+in `src/render/tree/`. Widget renderers paint into a clipped
+[lipan-render](https://github.com/tui-lipan/lipan-render) grid. Its cells,
+painting pass and damage helpers stay behind the framework's existing APIs.
+The terminal presenter in `src/backend/terminal/` uses the library's
+changed-cell iterator and output runs. It owns viewport placement, console
+policy, trusted graphics and flushing. The terminal guard owns raw mode, alternate
 screen, mouse capture, keyboard negotiation and panic-safe restoration.
 On Unix the presenter writes VT sequences directly and `unix_input::tty`
 holds the original termios settings and descriptor until restoration. On

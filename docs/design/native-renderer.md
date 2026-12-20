@@ -4,6 +4,13 @@ The component tree, layout and focus rules stay the same. A widget paints into a
 without opening a terminal or talking to a GPU. A host may add detail to the same content.
 Each enhancement needs a cell fallback that works in text capture.
 
+The [independent renderer](https://github.com/tui-lipan/lipan-render)
+owns cell storage, glyph occupancy, paint operations and row comparisons.
+The framework owns widget traversal and invalidation. It maps a link's
+pane generation and index to an opaque scope and re-exports resolved colors,
+underline styles and host hyperlinks through their existing public paths.
+Keep presenter policy and acknowledgement in the host.
+
 ## Contracts
 
 - A resolved color is a `TerminalColor`. Resolve alpha, backdrop and transparent paint against the
