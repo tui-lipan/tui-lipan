@@ -17,7 +17,8 @@ use the focused docs:
 
 ## Design Goals
 
-tui-lipan is a component-based TUI framework with a React/Elm-like runtime model:
+tui-lipan shares one component model across terminal, desktop, browser and
+headless hosts. Its runtime draws on React and Elm.
 
 - User code defines `Component`s with typed `Message`, `Properties`, and `State`.
 - `view()` returns a declarative `Element` tree.

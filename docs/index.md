@@ -1,7 +1,13 @@
 # tui-lipan Documentation
 
-Welcome to the documentation for **tui-lipan** - an opinionated, component-based
-TUI framework for Rust.
+**tui-lipan** is a cross-platform, component-based Rust framework for terminal
+and native desktop applications.
+
+Build a UI from widgets and update it with typed messages. The same components
+can run in a terminal, a [native desktop window](https://github.com/tui-lipan/tui-lipan-desktop),
+a [browser](./web-backend.md), or a [headless test](./testing.md).
+
+[Try the live demos on tui-lipan.dev →](https://tui-lipan.dev/#/showcase)
 
 This site follows the latest published release. For unreleased changes, see the
 [development documentation](https://github.com/tui-lipan/tui-lipan/tree/main/docs).
@@ -26,7 +32,7 @@ This site follows the latest published release. For unreleased changes, see the
 
 | Where | What you'll find there |
 |-------|------------------------|
-| [tui-lipan.dev](https://tui-lipan.dev) | Landing page, install snippet, hero examples |
+| [tui-lipan.dev](https://tui-lipan.dev) | Interactive demos, example apps and benchmarks |
 | [docs.rs/tui-lipan](https://docs.rs/tui-lipan) | Auto-generated rustdoc API reference |
 | [github.com/tui-lipan/tui-lipan](https://github.com/tui-lipan/tui-lipan) | Source code, issues, releases |
 | [github.com/tui-lipan/tui-lipan/tree/main/examples](https://github.com/tui-lipan/tui-lipan/tree/main/examples) | Runnable demos |

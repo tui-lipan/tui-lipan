@@ -1,14 +1,19 @@
 <div align="center">
 
-<img src="assets/tui-lipan-logo-animated.gif" alt="tui-lipan" width="720" />
+<a href="https://tui-lipan.dev"><img src="assets/tui-lipan-logo-animated.gif" alt="Visit tui-lipan.dev" width="720" /></a>
 
 # tui-lipan
 
-**Opinionated, component-based TUI framework for Rust.**
+**A cross-platform, component-based Rust framework for terminal and native desktop applications.**
 
-Write components and messages like in Elm or React. tui-lipan handles layout,
-focus, mouse, overlays, animation, and rendering, so a polished terminal app
-does not have to be a fight.
+Build your UI from widgets and update it with typed messages. Run the same
+components in a terminal, a desktop window, or a browser. Test them headlessly.
+
+**[Explore tui-lipan.dev](https://tui-lipan.dev)** · **[Try the live demos →](https://tui-lipan.dev/#/showcase)**<br>
+[Documentation](https://docs.tui-lipan.dev) ·
+[Examples](examples/) ·
+[Roadmap](ROADMAP.md) ·
+[Releases](https://github.com/tui-lipan/tui-lipan/releases)
 
 [![Crates.io](https://img.shields.io/crates/v/tui-lipan.svg)](https://crates.io/crates/tui-lipan)
 [![docs.rs](https://img.shields.io/docsrs/tui-lipan)](https://docs.rs/tui-lipan)
@@ -18,16 +23,10 @@ does not have to be a fight.
 [![MSRV](https://img.shields.io/badge/MSRV-1.96-blue)](CONTRIBUTING.md)
 [![Sponsor](https://img.shields.io/github/sponsors/Razuer?logo=githubsponsors&label=sponsor)](https://github.com/sponsors/Razuer)
 
-[Website](https://tui-lipan.dev) ·
-[Documentation](https://docs.tui-lipan.dev) ·
-[Examples](examples/) ·
-[Roadmap](ROADMAP.md) ·
-[Releases](https://github.com/tui-lipan/tui-lipan/releases)
-
 </div>
 
 <p align="center">
-  <img src="assets/showcase/reel.gif" alt="A reel of tui-lipan examples: a tiling window manager with a floating window, live theme switching, a lazygit-style git client, diagrams, CRT and palette effects, an animated dot field, a process monitor, and a diff viewer" width="960" />
+  <a href="https://tui-lipan.dev/#/showcase"><img src="assets/showcase/reel.gif" alt="Try the live demos. The reel shows a tiling window manager, theme switching, a Git client, diagrams, visual effects, a process monitor and a diff viewer." width="960" /></a>
   <br />
   <sub>Every clip is a runnable example in <a href="examples/"><code>examples/</code></a>,
   recorded headlessly by tui-lipan itself (<a href="docs/testing.md#terminal-recordings"><code>TUI_LIPAN_RECORD</code></a>).</sub>
@@ -35,35 +34,32 @@ does not have to be a fight.
 
 ---
 
+## Where your app runs
+
+| Target | How it works |
+|---|---|
+| Terminal | Run full-screen, [inline below the prompt](docs/inline-mode.md), or [over SSH](docs/hosting.md#openssh-forced-command). |
+| Native desktop | Open a GPU-accelerated window on Linux, macOS or Windows with [tui-lipan-desktop](https://github.com/tui-lipan/tui-lipan-desktop). No terminal required. |
+| Browser | Compile to WebAssembly and render through [xterm.js](docs/web-backend.md). [Try it in your browser](https://tui-lipan.dev/#/showcase). |
+| Headless | [Test components](docs/testing.md), capture Markdown, JSON or PNG, and let [agents drive an app](#agents-can-see-the-tui) over a control socket. |
+
 ## What you get
 
-- **Components** with typed `Message`, `Properties`, and `State`; `view()` returns
-  a declarative `Element` tree and the runtime reconciles it.
-- **Flexbox-inspired layout**: stacks, grids, frames with titled borders, splitters,
-  scroll views. lazygit-style panel chrome out of the box.
-- **Mouse and focus everywhere**: precise hit-testing, hover, drag, focus scopes,
-  tab order, and key bubbling from the focused widget up to the root.
-- **Overlays**: modals, popovers, context menus, toasts, and command palettes with
-  focus capture and dismissal policies.
-- **Async without threads in your UI**: background work runs as a `Command` and
-  comes back as a typed message.
-- **Over 80 widgets**: forms, tables, trees, file tree, log view, diff view, charts,
-  diagrams, images, and an embedded PTY terminal.
-- **Themes and motion**: presets, custom TOML themes with live reload, animated
-  geometry, easing transitions, and per-cell effect shaders.
-- **Built for agents**: render any component headlessly to Markdown, JSON, or PNG,
-  and drive a running app over a control socket. See
-  [Agents can see the TUI](#agents-can-see-the-tui).
-- **Anywhere a terminal is**: full-screen, inline below the shell prompt, or in the
-  browser through the WASM backend.
-
----
-
-Embedded terminals use Native by default. For headless terminal emulation,
-[lipan-vt](https://github.com/tui-lipan/lipan-vt)
-exposes the Native parser, styled grid and scrollback as a standalone Rust
-crate. See [choosing a terminal engine](docs/widgets/terminal.md#native-engine)
-for integration options.
+- **Declarative components.** Describe the UI as an `Element` tree in `view()`.
+  Update typed state with messages and run background work through `Command`.
+- **Over 80 widgets.** Arrange forms, tables, trees, charts and diff views
+  with stacks, grids, splitters and scroll views. Add modals, popovers and command palettes.
+- **Keyboard and mouse input.** Control focus scopes, tab order, key bubbling,
+  hover, drag and dismissal of overlays.
+- **Themes and motion.** Live-reload TOML themes, animate layout changes and
+  apply effects to individual cells.
+- **Native cell rendering.** [lipan-render](https://github.com/tui-lipan/lipan-render)
+  paints a shared grid of styled cells and tracks changes across frames.
+- **Embedded terminals.** Run a shell or another TUI in a pane. The
+  [Terminal widget](docs/widgets/terminal.md#native-engine) uses
+  [lipan-vt](https://github.com/tui-lipan/lipan-vt) by default for emulation and scrollback.
+- **Language bindings.** Drive a subset of the widgets from Python, JavaScript
+  or TypeScript through [lipan-bridge](crates/lipan-bridge/README.md).
 
 ## Rendering performance
 
@@ -262,8 +258,6 @@ checks and runs apps.
   [named slots](docs/components.md#plugin-slots).
 - Connect an agent to [approved live actions](docs/automation.md#live-mcp)
   or serve an app through [OpenSSH](docs/hosting.md#openssh-forced-command).
-- Use [Python, JavaScript or TypeScript](crates/lipan-bridge/README.md)
-  to drive a subset of the widgets through a local process.
 - Play [local video and audio](crates/lipan-media/README.md) or explore
   sprites and maps in [Night Ferry](crates/lipan-game/README.md).
 

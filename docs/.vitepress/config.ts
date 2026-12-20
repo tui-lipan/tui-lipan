@@ -7,6 +7,8 @@ const srcDir = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 
 /** What the index page calls itself, in a tab and when shared. */
 const LANDING_TITLE = "tui-lipan documentation";
+const DESCRIPTION =
+  "Build terminal and native desktop applications with tui-lipan, a cross-platform, component-based Rust framework.";
 
 /**
  * Read from the manifest rather than written down here. The version used to be
@@ -25,7 +27,7 @@ const LIPAN_VERSION = (() => {
 
 export default defineConfig({
   title: "tui-lipan",
-  description: "Component-based TUI framework for Rust - full documentation.",
+  description: DESCRIPTION,
   cleanUrls: true,
   lastUpdated: true,
   appearance: "force-dark",
@@ -51,8 +53,7 @@ export default defineConfig({
       "meta",
       {
         property: "og:description",
-        content:
-          "Component-based TUI framework for Rust - declarative components, layout, focus, overlays, and a rich widget set.",
+        content: DESCRIPTION,
       },
     ],
     ["link", { rel: "preconnect", href: "https://fonts.googleapis.com" }],

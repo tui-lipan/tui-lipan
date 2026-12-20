@@ -1,7 +1,7 @@
 {
   "name": "tui-lipan",
   "short_name": "tui-lipan",
-  "description": "Component-based TUI framework for Rust.",
+  "description": "A cross-platform, component-based Rust framework for terminal and native desktop applications.",
   "icons": [
     {
       "src": "/web-app-manifest-192x192.png",
