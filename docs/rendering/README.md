@@ -20,6 +20,8 @@ includes the new grid and application runs.
 The [mixed-width and pane trials](experiments/mixed-width.md) follow a
 Unicode label through a recycled row and a styled log through four terminal
 panes. They include raw timings and instructions for repeating the comparison.
+The [follow-up](experiments/qualification.md) measures downstream ASCII,
+changing log lines and prompt edits, and explains how we bound pane damage.
 
 ## Experiment logs
 

@@ -124,16 +124,16 @@ impl<C: Component> AppRunner<C> {
             for id in changed.into_iter().flatten() {
                 refresh.visual_changed = true;
                 refresh.graphics_only.retain(|&other| other != id);
-                if let Some((_, damage)) = refresh
-                    .damage
-                    .iter_mut()
-                    .find(|(node_id, _)| *node_id == id)
-                {
-                    *damage = crate::widgets::TerminalDamage::Full;
+                let full = crate::core::node::LivePaneDamage {
+                    node: id,
+                    cells: crate::widgets::TerminalDamage::Full,
+                    previous: None,
+                    previous_cursor_col: 0,
+                };
+                if let Some(damage) = refresh.damage.iter_mut().find(|entry| entry.node == id) {
+                    *damage = full;
                 } else {
-                    refresh
-                        .damage
-                        .push((id, crate::widgets::TerminalDamage::Full));
+                    refresh.damage.push(full);
                 }
             }
         }

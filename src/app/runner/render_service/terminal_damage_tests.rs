@@ -56,6 +56,7 @@ struct PaneCfg {
     themed: bool,
     selection: bool,
     scrollbar: bool,
+    hide_scrollbar: bool,
     border: bool,
     padding: u16,
     blink_hidden: bool,
@@ -139,7 +140,9 @@ impl Pane {
                 cursor: TerminalPos { line: 1, col: 9 },
             }));
         }
-        if self.cfg.scrollbar {
+        if self.cfg.hide_scrollbar {
+            widget = widget.scrollbar(false);
+        } else if self.cfg.scrollbar {
             widget = widget.scrollbar(true);
         }
         if self.cfg.border {
@@ -1441,6 +1444,115 @@ fn a_screen_swap_in_one_pane_repaints_that_pane_and_places_its_caret() {
 }
 
 #[test]
+fn scrolling_and_typing_repaint_a_prefix_only_while_the_tails_match() {
+    let mut harness = build(
+        PaneCfg {
+            second_terminal: true,
+            side_by_side: true,
+            hide_scrollbar: true,
+            themed: true,
+            focus_second: true,
+            ..PaneCfg::new()
+        },
+        "\x1b[32m✓\x1b[0m log\r\n".repeat(20).as_bytes(),
+    );
+    for update in ["\x1b[32m✓\x1b[0m task\r\n", "$ x", "\r$ y"] {
+        harness
+            .second
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .process_bytes(update.as_bytes());
+        let plan = assert_harness_patch_matches_full_paint(&mut harness);
+        assert!(plan.rows.is_empty(), "{plan:?}");
+        assert!(
+            plan.areas
+                .iter()
+                .all(|area| area.x == COLS / 2 && area.width < COLS / 2),
+            "{plan:?}"
+        );
+    }
+    // A changed style on trailing blanks, a link, a wide glyph and a
+    // positioned combining mark must all survive painting and erasure.
+    for update in [
+        "\x1b[45m\x1b[K",
+        "\x1b[0m\x1b[K",
+        "\x1b[19G界",
+        "\x1b[15Ga\u{301}",
+        "\x1b[1G\x1b]8;;https://example.org\x1b\\link\x1b]8;;\x1b\\",
+        "\r\x1b[K",
+    ] {
+        harness
+            .second
+            .as_ref()
+            .unwrap()
+            .borrow_mut()
+            .process_bytes(update.as_bytes());
+        assert_harness_patch_matches_full_paint(&mut harness);
+    }
+}
+
+#[test]
+fn a_moving_or_hidden_caret_covers_its_previous_column_on_an_empty_row() {
+    for focused in [false, true] {
+        let mut harness = build(
+            PaneCfg {
+                second_terminal: true,
+                side_by_side: true,
+                hide_scrollbar: true,
+                focused,
+                ..PaneCfg::new()
+            },
+            b"\x1b[19G",
+        );
+        for update in ["\r", "\x1b[19G", "\r\x1b[?25l"] {
+            harness.screen.borrow_mut().process_bytes(update.as_bytes());
+            let plan = assert_harness_patch_matches_full_paint(&mut harness);
+            assert!(
+                plan.rows.contains(&0)
+                    || plan
+                        .areas
+                        .iter()
+                        .any(|area| area.contains(Position::new(18, 0))),
+                "{plan:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_palette_change_and_resize_cannot_leave_old_pane_tails() {
+    let mut harness = build(
+        PaneCfg {
+            second_terminal: true,
+            side_by_side: true,
+            hide_scrollbar: true,
+            ..PaneCfg::new()
+        },
+        b"one\r\ntwo",
+    );
+    let screen = harness.screen.clone();
+    {
+        let mut screen = screen.borrow_mut();
+        let mut palette = screen.palette();
+        palette.background = Some(Color::Blue);
+        screen.set_palette(palette);
+        screen.process_bytes(b"!");
+    }
+    let pane = BufferRect::new(0, 0, COLS / 2, ROWS);
+    assert_eq!(
+        assert_harness_patch_matches_full_paint(&mut harness).areas,
+        [pane]
+    );
+    screen.borrow_mut().resize(ROWS, COLS / 2 - 2);
+    screen.borrow_mut().process_bytes(b"\x1b[?1049h\x1b[7mtest");
+    assert_eq!(
+        assert_harness_patch_matches_full_paint(&mut harness).areas,
+        [pane]
+    );
+}
+
+#[test]
 fn a_screen_swap_repaints_the_panes_scrollbar_on_its_parent_frame() {
     let mut harness = build(
         PaneCfg {
@@ -1583,7 +1695,7 @@ fn shared_screen_updates_fall_back_and_match_a_full_paint() {
         refresh
             .damage
             .iter()
-            .any(|(_, damage)| matches!(damage, crate::widgets::internal::TerminalDamage::None))
+            .any(|damage| matches!(damage.cells, crate::widgets::internal::TerminalDamage::None))
     );
     assert_eq!(
         harness

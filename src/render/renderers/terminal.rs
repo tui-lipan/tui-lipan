@@ -522,7 +522,15 @@ fn paint_terminal_rows(
                 if let Some(base) = clear {
                     buf.clear_styled(row_area, base);
                 }
-                paint_terminal_row(buf, spans, row_area, content_w, dx);
+                let width = if dx == 0
+                    && row_area.width < content_w
+                    && crate::widgets::internal::TerminalNode::narrow_line_width(line).is_some()
+                {
+                    row_area.width
+                } else {
+                    content_w
+                };
+                paint_terminal_row(buf, spans, row_area, width, dx);
             }
             paint_row_extras(buf, paint, row, row_area, dx);
             continue;
@@ -776,6 +784,16 @@ fn paint_terminal_row<'a>(
         let end = x + content_w;
         for span in spans {
             if x == end {
+                break;
+            }
+            let remaining = usize::from(end - x);
+            if span.content.len() > remaining && is_printable_ascii(&span.content) {
+                buf.put_run(
+                    x,
+                    row_area.y,
+                    crate::render::buffer::TextRun::Ascii(&span.content.as_bytes()[..remaining]),
+                    span.style,
+                );
                 break;
             }
             (x, _) = buf.set_span(x, row_area.y, &span, end - x);

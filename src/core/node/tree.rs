@@ -436,6 +436,17 @@ impl Default for NodeTree {
     }
 }
 
+/// Keep the old lines only for this paint. A hover revalidation can
+/// replace the refresh with full damage and discard the comparison.
+#[cfg(feature = "terminal-core")]
+#[derive(Debug)]
+pub(crate) struct LivePaneDamage {
+    pub node: NodeId,
+    pub cells: crate::widgets::internal::TerminalDamage,
+    pub previous: Option<std::sync::Arc<[Vec<crate::style::Span>]>>,
+    pub previous_cursor_col: u16,
+}
+
 /// What one pass of [`NodeTree::refresh_live_terminals_detailed`] found.
 #[cfg(feature = "terminal-core")]
 #[derive(Debug, Default)]
@@ -447,7 +458,7 @@ pub(crate) struct LiveTerminalRefresh {
     /// Nodes whose snapshot changed without any cell, cursor or mode mutation.
     pub graphics_only: Vec<NodeId>,
     /// The rows each terminal that moved reported.
-    pub damage: Vec<(NodeId, crate::widgets::internal::TerminalDamage)>,
+    pub damage: Vec<LivePaneDamage>,
     /// Live labels changed since the last refresh.
     pub text_damage: Vec<NodeId>,
 }
@@ -697,14 +708,23 @@ impl NodeTree {
                 continue;
             }
             let host_cursor_style = self.host_cursor_style;
-            if let NodeKind::Terminal(terminal) = &mut self.node_mut(id).kind
-                && let Some((damage, graphics_only, visual_changed)) =
-                    terminal.refresh_from_live_screen(host_cursor_style)
+            let NodeKind::Terminal(terminal) = &mut self.node_mut(id).kind else {
+                continue;
+            };
+            let previous_cursor_col = terminal.cursor_col;
+            let previous = terminal.comparable_lines().then(|| terminal.lines.clone());
+            if let Some((damage, graphics_only, visual_changed)) =
+                terminal.refresh_from_live_screen(host_cursor_style)
             {
                 refresh.changed = true;
                 if visual_changed {
                     refresh.visual_changed = true;
-                    refresh.damage.push((id, damage));
+                    refresh.damage.push(LivePaneDamage {
+                        node: id,
+                        cells: damage,
+                        previous,
+                        previous_cursor_col,
+                    });
                 }
                 if graphics_only {
                     refresh.graphics_only.push(id);

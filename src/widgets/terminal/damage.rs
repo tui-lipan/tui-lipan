@@ -8,7 +8,7 @@ mod tests {
     #[test]
     fn a_spinner_rewrite_damages_one_row() {
         if super::super::screen::engine_differs(
-            "libghostty-vt reports dirty rows, not column ranges; tui-lipan paints damaged rows whole",
+            "libghostty-vt reports dirty rows without column ranges",
         ) {
             return;
         }

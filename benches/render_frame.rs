@@ -92,7 +92,15 @@ fn hosted(all: bool, background: ScreenBackground) -> impl FnMut() {
 }
 
 #[cfg(feature = "terminal")]
-fn tiled_terminals(active: usize, marker: &str) -> impl FnMut() {
+#[derive(Clone, Copy)]
+enum Feed {
+    Alternating,
+    Log,
+    Prompt,
+}
+
+#[cfg(feature = "terminal")]
+fn tiled_terminals(active: usize, marker: &str, feed: Feed) -> impl FnMut() {
     use std::{cell::RefCell, rc::Rc};
     use tui_lipan::TerminalScreenHandle;
 
@@ -110,6 +118,19 @@ fn tiled_terminals(active: usize, marker: &str) -> impl FnMut() {
         screen.process_bytes(seed.as_bytes());
         Rc::new(RefCell::new(screen))
     });
+    let lines = match feed {
+        Feed::Alternating => lines.to_vec(),
+        Feed::Log => (0..257)
+            .map(|i| {
+                let path = "src/".repeat(i % 10);
+                format!(
+                    "\x1b[32m{marker}\x1b[0m [{i:04}] \x1b[36m{path}job_{i}.rs\x1b[0m finished in {} ms\r\n",
+                    i * 23
+                )
+            })
+            .collect(),
+        Feed::Prompt => ["a", "b", "c"].map(|s| format!("\r$ {s}")).into(),
+    };
     let handles = screens.clone().map(TerminalScreenHandle::new);
     let tiles = Mockup::new(move || {
         let pane = |i: usize| {
@@ -143,7 +164,7 @@ fn tiled_terminals(active: usize, marker: &str) -> impl FnMut() {
         for screen in &screens[..active] {
             screen.borrow_mut().process_bytes(lines[next].as_bytes());
         }
-        next ^= 1;
+        next = (next + 1) % lines.len();
         present(&mut app);
     }
 }
@@ -170,12 +191,15 @@ fn bench(c: &mut criterion::Criterion) {
         c.bench_function(name, |b| b.iter(&mut step));
     }
     #[cfg(feature = "terminal")]
-    for (name, active, marker) in [
-        ("hosted/terminal_ascii", 1, "ok"),
-        ("hosted/terminal_one_busy", 1, "✓"),
-        ("hosted/terminal_all_busy", 4, "✓"),
+    for (name, active, marker, feed) in [
+        ("hosted/terminal_ascii", 1, "ok", Feed::Alternating),
+        ("hosted/terminal_one_busy", 1, "✓", Feed::Alternating),
+        ("hosted/terminal_all_busy", 4, "✓", Feed::Alternating),
+        ("hosted/terminal_one_log", 1, "✓", Feed::Log),
+        ("hosted/terminal_all_log", 4, "✓", Feed::Log),
+        ("hosted/terminal_prompt", 1, "", Feed::Prompt),
     ] {
-        let mut step = tiled_terminals(active, marker);
+        let mut step = tiled_terminals(active, marker, feed);
         c.bench_function(name, |b| b.iter(&mut step));
     }
     let mut app = screen();

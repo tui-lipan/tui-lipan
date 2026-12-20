@@ -239,8 +239,9 @@ where
             refresh.damage.is_empty() && refresh.text_damage.is_empty() && damage.nodes.is_empty();
         let mut rows = Vec::new();
         let mut areas = std::borrow::Cow::Borrowed(damage.areas.as_slice());
-        for (node, damage) in &refresh.damage {
-            self.add_terminal_damage(&mut rows, &mut areas, *node, damage, frame_area)?;
+        let multiple = refresh.damage.len() > 1;
+        for pane in &refresh.damage {
+            self.add_terminal_damage(&mut rows, &mut areas, pane, multiple, frame_area)?;
         }
         self.add_node_damage(&mut rows, &refresh.text_damage, frame_area)?;
         self.add_node_damage(&mut rows, &damage.nodes, frame_area)?;
@@ -252,10 +253,12 @@ where
         &self,
         rows: &mut Vec<u16>,
         areas: &mut std::borrow::Cow<'_, [crate::style::Rect]>,
-        node: NodeId,
-        damage: &TerminalDamage,
+        pane_damage: &crate::core::node::LivePaneDamage,
+        multiple: bool,
         frame_area: crate::render::layout::Rect,
     ) -> Result<(), DamageRejection> {
+        let node = pane_damage.node;
+        let damage = &pane_damage.cells;
         if matches!(damage, TerminalDamage::None) {
             // A shared screen observer already consumed this widget's damage.
             return Err(DamageRejection::MissingDamage);
@@ -263,6 +266,7 @@ where
         if !self.core.tree.is_valid(node) {
             return Err(DamageRejection::NodeMissing);
         }
+        let feedback = self.copy_feedback.is_active(node);
         let node = self.core.tree.node(node);
         let NodeKind::Terminal(terminal) = &node.kind else {
             return Err(DamageRejection::NodeMissing);
@@ -279,6 +283,46 @@ where
         }
         if node.rect.w == 0 || node.rect.h == 0 {
             return Err(DamageRejection::NoMatchingRetainedFrame);
+        }
+        // With several panes scrolling, stop comparing as soon as the
+        // pane exceeds its share of the planner's half-frame budget.
+        let budget = if multiple && matches!(damage, TerminalDamage::Full) {
+            node.rect.w / 2
+        } else {
+            node.rect.w
+        };
+        if let Some(previous) = &pane_damage.previous
+            && !feedback
+            && usize::from(node.rect.w) == terminal.viewport_cols
+            && terminal.screen.as_ref().and_then(|screen| screen.size())
+                == Some((node.rect.w, node.rect.h))
+            && let Ok(mut pane) = self.full_pane_area(node, terminal, frame_area)
+            && let Some(width) = terminal.damage_width(previous, damage, budget)
+            && width < node.rect.w
+        {
+            // Include the old caret even when the new one is hidden.
+            pane.w = width.max(
+                pane_damage
+                    .previous_cursor_col
+                    .saturating_add(1)
+                    .min(pane.w),
+            );
+            match damage {
+                TerminalDamage::Full => areas.to_mut().push(pane),
+                TerminalDamage::Rows(damaged) => {
+                    for row in damaged {
+                        if row.row < pane.h {
+                            areas.to_mut().push(crate::style::Rect {
+                                y: pane.y.saturating_add_unsigned(row.row),
+                                h: 1,
+                                ..pane
+                            });
+                        }
+                    }
+                }
+                TerminalDamage::None => return Err(DamageRejection::MissingDamage),
+            }
+            return Ok(());
         }
         let TerminalDamage::Rows(damaged) = damage else {
             let pane = self.full_pane_area(node, terminal, frame_area)?;
