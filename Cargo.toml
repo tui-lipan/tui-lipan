@@ -440,3 +440,7 @@ harness = false
 [[bench]]
 name = "render_frame"
 harness = false
+
+[[bench]]
+name = "render_rows"
+harness = false
