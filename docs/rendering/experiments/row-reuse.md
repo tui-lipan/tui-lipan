@@ -137,7 +137,10 @@ use the published dependency from the merged framework.
 
 See also the [grid and PTY qualification](https://github.com/tui-lipan/lipan-render/tree/main/docs/results).
 The grid harness uses one persistent scratch grid, so each A/B update
-must overwrite the changed text.
+must overwrite the changed text. The hosted timings above predate the
+0.1.1 patch for native output. The framework now selects a single underline
+for the native terminal while preserving shape in the logical grid. The
+grid study includes a separate comparison with that policy enabled.
 
 ## Reproduce
 

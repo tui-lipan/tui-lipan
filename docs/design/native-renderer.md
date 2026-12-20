@@ -11,6 +11,11 @@ pane generation and index to an opaque scope and re-exports resolved colors,
 underline styles and host hyperlinks through their existing public paths.
 Keep presenter policy and acknowledgement in the host.
 
+The native writers render all pane underlines as a single line. Both full
+and partial updates use `Changes::<false>::in_area` from lipan-render 0.1.1
+to skip shape-only changes. Keep the original shape in the logical grid
+so hosted surfaces and captures can distinguish it.
+
 ## Contracts
 
 - A resolved color is a `TerminalColor`. Resolve alpha, backdrop and transparent paint against the
