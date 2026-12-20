@@ -221,6 +221,10 @@ pub(crate) fn reconcile_terminal(
             .map_or_else(|| terminal.images.clone(), |s| s.images.clone()),
         screen: terminal.screen.clone(),
         decorations: terminal.decorations.clone(),
+        has_cell_layout: terminal
+            .screen
+            .as_ref()
+            .is_some_and(|screen| screen.has_cell_layout()),
         live_sequence: live.as_ref().map(|s| s.sequence),
         live_cell_generation: live.as_ref().map_or(0, |s| s.cell_generation),
         live_graphics_generation: live.as_ref().map_or(0, |s| s.graphics_generation),

@@ -483,6 +483,10 @@ impl TerminalScreenHandle {
         self.0.borrow_mut().render_snapshot()
     }
 
+    pub(crate) fn has_cell_layout(&self) -> bool {
+        self.0.borrow().cell_layout_rows.contains(&true)
+    }
+
     pub(crate) fn uses_cell_layout(&self, row: usize) -> bool {
         self.0
             .borrow()
@@ -3534,6 +3538,9 @@ impl TerminalScreen {
             // queries are answered against the current palette.
             self.engine.set_palette(&palette);
             self.dirty = true;
+            // A write in the same frame can otherwise report only its own
+            // rows and leave the old palette in the rest of the pane.
+            self.damage.mark_full();
             self.invalidate_presentation();
             self.snapshot_damage.mark_full();
         }

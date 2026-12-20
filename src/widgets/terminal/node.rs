@@ -64,6 +64,7 @@ pub(crate) struct TerminalNode {
     /// Sequence of the snapshot the fields above were last filled from, so a refresh that finds the
     /// screen unmoved does nothing.
     pub live_sequence: Option<u64>,
+    pub has_cell_layout: bool,
     pub live_cell_generation: u64,
     pub live_graphics_generation: u64,
     pub presentation: Option<super::presentation::PresentedTerminal>,
@@ -203,7 +204,6 @@ impl TerminalNode {
         self.live_graphics_generation = snapshot.graphics_generation;
         self.live_cell_generation = snapshot.cell_generation;
         self.live_sequence = Some(snapshot.sequence);
-        self.apply_snapshot(&snapshot);
         // Decorations are painted over the snapshot after the fact, so the rows they touch are not
         // in the emulator's damage. Rather than reconcile the two, a decorated terminal reports
         // full damage and takes the ordinary path.
@@ -213,7 +213,107 @@ impl TerminalNode {
             let _ = screen.take_damage();
             TerminalDamage::Full
         };
+        self.has_cell_layout = screen.has_cell_layout();
+        self.apply_snapshot(&snapshot);
         Some((damage, graphics_only, visual_changed))
+    }
+
+    /// One-column glyphs can be clipped to the paint area directly. Wide
+    /// clusters need both clips to keep a later span from moving left.
+    pub(crate) fn narrow_line_width(line: &[Span]) -> Option<usize> {
+        use unicode_width::UnicodeWidthChar;
+        let mut width = 0;
+        for span in line {
+            let text = &span.content;
+            if crate::utils::spans::is_printable_ascii(text) {
+                width += text.len();
+            } else {
+                let ch = text.chars().next()?;
+                if text.len() != ch.len_utf8() || ch.width() != Some(1) {
+                    return None;
+                }
+                width += 1;
+            }
+        }
+        Some(width)
+    }
+
+    /// Are the styled lines the sole source of this pane's painted cells?
+    pub(crate) fn comparable_lines(&self) -> bool {
+        !self.has_cell_layout
+            && !self.border
+            && !self.scrollbar
+            && self.padding == Padding::default()
+            && self.selection.is_none()
+            && self.link_hover.is_none()
+            && self.decorations.is_empty()
+            && self.hyperlinks.is_empty()
+            && self.underlines.is_empty()
+            && self.scrollback_offset == 0
+    }
+
+    /// Even a full scroll often leaves the right side of the pane untouched. Use
+    /// only suffixes that paint in the same columns with exactly the same style.
+    pub(crate) fn damage_width(
+        &self,
+        previous: &[Vec<Span>],
+        damage: &TerminalDamage,
+        budget: u16,
+    ) -> Option<u16> {
+        if previous.len() != self.lines.len() || !self.comparable_lines() {
+            return None;
+        }
+        let mut width = self.cursor_col.saturating_add(1);
+        let mut include = |i: usize| {
+            let old: &[Span] = previous.get(i)?;
+            let new: &[Span] = self.lines.get(i)?;
+            let a = old.last()?;
+            let b = new.last()?;
+            if a.style != b.style
+                || Self::narrow_line_width(old)? != self.viewport_cols
+                || Self::narrow_line_width(new)? != self.viewport_cols
+            {
+                return None;
+            }
+            let left = a.content.as_bytes();
+            let right = b.content.as_bytes();
+            let mut same = 0;
+            for (x, y) in left.rchunks_exact(16).zip(right.rchunks_exact(16)) {
+                if x != y {
+                    break;
+                }
+                same += 16;
+            }
+            for (x, y) in left[..left.len() - same]
+                .iter()
+                .rev()
+                .zip(right[..right.len() - same].iter().rev())
+            {
+                if x != y {
+                    break;
+                }
+                same += 1;
+            }
+            if same == 0 || !left[left.len() - same..].is_ascii() {
+                return None;
+            }
+            width = width.max(u16::try_from(self.viewport_cols.checked_sub(same)?).ok()?);
+            (width <= budget).then_some(())
+        };
+        match damage {
+            TerminalDamage::None => return None,
+            TerminalDamage::Rows(rows) => {
+                for row in rows {
+                    include(usize::from(row.row))?;
+                }
+            }
+            TerminalDamage::Full => {
+                for row in 0..self.lines.len() {
+                    include(row)?;
+                }
+            }
+        }
+        Some(width)
     }
 
     /// Fill the snapshot-derived fields, keeping the scroll rules `reconcile_terminal` establishes:
