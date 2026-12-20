@@ -94,6 +94,26 @@ pub(crate) fn render_text(
         return;
     }
 
+    // A UTF-8 byte limit would reject fitting wide letters. Let the grid
+    // validate complete glyphs and column count before consuming a fresh row.
+    if let [span] = spans
+        && matches!(
+            overflow,
+            Overflow::Ellipsis | Overflow::Clip | Overflow::Wrap
+        )
+        && i32::from(effective_rrect.x) == i32::from(ctx.rect.x)
+        && i32::from(effective_rrect.y) == i32::from(ctx.rect.y)
+        && effective_rrect.width == ctx.rect.w
+        && span.content.len() <= usize::from(ctx.rect.w) * 3 / 2
+        && f.try_write_label(
+            effective_rrect,
+            &span.content,
+            to_cell_style_with_terminal_bg(style.patch(span.style), ctx.terminal_bg),
+        )
+    {
+        return;
+    }
+
     // A logical line maps directly to a screen row until the first wrap.
     // Validate the skipped rows too, before painting anything. Rows below
     // the clip cannot affect this frame.
