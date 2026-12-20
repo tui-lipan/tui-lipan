@@ -17,6 +17,10 @@ alternating labels rebuilt matching cells and how we tested the independent
 [qualification report](https://github.com/tui-lipan/lipan-render/tree/main/docs/results)
 includes the new grid and application runs.
 
+The [mixed-width and pane trials](experiments/mixed-width.md) follow a
+Unicode label through a recycled row and a styled log through four terminal
+panes. They include raw timings and instructions for repeating the comparison.
+
 ## Experiment logs
 
 1. [From Ratatui to native cells](experiments/foundation.md) follows the
