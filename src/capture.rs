@@ -577,7 +577,11 @@ impl CapturedFrame {
                 if span == 2 && !can_chain {
                     out.push_str("\x1b[2X");
                 }
-                out.push_str(glyph);
+                if let [byte] = glyph.as_bytes() {
+                    out.push(char::from(*byte));
+                } else {
+                    out.push_str(glyph);
+                }
                 contiguous = can_chain;
                 x += span;
             }
