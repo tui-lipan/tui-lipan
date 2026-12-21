@@ -5,12 +5,12 @@ use std::time::Duration;
 use super::terminal::control;
 use super::terminal_handoff::reset_handoff_state_for_terminal_restore;
 use super::terminal_transition::{
-    TransitionWriter, enter_plan, execute_plan, execute_plan_with_rollback, exit_plan,
+    TransitionWriter, enter_plan, execute_exit_plan, execute_plan_with_rollback,
     modifier_key_reporting_plan,
 };
 #[cfg(unix)]
 use super::terminal_transition::{
-    enter_modes_plan, enter_screen_plan, rollback_plan, theme_notification_plan,
+    enter_modes_plan, enter_screen_plan, execute_plan, rollback_plan, theme_notification_plan,
 };
 use crate::app::context::SurfaceMode;
 use crate::backend::terminal::{Backend, Changes, DrawStyle, draw_cells, draw_changes};
@@ -1278,7 +1278,7 @@ impl TerminalGuard {
             match crate::backend::terminal::Terminal::new(backend) {
                 Ok(terminal) => terminal,
                 Err(err) => {
-                    rollback_entered_terminal(policy, keyboard_enhancement);
+                    restore_terminal(&mut io::stdout(), policy, keyboard_enhancement);
                     panic_keyboard_enhancement.store(false, Ordering::SeqCst);
                     return Err(err);
                 }
@@ -1292,7 +1292,7 @@ impl TerminalGuard {
             match create_inline_terminal(height) {
                 Ok(terminal) => terminal,
                 Err(err) => {
-                    rollback_entered_terminal(policy, keyboard_enhancement);
+                    restore_terminal(&mut io::stdout(), policy, keyboard_enhancement);
                     panic_keyboard_enhancement.store(false, Ordering::SeqCst);
                     return Err(err);
                 }
@@ -1364,15 +1364,13 @@ fn withdraw_drag_and_drop(out: &mut impl io::Write) {
     }
 }
 
-fn rollback_entered_terminal(policy: SurfaceTerminalPolicy, keyboard_enhancement: bool) {
-    // Drop any probe DA1 reply still queued before `exit_plan` disables raw mode,
-    // so it is not echoed to the shell as `^[[?…c`.
-    flush_pending_terminal_responses_on_exit();
-    let mut stdout = io::stdout();
-    withdraw_drag_and_drop(&mut stdout);
-    let plan = exit_plan(policy, pop_keyboard_on_exit(policy, keyboard_enhancement));
-    let mut executor = TransitionWriter::new(&mut stdout);
-    let _ = execute_plan(&mut executor, &plan);
+fn restore_terminal(out: &mut Stdout, policy: SurfaceTerminalPolicy, keyboard_enhancement: bool) {
+    withdraw_drag_and_drop(out);
+    execute_exit_plan(
+        &mut TransitionWriter::new(out),
+        policy,
+        pop_keyboard_on_exit(policy, keyboard_enhancement),
+    );
     note_terminal_restored();
 }
 
@@ -1404,16 +1402,8 @@ impl Drop for TerminalGuard {
             let _ = execute_plan(&mut executor, &theme_notification_plan(false));
             self.theme_notifications = false;
         }
-        flush_pending_terminal_responses_on_exit();
         flush_program_resume_for_exit(&mut self.stdout);
-        withdraw_drag_and_drop(&mut self.stdout);
-        let mut executor = TransitionWriter::new(&mut self.stdout);
-        let plan = exit_plan(
-            self.policy,
-            pop_keyboard_on_exit(self.policy, self.keyboard_enhancement),
-        );
-        let _ = execute_plan(&mut executor, &plan);
-        note_terminal_restored();
+        restore_terminal(&mut self.stdout, self.policy, self.keyboard_enhancement);
     }
 }
 
@@ -1426,18 +1416,14 @@ pub(crate) fn restore_terminal_on_panic(
     super::terminal_handoff::pause_input_for_terminal_restore();
     let policy = surface_terminal_policy(surface_mode);
     let mut stdout = io::stdout();
-    let mut executor = TransitionWriter::new(&mut stdout);
     #[cfg(unix)]
     if theme_notifications {
+        let mut executor = TransitionWriter::new(&mut stdout);
         let _ = execute_plan(&mut executor, &theme_notification_plan(false));
     }
     #[cfg(not(unix))]
     let _ = theme_notifications;
-    flush_pending_terminal_responses_on_exit();
-    withdraw_drag_and_drop(&mut io::stdout());
-    let plan = exit_plan(policy, pop_keyboard_on_exit(policy, keyboard_enhancement));
-    let _ = execute_plan(&mut executor, &plan);
-    note_terminal_restored();
+    restore_terminal(&mut stdout, policy, keyboard_enhancement);
     reset_handoff_state_for_terminal_restore();
 }
 

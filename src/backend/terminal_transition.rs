@@ -32,6 +32,7 @@ pub(crate) enum TerminalOp {
     PushKeyboardEnhancement,
     PushModifierKeyReporting,
     PopKeyboardEnhancement,
+    DrainPendingInput,
     EnableThemeNotifications,
     DisableThemeNotifications,
     DisablePixelMouse,
@@ -63,7 +64,11 @@ impl TerminalOp {
             Self::DisableThemeNotifications => Some(Self::EnableThemeNotifications),
             // Not undone: pixel reports were not necessarily on before, and only the input reader
             // can switch them on at a point its decoder sees. It asks again when it resumes.
-            Self::ClearScreen | Self::Flush | Self::DisablePixelMouse | Self::ResetPointer => None,
+            Self::ClearScreen
+            | Self::Flush
+            | Self::DrainPendingInput
+            | Self::DisablePixelMouse
+            | Self::ResetPointer => None,
         }
     }
 }
@@ -154,14 +159,20 @@ pub(crate) fn enter_modes_plan(
     TerminalTransitionPlan::new(ops)
 }
 
-pub(crate) fn exit_plan(
+pub(crate) fn execute_exit_plan(
+    executor: &mut impl TerminalTransitionExecutor,
     policy: SurfaceTerminalPolicy,
     keyboard_enhancement: bool,
-) -> TerminalTransitionPlan {
-    let mut ops = vec![TerminalOp::DisableRawMode, TerminalOp::ResetPointer];
+) {
+    // Stop key releases before the final terminal round trip. A release already on
+    // its way (e.g. Ctrl+C) must be drained while the tty still has echo off.
+    let mut ops = Vec::new();
     if keyboard_enhancement {
         ops.push(TerminalOp::PopKeyboardEnhancement);
     }
+    ops.push(TerminalOp::DrainPendingInput);
+    ops.push(TerminalOp::DisableRawMode);
+    ops.push(TerminalOp::ResetPointer);
     if policy.disable_auto_wrap {
         ops.push(TerminalOp::EnableAutoWrap);
     }
@@ -172,7 +183,10 @@ pub(crate) fn exit_plan(
     ops.push(TerminalOp::DisablePixelMouse);
     ops.push(TerminalOp::DisableMouseCapture);
     ops.push(TerminalOp::DisableFocusChange);
-    TerminalTransitionPlan::new(ops)
+    // A failed write must never prevent restoring the tty settings.
+    for op in ops {
+        let _ = executor.execute_op(op);
+    }
 }
 
 /// Hand the terminal to another program until [`resume_plan`].
@@ -267,6 +281,7 @@ pub(crate) trait TerminalTransitionExecutor {
     fn execute_op(&mut self, op: TerminalOp) -> io::Result<()>;
 }
 
+#[cfg(unix)]
 pub(crate) fn execute_plan<E: TerminalTransitionExecutor>(
     executor: &mut E,
     plan: &TerminalTransitionPlan,
@@ -332,6 +347,10 @@ impl<W: Write> TerminalTransitionExecutor for TransitionWriter<W> {
         match op {
             TerminalOp::EnableRawMode => return modes::enable_raw_mode(),
             TerminalOp::DisableRawMode => return modes::disable_raw_mode(),
+            TerminalOp::DrainPendingInput => {
+                crate::style::flush_pending_terminal_responses_on_exit();
+                return Ok(());
+            }
             TerminalOp::EnterAlternateScreen => modes::queue(out, modes::ENTER)?,
             TerminalOp::LeaveAlternateScreen => {
                 // Fullscreen frames may have left their foreground active.
@@ -444,6 +463,23 @@ mod tests {
                     KeyboardEnhancementFlags::from_bits_retain(flags)
                 ))
             );
+        }
+    }
+
+    #[test]
+    fn exit_drains_key_releases_before_restoring_echo_even_if_the_pop_fails() {
+        for fail_on in [None, Some(TerminalOp::PopKeyboardEnhancement)] {
+            let mut executor = MockExecutor {
+                fail_on,
+                ..MockExecutor::default()
+            };
+            execute_exit_plan(&mut executor, fullscreen_policy(), true);
+            let mut ops = executor.ops.into_iter();
+            if fail_on.is_none() {
+                assert_eq!(ops.next(), Some(TerminalOp::PopKeyboardEnhancement));
+            }
+            assert_eq!(ops.next(), Some(TerminalOp::DrainPendingInput));
+            assert_eq!(ops.next(), Some(TerminalOp::DisableRawMode));
         }
     }
 
