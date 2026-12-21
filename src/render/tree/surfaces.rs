@@ -26,9 +26,7 @@ use crate::render::common::{
 };
 use crate::render::glyph_paint_cache::ActiveMemoGuard;
 use crate::render::image_target::ImageTarget;
-use crate::render::renderers::document_view::{
-    DocumentViewContentOverride, DocumentViewRenderCtx, render_document_view,
-};
+use crate::render::renderers::document_view::{DocumentViewContentOverride, DocumentViewRenderCtx};
 #[cfg(feature = "image")]
 use crate::render::renderers::image::ImagePaintState;
 use crate::render::renderers::list::render_list_content_only;
@@ -2022,7 +2020,7 @@ fn paint_scroll_surface(
                 let is_focused = focus_chain.contains(&ps.node);
                 let is_hovered = Some(ps.node) == local_ctx.hovered;
                 let copy_feedback_style = super::copy_feedback_style_for(&local_ctx, ps.node);
-                render_document_view(
+                (dv.dispatch.paint)(
                     state.f,
                     dv,
                     DocumentViewRenderCtx {

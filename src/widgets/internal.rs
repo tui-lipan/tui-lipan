@@ -20,9 +20,7 @@ pub(crate) use super::center::{CenterNode, measure_center, reconcile_center};
 pub(crate) use super::center_pin::{CenterPinNode, measure_center_pin, reconcile_center_pin};
 pub(crate) use super::chart::{ChartNode, measure_chart, reconcile_chart};
 pub(crate) use super::checkbox::{CheckboxNode, measure_checkbox, reconcile_checkbox};
-pub(crate) use super::class_diagram::{
-    ClassDiagramNode, measure_class_diagram, reconcile_class_diagram,
-};
+pub(crate) use super::class_diagram::ClassDiagramNode;
 pub(crate) use super::containers::StackProps;
 pub(crate) use super::containers::layout::measure_stack;
 pub(crate) use super::containers::node::StackNode;
@@ -46,11 +44,10 @@ pub(crate) use super::draggable_tab_bar::{
 pub(crate) use super::effect_scope::{
     EffectScopeNode, measure_effect_scope, reconcile_effect_scope,
 };
-pub(crate) use super::er_diagram::{ErDiagramNode, measure_er_diagram, reconcile_er_diagram};
+pub(crate) use super::er_diagram::ErDiagramNode;
 pub(crate) use super::flow::{FlowNode, measure_flow, reconcile_flow};
 pub(crate) use super::flowchart::{
     FlowchartItemEvent, FlowchartNode, PositionedEdge, flowchart_local_content_point,
-    measure_flowchart, reconcile_flowchart,
 };
 pub(crate) use super::frame::{
     FrameGeometry, FrameJoinOverlap, FrameLabelEdge, FrameLabelSlot, FrameLabelTarget, FrameNode,
@@ -60,12 +57,8 @@ pub(crate) use super::frame::{
     measure_frame, measure_frame_within, reconcile_frame, resolve_label_span_style,
     sync_frame_join_overlaps,
 };
-pub(crate) use super::gantt_diagram::{
-    GanttDiagramNode, measure_gantt_diagram, reconcile_gantt_diagram,
-};
-pub(crate) use super::graph::{
-    GraphRenderNode, graph_local_content_point, measure_graph, reconcile_graph,
-};
+pub(crate) use super::gantt_diagram::GanttDiagramNode;
+pub(crate) use super::graph::{GraphRenderNode, graph_local_content_point};
 pub(crate) use super::grid::{GridNode, GridReconcile, measure_grid, reconcile_grid};
 pub(crate) use super::heatmap::{HeatmapNode, measure_heatmap, reconcile_heatmap_node};
 pub(crate) use super::hex_area::{HexAreaNode, measure_hex_area, reconcile_hex_area};
@@ -97,7 +90,6 @@ pub(crate) use super::scroll_view::{
 pub(crate) use super::scrollbar::{ScrollbarNode, measure_scrollbar, reconcile_scrollbar};
 pub(crate) use super::sequence_diagram::{
     PositionedFragment, PositionedMessage, SequenceDiagramNode, autonumber_rect,
-    measure_sequence_diagram, reconcile_sequence_diagram_with_width,
 };
 pub(crate) use super::slider::{SliderNode, measure_slider, reconcile_slider};
 pub(crate) use super::spacer::{SpacerNode, measure_spacer, reconcile_spacer};
@@ -107,9 +99,7 @@ pub(crate) use super::splitter::{
     SplitterNode, SplitterReconcile, measure_splitter, pane_bounds as splitter_pane_bounds,
     reconcile_splitter,
 };
-pub(crate) use super::state_diagram::{
-    StateDiagramNode, measure_state_diagram, reconcile_state_diagram,
-};
+pub(crate) use super::state_diagram::StateDiagramNode;
 pub(crate) use super::status_bar_layout::{
     StatusBarLayoutNode, StatusBarLayoutReconcile, measure_status_bar_layout,
     reconcile_status_bar_layout,

@@ -35,6 +35,7 @@ pub(crate) struct GraphRenderOutput {
 /// Runtime node for the [`crate::widgets::Graph`] widget.
 #[derive(Clone)]
 pub struct GraphRenderNode {
+    pub(crate) paint: crate::render::renderers::PaintInteractiveDiagram<Self>,
     pub(crate) root: Option<GraphNode>,
     pub(crate) direction: GraphDirection,
     pub(crate) layout: GraphLayout,
@@ -68,6 +69,7 @@ pub struct GraphRenderNode {
 impl Default for GraphRenderNode {
     fn default() -> Self {
         Self {
+            paint: crate::render::renderers::graph::render_graph,
             root: None,
             direction: GraphDirection::TopDown,
             layout: GraphLayout::Tree,

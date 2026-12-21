@@ -347,6 +347,7 @@ impl VisualCache {
 /// The internal render node for `DocumentView`.
 #[derive(Clone)]
 pub(crate) struct DocumentViewNode {
+    pub(crate) dispatch: &'static DocumentDispatch,
     // ── Content ──────────────────────────────────────────────────────────
     pub value: Arc<str>,
     pub content_type: Option<Arc<str>>,
@@ -921,9 +922,27 @@ impl DocumentViewNode {
     }
 }
 
+// Shared layout and paint dispatch must not link the rich document planner
+// (including its diagram rasterizer) into apps that never construct a document.
+pub(crate) struct DocumentDispatch {
+    pub(super) plan:
+        fn(&DocumentViewNode, &FormattedDocument, u16, u16) -> super::planner::DocumentVisualPlan,
+    pub(crate) paint: fn(
+        &mut crate::render::Frame<'_>,
+        &DocumentViewNode,
+        crate::render::renderers::document_view::DocumentViewRenderCtx<'_>,
+    ),
+}
+
+pub(super) static DOCUMENT_DISPATCH: DocumentDispatch = DocumentDispatch {
+    plan: super::planner::build_document_visual_plan,
+    paint: crate::render::renderers::document_view::render_document_view,
+};
+
 impl From<DocumentView> for DocumentViewNode {
     fn from(dv: DocumentView) -> Self {
         Self {
+            dispatch: dv.dispatch,
             value: dv.value,
             content_type: dv.content_type,
             formatter: dv.formatter,

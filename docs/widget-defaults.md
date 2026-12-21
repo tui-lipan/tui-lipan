@@ -1059,6 +1059,7 @@ Source: `src/widgets/document_view/mod.rs` (`DocumentView`).
 
 | Field | Default initializer |
 |---|---|
+| `dispatch` | `&node::DOCUMENT_DISPATCH` |
 | `value` | `"".into()` |
 | `layout_content_fingerprint` | `Cell::new(None)` |
 | `content_type` | `None` |

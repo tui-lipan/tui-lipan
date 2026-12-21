@@ -46,3 +46,12 @@ pub(crate) mod theme;
 #[cfg(feature = "terminal-core")]
 pub(crate) use terminal::terminal_cursor_position;
 pub(crate) use text_area::{input_cursor_position, text_area_cursor_position};
+
+// Keep paint entry points reachable through the corresponding diagram node only.
+use crate::render::Frame;
+use crate::style::{Rect, Theme};
+
+pub(crate) type PaintDiagram<N> = fn(&mut Frame<'_>, &N, &Theme, Rect, Rect);
+pub(crate) type PaintFocusableDiagram<N> = fn(&mut Frame<'_>, &N, &Theme, Rect, Rect, bool);
+pub(crate) type PaintInteractiveDiagram<N> =
+    fn(&mut Frame<'_>, &N, &Theme, Rect, Rect, bool, Option<(u16, u16)>);

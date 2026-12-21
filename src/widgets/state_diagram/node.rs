@@ -11,6 +11,7 @@ use crate::widgets::common::simple_diagram::{
 
 #[derive(Clone)]
 pub struct StateDiagramNode {
+    pub(crate) paint: crate::render::renderers::PaintFocusableDiagram<Self>,
     pub(crate) focus: DiagramFocus<Arc<str>, StateNodeEvent>,
     pub(crate) current: Option<Arc<str>>,
     pub(crate) states: Arc<[StateSpec]>,
@@ -83,6 +84,7 @@ impl From<StateDiagram> for StateDiagramNode {
             .filter(|id| value.states.iter().any(|state| state.id == *id))
             .or_else(|| value.states.first().map(|state| state.id.clone()));
         Self {
+            paint: crate::render::renderers::state_diagram::render_state_diagram,
             focus,
             current: value.current,
             states: value.states,

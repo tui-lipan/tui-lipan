@@ -159,6 +159,7 @@ pub enum CodeBlockHeader {
 /// ```
 #[derive(Clone)]
 pub struct DocumentView {
+    dispatch: &'static node::DocumentDispatch,
     // ── Content ──────────────────────────────────────────────────────────
     /// The raw source text.
     pub value: Arc<str>,
@@ -384,6 +385,7 @@ pub struct DocumentView {
 impl Default for DocumentView {
     fn default() -> Self {
         Self {
+            dispatch: &node::DOCUMENT_DISPATCH,
             value: "".into(),
             layout_content_fingerprint: Cell::new(None),
             content_type: None,

@@ -13,6 +13,7 @@ pub use theme::ClassDiagramTheme;
 use std::sync::Arc;
 
 use crate::core::element::{Element, ElementKind};
+use crate::layout::diagram::Diagram;
 use crate::style::{BorderStyle, Length, Padding, Style};
 
 /// UML visibility of a [`ClassMember`], rendered as a `+ - # ~` prefix.
@@ -363,6 +364,10 @@ impl ClassSpec {
 
 impl From<ClassDiagram> for Element {
     fn from(value: ClassDiagram) -> Self {
-        Element::new(ElementKind::ClassDiagram(Box::new(value)))
+        Element::new(ElementKind::ClassDiagram(Box::new(Diagram::new(
+            value,
+            measure_class_diagram,
+            reconcile_class_diagram,
+        ))))
     }
 }

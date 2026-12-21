@@ -5,6 +5,7 @@
 
 pub(crate) mod axis;
 pub(crate) mod dag;
+pub(crate) mod diagram;
 pub(crate) mod drag_source_layout_hint;
 pub(crate) mod hash;
 pub(crate) mod measure;

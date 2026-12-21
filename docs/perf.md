@@ -5,6 +5,7 @@ native renderer, [comparisons](rendering/comparison.md) for the Linux measuremen
 [renderer verification](design/native-renderer.md#verification) for the quick comparison command.
 See the [framework experiments](design/framework-experiments.md) for dependency and caching
 decisions and the [terminal notes](terminal/README.md) for emulator and Rozi measurements.
+For release artifacts, see the [binary size measurements and regression probe](design/binary-size.md).
 
 Performance work on [opencode-tui](https://github.com/tui-lipan/opencode-tui) found
 several hot paths caused by doing valid work at the wrong scope or frequency.

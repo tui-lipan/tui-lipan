@@ -133,6 +133,7 @@ pub(crate) struct SequenceRenderOutput {
 /// Runtime node for the [`crate::widgets::SequenceDiagram`] widget.
 #[derive(Clone)]
 pub struct SequenceDiagramNode {
+    pub(crate) paint: crate::render::renderers::PaintInteractiveDiagram<Self>,
     pub(crate) focus: DiagramFocus<SequenceItemPath, SequenceItemEvent>,
     pub(crate) participants: Vec<ParticipantSpec>,
     pub(crate) steps: Vec<SequenceStep>,
@@ -162,6 +163,7 @@ pub struct SequenceDiagramNode {
 impl Default for SequenceDiagramNode {
     fn default() -> Self {
         Self {
+            paint: crate::render::renderers::sequence_diagram::render_sequence_diagram,
             participants: Vec::new(),
             steps: Vec::new(),
             variant: SequenceDiagramVariant::Boxed,

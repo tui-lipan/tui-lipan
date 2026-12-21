@@ -1,3 +1,6 @@
+use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::layout::reconcile::state::{resolve_rect_with_auto, reuse_or_replace_kind};
+use crate::style::{LayoutConstraints, Rect};
 use std::sync::Arc;
 
 use super::SequenceDiagram;
@@ -76,4 +79,40 @@ pub fn reconcile_sequence_diagram_with_width(
     node.widget_key = widget_key;
 
     true
+}
+
+pub(super) fn reconcile_element(
+    tree: &mut NodeTree,
+    id: NodeId,
+    sequence: &SequenceDiagram,
+    rect: Rect,
+    constraints: &LayoutConstraints,
+) -> NodeId {
+    let (w, h) = super::measure_sequence_diagram(sequence);
+    let rect = resolve_rect_with_auto(rect, constraints, sequence.width, sequence.height, w, h);
+
+    let node = tree.node_mut(id);
+    node.rect = rect;
+    node.children.clear();
+
+    reuse_or_replace_kind(
+        &mut node.kind,
+        |existing| {
+            if let NodeKind::SequenceDiagram(existing_node) = existing {
+                let content_width = rect.inner(sequence.border, sequence.padding).w;
+                reconcile_sequence_diagram_with_width(sequence, existing_node, Some(content_width));
+                true
+            } else {
+                false
+            }
+        },
+        || {
+            let mut node = SequenceDiagramNode::default();
+            let content_width = rect.inner(sequence.border, sequence.padding).w;
+            reconcile_sequence_diagram_with_width(sequence, &mut node, Some(content_width));
+            NodeKind::SequenceDiagram(node)
+        },
+    );
+
+    id
 }

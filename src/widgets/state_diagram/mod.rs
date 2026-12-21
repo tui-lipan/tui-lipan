@@ -12,6 +12,7 @@ pub use theme::StateDiagramTheme;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
+use crate::layout::diagram::Diagram;
 use crate::style::StyleSlot;
 use crate::style::{BorderStyle, Length, Padding, Style};
 use crate::widgets::common::diagram_focus::DiagramFocus;
@@ -371,7 +372,11 @@ impl StateDiagram {
 
 impl From<StateDiagram> for Element {
     fn from(value: StateDiagram) -> Self {
-        Element::new(ElementKind::StateDiagram(Box::new(value)))
+        Element::new(ElementKind::StateDiagram(Box::new(Diagram::new(
+            value,
+            measure_state_diagram,
+            reconcile_state_diagram,
+        ))))
     }
 }
 

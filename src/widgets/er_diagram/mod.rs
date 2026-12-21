@@ -11,6 +11,7 @@ pub use reconcile::reconcile_er_diagram;
 pub use theme::ErDiagramTheme;
 
 use crate::core::element::{Element, ElementKind};
+use crate::layout::diagram::Diagram;
 use crate::style::{BorderStyle, Length, Padding, Style};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -304,6 +305,10 @@ impl ErDiagram {
 }
 impl From<ErDiagram> for Element {
     fn from(value: ErDiagram) -> Self {
-        Element::new(ElementKind::ErDiagram(Box::new(value)))
+        Element::new(ElementKind::ErDiagram(Box::new(Diagram::new(
+            value,
+            measure_er_diagram,
+            reconcile_er_diagram,
+        ))))
     }
 }

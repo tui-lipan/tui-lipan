@@ -21,6 +21,7 @@ pub use timeline::GanttError;
 use std::sync::Arc;
 
 use crate::core::element::{Element, ElementKind};
+use crate::layout::diagram::Diagram;
 use crate::style::{Length, Padding, Style};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -314,6 +315,10 @@ impl GanttDiagram {
 
 impl From<GanttDiagram> for Element {
     fn from(value: GanttDiagram) -> Self {
-        Element::new(ElementKind::GanttDiagram(Box::new(value)))
+        Element::new(ElementKind::GanttDiagram(Box::new(Diagram::new(
+            value,
+            measure_gantt_diagram,
+            reconcile_gantt_diagram,
+        ))))
     }
 }

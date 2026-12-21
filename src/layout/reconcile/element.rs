@@ -17,14 +17,12 @@ use crate::widgets::internal::{
     ScrollViewReconcile, SparklineNode, SplitterReconcile, StatusBarLayoutReconcile,
     VStackReconcile, measure_input, reconcile_animated, reconcile_ascii_canvas, reconcile_button,
     reconcile_canvas, reconcile_center, reconcile_center_pin, reconcile_chart, reconcile_checkbox,
-    reconcile_class_diagram, reconcile_divider, reconcile_document_view, reconcile_drag_source,
-    reconcile_draggable_tab_bar, reconcile_drop_target, reconcile_effect_scope,
-    reconcile_er_diagram, reconcile_flow, reconcile_flowchart, reconcile_frame,
-    reconcile_gantt_diagram, reconcile_graph, reconcile_grid, reconcile_hex_area, reconcile_hstack,
-    reconcile_list, reconcile_mouse_region, reconcile_pan_view, reconcile_progress_bar,
-    reconcile_scroll_view, reconcile_scrollbar, reconcile_slider, reconcile_spacer,
-    reconcile_spinner, reconcile_state_diagram, reconcile_status_bar_layout, reconcile_tabs,
-    reconcile_text, reconcile_text_area, reconcile_vstack, reconcile_zstack,
+    reconcile_divider, reconcile_document_view, reconcile_drag_source, reconcile_draggable_tab_bar,
+    reconcile_drop_target, reconcile_effect_scope, reconcile_flow, reconcile_frame, reconcile_grid,
+    reconcile_hex_area, reconcile_hstack, reconcile_list, reconcile_mouse_region,
+    reconcile_pan_view, reconcile_progress_bar, reconcile_scroll_view, reconcile_scrollbar,
+    reconcile_slider, reconcile_spacer, reconcile_spinner, reconcile_status_bar_layout,
+    reconcile_tabs, reconcile_text, reconcile_text_area, reconcile_vstack, reconcile_zstack,
 };
 
 pub(crate) struct ElementReconcile<'a> {
@@ -634,115 +632,20 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
 
             id
         }
-        ElementKind::Graph(graph) => {
-            let (w, h) = crate::widgets::internal::measure_graph(graph);
-            let rect =
-                resolve_rect_with_auto(rect, &resolved_layout, graph.width, graph.height, w, h);
-
-            let node = ctx.tree.node_mut(id);
-            node.rect = rect;
-            node.children.clear();
-
-            reuse_or_replace_kind(
-                &mut node.kind,
-                |existing| {
-                    if let NodeKind::Graph(existing_node) = existing {
-                        reconcile_graph(graph, existing_node);
-                        true
-                    } else {
-                        false
-                    }
-                },
-                || NodeKind::from((**graph).clone()),
-            );
-
-            id
+        ElementKind::Graph(diagram) => diagram.reconcile(ctx.tree, id, rect, &resolved_layout),
+        ElementKind::SequenceDiagram(diagram) => {
+            diagram.reconcile(ctx.tree, id, rect, &resolved_layout)
         }
-        ElementKind::SequenceDiagram(sequence) => {
-            let (w, h) = crate::widgets::internal::measure_sequence_diagram(sequence);
-            let rect = resolve_rect_with_auto(
-                rect,
-                &resolved_layout,
-                sequence.width,
-                sequence.height,
-                w,
-                h,
-            );
-
-            let node = ctx.tree.node_mut(id);
-            node.rect = rect;
-            node.children.clear();
-
-            reuse_or_replace_kind(
-                &mut node.kind,
-                |existing| {
-                    if let NodeKind::SequenceDiagram(existing_node) = existing {
-                        let content_width = rect.inner(sequence.border, sequence.padding).w;
-                        crate::widgets::internal::reconcile_sequence_diagram_with_width(
-                            sequence,
-                            existing_node,
-                            Some(content_width),
-                        );
-                        true
-                    } else {
-                        false
-                    }
-                },
-                || {
-                    let mut node = crate::widgets::internal::SequenceDiagramNode::default();
-                    let content_width = rect.inner(sequence.border, sequence.padding).w;
-                    crate::widgets::internal::reconcile_sequence_diagram_with_width(
-                        sequence,
-                        &mut node,
-                        Some(content_width),
-                    );
-                    NodeKind::SequenceDiagram(node)
-                },
-            );
-
-            id
-        }
-        ElementKind::Flowchart(flowchart) => {
-            let (w, h) = crate::widgets::internal::measure_flowchart(flowchart);
-            let rect = resolve_rect_with_auto(
-                rect,
-                &resolved_layout,
-                flowchart.width,
-                flowchart.height,
-                w,
-                h,
-            );
-
-            let node = ctx.tree.node_mut(id);
-            node.rect = rect;
-            node.children.clear();
-
-            reuse_or_replace_kind(
-                &mut node.kind,
-                |existing| {
-                    if let NodeKind::Flowchart(existing_node) = existing {
-                        reconcile_flowchart(flowchart, existing_node);
-                        true
-                    } else {
-                        false
-                    }
-                },
-                || NodeKind::from((**flowchart).clone()),
-            );
-
-            id
-        }
+        ElementKind::Flowchart(diagram) => diagram.reconcile(ctx.tree, id, rect, &resolved_layout),
         ElementKind::ClassDiagram(diagram) => {
-            reconcile_class_diagram(ctx.tree, id, diagram, rect, &resolved_layout)
+            diagram.reconcile(ctx.tree, id, rect, &resolved_layout)
         }
         ElementKind::StateDiagram(diagram) => {
-            reconcile_state_diagram(ctx.tree, id, diagram, rect, &resolved_layout)
+            diagram.reconcile(ctx.tree, id, rect, &resolved_layout)
         }
-        ElementKind::ErDiagram(diagram) => {
-            reconcile_er_diagram(ctx.tree, id, diagram, rect, &resolved_layout)
-        }
+        ElementKind::ErDiagram(diagram) => diagram.reconcile(ctx.tree, id, rect, &resolved_layout),
         ElementKind::GanttDiagram(diagram) => {
-            reconcile_gantt_diagram(ctx.tree, id, diagram, rect, &resolved_layout)
+            diagram.reconcile(ctx.tree, id, rect, &resolved_layout)
         }
         ElementKind::Heatmap(heatmap) => {
             let (w, h) = crate::widgets::internal::measure_heatmap(heatmap);

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Linux host probe. Compare linked code under one toolchain without running a TUI.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+host=$(rustc -vV | sed -n 's/^host: //p')
+scratch=$(mktemp -d)
+trap 'rm -r "$scratch"' EXIT
+# Keep the Cargo cache between runs. Strip a copy after inspecting symbols.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+export CARGO_PROFILE_RELEASE_STRIP=none
+rustc --version
+echo "$host"
+
+measure() {
+    local name=$1
+    shift
+    cargo build --release --target "$host" "$@"
+    local binary="$CARGO_TARGET_DIR/$host/release/size-probe"
+    nm -C --defined-only "$binary" > "$scratch/$name.symbols"
+    strip -o "$scratch/$name" "$binary"
+    printf '%-14s %10d bytes\n' "$name" "$(wc -c < "$scratch/$name")"
+}
+
+measure minimal --no-default-features
+measure flowchart --no-default-features --features flowchart
+measure default
+measure terminal --no-default-features --features terminal
+
+# A positive control catches missing symbols or changes to demangling.
+if ! grep -Fq '::flowchart::render_flowchart' "$scratch/flowchart.symbols"; then
+    echo "Flowchart renderer absent from control. Check symbol names and build flags." >&2
+    exit 1
+fi
+for name in minimal default terminal; do
+    if grep -E '::(render_(flowchart|sequence_diagram|graph|class_diagram|er_diagram|gantt_diagram|state_diagram|document_view)|rasterize_diagram)$' "$scratch/$name.symbols"; then
+        echo "Unexpected diagram or document code in $name." >&2
+        exit 1
+    fi
+done

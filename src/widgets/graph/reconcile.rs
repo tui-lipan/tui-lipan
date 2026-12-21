@@ -1,3 +1,6 @@
+use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::layout::reconcile::state::{resolve_rect_with_auto, reuse_or_replace_kind};
+use crate::style::{LayoutConstraints, Rect};
 use std::sync::Arc;
 
 use super::Graph;
@@ -79,4 +82,34 @@ pub fn reconcile_graph(graph: &Graph, node: &mut GraphRenderNode) {
     node.height = graph.height;
     node.output = output;
     node.normalize_focused_path();
+}
+
+pub(super) fn reconcile_element(
+    tree: &mut NodeTree,
+    id: NodeId,
+    graph: &Graph,
+    rect: Rect,
+    constraints: &LayoutConstraints,
+) -> NodeId {
+    let (w, h) = super::measure_graph(graph);
+    let rect = resolve_rect_with_auto(rect, constraints, graph.width, graph.height, w, h);
+
+    let node = tree.node_mut(id);
+    node.rect = rect;
+    node.children.clear();
+
+    reuse_or_replace_kind(
+        &mut node.kind,
+        |existing| {
+            if let NodeKind::Graph(existing_node) = existing {
+                reconcile_graph(graph, existing_node);
+                true
+            } else {
+                false
+            }
+        },
+        || NodeKind::from(graph.clone()),
+    );
+
+    id
 }
