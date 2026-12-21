@@ -12,6 +12,82 @@ use super::layout::{
     text_area_auto_height_for_width, text_area_cursor_reserve, text_area_pending_vim_search_row,
 };
 
+/// Commit a controlled edit when the same single visual row still fits. The
+/// owner has accepted the event and will refresh its view on the next layout.
+/// Keep the existing callbacks, registered hit zones and all surrounding nodes.
+pub(crate) fn try_local_edit(
+    tree: &mut NodeTree,
+    id: NodeId,
+    value: &str,
+    cursor: usize,
+    anchor: Option<usize>,
+) -> bool {
+    if !tree.is_valid(id) {
+        return false;
+    }
+    let node = tree.node_mut(id);
+    let NodeKind::TextArea(ta) = &mut node.kind else {
+        return false;
+    };
+    let Some(reported) = &ta.uncontrolled.last_reported else {
+        return false;
+    };
+    if reported.value.as_ref() != value
+        || reported.cursor != cursor
+        || reported.anchor != anchor
+        || !value.is_char_boundary(cursor)
+        || anchor.is_some()
+        || ta.anchor.is_some()
+        || value.contains(['\n', '\r'])
+    {
+        return false;
+    }
+
+    let inner = node.rect.inner(ta.border, ta.padding);
+    if !ta.local_edit
+        || ta.disabled
+        || ta.read_only
+        || !ta.wrap
+        || ta.vim_motions
+        || ta.geometry.total_logical_lines != 1
+        || ta.geometry.total_visual_lines != 1
+        || inner.h == 0
+        || inner.h != ta.geometry.inner_h
+        || inner.w != ta.geometry.inner_w
+        || ta.scroll_offset != 0
+        || ta.scroll_override.is_some()
+        || ta.scroll_to_line.is_some()
+        || ta.smooth_scroll.is_animating()
+        || ta.geometry.v_scrollbar_visible
+        || ta.color_strategy.is_some()
+        || !ta.images.is_empty()
+        || !ta.sentinels.is_empty()
+        || !ta.decorations.is_empty()
+        || !ta.virtual_texts.is_empty()
+        || ta.copy_excluded_bytes.is_some()
+        || ta.peer_source_lines.is_some()
+    {
+        return false;
+    }
+    #[cfg(feature = "diff-view")]
+    if ta.split_wrap_sync.is_some() {
+        return false;
+    }
+
+    let hash = super::layout::hash_text(value);
+    let Some(columns) = ta.visual_cache.edit_single_row(value, cursor, hash) else {
+        return false;
+    };
+    ta.value = reported.value.clone();
+    ta.cursor = cursor;
+    ta.uncontrolled =
+        crate::utils::text::UncontrolledTextState::reconciled(ta.value.clone(), cursor, anchor);
+    ta.content_hash = hash;
+    ta.max_line_width = columns;
+    ta.geometry.max_line_width = columns;
+    true
+}
+
 pub fn reconcile_text_area(
     tree: &mut NodeTree,
     id: NodeId,

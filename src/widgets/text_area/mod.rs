@@ -32,6 +32,7 @@ pub(crate) use layout::{
 pub use layout::{measure_text_area, measure_text_area_constrained};
 pub use node::TextAreaNode;
 pub use reconcile::reconcile_text_area;
+pub(crate) use reconcile::try_local_edit;
 pub(crate) use virtual_text::{
     eol_virtual_texts_for_visual_line, inline_virtual_insertions_for_line,
     inline_virtual_texts_for_visual_line, text_area_virtual_text_hash, virtual_text_content_width,
