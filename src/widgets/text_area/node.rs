@@ -33,6 +33,8 @@ pub struct TextAreaNode {
     pub anchor: Option<usize>,
     pub(crate) bound_history: Option<crate::text::buffer::SharedHistoryHandle>,
     pub(crate) uncontrolled: crate::utils::text::UncontrolledTextState,
+    /// The builder controls the caret and provides a width independent of the text.
+    pub(super) local_edit: bool,
     pub placeholder: Option<Arc<str>>,
     pub style: Style,
     pub hover_style: StyleSlot,
@@ -573,6 +575,11 @@ impl TextAreaNode {
             anchor: value.anchor,
             bound_history: value.bound_history,
             uncontrolled,
+            local_edit: value.cursor_controlled
+                && matches!(
+                    value.width,
+                    crate::style::Length::Percent(100) | crate::style::Length::Px(_)
+                ),
             placeholder: value.placeholder,
             style: value.style,
             hover_style: value.hover_style,

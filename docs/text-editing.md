@@ -355,6 +355,28 @@ final empty line, and only `\n` is treated as a line break.
 
 ---
 
+### Local editor updates
+
+When a controlled `TextArea` is the only thing changing, use a unique element key
+and give the editor a width independent of its text. Apply the event in the owning
+component before requesting a refresh.
+
+```rust,ignore
+Msg::Changed(event) => {
+    event.apply_to(&mut ctx.state.editor);
+    ctx.text_area_edit("prompt", &ctx.state.editor)
+}
+```
+
+This returns a render request. For simple single-row edits, the runtime can
+refresh the focused editor and its caret immediately. The next layout rebuilds
+the owning view before using the retained tree. Wrapping, selection, visible
+scrollbars and views that read caret metrics use normal reconciliation.
+
+Return `Update::render()` whenever other output depends on the edit. Examples
+include an autocomplete popup, a character count, and a shortcut callback that
+captured the old cursor. An unchanged callback can read current state instead.
+
 ## Text motion helpers (`text_motion`)
 
 `TextArea`'s vim mode word/WORD/line motions (`w`/`b`/`e`, `W`/`B`/`E`, `0`/`^`/`$`) are pure,

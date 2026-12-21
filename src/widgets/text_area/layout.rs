@@ -177,6 +177,49 @@ impl TextAreaVisualCache {
         }
     }
 
+    /// Update a plain, unwrapped row without changing its allocation. Prepared
+    /// widths drive wrapping, while the visual end is measured in graphemes.
+    /// Both need room for the caret, including on an auto-height editor.
+    pub(super) fn edit_single_row(
+        &mut self,
+        value: &str,
+        cursor: usize,
+        hash: u64,
+    ) -> Option<usize> {
+        let entry = self.entries.last()?;
+        let [line] = entry.lines.as_ref() else {
+            return None;
+        };
+        let width = entry.geometry.content_width;
+        if entry.caret_adjusted
+            || line.visual_end_col >= width
+            || entry.geometry.max_line_width >= width
+        {
+            return None;
+        }
+
+        let mut next = entry.clone();
+        next.key.value_hash = hash;
+        next.key.caret = Some(cursor);
+        let tab_stop = next.key.tab_stop;
+        let (_, columns) = self.prepared_text(next.key.prepared_key(), value, None, tab_stop);
+        let visual_end = if value.is_ascii() {
+            columns
+        } else {
+            str_visual_width_with_tabs(value, None, 0, usize::from(tab_stop))
+        };
+        if columns >= width || visual_end >= width {
+            return None;
+        }
+
+        let row = Arc::make_mut(&mut next.lines).first_mut()?;
+        row.end = value.len();
+        row.visual_end_col = visual_end;
+        next.geometry.max_line_width = columns;
+        self.insert(next);
+        Some(columns)
+    }
+
     /// Reuse a hard line end only when the ordinary layout would leave
     /// room for the caret. Match the prepared widths used by the wrapper,
     /// since displayed columns can differ for tabs and combined glyphs.

@@ -445,12 +445,20 @@ pub enum UpdateLevel {
     Full,
 }
 
+pub(crate) struct TextAreaEdit {
+    pub identity: ScrollIdentity,
+    pub value: String,
+    pub cursor: usize,
+    pub anchor: Option<usize>,
+}
+
 /// Component update result with optional side-effect command.
 pub struct Update {
     /// Granularity of the requested refresh.
     level: UpdateLevel,
     /// An optional async command to execute.
     command: Option<Command>,
+    pub(crate) text_area_edit: Option<Box<TextAreaEdit>>,
 }
 
 impl Update {
@@ -461,6 +469,7 @@ impl Update {
     #[cfg(feature = "terminal-core")]
     pub fn terminal_graphics() -> Self {
         Self {
+            text_area_edit: None,
             level: UpdateLevel::TerminalGraphics,
             command: None,
         }
@@ -481,6 +490,7 @@ impl Update {
     #[cfg(feature = "terminal-core")]
     pub fn terminal_paint() -> Self {
         Self {
+            text_area_edit: None,
             level: UpdateLevel::TerminalPaint,
             command: None,
         }
@@ -489,6 +499,7 @@ impl Update {
     /// Request a paint-only update.
     pub fn paint() -> Self {
         Self {
+            text_area_edit: None,
             level: UpdateLevel::Paint,
             command: None,
         }
@@ -527,12 +538,18 @@ impl Update {
         } else {
             level
         };
-        Self { level, command }
+        // A merged update can change more than the editor.
+        Self {
+            level,
+            command,
+            text_area_edit: None,
+        }
     }
 
     /// Rebuild this component's view and reconcile its subtree.
     pub fn render() -> Self {
         Self {
+            text_area_edit: None,
             level: UpdateLevel::Render,
             command: None,
         }
@@ -549,6 +566,7 @@ impl Update {
     /// Request a rebuild from the application root.
     pub fn full() -> Self {
         Self {
+            text_area_edit: None,
             level: UpdateLevel::Full,
             command: None,
         }
@@ -557,6 +575,7 @@ impl Update {
     /// Run a command without marking the component dirty (e.g. background fetch with a follow-up message).
     pub fn command_only(command: Command) -> Self {
         Self {
+            text_area_edit: None,
             level: UpdateLevel::None,
             command: Some(command),
         }
@@ -565,6 +584,7 @@ impl Update {
     /// Nothing changed, no command.
     pub fn none() -> Self {
         Self {
+            text_area_edit: None,
             level: UpdateLevel::None,
             command: None,
         }
@@ -1194,6 +1214,25 @@ impl ScrollContext {
             .cloned()
     }
 
+    pub(crate) fn refresh_editor_metrics(
+        &self,
+        identity: ScrollIdentity,
+        tree: &NodeTree,
+        id: NodeId,
+    ) {
+        let node = tree.node(id);
+        if let NodeKind::TextArea(ta) = &node.kind {
+            let metrics = ta.metrics(node.rect);
+            let mut stored = self.text_area_metrics_by_key.borrow_mut();
+            if stored.get(&identity) != Some(&metrics) {
+                stored.insert(identity.clone(), metrics);
+                let mut generations = self.metrics_generations.borrow_mut();
+                let generation = generations.entry(identity).or_default();
+                *generation = generation.wrapping_add(1).max(1);
+            }
+        }
+    }
+
     pub(crate) fn begin_view(&self, scope: ScopeId) {
         self.metrics_view_dependencies
             .borrow_mut()
@@ -1282,7 +1321,7 @@ impl ScrollContext {
     }
 }
 
-fn node_scope(tree: &NodeTree, mut id: NodeId) -> ScopeId {
+pub(crate) fn node_scope(tree: &NodeTree, mut id: NodeId) -> ScopeId {
     loop {
         let node = tree.node(id);
         if let NodeKind::Group(group) = &node.kind {
@@ -1899,6 +1938,46 @@ impl<C: Component> Context<C> {
         let key = key.into();
         self.env.note_memo_dependency(MemoDependency::Focus);
         self.env.focus.has_focus_within_key(&key)
+    }
+
+    /// Accept a controlled [`TextArea`](crate::TextArea) change as the only view change.
+    ///
+    /// Call this from the owning component's `update` after applying an `on_change` event.
+    /// The runtime may update the keyed editor and repaint its rows without calling
+    /// `view`. It falls back to [`Update::render`] on reflow or when it cannot match
+    /// the change to the focused editor. The returned update has [`UpdateLevel::Render`].
+    ///
+    /// Use a unique key and an allocated width independent of the text. The surrounding
+    /// layout, callback behavior, styles and all other view inputs must remain current
+    /// without rebuilding the view. If the edit also changes a hint, a popup, or a
+    /// captured shortcut condition, return [`Update::render`] instead.
+    pub fn text_area_edit(&self, key: impl Into<Key>, editor: &crate::TextEditor) -> Update {
+        let identity = ScrollIdentity {
+            scope: self.scope,
+            key: key.into(),
+        };
+        // A popup can depend on the exact caret position. Scrollbar-only
+        // readers are safe because a local commit preserves both scrollbars.
+        if self
+            .env
+            .scroll
+            .metrics_view_dependencies
+            .borrow()
+            .contains(&identity)
+            || editor.anchor().is_some()
+            || editor.text().contains(['\n', '\r'])
+        {
+            return Update::render();
+        }
+        Update {
+            text_area_edit: Some(Box::new(TextAreaEdit {
+                identity,
+                value: editor.text().to_owned(),
+                cursor: editor.cursor(),
+                anchor: editor.anchor(),
+            })),
+            ..Update::render()
+        }
     }
 
     /// Returns resolved scrollbar visibility for the keyed `TextArea` from the previous frame.

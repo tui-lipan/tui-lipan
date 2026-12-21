@@ -114,10 +114,7 @@ fn forced_protocol() -> Option<ImageProtocol> {
     }
 }
 
-pub(crate) fn probe_image_capabilities(
-    query_colors: bool,
-) -> Option<crate::style::HostTerminalColors> {
-    let (mut caps, cell_size_queried, colors) = probe::query(query_colors);
+fn record_capabilities(mut caps: ImageCapabilities, cell_size_queried: bool) {
     CELL_SIZE_QUERIED.store(cell_size_queried, std::sync::atomic::Ordering::Release);
     if let Some(protocol) = forced_protocol() {
         caps.protocol = protocol;
@@ -125,6 +122,28 @@ pub(crate) fn probe_image_capabilities(
     if let Ok(mut slot) = capability_state().write() {
         *slot = caps;
     }
+}
+
+#[cfg(unix)]
+pub(crate) use probe::StartupProbePlan;
+
+#[cfg(unix)]
+pub(crate) fn startup_probe_query(allow_apc_graphics: bool) -> (StartupProbePlan, Vec<u8>) {
+    probe::startup_query(allow_apc_graphics)
+}
+
+#[cfg(unix)]
+pub(crate) fn finish_startup_probe(plan: StartupProbePlan, replies: &[u8]) {
+    let (caps, cell_size_queried) = probe::finish_startup(plan, replies);
+    record_capabilities(caps, cell_size_queried);
+}
+
+#[cfg(not(unix))]
+pub(crate) fn probe_image_capabilities(
+    query_colors: bool,
+) -> Option<crate::style::HostTerminalColors> {
+    let (caps, cell_size_queried, colors) = probe::query(query_colors);
+    record_capabilities(caps, cell_size_queried);
     colors
 }
 

@@ -30,6 +30,7 @@ An update's refresh level determines how much of the UI pipeline runs:
 | `Update::terminal_paint()` | Only live terminal rows or fixed-size `TextSource` labels changed (requires `terminal-core`) |
 | `Update::paint()` | The realized tree only needs repainting; no `view()` output or layout changed |
 | `Update::paint_with_command(cmd)` | Repaint the existing tree and start work without rebuilding view or layout |
+| `ctx.text_area_edit(key, &editor)` | Accept a [controlled editor change](text-editing.md#local-editor-updates) and allow a local repaint while it fits |
 | `Update::render()` | The emitting component's subtree changed |
 | `Update::render_with_command(cmd)` | The local subtree changed and background work must start |
 | `Update::full()` | Root composition or another component scope depends on the change |
