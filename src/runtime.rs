@@ -784,6 +784,11 @@ where
         scope: ScopeId,
         msg: Box<dyn Any>,
     ) -> Result<UpdateLevel> {
+        let update = self.dispatch_message(scope, msg)?;
+        Ok(update.run(&self.command_tx, self.ctx.env()))
+    }
+
+    pub(crate) fn dispatch_message(&mut self, scope: ScopeId, msg: Box<dyn Any>) -> Result<Update> {
         #[cfg(all(unix, feature = "mcp"))]
         let (_origin, msg) = crate::automation::mcp::message_origin(self.ctx.env().runtime_id, msg);
         if scope == ScopeId(1) {
@@ -798,12 +803,10 @@ where
                         expected,
                         actual,
                     })?;
-            let update = self.component.update(*msg, &mut self.ctx);
-            return Ok(self.run_root_update(update));
+            return Ok(self.component.update(*msg, &mut self.ctx));
         }
 
-        let update = self.components.update_by_scope(scope, msg)?;
-        Ok(update.run(&self.command_tx, self.ctx.env()))
+        self.components.update_by_scope(scope, msg)
     }
 
     /// Invoke the root-only host drag-and-drop callback.

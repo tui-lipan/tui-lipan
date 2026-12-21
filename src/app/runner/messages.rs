@@ -116,11 +116,22 @@ impl<C: Component> AppRunner<C> {
             && let Some((scope, msg)) = { self.core.queue.borrow_mut().pop_front() }
         {
             self.messages_taken += 1;
-            let update_level = self.core.update_from_boxed(scope, msg)?;
+            let mut update = self.core.dispatch_message(scope, msg)?;
+            let edit = update.text_area_edit.take();
+            let update_level = update.run(&self.core.command_tx, self.core.ctx.env());
             if self.sync_theme_request(true) {
                 dirty.mark_full();
             }
-            if scope == ScopeId(1) {
+            if let Some(edit) = edit
+                && let Some(id) = dirty.editor_for_message(self.messages_taken)
+                && self.apply_editor_edit(scope, id, *edit)
+            {
+                // Preserve normal invalidation for the next layout, including an
+                // unrelated sibling refresh. A paint may reuse the patched node.
+                self.mark_dirty_scope(scope);
+                self.animation.paint_damage.nodes.push(id);
+                dirty.accept_editor_damage();
+            } else if scope == ScopeId(1) {
                 self.apply_root_update(dirty, update_level);
             } else {
                 self.apply_component_update(dirty, scope, update_level);
@@ -131,6 +142,59 @@ impl<C: Component> AppRunner<C> {
         self.refresh_command_chord(dirty);
         self.sync_runtime_keymap_config();
         Ok(())
+    }
+
+    fn apply_editor_edit(
+        &mut self,
+        scope: ScopeId,
+        id: crate::core::node::NodeId,
+        edit: crate::core::component::TextAreaEdit,
+    ) -> bool {
+        use crate::core::node::NodeKind;
+        let tree = &self.core.tree;
+        if self.surface.is_inline()
+            || self.core.extra_root_element.is_some()
+            || !tree.is_valid(id)
+            || edit.identity.scope != scope
+            || tree.node(id).key.as_ref() != Some(&edit.identity.key)
+            || crate::core::component::node_scope(tree, id) != scope
+            || !tree.overlay_roots().is_empty()
+        {
+            return false;
+        }
+        // Damage is expressed in screen rows. An ancestor may move those rows
+        // or sample pixels outside them, in which case use the normal layout.
+        let mut parent = tree.node(id).parent;
+        while let Some(ancestor) = parent {
+            let node = tree.node(ancestor);
+            match &node.kind {
+                NodeKind::Animated(a) if a.visual_position_offset_cells() != (0, 0) => {
+                    return false;
+                }
+                NodeKind::EffectScope(s)
+                    if s.effects.iter().any(|e| {
+                        !matches!(e, crate::style::VisualEffect::ColorTransform { .. })
+                    }) =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+            parent = node.parent;
+        }
+        if !crate::widgets::try_local_edit(
+            &mut self.core.tree,
+            id,
+            &edit.value,
+            edit.cursor,
+            edit.anchor,
+        ) {
+            return false;
+        }
+        self.core
+            .scroll
+            .refresh_editor_metrics(edit.identity, &self.core.tree, id);
+        true
     }
 
     /// End the pending command chord when an update asked to, or when it changed the commands so

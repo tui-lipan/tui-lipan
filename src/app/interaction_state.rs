@@ -148,6 +148,9 @@ impl DirtyLevel {
 pub(crate) struct DirtyTracker {
     level: DirtyLevel,
     immediate_layout: bool,
+    // Layout was requested solely for this key. Only its own on_change
+    // message can narrow it, and any other work revokes the permission.
+    editor_key: Option<(NodeId, u64)>,
     /// Something other than input aimed at the DevTools panel dirtied this frame.
     #[cfg(feature = "devtools")]
     app_work: bool,
@@ -160,10 +163,28 @@ impl DirtyTracker {
     /// Every mark is app work unless it is made inside [`Self::mark_devtools_input`].
     #[inline]
     fn note_app_work(&mut self) {
+        self.editor_key = None;
         #[cfg(feature = "devtools")]
         {
             self.app_work = true;
         }
+    }
+
+    pub(super) fn note_editor_key(&mut self, id: NodeId, message: u64) {
+        debug_assert_eq!(self.level, DirtyLevel::LayoutOnly);
+        self.editor_key = Some((id, message));
+    }
+
+    pub(super) fn editor_for_message(&self, message: u64) -> Option<NodeId> {
+        self.editor_key
+            .filter(|&(_, index)| index == message)
+            .map(|(id, _)| id)
+    }
+
+    pub(super) fn accept_editor_damage(&mut self) {
+        debug_assert!(self.editor_key.is_some());
+        self.editor_key = None;
+        self.level = DirtyLevel::DamagePaintOnly;
     }
 
     pub fn mark_damage_paint(&mut self) {
@@ -464,7 +485,7 @@ pub(crate) struct HexPendingEdit {
 /// it. See [`DirtyLevel::DamagePaintOnly`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PaintDamage {
-    /// Nodes whose whole rows repaint: spinners whose glyph changed.
+    /// Nodes whose whole rows repaint, including spinners and local editor changes.
     pub nodes: Vec<crate::core::node::NodeId>,
     /// Frame areas that repaint alone: where render-resolved animations that changed are painted.
     pub areas: Vec<crate::style::Rect>,

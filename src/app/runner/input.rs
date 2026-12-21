@@ -128,6 +128,7 @@ impl<C: Component> AppRunner<C> {
             })
             .then(crate::debug::suppress_devtools_log);
 
+        let focused = self.focus.focused;
         let result = self.dispatch_layered_key_event(key);
         self.notify_focus_change();
         let component_update = !result.bubble.updates.is_empty();
@@ -152,7 +153,21 @@ impl<C: Component> AppRunner<C> {
         } else if result.mark_full {
             self.mark_input_dirty(dirty, DirtyLevel::Full, "input:key");
         } else if result.mark_layout {
+            let only_key = !dirty.is_dirty();
             self.mark_input_dirty(dirty, DirtyLevel::LayoutOnly, "input:key");
+            // Keep normal layout until the component explicitly accepts this exact
+            // edit. Queued work, a focus transfer or a second key rules it out.
+            if only_key
+                && let Some(id) = focused
+                && self.focus.focused == Some(id)
+                && self.focused_preedit().is_none()
+                && self.core.queue.borrow().len() == 1
+                && self.core.tree.is_valid(id)
+                && matches!(&self.core.tree.node(id).kind,
+                    crate::core::node::NodeKind::TextArea(ta) if ta.uncontrolled.last_reported.is_some())
+            {
+                dirty.note_editor_key(id, self.messages_taken + 1);
+            }
         }
 
         if result.terminal_shift_navigation {

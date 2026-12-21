@@ -59,6 +59,9 @@ pub(crate) fn try_local_edit(
         || ta.scroll_to_line.is_some()
         || ta.smooth_scroll.is_animating()
         || ta.geometry.v_scrollbar_visible
+        || ta.geometry.h_scrollbar_visible
+        || ta.h_scroll_offset != 0
+        || ta.h_scroll_override.is_some()
         || ta.color_strategy.is_some()
         || !ta.images.is_empty()
         || !ta.sentinels.is_empty()

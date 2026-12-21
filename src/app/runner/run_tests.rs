@@ -8386,6 +8386,13 @@ fn controlled_text_area_edit_retains_rows_across_sibling_layout_and_reflows_at_w
         runner.draw_pass(&mut terminal, &pass, &mut turn).unwrap();
         assert!(terminal.patched);
         assert_eq!(views.get(), initial_views);
+        let id = node_id_by_key(&runner.core.tree, "editor");
+        let identity = crate::core::runtime_env::ScrollIdentity {
+            scope: crate::core::component::node_scope(&runner.core.tree, id),
+            key: "editor".into(),
+        };
+        let metrics = runner.core.scroll.text_area_metrics(&identity).unwrap();
+        assert_eq!(metrics.cursor.unwrap().rect.x, x as i16);
         assert_eq!(runner.recorded_caret, Some(Position::new(x, 0)));
         let frame = runner.presentation.frame.as_ref().unwrap();
         assert_eq!(frame[(0, 0)].symbol(), "λ");
