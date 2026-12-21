@@ -10,6 +10,7 @@ use super::ClassDiagram;
 
 #[derive(Clone)]
 pub struct ClassDiagramNode {
+    pub(crate) paint: crate::render::renderers::PaintDiagram<Self>,
     pub(crate) style: Style,
     pub(crate) padding: Padding,
     pub(crate) node_padding: Padding,
@@ -33,6 +34,7 @@ impl From<ClassDiagram> for ClassDiagramNode {
             value.node_gap,
         );
         Self {
+            paint: crate::render::renderers::class_diagram::render_class_diagram,
             style: value.style,
             padding: value.padding,
             node_padding: value.node_padding,

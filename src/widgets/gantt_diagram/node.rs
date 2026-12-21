@@ -9,6 +9,7 @@ use crate::style::{Padding, Style};
 
 #[derive(Clone)]
 pub struct GanttDiagramNode {
+    pub(crate) paint: crate::render::renderers::PaintDiagram<Self>,
     pub(crate) spec: GanttSpec,
     pub(crate) theme: GanttDiagramTheme,
     pub(crate) style: Style,
@@ -26,6 +27,7 @@ impl From<GanttDiagram> for GanttDiagramNode {
     fn from(value: GanttDiagram) -> Self {
         let render_rows = build_rows(&value.spec, value.max_timeline_width);
         Self {
+            paint: crate::render::renderers::gantt_diagram::render_gantt_diagram,
             spec: value.spec,
             theme: value.theme,
             style: value.style,

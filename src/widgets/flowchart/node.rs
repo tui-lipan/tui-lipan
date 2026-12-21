@@ -100,6 +100,7 @@ pub(crate) struct FlowchartRenderOutput {
 /// Runtime node for the [`crate::widgets::Flowchart`] widget.
 #[derive(Clone)]
 pub struct FlowchartNode {
+    pub(crate) paint: crate::render::renderers::PaintInteractiveDiagram<Self>,
     pub(crate) focus: DiagramFocus<FlowchartNodeId, FlowchartNodeEvent>,
     pub(crate) direction: FlowDirection,
     pub(crate) nodes: Arc<[super::FlowchartNodeSpec]>,
@@ -140,6 +141,7 @@ impl Default for FlowchartNode {
     fn default() -> Self {
         let flowchart = Flowchart::default();
         Self {
+            paint: crate::render::renderers::flowchart::render_flowchart,
             direction: flowchart.direction,
             nodes: flowchart.nodes,
             edges: flowchart.edges,

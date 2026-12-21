@@ -35,15 +35,10 @@ use crate::render::renderers::{
     button::render_button_node,
     chart::render_chart,
     checkbox::render_checkbox_node,
-    class_diagram::render_class_diagram,
     divider::render_divider_node,
-    document_view::{DocumentViewRenderCtx, render_document_view},
+    document_view::DocumentViewRenderCtx,
     draggable_tab_bar::render_draggable_tab_bar_node,
-    er_diagram::render_er_diagram,
-    flowchart::render_flowchart,
     frame::{FrameRenderCtx, render_frame},
-    gantt_diagram::render_gantt_diagram,
-    graph::render_graph,
     heatmap::render_heatmap,
     hex_area::render_hex_area_node,
     input::render_input_node,
@@ -51,7 +46,6 @@ use crate::render::renderers::{
     mouse_region::render_mouse_region,
     progress::render_progress_bar_node,
     scroll_view::render_scroll_view_node,
-    sequence_diagram::render_sequence_diagram,
     slider::render_slider_node,
     sparkline::render_sparkline,
     spinner::{SpinnerRenderCtx, render_spinner},
@@ -60,7 +54,6 @@ use crate::render::renderers::{
         GridRenderCtx, VStackRenderCtx, render_grid, render_hstack, render_vstack,
         render_zstack_center,
     },
-    state_diagram::render_state_diagram,
     table::render_table_node,
     tabs::render_tabs_node,
     text::render_text,
@@ -1862,7 +1855,7 @@ fn render_node(
             );
         }
         NodeKind::Graph(node) => {
-            render_graph(
+            (node.paint)(
                 state.f,
                 node,
                 state.ctx.tree.node(node_id).active_theme(),
@@ -1875,7 +1868,7 @@ fn render_node(
             );
         }
         NodeKind::SequenceDiagram(node) => {
-            render_sequence_diagram(
+            (node.paint)(
                 state.f,
                 node,
                 state.ctx.tree.node(node_id).active_theme(),
@@ -1888,7 +1881,7 @@ fn render_node(
             );
         }
         NodeKind::Flowchart(node) => {
-            render_flowchart(
+            (node.paint)(
                 state.f,
                 node,
                 state.ctx.tree.node(node_id).active_theme(),
@@ -1901,7 +1894,7 @@ fn render_node(
             );
         }
         NodeKind::ClassDiagram(node) => {
-            render_class_diagram(
+            (node.paint)(
                 state.f,
                 node,
                 state.ctx.tree.node(node_id).active_theme(),
@@ -1910,7 +1903,7 @@ fn render_node(
             );
         }
         NodeKind::StateDiagram(node) => {
-            render_state_diagram(
+            (node.paint)(
                 state.f,
                 node,
                 state.ctx.tree.node(node_id).active_theme(),
@@ -1920,7 +1913,7 @@ fn render_node(
             );
         }
         NodeKind::ErDiagram(node) => {
-            render_er_diagram(
+            (node.paint)(
                 state.f,
                 node,
                 state.ctx.tree.node(node_id).active_theme(),
@@ -1929,7 +1922,7 @@ fn render_node(
             );
         }
         NodeKind::GanttDiagram(node) => {
-            render_gantt_diagram(
+            (node.paint)(
                 state.f,
                 node,
                 state.ctx.tree.node(node_id).active_theme(),
@@ -2142,7 +2135,7 @@ fn render_node(
             } else {
                 None
             };
-            render_document_view(
+            (dv.dispatch.paint)(
                 state.f,
                 dv,
                 DocumentViewRenderCtx {

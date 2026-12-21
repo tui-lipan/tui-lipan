@@ -1,0 +1,22 @@
+[package]
+name = "size-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Model a downstream app without the framework's dev dependencies.
+[workspace]
+
+[dependencies]
+tui-lipan = { path = "../..", default-features = false }
+
+[features]
+default = ["tui-lipan/default"]
+terminal = ["tui-lipan/terminal-rust"]
+flowchart = []
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

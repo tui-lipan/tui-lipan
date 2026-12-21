@@ -186,7 +186,7 @@ pub(crate) fn build_document_visual_metrics(
         }
     }
 
-    let plan = build_document_visual_plan(dv_node, doc, inner_w, scrollbar_cols);
+    let plan = (dv_node.dispatch.plan)(dv_node, doc, inner_w, scrollbar_cols);
     (plan.content_w, plan.visual_lines.len(), plan.max_line_width)
 }
 

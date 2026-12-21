@@ -1,3 +1,6 @@
+use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::layout::reconcile::state::{resolve_rect_with_auto, reuse_or_replace_kind};
+use crate::style::{LayoutConstraints, Rect};
 use std::sync::Arc;
 
 use super::Flowchart;
@@ -72,4 +75,34 @@ pub fn reconcile_flowchart(flowchart: &Flowchart, node: &mut FlowchartNode) -> b
     node.widget_key = widget_key;
 
     true
+}
+
+pub(super) fn reconcile_element(
+    tree: &mut NodeTree,
+    id: NodeId,
+    flowchart: &Flowchart,
+    rect: Rect,
+    constraints: &LayoutConstraints,
+) -> NodeId {
+    let (w, h) = super::measure_flowchart(flowchart);
+    let rect = resolve_rect_with_auto(rect, constraints, flowchart.width, flowchart.height, w, h);
+
+    let node = tree.node_mut(id);
+    node.rect = rect;
+    node.children.clear();
+
+    reuse_or_replace_kind(
+        &mut node.kind,
+        |existing| {
+            if let NodeKind::Flowchart(existing_node) = existing {
+                reconcile_flowchart(flowchart, existing_node);
+                true
+            } else {
+                false
+            }
+        },
+        || NodeKind::from(flowchart.clone()),
+    );
+
+    id
 }

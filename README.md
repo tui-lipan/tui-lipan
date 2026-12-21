@@ -323,8 +323,8 @@ To build without the system clipboard dependency:
 tui-lipan = { version = "0.57", default-features = false }
 ```
 
-For smaller shipping binaries, use the size-optimized profile:
-`cargo build --profile release-size --no-default-features`.
+For smaller shipping binaries, [define a size-optimized profile](docs/quick-start.md#smaller-binaries)
+in your application's workspace.
 
 </details>
 

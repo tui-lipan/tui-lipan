@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
+use crate::layout::diagram::Diagram;
 use crate::style::{BorderStyle, Length, Padding, Style, StyleSlot};
 
 /// Direction used to lay out a [`Graph`] tree.
@@ -496,6 +497,10 @@ fn clamp_focus_axis(desired: i32, content: u16, viewport: u16) -> i32 {
 
 impl From<Graph> for Element {
     fn from(value: Graph) -> Self {
-        Element::new(ElementKind::Graph(Box::new(value)))
+        Element::new(ElementKind::Graph(Box::new(Diagram::new(
+            value,
+            measure_graph,
+            reconcile::reconcile_element,
+        ))))
     }
 }

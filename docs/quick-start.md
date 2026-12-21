@@ -247,13 +247,30 @@ To **disable** clipboard (e.g. for minimal no-system-dep builds):
 tui-lipan = { version = "*", default-features = false }
 ```
 
-For smaller shipping binaries, build app artifacts with the size-optimized profile:
+### Smaller binaries
 
-```bash
-cargo build --profile release-size --no-default-features
+Cargo reads profiles from the workspace root. To use the framework's
+`release-size` settings in your own app, add this to its root `Cargo.toml`.
+
+```toml
+[profile.release-size]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
 ```
 
-Use the normal `release` profile when runtime throughput is more important than artifact size.
+```bash
+cargo build --profile release-size
+```
+
+This trades build time and potentially throughput for size. Omit `panic = "abort"`
+if your application depends on panic unwinding. Compare your shipped binary
+with a normal release using the [binary size guide](design/binary-size.md).
+
+### Example features
 
 Examples requiring specific features:
 

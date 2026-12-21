@@ -8,7 +8,9 @@ mod theme;
 pub use layout::measure_sequence_diagram;
 pub use node::SequenceDiagramNode;
 pub(crate) use node::{PositionedFragment, PositionedMessage, autonumber_rect};
-pub use reconcile::{reconcile_sequence_diagram, reconcile_sequence_diagram_with_width};
+pub use reconcile::reconcile_sequence_diagram;
+#[cfg(test)]
+pub use reconcile::reconcile_sequence_diagram_with_width;
 pub use theme::{
     ActivationTheme, AutonumberTheme, FragmentGlyphs, LifelineTheme, MessageGlyphs,
     SequenceDiagramTheme,
@@ -18,6 +20,7 @@ use std::sync::Arc;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
+use crate::layout::diagram::Diagram;
 use crate::style::StyleSlot;
 use crate::style::{BorderStyle, Length, Padding, Style};
 use crate::widgets::Overflow;
@@ -896,6 +899,10 @@ impl SequenceDiagram {
 
 impl From<SequenceDiagram> for Element {
     fn from(value: SequenceDiagram) -> Self {
-        Element::new(ElementKind::SequenceDiagram(Box::new(value)))
+        Element::new(ElementKind::SequenceDiagram(Box::new(Diagram::new(
+            value,
+            measure_sequence_diagram,
+            reconcile::reconcile_element,
+        ))))
     }
 }

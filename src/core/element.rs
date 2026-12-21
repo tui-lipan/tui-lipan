@@ -7,6 +7,7 @@ use smallvec::SmallVec;
 
 use crate::callback::ScopeId;
 use crate::core::memo::MemoElement;
+use crate::layout::diagram::Diagram;
 use crate::overlay::Portal;
 use crate::style::{LayoutConstraints, Length, ShrinkPriority, Theme};
 #[cfg(feature = "image")]
@@ -538,7 +539,7 @@ pub(crate) enum ElementKind {
     /// Absolute-positioned child layout.
     Canvas(Canvas),
     /// Mermaid-style flowchart visualization.
-    Flowchart(Box<Flowchart>),
+    Flowchart(Box<Diagram<Flowchart>>),
     /// Overlay stack layout.
     ZStack(ZStack),
     /// Centering helper for overlays/modals.
@@ -560,17 +561,17 @@ pub(crate) enum ElementKind {
     /// Multi-series chart.
     Chart(Box<Chart>),
     /// Node-edge graph visualization.
-    Graph(Box<Graph>),
+    Graph(Box<Diagram<Graph>>),
     /// UML sequence diagram visualization.
-    SequenceDiagram(Box<SequenceDiagram>),
+    SequenceDiagram(Box<Diagram<SequenceDiagram>>),
     /// UML class diagram visualization.
-    ClassDiagram(Box<ClassDiagram>),
+    ClassDiagram(Box<Diagram<ClassDiagram>>),
     /// UML state diagram visualization.
-    StateDiagram(Box<StateDiagram>),
+    StateDiagram(Box<Diagram<StateDiagram>>),
     /// Entity-relationship diagram visualization.
-    ErDiagram(Box<ErDiagram>),
+    ErDiagram(Box<Diagram<ErDiagram>>),
     /// Gantt timeline diagram visualization.
-    GanttDiagram(Box<GanttDiagram>),
+    GanttDiagram(Box<Diagram<GanttDiagram>>),
     /// Internal status bar layout container.
     StatusBarLayout(StatusBarLayout),
     /// Heatmap visualization.

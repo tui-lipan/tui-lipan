@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
+use crate::layout::diagram::Diagram;
 use crate::style::StyleSlot;
 use crate::style::{BorderStyle, Length, Padding, Style};
 use crate::widgets::common::diagram_focus::DiagramFocus;
@@ -874,6 +875,10 @@ impl FlowchartSubgraphBuilder {
 
 impl From<Flowchart> for Element {
     fn from(value: Flowchart) -> Self {
-        Element::new(ElementKind::Flowchart(Box::new(value)))
+        Element::new(ElementKind::Flowchart(Box::new(Diagram::new(
+            value,
+            measure_flowchart,
+            reconcile::reconcile_element,
+        ))))
     }
 }

@@ -129,8 +129,8 @@ use super::layout::{
 use super::node::source_visual_heights;
 use super::node::{DocumentViewNode, VisualCacheKey};
 use super::planner::{
-    apply_visual_plan_to_node, auto_height_for_visual_plan, build_document_visual_plan,
-    should_use_visual_auto_height, viewport_height_for_visual_plan,
+    apply_visual_plan_to_node, auto_height_for_visual_plan, should_use_visual_auto_height,
+    viewport_height_for_visual_plan,
 };
 
 #[cfg(feature = "diff-view")]
@@ -423,7 +423,7 @@ pub fn reconcile_document_view(
             maybe_log_cache_stats();
             dv_node.visual_cache.preserve_active_for_insert(&key);
         }
-        let plan = build_document_visual_plan(&dv_node, &document, inner.w, scrollbar_cols);
+        let plan = (dv_node.dispatch.plan)(&dv_node, &document, inner.w, scrollbar_cols);
         let content_w = plan.content_w;
         apply_visual_plan_to_node(&mut dv_node, plan);
         dv_node.visual_cache.key = visual_key;
