@@ -8286,6 +8286,154 @@ fn controlled_text_area_input_remains_layout_only() {
     }
 }
 
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn controlled_text_area_edit_retains_rows_across_sibling_layout_and_reflows_at_width() {
+    use super::pass::{Pass, Turn};
+    use crate::render::layout::Position;
+
+    struct Editor {
+        editor: TextEditor,
+        views: Rc<Cell<usize>>,
+    }
+
+    impl Component for Editor {
+        type Message = TextAreaEvent;
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, event: TextAreaEvent, ctx: &mut Context<Self>) -> Update {
+            event.apply_to(&mut self.editor);
+            if self.editor.text().ends_with('!') {
+                return Update::render();
+            }
+            ctx.text_area_edit("editor", &self.editor)
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            self.views.set(self.views.get() + 1);
+            Element::from(
+                TextArea::new(self.editor.text().to_owned())
+                    .cursor(self.editor.cursor())
+                    .anchor(self.editor.anchor())
+                    .width(Length::Percent(100))
+                    .height(Length::Auto)
+                    .placeholder("type")
+                    .on_change(ctx.link().callback(std::convert::identity)),
+            )
+            .key("editor")
+        }
+    }
+
+    #[derive(Clone)]
+    struct Root(Rc<Cell<usize>>);
+
+    impl Component for Root {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let views = self.0.clone();
+            VStack::new()
+                .child(crate::child(
+                    move || Editor {
+                        editor: TextEditor::new(""),
+                        views: views.clone(),
+                    },
+                    (),
+                ))
+                .child(DirtyScopeProbe::new("sibling", &Rc::default()).element())
+                .into()
+        }
+    }
+
+    let views = Rc::new(Cell::new(0));
+    let root = Root(views.clone());
+    let mut runner = AppRunner::new(App::new().mouse(false), root.clone(), ());
+    init_runner(
+        &mut runner,
+        root,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 6,
+            h: 8,
+        },
+    );
+    runner.set_focus(node_id_by_key(&runner.core.tree, "editor"));
+    let mut terminal = crate::backend::create_test_terminal(6, 8).unwrap();
+    runner.render_paint_only(&mut terminal).unwrap();
+    let initial_views = views.get();
+    let mut turn = Turn::new(Duration::from_millis(16));
+    for (code, x) in [
+        (KeyCode::Char('λ'), 1),
+        (KeyCode::Char('界'), 3),
+        (KeyCode::Backspace, 1),
+    ] {
+        let mut pass = Pass::new();
+        assert!(runner.press_key(key(code), &mut pass.dirty).handled);
+        runner.process_pending_messages(&mut pass.dirty).unwrap();
+        assert_eq!(pass.dirty.level(), DirtyLevel::DamagePaintOnly);
+        runner.draw_pass(&mut terminal, &pass, &mut turn).unwrap();
+        assert!(terminal.patched);
+        assert_eq!(views.get(), initial_views);
+        assert_eq!(runner.recorded_caret, Some(Position::new(x, 0)));
+        let frame = runner.presentation.frame.as_ref().unwrap();
+        assert_eq!(frame[(0, 0)].symbol(), "λ");
+        assert_eq!(frame[(1, 0)].symbol(), if x == 3 { "界" } else { " " });
+    }
+
+    // Reconciliation of a sibling must not resurrect stale text in the cached editor element.
+    let sibling = node_id_by_key(&runner.core.tree, "sibling");
+    let NodeKind::Group(group) = &runner.core.tree.node(sibling).kind else {
+        panic!("missing sibling scope");
+    };
+    runner
+        .core
+        .queue
+        .borrow_mut()
+        .push_back((group.scope, Box::new(())));
+    let mut pass = Pass::new();
+    runner.process_pending_messages(&mut pass.dirty).unwrap();
+    runner.draw_pass(&mut terminal, &pass, &mut turn).unwrap();
+    assert_eq!(text_under_key(&runner, "sibling"), "1");
+    assert_eq!(
+        runner.presentation.frame.as_ref().unwrap()[(0, 0)].symbol(),
+        "λ"
+    );
+    assert_eq!(runner.recorded_caret, Some(Position::new(1, 0)));
+
+    // An ordinary render request and the extra caret row at exact width both need layout.
+    for (ch, needs_layout) in [('!', true), ('界', false), ('界', true)] {
+        let before = views.get();
+        let mut pass = Pass::new();
+        assert!(
+            runner
+                .press_key(key(KeyCode::Char(ch)), &mut pass.dirty)
+                .handled
+        );
+        runner.process_pending_messages(&mut pass.dirty).unwrap();
+        runner.draw_pass(&mut terminal, &pass, &mut turn).unwrap();
+        assert_eq!(views.get() > before, needs_layout);
+    }
+    let editor = node_id_by_key(&runner.core.tree, "editor");
+    assert_eq!(runner.core.tree.node(editor).rect.h, 2);
+    let expected = runner.presentation.frame.clone();
+    let caret = runner.recorded_caret;
+    runner.render(&mut terminal).unwrap();
+    assert_eq!(runner.presentation.frame, expected);
+    assert_eq!(runner.recorded_caret, caret);
+}
+
 /// Shared fixture for scroll view-dependency tests: a controlled TextArea
 /// whose view optionally reads scroll data through the `Context` accessors.
 #[derive(Clone, Copy, PartialEq, Eq)]
