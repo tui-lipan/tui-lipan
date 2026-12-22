@@ -9,7 +9,7 @@ without requiring a second direct dependency on `tui-lipan`:
 
 ```toml
 [dependencies]
-tui-lipan = "0.58"
+tui-lipan = "0.59"
 ```
 
 ```rust

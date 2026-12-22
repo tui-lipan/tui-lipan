@@ -51,7 +51,7 @@ fn main() -> ExitCode {
 /// The dependency `lipan new` adds. `scripts/check-install-snippets.py` keeps
 /// it on the current release series, like the install snippets in the docs.
 const DEPENDENCY: &str = r#"
-tui-lipan = "0.58"
+tui-lipan = "0.59"
 "#;
 
 fn scaffold(dir: &Path) -> io::Result<()> {
