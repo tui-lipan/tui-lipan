@@ -2728,7 +2728,10 @@ impl List {
         } else {
             Self::first_selectable_index(items)?
         };
-        for _ in 0..delta.unsigned_abs() {
+        let origin = at;
+        let mut left = delta.unsigned_abs();
+        let mut steps = 0;
+        while left > 0 {
             let next = if delta > 0 {
                 (at + 1 < items.len())
                     .then(|| Self::selectable_at_or_after(items, at + 1))
@@ -2742,6 +2745,12 @@ impl List {
             match next.filter(|&next| next != at) {
                 Some(next) => at = next,
                 None => break,
+            }
+            left -= 1;
+            steps += 1;
+            // Back at the start: skip the full rounds.
+            if at == origin {
+                left %= steps;
             }
         }
         Some(at)
@@ -2872,7 +2881,7 @@ impl From<List> for Element {
                 }));
             }
         }
-        if value.items.facts().content {
+        if value.items.facts().content && value.items.iter().any(|item| item.content.is_some()) {
             return composed::ComposedListProps::new(value).into_element();
         }
         Element::new(ElementKind::List(Box::new(value)))
@@ -3103,6 +3112,21 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn large_wrapping_steps_take_the_remainder() {
+        let items = [
+            ListItem::header("group"),
+            ListItem::new("a"),
+            ListItem::new("b"),
+            ListItem::new("c"),
+        ];
+        for (delta, expected) in [(isize::MAX, 1 + (isize::MAX % 3) as usize), (-7, 3), (7, 2)] {
+            let next = List::step_selectable(1, &items, delta, true);
+            assert_eq!(next, Some(expected), "{delta}");
+        }
+        assert_eq!(List::step_selectable(1, &items, isize::MAX, false), Some(3));
     }
 
     #[test]

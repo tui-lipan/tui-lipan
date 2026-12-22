@@ -323,7 +323,7 @@ pub enum ColumnWidth {
 pub struct Table {
     pub(crate) grid: grid::Grid,
     pub(crate) rows: TableRows,
-    pub(crate) placeholder: Option<TableRow>,
+    pub(crate) placeholder: Option<std::rc::Rc<TableRow>>,
     pub(crate) on_load: Option<Callback<TablePageRequest>>,
     pub(crate) header: Option<TableRow>,
     pub(crate) widths: Vec<ColumnWidth>,
@@ -467,6 +467,9 @@ impl Table {
     /// the space equally, so a page that arrives cannot move them.
     pub fn pages(mut self, pages: &TablePages) -> Self {
         self.rows = TableRows::from(pages);
+        if let Some(row) = &self.placeholder {
+            self.rows.set_placeholder(row.clone());
+        }
         self
     }
 
@@ -480,7 +483,9 @@ impl Table {
     /// Row to draw in place of one that is still loading, blank by default. Give it the usual
     /// row height so that loading does not move the rows below.
     pub fn placeholder(mut self, row: impl Into<TableRow>) -> Self {
-        self.placeholder = Some(row.into());
+        let row = std::rc::Rc::new(row.into());
+        self.rows.set_placeholder(row.clone());
+        self.placeholder = Some(row);
         self
     }
 
@@ -899,10 +904,10 @@ impl Table {
 impl Table {
     /// Rows that may size the table. Paged rows never do, or loading would move the layout.
     fn memory_rows(&self) -> impl Iterator<Item = &TableRow> {
-        self.rows
-            .loaded()
-            .filter(|_| !self.rows.is_paged())
-            .map(|(_, row)| row)
+        (!self.rows.is_paged())
+            .then(|| self.rows.loaded().map(|(_, row)| row))
+            .into_iter()
+            .flatten()
     }
 }
 
@@ -933,8 +938,7 @@ impl crate::layout::hash::LayoutHash for Table {
                 resolved_row_height(header).hash(hasher);
                 header.bottom_margin.hash(hasher);
             }
-            let placeholder = self.placeholder.iter().filter(|_| self.rows.is_paged());
-            for row in self.memory_rows().chain(placeholder) {
+            for row in self.memory_rows().chain(self.rows.placeholder()) {
                 resolved_row_height(row).hash(hasher);
                 row.bottom_margin.hash(hasher);
             }
@@ -958,7 +962,8 @@ impl crate::layout::hash::LayoutHash for Table {
         if let Some(header) = &self.header {
             header.effects.hash(hasher);
         }
-        for (_, row) in self.rows.loaded() {
+        let missing = self.rows.shown_placeholder();
+        for row in self.rows.loaded().map(|(_, row)| row).chain(missing) {
             row.effects.hash(hasher);
         }
         self.selected.hash(hasher);

@@ -4,7 +4,11 @@ use tui_lipan::prelude::*;
 use tui_lipan::{AutomationOptions, AutomationSession, SemanticRole, TestBackend};
 use tui_lipan::{TablePageRequest, TablePages};
 
-struct Remote;
+#[derive(Default)]
+struct Remote {
+    /// The length is known before the first answer.
+    known: bool,
+}
 
 struct State {
     pages: TablePages,
@@ -21,6 +25,9 @@ enum Msg {
     Load(TablePageRequest),
     Answer(TablePageRequest),
     Fail(TablePageRequest),
+    /// The first rows of a request only.
+    Partial(TablePageRequest, usize),
+    Choose(usize),
     Select(TableCellEvent),
     Edit,
     Reverse,
@@ -44,8 +51,10 @@ impl Component for Remote {
     type Properties = usize;
 
     fn create_state(&self, total: &usize) -> State {
+        let mut pages = TablePages::new().page_size(10).max_pages(6);
+        pages.reset(self.known.then_some(*total));
         State {
-            pages: TablePages::new().page_size(10).max_pages(6),
+            pages,
             total: *total,
             descending: false,
             row: Some(0usize.into()),
@@ -70,6 +79,12 @@ impl Component for Remote {
                     .collect();
                 state.pages.insert(&request, state.total, rows);
             }
+            Msg::Partial(request, count) => {
+                let rows = request.rows().take(count);
+                let rows = rows.map(|id| TableRow::new([id.to_string(), format!("record {id}")]));
+                state.pages.insert(&request, state.total, rows);
+            }
+            Msg::Choose(id) => state.row = Some(id.into()),
             Msg::Fail(request) => {
                 state.pages.fail(&request);
             }
@@ -116,7 +131,7 @@ impl Component for Remote {
 }
 
 fn mount(total: usize) -> TestBackend<Remote> {
-    let mut b = TestBackend::new_with_props(Remote, total);
+    let mut b = TestBackend::new_with_props(Remote::default(), total);
     b.set_viewport(Rect {
         x: 0,
         y: 0,
@@ -254,7 +269,7 @@ fn semantics_expose_the_logical_count_and_mark_missing_rows_busy() {
     let session = |total| {
         AutomationSession::with_app(
             App::new(),
-            Remote,
+            Remote { known: true },
             total,
             AutomationOptions::default().viewport(40, 6),
         )
@@ -263,12 +278,14 @@ fn semantics_expose_the_logical_count_and_mark_missing_rows_busy() {
     let count = |total| {
         let session = session(total);
         let nodes: Vec<_> = session.snapshot().semantics.nodes().collect();
-        assert!(
-            nodes
-                .iter()
-                .filter(|n| n.role == SemanticRole::Row && n.table.as_ref().unwrap().row.is_some())
-                .all(|n| n.busy)
-        );
+        let table = nodes.iter().find(|n| n.role == SemanticRole::Table);
+        assert_eq!(table.unwrap().table.as_ref().unwrap().row_count, total);
+        let mut rows = nodes
+            .iter()
+            .filter(|n| n.role == SemanticRole::Row && n.table.as_ref().unwrap().row.is_some())
+            .peekable();
+        assert!(rows.peek().is_some());
+        assert!(rows.all(|n| n.busy && n.actions.is_empty()));
         nodes.len()
     };
     assert_eq!(count(1_000), count(1_000_000));
@@ -302,7 +319,7 @@ fn moving_past_the_loaded_rows_selects_once_they_arrive() {
 
 #[test]
 fn a_failed_request_waits_for_retry() {
-    let mut b = TestBackend::new_with_props(Remote, 1_000);
+    let mut b = TestBackend::new_with_props(Remote::default(), 1_000);
     b.render();
     b.pump().unwrap();
     let request = b.state_mut().requests.remove(0);
@@ -314,4 +331,65 @@ fn a_failed_request_waits_for_retry() {
     send(&mut b, Msg::Render);
     answer_all(&mut b);
     assert!(text(&b).contains("record 0"));
+}
+
+#[test]
+fn an_incomplete_page_is_requested_again_or_reported() {
+    let mut b = mount(8);
+    b.state_mut().pages.reset(8);
+    send(&mut b, Msg::Render);
+    let request = b.state_mut().requests.remove(0);
+    assert_eq!(request.rows(), 0..8);
+    // The collection grew after the request, so the page is no longer complete.
+    b.state_mut().total = 20;
+    send(&mut b, Msg::Partial(request, 8));
+    assert_eq!(b.state().requests.len(), 1, "{}", text(&b));
+    let request = b.state_mut().requests.remove(0);
+    assert_eq!(request.rows(), 0..10);
+    // An answer that lost rows on the way waits for a retry.
+    send(&mut b, Msg::Partial(request, 3));
+    send(&mut b, Msg::Render);
+    assert!(b.state().pages.has_failed());
+    assert!(b.state().requests.is_empty());
+    b.state_mut().pages.retry();
+    send(&mut b, Msg::Render);
+    answer_all(&mut b);
+    press(&mut b, KeyCode::End);
+    answer_all(&mut b);
+    assert!(text(&b).contains("record 19"), "{}", text(&b));
+}
+
+#[test]
+fn a_selection_made_by_the_app_wins_over_a_waiting_move() {
+    let mut b = mount(1_000);
+    press(&mut b, KeyCode::End);
+    send(&mut b, Msg::Choose(5));
+    answer_all(&mut b);
+    assert!(b.state().selected.is_empty());
+    assert_eq!(b.state().row, Some(5usize.into()));
+}
+
+#[test]
+fn a_placeholder_lays_out_a_table_without_columns() {
+    struct Plain;
+    impl Component for Plain {
+        type State = TablePages;
+        type Message = ();
+        type Properties = ();
+        fn create_state(&self, _: &()) -> TablePages {
+            TablePages::new()
+        }
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            Table::new()
+                .pages(&ctx.state)
+                .placeholder(["Loading"])
+                .into()
+        }
+    }
+    let mut b = TestBackend::new(Plain);
+    b.render();
+    assert!(b.capture_frame().plain_text().contains("Loading"));
 }

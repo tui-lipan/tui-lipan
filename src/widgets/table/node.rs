@@ -37,6 +37,8 @@ pub struct TableNode {
     pub column_styles: Vec<Style>,
     pub row_styles: Vec<Style>,
     pub selected: Option<usize>,
+    /// The index the application asked for, before input moved the selection.
+    pub(crate) controlled: Option<usize>,
     pub column_spacing: u16,
     pub row_gap: u16,
     pub style: Style,
@@ -97,6 +99,7 @@ impl TableNode {
             self.header
                 .iter()
                 .chain(self.rows.loaded().map(|(_, row)| row))
+                .chain(self.rows.shown_placeholder())
                 .flat_map(|row| row.effects.iter()),
         )
     }
@@ -109,9 +112,6 @@ impl TableNode {
         mut value: Table,
         resolved_widths: Option<Vec<ColumnWidth>>,
     ) -> Self {
-        if let Some(row) = value.placeholder {
-            value.rows.set_placeholder(std::rc::Rc::new(row));
-        }
         let selected = value.grid.resolve(&value.rows, value.selected);
         Self {
             grid: value.grid,
@@ -124,6 +124,7 @@ impl TableNode {
             column_styles: value.column_styles,
             row_styles: value.row_styles,
             selected,
+            controlled: value.selected,
             column_spacing: value.column_spacing,
             row_gap: value.row_gap,
             style: value.style,

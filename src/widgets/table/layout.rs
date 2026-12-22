@@ -230,7 +230,7 @@ pub(crate) fn measure_table(table: &Table) -> (u16, u16) {
         let row = table
             .placeholder
             .as_ref()
-            .map_or(1, resolved_row_total_height);
+            .map_or(1, |row| resolved_row_total_height(row));
         let step = usize::from(row) + usize::from(table.row_gap);
         let total = table.rows.len().saturating_mul(step);
         h += total.saturating_sub(usize::from(table.row_gap));

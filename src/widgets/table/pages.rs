@@ -22,7 +22,8 @@ pub struct TablePageRequest {
 }
 
 impl TablePageRequest {
-    /// Zero-based row indices to load. A result can be shorter at the end of the collection.
+    /// Zero-based row indices to load. They can reach past the end of a collection whose length
+    /// is not known yet.
     pub fn rows(&self) -> Range<usize> {
         self.rows.clone()
     }
@@ -32,6 +33,9 @@ impl TablePageRequest {
 ///
 /// Keep it in component state, pass it to [`Table::pages`](super::Table::pages) and answer
 /// [`Table::on_load`](super::Table::on_load) with [`insert`](Self::insert).
+///
+/// It follows the viewport of one table. Give every table that is mounted at the same time a
+/// cache of its own.
 #[derive(Debug)]
 pub struct TablePages {
     data: Rc<Data>,
@@ -109,7 +113,8 @@ impl TablePages {
     /// Store the answer to a request, with the total number of rows in the collection.
     ///
     /// Returns `false` and changes nothing if the request came from an earlier query. Otherwise
-    /// render the component to show the rows.
+    /// render the component to show the rows. A page with fewer rows than `total` promises counts
+    /// as failed, like after [`fail`](Self::fail).
     pub fn insert(
         &mut self,
         request: &TablePageRequest,
@@ -120,25 +125,33 @@ impl TablePages {
             return false;
         }
         let data = Rc::make_mut(&mut self.data);
+        let mut demand = self.demand.borrow_mut();
+        let size = data.page_size;
+        let expected = |page: usize| total.saturating_sub(page * size).min(size);
         if data.len != Some(total) {
             data.len = Some(total);
             // Only a page cut short by the previous end can gain or lose rows.
-            let size = data.page_size;
-            data.pages.retain(|page, rows| {
-                rows.len() == total.saturating_sub(page * size).min(size) && !rows.is_empty()
-            });
+            data.pages
+                .retain(|page, rows| rows.len() == expected(*page));
+            demand.failed.retain(|page| expected(*page) > 0);
         }
         let end = request.rows.end.min(total);
         let mut rows = rows.into_iter().map(Into::into);
         for page in data.page_range(&request.rows) {
-            let start = page * data.page_size;
+            let start = page * size;
             if start >= end {
                 break;
             }
-            let count = (end - start).min(data.page_size);
-            data.pages.insert(page, rows.by_ref().take(count).collect());
+            let requested = (end - start).min(size);
+            let rows: Rc<[TableRow]> = rows.by_ref().take(requested).collect();
+            if rows.len() == expected(page) {
+                data.pages.insert(page, rows);
+                demand.failed.remove(&page);
+            } else if rows.len() < requested {
+                demand.failed.insert(page);
+            }
+            // Otherwise the collection grew after the request, so the table asks for the page again.
         }
-        let mut demand = self.demand.borrow_mut();
         demand.in_flight.retain(|open| *open != request.rows);
         // Drop the pages farthest from the viewport.
         let middle = (demand.window.start + demand.window.end) / 2;
@@ -388,6 +401,16 @@ impl TableRows {
         }
     }
 
+    /// The row drawn for missing ones, while any are missing.
+    pub fn shown_placeholder(&self) -> Option<&TableRow> {
+        match self {
+            Self::Paged(rows) if rows.data.loaded().count() < rows.data.len() => {
+                Some(&rows.placeholder)
+            }
+            _ => None,
+        }
+    }
+
     pub fn placeholder(&self) -> Option<&TableRow> {
         match self {
             Self::Memory(_) => None,
@@ -481,7 +504,7 @@ impl TableRows {
             }
         }
         // What the user is looking at comes before what they may scroll to.
-        let visible = data.page_range(&(offset..(offset + height).min(len)));
+        let visible = data.page_range(&(offset..offset.saturating_add(height).min(len)));
         runs.sort_by_key(|run| run.end <= visible.start || run.start >= visible.end);
         for run in runs {
             if demand.in_flight.len() >= MAX_IN_FLIGHT {

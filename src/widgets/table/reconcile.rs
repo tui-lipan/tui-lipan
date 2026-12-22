@@ -90,7 +90,17 @@ pub(crate) fn reconcile_table(
                 scroll_override = None;
             }
             next.offset = old_offset;
-            if let Some(awaited) = old.awaiting.take() {
+            // An event can describe the viewport before this pass updates it.
+            next.top_indicator = old.top_indicator;
+            next.bottom_indicator = old.bottom_indicator;
+            // The application's own choice wins over a move that is still waiting.
+            let moved =
+                old.controlled != next.controlled || old.grid.selected_id != next.grid.selected_id;
+            if let Some(awaited) = old
+                .awaiting
+                .take()
+                .filter(|awaited| !moved || awaited.previous == next.selected)
+            {
                 next.resume_selection(awaited, rect, parent);
             }
         }
@@ -100,7 +110,7 @@ pub(crate) fn reconcile_table(
                 if old.selected == next.selected && old.grid.cursor == next.grid.cursor)
         });
         let visible = crate::widgets::table::visible_rows_for_height(
-            &table.rows,
+            &next.rows,
             old_offset.min(len.saturating_sub(1)),
             available_h,
             table.row_gap,

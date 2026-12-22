@@ -45,7 +45,7 @@ fn node_kind_has_spinners(kind: &NodeKind) -> bool {
                 .as_ref()
                 .is_some_and(|leading| leading.has_animated_spinner())
         }),
-        NodeKind::List(list) => list.items.facts().spinners,
+        NodeKind::List(list) => list.items.has_spinners(),
         _ => false,
     }
 }

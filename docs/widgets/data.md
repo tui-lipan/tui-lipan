@@ -490,7 +490,8 @@ Msg::Loaded(request, total, rows) => {
 
 Answer every request with `insert` or `fail`. The table keeps at most two open,
 so a long scrollbar drag skips the pages it passes. Failed rows keep their
-placeholder until you call `retry`.
+placeholder until you call `retry`. Fewer rows than `total` promises also count
+as a failure. A cache follows one table, so give each mounted table its own.
 
 | `TablePages` method | Use |
 |------|-------------|

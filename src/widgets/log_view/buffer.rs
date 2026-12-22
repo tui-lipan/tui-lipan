@@ -261,8 +261,10 @@ impl LogBuffer {
     /// Freeze the displayed entries while the live ring continues to accept entries.
     pub fn set_paused(&mut self, paused: bool) {
         if paused != self.paused() {
-            self.frozen = paused.then(|| self.live());
-            if !paused {
+            let before = self.frozen.take();
+            if paused {
+                self.frozen = Some(self.live());
+            } else if before != Some(self.live()) {
                 self.snapshot.take();
             }
         }
@@ -301,5 +303,31 @@ impl LogBuffer {
         let source = self.source();
         source.entries.get(index)?;
         source.id(index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_log_releases_evicted_text_and_keeps_an_unchanged_slice() {
+        let mut logs = LogBuffer::new(2);
+        let text: Arc<str> = "old".into();
+        logs.push(LogEntry::info(text.clone()));
+        logs.push(LogEntry::info("b"));
+        logs.push(LogEntry::info("c"));
+        logs.push(LogEntry::info("d"));
+        assert_eq!(Arc::strong_count(&text), 1);
+
+        let before = logs.snapshot();
+        logs.set_paused(true);
+        logs.set_paused(false);
+        assert!(Arc::ptr_eq(&before, &logs.snapshot()));
+        logs.set_paused(true);
+        logs.push(LogEntry::info("e"));
+        assert!(Arc::ptr_eq(&before, &logs.snapshot()));
+        logs.set_paused(false);
+        assert_eq!(&*logs.snapshot()[1].message, "e");
     }
 }

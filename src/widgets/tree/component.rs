@@ -26,11 +26,15 @@ pub(crate) struct TreeState {
     pub selected: Option<usize>,
     source: Source,
     cache: RefCell<RowCache>,
+    /// Rows while the focus policy keeps only the selected branch open.
+    squashed: RefCell<(Option<TreePath>, Rc<Expansion>, RowCache)>,
 }
 
 /// The nodes with ID control applied.
 #[derive(Debug, Default)]
 struct Source {
+    /// The application's tree, to compare the next one with.
+    given: Option<TreeNode>,
     root: Option<TreeNode>,
     /// How many nodes carry each ID, closed branches included.
     ids: FxHashMap<crate::ItemId, usize>,
@@ -39,22 +43,35 @@ struct Source {
 
 impl Source {
     /// Follow a new tree. Branches shared with the previous one are not visited.
-    fn update(&mut self, props: &TreeProps) {
-        let before = self.root.take();
-        self.count(before.as_ref(), Some(&props.root));
-        let mut root = props.root.clone();
-        if props.selected_id.is_some() && self.duplicates > 0 {
-            // An ambiguous ID cannot say which row it selects.
-            root.edit_all(&|node| node.item.disabled |= self.ambiguous(node.item.id.as_ref()));
+    fn update(&mut self, old_props: Option<&TreeProps>, props: &TreeProps) {
+        let before = self.given.replace(props.root.clone());
+        let mut repeated = Vec::new();
+        self.count(before.as_ref(), Some(&props.root), &mut repeated);
+        for id in repeated.iter().filter(|id| self.ambiguous(Some(id))) {
+            crate::debug::internal_log!("Tree: duplicate item ID {id:?}");
         }
-        self.root = Some(root);
+        let controlled = props.selected_id.is_some();
+        let unchanged = old_props.is_some_and(|old| old.selected_id.is_some() == controlled)
+            && before.is_some_and(|before| before == props.root);
+        if self.root.is_none() || !unchanged {
+            // An ambiguous ID cannot say which row it selects.
+            let marked = (controlled && self.duplicates > 0)
+                .then(|| props.root.disable(&|id| self.ambiguous(Some(id))))
+                .flatten();
+            self.root = Some(marked.unwrap_or_else(|| props.root.clone()));
+        }
     }
 
     fn ambiguous(&self, id: Option<&crate::ItemId>) -> bool {
         id.is_some_and(|id| self.ids.get(id).is_some_and(|count| *count > 1))
     }
 
-    fn count(&mut self, before: Option<&TreeNode>, after: Option<&TreeNode>) {
+    fn count(
+        &mut self,
+        before: Option<&TreeNode>,
+        after: Option<&TreeNode>,
+        repeated: &mut Vec<crate::ItemId>,
+    ) {
         let has_ids = |node: Option<&TreeNode>| node.is_some_and(|node| node.facts().ids);
         if !has_ids(before) && !has_ids(after) {
             return;
@@ -72,11 +89,11 @@ impl Source {
                 }
             }
             if let Some(id) = new {
-                let count = self.ids.entry(id).or_default();
+                let count = self.ids.entry(id.clone()).or_default();
                 *count += 1;
                 if *count == 2 {
                     self.duplicates += 1;
-                    crate::debug::internal_log!("Tree: duplicate item ID");
+                    repeated.push(id);
                 }
             }
         }
@@ -85,7 +102,7 @@ impl Source {
         let new = after.map_or(&empty, |node| &node.children);
         if !old.ptr_eq(new) {
             for index in 0..old.len().max(new.len()) {
-                self.count(old.get(index), new.get(index));
+                self.count(old.get(index), new.get(index), repeated);
             }
         }
     }
@@ -98,7 +115,6 @@ struct RowCache {
     /// The inputs `rows` was built from.
     source: Option<(TreeNode, Option<Rc<Expansion>>)>,
     rows: Option<Rc<VisibleRows>>,
-    items: Option<ListItems>,
     /// Where the controlled ID was found last.
     selected: usize,
 }
@@ -188,14 +204,7 @@ impl RowCache {
         self.look = Some(look);
         self.source = Some((root.clone(), expansion.cloned()));
         self.rows = Some(rows.clone());
-        self.items = None;
         rows
-    }
-
-    fn items(&mut self, rows: &VisibleRows, props: &TreeProps) -> ListItems {
-        self.items
-            .get_or_insert_with(|| rows.items(&|entry| build_item(entry, props, rows.max_depth())))
-            .clone()
     }
 }
 
@@ -228,7 +237,7 @@ impl Component for TreeComponent {
 
     fn create_state(&self, props: &Self::Properties) -> Self::State {
         let mut source = Source::default();
-        source.update(props);
+        source.update(None, props);
         TreeState {
             expanded: match props.controlled_expansion {
                 true => Rc::default(),
@@ -240,6 +249,7 @@ impl Component for TreeComponent {
             },
             source,
             cache: RefCell::default(),
+            squashed: RefCell::default(),
         }
     }
 
@@ -248,7 +258,7 @@ impl Component for TreeComponent {
         old_props: &Self::Properties,
         ctx: &mut Context<Self>,
     ) -> Update {
-        ctx.state.source.update(&ctx.props);
+        ctx.state.source.update(Some(old_props), &ctx.props);
         let controlled = ctx.props.controlled_expansion;
         let expansion_changed = old_props.controlled_expansion != controlled
             || !same_authored(&old_props.root, &ctx.props.root);
@@ -330,7 +340,7 @@ impl Component for TreeComponent {
         if ctx.props.root.facts().content {
             return rich::view(ctx, &rows);
         }
-        let items = ctx.state.cache.borrow_mut().items(&rows, &ctx.props);
+        let items = rows.items(&|entry| build_item(entry, &ctx.props, rows.max_depth()));
         let list = list(ctx, items, &rows, false);
         let list: Element = match ctx.props.focus_key.clone() {
             Some(key) => list.key(key),
@@ -538,9 +548,13 @@ fn visible_rows(ctx: &Context<TreeComponent>) -> Rc<VisibleRows> {
     let Some(row) = selected_index(ctx, &rows).and_then(|index| rows.row(index)) else {
         return rows;
     };
-    let along = Rc::new(Expansion::along(row.path.segments()));
-    let mut cache = ctx.state.cache.borrow_mut();
-    cache.rows(root, &ctx.props, Some(&along))
+    let mut squashed = ctx.state.squashed.borrow_mut();
+    let (path, along, cache) = &mut *squashed;
+    if path.as_ref() != Some(&row.path) {
+        *along = Rc::new(Expansion::along(row.path.segments()));
+        *path = Some(row.path);
+    }
+    cache.rows(root, &ctx.props, Some(along))
 }
 
 /// Reconcile internal selection state with the current props.
@@ -988,6 +1002,31 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_duplicate_id_is_disabled_without_copying_other_branches() {
+        let branch = |name: &'static str, ids: [usize; 2]| {
+            TreeNode::new(name).children(ids.map(|id| TreeNode::new("leaf").id(id)))
+        };
+        let props = crate::widgets::Tree::forest([branch("a", [1, 2]), branch("b", [3, 3])])
+            .selected_id(crate::ItemId::from(1usize))
+            .props;
+        let mut source = Source::default();
+        source.update(None, &props);
+        let root = source.root.clone().unwrap();
+        assert!(
+            root.children[0]
+                .children
+                .ptr_eq(&props.root.children[0].children)
+        );
+        assert!(root.children[1].children.iter().all(|n| n.item.disabled));
+
+        let next = crate::widgets::Tree::forest(props.root.children.iter().cloned())
+            .selected_id(crate::ItemId::from(2usize))
+            .props;
+        source.update(Some(&props), &next);
+        assert!(source.root.unwrap().children.ptr_eq(&root.children));
     }
 
     #[test]

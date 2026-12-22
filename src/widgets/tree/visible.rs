@@ -55,12 +55,16 @@ impl Expansion {
 
     /// Flip the node at `path` and return its new state.
     pub fn toggle(&mut self, path: &[usize]) -> bool {
-        let mut at = self;
-        for index in path {
-            at = Rc::make_mut(at.children.entry(*index).or_default());
+        let Some((first, rest)) = path.split_first() else {
+            self.open = !self.open;
+            return self.open;
+        };
+        let child = Rc::make_mut(self.children.entry(*first).or_default());
+        let open = child.toggle(rest);
+        if !child.open && child.children.is_empty() {
+            self.children.remove(first);
         }
-        at.open = !at.open;
-        at.open
+        open
     }
 }
 
@@ -302,6 +306,7 @@ pub(super) struct VisibleRows {
     /// Without a forest the top level holds only the root, which has an empty path.
     forest: bool,
     icon_column: bool,
+    items: OnceCell<ListItems>,
 }
 
 impl VisibleRows {
@@ -331,6 +336,7 @@ impl VisibleRows {
             top,
             forest,
             icon_column,
+            items: OnceCell::new(),
         }
     }
 
@@ -460,7 +466,8 @@ impl VisibleRows {
         }
     }
 
-    /// List rows, building only the ones no earlier update built.
+    /// List rows, building only the ones no earlier update built. `build` must depend only on
+    /// what these rows were laid out for.
     pub fn items(&self, build: &dyn Fn(&TreeEntry<'_>) -> crate::widgets::ListItem) -> ListItems {
         fn collect(
             level: &Level,
@@ -483,9 +490,13 @@ impl VisibleRows {
                 }
             }
         }
-        let mut chunks = Vec::new();
-        collect(&self.top, build, &mut chunks);
-        ListItems::from_chunks(chunks, 0)
+        self.items
+            .get_or_init(|| {
+                let mut chunks = Vec::new();
+                collect(&self.top, build, &mut chunks);
+                ListItems::from_chunks(chunks, 0)
+            })
+            .clone()
     }
 
     /// Visit every row in order with the number of spacers in front of it.

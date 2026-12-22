@@ -250,14 +250,6 @@ impl TreeBranchNodes {
         shared.0 = shared.0.or(node.facts());
         shared.1.push(node);
     }
-
-    fn edit(&mut self, edit: &dyn Fn(&mut TreeNode)) {
-        if let Some(shared) = &mut self.0 {
-            let shared = Rc::make_mut(shared);
-            shared.1.iter_mut().for_each(edit);
-            shared.0 = facts_of(&shared.1);
-        }
-    }
 }
 
 fn facts_of(nodes: &[TreeNode]) -> NodeFacts {
@@ -458,10 +450,27 @@ impl TreeNode {
         })
     }
 
-    /// Edit this node and all its descendants.
-    pub(crate) fn edit_all(&mut self, edit: &dyn Fn(&mut TreeNode)) {
-        edit(self);
-        self.children.edit(&|child| child.edit_all(edit));
+    /// This tree with the matching IDs disabled, or `None` if nothing changes. Branches without
+    /// a match stay shared.
+    pub(crate) fn disable(&self, matches: &dyn Fn(&crate::ItemId) -> bool) -> Option<Self> {
+        if !self.facts().ids {
+            return None;
+        }
+        let children: Vec<_> = self.children.iter().map(|c| c.disable(matches)).collect();
+        let hit = !self.item.disabled && self.item.id.as_ref().is_some_and(matches);
+        if !hit && children.iter().all(Option::is_none) {
+            return None;
+        }
+        let mut out = self.clone();
+        out.item.disabled |= hit;
+        if children.iter().any(Option::is_some) {
+            out.children = children
+                .into_iter()
+                .zip(self.children.iter())
+                .map(|(changed, node)| changed.unwrap_or_else(|| node.clone()))
+                .collect();
+        }
+        Some(out)
     }
 
     /// Whether both nodes draw the same row when they are equally open.

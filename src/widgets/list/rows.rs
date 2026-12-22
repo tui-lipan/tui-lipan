@@ -125,6 +125,15 @@ struct Segment {
     chunk: Rc<ListChunk>,
 }
 
+impl Segment {
+    fn has_spinners(&self) -> bool {
+        self.chunk.facts().spinners
+            && self.chunk.items[self.skip..]
+                .iter()
+                .any(ListItem::has_animated_spinner)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ListItems {
     segments: Rc<[Segment]>,
@@ -156,12 +165,13 @@ impl ListItems {
         let mut skip = skip;
         let mut segments = Vec::new();
         for chunk in chunks {
-            let skip = std::mem::take(&mut skip).min(chunk.items.len());
-            let count = chunk.items.len() - skip;
+            let dropped = skip.min(chunk.items.len());
+            skip -= dropped;
+            let count = chunk.items.len() - dropped;
             if count > 0 {
                 segments.push(Segment {
                     start: len,
-                    skip,
+                    skip: dropped,
                     chunk,
                 });
                 len += count;
@@ -230,13 +240,35 @@ impl ListItems {
         &mut Rc::make_mut(&mut chunk.items)[row]
     }
 
-    /// Indices of rows in chunks that contain a spinner.
-    pub fn spinner_rows(&self) -> Vec<usize> {
-        self.segments
-            .iter()
-            .filter(|segment| segment.chunk.facts().spinners)
-            .flat_map(|s| s.start..s.start + s.chunk.items.len() - s.skip)
-            .collect()
+    /// Whether a row has an animated spinner.
+    pub fn has_spinners(&self) -> bool {
+        self.segments.iter().any(Segment::has_spinners)
+    }
+
+    /// Advance the rows with animated spinners. A frame changes neither the facts nor the layout
+    /// of a chunk, so `edit` must not change anything else.
+    pub fn edit_spinners(&mut self, mut edit: impl FnMut(&mut ListItem)) {
+        if !self.has_spinners() {
+            return;
+        }
+        for segment in Rc::make_mut(&mut self.segments) {
+            if !segment.has_spinners() {
+                continue;
+            }
+            let shared = &segment.chunk;
+            if Rc::strong_count(shared) > 1 {
+                segment.chunk = Rc::new(ListChunk {
+                    items: shared.items.clone(),
+                    facts: shared.facts.clone(),
+                    layout_hash: shared.layout_hash.clone(),
+                });
+            }
+            let chunk = Rc::get_mut(&mut segment.chunk).expect("chunk was just made unique");
+            Rc::make_mut(&mut chunk.items)[segment.skip..]
+                .iter_mut()
+                .filter(|item| item.has_animated_spinner())
+                .for_each(&mut edit);
+        }
     }
 
     fn segment_at(&self, index: usize) -> usize {

@@ -211,6 +211,7 @@ impl LogViewState {
             }
         } else {
             displayed.rows = Arc::new(found);
+            *self.cache.get_mut() = RowCache::default();
         }
         displayed.source = pending.source;
     }

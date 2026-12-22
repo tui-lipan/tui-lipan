@@ -4,7 +4,8 @@ use std::sync::Arc;
 const CHUNK: usize = crate::widgets::list::CHUNK_ROWS;
 
 /// A queue in shared chunks. A clone copies the chunk list, and the first push after it copies
-/// one chunk. Every chunk except the last holds exactly `CHUNK` values.
+/// one chunk. Every chunk except the last holds exactly `CHUNK` values. Once a queue spans
+/// several chunks, the first can hold up to `CHUNK - 1` values that were already removed.
 #[derive(Clone, Debug)]
 pub(super) struct Ring<T> {
     chunks: VecDeque<Arc<Vec<T>>>,
@@ -38,13 +39,15 @@ impl<T: Clone> Ring<T> {
     }
 
     pub fn push(&mut self, value: T) {
+        // Short queues never fill a chunk, so drop what they removed right away.
+        if self.skip > 0 && self.chunks.len() == 1 {
+            let live = self.iter().cloned().collect();
+            self.chunks[0] = Arc::new(live);
+            self.skip = 0;
+        }
         match self.chunks.back_mut().filter(|c| c.len() < CHUNK) {
             Some(chunk) => Arc::make_mut(chunk).push(value),
-            None => {
-                let mut chunk = Vec::with_capacity(CHUNK);
-                chunk.push(value);
-                self.chunks.push_back(Arc::new(chunk));
-            }
+            None => self.chunks.push_back(Arc::new(vec![value])),
         }
         self.len += 1;
     }
