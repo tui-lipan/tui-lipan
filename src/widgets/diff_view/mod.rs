@@ -1327,12 +1327,33 @@ impl DiffView {
                 DiffViewBackend::TextArea => view.text_area.min_line_number_width as usize,
                 DiffViewBackend::DocumentView => view.document_view.min_line_number_width as usize,
             });
-        let pane_min_digits = |pane| {
-            min_line_digits.max(match pane {
-                DiffPane::Left => source_line_digits(&left_render, pane),
-                DiffPane::Right => source_line_digits(&right_render, pane),
-                DiffPane::Unified => source_line_digits(&unified_render, pane),
-            })
+        // A segment can contain just a context separator. Reserve the
+        // change prefix as well as the number column from the whole pane,
+        // once per pane, so adding a comment cannot move its neighbors.
+        let metrics = |render: &DiffRender, pane| {
+            use unicode_width::UnicodeWidthStr;
+            let digits = min_line_digits.max(source_line_digits(render, pane));
+            let prefix = if view.inline_blocks.is_empty() {
+                0
+            } else {
+                render
+                    .lines
+                    .iter()
+                    .map(|line| line.prefix.width())
+                    .max()
+                    .unwrap_or(0)
+            };
+            let width = prefix + if line_numbers_enabled { digits + 1 } else { 0 };
+            (digits, width as u16)
+        };
+        let left_metrics = std::cell::LazyCell::new(|| metrics(&left_render, DiffPane::Left));
+        let right_metrics = std::cell::LazyCell::new(|| metrics(&right_render, DiffPane::Right));
+        let unified_metrics =
+            std::cell::LazyCell::new(|| metrics(&unified_render, DiffPane::Unified));
+        let pane_metrics = |pane| match pane {
+            DiffPane::Left => *left_metrics,
+            DiffPane::Right => *right_metrics,
+            DiffPane::Unified => *unified_metrics,
         };
 
         let language = view.language.clone();
@@ -1374,12 +1395,13 @@ impl DiffView {
                                peer_source_lines: Option<Arc<Vec<Arc<str>>>>,
                                split_wrap_state: Option<SharedSplitWrapSync>,
                                segmented: bool| {
+            let (min_digits, min_gutter) = pane_metrics(pane);
             let pane_data = get_pane_data(
                 &view.pane_cache,
                 render,
                 pane,
                 PaneRenderOptions {
-                    min_digits: pane_min_digits(pane),
+                    min_digits,
                     ..pane_options
                 },
             );
@@ -1389,7 +1411,7 @@ impl DiffView {
                 selected_rows.as_ref(),
                 view.line_range_style.explicit_style().unwrap_or_default(),
             );
-            let gutter_col_width = pane_data.gutter_col_width;
+            let gutter_col_width = pane_data.gutter_col_width.max(min_gutter);
             let excluded_source_lines = pane_data.excluded_source_lines;
             let excluded_bytes = pane_data.excluded_bytes;
             let diff_strategy = DiffColorStrategy::new(
@@ -1518,12 +1540,13 @@ impl DiffView {
                                    peer_source_lines: Option<Arc<Vec<Arc<str>>>>,
                                    split_wrap_state: Option<SharedSplitWrapSync>,
                                    segmented: bool| {
+            let (min_digits, min_gutter) = pane_metrics(pane);
             let pane_data = get_pane_data(
                 &view.pane_cache,
                 render,
                 pane,
                 PaneRenderOptions {
-                    min_digits: pane_min_digits(pane),
+                    min_digits,
                     ..pane_options
                 },
             );
@@ -1533,7 +1556,7 @@ impl DiffView {
                 selected_rows.as_ref(),
                 view.line_range_style.explicit_style().unwrap_or_default(),
             );
-            let gutter_col_width = pane_data.gutter_col_width;
+            let gutter_col_width = pane_data.gutter_col_width.max(min_gutter);
             let excluded_source_lines = pane_data.excluded_source_lines;
             let formatter = DiffDocumentFormatter::new(
                 render.clone(),

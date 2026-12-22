@@ -699,6 +699,31 @@ fn inline_segments_keep_full_diff_gutter_width() {
 }
 
 #[test]
+fn isolated_context_separator_keeps_the_change_prefix_column() {
+    let element: Element =
+        DiffView::from_patch("@@ -194,5 +194,5 @@\n-old\n+new\n a\n b\n c\n d\n")
+            .mode(DiffViewMode::Unified)
+            .backend(DiffViewBackend::DocumentView)
+            .line_numbers(true)
+            .context_lines(2)
+            .inline_block(DiffInlineBlock::after(
+                DiffLineAnchor::new(Some(196), Some(196)).with_hunk_index(0),
+                Text::new("comment"),
+            ))
+            .into();
+    let ElementKind::VStack(stack) = outer_content(element).kind else {
+        panic!("segmented unified diff");
+    };
+    let [code, separator] = [0, 2].map(|index| {
+        let ElementKind::DocumentView(doc) = pane_child_kind(stack.children[index].clone()) else {
+            panic!("DocumentView segment");
+        };
+        doc.gutter_col_width
+    });
+    assert_eq!(separator, code);
+}
+
+#[test]
 fn inline_blocks_force_auto_height_and_delegate_all_scrolling() {
     let element: Element = DiffView::with_content("old", "new")
         .mode(DiffViewMode::Unified)
