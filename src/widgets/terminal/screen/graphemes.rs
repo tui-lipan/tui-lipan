@@ -2,13 +2,6 @@
 
 use super::*;
 
-const CLUSTER_ENGINES: &[TerminalEngineKind] = &[
-    #[cfg(feature = "terminal-ghostty")]
-    TerminalEngineKind::Ghostty,
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-    TerminalEngineKind::Native,
-];
-
 const CASES: &[(&str, &str)] = &[
     ("keycap-1", "1\u{fe0f}\u{20e3}"),
     ("keycap-hash", "#\u{fe0f}\u{20e3}"),
@@ -18,7 +11,6 @@ const CASES: &[(&str, &str)] = &[
     ("lone-ri", "🇯"),
     ("family", "👨\u{200d}👩\u{200d}👧"),
     ("skin", "👍🏽"),
-    // A text-presentation base with a skin tone: libghostty-vt 1.0.2 widens it like VS16.
     ("skin-text", "\u{261d}\u{1f3fb}"),
     ("accent", "e\u{301}"),
     ("hangul", "\u{1100}\u{1161}\u{11a8}"),
@@ -71,20 +63,6 @@ fn grapheme_measurements() {
             (1, 2),
         ],
         [
-            (0, 4),
-            (0, 4),
-            (0, 4),
-            (0, 4),
-            (1, 4),
-            (1, 2),
-            (2, 2),
-            (1, 4),
-            (1, 2),
-            (0, 4),
-            (1, 2),
-            (1, 2),
-        ],
-        [
             (1, 2),
             (1, 2),
             (1, 2),
@@ -99,21 +77,10 @@ fn grapheme_measurements() {
             (1, 2),
         ],
     ];
-    for (mode, kind, enabled) in [
-        #[cfg(feature = "terminal")]
-        (0, TerminalEngineKind::Alacritty, false),
-        #[cfg(feature = "terminal-ghostty")]
-        (1, TerminalEngineKind::Ghostty, false),
-        #[cfg(feature = "terminal-ghostty")]
-        (2, TerminalEngineKind::Ghostty, true),
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        (0, TerminalEngineKind::Native, false),
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        (2, TerminalEngineKind::Native, true),
-    ] {
+    for (mode, enabled) in [(0, false), (1, true)] {
         for (case, &wrap_cursor) in wrap_cursors[mode].iter().enumerate() {
             for cols in [40, 5] {
-                check_case(kind, enabled, case, cols, wrap_cursor);
+                check_case(enabled, case, cols, wrap_cursor);
             }
         }
     }
@@ -121,13 +88,7 @@ fn grapheme_measurements() {
 
 #[test]
 fn grapheme_default_survives_resets_and_child_can_toggle_it() {
-    for &kind in CLUSTER_ENGINES {
-        check_resets(kind);
-    }
-}
-
-fn check_resets(kind: TerminalEngineKind) {
-    let mut screen = TerminalScreen::with_engine(kind, 4, 40, 0);
+    let mut screen = TerminalScreen::new(4, 40, 0);
     screen.process_bytes(b"\x1b[?2027$p");
     assert_eq!(screen.drain_responses(), [b"\x1b[?2027;2$y".to_vec()]);
     let mut screen = screen.with_grapheme_clustering(true);
@@ -157,18 +118,11 @@ fn check_resets(kind: TerminalEngineKind) {
 
 #[test]
 fn unicode_width_tui_placement() {
-    for &kind in CLUSTER_ENGINES {
-        check_placement(kind);
-    }
-}
-
-fn check_placement(kind: TerminalEngineKind) {
     use unicode_width::UnicodeWidthStr;
     for enabled in [false, true] {
         for &(name, text) in CASES {
             let width = text.width();
-            let mut screen =
-                TerminalScreen::with_engine(kind, 4, 40, 0).with_grapheme_clustering(enabled);
+            let mut screen = TerminalScreen::new(4, 40, 0).with_grapheme_clustering(enabled);
             // A TUI writes a label then positions its next column using unicode-width.
             screen.process_bytes(text.as_bytes());
             let printed = screen.render_snapshot().cursor_col;
@@ -192,19 +146,15 @@ fn check_placement(kind: TerminalEngineKind) {
     }
 }
 
-fn expected_cells(
-    kind: TerminalEngineKind,
-    enabled: bool,
-    case: usize,
-) -> Vec<(&'static str, usize)> {
+fn expected_cells(enabled: bool, case: usize) -> Vec<(&'static str, usize)> {
     let text = CASES[case].1;
     let legacy: &[&[(&str, usize)]] = &[
         &[("1\u{fe0f}\u{20e3}", 1)],
         &[("#\u{fe0f}\u{20e3}", 1)],
         &[("❤\u{fe0f}", 1)],
         &[("❤\u{fe0e}", 1)],
-        &[("🇯", 2), ("🇵", 2)],
-        &[("🇯", 2)],
+        &[("🇯", 1), ("🇵", 1)],
+        &[("🇯", 1)],
         &[("👨\u{200d}", 2), ("👩\u{200d}", 2), ("👧", 2)],
         &[("👍", 2), ("🏽", 2)],
         &[("☝", 1), ("🏻", 2)],
@@ -212,33 +162,22 @@ fn expected_cells(
         &[("각", 2)],
         &[("字", 2)],
     ];
-    match (kind, enabled, case) {
-        (_, true, 3 | 9) => vec![(text, 1)],
-        (_, true, _) => vec![(text, 2)],
-        #[cfg(feature = "terminal-ghostty")]
-        (TerminalEngineKind::Ghostty, _, _) => legacy[case].to_vec(),
-        (_, _, 4) => vec![("🇯", 1), ("🇵", 1)],
-        (_, _, 5) => vec![(text, 1)],
+    match (enabled, case) {
+        (true, 3 | 9) => vec![(text, 1)],
+        (true, _) => vec![(text, 2)],
         _ => legacy[case].to_vec(),
     }
 }
 
-fn check_case(
-    kind: TerminalEngineKind,
-    enabled: bool,
-    case: usize,
-    cols: u16,
-    wrap_cursor: (u16, u16),
-) {
+fn check_case(enabled: bool, case: usize, cols: u16, wrap_cursor: (u16, u16)) {
     let (name, text) = CASES[case];
     let input = format!("{}{text}", if cols == 5 { "abcd" } else { "" });
-    let mut screen =
-        TerminalScreen::with_engine(kind, 5, cols, 0).with_grapheme_clustering(enabled);
+    let mut screen = TerminalScreen::new(5, cols, 0).with_grapheme_clustering(enabled);
     screen.process_bytes(input.as_bytes());
-    let expected = expected_cells(kind, enabled, case);
+    let expected = expected_cells(enabled, case);
     let snapshot = screen.render_snapshot();
     println!(
-        "{kind:?}/{enabled} {name} cols={cols} cursor={},{} cells={:?}",
+        "{enabled} {name} cols={cols} cursor={},{} cells={:?}",
         snapshot.cursor_row,
         snapshot.cursor_col,
         cells(&mut screen)
@@ -252,7 +191,7 @@ fn check_case(
                 .map(|(_, _, text, width)| (text.as_str(), *width))
                 .collect::<Vec<_>>(),
             expected,
-            "{kind:?}/{enabled} {name}"
+            "{enabled} {name}"
         );
         assert_eq!(
             snapshot.cursor_col as usize,
@@ -262,19 +201,19 @@ fn check_case(
         assert_eq!(
             (snapshot.cursor_row, snapshot.cursor_col),
             wrap_cursor,
-            "{kind:?}/{enabled} {name}"
+            "{enabled} {name}"
         );
     }
     // Feed every byte boundary, including inside UTF-8 and VS/ZWJ sequences: the result must be
     // the whole write's.
-    let mut split = TerminalScreen::with_engine(kind, 5, cols, 0).with_grapheme_clustering(enabled);
+    let mut split = TerminalScreen::new(5, cols, 0).with_grapheme_clustering(enabled);
     for byte in input.as_bytes() {
         split.process_bytes(std::slice::from_ref(byte));
     }
     assert_eq!(
         cells(&mut split),
         cells(&mut screen),
-        "{kind:?}/{enabled} {name} cols={cols}"
+        "{enabled} {name} cols={cols}"
     );
     let split_snapshot = split.render_snapshot();
     assert_eq!(
@@ -290,46 +229,36 @@ fn check_case(
 
 #[test]
 fn selectors_after_snapshot_move_and_shrink_right_edge_glyphs() {
-    for &kind in CLUSTER_ENGINES {
-        let mut screen = TerminalScreen::with_engine(kind, 4, 5, 0).with_grapheme_clustering(true);
-        screen.process_bytes("abcd❤".as_bytes());
-        assert_eq!(screen.render_snapshot().cursor_row, 0);
-        screen.take_damage();
-        screen.process_bytes("\u{fe0f}".as_bytes());
-        let snapshot = screen.render_snapshot();
-        assert_eq!(
-            (snapshot.cursor_row, snapshot.cursor_col),
-            (1, 2),
-            "{kind:?}"
-        );
-        assert!(snapshot.text.contains("❤\u{fe0f}"), "{kind:?}");
-        match screen.take_damage() {
-            TerminalDamage::Rows(rows) => {
-                assert!(rows.iter().any(|r| r.row == 0 && r.right == 4));
-                assert!(
-                    rows.iter()
-                        .any(|r| r.row == 1 && r.left == 0 && r.right >= 1)
-                );
-            }
-            TerminalDamage::Full => {}
-            TerminalDamage::None => panic!("missing damage for {kind:?}"),
+    let mut screen = TerminalScreen::new(4, 5, 0).with_grapheme_clustering(true);
+    screen.process_bytes("abcd❤".as_bytes());
+    assert_eq!(screen.render_snapshot().cursor_row, 0);
+    screen.take_damage();
+    screen.process_bytes("\u{fe0f}".as_bytes());
+    let snapshot = screen.render_snapshot();
+    assert_eq!((snapshot.cursor_row, snapshot.cursor_col), (1, 2));
+    assert!(snapshot.text.contains("❤\u{fe0f}"));
+    match screen.take_damage() {
+        TerminalDamage::Rows(rows) => {
+            assert!(rows.iter().any(|r| r.row == 0 && r.right == 4));
+            assert!(
+                rows.iter()
+                    .any(|r| r.row == 1 && r.left == 0 && r.right >= 1)
+            );
         }
-        screen.process_bytes("x⚡".as_bytes());
-        assert!(screen.render_snapshot().text.contains('⚡'));
-        screen.process_bytes("\u{fe0e}X".as_bytes());
-        let frame = screen.capture_frame();
-        assert_eq!(frame.cell(3, 1).symbol, "⚡\u{fe0e}", "{kind:?}");
-        assert_eq!(frame.cell(4, 1).symbol, "X", "{kind:?}");
+        TerminalDamage::Full => {}
+        TerminalDamage::None => panic!("missing damage"),
     }
+    screen.process_bytes("x⚡".as_bytes());
+    assert!(screen.render_snapshot().text.contains('⚡'));
+    screen.process_bytes("\u{fe0e}X".as_bytes());
+    let frame = screen.capture_frame();
+    assert_eq!(frame.cell(3, 1).symbol, "⚡\u{fe0e}");
+    assert_eq!(frame.cell(4, 1).symbol, "X");
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn clusters_stay_intact_through_history_and_replay() {
-    let new = || {
-        TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 8, 8)
-            .with_grapheme_clustering(true)
-    };
+    let new = || TerminalScreen::new(2, 8, 8).with_grapheme_clustering(true);
     let mut screen = new();
     screen.process_bytes("👨‍👩‍👧🇯🇵❤\u{fe0f}e\u{301}\r\nabc\r\ndef".as_bytes());
     let saved = cells(&mut screen);
@@ -351,12 +280,11 @@ fn clusters_stay_intact_through_history_and_replay() {
     assert_eq!(screen.capture_frame().cell(0, 0).symbol, "�");
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn replay_preserves_mixed_cluster_widths_and_active_mode() {
     for default in [false, true] {
         for active in [false, true] {
-            let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 28, 12);
+            let new = || TerminalScreen::new(2, 28, 12);
             let mut original = new().with_grapheme_clustering(default);
             let mixed = "\x1b[?2027l❤️👩‍💻🇯🇵\x1b[?2027h🇯🇵❤️👩‍💻⚡︎1️⃣\x1b[?2027l❤️";
             original.process_bytes(mixed.as_bytes());
@@ -399,13 +327,9 @@ fn replay_preserves_mixed_cluster_widths_and_active_mode() {
     }
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn one_column_reflow_replaces_the_whole_cluster_and_preserves_vs15_text() {
-    let new = |cols| {
-        TerminalScreen::with_engine(TerminalEngineKind::Native, 4, cols, 20)
-            .with_grapheme_clustering(true)
-    };
+    let new = |cols| TerminalScreen::new(4, cols, 20).with_grapheme_clustering(true);
     for (glyph, expected) in [
         ("🇯🇵", "�"),
         ("👩‍💻", "�"),
@@ -426,26 +350,21 @@ fn one_column_reflow_replaces_the_whole_cluster_and_preserves_vs15_text() {
 
 #[test]
 fn widening_in_insert_mode_overwrites_at_the_wrap_destination() {
-    for &kind in CLUSTER_ENGINES {
-        for glyph in ["❤️", "☝🏻"] {
-            let mut screen =
-                TerminalScreen::with_engine(kind, 2, 5, 0).with_grapheme_clustering(true);
-            screen.process_bytes(b"\x1b[2;1HABCDE\x1b[1;5H\x1b[4h");
-            screen.process_bytes(glyph.as_bytes());
-            assert_eq!(
-                screen.text_lines(0, 2),
-                ["    ".to_owned(), format!("{glyph}CDE")],
-                "{kind:?}"
-            );
-        }
+    for glyph in ["❤️", "☝🏻"] {
+        let mut screen = TerminalScreen::new(2, 5, 0).with_grapheme_clustering(true);
+        screen.process_bytes(b"\x1b[2;1HABCDE\x1b[1;5H\x1b[4h");
+        screen.process_bytes(glyph.as_bytes());
+        assert_eq!(
+            screen.text_lines(0, 2),
+            ["    ".to_owned(), format!("{glyph}CDE")]
+        );
     }
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn replay_preserves_text_presentation_reflowed_to_the_last_column() {
     for (cols, suffix) in [(1, ""), (4, ""), (4, "X")] {
-        let new = |cols| TerminalScreen::with_engine(TerminalEngineKind::Native, 4, cols, 20);
+        let new = |cols| TerminalScreen::new(4, cols, 20);
         let mut original = new(8);
         original
             .process_bytes(format!("\x1b[?2027hABC\x1b[31m⚡\u{fe0e}\x1b[m{suffix}").as_bytes());

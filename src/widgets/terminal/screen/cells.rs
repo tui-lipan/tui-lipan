@@ -4,8 +4,8 @@ use super::*;
 
 /// Live rows stream directly to the painter. Only labels and decorations
 /// that can edit previously visited cells need a mutable list of spans.
-pub(super) fn visit_row<E: TerminalEngine>(
-    engine: &E,
+pub(super) fn visit_row(
+    engine: &NativeEngine,
     row: usize,
     palette: &TerminalColorPalette,
     decorations: &[TerminalDecoration],
@@ -29,8 +29,8 @@ pub(super) fn visit_row<E: TerminalEngine>(
     true
 }
 
-pub(super) fn render_row_at<E: TerminalEngine>(
-    engine: &E,
+pub(super) fn render_row_at(
+    engine: &NativeEngine,
     display_offset: usize,
     row: usize,
     palette: &TerminalColorPalette,

@@ -5,16 +5,8 @@ use std::hint::black_box;
 use std::process::Command;
 use std::time::Instant;
 
-use tui_lipan::{TerminalEngineKind, TerminalScreen};
+use tui_lipan::TerminalScreen;
 
-const ENGINES: &[(TerminalEngineKind, &str)] = &[
-    #[cfg(feature = "terminal")]
-    (TerminalEngineKind::Alacritty, "alacritty"),
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-    (TerminalEngineKind::Native, "native"),
-    #[cfg(feature = "terminal-ghostty")]
-    (TerminalEngineKind::Ghostty, "ghostty"),
-];
 const ROWS: u16 = 32;
 const COLS: u16 = 120;
 
@@ -134,7 +126,6 @@ fn corpus(case: &str, random: &mut u32) -> Vec<u8> {
     chunk.into_bytes()
 }
 
-// Process accounting includes Rust and native engine allocations alike.
 fn rss_kib() -> String {
     std::fs::read_to_string("/proc/self/status")
         .ok()
@@ -157,8 +148,8 @@ fn timed<T>(operation: impl FnOnce() -> T) -> (u128, T) {
     (start.elapsed().as_micros(), result)
 }
 
-fn measure(id: &str, engine: TerminalEngineKind, case: &str, idle: bool, history: usize) {
-    let mut screen = TerminalScreen::with_engine(engine, ROWS, COLS, history);
+fn measure(id: &str, case: &str, history: usize) {
+    let mut screen = TerminalScreen::new(ROWS, COLS, history);
     if matches!(
         case,
         "emoji" | "simple-emoji" | "clustered-latin" | "cyrillic"
@@ -202,18 +193,6 @@ fn measure(id: &str, engine: TerminalEngineKind, case: &str, idle: bool, history
     let (roll, _) = timed(feed);
     let lines = screen.total_scrollback_rows();
     let live = rss_kib();
-    let mut steps = 0;
-    let (compress, _) = timed(|| {
-        if idle {
-            loop {
-                steps += 1;
-                if !screen.compress_idle() {
-                    break;
-                }
-            }
-        }
-    });
-    let settled = rss_kib();
     let (resume, _) = timed(|| {
         screen.process_bytes(b"ready");
         black_box(screen.render_snapshot());
@@ -246,7 +225,7 @@ fn measure(id: &str, engine: TerminalEngineKind, case: &str, idle: bool, history
     let saved = bytes.len();
     let wire = digest(&bytes);
     let (restore, restored) = timed(|| {
-        let mut dest = TerminalScreen::with_engine(engine, ROWS, COLS, history);
+        let mut dest = TerminalScreen::new(ROWS, COLS, history);
         dest.process_bytes(&bytes);
         dest
     });
@@ -262,8 +241,8 @@ fn measure(id: &str, engine: TerminalEngineKind, case: &str, idle: bool, history
     let view = views.finish();
     println!(
         "{id} chunk={} history={history} lines={lines} input={input} initial={initial} live={live} \
-         settled={settled} awake={awake} read={read} fill={fill} roll={roll} steps={steps} \
-         compress={compress} resume={resume} wake={wake} scroll={scroll} frames={frames} \
+         awake={awake} read={read} fill={fill} roll={roll} \
+         resume={resume} wake={wake} scroll={scroll} frames={frames} \
          export={export} replay={replay} saved={saved} restore={restore} resize={resize} \
          resized={resized} view={view:016x} output={output:016x} wire={wire:016x} \
          restored={restored_text:016x} reflow={resized_text:016x}",
@@ -295,33 +274,23 @@ fn main() {
         "clustered-latin",
         "simple-emoji",
     ] {
-        for &(engine, name) in ENGINES {
-            for mode in ["active", "idle"] {
-                let id = format!("{name}/{case}/{mode}");
-                if !id.contains(&filter) {
-                    continue;
-                }
-                if child {
-                    measure(
-                        &id,
-                        engine,
-                        case,
-                        mode == "idle",
-                        if full { 50_000 } else { 1_000 },
-                    );
-                } else {
-                    // A fresh process prevents arena reuse across engines and cases.
-                    let mut cmd = Command::new(env::current_exe().unwrap());
-                    cmd.args(["--measure", &id]);
-                    if let Some(size) = env::args().find(|arg| arg.starts_with("--chunk=")) {
-                        cmd.arg(size);
-                    }
-                    if full {
-                        cmd.arg("--bench");
-                    }
-                    assert!(cmd.status().unwrap().success(), "{id} failed");
-                }
+        let id = format!("native/{case}/active");
+        if !id.contains(&filter) {
+            continue;
+        }
+        if child {
+            measure(&id, case, if full { 50_000 } else { 1_000 });
+        } else {
+            // A fresh process prevents arena reuse across cases.
+            let mut cmd = Command::new(env::current_exe().unwrap());
+            cmd.args(["--measure", &id]);
+            if let Some(size) = env::args().find(|arg| arg.starts_with("--chunk=")) {
+                cmd.arg(size);
             }
+            if full {
+                cmd.arg("--bench");
+            }
+            assert!(cmd.status().unwrap().success(), "{id} failed");
         }
     }
 }

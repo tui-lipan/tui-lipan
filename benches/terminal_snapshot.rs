@@ -6,7 +6,6 @@ use tui_lipan::TestBackend;
 use tui_lipan::prelude::*;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use tui_lipan::TerminalEngineKind;
 use tui_lipan::prelude::TerminalScreen;
 
 const HISTORY: usize = 5_000;
@@ -41,19 +40,8 @@ fn corpus(kind: &str, lines: usize) -> Vec<u8> {
     line.repeat(lines).into_bytes()
 }
 
-/// The engines to measure, each with a prefix for its benchmark IDs. Alacritty keeps unprefixed
-/// IDs, so saved baselines from before the Ghostty engine still compare.
-const ENGINES: &[(TerminalEngineKind, &str)] = &[
-    #[cfg(feature = "terminal")]
-    (TerminalEngineKind::Alacritty, ""),
-    #[cfg(feature = "terminal-ghostty")]
-    (TerminalEngineKind::Ghostty, "ghostty/"),
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-    (TerminalEngineKind::Native, "native/"),
-];
-
-fn populated(engine: TerminalEngineKind, kind: &str) -> TerminalScreen {
-    let mut screen = TerminalScreen::with_engine(engine, ROWS, COLS, HISTORY);
+fn populated(kind: &str) -> TerminalScreen {
+    let mut screen = TerminalScreen::new(ROWS, COLS, HISTORY);
     screen.process_bytes(&corpus(kind, HISTORY + usize::from(ROWS) + 1));
     screen
 }
@@ -63,18 +51,13 @@ fn ingest(c: &mut Criterion) {
     for kind in ["tails", "shell", "alternating"] {
         let bytes = corpus(kind, HISTORY);
         group.throughput(Throughput::Bytes(bytes.len() as u64));
-        for &(engine, prefix) in ENGINES {
-            group.bench_function(
-                BenchmarkId::from_parameter(format!("{prefix}{kind}")),
-                |b| {
-                    b.iter_batched_ref(
-                        || TerminalScreen::with_engine(engine, ROWS, COLS, HISTORY),
-                        |screen| screen.process_bytes(black_box(&bytes)),
-                        BatchSize::PerIteration,
-                    );
-                },
+        group.bench_function(BenchmarkId::from_parameter(format!("native/{kind}")), |b| {
+            b.iter_batched_ref(
+                || TerminalScreen::new(ROWS, COLS, HISTORY),
+                |screen| screen.process_bytes(black_box(&bytes)),
+                BatchSize::PerIteration,
             );
-        }
+        });
     }
     group.finish();
 }
@@ -96,64 +79,52 @@ fn ingest_programs(c: &mut Criterion) {
     ] {
         let bytes = std::fs::read(fixtures.join(format!("{name}.vt"))).expect("terminal recording");
         group.throughput(Throughput::Bytes(bytes.len() as u64));
-        for &(engine, prefix) in ENGINES {
-            group.bench_function(format!("{prefix}{name}"), |b| {
-                b.iter_batched_ref(
-                    || TerminalScreen::with_engine(engine, 24, 80, 10_000),
-                    |screen| screen.process_bytes(black_box(&bytes)),
-                    BatchSize::PerIteration,
-                );
-            });
-        }
+        group.bench_function(format!("native/{name}"), |b| {
+            b.iter_batched_ref(
+                || TerminalScreen::new(24, 80, 10_000),
+                |screen| screen.process_bytes(black_box(&bytes)),
+                BatchSize::PerIteration,
+            );
+        });
     }
     group.finish();
 }
 
 fn snapshots(c: &mut Criterion) {
     let mut group = c.benchmark_group("terminal_snapshot");
-    for &(engine, prefix) in ENGINES {
-        for kind in ["tails", "shell", "alias_tail", "alternating"] {
-            group.bench_function(
-                BenchmarkId::from_parameter(format!("{prefix}{kind}")),
-                |b| {
-                    b.iter_batched_ref(
-                        || populated(engine, kind),
-                        |screen| black_box(screen.render_snapshot()),
-                        BatchSize::PerIteration,
-                    );
-                },
+    for kind in ["tails", "shell", "alias_tail", "alternating"] {
+        group.bench_function(BenchmarkId::from_parameter(format!("native/{kind}")), |b| {
+            b.iter_batched_ref(
+                || populated(kind),
+                |screen| black_box(screen.render_snapshot()),
+                BatchSize::PerIteration,
             );
-        }
+        });
     }
     group.finish();
 }
 
 fn resize_cycles(c: &mut Criterion) {
     let mut group = c.benchmark_group("terminal_resize");
-    for &(engine, prefix) in ENGINES {
-        for alternate in [false, true] {
-            let buffer = format!(
-                "{prefix}{}",
-                if alternate { "alternate" } else { "primary" }
-            );
-            for kind in ["unchanged", "width", "height"] {
-                group.bench_function(BenchmarkId::new(&buffer, kind), |b| {
-                    let mut screen = populated(engine, "shell");
-                    if alternate {
-                        screen.process_bytes(b"\x1b[?1049h");
-                        screen.process_bytes(&corpus("shell", usize::from(ROWS)));
-                    }
-                    black_box(screen.render_snapshot());
-                    let mut step = 0;
-                    b.iter(|| {
-                        step ^= 1;
-                        let rows = ROWS + if kind == "height" { step } else { 0 };
-                        let cols = COLS + if kind == "width" { step } else { 0 };
-                        screen.resize(black_box(rows), black_box(cols));
-                        black_box(screen.render_snapshot())
-                    });
+    for alternate in [false, true] {
+        let buffer = format!("native/{}", if alternate { "alternate" } else { "primary" });
+        for kind in ["unchanged", "width", "height"] {
+            group.bench_function(BenchmarkId::new(&buffer, kind), |b| {
+                let mut screen = populated("shell");
+                if alternate {
+                    screen.process_bytes(b"\x1b[?1049h");
+                    screen.process_bytes(&corpus("shell", usize::from(ROWS)));
+                }
+                black_box(screen.render_snapshot());
+                let mut step = 0;
+                b.iter(|| {
+                    step ^= 1;
+                    let rows = ROWS + if kind == "height" { step } else { 0 };
+                    let cols = COLS + if kind == "width" { step } else { 0 };
+                    screen.resize(black_box(rows), black_box(cols));
+                    black_box(screen.render_snapshot())
                 });
-            }
+            });
         }
     }
     group.finish();
@@ -173,22 +144,20 @@ fn prompt_height_resize(c: &mut Criterion) {
                 .as_bytes(),
         );
     }
-    for &(engine, prefix) in ENGINES {
-        group.bench_function(format!("{prefix}height/50k"), |b| {
-            let mut screen = TerminalScreen::with_engine(engine, ROWS, COLS, LINES);
-            screen.process_bytes(&bytes);
-            screen.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07cargo test");
-            black_box(screen.render_snapshot());
-            let mut step = 0;
-            b.iter(|| {
-                step ^= 1;
-                screen.resize(black_box(ROWS - 8 * step), COLS);
-                // The shell's SIGWINCH redraw, without a new OSC 133;A.
-                screen.process_bytes(b"\r$ cargo test");
-                black_box(screen.render_snapshot())
-            });
+    group.bench_function("native/height/50k", |b| {
+        let mut screen = TerminalScreen::new(ROWS, COLS, LINES);
+        screen.process_bytes(&bytes);
+        screen.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07cargo test");
+        black_box(screen.render_snapshot());
+        let mut step = 0;
+        b.iter(|| {
+            step ^= 1;
+            screen.resize(black_box(ROWS - 8 * step), COLS);
+            // The shell's SIGWINCH redraw, without a new OSC 133;A.
+            screen.process_bytes(b"\r$ cargo test");
+            black_box(screen.render_snapshot())
         });
-    }
+    });
     group.finish();
 }
 
@@ -212,37 +181,33 @@ impl Component for LivePane {
 
 fn live_ascii_paint(c: &mut Criterion) {
     let mut group = c.benchmark_group("terminal_live_ascii");
-    for &(engine, prefix) in ENGINES {
-        for (cols, rows) in [(120, 40), (253, 64)] {
-            for streaming in [false, true] {
-                let screen = Rc::new(RefCell::new(TerminalScreen::with_engine(
-                    engine, rows, cols, 0,
-                )));
-                let line = format!("{}\r\n", "x".repeat(usize::from(cols - 1)));
-                screen
-                    .borrow_mut()
-                    .process_bytes(line.repeat(usize::from(rows)).as_bytes());
-                let mut backend = TestBackend::new(LivePane(Rc::clone(&screen)));
-                backend.set_viewport(Rect {
-                    x: 0,
-                    y: 0,
-                    w: cols,
-                    h: rows,
+    for (cols, rows) in [(120, 40), (253, 64)] {
+        for streaming in [false, true] {
+            let screen = Rc::new(RefCell::new(TerminalScreen::new(rows, cols, 0)));
+            let line = format!("{}\r\n", "x".repeat(usize::from(cols - 1)));
+            screen
+                .borrow_mut()
+                .process_bytes(line.repeat(usize::from(rows)).as_bytes());
+            let mut backend = TestBackend::new(LivePane(Rc::clone(&screen)));
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: cols,
+                h: rows,
+            });
+            backend.render();
+            let workload = if streaming { "stream" } else { "repaint" };
+            group.bench_function(format!("native/{workload}/{cols}x{rows}"), |b| {
+                b.iter(|| {
+                    if streaming {
+                        screen
+                            .borrow_mut()
+                            .process_bytes(black_box(line.as_bytes()));
+                        backend.refresh_live_terminals();
+                    }
+                    black_box(backend.capture_frame());
                 });
-                backend.render();
-                let workload = if streaming { "stream" } else { "repaint" };
-                group.bench_function(format!("{prefix}{workload}/{cols}x{rows}"), |b| {
-                    b.iter(|| {
-                        if streaming {
-                            screen
-                                .borrow_mut()
-                                .process_bytes(black_box(line.as_bytes()));
-                            backend.refresh_live_terminals();
-                        }
-                        black_box(backend.capture_frame());
-                    });
-                });
-            }
+            });
         }
     }
     group.finish();

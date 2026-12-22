@@ -997,33 +997,25 @@ the runtime policy set with `Context::set_pointer_mode`; Disabled returns `None`
 ### Terminal byte-stream corpus
 
 Run `cargo test --features terminal --test widget_behavior_suite terminal_corpus`
-to replay the corpus with Native and Alacritty and test seeded byte splits.
-Alacritty is selected explicitly when checking or writing the reference files.
+to replay the corpus with lipan-vt and test seeded byte splits.
 After reviewing an intentional output change, prefix that command with
 `TUI_LIPAN_BLESS_TERMINAL_CORPUS=1` to regenerate the goldens.
 
 Each fixture in `tests/fixtures/terminal-corpus/` has a raw `.vt` stream, a `.toml`
-with dimensions and source, and an `.alacritty.json` golden. Optional `[[ops]]`
+with dimensions and source, and a `.native.json` golden. Optional `[[ops]]`
 entries write a half-open `bytes` range, resize, scroll, or dump. No operations means
 write the whole stream, then dump. Compact dumps retain dimensions and all
 non-default state while omitting trailing default blank rows and default style
 ranges. The fixture README documents the cell representation.
 
-A confirmed chunk defect may have an engine-scoped `[[known_defects]]` entry with
-`check = "chunk_split"`, `seed`, text `path`, `expected_contains`, `actual_contains`,
-and a reason. That seed runs in addition to the standard seeds. Optional
-`[[known_defects.differences]]` records exact additional path/value changes, such
-as the cursor advance caused by a lost character. The test fails if the defect
-stops reproducing or any unlisted field changes. Remove fixed entries.
-
 Use `scripts/capture-terminal-corpus --check` for stream size and privacy checks,
 also run by `./scripts/check-format`. Recording new program streams requires the
 programs named by the capture script and must be reviewed before blessing.
 
-See [Native terminal readiness](native-terminal-readiness.md) for the malformed-input
-sweep, comparison rules and proposed criteria for a change of default.
+See [Native terminal readiness](native-terminal-readiness.md) for historical
+qualification results and the malformed-input sweep.
 
-Run `cargo test --lib --features terminal-rust,terminal-core-images widgets::terminal::pty::native_tests`
+Run `cargo test --lib --features terminal-images widgets::terminal::pty::native_tests`
 to exercise a real shell, key input, paste, resize and exit. The reconnect case
 keeps the PTY server running between two separate client processes on a private
 loopback port. A fresh client restores detached output from replay, verifies
@@ -1033,26 +1025,9 @@ the graphics command directly to the server's VT parser because ConPTY can
 translate the shell's output. This covers Windows image replay across the
 connection without assuming transparent graphics passthrough from PowerShell.
 
-The `terminal_corpus_native` test uses `TerminalScreen::new` and checks
-the Native default against the Alacritty goldens with reviewed reply
-differences. Use `TUI_LIPAN_TEST_ENGINE=alacritty cargo test --all-features --lib`
-to exercise Alacritty in library tests. Production builds ignore this variable.
-
-With `terminal-ghostty`, `terminal_corpus_ghostty` also replays every fixture through
-the Ghostty engine. It compares each dump with the Alacritty golden and
-checks Ghostty's own seeded chunk splits. A reviewed, intentional engine difference
-gets a `[[differences]]` entry with an exact JSON pointer `path` (which must exist in
-the golden) and a `reason`; those fields are ignored only in this comparison. A known
-Ghostty defect against the golden uses `[[known_defects]]` with `engine = "ghostty"`,
-`check = "engine"` and `seed = 0`. `TUI_LIPAN_TEST_ENGINE=ghostty cargo test
---all-features --lib` runs the library's own tests on Ghostty; tests that pin documented
-Alacritty-only behavior skip themselves with a reason.
-
-The Ghostty and Native mode 2027 (grapheme clustering) checks run through
-`TerminalScreen` reads:
+The `terminal_corpus_native` test checks the recorded output, including
+device replies. Run the mode 2027 (grapheme clustering) checks with
 `cargo test --all-features --lib screen::graphemes -- --nocapture --test-threads=1`.
-They cover cluster text, cell widths, cursor positions, wrapping, byte-at-a-time
+These tests cover cluster text, cell widths, cursor positions, wrapping, byte-at-a-time
 input, reset defaults, and `unicode-width`-based placement with clustering off and on.
-Byte-at-a-time input must produce exactly what one write produces; the vendored
-libghostty-vt carries the fix for its legacy path, which otherwise left a mark that
-arrived in a later write out of the render snapshot.
+Byte-at-a-time input must produce exactly what one write produces.

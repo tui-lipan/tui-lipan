@@ -67,16 +67,9 @@ impl Component for Demo {
             Some(Error(_)) => ("Retry", "Failed".to_owned()),
         };
 
-        // Choose Native when it is compiled in alongside Alacritty.
-        #[cfg(feature = "terminal-rust")]
-        let engine = TerminalEngineKind::Native;
-        #[cfg(not(feature = "terminal-rust"))]
-        let engine = TerminalEngineKind::default();
-
         let terminal = ManagedTerminal::new()
             .auto_start(false)
             .config(self.0.clone())
-            .engine(engine)
             .on_handle(ctx.link().callback(Msg::Mounted))
             .on_status(ctx.link().callback(Msg::Status));
 
@@ -95,7 +88,7 @@ impl Component for Demo {
             .child(
                 Frame::new()
                     .border(true)
-                    .title(format!("{engine:?}"))
+                    .title("Terminal")
                     .footer_left(label)
                     .child(terminal),
             )

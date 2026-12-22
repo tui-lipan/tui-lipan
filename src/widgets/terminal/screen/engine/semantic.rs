@@ -1,16 +1,10 @@
-#[cfg(test)]
 use super::EngineObserver;
-#[cfg(feature = "terminal")]
-pub(super) use lipan_vt::integration::semantic::*;
-#[cfg(all(test, not(feature = "terminal")))]
 use lipan_vt::integration::semantic::{ProgramModes, SemanticParser, advance_until_anchor};
 
 /// Drives a [`SemanticObserver`](crate::widgets::terminal::osc::SemanticObserver) directly, for
 /// tests of the observer itself.
-#[cfg(test)]
 pub(in crate::widgets::terminal) struct SemanticTestDriver(SemanticParser);
 
-#[cfg(test)]
 impl SemanticTestDriver {
     pub(in crate::widgets::terminal) fn new() -> Self {
         Self(SemanticParser::default())

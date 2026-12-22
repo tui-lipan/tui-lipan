@@ -14,13 +14,11 @@ mod replay;
 
 #[cfg(test)]
 pub(super) use engine::SemanticTestDriver;
-#[doc(hidden)]
-pub use engine::TerminalEngineKind;
 use engine::{
-    AnchorKind, CellAttrs, CellColor, CellRead, CursorAnchor, Engine, EngineAnchor, EngineConfig,
+    AnchorKind, CellAttrs, CellColor, CellRead, CursorAnchor, EngineAnchor, EngineConfig,
     EngineCursorShape, EngineCursorStyle, EngineObserver, GridPoint, GridStep, LinkRead, ModeFlags,
-    NamedColor, PromptAnchor as ActivePromptMark, ResizeRequest, RowRead, SGR_PIXELS_MOUSE,
-    TerminalEngine, TrackedPoint, with_engine,
+    NamedColor, NativeEngine, PromptAnchor as ActivePromptMark, ResizeRequest, RowRead,
+    SGR_PIXELS_MOUSE, TerminalEngine, TrackedPoint,
 };
 
 use super::events::{MouseEncoding, MouseMode, MouseModeState, terminal_selection_text_with};
@@ -234,40 +232,6 @@ const DEFAULT_CURSOR_STYLE: EngineCursorStyle = EngineCursorStyle {
     blinking: true,
 };
 
-/// Only library tests can override the default via `TUI_LIPAN_TEST_ENGINE`.
-fn default_engine() -> TerminalEngineKind {
-    #[cfg(test)]
-    if let Some(engine) = std::env::var_os("TUI_LIPAN_TEST_ENGINE") {
-        match engine.to_str() {
-            #[cfg(feature = "terminal")]
-            Some("alacritty") => return TerminalEngineKind::Alacritty,
-            #[cfg(feature = "terminal-ghostty")]
-            Some("ghostty") => return TerminalEngineKind::Ghostty,
-            Some("native") => return TerminalEngineKind::Native,
-            _ => {}
-        }
-    }
-    TerminalEngineKind::default()
-}
-
-/// Whether the tests run against an engine whose documented behavior differs from what the
-/// calling test pins (Alacritty's); `reason` says how. The caller then stops.
-#[cfg(test)]
-pub(super) fn engine_differs(reason: &str) -> bool {
-    let differs = match default_engine() {
-        #[cfg(feature = "terminal")]
-        TerminalEngineKind::Alacritty => false,
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        TerminalEngineKind::Native => false,
-        #[cfg(feature = "terminal-ghostty")]
-        TerminalEngineKind::Ghostty => true,
-    };
-    if differs {
-        eprintln!("skipped on {:?}: {reason}", default_engine());
-    }
-    differs
-}
-
 /// Map an engine cursor shape to the framework [`CaretShape`].
 ///
 /// `HollowBlock`/`Hidden` collapse to `Block`; visibility is tracked separately
@@ -294,7 +258,7 @@ pub struct TerminalViewport {
 /// Terminal screen parser for PTY output, backed by a VT emulator engine.
 pub struct TerminalScreen {
     /// The VT emulator: parser, grids and modes. Everything else here is tui-lipan's own.
-    engine: Engine,
+    engine: NativeEngine,
     cursor_style_configured: bool,
     /// Replies to the child, in stream order, whether the engine or this screen produced them.
     responses: Vec<Vec<u8>>,
@@ -504,9 +468,7 @@ impl TerminalScreenHandle {
         visit: impl FnMut(u16, u16, &str, Style),
     ) -> bool {
         let screen = self.0.borrow();
-        with_engine!(&screen.engine, engine => {
-            cells::visit_row(engine, row, &screen.palette, decorations, visit)
-        })
+        cells::visit_row(&screen.engine, row, &screen.palette, decorations, visit)
     }
 
     pub(crate) fn snapshot_overscan_row(
@@ -1131,6 +1093,22 @@ impl Default for TerminalColorPalette {
 }
 
 impl TerminalColorPalette {
+    fn engine_palette(&self) -> engine::Palette {
+        let mut colors = engine::Palette::default();
+        if let Some(rgb) = self.foreground.and_then(crate::style::Color::to_rgb) {
+            colors.foreground = rgb;
+        }
+        if let Some(rgb) = self.background.and_then(crate::style::Color::to_rgb) {
+            colors.background = rgb;
+        }
+        for (slot, color) in colors.ansi.iter_mut().zip(self.ansi) {
+            if let Some(rgb) = color.to_rgb() {
+                *slot = rgb;
+            }
+        }
+        colors
+    }
+
     /// Create a palette from default foreground/background colors and 16 ANSI slots.
     pub fn new(foreground: UiColor, background: UiColor, ansi: [UiColor; 16]) -> Self {
         Self {
@@ -1243,47 +1221,14 @@ impl TerminalScreen {
     /// Create a screen with the Native engine and bounded scrollback.
     /// At one column, wide characters become `�`, including on resize.
     pub fn new(rows: u16, cols: u16, scrollback: usize) -> Self {
-        Self::with_engine(default_engine(), rows, cols, scrollback)
-    }
-
-    /// Set the initial and reset value of DEC mode 2027 for Ghostty and Native.
-    ///
-    /// Disabled by default for compatibility with legacy application cursor arithmetic.
-    /// Ignored by the Alacritty engine. Child programs can still use DECSET/DECRST 2027.
-    /// Apply before feeding output; existing cells are not reflowed.
-    #[cfg(any(
-        feature = "terminal-ghostty",
-        any(feature = "terminal-rust", not(feature = "terminal"))
-    ))]
-    pub fn with_grapheme_clustering(mut self, enabled: bool) -> Self {
-        match &mut self.engine {
-            #[cfg(feature = "terminal")]
-            Engine::Alacritty(_) => return self,
-            #[cfg(feature = "terminal-ghostty")]
-            Engine::Ghostty(engine) => engine.set_default_grapheme_clustering(enabled),
-            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-            Engine::Native(engine) => engine.set_default_grapheme_clustering(enabled),
-        }
-        self.dirty = true;
-        self
-    }
-
-    /// Create a screen backed by the given emulator engine.
-    ///
-    /// [`Self::new`] uses [`TerminalEngineKind::Native`]. Enable `terminal` for
-    /// `TerminalEngineKind::Alacritty` or `terminal-ghostty` for `TerminalEngineKind::Ghostty`.
-    pub fn with_engine(kind: TerminalEngineKind, rows: u16, cols: u16, scrollback: usize) -> Self {
         let rows = rows.max(1);
         let cols = cols.max(1);
-        let engine = Engine::new(
-            kind,
-            EngineConfig {
-                rows,
-                cols,
-                scrollback,
-                default_cursor_style: DEFAULT_CURSOR_STYLE,
-            },
-        );
+        let engine = NativeEngine::new(EngineConfig {
+            rows,
+            cols,
+            scrollback,
+            default_cursor_style: DEFAULT_CURSOR_STYLE,
+        });
         let screen = Self {
             damage: DamageAccumulator::default(),
             mutation: TerminalMutation::default(),
@@ -1348,14 +1293,15 @@ impl TerminalScreen {
         screen
     }
 
-    /// Compress retained scrollback a bounded step at a time while the terminal is idle.
+    /// Set the initial and reset value of DEC mode 2027.
     ///
-    /// Call when no output has arrived for a while (say a second), again while it
-    /// returns `true`, and stop once output resumes; it returns `false` when this idle period has
-    /// nothing left to compress. The contents never change. Only engines that compress history
-    /// (libghostty-vt) do anything here; the default engine returns `false` at once.
-    pub fn compress_idle(&mut self) -> bool {
-        self.engine.compress_idle()
+    /// Disabled by default for compatibility with legacy application cursor arithmetic.
+    /// Child programs can still use DECSET/DECRST 2027.
+    /// Apply before feeding output, as existing cells are not reflowed.
+    pub fn with_grapheme_clustering(mut self, enabled: bool) -> Self {
+        self.engine.set_default_grapheme_clustering(enabled);
+        self.dirty = true;
+        self
     }
 
     /// Enable OSC 7501 records and feature replies. Disabled by default for passive parsers.
@@ -1455,45 +1401,17 @@ impl TerminalScreen {
         self.replay_tail.observe(bytes, last_escape);
         #[cfg(feature = "terminal-core-images")]
         let plain = last_escape.is_none() && !self.graphics_scanner.output_pending();
-        #[cfg(all(
-            not(feature = "terminal-core-images"),
-            any(feature = "terminal-rust", not(feature = "terminal"))
-        ))]
+        #[cfg(not(feature = "terminal-core-images"))]
         let plain = last_escape.is_none();
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        if plain && matches!(&self.engine, Engine::Native(engine) if engine.in_ground()) {
+        if plain && self.engine.in_ground() {
             return self.feed_native_text(bytes);
         }
         let before = self.mutation_baseline();
-        let mut stops = self.chunk_stops(bytes, last_escape);
-        // Native reports anchors in-band. When no host reply splits
-        // the input, skip constructing and sorting a second stop list.
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        if matches!(&self.engine, Engine::Native(_)) && stops.is_empty() {
-            let evicted = self.feed_grid(bytes);
-            return self.finish_feed(before, evicted);
-        }
-        let anchors = self.observing(|engine, observer| engine.scan_ahead(bytes, observer));
-        #[cfg(feature = "terminal-core-images")]
-        if plain && anchors.is_empty() && stops.is_empty() {
-            // No ESC in this read and no introducer left from the previous
-            // one. Avoid another whole-buffer scan for graphics.
-            let evicted = self.feed_text(bytes);
-            self.settle_graphics(evicted);
-            return self.finish_feed(before, evicted);
-        }
-        stops.extend(
-            anchors
-                .into_iter()
-                .map(|(end, anchor)| (end, ChunkStop::Anchor(anchor))),
-        );
-        // Stable: at one offset, this screen's own replies go before the engine's anchor.
-        stops.sort_by_key(|(end, _)| *end);
+        let stops = self.chunk_stops(bytes, last_escape);
         let evicted = self.feed_grid_with_stops(bytes, stops);
         self.finish_feed(before, evicted)
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     fn feed_native_text(&mut self, bytes: &[u8]) -> TerminalMutation {
         // In Ground, C0 and print can move the cursor and evict
         // history but cannot change modes, title or semantic state.
@@ -1501,7 +1419,7 @@ impl TerminalScreen {
         let cursor = self.engine.cursor();
         let revision = self.program_status.revision;
         let responses = self.responses.len();
-        let mut stops = self.chunk_stops(bytes, None);
+        let stops = self.chunk_stops(bytes, None);
         let evicted = if stops.is_empty() {
             // No ESC can start a synchronized frame in this read. A frame
             // already in progress still needs its incremental classifier.
@@ -1517,7 +1435,6 @@ impl TerminalScreen {
             self.settle_graphics(n);
             n
         } else {
-            stops.sort_by_key(|(end, _)| *end);
             self.feed_grid_with_stops(bytes, stops)
         };
         self.evicted_lines = self.evicted_lines.saturating_add(evicted as u64);
@@ -1538,7 +1455,7 @@ impl TerminalScreen {
         if evicted > 0 {
             self.evicted_lines = self.evicted_lines.saturating_add(evicted as u64);
         }
-        let alt_screen = self.engine.alt_screen();
+        let alt_screen = self.is_alternate_screen();
         if self.alt_screen != alt_screen {
             self.history_epoch = self.history_epoch.saturating_add(1);
             self.alt_screen = alt_screen;
@@ -1583,8 +1500,6 @@ impl TerminalScreen {
         mode_changed: bool,
     ) -> TerminalMutation {
         let cells = self.engine.take_damage();
-        // Alacritty unconditionally damages the cursor on damage(). Require a completed
-        // grid operation or a cursor/mode change before treating it as visual damage.
         let visual_mode = mode_changed && matches!(cells, TerminalDamage::Full);
         if self.grid_mutated || mutation.cursor_changed || visual_mode {
             mutation.cells = cells;
@@ -1911,8 +1826,7 @@ impl TerminalScreen {
                     // Native reports the old and new cursor positions for
                     // painting even if no cells changed. The cursor is
                     // separate from the text and styles in a snapshot.
-                    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-                    if !self.grid_mutated && matches!(self.engine, Engine::Native(_)) {
+                    if !self.grid_mutated {
                         continue;
                     }
                     self.snapshot_damage.add_row(
@@ -1934,7 +1848,7 @@ impl TerminalScreen {
 
     /// Byte offsets in `bytes` after which a reply this screen produces itself must be queued, so
     /// it keeps its place among the replies the engine produces for the bytes before it.
-    fn chunk_stops(&mut self, bytes: &[u8], last_escape: Option<usize>) -> Vec<(usize, ChunkStop)> {
+    fn chunk_stops(&mut self, bytes: &[u8], last_escape: Option<usize>) -> Vec<(usize, Vec<u8>)> {
         let mut targets = super::osc_tap::OscTargets {
             status: &mut self.program_status,
             resume: &mut self.program_resume,
@@ -1954,41 +1868,19 @@ impl TerminalScreen {
             .osc_tap
             .scan(bytes, &mut targets)
             .into_iter()
-            .map(|end| {
-                (
-                    end,
-                    ChunkStop::Respond(super::program_status::RESPONSE.to_vec()),
-                )
-            })
+            .map(|end| (end, super::program_status::RESPONSE.to_vec()))
             .collect();
-        stops.extend(
-            self.drag_and_drop
-                .scan(bytes)
-                .into_iter()
-                .map(|(end, reply)| (end, ChunkStop::Respond(reply))),
-        );
+        stops.extend(self.drag_and_drop.scan(bytes));
+        stops.sort_by_key(|(end, _)| *end);
         stops
     }
 
-    fn feed_grid_with_stops(&mut self, bytes: &[u8], stops: Vec<(usize, ChunkStop)>) -> usize {
+    fn feed_grid_with_stops(&mut self, bytes: &[u8], stops: Vec<(usize, Vec<u8>)>) -> usize {
         let mut evicted_total = 0;
         let mut start = 0;
-        for (end, stop) in stops {
-            let end = match stop {
-                // An OSC ended by `ESC` is followed by the `\` of `ESC \`. Hold the `ESC` back so
-                // the grid parses the pair together: an anchor that commits a synchronized update
-                // and reopens it in between would otherwise strand the `\` as text.
-                ChunkStop::Anchor(_) if end > start && bytes[end - 1] == 0x1b => end - 1,
-                _ => end,
-            };
+        for (end, response) in stops {
             evicted_total += self.feed_grid(&bytes[start..end]);
-            match stop {
-                ChunkStop::Respond(response) => self.responses.push(response),
-                ChunkStop::Anchor(anchor) => {
-                    evicted_total +=
-                        self.observed(|engine, observer| engine.anchor(anchor, observer));
-                }
-            }
+            self.responses.push(response);
             start = end;
         }
         evicted_total + self.feed_grid(&bytes[start..])
@@ -2039,7 +1931,6 @@ impl TerminalScreen {
                 }
             }
         }
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
         if bytes.last() == Some(&0x1b) && self.graphics_scanner.holds_escape() {
             unsettled += self.finish_graphics_osc();
         }
@@ -2054,11 +1945,7 @@ impl TerminalScreen {
         // then clears only the resulting escape state. The scanner still
         // owns the real ESC and may consume it as part of a graphics APC.
         // Leave every other parser state (including DCS and UTF-8) alone.
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        if let Engine::Native(engine) = &self.engine
-            && engine.in_osc()
-            && !self.engine.sync_pending()
-        {
+        if self.engine.in_osc() && !self.engine.sync_pending() {
             return self.advance_vte(b"\x1b\x18");
         }
         0
@@ -2073,16 +1960,8 @@ impl TerminalScreen {
     /// the grids. Returns the lines it evicted.
     fn observed(
         &mut self,
-        run: impl FnOnce(&mut Engine, &mut FeedObserver<'_>) -> GridStep,
+        run: impl FnOnce(&mut NativeEngine, &mut FeedObserver<'_>) -> GridStep,
     ) -> usize {
-        let step = self.observing(run);
-        self.grid_mutated |= step.grid_mutated;
-        self.apply_grid_step(step);
-        step.evicted
-    }
-
-    /// Run one engine operation with this screen observing it in-band.
-    fn observing<R>(&mut self, run: impl FnOnce(&mut Engine, &mut FeedObserver<'_>) -> R) -> R {
         let mut observer = FeedObserver {
             semantic: &mut self.semantic,
             marks: &mut self.semantic_marks,
@@ -2094,7 +1973,10 @@ impl TerminalScreen {
             identity: &self.terminal_identity,
             xtversion_enabled: self.xtversion_enabled,
         };
-        run(&mut self.engine, &mut observer)
+        let step = run(&mut self.engine, &mut observer);
+        self.grid_mutated |= step.grid_mutated;
+        self.apply_grid_step(step);
+        step.evicted
     }
 
     /// Feed bytes to the engine, returning how many scrollback lines they evicted.
@@ -2238,10 +2120,13 @@ impl TerminalScreen {
     #[cfg(feature = "terminal-core-images")]
     fn apply_graphics_at_cursor(&mut self, command: GraphicsCommand) -> usize {
         let ctx = GraphicsContext {
-            cursor_line: self.engine.cursor_absolute_line(),
+            cursor_line: engine::absolute_line(
+                self.engine.history_size(),
+                self.engine.cursor().line,
+            ),
             cursor_col: u16::try_from(self.engine.cursor().column).unwrap_or(u16::MAX),
             viewport_top_line: self.engine.history_size(),
-            alt_screen: self.engine.alt_screen(),
+            alt_screen: self.is_alternate_screen(),
             cell: self.cell_size,
             cols: self.cols,
             rows: self.rows,
@@ -2316,9 +2201,7 @@ impl TerminalScreen {
         }
 
         let (rows, cols) = (self.rows, self.cols);
-        with_engine!(&self.engine, engine => {
-            push_placeholder_cells(engine, display_offset, rows, cols, &mut cells)
-        });
+        push_placeholder_cells(&self.engine, display_offset, rows, cols, &mut cells);
         cells
     }
 
@@ -2670,38 +2553,40 @@ impl TerminalScreen {
         }
 
         let mut result = String::new();
-        with_engine!(&self.engine, engine => {
-            let mut cache = engine::TextCache::default();
-            for absolute in row_start..=row_end {
-                let start_byte = result.len();
-                if absolute > row_start && absolute < row_end
-                    && (engine.push_scalar_row(absolute, &mut result, &mut cache).is_some()
-                        || engine.visit_packed_row(absolute, |text, _| result.push_str(text)))
-                {
-                    if trim_row_end {
-                        result.truncate(start_byte + result[start_byte..].trim_end().len());
-                    }
-                    result.push('\n');
-                    continue;
-                }
-                let row = engine.row(absolute);
-                let col_start = if absolute == start.line { start.col } else { 0 };
-                let col_end = if absolute == end.line {
-                    end.col
-                        .saturating_add(matches!(endpoint, SelectionEnd::Inclusive) as usize)
-                } else {
-                    display_line_width(&row)
-                };
-                let mut text = display_columns_text(&row, col_start, col_end);
+        let engine = &self.engine;
+        let mut cache = engine::TextCache::default();
+        for absolute in row_start..=row_end {
+            let start_byte = result.len();
+            if absolute > row_start
+                && absolute < row_end
+                && (engine
+                    .push_scalar_row(absolute, &mut result, &mut cache)
+                    .is_some()
+                    || engine.visit_packed_row(absolute, |text, _| result.push_str(text)))
+            {
                 if trim_row_end {
-                    text.truncate(text.trim_end().len());
+                    result.truncate(start_byte + result[start_byte..].trim_end().len());
                 }
-                result.push_str(&text);
-                if absolute < row_end {
-                    result.push('\n');
-                }
+                result.push('\n');
+                continue;
             }
-        });
+            let row = engine.row(absolute);
+            let col_start = if absolute == start.line { start.col } else { 0 };
+            let col_end = if absolute == end.line {
+                end.col
+                    .saturating_add(matches!(endpoint, SelectionEnd::Inclusive) as usize)
+            } else {
+                display_line_width(&row)
+            };
+            let mut text = display_columns_text(&row, col_start, col_end);
+            if trim_row_end {
+                text.truncate(text.trim_end().len());
+            }
+            result.push_str(&text);
+            if absolute < row_end {
+                result.push('\n');
+            }
+        }
         result
     }
 
@@ -2740,7 +2625,7 @@ impl TerminalScreen {
 
     /// Whether the child has an open synchronized update (DEC mode 2026).
     ///
-    /// Wait for this to clear before seeding a client. Some engines hold
+    /// Wait for this to clear before seeding a client. The parser holds
     /// the frame's bytes until the matching end marker.
     pub fn synchronized_update_pending(&self) -> bool {
         self.engine.sync_pending()
@@ -2793,10 +2678,8 @@ impl TerminalScreen {
     /// so the next read can finish it. Defer while [`Self::replay_pending`]
     /// is true. Unfinished strings and uncommitted frames are omitted.
     ///
-    /// Non-goals: cursor style, exact Kitty keyboard stack depth (the effective
-    /// flags are preserved), and the current display offset; cross-engine
-    /// restoration also need not preserve tab stops or custom scrolling regions
-    /// (Native restores both). The receiver lands on the live view.
+    /// Replay restores tab stops and custom scrolling regions. The receiver
+    /// lands on the live view regardless of the current display offset.
     pub fn export_replay_bytes(&mut self) -> Vec<u8> {
         let mut bytes = Vec::new();
         let result = self.write_replay_bytes(&mut bytes);
@@ -2826,14 +2709,7 @@ impl TerminalScreen {
     /// glyph has scrolled a row into Native history. Fall back to [`Self::write_replay_bytes`] so
     /// the client receives image placements and any row a later selector could restore.
     pub fn write_viewport_replay_bytes<W: Write>(&mut self, writer: &mut W) -> io::Result<bool> {
-        if self.screen_has_images() {
-            return Ok(false);
-        }
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        #[allow(irrefutable_let_patterns)]
-        if let Engine::Native(native) = &self.engine
-            && native.replay_requires_history()
-        {
+        if self.screen_has_images() || self.engine.replay_requires_history() {
             return Ok(false);
         }
         self.write_replay_bytes_inner(writer, false)?;
@@ -2849,12 +2725,7 @@ impl TerminalScreen {
     /// hydrated history snapshot if it advances before hydration completes, so a live `clear`
     /// (`CSI 3 J`) or `RIS` never has old history resurrected underneath it.
     pub fn history_clear_epoch(&self) -> u64 {
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        #[allow(irrefutable_let_patterns)]
-        if let Engine::Native(native) = &self.engine {
-            return native.history_clear_epoch();
-        }
-        self.history_epoch
+        self.engine.history_clear_epoch()
     }
 
     /// Export this screen's scrollback history in an opaque, versioned snapshot format suitable
@@ -2863,7 +2734,7 @@ impl TerminalScreen {
     /// Automatically chooses between binary `TLNH` v1 (when it is more than 10% smaller than plain
     /// VT history, e.g. dense SGR, wide, or emoji scrollback) and compact VT history `TLVH` v1
     /// (for non-repetitive Latin/CJK where plain UTF-8 is smaller). Returns `Ok(false)` (writing
-    /// no bytes) when the screen is not backed by [`TerminalEngineKind::Native`], retains Kitty
+    /// no bytes) when the screen retains Kitty
     /// graphics, has a provisional glyph that scrolled a row into history, or exceeds the
     /// snapshot's safety caps. In those cases callers should fall back to
     /// [`Self::write_replay_bytes`].
@@ -2871,13 +2742,7 @@ impl TerminalScreen {
         if self.screen_has_images() {
             return Ok(false);
         }
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        #[allow(irrefutable_let_patterns)]
-        if let Engine::Native(native) = &self.engine {
-            return native.write_history_snapshot(writer);
-        }
-        let _ = writer;
-        Ok(false)
+        self.engine.write_history_snapshot(writer)
     }
 
     /// Prepend validated scrollback history from a decoded [`TerminalHistorySnapshot`] onto this
@@ -2890,8 +2755,7 @@ impl TerminalScreen {
     /// per call while space remains. Returns the number of history rows prepended in this call.
     ///
     /// Fails with [`io::ErrorKind::InvalidData`] if the snapshot's column width does not match
-    /// this screen, or [`io::ErrorKind::Unsupported`] if this screen is not backed by
-    /// [`TerminalEngineKind::Native`]. On error the screen's history is left untouched. If the
+    /// this screen. On error the screen's history is left untouched. If the
     /// screen is resized to a different column width while a snapshot is partially hydrated,
     /// subsequent calls fail with [`io::ErrorKind::InvalidData`] and the caller should drop the
     /// remaining snapshot.
@@ -2900,31 +2764,24 @@ impl TerminalScreen {
         snapshot: &mut TerminalHistorySnapshot,
         max_work: Option<usize>,
     ) -> io::Result<usize> {
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        #[allow(irrefutable_let_patterns)]
-        if let Engine::Native(native) = &mut self.engine {
-            let prepended = native.prepend_history_snapshot_step(&mut snapshot.inner, max_work)?;
-            if prepended > 0 {
-                for mark in &mut self.semantic_marks {
-                    mark.absolute_line = mark.absolute_line.saturating_add(prepended);
-                }
-                if let Some(prompt) = &mut self.active_prompt_mark {
-                    prompt.absolute_line = prompt.absolute_line.saturating_add(prepended);
-                }
-                #[cfg(feature = "terminal-core-images")]
-                self.graphics.shift_prepended(prepended);
-                self.history_epoch = self.history_epoch.saturating_add(1);
-                self.dirty = true;
-                self.damage.mark_full();
-                self.invalidate_presentation();
+        let prepended = self
+            .engine
+            .prepend_history_snapshot_step(&mut snapshot.inner, max_work)?;
+        if prepended > 0 {
+            for mark in &mut self.semantic_marks {
+                mark.absolute_line = mark.absolute_line.saturating_add(prepended);
             }
-            return Ok(prepended);
+            if let Some(prompt) = &mut self.active_prompt_mark {
+                prompt.absolute_line = prompt.absolute_line.saturating_add(prepended);
+            }
+            #[cfg(feature = "terminal-core-images")]
+            self.graphics.shift_prepended(prepended);
+            self.history_epoch = self.history_epoch.saturating_add(1);
+            self.dirty = true;
+            self.damage.mark_full();
+            self.invalidate_presentation();
         }
-        let _ = (snapshot, max_work);
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "binary history snapshots require the native terminal engine",
-        ))
+        Ok(prepended)
     }
 
     fn screen_has_images(&self) -> bool {
@@ -2951,7 +2808,7 @@ impl TerminalScreen {
         let mouse_mode = self.mouse_mode;
         let responses = self.drain_responses();
 
-        let was_alt = self.engine.alt_screen();
+        let was_alt = self.is_alternate_screen();
         let result = self
             .write_primary_replay(writer, include_scrollback)
             .and_then(|primary_protected| {
@@ -2965,12 +2822,11 @@ impl TerminalScreen {
                     rows: self.rows,
                     cols: self.cols,
                 };
-                with_engine!(&mut self.engine, engine => engine.with_replay_screen(false, |engine| {
+                self.engine.with_replay_screen(false, |engine| {
                     // DECSET 1049 would overwrite the primary saved cursor
                     // that write_primary_replay installed. Mode 47 keeps it,
                     // and a following 1049 then saves only the alternate
-                    // cursor. Receivers without mode 47, such as Alacritty,
-                    // still switch screens on 1049.
+                    // cursor.
                     if engine.alt_keeps_saved() {
                         writer.write_all(b"\x1b[?47h")?;
                     }
@@ -2985,7 +2841,7 @@ impl TerminalScreen {
                     replay.write_active_grid_repaint(engine, writer, false, Some(true))?;
                     replay::write_cursor(engine, writer, replay.rows, replay.cols, true)?;
                     write_modes(engine, writer)
-                }))
+                })
             });
 
         self.responses = responses;
@@ -2996,11 +2852,7 @@ impl TerminalScreen {
         self.scrollback_offset = scrollback_offset;
         self.mouse_mode = mouse_mode;
         result?;
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        #[allow(irrefutable_let_patterns)]
-        if let Engine::Native(native) = &self.engine {
-            native.write_continuation(writer)?;
-        }
+        self.engine.write_continuation(writer)?;
         if !self.synchronized_update_pending() {
             writer.write_all(self.replay_tail.incomplete())?;
         }
@@ -3076,7 +2928,7 @@ impl TerminalScreen {
         } else {
             self.settle_graphics(evicted);
         }
-        let alt_screen = self.engine.alt_screen();
+        let alt_screen = self.is_alternate_screen();
         if self.alt_screen != alt_screen {
             self.history_epoch = self.history_epoch.saturating_add(1);
             self.alt_screen = alt_screen;
@@ -3147,31 +2999,28 @@ impl TerminalScreen {
             }
             let (rows, cols, palette) = (self.rows, self.cols, self.palette);
             self.cell_layout_rows.resize(usize::from(rows), false);
+            let engine = &self.engine;
             let (visible, content, wrapped_rows) = if let TerminalDamage::Rows(damaged) = &damage
                 && same_view
             {
                 // Reuse clean rows in place when the caller has released the
                 // previous frame. Outstanding frames keep their own copy.
                 let mut lines = std::mem::take(&mut self.cache.color_lines);
-                let mut content = with_engine!(&self.engine, engine => {
-                    renderable_content_lines(
+                let mut content = renderable_content_lines(
+                    engine,
+                    viewport_rows(
                         engine,
-                        viewport_rows(
-                            engine,
-                            display_offset,
-                            damaged.iter().map(|row| usize::from(row.row)),
-                        ),
-                        cols,
-                        palette,
-                        Arc::make_mut(&mut lines),
-                        &[],
-                        &mut [],
-                    )
-                });
+                        display_offset,
+                        damaged.iter().map(|row| usize::from(row.row)),
+                    ),
+                    cols,
+                    palette,
+                    Arc::make_mut(&mut lines),
+                    &[],
+                    &mut [],
+                );
                 // A wrap can change outside the rows with changed cells.
-                let wrapped_rows = with_engine!(&self.engine, engine => {
-                    visible_wrapped_rows(engine, display_offset, rows)
-                });
+                let wrapped_rows = visible_wrapped_rows(&self.engine, display_offset, rows);
                 let kept =
                     |row: usize| !damaged.iter().any(|damage| usize::from(damage.row) == row);
                 for row in damaged {
@@ -3193,19 +3042,17 @@ impl TerminalScreen {
             } else {
                 let mut lines = vec![Vec::new(); usize::from(rows)];
                 let mut wraps = vec![false; usize::from(rows)];
-                let mut content = with_engine!(&self.engine, engine => {
-                    renderable_content_lines(
-                        engine,
-                        viewport_rows(engine, display_offset, 0..usize::from(rows)),
-                        cols,
-                        palette,
-                        &mut lines,
-                        // Output often scrolls by one row. This is only a hint
-                        // for sharing identical strings, never proof of a scroll.
-                        self.cache.color_lines.get(1..).unwrap_or_default(),
-                        &mut wraps,
-                    )
-                });
+                let mut content = renderable_content_lines(
+                    engine,
+                    viewport_rows(engine, display_offset, 0..usize::from(rows)),
+                    cols,
+                    palette,
+                    &mut lines,
+                    // Output often scrolls by one row. This is only a hint
+                    // for sharing identical strings, never proof of a scroll.
+                    self.cache.color_lines.get(1..).unwrap_or_default(),
+                    &mut wraps,
+                );
                 self.cell_layout_rows = std::mem::take(&mut content.cell_layout_rows);
                 (lines.into(), content, wraps)
             };
@@ -3271,22 +3118,19 @@ impl TerminalScreen {
         // The extra row is painted separately. Use row zero for
         // its spans and decorations, even when reading the bottom edge.
         let mut line = Vec::new();
-        let content = with_engine!(&self.engine, engine => {
-            let absolute = viewport_row_line(engine, display_offset, row)?;
-            renderable_content_lines(
-                engine,
-                std::iter::once((0, absolute)),
-                self.cols,
-                self.palette,
-                std::slice::from_mut(&mut line),
-                &[],
-                &mut [],
-            )
-        });
+        let engine = &self.engine;
+        let absolute = viewport_row_line(engine, display_offset, row)?;
+        let content = renderable_content_lines(
+            engine,
+            std::iter::once((0, absolute)),
+            self.cols,
+            self.palette,
+            std::slice::from_mut(&mut line),
+            &[],
+            &mut [],
+        );
         let cell_layout = if content.cell_layout_rows[0] {
-            with_engine!(&self.engine, engine => {
-                cells::render_row_at(engine, display_offset, row, &self.palette)
-            })
+            cells::render_row_at(engine, display_offset, row, &self.palette)
         } else {
             None
         };
@@ -3307,7 +3151,7 @@ impl TerminalScreen {
         extra_top: u16,
         extra_bottom: u16,
     ) -> Vec<TerminalImagePlacement> {
-        let alt_screen = self.engine.alt_screen();
+        let alt_screen = self.is_alternate_screen();
         let history_size = self.engine.history_size();
         let top_offset = display_offset
             .saturating_add(usize::from(extra_top))
@@ -3372,22 +3216,21 @@ impl TerminalScreen {
         let columns = usize::from(width);
         let mut cells = Vec::with_capacity(columns * usize::from(height));
 
-        with_engine!(&self.engine, engine => {
-            for row in 0..usize::from(height) {
-                if let Some(absolute) = viewport_row_line(engine, display_offset, row) {
-                    let grid_row = engine.row(absolute);
-                    cells.extend(grid_row.cells().iter().take(columns).map(capture_cell));
-                }
-                // Only missing rows and short lines need allocated blank cells.
-                cells.resize_with((row + 1) * columns, || CapturedCell {
-                    symbol: " ".to_owned(),
-                    fg: UiColor::Reset,
-                    bg: UiColor::Reset,
-                    underline_color: UiColor::Reset,
-                    modifiers: CellModifiers::default(),
-                });
+        let engine = &self.engine;
+        for row in 0..usize::from(height) {
+            if let Some(absolute) = viewport_row_line(engine, display_offset, row) {
+                let grid_row = engine.row(absolute);
+                cells.extend(grid_row.cells().iter().take(columns).map(capture_cell));
             }
-        });
+            // Only missing rows and short lines need allocated blank cells.
+            cells.resize_with((row + 1) * columns, || CapturedCell {
+                symbol: " ".to_owned(),
+                fg: UiColor::Reset,
+                bg: UiColor::Reset,
+                underline_color: UiColor::Reset,
+                modifiers: CellModifiers::default(),
+            });
+        }
 
         let modes = self.engine.modes();
         let style = self.engine.cursor_style();
@@ -3536,7 +3379,7 @@ impl TerminalScreen {
             self.palette = palette;
             // Keep the engine's copy in sync so `OSC 4/10/11 ; ?` color
             // queries are answered against the current palette.
-            self.engine.set_palette(&palette);
+            self.engine.set_palette(&palette.engine_palette());
             self.dirty = true;
             // A write in the same frame can otherwise report only its own
             // rows and leave the old palette in the rest of the pane.
@@ -3548,7 +3391,7 @@ impl TerminalScreen {
 
     /// Whether the application currently uses the alternate screen.
     pub fn is_alternate_screen(&self) -> bool {
-        self.engine.alt_screen()
+        self.engine.modes().contains(ModeFlags::ALT_SCREEN)
     }
 
     /// Observe a history-reader frame without changing the viewport or terminal dimensions.
@@ -3600,7 +3443,7 @@ impl TerminalScreen {
     /// [`export_text`](Self::export_text) count from the oldest retained history line (`0`)
     /// through the live bottom (`total_text_lines() - 1`).
     pub fn total_text_lines(&self) -> usize {
-        self.engine.total_lines()
+        self.engine.history_size() + self.engine.screen_lines()
     }
 
     /// Visit plain-text grid lines in `[start, end)`, addressed from the oldest retained line.
@@ -3615,7 +3458,7 @@ impl TerminalScreen {
         end: usize,
         visitor: impl FnMut(usize, &str) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
-        with_engine!(&self.engine, engine => try_for_each_text_line(engine, start, end, visitor))
+        try_for_each_text_line(&self.engine, start, end, visitor)
     }
 
     /// Visit logical text lines whose first grid row lies in `[start, end)`.
@@ -3637,68 +3480,73 @@ impl TerminalScreen {
         let total = self.total_text_lines();
         let start = start.min(total);
         let end = end.min(total).max(start);
-        with_engine!(&self.engine, engine => {
-            let wraps = |absolute: usize| engine.row_wrapped(absolute);
-            let mut absolute = start;
+        let engine = &self.engine;
+        let wraps = |absolute: usize| engine.row_wrapped(absolute);
+        let mut absolute = start;
 
-            while absolute < end && absolute > 0 && wraps(absolute - 1) {
-                absolute += 1;
-            }
+        while absolute < end && absolute > 0 && wraps(absolute - 1) {
+            absolute += 1;
+        }
 
-            let mut text = String::with_capacity(engine.columns());
-            let mut rows = smallvec::SmallVec::<[LogicalTextRow; 1]>::new();
-            let mut cells = Vec::new();
-            let mut cache = engine::TextCache::default();
-            while absolute < end {
-                text.clear();
-                rows.clear();
-                cells.clear();
-                loop {
-                    let byte_start = text.len();
-                    let (columns, wrapped) = if let Some((layout, wrapped)) =
-                        engine.push_scalar_row(absolute, &mut text, &mut cache)
-                    {
-                        (LogicalColumns::Scalars(layout), wrapped)
-                    } else {
-                        let start = cells.len();
-                        let mut column = 0;
-                        let packed = engine.visit_packed_row(absolute, |glyph, width| {
-                            let byte_start = text.len();
-                            text.push_str(glyph);
-                            cells.push(LogicalTextCell {
-                                byte_start,
-                                byte_end: text.len(),
-                                column_start: column,
-                                column_end: column + width,
-                            });
-                            column += width;
+        let mut text = String::with_capacity(engine.columns());
+        let mut rows = smallvec::SmallVec::<[LogicalTextRow; 1]>::new();
+        let mut cells = Vec::new();
+        let mut cache = engine::TextCache::default();
+        while absolute < end {
+            text.clear();
+            rows.clear();
+            cells.clear();
+            loop {
+                let byte_start = text.len();
+                let (columns, wrapped) = if let Some((layout, wrapped)) =
+                    engine.push_scalar_row(absolute, &mut text, &mut cache)
+                {
+                    (LogicalColumns::Scalars(layout), wrapped)
+                } else {
+                    let start = cells.len();
+                    let mut column = 0;
+                    let packed = engine.visit_packed_row(absolute, |glyph, width| {
+                        let byte_start = text.len();
+                        text.push_str(glyph);
+                        cells.push(LogicalTextCell {
+                            byte_start,
+                            byte_end: text.len(),
+                            column_start: column,
+                            column_end: column + width,
                         });
-                        let wrapped = !packed && {
-                            let row = engine.row(absolute);
-                            push_plain_line_text_with_cells(&row, &mut text, &mut cells);
-                            row.wrapped()
-                        };
-                        (LogicalColumns::Cells { start, end: cells.len() }, wrapped)
-                    };
-                    rows.push(LogicalTextRow {
-                        absolute_line: absolute,
-                        byte_start,
-                        byte_end: text.len(),
-                        columns,
+                        column += width;
                     });
-                    absolute += 1;
-                    if !wrapped || absolute >= total {
-                        break;
-                    }
+                    let wrapped = !packed && {
+                        let row = engine.row(absolute);
+                        push_plain_line_text_with_cells(&row, &mut text, &mut cells);
+                        row.wrapped()
+                    };
+                    (
+                        LogicalColumns::Cells {
+                            start,
+                            end: cells.len(),
+                        },
+                        wrapped,
+                    )
+                };
+                rows.push(LogicalTextRow {
+                    absolute_line: absolute,
+                    byte_start,
+                    byte_end: text.len(),
+                    columns,
+                });
+                absolute += 1;
+                if !wrapped || absolute >= total {
+                    break;
                 }
-                visitor(TerminalLogicalLine {
-                    text: &text,
-                    rows: &rows,
-                    cells: &cells,
-                })?;
             }
-            ControlFlow::Continue(())
-        })
+            visitor(TerminalLogicalLine {
+                text: &text,
+                rows: &rows,
+                cells: &cells,
+            })?;
+        }
+        ControlFlow::Continue(())
     }
 
     /// Plain text of grid lines in `[start, end)`, addressed from the oldest retained line.
@@ -3719,7 +3567,7 @@ impl TerminalScreen {
 
     /// Newline-joined plain text for an absolute line range. See [`text_lines`](Self::text_lines).
     pub fn export_text(&self, start: usize, end: usize) -> String {
-        with_engine!(&self.engine, engine => export_text(engine, start, end))
+        export_text(&self.engine, start, end)
     }
 
     /// Export a selection across retained scrollback lines.
@@ -3791,7 +3639,7 @@ impl TerminalScreen {
     /// program, and none of what it draws reaches the primary screen. The range is then the most
     /// recent command that completed before it.
     pub fn last_command_output_range(&self) -> Option<(usize, usize)> {
-        let alt_screen = self.engine.alt_screen();
+        let alt_screen = self.is_alternate_screen();
         let mut starts = self
             .semantic_marks
             .iter()
@@ -3825,9 +3673,10 @@ impl TerminalScreen {
     /// Reads the primary screen even while the alternate screen is active.
     pub fn export_last_command_output(&mut self) -> Option<String> {
         let (start, end) = self.last_command_output_range()?;
-        Some(with_engine!(&mut self.engine, engine => {
-            engine.with_primary_screen(|engine| export_text(engine, start, end))
-        }))
+        Some(
+            self.engine
+                .with_primary_screen(|engine| export_text(engine, start, end)),
+        )
     }
 
     /// Shift marks down by the lines that just fell out of scrollback, dropping those whose line
@@ -3951,25 +3800,19 @@ impl TerminalScreen {
             rows: self.rows,
             cols: self.cols,
         };
-        let visible = !self.engine.alt_screen();
+        let visible = !self.is_alternate_screen();
         writer.write_all(b"\x1bc\x1b[?1049h")?;
         replay.pointer.write_stack(writer, true)?;
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        #[allow(irrefutable_let_patterns)]
-        if let Engine::Native(native) = &mut self.engine {
-            native.write_retained_alternate(writer)?;
-        }
+        self.engine.write_retained_alternate(writer)?;
         writer.write_all(b"\x1b[?1049l")?;
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        #[allow(irrefutable_let_patterns)]
-        if let Engine::Native(native) = &self.engine {
-            native.write_saved_modes(writer)?;
-        }
-        with_engine!(&mut self.engine, engine => {
-            engine.with_replay_screen(true, |engine| {
-                replay.write_primary_replay(engine, writer, visible, include_scrollback)?;
-                Ok(!visible && engine.cursor_template().attrs.contains(CellAttrs::PROTECTED))
-            })
+        self.engine.write_saved_modes(writer)?;
+        self.engine.with_replay_screen(true, |engine| {
+            replay.write_primary_replay(engine, writer, visible, include_scrollback)?;
+            Ok(!visible
+                && engine
+                    .cursor_template()
+                    .attrs
+                    .contains(CellAttrs::PROTECTED))
         })
     }
 }
@@ -3977,60 +3820,31 @@ impl TerminalScreen {
 /// An opaque, versioned, `Send`-safe decoded scrollback history snapshot produced by
 /// [`TerminalScreen::write_history_snapshot`].
 ///
-/// Decoding validates the entire payload atomically off the UI thread via [`Self::decode`]
-/// (returning [`io::ErrorKind::Unsupported`] in builds without the native terminal engine), after
-/// which [`TerminalScreen::prepend_history_snapshot`] can apply it in one shot or in bounded
+/// [`Self::decode`] validates the entire payload atomically off the UI thread.
+/// [`TerminalScreen::prepend_history_snapshot`] can apply it in one shot or in bounded
 /// slices without stalling interactive input.
 #[derive(Debug)]
 pub struct TerminalHistorySnapshot {
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     inner: engine::DecodedHistorySnapshot,
-    #[cfg(not(any(feature = "terminal-rust", not(feature = "terminal"))))]
-    _unsupported: (),
 }
 
 impl TerminalHistorySnapshot {
     /// Decode and validate a binary history snapshot produced by
     /// [`TerminalScreen::write_history_snapshot`].
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        {
-            Ok(Self {
-                inner: engine::DecodedHistorySnapshot::decode(bytes)?,
-            })
-        }
-        #[cfg(not(any(feature = "terminal-rust", not(feature = "terminal"))))]
-        {
-            let _ = bytes;
-            Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "binary history snapshots require the native terminal engine",
-            ))
-        }
+        Ok(Self {
+            inner: engine::DecodedHistorySnapshot::decode(bytes)?,
+        })
     }
 
     /// Number of decoded history rows not yet prepended to a screen.
     pub fn remaining_rows(&self) -> usize {
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        {
-            self.inner.remaining_rows()
-        }
-        #[cfg(not(any(feature = "terminal-rust", not(feature = "terminal"))))]
-        {
-            0
-        }
+        self.inner.remaining_rows()
     }
 
     /// Whether all decoded history rows have been applied.
     pub fn is_empty(&self) -> bool {
-        #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-        {
-            self.inner.is_empty()
-        }
-        #[cfg(not(any(feature = "terminal-rust", not(feature = "terminal"))))]
-        {
-            true
-        }
+        self.inner.is_empty()
     }
 }
 
@@ -4044,9 +3858,9 @@ struct ReplayContext<'a> {
 }
 
 impl ReplayContext<'_> {
-    fn write_primary_replay<E: TerminalEngine, W: Write>(
+    fn write_primary_replay<W: Write>(
         &self,
-        engine: &E,
+        engine: &NativeEngine,
         writer: &mut W,
         visible: bool,
         include_scrollback: bool,
@@ -4062,9 +3876,9 @@ impl ReplayContext<'_> {
 
     /// Repaint the active grid; `graphics_screen` also restores the image placements of that
     /// screen (`Some(alt_screen)`).
-    fn write_active_grid_repaint<E: TerminalEngine, W: Write>(
+    fn write_active_grid_repaint<W: Write>(
         &self,
-        engine: &E,
+        engine: &NativeEngine,
         writer: &mut W,
         include_scrollback: bool,
         graphics_screen: Option<bool>,
@@ -4096,7 +3910,7 @@ impl ReplayContext<'_> {
     }
 }
 
-fn write_title<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::Result<()> {
+fn write_title<W: Write>(engine: &NativeEngine, writer: &mut W) -> io::Result<()> {
     if let Some(title) = engine.title().filter(|title| !title.is_empty()) {
         writer.write_all(b"\x1b]2;")?;
         writer.write_all(title.as_bytes())?;
@@ -4105,7 +3919,7 @@ fn write_title<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::R
     Ok(())
 }
 
-fn write_modes<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::Result<()> {
+fn write_modes<W: Write>(engine: &NativeEngine, writer: &mut W) -> io::Result<()> {
     use replay::write_dec_mode;
     let mode = engine.modes();
     write_dec_mode(writer, 1, mode.contains(ModeFlags::APP_CURSOR))?;
@@ -4137,14 +3951,7 @@ fn write_modes<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::R
         mode.contains(ModeFlags::SGR_PIXELS_MOUSE),
     )?;
     write_dec_mode(writer, 2004, mode.contains(ModeFlags::BRACKETED_PASTE))?;
-    let kitty_flags = u8::from(mode.contains(ModeFlags::DISAMBIGUATE_ESC_CODES))
-        | (u8::from(mode.contains(ModeFlags::REPORT_EVENT_TYPES)) << 1)
-        | (u8::from(mode.contains(ModeFlags::REPORT_ALTERNATE_KEYS)) << 2)
-        | (u8::from(mode.contains(ModeFlags::REPORT_ALL_KEYS_AS_ESC)) << 3)
-        | (u8::from(mode.contains(ModeFlags::REPORT_ASSOCIATED_TEXT)) << 4);
-    if !engine.write_keyboard_stack(writer)? && kitty_flags != 0 {
-        write!(writer, "\x1b[>{kitty_flags}u")?;
-    }
+    engine.write_keyboard_stack(writer)?;
     match engine.modify_other_keys() {
         super::ModifyOtherKeys::Off => {}
         super::ModifyOtherKeys::Level1 => writer.write_all(b"\x1b[>4;1m")?,
@@ -4155,14 +3962,6 @@ fn write_modes<E: TerminalEngine, W: Write>(engine: &E, writer: &mut W) -> io::R
     } else {
         b"\x1b>"
     })
-}
-
-/// Something to do once the grid has been fed up to a byte offset in a PTY chunk.
-enum ChunkStop {
-    /// Queue a reply the child asked for, after the bytes before the request.
-    Respond(Vec<u8>),
-    /// Run an anchor the engine found scanning ahead.
-    Anchor(engine::EngineStop<SemanticAnchor>),
 }
 
 /// What the screen does at the byte where a semantic sequence ended.
@@ -4373,11 +4172,7 @@ fn drop_evicted_marks(
 }
 
 /// The absolute line shown at viewport `row`, when that row lies inside the retained grid.
-fn viewport_row_line<E: TerminalEngine>(
-    engine: &E,
-    display_offset: usize,
-    row: usize,
-) -> Option<usize> {
+fn viewport_row_line(engine: &NativeEngine, display_offset: usize, row: usize) -> Option<usize> {
     viewport_rows(engine, display_offset, std::iter::once(row))
         .next()
         .map(|(_, line)| line)
@@ -4385,8 +4180,8 @@ fn viewport_row_line<E: TerminalEngine>(
 
 /// Pair output rows with absolute grid lines. Read the engine dimensions
 /// once per walk, including when those queries cross an FFI boundary.
-fn viewport_rows<E: TerminalEngine>(
-    engine: &E,
+fn viewport_rows(
+    engine: &NativeEngine,
     display_offset: usize,
     rows: impl Iterator<Item = usize>,
 ) -> impl Iterator<Item = (usize, usize)> {
@@ -4400,8 +4195,8 @@ fn viewport_rows<E: TerminalEngine>(
 }
 
 /// Visit plain-text grid lines in `[start, end)`; see [`TerminalScreen::try_for_each_text_line`].
-fn try_for_each_text_line<E: TerminalEngine>(
-    engine: &E,
+fn try_for_each_text_line(
+    engine: &NativeEngine,
     start: usize,
     end: usize,
     mut visitor: impl FnMut(usize, &str) -> ControlFlow<()>,
@@ -4420,7 +4215,7 @@ fn try_for_each_text_line<E: TerminalEngine>(
 }
 
 /// Newline-joined plain text for an absolute line range; see [`TerminalScreen::export_text`].
-fn export_text<E: TerminalEngine>(engine: &E, start: usize, end: usize) -> String {
+fn export_text(engine: &NativeEngine, start: usize, end: usize) -> String {
     let mut text = String::new();
     let mut first = true;
     let _ = try_for_each_text_line(engine, start, end, |_, line| {
@@ -4472,8 +4267,8 @@ fn write_snapshot_run(
 }
 
 /// Styled spans, hyperlinks and underlines for the viewport `rows` given, written into `lines`.
-fn renderable_content_lines<E: TerminalEngine>(
-    engine: &E,
+fn renderable_content_lines(
+    engine: &NativeEngine,
     rows: impl Iterator<Item = (usize, usize)>,
     cols: u16,
     palette: TerminalColorPalette,
@@ -4485,7 +4280,7 @@ fn renderable_content_lines<E: TerminalEngine>(
     // Keep the handle alive while comparing URI addresses. An OSC 8 link
     // can cover thousands of cells across several rows. Compare the bytes
     // only when the engine changes allocations, even within a single span.
-    let mut last_link: Option<E::Link> = None;
+    let mut last_link: Option<<NativeEngine as TerminalEngine>::Link> = None;
     let mut hyperlinks: Vec<TerminalHyperlink> = Vec::new();
     let mut underlines: Vec<TerminalUnderline> = Vec::new();
     let mut run_text = String::with_capacity(usize::from(cols));
@@ -4690,11 +4485,7 @@ fn capture_cell(cell: &impl CellRead) -> CapturedCell {
 ///
 /// The terminal records a wrap on the row that overflowed, so the flag reads forward: row `i` is
 /// `true` when its text continues on row `i + 1`.
-fn visible_wrapped_rows<E: TerminalEngine>(
-    engine: &E,
-    display_offset: usize,
-    rows: u16,
-) -> Vec<bool> {
+fn visible_wrapped_rows(engine: &NativeEngine, display_offset: usize, rows: u16) -> Vec<bool> {
     let mut wrapped = vec![false; usize::from(rows)];
     for (row, absolute) in viewport_rows(engine, display_offset, 0..wrapped.len()) {
         wrapped[row] = engine.row_wrapped(absolute);
@@ -4760,8 +4551,8 @@ fn placeholder_id(cell: &impl CellRead) -> Option<u32> {
 
 /// Push the viewport's placeholder cells, left to right and top to bottom.
 #[cfg(feature = "terminal-core-images")]
-fn push_placeholder_cells<E: TerminalEngine>(
-    engine: &E,
+fn push_placeholder_cells(
+    engine: &NativeEngine,
     display_offset: usize,
     rows: u16,
     cols: u16,
@@ -5108,9 +4899,6 @@ fn default_ansi_palette() -> [UiColor; 16] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // These tests inspect the Alacritty engine's grid directly.
-    #[cfg(feature = "terminal")]
-    use alacritty_terminal::index::{Column, Line};
 
     /// `RIS` replaces the grid the marks were recorded on, including the live screen, so marks
     /// still on screen have to go too; the shell's accumulated state stays.
@@ -5194,11 +4982,6 @@ mod tests {
     /// go with the lines they named, not slide onto whatever the screen shows next.
     #[test]
     fn clearing_scrollback_keeps_shell_marks_on_their_own_lines() {
-        if engine_differs(
-            "libghostty erases the screen in place on ED 2 where Alacritty scrolls it into history, so ED 3 does not take the marks of the erased lines with it",
-        ) {
-            return;
-        }
         let mut screen = TerminalScreen::new(4, 30, 100);
         // One write per step, as a shell sends them: marks take the line a chunk ends on.
         let command = |screen: &mut TerminalScreen, output: &str| {
@@ -5241,17 +5024,15 @@ mod tests {
         line: usize,
         col: usize,
     ) -> (CellAttrs, Option<CellColor>) {
-        with_engine!(&screen.engine, engine => {
-            let row = engine.row(engine.history_size() + line);
-            let cell = &row.cells()[col];
-            (CellRead::attrs(cell), CellRead::underline_color(cell))
-        })
+        let engine = &screen.engine;
+        let row = engine.row(engine.history_size() + line);
+        let cell = &row.cells()[col];
+        (CellRead::attrs(cell), CellRead::underline_color(cell))
     }
 
     fn assert_replay_round_trips(source: &mut TerminalScreen) -> TerminalScreen {
         let replay = source.export_replay_bytes();
-        let mut target =
-            TerminalScreen::new(source.rows, source.cols, source.engine.scrollback_limit());
+        let mut target = TerminalScreen::new(source.rows, source.cols, source.engine.limit());
         target.set_palette(source.palette());
         target.process_bytes(&replay);
         assert!(target.drain_responses().is_empty());
@@ -5522,11 +5303,6 @@ mod tests {
 
     #[test]
     fn capture_frame_keeps_low_indexed_colors_indexed() {
-        if engine_differs(
-            "libghostty-vt stores SGR 31 and SGR 38;5;1 alike, as palette index 1; no API tells them apart",
-        ) {
-            return;
-        }
         let mut screen = TerminalScreen::new(1, 4, 10);
         screen.process_bytes(b"\x1b[38;5;1mf\x1b[0;48;5;1mb\x1b[0;4;58;5;1mu\x1b[0m");
         let frame = screen.capture_frame();
@@ -5639,9 +5415,8 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "terminal")]
     fn single_column_handles_wide_input_and_reflows_the_hidden_primary_screen() {
-        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Alacritty, 4, 1, 10);
+        let mut screen = TerminalScreen::new(4, 1, 10);
         // U+17D8 has width three, while 中 has width two.
         screen.process_bytes("中a\u{17d8}".as_bytes());
         assert_eq!(screen.capture_frame().to_fixed_grid(), "�\na\n�\n ");
@@ -5725,42 +5500,36 @@ mod tests {
 
     #[test]
     fn cursor_appearance_changes_notify_and_damage_the_cursor() {
-        for &kind in engine::ENGINES {
-            let mut screen = TerminalScreen::with_engine(kind, 2, 6, 10);
-            screen.process_bytes(b"abc");
-            screen.take_damage();
-            screen.take_mutation();
-            for (bytes, expected) in [
-                (
-                    b"\x1b]12;#12ab34\x07".as_slice(),
-                    Some(UiColor::Rgb(0x12, 0xab, 0x34)),
+        let mut screen = TerminalScreen::new(2, 6, 10);
+        screen.process_bytes(b"abc");
+        screen.take_damage();
+        screen.take_mutation();
+        for (bytes, expected) in [
+            (
+                b"\x1b]12;#12ab34\x07".as_slice(),
+                Some(UiColor::Rgb(0x12, 0xab, 0x34)),
+            ),
+            (b"\x1b]112\x07", None),
+            (b"\x1b[6 q", None),
+        ] {
+            let generation = screen.mutation_generation();
+            let change = screen.process_bytes(bytes);
+            assert_eq!(
+                screen.capture_frame().cursor.expect("cursor").color,
+                expected
+            );
+            assert!(change.cursor_changed && change.is_visual(), "{change:?}");
+            assert_ne!(screen.mutation_generation(), generation);
+            assert_eq!(screen.take_mutation(), change);
+            assert_eq!(screen.take_damage(), change.cells);
+            match change.cells {
+                TerminalDamage::Rows(rows) => assert!(
+                    rows.iter()
+                        .any(|r| r.row == 0 && r.left <= 3 && r.right >= 3),
+                    "{rows:?}"
                 ),
-                (b"\x1b]112\x07", None),
-                (b"\x1b[6 q", None),
-            ] {
-                let generation = screen.mutation_generation();
-                let change = screen.process_bytes(bytes);
-                assert_eq!(
-                    screen.capture_frame().cursor.expect("cursor").color,
-                    expected,
-                    "{kind:?}"
-                );
-                assert!(
-                    change.cursor_changed && change.is_visual(),
-                    "{kind:?}: {change:?}"
-                );
-                assert_ne!(screen.mutation_generation(), generation);
-                assert_eq!(screen.take_mutation(), change);
-                assert_eq!(screen.take_damage(), change.cells);
-                match change.cells {
-                    TerminalDamage::Rows(rows) => assert!(
-                        rows.iter()
-                            .any(|r| r.row == 0 && r.left <= 3 && r.right >= 3),
-                        "{kind:?}: {rows:?}"
-                    ),
-                    TerminalDamage::Full => {}
-                    TerminalDamage::None => panic!("{kind:?}: missing cursor damage"),
-                }
+                TerminalDamage::Full => {}
+                TerminalDamage::None => panic!("missing cursor damage"),
             }
         }
     }
@@ -6073,11 +5842,6 @@ mod tests {
 
     #[test]
     fn nonzero_prompt_anchor_reflows_with_unterminated_output() {
-        if engine_differs(
-            "libghostty starts a fresh line at OSC 133;A after unterminated output (FinalTerm semantics), so the prompt anchor is at column 0 of the next line",
-        ) {
-            return;
-        }
         for input in ["hello", "abcdefghijklmnopqrstuvwxyz1234567890"] {
             let mut screen = TerminalScreen::new(8, 120, 20);
             let output = "x".repeat(40);
@@ -6264,8 +6028,6 @@ mod tests {
             .process_bytes(b"previous output\r\n\x1b]133;A\x1b\\PS> \x1b]133;B\x1b\\echo pending");
         screen.resize(4, 12);
 
-        // Alacritty scrolls the output above the prompt into history; Ghostty keeps it on screen
-        // because everything still fits. Either way the prompt reflows and the cursor follows.
         let snapshot = screen.render_snapshot();
         let visible: Vec<_> = snapshot.text.lines().map(str::trim_end).collect();
         let prompt = visible
@@ -6359,11 +6121,6 @@ mod tests {
     /// Prompt boundaries are found with the engine's own OSC framing.
     #[test]
     fn prompt_boundaries_follow_vt_osc_framing() {
-        if engine_differs(
-            "libghostty starts a fresh line at OSC 133;A when the cursor is not at column 0, so the prompt anchor moves to the next line",
-        ) {
-            return;
-        }
         let mut screen = TerminalScreen::new(4, 20, 10);
         // Raw C1 bytes are UTF-8 continuation bytes, not OSC/ST.
         screen.process_bytes(b"\x9d133;A\x9c");
@@ -6680,24 +6437,22 @@ mod tests {
     #[test]
     fn replay_preserves_modify_other_keys_on_primary_and_alt_screens() {
         use crate::widgets::terminal::ModifyOtherKeys;
-        for &engine in engine::ENGINES {
-            for (seq, expected) in [
-                (b"\x1b[>4;0m".as_slice(), ModifyOtherKeys::Off),
-                (b"\x1b[>4;1m".as_slice(), ModifyOtherKeys::Level1),
-                (b"\x1b[>4;2m".as_slice(), ModifyOtherKeys::Level2),
-                (b"\x1b[?1049h\x1b[>4;2m".as_slice(), ModifyOtherKeys::Level2),
-            ] {
-                let mut src = TerminalScreen::with_engine(engine, 4, 20, 10);
-                src.process_bytes(seq);
-                assert_eq!(src.key_modes().modify_other_keys, expected, "{engine:?}");
+        for (seq, expected) in [
+            (b"\x1b[>4;0m".as_slice(), ModifyOtherKeys::Off),
+            (b"\x1b[>4;1m".as_slice(), ModifyOtherKeys::Level1),
+            (b"\x1b[>4;2m".as_slice(), ModifyOtherKeys::Level2),
+            (b"\x1b[?1049h\x1b[>4;2m".as_slice(), ModifyOtherKeys::Level2),
+        ] {
+            let mut src = TerminalScreen::new(4, 20, 10);
+            src.process_bytes(seq);
+            assert_eq!(src.key_modes().modify_other_keys, expected);
 
-                // Start target at a different level so Off is also verified to reset cleanly via RIS.
-                let mut dst = TerminalScreen::with_engine(engine, 4, 20, 10);
-                dst.process_bytes(b"\x1b[>4;2m");
-                let replay = src.export_replay_bytes();
-                dst.process_bytes(&replay);
-                assert_eq!(dst.key_modes().modify_other_keys, expected, "{engine:?}");
-            }
+            // Start target at a different level so Off is also verified to reset cleanly via RIS.
+            let mut dst = TerminalScreen::new(4, 20, 10);
+            dst.process_bytes(b"\x1b[>4;2m");
+            let replay = src.export_replay_bytes();
+            dst.process_bytes(&replay);
+            assert_eq!(dst.key_modes().modify_other_keys, expected);
         }
     }
 
@@ -6793,14 +6548,7 @@ mod tests {
         screen.process_bytes(b"\x1b[>c");
         let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
         // Secondary device attributes identify the emulator.
-        let identity = match default_engine() {
-            #[cfg(feature = "terminal")]
-            TerminalEngineKind::Alacritty => "\x1b[>0;",
-            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-            TerminalEngineKind::Native => "\x1b[>0;",
-            #[cfg(feature = "terminal-ghostty")]
-            TerminalEngineKind::Ghostty => "\x1b[>1;",
-        };
+        let identity = "\x1b[>0;";
         assert!(answered.starts_with(identity), "{answered:?}");
     }
 
@@ -6828,68 +6576,51 @@ mod tests {
         assert!(answered.contains("\x1b[?1016;2$y"), "{answered:?}");
     }
 
-    /// Alacritty has no mode 1015, so a child asking for urxvt reports would get X10 reports that
-    /// stop at column 223. Both engines have to hold the mode, answer its probe, and replay it.
+    /// Mode 1015 supports urxvt mouse reports beyond column 223.
     #[test]
     fn tracks_reports_and_replays_the_childs_request_for_urxvt_mouse_reports() {
-        for &engine in engine::ENGINES {
-            let mut screen = TerminalScreen::with_engine(engine, 3, 10, 10);
-            screen.process_bytes(b"\x1b[?1000h");
-            let mutation = screen.process_bytes(b"\x1b[?1015h\x1b[?1015$p");
-            assert!(mutation.modes_changed, "{engine:?}");
-            assert_eq!(
-                screen.mouse_mode().encoding,
-                MouseEncoding::Urxvt,
-                "{engine:?}"
-            );
-            let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
-            assert_eq!(answered, "\x1b[?1015;1$y", "{engine:?}");
+        let mut screen = TerminalScreen::new(3, 10, 10);
+        screen.process_bytes(b"\x1b[?1000h");
+        let mutation = screen.process_bytes(b"\x1b[?1015h\x1b[?1015$p");
+        assert!(mutation.modes_changed);
+        assert_eq!(screen.mouse_mode().encoding, MouseEncoding::Urxvt);
+        let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
+        assert_eq!(answered, "\x1b[?1015;1$y");
 
-            let mut target = TerminalScreen::with_engine(engine, 3, 10, 10);
-            target.process_bytes(&screen.export_replay_bytes());
-            assert_eq!(target.mouse_mode(), screen.mouse_mode(), "{engine:?}");
+        let mut target = TerminalScreen::new(3, 10, 10);
+        target.process_bytes(&screen.export_replay_bytes());
+        assert_eq!(target.mouse_mode(), screen.mouse_mode());
 
-            // A child that asks for both gets SGR, the encoding without legacy button codes.
-            screen.process_bytes(b"\x1b[?1006h");
-            assert_eq!(
-                screen.mouse_mode().encoding,
-                MouseEncoding::Sgr,
-                "{engine:?}"
-            );
+        // A child that asks for both gets SGR, the encoding without legacy button codes.
+        screen.process_bytes(b"\x1b[?1006h");
+        assert_eq!(screen.mouse_mode().encoding, MouseEncoding::Sgr);
 
-            screen.process_bytes(b"\x1b[?1006l\x1b[?1015l\x1b[?1015$p");
-            assert_eq!(
-                screen.mouse_mode().encoding,
-                MouseEncoding::X10,
-                "{engine:?}"
-            );
-            let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
-            assert_eq!(answered, "\x1b[?1015;2$y", "{engine:?}");
-        }
+        screen.process_bytes(b"\x1b[?1006l\x1b[?1015l\x1b[?1015$p");
+        assert_eq!(screen.mouse_mode().encoding, MouseEncoding::X10);
+        let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
+        assert_eq!(answered, "\x1b[?1015;2$y");
     }
 
     /// A hard reset (RIS) puts every mode back to its default, including the pointer encodings
     /// the screen holds beside the emulator, or the child's next tracking request inherits them.
     #[test]
     fn a_hard_reset_clears_the_pointer_encodings_the_child_asked_for() {
-        for &engine in engine::ENGINES {
-            for encoding in [&b"1015"[..], b"1016"] {
-                let mut screen = TerminalScreen::with_engine(engine, 3, 10, 10);
-                let mut chunk = b"\x1b[?1000;".to_vec();
-                chunk.extend_from_slice(encoding);
-                chunk.extend_from_slice(b"h\x1bc\x1b[?1000h\x1b[?1015$p");
-                screen.process_bytes(&chunk);
-                assert_eq!(
-                    screen.mouse_mode().encoding,
-                    MouseEncoding::X10,
-                    "{engine:?} {encoding:?}"
-                );
-                let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
-                assert!(
-                    answered.ends_with("\x1b[?1015;2$y"),
-                    "{engine:?} {encoding:?} {answered:?}"
-                );
-            }
+        for encoding in [&b"1015"[..], b"1016"] {
+            let mut screen = TerminalScreen::new(3, 10, 10);
+            let mut chunk = b"\x1b[?1000;".to_vec();
+            chunk.extend_from_slice(encoding);
+            chunk.extend_from_slice(b"h\x1bc\x1b[?1000h\x1b[?1015$p");
+            screen.process_bytes(&chunk);
+            assert_eq!(
+                screen.mouse_mode().encoding,
+                MouseEncoding::X10,
+                "{encoding:?}"
+            );
+            let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
+            assert!(
+                answered.ends_with("\x1b[?1015;2$y"),
+                "{encoding:?} {answered:?}"
+            );
         }
     }
 
@@ -6898,40 +6629,34 @@ mod tests {
     /// one.
     #[test]
     fn each_dec_tracking_mode_maps_to_its_own_mouse_mode_and_survives_replay() {
-        for &engine in engine::ENGINES {
-            for (input, expected) in [
-                (&b"\x1b[?9h"[..], MouseMode::X10),
-                (b"\x1b[?1000h", MouseMode::Normal),
-                (b"\x1b[?1002h", MouseMode::ButtonEvent),
-                (b"\x1b[?1003h", MouseMode::AnyEvent),
-                (b"\x1b[?1003h\x1b[?1003l\x1b[?1000h", MouseMode::Normal),
-                // The last mode set wins, without a reset in between.
-                (b"\x1b[?1002h\x1b[?1000h", MouseMode::Normal),
-                (b"\x1b[?1003h\x1b[?1000h", MouseMode::Normal),
-                (b"\x1b[?1000h\x1b[?1003h", MouseMode::AnyEvent),
-                // Resetting any tracking mode turns tracking off.
-                (b"\x1b[?1000h\x1b[?1002h\x1b[?1000l", MouseMode::None),
-                (b"\x1b[?9h\x1b[?1000h\x1b[?1000l", MouseMode::None),
-                (b"\x1b[?1002h\x1bc", MouseMode::None),
-                // XTSAVE and XTRESTORE save and restore the mode in effect.
-                (
-                    b"\x1b[?1002h\x1b[?1002s\x1b[?1002l\x1b[?1002r",
-                    MouseMode::ButtonEvent,
-                ),
-                (b"\x1b[?1002s\x1b[?1003h\x1b[?1002r", MouseMode::None),
-            ] {
-                let mut source = TerminalScreen::with_engine(engine, 3, 10, 10);
-                source.process_bytes(input);
-                assert_eq!(source.mouse_mode().mode, expected, "{engine:?} {input:?}");
+        for (input, expected) in [
+            (&b"\x1b[?9h"[..], MouseMode::X10),
+            (b"\x1b[?1000h", MouseMode::Normal),
+            (b"\x1b[?1002h", MouseMode::ButtonEvent),
+            (b"\x1b[?1003h", MouseMode::AnyEvent),
+            (b"\x1b[?1003h\x1b[?1003l\x1b[?1000h", MouseMode::Normal),
+            // The last mode set wins, without a reset in between.
+            (b"\x1b[?1002h\x1b[?1000h", MouseMode::Normal),
+            (b"\x1b[?1003h\x1b[?1000h", MouseMode::Normal),
+            (b"\x1b[?1000h\x1b[?1003h", MouseMode::AnyEvent),
+            // Resetting any tracking mode turns tracking off.
+            (b"\x1b[?1000h\x1b[?1002h\x1b[?1000l", MouseMode::None),
+            (b"\x1b[?9h\x1b[?1000h\x1b[?1000l", MouseMode::None),
+            (b"\x1b[?1002h\x1bc", MouseMode::None),
+            // XTSAVE and XTRESTORE save and restore the mode in effect.
+            (
+                b"\x1b[?1002h\x1b[?1002s\x1b[?1002l\x1b[?1002r",
+                MouseMode::ButtonEvent,
+            ),
+            (b"\x1b[?1002s\x1b[?1003h\x1b[?1002r", MouseMode::None),
+        ] {
+            let mut source = TerminalScreen::new(3, 10, 10);
+            source.process_bytes(input);
+            assert_eq!(source.mouse_mode().mode, expected, "{input:?}");
 
-                let mut target = TerminalScreen::with_engine(engine, 3, 10, 10);
-                target.process_bytes(&source.export_replay_bytes());
-                assert_eq!(
-                    target.mouse_mode(),
-                    source.mouse_mode(),
-                    "{engine:?} {input:?}"
-                );
-            }
+            let mut target = TerminalScreen::new(3, 10, 10);
+            target.process_bytes(&source.export_replay_bytes());
+            assert_eq!(target.mouse_mode(), source.mouse_mode(), "{input:?}");
         }
     }
 
@@ -6939,17 +6664,15 @@ mod tests {
     /// once, in order with the engine's own replies.
     #[test]
     fn tracking_mode_queries_answer_the_mode_in_effect_at_the_query() {
-        for &engine in engine::ENGINES {
-            let mut screen = TerminalScreen::with_engine(engine, 3, 10, 10);
-            screen.process_bytes(
-                b"\x1b[?1002h\x1b[?1002$p\x1b[?25$p\x1b[?1000h\x1b[?1002$p\x1b[?1000$p\x1b[?9$p",
-            );
-            let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
-            assert_eq!(
-                answered, "\x1b[?1002;1$y\x1b[?25;1$y\x1b[?1002;2$y\x1b[?1000;1$y\x1b[?9;2$y",
-                "{engine:?}"
-            );
-        }
+        let mut screen = TerminalScreen::new(3, 10, 10);
+        screen.process_bytes(
+            b"\x1b[?1002h\x1b[?1002$p\x1b[?25$p\x1b[?1000h\x1b[?1002$p\x1b[?1000$p\x1b[?9$p",
+        );
+        let answered = String::from_utf8(screen.drain_responses().concat()).unwrap();
+        assert_eq!(
+            answered,
+            "\x1b[?1002;1$y\x1b[?25;1$y\x1b[?1002;2$y\x1b[?1000;1$y\x1b[?9;2$y"
+        );
     }
 
     #[test]
@@ -6967,11 +6690,6 @@ mod tests {
 
     #[test]
     fn replay_round_trips_hyperlink_cells_and_active_template() {
-        if engine_differs(
-            "libghostty does not expose the OSC 8 link of the cursor's pen, so a replay cannot reopen it",
-        ) {
-            return;
-        }
         let mut source = TerminalScreen::new(2, 24, 10);
         source.process_bytes(b"\x1b]8;;https://example.com/docs\x1b\\docs");
 
@@ -7043,7 +6761,6 @@ mod tests {
         assert_replay_round_trips(&mut screen);
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_reconnect_before_text_presentation_preserves_displaced_cells() {
         for (rows, cols, history, prefix, expected) in [
@@ -7055,8 +6772,7 @@ mod tests {
             (2, 4, 0, "top\r\nabc", "top\nabc⚡\u{fe0e}"),
             (2, 4, 0, "abc\x1b[?7l", "abc⚡\u{fe0e}"),
         ] {
-            let make =
-                || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, history);
+            let make = || TerminalScreen::new(rows, cols, history);
             let mut source = make();
             source.process_bytes(format!("\x1b[?2027h{prefix}⚡").as_bytes());
             assert!(!source.replay_pending());
@@ -7082,11 +6798,10 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_provisional_scroll_commits_once_or_rolls_back() {
         for suffix in ["!", "\u{fe0e}"] {
-            let make = || TerminalScreen::with_engine(TerminalEngineKind::Native, 1, 4, 1);
+            let make = || TerminalScreen::new(1, 4, 1);
             let mut s = make();
             s.process_bytes("\x1b[?2027hprev\r\nabc⚡".as_bytes());
             let mut buf = Vec::new();
@@ -7107,10 +6822,9 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_reconnect_preserves_the_next_command_on_both_screens() {
-        let make = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 8, 20);
+        let make = || TerminalScreen::new(4, 8, 20);
         for (setup, next) in [
             ("\x1b[?2027habcd\x1b[H\x1b[31m⚡\x1b[32m", "\u{fe0e}\x1b[CX"),
             (
@@ -7247,29 +6961,7 @@ mod tests {
         screen.process_bytes(b"primary one\r\nprimary two\r\nprimary three");
         screen.process_bytes(b"\x1b[?1049halt \x1b[32mscreen\x1b[2;4H");
         let _ = screen.take_damage();
-        // Alacritty keeps a selection in the emulator that the swap must preserve too.
-        #[cfg(feature = "terminal")]
-        let selection_kept = {
-            let alacritty = matches!(screen.engine, Engine::Alacritty(_));
-            let mut selection = alacritty_terminal::selection::Selection::new(
-                alacritty_terminal::selection::SelectionType::Simple,
-                alacritty_terminal::index::Point::new(Line(0), Column(0)),
-                alacritty_terminal::index::Side::Left,
-            );
-            selection.update(
-                alacritty_terminal::index::Point::new(Line(0), Column(2)),
-                alacritty_terminal::index::Side::Right,
-            );
-            if alacritty {
-                screen.engine.alacritty_mut().term.selection = Some(selection.clone());
-            }
-            move |screen: &TerminalScreen| {
-                !alacritty || screen.engine.alacritty().term.selection == Some(selection.clone())
-            }
-        };
         let expected = screen.export_replay_bytes();
-        #[cfg(feature = "terminal")]
-        assert!(selection_kept(&screen));
         std::assert_matches!(screen.take_damage(), TerminalDamage::None);
         let before = screen.render_snapshot();
 
@@ -7284,12 +6976,8 @@ mod tests {
             assert_eq!(after.color_lines, before.color_lines);
             assert_eq!(after.cursor_row, before.cursor_row);
             assert_eq!(after.cursor_col, before.cursor_col);
-            #[cfg(feature = "terminal")]
-            assert!(selection_kept(&screen));
             std::assert_matches!(screen.take_damage(), TerminalDamage::None);
             assert_eq!(screen.export_replay_bytes(), expected);
-            #[cfg(feature = "terminal")]
-            assert!(selection_kept(&screen));
             std::assert_matches!(screen.take_damage(), TerminalDamage::None);
         }
     }
@@ -7608,10 +7296,9 @@ mod tests {
         assert!(continuation_range.is_empty());
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn archived_search_preserves_columns_after_wraps_wide_glyphs_and_accents() {
-        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 8, 24);
+        let mut screen = TerminalScreen::new(2, 8, 24);
         screen.process_bytes(
             "abcdefghijk\r\n01漢字X\r\n02漢字X\r\ne\u{301}Y\r\n\x1b[8mhide\x1b[mZ\r\n\r\n"
                 .as_bytes(),
@@ -8657,22 +8344,6 @@ mod tests {
 
         fn assert_no_anchor_marks(screen: &mut TerminalScreen) {
             assert!(!screen.snapshot().contains('\u{FDD0}'));
-            #[cfg(feature = "terminal")]
-            #[allow(irrefutable_let_patterns)]
-            if let Engine::Alacritty(engine) = &screen.engine {
-                use alacritty_terminal::grid::Dimensions;
-                let grid = engine.term.grid();
-                for line in grid.topmost_line().0..=grid.bottommost_line().0 {
-                    for column in 0..grid.columns() {
-                        assert!(
-                            grid[Line(line)][Column(column)]
-                                .zerowidth()
-                                .is_none_or(<[char]>::is_empty),
-                            "a mark survived at {line},{column}"
-                        );
-                    }
-                }
-            }
         }
 
         /// The marks that carry anchors through a rewrap are bookkeeping, never content.
@@ -8833,10 +8504,9 @@ mod tests {
         assert_incremental_snapshot_matches_full(&mut screen);
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_history_matches_live_runs_and_decorations() {
-        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 9, 20, 10);
+        let mut screen = TerminalScreen::new(9, 20, 10);
         // Shared rows with edits, palette aliases, gaps and styled blanks.
         for n in 0..2 {
             screen.process_bytes(
@@ -8867,10 +8537,9 @@ mod tests {
         assert_eq!(screen.cell_layout_rows, layout);
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_cursor_motion_reuses_snapshot_but_still_damages_the_paint() {
-        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 20, 10);
+        let mut screen = TerminalScreen::new(4, 20, 10);
         screen.process_bytes(b"\x1b[31mred\x1b[0m\r\nstatus");
         let before = screen.render_snapshot();
         screen.take_damage();
@@ -8917,11 +8586,5 @@ mod tests {
     }
 }
 
-#[cfg(all(
-    test,
-    any(
-        feature = "terminal-ghostty",
-        any(feature = "terminal-rust", not(feature = "terminal"))
-    )
-))]
+#[cfg(test)]
 mod graphemes;

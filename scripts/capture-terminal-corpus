@@ -1362,7 +1362,7 @@ def check() -> int:
         path.name
         for path in OUT_DIR.iterdir()
         if path.is_file() and path.suffix not in {".vt", ".toml", ".md"}
-        and not path.name.endswith(".alacritty.json")
+        and not path.name.endswith(".native.json")
     ] if OUT_DIR.is_dir() else []
     for name in extras:
         problems.append(f"unexpected file {name}")

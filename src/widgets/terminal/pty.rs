@@ -12,7 +12,7 @@ use lipan_pty::{Child as PtyChild, ChildKiller, Command as CommandBuilder, Maste
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
-#[cfg(all(test, feature = "terminal-rust", any(unix, windows)))]
+#[cfg(all(test, any(unix, windows)))]
 mod native_tests;
 #[cfg(all(windows, test))]
 mod windows_tests;

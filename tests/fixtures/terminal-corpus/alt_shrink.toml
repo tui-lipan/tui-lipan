@@ -2,7 +2,7 @@ rows = 6
 cols = 10
 scrollback = 20
 description = "Alternate-screen shrink preserves the top rows and cursor, then grows with blank rows"
-source = "Task L minimal libghostty-vt 1.0.1 alternate-screen shrink repro"
+source = "hand-written alternate-screen shrink regression"
 
 [[ops]]
 kind = "write"

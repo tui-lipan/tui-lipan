@@ -103,13 +103,13 @@ class CompanionTests(unittest.TestCase):
                 'lipan-vt = { version = "=0.2.0", optional = true }\n'
                 'tui-lipan-macro = { path = "macro", version = "0.55.0" }\n'
                 '[target.\'cfg(unix)\'.dependencies]\n'
-                'ghostty = { package = "tui-lipan-ghostty-vt-sys", version = "0.3.2", path = "sys" }\n'
+                'platform = { package = "example-platform-sys", version = "0.3.2", path = "sys" }\n'
                 '[dev-dependencies]\n'
                 'local = { path = "local" }\n'
             )
             self.assertEqual(
                 path_dependencies(root / "Cargo.toml"),
-                [("tui-lipan-ghostty-vt-sys", "0.3.2")],
+                [("example-platform-sys", "0.3.2")],
             )
 
 

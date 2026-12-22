@@ -109,15 +109,13 @@ fn height_resize_with_active_prompt_keeps_history_compact() {
     }
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn distinct_wide_rows_stay_compact_after_reflow() {
     // A row of 56 double-width glyphs has just one style. Alternating
     // styles for the lead and spacer would cost over 9 MiB on 64-bit.
     const ROWS: usize = 4096;
     let start = live();
-    let mut screen =
-        TerminalScreen::with_engine(tui_lipan::TerminalEngineKind::Native, 24, 120, ROWS * 2);
+    let mut screen = TerminalScreen::new(24, 120, ROWS * 2);
     for row in 0..ROWS {
         let line: String = (0..56)
             .map(|col| char::from_u32(0x4e00 + (row * 97 + col * 313) as u32 % 0x5000).unwrap())

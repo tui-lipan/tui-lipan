@@ -1,5 +1,5 @@
 //! Exercise the real host transport, including ConPTY on Windows.
-use super::super::{TerminalEngineKind, TerminalScreen, encode_paste};
+use super::super::{TerminalScreen, encode_paste};
 use super::{TerminalPty, TerminalPtyConfig, TerminalPtyEvent};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods};
 use std::sync::mpsc;
@@ -48,7 +48,7 @@ impl Session {
             let _ = tx.send(event);
         })
         .unwrap();
-        let screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 24, 80, 50);
+        let screen = TerminalScreen::new(24, 80, 50);
         let mut session = Self {
             pty,
             screen,
@@ -102,7 +102,7 @@ fn native_pty_roundtrip() {
 
     let screen = &mut session.screen;
     let visible = screen.text_lines(0, screen.total_text_lines());
-    let mut attached = TerminalScreen::with_engine(TerminalEngineKind::Native, 18, 64, 50);
+    let mut attached = TerminalScreen::new(18, 64, 50);
     attached.process_bytes(&screen.export_replay_bytes());
     assert_eq!(attached.text_lines(0, attached.total_text_lines()), visible);
     session.screen = attached;

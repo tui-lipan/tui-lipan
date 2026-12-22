@@ -210,14 +210,13 @@ tui-lipan = { version = "*", features = ["image", "big-text"] }
 | `syntax-lipan` | No | [`LipanSyntax`](text-editing.md#syntax-highlighting) for `TextArea` and `DocumentView`. Add `markdown` for fenced code or `diff-view` for diffs |
 | `syntax-syntect` | No | Syntect grammars and themes for `TextArea`, `DocumentView`, and `DiffView`. WASM uses pure-Rust `fancy-regex` |
 | `syntax-extra` | No | Opt-in bat-curated syntax set with broad grammar coverage; adds about 0.6 MiB and includes `syntax-syntect` |
-| `terminal` | No | Embedded PTY widgets with Native as the default emulator and Alacritty available explicitly |
+| `terminal` | No | Embedded PTY widgets powered by lipan-vt |
 | `terminal-images` | No | Kitty graphics in terminal panes: the program running in a pane can draw images, whatever the host terminal supports; includes `terminal` and `image` |
 | `terminal-serde` | No | Serde derives for terminal snapshot leaf style/mouse types used by external, versioned snapshot transports; includes `terminal` |
-| `terminal-ghostty` | No | Opt-in libghostty-vt engine for `TerminalScreen` (needs Zig 0.17.x to build), selected with `TerminalScreen::with_engine(TerminalEngineKind::Ghostty, …)`; `TerminalScreen::new` keeps the default engine. Includes `terminal` |
-| `terminal-core-images` | No | Kitty graphics for the selected terminal engine. Includes `terminal-core` and `image` |
-| `terminal-core-serde` | No | Serde support for terminal snapshot types without selecting an engine. Includes `terminal-core` |
+| `terminal-core-images` | No | Kitty graphics for terminal panes. Includes `terminal-core` and `image` |
+| `terminal-core-serde` | No | Serde support for terminal snapshot types. Includes `terminal-core` |
 | `terminal-core` | No | Shared support for the Native engine, terminal widgets and PTYs |
-| `terminal-rust` | No | Native terminal emulator and widgets without requiring Alacritty |
+| `terminal-rust` | No | Compatibility alias for `terminal-core` |
 | `terminal-native` | No | Compatibility alias for `terminal` |
 | `theme-reload` | No | Live reload of TOML theme files without restarting the app - see [Styling](styling.md) |
 | `web` | No | Browser/WASM backend - see [Web / WASM Backend](web-backend.md) |

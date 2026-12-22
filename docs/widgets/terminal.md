@@ -1,9 +1,7 @@
 # Terminal Widgets *(`terminal` or `terminal-rust`)*
 
-This guide covers `main`, where [Native](#native-engine) is the default.
-The published `0.55.0` crate defaults to Alacritty and lacks the Native
-features. To try the current code from an app beside a tui-lipan checkout,
-use a local dependency.
+Both `TerminalScreen` and `ManagedTerminal` use [lipan-vt](#native-engine).
+Enable the `terminal` feature to embed a terminal. For a local checkout use
 
 ```toml
 tui-lipan = { path = "../tui-lipan", features = ["terminal"] }
@@ -27,7 +25,6 @@ Lifecycle and resize changes still update the view.
 | Prop | Type | Description |
 |------|------|-------------|
 | `config` | `TerminalPtyConfig` | Command, working directory and environment for the next launch |
-| `engine` | `TerminalEngineKind` | Emulator for the next launch. Omit for [Native](#native-engine) |
 | `on_handle` | `Callback<ManagedTerminalHandle>` | Receive launch controls once at mount |
 | `scrollback` | `usize` | Scrollback buffer size in lines (default: 2000) |
 | `initial_cols` | `u16` | Initial columns (default: 120) |
@@ -68,7 +65,7 @@ When it fires the latest size applies, even during a continuous drag. Set
 
 ### Manual start and restart
 
-Run `cargo run --example managed_terminal --features terminal-rust`. Select
+Run `cargo run --example managed_terminal --features terminal`. Select
 **Start** with Enter or a click. **Restart** replaces the child while it is
 running. Focus the pane and press Enter to let the child finish. The example
 runs a copy of itself so it works without a particular shell.
@@ -120,7 +117,7 @@ receives a new handle. Old handles become inert and do not keep the PTY alive.
 `Starting` should initialize their status to `None`. The exhaustive
 `ManagedTerminalStatus` enum is unchanged.
 
-Each launch reads the current command, engine and scrollback props. Changing
+Each launch reads the current command and scrollback props. Changing
 those props alone leaves a running child alone. Let changed props reach the
 child before requesting a restart. The widget reports `Starting` when it
 schedules a launch, then `Ready` when it can accept input. A failed spawn
@@ -423,7 +420,7 @@ xterm's `modifyOtherKeys`, or the legacy encoding. `modes` is a `TerminalKeyMode
 key that types, so composed, dead-key and AltGr characters arrive as typed. Releases, repeats as
 repeats and modifiers on their own reach a child only under the Kitty flags that ask for them.
 
-The encoder matches Ghostty's for the same keys, layouts and modes (a test compares the two), except
+The encoder matches Ghostty's for the same keys, layouts and modes, except
 where noted below.
 
 ### Legacy encoding
@@ -651,9 +648,7 @@ This is intentionally a low-level Unix-only escape hatch for multiplexers and se
 ## TerminalScreen
 
 A VT100/VT220 screen emulator with scrollback. `TerminalScreen::new` and
-`ManagedTerminal` use the [Native Rust engine](#native-engine). You can also
-[select Alacritty explicitly](#migrating-from-alacritty) or enable the
-[Ghostty engine](#ghostty-engine).
+`ManagedTerminal` use the [Native Rust engine](#native-engine).
 
 Native keeps live rows editable and stores scrollback as compact text
 and style runs. Reads expand the requested rows on demand. A resize
@@ -1039,7 +1034,7 @@ makes adjacent range scans lossless without returning a wrapped line twice.
 
 Search matches use UTF-8 byte offsets into `line.text()`. Convert their inclusive start and
 exclusive end with `start_position` and `end_position`; the two methods deliberately choose opposite
-sides of an exact soft-wrap boundary. They similarly choose the start or end of an Alacritty cell
+sides of an exact soft-wrap boundary. They similarly choose the start or end of a cell
 when a byte boundary falls inside a multi-scalar cell such as a combining sequence. The resulting
 `TerminalTextPosition` reports the authoritative absolute grid row and column needed for scrolling
 or decoration.
@@ -1097,10 +1092,8 @@ cells and print the base character last. A text presentation selector
 uninterrupted stream. If the glyph provisionally evicts a history row,
 Native delays the eviction notice until more input or a resize confirms it.
 
-The receiver lands on the live view. Cursor style, exact Kitty keyboard stack depth
-across engines, and the display offset are outside the replay contract. Cross-engine restoration can lose tab stops or
-custom scrolling regions (Native restores both). This is the seeding mechanism a terminal host uses
-to bring a newly attached client up to date with a live terminal it does not own directly.
+The receiver lands on the live view. Replay restores tab stops and custom
+scrolling regions. Cursor style and display offset are outside the replay contract.
 
 ### Viewport-first replay and binary history snapshots
 
@@ -1112,18 +1105,16 @@ scrollback history asynchronously using two-phase seeding:
   no bytes) when the screen retains Kitty graphics, even with empty scrollback, or a provisional
   glyph has scrolled a row into Native history. Use `write_replay_bytes()` in either case so the
   client receives the image placements and any row a later selector could restore.
-- `TerminalScreen::write_history_snapshot(&mut writer)` exports the scrollback history of a
-  `TerminalEngineKind::Native` screen in an opaque, versioned snapshot format, automatically
+- `TerminalScreen::write_history_snapshot(&mut writer)` exports the screen’s
+  scrollback history in an opaque, versioned snapshot format, automatically
   choosing binary `TLNH` v1 when it is more than 10% smaller than plain VT history (dense SGR,
   repetitive wide, emoji) and compact VT history `TLVH` v1 otherwise (avoiding wire bloat on
-  non-repetitive Latin/CJK). It returns `Ok(false)` (writing no bytes) on non-Native engines, when
+  non-repetitive Latin/CJK). It returns `Ok(false)` (writing no bytes) when
   Kitty graphics are retained, when a provisional glyph has scrolled a row into history, or
   when a safety cap is exceeded. Callers fall back to
   `write_replay_bytes()`. Screens with empty scrollback can skip the history snapshot altogether.
 - `TerminalHistorySnapshot::decode(bytes)` validates the entire binary payload atomically and
-  returns an opaque `Send` value suitable for decoding off the UI thread. Builds compiled without
-  the native engine still expose `TerminalHistorySnapshot`, and `decode` returns
-  `io::ErrorKind::Unsupported`.
+  returns an opaque `Send` value suitable for decoding off the UI thread.
 - `TerminalScreen::prepend_history_snapshot(&mut snapshot, max_work)` prepends validated rows
   (newest first) onto a Native screen's primary scrollback ring, shifting existing primary
   `semantic_marks`, `active_prompt_mark`, and retained graphics placement anchors down by the
@@ -1141,35 +1132,34 @@ scrollback history asynchronously using two-phase seeding:
   cleared history.
 
 ```rust
-use tui_lipan::{TerminalEngineKind, TerminalHistorySnapshot, TerminalScreen};
+use tui_lipan::{TerminalHistorySnapshot, TerminalScreen};
 
-// Phase 1 (source): emit viewport-only VT replay and binary history snapshot.
-let mut viewport = Vec::new();
-let mut history = Vec::new();
-if source.write_viewport_replay_bytes(&mut viewport)?
-    && source.write_history_snapshot(&mut history)?
-{
-    // Phase 1 (receiver): paint the live viewport immediately.
-    let mut receiver = TerminalScreen::with_engine(
-        TerminalEngineKind::Native,
-        source.rows,
-        source.cols,
-        scrollback_lines,
-    );
-    receiver.process_bytes(&viewport);
-
-    // Phase 2 (worker thread): decode and validate off the UI thread.
-    let mut decoded = TerminalHistorySnapshot::decode(&history)?;
-
-    // Phase 2 (UI thread): hydrate in bounded work-unit slices between frames.
-    while !decoded.is_empty() {
-        receiver.prepend_history_snapshot(&mut decoded, Some(1_024))?;
+fn restore(
+    source: &mut TerminalScreen,
+    rows: u16,
+    cols: u16,
+    scrollback_lines: usize,
+) -> std::io::Result<TerminalScreen> {
+    // The host supplies the same viewport dimensions as the source.
+    let mut receiver = TerminalScreen::new(rows, cols, scrollback_lines);
+    let mut viewport = Vec::new();
+    let mut history = Vec::new();
+    if source.write_viewport_replay_bytes(&mut viewport)?
+        && source.write_history_snapshot(&mut history)?
+    {
+        receiver.process_bytes(&viewport);
+        // A worker can decode history while the UI paints the live viewport.
+        let mut decoded = TerminalHistorySnapshot::decode(&history)?;
+        while !decoded.is_empty() {
+            receiver.prepend_history_snapshot(&mut decoded, Some(1_024))?;
+        }
+    } else {
+        // Full replay includes graphics and any provisional glyphs.
+        let mut replay = Vec::new();
+        source.write_replay_bytes(&mut replay)?;
+        receiver.process_bytes(&replay);
     }
-} else {
-    // Fallback for non-Native engines, Kitty graphics, or safety caps.
-    let mut replay = Vec::new();
-    source.write_replay_bytes(&mut replay)?;
-    receiver.process_bytes(&replay);
+    Ok(receiver)
 }
 ```
 
@@ -1818,7 +1808,7 @@ export. The reader enforces traversal and restoration deadlines and bounds retai
 The Native parser and grid live in [lipan-vt](https://github.com/tui-lipan/lipan-vt).
 Use it directly when you already own the byte stream and need a headless
 emulator. A standalone application needs no tui-lipan, PTY backend, Zig
-or other emulator. Add `lipan-vt = "0.2.0"` to your Cargo dependencies.
+or other emulator. Add `lipan-vt = "0.2.1"` to your Cargo dependencies.
 
 ```rust
 use lipan_vt::Terminal;
@@ -1833,45 +1823,27 @@ the host. The host owns the PTY and chooses when to flush synchronized
 output. Use `TerminalScreen` for framework snapshots, semantic marks,
 graphics and session replay.
 
-`TerminalEngineKind::default()`, `TerminalScreen::new` and `ManagedTerminal`
-use Native across terminal feature combinations. The `terminal` feature
-includes Alacritty for explicit selection. The former `terminal-native`
-feature remains a compatibility alias for `terminal`. To omit Alacritty,
-use `features = ["terminal-rust"]` instead.
+### Migrating to lipan-vt
 
-To use Kitty images and serialize terminal data in a Native-only application,
-enable the shared capabilities directly. Each is optional.
+The embedded Alacritty and Ghostty engines have been removed. Applications
+can still run inside either terminal emulator.
 
-```toml
-tui-lipan = { path = "../tui-lipan", features = ["terminal-rust", "terminal-core-images", "terminal-core-serde"] }
-```
-
-These capabilities expose the same graphics and serialization APIs as
-`terminal-images` and `terminal-serde`. Cargo combines features across
-the dependency graph. Any dependency enabling `terminal` directly or
-through `terminal-images`, `terminal-serde`, `terminal-ghostty` or
-`terminal-native` also builds Alacritty. Use
-`cargo tree -e features -i alacritty_terminal` to identify it.
-
-### Migrating from Alacritty
-
-Existing calls to `TerminalScreen::new` now select Native. Applications
-that rely on Alacritty's exact device replies, cursor behavior or replay
-semantics can keep the `terminal` feature and choose Alacritty per screen.
-For managed sessions, the builder sets the engine for the next launch.
-Changing it leaves a running PTY alone.
-
-```rust
-use tui_lipan::{ManagedTerminal, TerminalEngineKind, TerminalScreen};
-
-let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Alacritty, 24, 80, 50_000);
-screen.process_bytes(b"building\r\n");
-let managed = ManagedTerminal::new().engine(TerminalEngineKind::Alacritty);
-```
+- Replace `terminal-ghostty` with `terminal`. Keep `terminal-images` for Kitty
+  graphics and `terminal-serde` for serializable snapshot types. Existing
+  `terminal-rust`, `terminal-native` and `terminal-core*` features still work.
+- Replace `TerminalScreen::with_engine(kind, rows, cols, scrollback)` with
+  `TerminalScreen::new(rows, cols, scrollback)`. Remove `TerminalEngineKind`
+  imports, engine selection and checks of the active engine.
+- Remove `ManagedTerminal::engine` calls and the `engine` field from props.
+- Remove calls to `compress_idle()`. Native compacts rows as they leave the
+  live screen. Hosts no longer need to schedule compression.
+- If a session depends on exact wrapping or device replies, check a recorded
+  stream against the new build and upgrade both ends together. Keep the
+  same grapheme clustering setting on the sender and receiver.
 
 ### Native behavior and limits
 
-Native and the shared semantic parser use `vte`.
+The parser and grid are implemented in Rust in `lipan-vt`.
 One pass dispatches VT commands, replies and semantic marks in order. The
 engine owns both screens, cursor state, styles and scrollback. Rendering can
 borrow live rows directly. A snapshot still owns its output. Edits track
@@ -1880,8 +1852,7 @@ scrolls and resizes can invalidate the whole view.
 
 History is compact as soon as a row leaves the live screen. It stores text
 and style runs, and rows that differ in a few characters can share a base
-record. A read expands only the requested rows. `compress_idle()` returns
-`false`. A width change scans history but can move unwrapped records that
+record. A read expands only the requested rows. A width change scans history but can move unwrapped records that
 still fit without decoding them. Reflow runs synchronously and can still be
 expensive on heavily styled wrapped lines.
 
@@ -1924,92 +1895,4 @@ without moving a cursor that DECRC left outside the margins.
 Character sets beyond ASCII and DEC line drawing remain unsupported.
 Clearing an already blank primary screen with ED 2 adds no history row. When a wide
 glyph wraps during resize, the cursor follows the glyph past its spacer.
-These details can change line counts or cursor positions relative to
-Alacritty. Use the same engine throughout a session when exact replay matters.
-
-## Ghostty engine
-
-The `terminal-ghostty` feature adds [libghostty-vt](https://lib.ghostty.org/vt/)
-1.0.2, the VT core of the Ghostty terminal. `TerminalScreen::new` still uses
-Native. Select Ghostty explicitly when constructing a screen.
-
-```rust
-use tui_lipan::{TerminalEngineKind, TerminalScreen};
-
-let screen = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, rows, cols, scrollback)
-    .with_grapheme_clustering(false);
-```
-
-All three engines implement the same screen API. The resulting state
-depends on the bytes and host operations. Splitting input between
-`process_bytes` calls or reading the screen must preserve that state.
-
-Alacritty ignores the following options.
-
-- `with_grapheme_clustering(bool)` sets the initial and reset value of DEC mode
-  2027 for Ghostty and Native. It is off by default because legacy shell cursor
-  arithmetic can disagree with cluster widths. Child programs can still toggle
-  the mode.
-- `compress_idle()` compresses Ghostty scrollback a bounded step at a time. Call it
-  after output has been quiet for a while, again while it returns `true`, and stop
-  when output resumes. Contents never change.
-
-### Ghostty differences from Alacritty
-
-- At OSC 133;A (prompt start) with the cursor past column 0, Ghostty starts a new
-  line, as FinalTerm prompts do; Alacritty keeps writing on the same line.
-- ED 2 erases the screen in place; Alacritty scrolls it into history first.
-- Secondary device attributes identify the emulator (`CSI > 1;0;0 c`), and Ghostty
-  answers more DECRQM, DECRQSS and XTGETTCAP queries.
-- After a reflowing resize, a viewport scrolled into history stays on the line it
-  showed.
-- When a narrowing resize wraps the cursor's line and everything still fits on the
-  screen, Ghostty keeps the lines above it visible; Alacritty scrolls them into
-  history.
-- A cell a tab skipped holds a space, not the tab, so copied text has spaces.
-- SGR 31 and SGR 38;5;1 are stored alike, as palette index 1.
-- A replay export does not reopen the OSC 8 hyperlink of the cursor's pen.
-- libghostty-vt implements mode 2048 (in-band resize reports), but the engine
-  reports it as unsupported, as Alacritty does, and drops its size reports: hosts
-  deliver replies after child output, so a child waiting for one could stop
-  redrawing. Applications use SIGWINCH with either engine.
-- Reading the primary screen while the alternate screen is active
-  (`export_last_command_output`, `write_replay_bytes` and the other history reads)
-  works on a copy restored from a snapshot, so the running application is never
-  touched. It costs more: about 25 ms for 9,000 lines of 200 columns, against 4 ms
-  with Alacritty. If the application has left an escape sequence longer than 4 MiB
-  unfinished at that moment, the read sees an empty primary screen.
-
-`tui-lipan-ghostty-vt-src` patches libghostty-vt 1.0.2 to match Alacritty where
-upstream differs: shrinking the alternate screen keeps the rows at the cursor; in
-the default (mode 2027 off) mode, a combining mark that arrives in a later write
-still reaches the screen, and keycaps keep their VS16; and the patch adds the
-direct grid calls the engine uses instead of writing VT through the child's parser.
-
-The terminal corpus (see [testing](../testing.md#terminal-byte-stream-corpus))
-runs every fixture through both engines and lists each reviewed difference.
-
-### Building
-
-`terminal-ghostty` builds libghostty-vt with Zig through
-[`tui-lipan-ghostty-vt-sys`](https://crates.io/crates/tui-lipan-ghostty-vt-sys),
-from the patched release source that
-[`tui-lipan-ghostty-vt-src`](https://crates.io/crates/tui-lipan-ghostty-vt-src)
-vendors. A build needs:
-
-- **Zig 0.17.x** on `PATH`, or `ZIG=/path/to/zig`. The build checks the version
-  first and explains how to install it.
-- On Windows MSVC, the Visual Studio C++ tools and Windows SDK, as for any MSVC
-  Rust build.
-
-No network access is needed. The first build takes about 1.5 minutes (about 10
-on Windows) and is cached in `target/ghostty-vt/` (or `GHOSTTY_VT_CACHE_DIR`) for
-every profile. docs.rs builds skip it.
-
-A native build targets the build machine, including its glibc. For binaries
-shipped to older Linux systems, set `GHOSTTY_VT_GLIBC=2.28`; on macOS,
-`MACOSX_DEPLOYMENT_TARGET` sets the floor (default 13.0). The
-`tui-lipan-ghostty-vt-sys` build script documents every variable, including
-linking a system or prebuilt library, which it refuses unless that library
-carries tui-lipan's patch. `GHOSTTY_VT_ALLOW_UNPATCHED=1` overrides the check, but
-the engine calls functions the patch adds, so an unpatched library does not link.
+Keep both ends on the same revision of the emulator throughout a session when exact replay matters.

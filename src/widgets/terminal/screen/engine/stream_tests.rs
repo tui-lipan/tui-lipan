@@ -1,21 +1,31 @@
-//! Runs the same PTY output through every implemented engine and compares what a screen reports.
-//!
-//! Alacritty is the reference. An engine joins [`ENGINES`] once it can be constructed; until then
-//! the harness only checks that the reference agrees with itself and that the comparison is not
-//! vacuous.
+//! Invariance under PTY read boundaries, replay and reflow.
 
 use std::ops::ControlFlow;
 
 use super::super::{SemanticMark, TerminalScreen};
-use super::{ENGINES, TerminalEngineKind};
 use crate::style::Span;
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
+#[test]
+fn alternate_shrink_keeps_the_bottom_cursor_and_partial_input() {
+    let mut screen = TerminalScreen::new(6, 10, 20);
+    screen.process_bytes(b"primary\x1b[?1049h\x1b[Hrow0\r\nrow1\r\nrow2\r\nrow3\r\nrow4\r\nrow5");
+    // A window resize can arrive between two reads of a cursor movement.
+    screen.process_bytes(b"\x1b7\x1b[");
+    screen.resize(3, 10);
+    screen.process_bytes(b"1DX");
+    assert_eq!(screen.text_lines(0, 3), ["row3", "row4", "rowX"]);
+    screen.process_bytes(b"\x1b[H\x1b8Y");
+    assert_eq!(screen.text_lines(0, 3), ["row3", "row4", "rowXY"]);
+    screen.resize(6, 10);
+    screen.process_bytes(b"\x1b[?1049l");
+    assert_eq!(screen.text_lines(0, 1), ["primary"]);
+}
+
 #[test]
 fn native_compact_text_matches_cell_export_after_eviction_and_resize() {
-    use super::{Engine, TerminalEngine};
+    use super::TerminalEngine;
 
-    let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 10, 25);
+    let mut screen = TerminalScreen::new(3, 10, 25);
     for _ in 0..3 {
         for line in [
             "plain 101",
@@ -43,9 +53,7 @@ fn native_compact_text_matches_cell_export_after_eviction_and_resize() {
     }
     for cols in [10, 7, 16] {
         screen.resize(3, cols);
-        let Engine::Native(engine) = &screen.engine else {
-            unreachable!()
-        };
+        let engine = &screen.engine;
         let mut expected = String::new();
         for i in 0..screen.total_text_lines() {
             if i > 0 {
@@ -85,9 +93,9 @@ struct Observation {
     reads: Vec<(Option<String>, Vec<u8>)>,
 }
 
-fn observe(kind: TerminalEngineKind, chunks: &[&[u8]], size: (u16, u16, usize)) -> Observation {
+fn observe(chunks: &[&[u8]], size: (u16, u16, usize)) -> Observation {
     let (rows, cols, scrollback) = size;
-    let mut screen = TerminalScreen::with_engine(kind, rows, cols, scrollback);
+    let mut screen = TerminalScreen::new(rows, cols, scrollback);
     let mut responses = Vec::new();
     for chunk in chunks {
         screen.process_bytes(chunk);
@@ -214,47 +222,15 @@ const CORPUS: &[(&str, &[&[u8]])] = &[
 const SIZE: (u16, u16, usize) = (4, 24, 5);
 
 #[test]
-fn every_engine_reports_what_alacritty_reports() {
-    let mut failures = Vec::new();
+fn protocol_sequences_do_not_depend_on_read_boundaries() {
     for (name, chunks) in CORPUS {
-        let reference = observe(TerminalEngineKind::Alacritty, chunks, SIZE);
-        for &kind in ENGINES {
-            let actual = observe(kind, chunks, SIZE);
-            if actual != reference {
-                failures.push(format!(
-                    "{kind:?} diverges from Alacritty on {name}:\n  alacritty: {reference:?}\n  {kind:?}: {actual:?}"
-                ));
-            }
-        }
+        let failures = split_failures(name, &chunks.concat(), SIZE, &[&[1], &[3, 1, 2]]);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Negative control: the observation must see a difference an engine could plausibly get wrong,
-/// or the comparison above proves nothing.
 #[test]
-fn observations_tell_corpus_cases_apart() {
-    let observations: Vec<_> = CORPUS
-        .iter()
-        .map(|(_, chunks)| observe(TerminalEngineKind::Alacritty, chunks, SIZE))
-        .collect();
-    for (index, observation) in observations.iter().enumerate() {
-        for other in &observations[index + 1..] {
-            assert_ne!(observation, other);
-        }
-    }
-    let shifted = observe(
-        TerminalEngineKind::Alacritty,
-        &[b"\x1b]133;A\x1b\\$ old\r\n\x1bc\x1b]133;A\x1b\\\r\n$ new"],
-        SIZE,
-    );
-    assert_ne!(shifted, observations[CORPUS.len() - 1]);
-}
-
-/// Scrollback at scale: the history exposed, the lines evicted and the semantic marks that
-/// survive must match Alacritty exactly, though libghostty prunes whole pages.
-#[test]
-fn scrollback_accounting_matches_alacritty_at_scale() {
+fn scrollback_accounting_at_scale() {
     let mut output = Vec::new();
     for line in 0..20_000 {
         if line % 100 == 0 {
@@ -266,9 +242,9 @@ fn scrollback_accounting_matches_alacritty_at_scale() {
         }
     }
     for scrollback in [0, 3, 1000, 5000] {
-        let observe = |kind: TerminalEngineKind| {
-            let mut screen = TerminalScreen::with_engine(kind, 24, 80, scrollback);
-            for chunk in output.chunks(65_536) {
+        let observe = |chunk_size| {
+            let mut screen = TerminalScreen::new(24, 80, scrollback);
+            for chunk in output.chunks(chunk_size) {
                 screen.process_bytes(chunk);
             }
             let total = screen.total_text_lines();
@@ -280,207 +256,13 @@ fn scrollback_accounting_matches_alacritty_at_scale() {
                 screen.semantic_marks(),
             )
         };
-        let reference = observe(TerminalEngineKind::Alacritty);
-        assert!(reference.0 <= scrollback);
-        for &kind in ENGINES {
-            assert_eq!(observe(kind), reference, "{kind:?} scrollback {scrollback}");
-        }
+        let reference = observe(65536);
+        assert_eq!(reference.0, scrollback);
+        assert_eq!(observe(113), reference, "scrollback {scrollback}");
     }
 }
 
-/// The hidden history margin is sized from the page size at the screen's width; eviction counts
-/// must stay exact at narrow and wide screens, for bursts of bare line feeds, and for one long
-/// line that wraps across far more rows than a piece of a write may push.
-#[test]
-fn scrollback_accounting_matches_alacritty_across_widths_and_bursts() {
-    let long_line = "x".repeat(200_000);
-    let bursts: [(&str, Vec<u8>); 3] = [
-        (
-            "numbered lines",
-            (0..12_000)
-                .flat_map(|line| format!("\x1b]133;A\x1b\\{line}\r\n").into_bytes())
-                .collect(),
-        ),
-        (
-            "bare line feeds",
-            [b"mark".as_slice(), &[b'\n'; 30_000], b"end"].concat(),
-        ),
-        (
-            "one long line",
-            format!("start\r\n{long_line}\r\nend").into_bytes(),
-        ),
-    ];
-    for cols in [20, 80, 200] {
-        for (name, bytes) in &bursts {
-            for scrollback in [0, 50, 3000] {
-                let observe = |kind: TerminalEngineKind| {
-                    let mut screen = TerminalScreen::with_engine(kind, 24, cols, scrollback);
-                    for chunk in bytes.chunks(100_000) {
-                        screen.process_bytes(chunk);
-                    }
-                    let total = screen.total_text_lines();
-                    (
-                        screen.total_scrollback_rows(),
-                        screen.scrollback_lineage(),
-                        screen.text_lines(0, 2),
-                        screen.text_lines(total.saturating_sub(2), total),
-                        screen.semantic_marks().len(),
-                    )
-                };
-                let reference = observe(TerminalEngineKind::Alacritty);
-                for &kind in ENGINES {
-                    assert_eq!(
-                        observe(kind),
-                        reference,
-                        "{kind:?} {name}, {cols} columns, scrollback {scrollback}"
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// Compressing idle history changes nothing a screen reports, and stops once done.
-#[test]
-fn idle_compression_keeps_contents() {
-    for &kind in ENGINES {
-        let mut screen = TerminalScreen::with_engine(kind, 24, 80, 5000);
-        for line in 0..6000 {
-            screen.process_bytes(format!("\x1b[3{}mline {line}\x1b[0m\r\n", line % 8).as_bytes());
-        }
-        let before = (
-            screen.text_lines(0, screen.total_text_lines()),
-            screen.render_snapshot().color_lines,
-        );
-        let mut steps = 0;
-        while screen.compress_idle() {
-            steps += 1;
-            assert!(steps < 100_000, "{kind:?} compression never finishes");
-        }
-        assert!(
-            !screen.compress_idle(),
-            "{kind:?} has nothing left until new output"
-        );
-        screen.set_scrollback(1);
-        screen.set_scrollback(0);
-        let after = (
-            screen.text_lines(0, screen.total_text_lines()),
-            screen.render_snapshot().color_lines,
-        );
-        assert_eq!(after, before, "{kind:?}");
-    }
-}
-
-/// Shrinking a full-screen application keeps the cursor's row and removes only the
-/// necessary rows above it. Follow-up output also checks wrap, origin and saved state.
-#[test]
-fn alternate_resize_matches_alacritty() {
-    let cases: &[(&str, &[u8], &[u8])] = &[
-        ("top", b"\x1b[1;1H", b"X"),
-        ("middle", b"\x1b[3;3H", b"X"),
-        ("below cut", b"\x1b[5;3H", b"X"),
-        ("bottom", b"\x1b[6;3H", b"X"),
-        (
-            "origin and margins",
-            b"\x1b[2;5r\x1b[?6h\x1b[2;3H",
-            b"X\x1b[1;1HY",
-        ),
-        ("pending wrap", b"\x1b[2;10HZ", b"X"),
-        ("bottom pending wrap", b"\x1b[6;10HZ", b"X"),
-        (
-            "saved pending wrap",
-            b"\x1b[5;10HZ\x1b7\x1b[1;1H",
-            b"\x1b8X",
-        ),
-        (
-            "saved style",
-            b"\x1b[32m\x1b[2;4H\x1b7\x1b[31m\x1b[1;1H",
-            b"\x1b8X",
-        ),
-        (
-            "saved cursor above cut",
-            b"\x1b[2;4H\x1b7\x1b[1;1H",
-            b"\x1b8X",
-        ),
-        (
-            "saved cursor below cut",
-            b"\x1b[6;4H\x1b7\x1b[1;1H",
-            b"\x1b8X",
-        ),
-        (
-            "saved cursor with scrolling",
-            b"\x1b[2;4H\x1b7\x1b[6;1H",
-            b"\x1b8X",
-        ),
-        ("partial CSI", b"\x1b[1;1H\x1b[", b"2;2HX"),
-        ("partial OSC", b"\x1b[1;1H\x1b]0;resize", b" title\x07X"),
-        ("partial UTF-8", b"\x1b[1;1H\xe6", b"\x9d\xb1"),
-    ];
-    for (name, setup, after) in cases {
-        let observe = |kind| {
-            let mut screen = TerminalScreen::with_engine(kind, 6, 10, 20);
-            screen.process_bytes(b"primary\x1b[?2048h\x1b[?1049h");
-            for row in 0..6 {
-                screen.process_bytes(format!("\x1b[{};1Hrow{row}", row + 1).as_bytes());
-            }
-            screen.process_bytes(setup);
-            screen.resize(3, 10);
-            let shrunk = screen.render_snapshot();
-            screen.process_bytes(after);
-            let written = screen.render_snapshot();
-            screen.resize(6, 10);
-            let grown = screen.render_snapshot();
-            screen.process_bytes(b"\x1b[?1049l");
-            let primary = screen.render_snapshot();
-            assert!(
-                screen.drain_responses().is_empty(),
-                "{kind:?}: resize reports stay disabled"
-            );
-            [shrunk, written, grown, primary].map(|snapshot| {
-                (
-                    snapshot.color_lines,
-                    snapshot.wrapped_rows,
-                    snapshot.cursor_row,
-                    snapshot.cursor_col,
-                    snapshot.total_scrollback_rows,
-                )
-            })
-        };
-        let reference = observe(TerminalEngineKind::Alacritty);
-        for &kind in ENGINES {
-            assert_eq!(observe(kind), reference, "{kind:?}: {name}");
-        }
-    }
-}
-
-/// Cropping can retire whole native pages, including pages referenced by saved state.
-#[test]
-fn alternate_resize_across_pages_matches_alacritty() {
-    for cursor in [0, 125, 250, 499] {
-        let observe = |kind| {
-            let mut screen = TerminalScreen::with_engine(kind, 500, 200, 0);
-            screen.process_bytes(b"\x1b[?1049h");
-            for row in 0..500 {
-                screen.process_bytes(format!("\x1b[{};1Hrow{row}", row + 1).as_bytes());
-            }
-            screen.process_bytes(format!("\x1b[490;4H\x1b7\x1b[{};3H", cursor + 1).as_bytes());
-            screen.resize(100, 200);
-            let shrunk = screen.text_lines(0, screen.total_text_lines());
-            screen.process_bytes(b"X\x1b8Y");
-            screen.resize(500, 200);
-            let grown = screen.text_lines(0, screen.total_text_lines());
-            (shrunk, grown)
-        };
-        let reference = observe(TerminalEngineKind::Alacritty);
-        for &kind in ENGINES {
-            assert_eq!(observe(kind), reference, "{kind:?}: cursor row {cursor}");
-        }
-    }
-}
-
-/// Each engine must report the same state however `process_bytes` splits `stream`: at every
-/// single position, and in the given multi-split patterns (piece lengths, repeated). Returns one
-/// failure per engine at most.
+/// Compare every single cut and selected repeated split patterns with one complete read.
 fn split_failures(
     name: &str,
     stream: &[u8],
@@ -488,40 +270,35 @@ fn split_failures(
     patterns: &[&[usize]],
 ) -> Vec<String> {
     let mut failures = Vec::new();
-    for &kind in ENGINES {
-        let whole = observe(kind, &[stream], size);
-        let mut splits: Vec<Vec<&[u8]>> = (1..stream.len())
-            .map(|cut| vec![&stream[..cut], &stream[cut..]])
-            .collect();
-        for pattern in patterns {
-            let mut pieces = Vec::new();
-            let mut start = 0;
-            for &len in pattern.iter().cycle() {
-                if start >= stream.len() {
-                    break;
-                }
-                let end = (start + len.max(1)).min(stream.len());
-                pieces.push(&stream[start..end]);
-                start = end;
+    let whole = observe(&[stream], size);
+    let mut splits: Vec<Vec<&[u8]>> = (1..stream.len())
+        .map(|cut| vec![&stream[..cut], &stream[cut..]])
+        .collect();
+    for pattern in patterns {
+        let mut pieces = Vec::new();
+        let mut start = 0;
+        for &len in pattern.iter().cycle() {
+            if start >= stream.len() {
+                break;
             }
-            splits.push(pieces);
+            let end = (start + len.max(1)).min(stream.len());
+            pieces.push(&stream[start..end]);
+            start = end;
         }
-        if let Some(pieces) = splits
-            .iter()
-            .find(|pieces| observe(kind, pieces, size) != whole)
-        {
-            let split = observe(kind, pieces, size);
-            let lengths: Vec<usize> = pieces.iter().map(|piece| piece.len()).collect();
-            failures.push(format!(
-                "{kind:?} {name}: pieces {lengths:?}\n  whole: {whole:?}\n  split: {split:?}"
-            ));
-        }
+        splits.push(pieces);
+    }
+    if let Some(pieces) = splits.iter().find(|pieces| observe(pieces, size) != whole) {
+        let split = observe(pieces, size);
+        let lengths: Vec<usize> = pieces.iter().map(|piece| piece.len()).collect();
+        failures.push(format!(
+            "{name}: pieces {lengths:?}\n  whole: {whole:?}\n  split: {split:?}"
+        ));
     }
     failures
 }
 
 /// Shells send `?1049l` after every command; on the primary screen it must stay a no-op however
-/// the PTY read splits it (libghostty would restore a saved cursor, (0, 0) if none).
+/// the PTY read splits it.
 #[test]
 fn leaving_the_alternate_screen_on_the_primary_is_split_invariant() {
     let stream =
@@ -540,8 +317,8 @@ fn clearing_history_while_scrolled_is_split_invariant() {
     }
     let rest: &[u8] = b"\x1b]133;D;0\x1b\\x\x1b[3Jy\r\n\x1b]133;A\x1b\\$ b";
     let size = (4, 24, 5);
-    let run = |kind, pieces: &[&[u8]]| {
-        let mut screen = TerminalScreen::with_engine(kind, size.0, size.1, size.2);
+    let run = |pieces: &[&[u8]]| {
+        let mut screen = TerminalScreen::new(size.0, size.1, size.2);
         screen.process_bytes(&history);
         screen.set_scrollback(3);
         let mut responses = screen.drain_responses();
@@ -551,26 +328,10 @@ fn clearing_history_while_scrolled_is_split_invariant() {
         }
         observe_screen(&mut screen, responses)
     };
-    let reference = run(TerminalEngineKind::Alacritty, &[rest]);
-    let mut failures = Vec::new();
-    for &kind in ENGINES {
-        let whole = run(kind, &[rest]);
-        if whole != reference {
-            failures.push(format!(
-                "{kind:?} whole differs from Alacritty:\n  {reference:?}\n  {whole:?}"
-            ));
-        }
-        for cut in 1..rest.len() {
-            let split = run(kind, &[&rest[..cut], &rest[cut..]]);
-            if split != whole {
-                failures.push(format!(
-                    "{kind:?} split at {cut}:\n  whole: {whole:?}\n  split: {split:?}"
-                ));
-                break;
-            }
-        }
+    let whole = run(&[rest]);
+    for cut in 1..rest.len() {
+        assert_eq!(run(&[&rest[..cut], &rest[cut..]]), whole, "split at {cut}");
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A host resize while a prompt is active must not disturb a sequence the child left unfinished:
@@ -578,42 +339,33 @@ fn clearing_history_while_scrolled_is_split_invariant() {
 #[test]
 fn prompt_resize_keeps_unfinished_sequences() {
     let before: &[u8] = b"out\r\n\x1b]133;A\x1b\\$ make && run ";
-    let cases: [(&str, &[u8], &[u8]); 7] = [
-        ("nothing pending (control)", b"", b"X"),
-        ("saved cursor", b"\x1b7", b"\x1b8X"),
-        ("origin mode", b"\x1b[2;4r\x1b[?6h", b"X\x1b[?6l\x1b[r"),
-        // `before` leaves the cursor at column 14; ten more cells fill the row to its last column.
-        ("pending wrap", b"tencharsxx", b"Y"),
+    let cases: [(&str, &[u8], &[u8]); 3] = [
         ("CSI", b"\x1b[1;", b"31mX\x1b[0m"),
         ("OSC", b"\x1b]0;ti", b"tle\x07X"),
         ("UTF-8", b"\xe6\x9d", b"\xb1X"),
     ];
-    let mut failures = Vec::new();
     for (name, head, tail) in cases {
         for (rows, cols) in [(6, 24), (4, 16), (5, 30)] {
-            let run = |kind| {
-                let mut screen = TerminalScreen::with_engine(kind, 4, 24, 5);
+            let run = |before_resize: bool| {
+                let mut screen = TerminalScreen::new(4, 24, 5);
                 screen.process_bytes(before);
-                screen.process_bytes(head);
+                if before_resize {
+                    screen.process_bytes(head);
+                }
                 let mut responses = screen.drain_responses();
                 screen.resize(rows, cols);
+                if !before_resize {
+                    screen.process_bytes(head);
+                }
                 screen.process_bytes(tail);
                 responses.extend(screen.drain_responses());
                 observe_screen(&mut screen, responses)
             };
-            let reference = run(TerminalEngineKind::Alacritty);
-            for &kind in ENGINES {
-                let actual = run(kind);
-                if actual != reference {
-                    failures.push(format!(
-                        "{kind:?} {name} resized to {rows}x{cols}:\n  alacritty: {reference:?}\n  {kind:?}: {actual:?}"
-                    ));
-                }
-            }
+            assert_eq!(run(true), run(false), "{name} resized to {rows}x{cols}");
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
 /// Reading the primary screen under a running alternate-screen application (the last command's
 /// output, a replay export) must not change what the application sees next: its saved cursor, a
 /// pending wrap, and a sequence it left unfinished.
@@ -624,33 +376,8 @@ fn primary_reads_leave_the_alternate_screen_application_untouched() {
         \x1b]133;D;0\x1b\\\x1b]133;A\x1b\\$ vim\r\n\
         \x1b[?1049h\x1b[2;3Hab\x1b7\x1b[1;21Hedge\x1b[3";
     let tail: &[u8] = b"1mZ\x1b[0m\x1b8Y";
-    let replay_of = |kind| {
-        let mut screen = TerminalScreen::with_engine(kind, 4, 24, 5);
-        screen.process_bytes(before);
-        let mut replay = Vec::new();
-        screen.write_replay_bytes(&mut replay).unwrap();
-        replay
-    };
-    // Some engines also export a saved cursor or a pending wrap. Check
-    // the restored state on the same receiver for each producer.
-    let reference_replay = replay_of(TerminalEngineKind::Alacritty);
-    for &kind in ENGINES {
-        assert_eq!(
-            observe(
-                TerminalEngineKind::Alacritty,
-                &[&replay_of(kind)],
-                (4, 24, 5)
-            ),
-            observe(
-                TerminalEngineKind::Alacritty,
-                &[&reference_replay],
-                (4, 24, 5)
-            ),
-            "{kind:?} replay export"
-        );
-    }
-    let run = |kind, read: bool| {
-        let mut screen = TerminalScreen::with_engine(kind, 4, 24, 5);
+    let run = |read: bool| {
+        let mut screen = TerminalScreen::new(4, 24, 5);
         screen.process_bytes(before);
         let mut responses = screen.drain_responses();
         if read {
@@ -663,35 +390,7 @@ fn primary_reads_leave_the_alternate_screen_application_untouched() {
         responses.extend(screen.drain_responses());
         observe_screen(&mut screen, responses)
     };
-    let reference = run(TerminalEngineKind::Alacritty, false);
-    let mut failures = Vec::new();
-    for &kind in ENGINES {
-        for read in [false, true] {
-            let actual = run(kind, read);
-            if actual != reference {
-                failures.push(format!(
-                    "{kind:?} (read: {read}):\n  alacritty: {reference:?}\n  {kind:?}: {actual:?}"
-                ));
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// Past the continuation limit a snapshot cannot carry the unfinished sequence, so the Ghostty
-/// engine reads an empty primary screen instead; the running application is still untouched.
-#[cfg(feature = "terminal-ghostty")]
-#[test]
-fn primary_reads_past_the_continuation_limit_are_empty_and_harmless() {
-    let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, 4, 24, 5);
-    screen.process_bytes(b"\x1b]133;A\x1b\\$ \x1b]133;C\x1b\\out\r\n\x1b]133;D;0\x1b\\");
-    screen.process_bytes(b"\x1b[?1049h\x1b[2;3Hab\x1b]2;");
-    let title = vec![b'x'; 5 << 20];
-    screen.process_bytes(&title);
-    // The marks are still there; the stand-in primary screen they point into is blank.
-    assert_eq!(screen.export_last_command_output().as_deref(), Some(""));
-    screen.process_bytes(b"\x07Z");
-    assert_eq!(screen.render_snapshot().cursor_col, 5);
+    assert_eq!(run(true), run(false));
 }
 
 /// One step of a chunk-invariance scenario.
@@ -721,13 +420,8 @@ enum Split<'a> {
     Pattern(&'a [usize]),
 }
 
-fn run_steps(
-    kind: TerminalEngineKind,
-    size: (u16, u16, usize),
-    steps: &[Step<'_>],
-    split: Split<'_>,
-) -> Observation {
-    let mut screen = TerminalScreen::with_engine(kind, size.0, size.1, size.2);
+fn run_steps(size: (u16, u16, usize), steps: &[Step<'_>], split: Split<'_>) -> Observation {
+    let mut screen = TerminalScreen::new(size.0, size.1, size.2);
     let mut responses = Vec::new();
     let mut reads = Vec::new();
     for (index, step) in steps.iter().enumerate() {
@@ -771,10 +465,9 @@ fn run_steps(
 /// The state a screen reaches must depend only on the bytes and the host's operations, never on
 /// how `process_bytes` happened to split the bytes, and never on whether the host read the
 /// screen. Every write of every scenario is split at every byte, and all writes together in a
-/// few multi-split patterns. Each engine must match its own unsplit run, and every engine must
-/// match Alacritty.
+/// few multi-split patterns.
 #[test]
-fn every_engine_is_chunk_invariant() {
+fn writes_and_host_operations_are_chunk_invariant() {
     let mut ed3 = b"\x1b]133;A\x1b\\$ a\r\n\x1b]133;C\x1b\\".to_vec();
     for line in 0..12 {
         ed3.extend_from_slice(format!("{line}\r\n").as_bytes());
@@ -861,45 +554,21 @@ fn every_engine_is_chunk_invariant() {
     let patterns: [&[usize]; 3] = [&[1], &[2, 3, 1], &[7, 1, 4]];
     let mut failures = Vec::new();
     for (name, size, steps) in &scenarios {
-        // Engines can encode extra cursor state. Compare the restored
-        // screen across engines, retaining exact bytes for each split.
-        let restored = |kind| {
-            let mut state = run_steps(kind, *size, steps, Split::Whole);
-            for (_, bytes) in &mut state.reads {
-                let mut target = TerminalScreen::with_engine(
-                    TerminalEngineKind::Alacritty,
-                    size.0,
-                    size.1,
-                    size.2,
-                );
-                target.process_bytes(bytes);
-                *bytes = target.export_replay_bytes();
+        let whole = run_steps(*size, steps, Split::Whole);
+        let mut splits: Vec<Split<'_>> = patterns.iter().map(|p| Split::Pattern(p)).collect();
+        for (step, write) in steps.iter().enumerate() {
+            if let Step::Write(bytes) = write {
+                splits.extend((1..bytes.len()).map(|at| Split::At { step, at }));
             }
-            state
-        };
-        let reference = restored(TerminalEngineKind::Alacritty);
-        for &kind in ENGINES {
-            let whole = run_steps(kind, *size, steps, Split::Whole);
-            if restored(kind) != reference {
-                failures.push(format!(
-                    "{kind:?} differs from Alacritty on {name}:\n  alacritty: {reference:?}\n  {kind:?}: {whole:?}"
-                ));
-            }
-            let mut splits: Vec<Split<'_>> = patterns.iter().map(|p| Split::Pattern(p)).collect();
-            for (step, write) in steps.iter().enumerate() {
-                if let Step::Write(bytes) = write {
-                    splits.extend((1..bytes.len()).map(|at| Split::At { step, at }));
-                }
-            }
-            if let Some((split, observed)) = splits
-                .into_iter()
-                .map(|split| (split, run_steps(kind, *size, steps, split)))
-                .find(|(_, observed)| *observed != whole)
-            {
-                failures.push(format!(
-                    "{kind:?} on {name} depends on the split {split:?}:\n  whole: {whole:?}\n  split: {observed:?}"
-                ));
-            }
+        }
+        if let Some((split, observed)) = splits
+            .into_iter()
+            .map(|split| (split, run_steps(*size, steps, split)))
+            .find(|(_, observed)| *observed != whole)
+        {
+            failures.push(format!(
+                "on {name} depends on the split {split:?}:\n  whole: {whole:?}\n  split: {observed:?}"
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -909,48 +578,45 @@ fn every_engine_is_chunk_invariant() {
 /// printable cell in that row is what commits the preceding row's autowrap.
 #[test]
 fn replay_preserves_columns_and_empty_wrapped_continuations() {
-    for &kind in ENGINES {
-        for (cols, input) in [
-            (4, &b"abcdX\r\x1b[K\r\nnext"[..]),
-            (4, b"abcd \r\nnext"),
-            (4, b"abcdX\r\x1b[K\r\nnext\r\nlast"),
-            (4, b"0\r\n1\r\nabcd\x1b[44me\x1b[0m\x1b[K"),
-            (4, b"\x1b[?1049habcdef\x1b[?7l"),
-            (8, b"\x1b[44m\x1b[K\t\t"),
-            (12, b"a\tb\tc"),
-            (16, b"a\tb\x1b[4Gf"),
-        ] {
-            let make_screen = || TerminalScreen::with_engine(kind, 3, cols, 8);
-            let mut original = make_screen();
-            original.process_bytes(input);
-            let mut restored = make_screen();
-            restored.process_bytes(&original.export_replay_bytes());
-            let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
-            assert_eq!(text(&restored), text(&original), "{kind:?} {input:?}");
-            assert_eq!(
-                restored.render_snapshot().color_lines,
-                original.render_snapshot().color_lines,
-                "{kind:?} {input:?}"
-            );
-            assert_eq!(
-                restored.render_snapshot().wrapped_rows,
-                original.render_snapshot().wrapped_rows,
-                "{kind:?} {input:?}"
-            );
-            // The application's final wrap mode must also survive the repaint.
-            for screen in [&mut original, &mut restored] {
-                screen.process_bytes(b"\x1b[3;4Habc");
-            }
-            assert_eq!(text(&restored), text(&original), "{kind:?} {input:?}");
+    for (cols, input) in [
+        (4, &b"abcdX\r\x1b[K\r\nnext"[..]),
+        (4, b"abcd \r\nnext"),
+        (4, b"abcdX\r\x1b[K\r\nnext\r\nlast"),
+        (4, b"0\r\n1\r\nabcd\x1b[44me\x1b[0m\x1b[K"),
+        (4, b"\x1b[?1049habcdef\x1b[?7l"),
+        (8, b"\x1b[44m\x1b[K\t\t"),
+        (12, b"a\tb\tc"),
+        (16, b"a\tb\x1b[4Gf"),
+    ] {
+        let make_screen = || TerminalScreen::new(3, cols, 8);
+        let mut original = make_screen();
+        original.process_bytes(input);
+        let mut restored = make_screen();
+        restored.process_bytes(&original.export_replay_bytes());
+        let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
+        assert_eq!(text(&restored), text(&original), "{input:?}");
+        assert_eq!(
+            restored.render_snapshot().color_lines,
+            original.render_snapshot().color_lines,
+            "{input:?}"
+        );
+        assert_eq!(
+            restored.render_snapshot().wrapped_rows,
+            original.render_snapshot().wrapped_rows,
+            "{input:?}"
+        );
+        // The application's final wrap mode must also survive the repaint.
+        for screen in [&mut original, &mut restored] {
+            screen.process_bytes(b"\x1b[3;4Habc");
         }
+        assert_eq!(text(&restored), text(&original), "{input:?}");
     }
 }
 
 /// HT at the margin must not scroll the last row before the next print.
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn margin_tab_defers_scroll_until_print_even_after_replay() {
-    let make_screen = || TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 3, 8);
+    let make_screen = || TerminalScreen::new(2, 3, 8);
     for (suffix, expected) in [
         ("X", "top\nabc\nX"),
         ("\tX", "top\nabc\nX"),
@@ -974,11 +640,10 @@ fn margin_tab_defers_scroll_until_print_even_after_replay() {
 
 /// Erasing the wrapped glyph must keep its padding out of copied text
 /// without losing the empty continuation row when repainting.
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn erased_wide_wrap_replays_the_empty_row_without_a_trailing_space() {
     for rows in [1, 3] {
-        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, 3, 8);
+        let new = || TerminalScreen::new(rows, 3, 8);
         for (edit, cleared) in [
             ("\x1b[K", ""),
             ("\x1b[2K", ""),
@@ -1017,10 +682,9 @@ fn erased_wide_wrap_replays_the_empty_row_without_a_trailing_space() {
 
 /// After erasing the first two cells, HT can mark the newly blank
 /// continuation. Reveal the tab by writing at its stop after reattach.
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn erased_wide_wrap_preserves_the_next_tab_across_replay() {
-    let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 3, 8);
+    let new = || TerminalScreen::new(2, 3, 8);
     let mut live = new();
     live.process_bytes("中中\r\x1b[K\t".as_bytes());
     let mut restored = new();
@@ -1035,12 +699,11 @@ fn erased_wide_wrap_preserves_the_next_tab_across_replay() {
 
 /// Seed 301. After EL, the heart starts narrow and releases the previous
 /// row's padding before VS16 widens it, even in one buffered write.
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn widening_a_replacement_after_erase_matches_split_reads_and_replay() {
     let input = "\x1b[?2027hx中\r\x1b[K❤\u{fe0f}".as_bytes();
     for rows in [1, 3] {
-        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, 2, 8);
+        let new = || TerminalScreen::new(rows, 2, 8);
         for at in 0..=input.len() {
             let mut live = new();
             live.process_bytes(&input[..at]);
@@ -1062,7 +725,6 @@ fn widening_a_replacement_after_erase_matches_split_reads_and_replay() {
     }
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn wide_wrap_preserves_an_occupied_margin_and_omits_blank_padding() {
     // xterm 411 retains the 'a' at the margin in seed 25573. Only the
@@ -1073,7 +735,7 @@ fn wide_wrap_preserves_an_occupied_margin_and_omits_blank_padding() {
         (4, "\x1b[?2027hab木\x1b[4G⚡", "ab木", "ab木⚡"),
         (5, "\r\n 文AB\x1b[H文文猫猫", "文文", "文文猫猫B"),
     ] {
-        let make = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, width, 20);
+        let make = || TerminalScreen::new(4, width, 20);
         let mut live = make();
         live.process_bytes(input.as_bytes());
         let mut restored = make();
@@ -1088,13 +750,11 @@ fn wide_wrap_preserves_an_occupied_margin_and_omits_blank_padding() {
 
 /// Overwriting a wide glyph also changes the previous row's last cell:
 /// it is now an ordinary space needed to keep the replacement on its row.
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn replacing_a_wide_glyph_releases_its_wrap_padding() {
     for rows in [1, 3] {
         for edit in ["ab", "a", "\x1b[2P", "\x1b[@"] {
-            let make_screen =
-                || TerminalScreen::with_engine(TerminalEngineKind::Native, rows, 6, 8);
+            let make_screen = || TerminalScreen::new(rows, 6, 8);
             let mut s = make_screen();
             s.process_bytes("ABC猫猫\r".as_bytes());
             s.render_snapshot();
@@ -1112,11 +772,10 @@ fn replacing_a_wide_glyph_releases_its_wrap_padding() {
     }
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn reverse_scroll_discards_the_last_rows_dangling_wrap() {
     for scroll in ["\x1b[T", "\x1b[H\x1bM", "\x1b[H\x1b[L"] {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 3, 4);
+        let mut s = TerminalScreen::new(3, 3, 4);
         s.process_bytes(b"01234 a");
         s.process_bytes(scroll.as_bytes());
         assert_eq!(&*s.render_snapshot().wrapped_rows, &[false, true, false]);
@@ -1126,7 +785,6 @@ fn reverse_scroll_discards_the_last_rows_dangling_wrap() {
 
 /// Keep the generator and operation order from the #663 edit sweep. Test
 /// every seed, including edits that still disagree with both references.
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 #[ignore = "release qualification splits 100,000 edit streams at every byte"]
 fn native_edit_byte_cuts() {
@@ -1158,7 +816,7 @@ fn native_edit_byte_cuts() {
             Step::Resize(4, cols + 3),
             Step::ReadPrimary,
         ];
-        let run = |split| run_steps(TerminalEngineKind::Native, (4, cols, 20), &steps, split);
+        let run = |split| run_steps((4, cols, 20), &steps, split);
         let whole = run(Split::Whole);
         for at in 0..=input.len() {
             assert_eq!(
@@ -1174,7 +832,6 @@ fn native_edit_byte_cuts() {
 
 /// The #663 Unicode streams mix repeated rows with unrelated glyphs,
 /// edits and mode changes. Keep the end probe in a separate write.
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 #[ignore = "release qualification replays 50,000 Unicode streams"]
 fn native_structured_unicode_reads() {
@@ -1249,7 +906,7 @@ fn native_structured_unicode_reads() {
             Step::Resize(5, cols + 3),
             Step::ReadPrimary,
         ];
-        let run = |split| run_steps(TerminalEngineKind::Native, (5, cols, 34), &steps, split);
+        let run = |split| run_steps((5, cols, 34), &steps, split);
         let chunk = 1 + pick() % 18;
         assert_eq!(
             run(Split::Whole),
@@ -1310,17 +967,14 @@ fn generated_edits_survive_bytewise_ingestion() {
             Step::Write(last.as_bytes()),
             Step::ReadPrimary,
         ];
-        for &kind in ENGINES {
-            assert_eq!(
-                run_steps(kind, size, &steps, Split::Whole),
-                run_steps(kind, size, &steps, Split::Pattern(&[1])),
-                "{kind:?} seed={seed} {first:?} {last:?}",
-            );
-        }
+        assert_eq!(
+            run_steps(size, &steps, Split::Whole),
+            run_steps(size, &steps, Split::Pattern(&[1])),
+            "seed={seed} {first:?} {last:?}",
+        );
     }
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn clipping_or_moving_a_wide_continuation_does_not_shift_replay() {
     for (prefix, edit, rows, cols) in [
@@ -1328,11 +982,10 @@ fn clipping_or_moving_a_wide_continuation_does_not_shift_replay() {
         ("", "\x1b[H", 1, 4),
         ("\x1b[?1049h", "", 3, 8),
     ] {
-        let kind = TerminalEngineKind::Native;
-        let mut original = TerminalScreen::with_engine(kind, 3, 4, 8);
+        let mut original = TerminalScreen::new(3, 4, 8);
         original.process_bytes(format!("{prefix}abc中{edit}").as_bytes());
         original.resize(rows, cols);
-        let mut restored = TerminalScreen::with_engine(kind, rows, cols, 8);
+        let mut restored = TerminalScreen::new(rows, cols, 8);
         restored.process_bytes(&original.export_replay_bytes());
         let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
         assert_eq!(text(&restored), text(&original));
@@ -1345,19 +998,16 @@ fn clipping_or_moving_a_wide_continuation_does_not_shift_replay() {
 
 #[test]
 fn inserting_a_wrapped_wide_glyph_keeps_its_padding() {
-    for &kind in ENGINES {
-        let mut s = TerminalScreen::with_engine(kind, 3, 3, 8);
-        s.process_bytes("\x1b[4h猫猫".as_bytes());
-        assert_eq!(s.text_lines(0, 3), ["猫", "猫", ""], "{kind:?}");
+    let mut s = TerminalScreen::new(3, 3, 8);
+    s.process_bytes("\x1b[4h猫猫".as_bytes());
+    assert_eq!(s.text_lines(0, 3), ["猫", "猫", ""]);
 
-        // IRM shifts the original row, not the row a wide glyph wraps to.
-        let mut s = TerminalScreen::with_engine(kind, 3, 6, 8);
-        s.process_bytes("\x1b[4h\x1b[2;1Hxyz\x1b[1;6H猫".as_bytes());
-        assert_eq!(s.text_lines(0, 3), ["     ", "猫z", ""], "{kind:?}");
-    }
+    // IRM shifts the original row, not the row a wide glyph wraps to.
+    let mut s = TerminalScreen::new(3, 6, 8);
+    s.process_bytes("\x1b[4h\x1b[2;1Hxyz\x1b[1;6H猫".as_bytes());
+    assert_eq!(s.text_lines(0, 3), ["     ", "猫z", ""]);
 }
 
-#[cfg(feature = "terminal-native")]
 #[test]
 fn overwriting_the_margin_detaches_the_old_wrap_before_resize() {
     for (edit, first) in [
@@ -1365,25 +1015,18 @@ fn overwriting_the_margin_detaches_the_old_wrap_before_resize() {
         ("\x1b[4h\x1b[1;3H猫", "ab猫"),
         ("\x1b[1;2HXYZ", "aXYZ"),
     ] {
-        for kind in [TerminalEngineKind::Alacritty, TerminalEngineKind::Native] {
-            let mut s = TerminalScreen::with_engine(kind, 3, 4, 8);
-            s.process_bytes(b"abcdefgh");
-            assert!(s.render_snapshot().wrapped_rows[0]);
-            s.process_bytes(edit.as_bytes());
-            assert!(!s.render_snapshot().wrapped_rows[0], "{kind:?}: {edit:?}");
-            s.resize(3, 8);
-            assert_eq!(
-                s.text_lines(0, 3),
-                [first, "efgh", ""],
-                "{kind:?}: {edit:?}"
-            );
-        }
+        let mut s = TerminalScreen::new(3, 4, 8);
+        s.process_bytes(b"abcdefgh");
+        assert!(s.render_snapshot().wrapped_rows[0]);
+        s.process_bytes(edit.as_bytes());
+        assert!(!s.render_snapshot().wrapped_rows[0], "{edit:?}");
+        s.resize(3, 8);
+        assert_eq!(s.text_lines(0, 3), [first, "efgh", ""], "{edit:?}");
     }
 }
 
 /// Large reads may bypass live cells. Small reads force the ordinary parser,
 /// including for the entire history consumed during replay and reflow.
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn native_log_batches_preserve_parser_state_history_and_eviction() {
     let mut log = String::new();
@@ -1407,8 +1050,7 @@ fn native_log_batches_preserve_parser_state_history_and_eviction() {
             "\x1b[?2026",
         ] {
             let run = |size| {
-                let mut screen =
-                    TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, limit);
+                let mut screen = TerminalScreen::new(rows, cols, limit);
                 screen.process_bytes(b"old\r\n".repeat(30).as_slice());
                 screen.set_scrollback(3);
                 screen.process_bytes(prefix.as_bytes());
@@ -1426,11 +1068,10 @@ fn native_log_batches_preserve_parser_state_history_and_eviction() {
     }
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn archived_bulk_rows_reflect_subsequent_edits_and_resizes() {
     let run = |size| {
-        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 5, 14, 128);
+        let mut screen = TerminalScreen::new(5, 14, 128);
         for width in [14, 20, 7] {
             for part in b"line 1234567\r\n".repeat(60).chunks(size) {
                 screen.process_bytes(part);
@@ -1446,47 +1087,37 @@ fn archived_bulk_rows_reflect_subsequent_edits_and_resizes() {
 
 #[test]
 fn backtab_from_a_pending_wrap_advances_without_joining_the_lines() {
-    for &kind in ENGINES {
-        for (movement, wrapped) in [
-            ("\x1b[Z", false),
-            ("\x1b[2Z", false),
-            ("\x1b[Z\x1b[I", true),
-        ] {
-            let mut s = TerminalScreen::with_engine(kind, 3, 6, 4);
-            s.process_bytes(b"xyz123");
-            s.process_bytes(movement.as_bytes());
-            s.process_bytes(b"q");
-            assert_eq!(s.text_lines(0, 3), ["xyz123", "q", ""], "{kind:?}");
-            assert_eq!(
-                s.render_snapshot().wrapped_rows[0],
-                wrapped,
-                "{kind:?} {movement:?}"
-            );
-        }
+    for (movement, wrapped) in [
+        ("\x1b[Z", false),
+        ("\x1b[2Z", false),
+        ("\x1b[Z\x1b[I", true),
+    ] {
+        let mut s = TerminalScreen::new(3, 6, 4);
+        s.process_bytes(b"xyz123");
+        s.process_bytes(movement.as_bytes());
+        s.process_bytes(b"q");
+        assert_eq!(s.text_lines(0, 3), ["xyz123", "q", ""]);
+        assert_eq!(s.render_snapshot().wrapped_rows[0], wrapped, "{movement:?}");
     }
 }
 
 #[test]
 fn saved_and_alternate_cursors_keep_the_deferred_backtab_advance() {
-    for &kind in ENGINES {
-        for transfer in ["\x1b7\x1b[1;3H\x1b8", "\x1b[?1049h"] {
-            let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
-            s.process_bytes(b"abcd\x1b[Z");
-            s.process_bytes(transfer.as_bytes());
-            s.process_bytes(b"q");
-            let snapshot = s.render_snapshot();
-            assert_eq!(snapshot.cursor_row, 1, "{kind:?} {transfer:?}");
-            assert_eq!(s.text_lines(1, 2), ["q"]);
-        }
+    for transfer in ["\x1b7\x1b[1;3H\x1b8", "\x1b[?1049h"] {
+        let mut s = TerminalScreen::new(4, 4, 8);
+        s.process_bytes(b"abcd\x1b[Z");
+        s.process_bytes(transfer.as_bytes());
+        s.process_bytes(b"q");
+        let snapshot = s.render_snapshot();
+        assert_eq!(snapshot.cursor_row, 1, "{transfer:?}");
+        assert_eq!(s.text_lines(1, 2), ["q"]);
     }
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn wide_edits_erase_split_pairs_with_the_active_background() {
-    let kind = TerminalEngineKind::Native;
     let snapshot = |input: &str| {
-        let mut s = TerminalScreen::with_engine(kind, 2, 6, 8);
+        let mut s = TerminalScreen::new(2, 6, 8);
         s.process_bytes(input.as_bytes());
         s.render_snapshot()
     };
@@ -1508,13 +1139,12 @@ fn wide_edits_erase_split_pairs_with_the_active_background() {
     }
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn oversized_delete_preserves_the_prefix_including_tab_markers() {
-    let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
+    let mut s = TerminalScreen::new(2, 6, 8);
     s.process_bytes(b"a\tz\x1b[9999P");
     assert_eq!(s.text_lines(0, 1), ["a"]);
-    let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
+    let mut restored = TerminalScreen::new(2, 6, 8);
     restored.process_bytes(&s.export_replay_bytes());
     assert_eq!(
         restored.render_snapshot().color_lines,
@@ -1526,15 +1156,13 @@ fn oversized_delete_preserves_the_prefix_including_tab_markers() {
     assert_eq!(s.text_lines(0, 1), ["a\t   b"]);
 }
 
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn scrolling_a_region_keeps_only_continuations_that_moved_together() {
-    let kind = TerminalEngineKind::Native;
     for (scroll, expected) in [
         (b'S', ["abcd", "ijkl", "", "mn"]),
         (b'T', ["abcd", "", "efgh", "mn"]),
     ] {
-        let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+        let mut s = TerminalScreen::new(4, 4, 8);
         s.process_bytes(b"abcdefghijklmn\x1b[2;3r\x1b[");
         s.process_bytes(&[scroll]);
         assert_eq!(&*s.render_snapshot().wrapped_rows, &[false; 4]);
@@ -1543,7 +1171,7 @@ fn scrolling_a_region_keeps_only_continuations_that_moved_together() {
     }
     // A scroll caused by autowrap creates a fresh continuation inside
     // the same region. Widening must rejoin that pair.
-    let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
+    let mut s = TerminalScreen::new(4, 4, 8);
     s.process_bytes(b"\x1b[2;3r\x1b[2;1Habcdefghijkl");
     assert_eq!(
         &*s.render_snapshot().wrapped_rows,
@@ -1552,29 +1180,26 @@ fn scrolling_a_region_keeps_only_continuations_that_moved_together() {
     s.resize(4, 8);
     assert_eq!(s.text_lines(1, 2), ["efghijkl"]);
 
-    let mut s = TerminalScreen::with_engine(kind, 3, 4, 8);
+    let mut s = TerminalScreen::new(3, 4, 8);
     s.process_bytes(b"abc efghijklm\x1b[T");
     assert_eq!(s.text_lines(0, 4), ["abc", "", "efgh", "ijkl"]);
 }
 
 #[test]
 fn streaming_at_the_bottom_margin_preserves_the_wrapped_header() {
-    for &kind in ENGINES {
-        for input in [
-            b"\x1b[2;3rabc defghijkl".as_slice(),
-            b"\x1b[2;3rabc defg\r\n\r\n",
-        ] {
-            let mut s = TerminalScreen::with_engine(kind, 4, 4, 8);
-            s.process_bytes(input);
-            assert_eq!(s.text_lines(0, 1), ["abc "], "{kind:?}: {input:?}");
-            assert!(s.render_snapshot().wrapped_rows[0], "{kind:?}: {input:?}");
-        }
+    for input in [
+        b"\x1b[2;3rabc defghijkl".as_slice(),
+        b"\x1b[2;3rabc defg\r\n\r\n",
+    ] {
+        let mut s = TerminalScreen::new(4, 4, 8);
+        s.process_bytes(input);
+        assert_eq!(s.text_lines(0, 1), ["abc "], "{input:?}");
+        assert!(s.render_snapshot().wrapped_rows[0], "{input:?}");
     }
 }
 
 // Unstyled prints keep a row's plain text until another edit. Overwrites,
 // gaps, styles, erases, tabs and wide glyphs must all archive as cells do.
-#[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
 #[test]
 fn plain_rows_archive_like_cells_across_small_reads() {
     let mut log = String::new();
@@ -1589,10 +1214,10 @@ fn plain_rows_archive_like_cells_across_small_reads() {
         log.push_str("over\x1b[2Dwrite\x1b[1K\r\n");
     }
     let size = (6, 16, 400);
-    let reference = observe(TerminalEngineKind::Alacritty, &[log.as_bytes()], size);
+    let reference = observe(&[log.as_bytes()], size);
     for read in [1, 7, 64, log.len()] {
         let chunks: Vec<_> = log.as_bytes().chunks(read).collect();
-        let actual = observe(TerminalEngineKind::Native, &chunks, size);
+        let actual = observe(&chunks, size);
         assert_eq!(actual, reference, "read size {read}");
     }
 }

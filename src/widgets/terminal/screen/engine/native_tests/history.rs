@@ -1,4 +1,4 @@
-use crate::{TerminalEngineKind, TerminalScreen};
+use crate::TerminalScreen;
 
 #[test]
 fn clustered_history_preserves_boundaries_and_rep_after_bulk_input() {
@@ -21,7 +21,7 @@ fn clustered_history_preserves_boundaries_and_rep_after_bulk_input() {
     }
     input.push_str("\x07X世界  \r\n\x1b[2bX");
     let run = |read| {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 12, 1000);
+        let mut s = TerminalScreen::new(4, 12, 1000);
         for chunk in input.as_bytes().chunks(read) {
             s.process_bytes(chunk);
         }
@@ -38,7 +38,7 @@ fn clustered_history_preserves_boundaries_and_rep_after_bulk_input() {
 #[test]
 fn narrow_runs_keep_column_offsets_across_edits_and_reflow() {
     let run = |read: usize, erase: bool| {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 18, 18);
+        let mut s = TerminalScreen::new(3, 18, 18);
         s.process_bytes(b"\x1b[?2027h\r\n\r\n\r\n");
         for suffix in [
             "  ",
@@ -75,7 +75,7 @@ fn narrow_runs_keep_column_offsets_across_edits_and_reflow() {
 
 #[test]
 fn ascii_history_tracks_changes_across_word_and_row_boundaries() {
-    let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 35, 40);
+    let mut screen = TerminalScreen::new(2, 35, 40);
     let mut rows = vec!["a".repeat(35); 32];
     for (row, changes) in rows.iter_mut().zip((0..=7).cycle()) {
         for i in [0, 7, 8, 15, 16, 34, 24].into_iter().take(changes) {
@@ -93,7 +93,7 @@ fn repeated_log_lines_keep_their_edits_when_the_base_leaves_history() {
         bytes.push_str(&format!("\x1b[32mworker {job} finished\x1b[m\r\n").repeat(copies));
     }
     let run = |read| {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 40, 23);
+        let mut s = TerminalScreen::new(3, 40, 23);
         s.process_bytes(b"old\r\nlines\r\nhere\r\n");
         s.set_scrollback(1);
         for part in bytes.as_bytes().chunks(read) {
@@ -126,14 +126,14 @@ fn unicode_history_matches_fragmented_edits_through_restore_and_resize() {
         input.push_str("\r\n");
     }
     let run = |tail: &str, size| {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 8, 39);
+        let mut s = TerminalScreen::new(4, 8, 39);
         s.process_bytes("start\r\n漢字".as_bytes());
         for chunk in format!("{input}{tail}").as_bytes().chunks(size) {
             s.process_bytes(chunk);
         }
         s.process_bytes(b"\x1b[2b\x1b[6n");
         let replay = s.export_replay_bytes();
-        let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 8, 39);
+        let mut restored = TerminalScreen::new(4, 8, 39);
         restored.process_bytes(&replay);
         assert_eq!(restored.export_replay_bytes(), replay);
         restored.resize(5, 3);

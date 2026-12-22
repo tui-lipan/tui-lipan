@@ -115,12 +115,6 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      # setup-zig can hang after installing Zig (#505 waited 44 min). A cold MSVC build takes
-      # about 10 min, so this fails a stuck step long before the 6-hour default.
-      - name: Restore or prepare libghostty-vt
-        uses: ./.github/actions/libghostty-vt
-        timeout-minutes: 25
-
       - name: Check tag matches crate versions
         shell: bash
         run: |
@@ -135,8 +129,7 @@ jobs:
           grep -Fq "version = \"$VERSION\"" <(grep 'tui-lipan-macro = ' Cargo.toml) \
             || { echo "tui-lipan-macro dependency version in Cargo.toml does not match tag"; exit 1; }
 
-      # tui-lipan publishes with path dependencies such as tui-lipan-ghostty-vt-sys that this workflow does
-      # not publish. Stop here, before tui-lipan-macro goes out, if one is missing.
+      # Check path dependencies before publishing tui-lipan-macro.
       - name: Check that tui-lipan's path dependencies are on crates.io
         run: python3 scripts/bump_version.py --check-published
 

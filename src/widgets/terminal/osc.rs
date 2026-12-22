@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 /// Upper bound on a decoded OSC 7/9;9/133 value this module will retain.
 ///
-/// The engine's own OSC buffer (`vte`'s `MAX_OSC_RAW` for Alacritty) already bounds the raw wire payload; this is a second,
+/// The parser already bounds the raw wire payload. This is a second,
 /// deliberately generous bound applied after percent-decoding so a pathological child cannot force
 /// unbounded allocation here even if the wire-level limit changes upstream.
 const MAX_SEMANTIC_VALUE_LEN: usize = 8192;

@@ -3,14 +3,14 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use tui_lipan::{TerminalEngineKind, TerminalHistorySnapshot, TerminalScreen};
+use tui_lipan::{TerminalHistorySnapshot, TerminalScreen};
 use unicode_width::UnicodeWidthStr;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(mut snapshot) = TerminalHistorySnapshot::decode(data) else {
         return;
     };
-    let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 8, 40, 500);
+    let mut screen = TerminalScreen::new(8, 40, 500);
     if screen
         .prepend_history_snapshot(&mut snapshot, None)
         .is_err()

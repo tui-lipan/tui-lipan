@@ -650,19 +650,6 @@ carries the exit code and `Error(Arc<str>)` reports a launch or runtime failure.
 Use `Option<ManagedTerminalStatus>` with `None` for an idle manual mount.
 See [start and restart](widgets/terminal.md#manual-start-and-restart).
 
-### `TerminalEngineKind`
-
-The emulator behind a `TerminalScreen` (feature `terminal` or `terminal-rust`). `#[non_exhaustive]`. Pass it to
-`TerminalScreen::with_engine` or `ManagedTerminal::engine`. `TerminalScreen::new` always uses the default.
-
-| Variant | Description |
-|---------|-------------|
-| `TerminalEngineKind::Alacritty` | `alacritty_terminal`. Needs feature `terminal` |
-| `TerminalEngineKind::Native` | [Native Rust engine](widgets/terminal.md#native-engine) **(default)** |
-| `TerminalEngineKind::Ghostty` | libghostty-vt, the VT core of Ghostty. Needs feature `terminal-ghostty` and Zig 0.17.x to build |
-
-See [Ghostty engine](widgets/terminal.md#ghostty-engine) for how the engines differ.
-
 ### `CaretPalette`
 
 Global caret defaults for editable text-entry widgets. `ThemePalette` derives

@@ -6,7 +6,7 @@
 Without operations the test writes the whole stream and captures one dump.
 
 Run `cargo test --features terminal --test widget_behavior_suite terminal_corpus`.
-After reviewing an intentional Alacritty change, regenerate the goldens with
+After reviewing an intentional change to native terminal output, regenerate the goldens with
 `TUI_LIPAN_BLESS_TERMINAL_CORPUS=1` and the same command.
 
 The JSON dumps retain size, history, cursor, modes, replies, semantic state and
@@ -17,11 +17,9 @@ scalars; other cells are single characters from `text`. `styles` records only
 non-default style ranges, and `links` and `wrapped` appear only when set.
 These omissions cannot hide a changed non-default cell, style, link or wrap flag.
 
-Chunk tests use seeded byte splits. An engine-scoped `[[known_defects]]` entry
-names one check, seed, text path and expected/actual substring pair. Additional
-`[[known_defects.differences]]` entries must match exact JSON path/value pairs.
-The harness rejects stale defects and any other difference. The UTF-8 split regression runs as a normal
-comparison, including the split before the space in `é é`.
+The test compares each dump against `<name>.native.json` and checks that seeded
+byte splits preserve every field. Seed 38 splits the first `é` in the UTF-8
+regression recording so the test catches a dropped space in `é é`.
 
 `scripts/capture-terminal-corpus` records the real-program fixtures in a neutral
 home, checks for personal data, and replaces host hardware details with fixed-width
