@@ -309,8 +309,9 @@ Source: `src/widgets/list/mod.rs` (`List`).
 | Field | Default initializer |
 |---|---|
 | `composed_row` | `None` |
-| `items` | `Rc::new([])` |
+| `items` | `ListItems::default()` |
 | `identity` | `Default::default()` |
+| `ids_checked` | `false` |
 | `exact_selection` | `false` |
 | `on_select_id` | `None` |
 | `on_activate_id` | `None` |
@@ -893,7 +894,9 @@ Source: `src/widgets/table/mod.rs` (`Table`).
 | Field | Default initializer |
 |---|---|
 | `grid` | `grid::Grid::default()` |
-| `rows` | `Arc::new([])` |
+| `rows` | `TableRows::default()` |
+| `placeholder` | `None` |
+| `on_load` | `None` |
 | `header` | `None` |
 | `widths` | `Vec::new()` |
 | `column_styles` | `Vec::new()` |

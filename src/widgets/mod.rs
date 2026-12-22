@@ -328,8 +328,8 @@ pub use state_diagram::{
 pub use status_bar::{StatusBar, StatusBarItemSize};
 pub use table::{
     ColumnWidth, Table, TableCell, TableCellEvent, TableColumn, TableDisclosureState, TableEvent,
-    TableHeaderEvent, TableResizeEvent, TableRow, TableRowEvent, TableRowRole, TableSort,
-    TableSortDirection,
+    TableHeaderEvent, TablePageRequest, TablePages, TableResizeEvent, TableRow, TableRowEvent,
+    TableRowRole, TableSort, TableSortDirection,
 };
 pub use tabs::{Tab, TabIdEvent, Tabs, TabsEvent, TabsOverflow};
 pub(crate) use tabs::{tab_divider_width, tab_segment_width, tab_width_budgets};

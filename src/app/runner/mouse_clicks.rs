@@ -501,14 +501,7 @@ impl<C: Component> AppRunner<C> {
         };
         match select {
             TableSelect::Indicator { offset, height } => {
-                let old = table.offset;
-                table.update_window(offset, height, None);
-                table.scroll_override = Some(table.offset);
-                if old != table.offset
-                    && let Some(cb) = &table.on_scroll_to
-                {
-                    cb.emit(table.offset);
-                }
+                table.scroll_to(offset, height);
             }
             TableSelect::Resize { column, width } => {
                 let Some(col) = table.grid.columns.get(column) else {
@@ -524,6 +517,7 @@ impl<C: Component> AppRunner<C> {
             }
             TableSelect::Header(column) => return table.grid.header(column),
             TableSelect::Row { index, cell } => {
+                table.awaiting = None;
                 table.scroll_override = Some(table.offset);
                 let double =
                     mouse::click_count_at(&mut self.mouse.last_click, x, y, true, now) == 2;

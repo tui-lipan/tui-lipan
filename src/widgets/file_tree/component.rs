@@ -377,7 +377,7 @@ impl Component for FileTreeComponent {
         let mut tree = if ctx.props.show_root {
             Tree::new(projection.root)
         } else {
-            Tree::forest(projection.root.children)
+            Tree::forest_nodes(projection.root.children)
         }
         .indent(ctx.props.indent_width)
         .show_arrows(ctx.props.show_arrows)

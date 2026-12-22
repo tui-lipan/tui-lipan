@@ -107,7 +107,7 @@ fn advance_list_spinners(
     next_tick: &mut usize,
 ) -> bool {
     let mut changed = false;
-    for item in std::rc::Rc::make_mut(&mut node.items) {
+    node.items.edit_spinners(|item| {
         changed |= advance_list_spinner(
             item.status.as_mut().and_then(|s| s.spinner_mut()),
             tick,
@@ -124,7 +124,7 @@ fn advance_list_spinners(
             changed |= advance_list_spinner(line.description_spinner.as_mut(), tick, next_tick);
             changed |= advance_list_spinner(line.label_spinner.as_mut(), tick, next_tick);
         }
-    }
+    });
     changed
 }
 

@@ -2,9 +2,9 @@ use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::style::Rect;
 use crate::style::Span;
 use crate::widgets::list::ListColumns;
+use crate::widgets::list::ListItems;
 use crate::widgets::list::layout::measure_list;
-use crate::widgets::{List, ListItem, ListItemLine};
-use std::rc::Rc;
+use crate::widgets::{List, ListItemLine};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -330,12 +330,12 @@ pub fn reconcile_list(tree: &mut NodeTree, id: NodeId, list: &List, rect: Rect) 
     id
 }
 
-pub(crate) fn wrap_right_lines_for_runtime(list: &List, inner_w: u16) -> Rc<[ListItem]> {
+pub(crate) fn wrap_right_lines_for_runtime(list: &List, inner_w: u16) -> ListItems {
     if inner_w == 0 {
         return list.items.clone();
     }
 
-    if !list.items.iter().any(has_wrap_markers) {
+    if !list.items.facts().wraps {
         return list.items.clone();
     }
 
@@ -350,22 +350,13 @@ pub(crate) fn wrap_right_lines_for_runtime(list: &List, inner_w: u16) -> Rc<[Lis
     };
 
     let columns = ListColumns::new(list);
-    // Keep the shared slice when wrapping fits. On the first split, copy it
-    // once and replace only the display fields of rows that need reflow.
+    // Keep the shared rows when wrapping fits. A split copies the row's chunk
+    // once and replaces only the display fields of rows that need reflow.
     let mut wrapped = list.items.clone();
     for idx in 0..list.items.len() {
         wrap_item_right_lines(&mut wrapped, idx, list, &columns, max_text_w);
     }
     wrapped
-}
-
-fn has_wrap_markers(item: &ListItem) -> bool {
-    item.primary_wrap_label
-        || item.primary_wrap_description
-        || item
-            .extra_lines
-            .iter()
-            .any(|line| line.wrap_label || line.wrap_description)
 }
 
 // An intact single ASCII span needs neither segmentation nor style merging.
@@ -383,14 +374,14 @@ fn fits_first_line(spans: &[Span], budget: u16) -> bool {
 }
 
 fn wrap_item_right_lines(
-    wrapped: &mut Rc<[ListItem]>,
+    wrapped: &mut ListItems,
     idx: usize,
     list: &List,
     columns: &ListColumns,
     max_text_w: u16,
 ) {
     let item = &list.items[idx];
-    if !has_wrap_markers(item) {
+    if !item.has_wrap_markers() {
         return;
     }
     let is_selected = list.selected == Some(idx);
@@ -624,7 +615,7 @@ fn wrap_item_right_lines(
         }
     }
 
-    let out = &mut Rc::make_mut(wrapped)[idx];
+    let out = wrapped.get_mut(idx);
     if let Some(spans) = wrapped_label {
         out.spans = spans.into();
     }

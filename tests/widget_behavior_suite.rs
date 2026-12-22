@@ -126,6 +126,8 @@ mod style_slot_render;
 mod table_default_columns_render;
 #[path = "suites/widget_behavior/table_grid.rs"]
 mod table_grid;
+#[path = "suites/widget_behavior/table_pages.rs"]
+mod table_pages;
 #[path = "suites/widget_behavior/table_row_gap_render.rs"]
 mod table_row_gap_render;
 #[path = "suites/widget_behavior/table_styles_render.rs"]

@@ -1,5 +1,5 @@
 //! Optional controlled row identity, column headers, resizing and cell navigation.
-use super::{ColumnWidth, Table, TableEvent, TableNode, TableRow};
+use super::{ColumnWidth, Table, TableEvent, TableNode, TableRow, TableRows};
 use crate::style::StyleSlot;
 use crate::{Callback, ItemId, Rect, Style};
 use std::sync::Arc;
@@ -196,7 +196,7 @@ impl Table {
             .collect();
         self.grid.column_ids = Some(Arc::new(IdIndex::new(
             "columns",
-            cols.iter().map(|c| Some(&c.id)),
+            cols.iter().map(|c| Some(&c.id)).enumerate(),
         )));
         self.grid.columns = cols;
         self
@@ -269,7 +269,7 @@ impl Table {
 }
 
 impl Grid {
-    pub(super) fn resolve(&mut self, rows: &[TableRow], index: Option<usize>) -> Option<usize> {
+    pub(super) fn resolve(&mut self, rows: &TableRows, index: Option<usize>) -> Option<usize> {
         let Some(selection) = &self.selected_id else {
             return index;
         };
@@ -279,9 +279,13 @@ impl Grid {
             );
         }
         let ids = self.row_ids.get_or_insert_with(|| {
-            Arc::new(IdIndex::new("rows", rows.iter().map(|row| row.id.as_ref())))
+            Arc::new(IdIndex::new(
+                "rows",
+                rows.loaded().map(|(index, row)| (index, row.id.as_ref())),
+            ))
         });
-        selection.as_ref().and_then(|id| ids.get(id))
+        let id = selection.as_ref()?;
+        rows.anchor(id, ids.get(id))
     }
     pub fn column_index(&self, id: &ItemId) -> Option<usize> {
         self.column_ids.as_ref()?.get(id)
@@ -350,9 +354,9 @@ impl Grid {
 pub(super) struct IdIndex(rustc_hash::FxHashMap<ItemId, Option<usize>>);
 
 impl IdIndex {
-    fn new<'a>(kind: &str, ids: impl Iterator<Item = Option<&'a ItemId>>) -> Self {
+    fn new<'a>(kind: &str, ids: impl Iterator<Item = (usize, Option<&'a ItemId>)>) -> Self {
         let mut positions = Self::default();
-        for (index, id) in ids.enumerate() {
+        for (index, id) in ids {
             if let Some(id) = id {
                 positions
                     .0

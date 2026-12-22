@@ -121,6 +121,7 @@ The [controlled grid](widgets/data.md#controlled-data-grid) offers these additio
 | `TableCellEvent` | `row: TableRowEvent`, `column: usize`, `column_id: ItemId`, `value: Arc<str>`, `bounds: Rect` |
 | `TableHeaderEvent` | `column: usize`, `column_id: ItemId`, `sort: Option<TableSort>` |
 | `TableResizeEvent` | `column: usize`, `column_id: ItemId`, `width: u16` |
+| `TablePageRequest` | `rows() -> Range<usize>` |
 
 `bounds` covers the portion visible in the table when input arrived. It can be
 empty for a keyboard move pending reveal. `width` is measured in terminal cells

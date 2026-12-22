@@ -3,13 +3,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::buffer::Source;
-use super::matching::{FilterBatch, LogSearchResult, filter_entries};
+use super::matching::{FilterBatch, Row, filter_entries};
+use super::ring::Ring;
 use super::{LogViewEvent, LogViewProps};
 use crate::callback::Callback;
 use crate::core::component::{Component, Context, TaskPolicy, Update};
 use crate::core::element::Element;
 use crate::style::{Span, Style, StyleSlot, Theme, ThemeRole, resolve_slot};
 use crate::utils::matcher::{CaseMatching, Matcher, Normalization};
+use crate::widgets::list::{ListChunk, ListItems};
 use crate::widgets::{List, ListEvent, ListItem};
 
 /// Keep callbacks bound to the exact entries and row map that were painted, even if a
@@ -17,12 +19,12 @@ use crate::widgets::{List, ListEvent, ListItem};
 #[derive(Clone, Default)]
 struct Displayed {
     source: Source,
-    rows: Arc<Vec<LogSearchResult>>,
+    rows: Arc<Ring<Row>>,
 }
 
 impl Displayed {
     fn event(&self, visible_index: usize) -> Option<LogViewEvent> {
-        let source_index = self.rows.get(visible_index)?.source_index;
+        let source_index = self.source.index(self.rows.get(visible_index)?.number)?;
         Some(LogViewEvent {
             visible_index,
             source_index,
@@ -45,8 +47,8 @@ impl Displayed {
 
 struct Pending {
     source: Source,
-    // For a stream append, retain the previous matches after dropping this many entries.
-    evicted: Option<usize>,
+    /// The search covers only new entries, so matches still in the stream stay.
+    appends: bool,
 }
 
 #[derive(Default)]
@@ -100,8 +102,8 @@ impl Component for LogViewComponent {
         // An advancing stream never cancels a useful in-flight search. Catch up with
         // just the retained part of the tail, even after multiple ring rollovers.
         if ctx.state.displayed.source != ctx.props.source {
-            let delta = ctx.state.displayed.source.delta(&ctx.props.source);
-            return start_filter(ctx, delta, None);
+            let tail = ctx.state.displayed.source.tail_in(&ctx.props.source);
+            return start_filter(ctx, tail, None);
         }
         Update::render()
     }
@@ -114,11 +116,11 @@ impl Component for LogViewComponent {
             if same_source {
                 return Update::render();
             }
-            if let Some(delta) = old.source.delta(&ctx.props.source) {
+            if let Some(tail) = old.source.tail_in(&ctx.props.source) {
                 if ctx.state.pending.is_some() {
                     return Update::render();
                 }
-                return start_filter(ctx, Some(delta), None);
+                return start_filter(ctx, Some(tail), None);
             }
         }
         let previous = (same_mode && same_source && ctx.state.pending.is_none())
@@ -153,7 +155,7 @@ impl Component for LogViewComponent {
         };
 
         let mut list = List::new()
-            .items_rc(items)
+            .shared_items(items)
             .selected(selected)
             .force_scroll_to_selected(following_live)
             .style(ctx.props.style)
@@ -195,27 +197,21 @@ impl Component for LogViewComponent {
 }
 
 impl LogViewState {
-    fn install(&mut self, pending: Pending, mut results: Vec<LogSearchResult>) {
-        let cache = self.cache.get_mut();
+    fn install(&mut self, pending: Pending, found: Ring<Row>) {
         let displayed = &mut self.displayed;
-        if let Some(evicted) = pending.evicted {
-            let dropped = displayed
-                .rows
-                .partition_point(|row| row.source_index < evicted);
-            if !results.is_empty() || (evicted != 0 && !displayed.rows.is_empty()) {
+        if pending.appends {
+            let first = pending.source.start();
+            let evicts = displayed.rows.get(0).is_some_and(|row| row.number < first);
+            if evicts || found.len() > 0 {
                 let rows = Arc::make_mut(&mut displayed.rows);
-                if evicted != 0 {
-                    rows.drain(..dropped);
-                    cache.skip += dropped;
-                    for row in rows.iter_mut() {
-                        row.source_index -= evicted;
-                    }
+                while rows.get(0).is_some_and(|row| row.number < first) {
+                    rows.pop_front();
                 }
-                rows.append(&mut results);
+                found.iter().for_each(|row| rows.push(row.clone()));
             }
         } else {
-            displayed.rows = Arc::new(results);
-            *cache = RowCache::default();
+            displayed.rows = Arc::new(found);
+            *self.cache.get_mut() = RowCache::default();
         }
         displayed.source = pending.source;
     }
@@ -223,17 +219,17 @@ impl LogViewState {
 
 fn start_filter(
     ctx: &mut Context<LogViewComponent>,
-    delta: Option<(usize, usize)>,
+    tail: Option<u64>,
     previous: Option<Arc<str>>,
 ) -> Update {
     ctx.state.query_id += 1;
     let query_id = ctx.state.query_id;
     ctx.state.pending = Some(Pending {
         source: ctx.props.source.clone(),
-        evicted: delta.map(|(evicted, _)| evicted),
+        appends: tail.is_some(),
     });
-    let start = delta.map_or(0, |(_, start)| start);
-    let entries = ctx.props.source.entries.clone();
+    let source = ctx.props.source.clone();
+    let from = tail.unwrap_or(source.start());
     let previous = previous.map(|query| (query, ctx.state.displayed.rows.clone()));
     let query = ctx.props.filter.clone().unwrap_or_default();
     let mode = ctx.props.filter_mode;
@@ -247,10 +243,10 @@ fn start_filter(
         .command_keyed("log-filter", TaskPolicy::LatestOnly, move |link| {
             let compile = |text: &str| Matcher::new(text.trim(), mode, case, Normalization::Smart);
             let mut matcher = compile(&query);
-            let candidates = previous.as_ref().and_then(|(old, rows)| {
-                matcher.can_refine(&compile(old)).then_some(rows.as_slice())
-            });
-            let batch = filter_entries(&entries, start, &mut matcher, candidates);
+            let candidates = previous
+                .as_ref()
+                .and_then(|(old, rows)| matcher.can_refine(&compile(old)).then_some(&**rows));
+            let batch = filter_entries(&source, from, &mut matcher, candidates);
             link.send(LogViewMsg { query_id, batch });
         });
     Update::render_with_command(command)
@@ -263,20 +259,17 @@ struct Presentation {
     highlight: Style,
 }
 
+/// List rows for each chunk of matches. A chunk that is still displayed keeps its rows.
 #[derive(Default)]
 struct RowCache {
-    items: Rc<[ListItem]>,
-    skip: usize,
+    rows: Arc<Ring<Row>>,
+    chunks: Vec<Rc<ListChunk>>,
+    items: ListItems,
     presentation: Option<Presentation>,
 }
 
 impl RowCache {
-    fn items(
-        &mut self,
-        displayed: &Displayed,
-        props: &LogViewProps,
-        theme: &Theme,
-    ) -> Rc<[ListItem]> {
+    fn items(&mut self, displayed: &Displayed, props: &LogViewProps, theme: &Theme) -> ListItems {
         let style = Presentation {
             levels: props.show_level.then_some([
                 props.trace_style,
@@ -296,40 +289,63 @@ impl RowCache {
                 StyleSlot::Replace(style) => style,
             },
         };
-        let retained = if self.presentation.as_ref() == Some(&style) {
-            self.items.get(self.skip..).unwrap_or_default()
-        } else {
-            &[]
-        };
-        if retained.len() != displayed.rows.len() || self.skip != 0 {
-            let tail = displayed.rows[retained.len()..].iter().map(|row| {
-                let entry = &displayed.source.entries[row.source_index];
-                let mut spans = Vec::new();
-                if props.show_level {
-                    spans.push(
-                        Span::new(format!("[{}]", entry.level.label()))
-                            .style(props.level_style(entry.level)),
-                    );
-                    spans.push(Span::new(" "));
-                }
-                if row.hits.is_empty() {
-                    spans.push(Span::new(entry.message.clone()));
-                } else {
-                    spans.extend(highlight_spans(
-                        &entry.message,
-                        &row.hits,
-                        style.base,
-                        style.highlight,
-                    ));
-                }
-                ListItem::from_spans(spans)
-            });
-            self.items = retained.iter().cloned().chain(tail).collect();
+        if self.presentation.as_ref() != Some(&style) {
+            self.chunks.clear();
+        } else if Arc::ptr_eq(&self.rows, &displayed.rows) {
+            return self.items.clone();
         }
+        // Rows leave at the front and arrive at the back, so shared chunks form one run.
+        let rows = &displayed.rows;
+        let first = rows.chunks().next();
+        let mut cached = self
+            .rows
+            .chunks()
+            .zip(self.chunks.drain(..))
+            .skip_while(|(chunk, _)| first.is_some_and(|first| !Arc::ptr_eq(chunk, first)));
+        let chunks = rows
+            .chunks()
+            .map(|chunk| match cached.next() {
+                Some((old, items)) if Arc::ptr_eq(old, chunk) => items,
+                _ => ListChunk::new(
+                    chunk
+                        .iter()
+                        .map(|row| list_item(&displayed.source, row, props, &style))
+                        .collect(),
+                ),
+            })
+            .collect::<Vec<_>>();
+        drop(cached);
+        self.items = ListItems::from_chunks(chunks.iter().cloned(), rows.skip());
+        self.chunks = chunks;
+        self.rows = rows.clone();
         self.presentation = Some(style);
-        self.skip = 0;
         self.items.clone()
     }
+}
+
+fn list_item(source: &Source, row: &Row, props: &LogViewProps, style: &Presentation) -> ListItem {
+    // The first chunk can begin with rows that were evicted and are no longer displayed.
+    let Some(entry) = source.index(row.number).and_then(|i| source.entries.get(i)) else {
+        return ListItem::new("");
+    };
+    let mut spans = Vec::new();
+    if props.show_level {
+        spans.push(
+            Span::new(format!("[{}]", entry.level.label())).style(props.level_style(entry.level)),
+        );
+        spans.push(Span::new(" "));
+    }
+    if row.hits.is_empty() {
+        spans.push(Span::new(entry.message.clone()));
+    } else {
+        spans.extend(highlight_spans(
+            &entry.message,
+            &row.hits,
+            style.base,
+            style.highlight,
+        ));
+    }
+    ListItem::from_spans(spans)
 }
 
 /// Optimized highlight spans using two-pointer approach.
@@ -442,9 +458,9 @@ mod tests {
         b.render();
         settle(&mut b);
         assert_eq!(b.state().examined, 3);
-        let items = b.state().cache.borrow().items.clone();
+        let chunk = b.state().cache.borrow().chunks[0].clone();
         replace(&mut b, props(&buffer));
-        assert!(Rc::ptr_eq(&items, &b.state().cache.borrow().items));
+        assert!(Rc::ptr_eq(&chunk, &b.state().cache.borrow().chunks[0]));
         assert!(b.state().pending.is_none());
 
         // Two updates without draining the first completion must not lose the intervening row.
@@ -469,7 +485,12 @@ mod tests {
                 CaseMatching::Respect,
                 Normalization::Smart,
             );
-            assert_eq!(*b.state().displayed.rows, expected);
+            let shown = &b.state().displayed;
+            assert_eq!(shown.rows.len(), expected.len());
+            for (row, expected) in shown.rows.iter().zip(&expected) {
+                assert_eq!(shown.source.index(row.number), Some(expected.source_index));
+                assert_eq!(row.hits, expected.hits);
+            }
             let frame = b.capture_frame().plain_text();
             let messages: Vec<_> = frame
                 .lines()

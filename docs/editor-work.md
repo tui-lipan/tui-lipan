@@ -1,4 +1,6 @@
-# Editor performance check
+# Performance checks
+
+## Editor
 
 The Web examples job measures two native editor actions with the Linux test
 profile and `syntax-syntect`. It reuses the native build from the preceding
@@ -37,3 +39,17 @@ new size of reallocations. It excludes direct native allocations and does
 not measure retained memory. Timing is diagnostic only. Use release builds
 and the Criterion benchmarks in `benches/text_area_reconcile.rs` to investigate
 latency.
+
+## Large collections
+
+The same job checks that an update to a large collection costs no more than one
+to a small collection. Run it locally:
+
+```sh
+cargo test --bench collection_work --no-default-features -- --nocapture
+```
+
+Each case mounts 2,000 and 32,000 rows in the same viewport, then appends a log
+line, edits a tree branch, moves a table selection or scrolls a table that loads
+on demand. The check fails if the larger collection requests more than twice the
+bytes per update. It needs no base revision. Timing is diagnostic only.

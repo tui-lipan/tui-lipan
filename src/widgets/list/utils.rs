@@ -1,13 +1,14 @@
 use crate::utils::math::round_mul_div;
 use crate::utils::scrollbar::ScrollbarMetrics;
 use crate::widgets::ListItem;
+use crate::widgets::list::ListRows;
 
 pub(crate) fn list_item_height(item: &ListItem) -> usize {
     item.line_count().max(1)
 }
 
 pub(crate) fn visible_items_for_height(
-    items: &[ListItem],
+    items: &(impl ListRows + ?Sized),
     offset: usize,
     available_lines: u16,
 ) -> usize {
@@ -19,7 +20,7 @@ pub(crate) fn visible_items_for_height(
     let mut count = 0usize;
     let budget = available_lines as usize;
 
-    for item in items.iter().skip(offset) {
+    for item in items.iter_from(offset) {
         let h = list_item_height(item);
         if used + h > budget {
             if count == 0 {
@@ -34,40 +35,55 @@ pub(crate) fn visible_items_for_height(
     if count == 0 { 1 } else { count }
 }
 
-pub(crate) fn max_visible_items_for_height(items: &[ListItem], available_lines: u16) -> usize {
+pub(crate) fn max_visible_items_for_height(
+    items: &(impl ListRows + ?Sized),
+    available_lines: u16,
+) -> usize {
     if available_lines == 0 || items.is_empty() {
         return 0;
     }
 
     let budget = available_lines as usize;
-    let heights: Vec<usize> = items.iter().map(list_item_height).collect();
+    if !items.facts().uneven {
+        return budget.min(items.len());
+    }
+    let mut heights = items.iter_from(0).map(list_item_height);
+    let mut ahead = heights.next();
+    let mut behind = items.iter_from(0).map(list_item_height);
     let mut best = 0usize;
     let mut end = 0usize;
     let mut used = 0usize;
 
     for start in 0..items.len() {
-        while end < items.len() {
-            let h = heights[end].max(1);
+        while let Some(h) = ahead {
             if used + h > budget {
                 break;
             }
             used += h;
             end += 1;
+            ahead = heights.next();
         }
 
         best = best.max(end.saturating_sub(start));
 
+        let height = behind.next().unwrap_or(1);
         if start == end {
             end = end.saturating_add(1);
+            ahead = heights.next();
         } else {
-            used = used.saturating_sub(heights[start].max(1));
+            used = used.saturating_sub(height);
         }
     }
 
     best.max(1)
 }
 
-fn end_for_budget(start: usize, total: usize, heights: &[usize], budget: usize) -> usize {
+fn end_for_budget(
+    start: usize,
+    total: usize,
+    height: &impl Fn(usize) -> usize,
+    budget: usize,
+) -> usize {
     if budget == 0 || start >= total {
         return start;
     }
@@ -76,7 +92,7 @@ fn end_for_budget(start: usize, total: usize, heights: &[usize], budget: usize) 
     let mut end = start;
 
     while end < total {
-        let h = heights.get(end).copied().unwrap_or(1).max(1);
+        let h = height(end).max(1);
         if used + h > budget {
             if end == start {
                 return start + 1;
@@ -94,13 +110,13 @@ pub(crate) fn calc_list_window_with_heights(
     offset: usize,
     total: usize,
     max_display: usize,
-    heights: &[usize],
+    height: impl Fn(usize) -> usize,
 ) -> (usize, usize, bool, bool) {
     if max_display == 0 || total == 0 {
         return (0, 0, false, false);
     }
 
-    if total <= max_display && heights.iter().take(total).copied().sum::<usize>() <= max_display {
+    if total <= max_display && (0..total).map(&height).sum::<usize>() <= max_display {
         return (0, total, false, false);
     }
 
@@ -114,29 +130,30 @@ pub(crate) fn calc_list_window_with_heights(
     }
 
     let budget_with_bottom = slots_after_top.saturating_sub(1);
-    let end_with_bottom = end_for_budget(start, total, heights, budget_with_bottom);
+    let end_with_bottom = end_for_budget(start, total, &height, budget_with_bottom);
     let hidden_below_with_bottom = total.saturating_sub(end_with_bottom);
 
     if budget_with_bottom > 0 && hidden_below_with_bottom >= 2 {
         (start, end_with_bottom, has_top, true)
     } else {
-        let end_no_bottom = end_for_budget(start, total, heights, slots_after_top);
+        let end_no_bottom = end_for_budget(start, total, &height, slots_after_top);
         (start, end_no_bottom, has_top, false)
     }
 }
 
 pub(crate) fn calc_list_window_for_items(
     offset: usize,
-    items: &[ListItem],
+    items: &(impl ListRows + ?Sized),
     max_display: usize,
 ) -> (usize, usize, bool, bool) {
-    let heights: Vec<usize> = items.iter().map(list_item_height).collect();
-    calc_list_window_with_heights(offset, items.len(), max_display, &heights)
+    calc_list_window_with_heights(offset, items.len(), max_display, |index| {
+        items.get(index).map_or(1, list_item_height)
+    })
 }
 
 pub(crate) fn calc_list_window_for_items_with_indicators(
     offset: usize,
-    items: &[ListItem],
+    items: &(impl ListRows + ?Sized),
     max_display: usize,
     show_scroll_indicators: bool,
 ) -> (usize, usize, bool, bool) {
@@ -156,7 +173,7 @@ pub(crate) fn calc_list_window_for_items_with_indicators(
 
 pub(crate) fn clamp_bottom_glued_offset_for_items(
     offset: usize,
-    items: &[ListItem],
+    items: &(impl ListRows + ?Sized),
     max_display: usize,
     show_scroll_indicators: bool,
 ) -> usize {
@@ -199,7 +216,7 @@ pub(crate) fn clamp_bottom_glued_offset_for_items(
 }
 
 pub(crate) fn item_index_at_visual_line(
-    items: &[ListItem],
+    items: &(impl ListRows + ?Sized),
     start: usize,
     rel_line: usize,
     visible_item_count: usize,
@@ -210,7 +227,7 @@ pub(crate) fn item_index_at_visual_line(
 
     let end = start.saturating_add(visible_item_count).min(items.len());
     let mut y = 0usize;
-    for (idx, item) in items.iter().enumerate().take(end).skip(start) {
+    for (idx, item) in (start..end).zip(items.iter_from(start)) {
         let h = list_item_height(item);
         if rel_line < y.saturating_add(h) {
             return Some(idx);
@@ -261,7 +278,7 @@ pub(crate) fn calc_list_window(
 }
 
 pub(crate) fn list_scrollbar_metrics(
-    items: &[ListItem],
+    items: &(impl ListRows + ?Sized),
     offset: usize,
     track_height: usize,
     show_scroll_indicators: bool,
@@ -277,7 +294,7 @@ pub(crate) fn list_scrollbar_metrics(
 }
 
 pub(crate) fn list_scrollbar_metrics_half(
-    items: &[ListItem],
+    items: &(impl ListRows + ?Sized),
     offset: usize,
     track_height: usize,
     show_scroll_indicators: bool,
@@ -293,7 +310,7 @@ pub(crate) fn list_scrollbar_metrics_half(
 }
 
 pub(crate) fn list_scrollbar_metrics_for_track(
-    items: &[ListItem],
+    items: &(impl ListRows + ?Sized),
     offset: usize,
     viewport_height: usize,
     track_height: usize,

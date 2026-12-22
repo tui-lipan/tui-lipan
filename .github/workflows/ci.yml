@@ -316,6 +316,9 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: ./scripts/check-editor-work "$BASE"
 
+      - name: Check work in large collections
+        run: cargo test --bench collection_work --no-default-features --features syntax-syntect -- --nocapture
+
   licenses:
     needs: changes
     if: *run_rust

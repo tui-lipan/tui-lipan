@@ -846,7 +846,11 @@ impl crate::Component for SelectList {
 
 // Cycle by initial on rich options. Leave string-only selects and application
 // shortcuts alone. Existing list navigation keys take precedence.
-fn typeahead(items: &[ListItem], current: Option<usize>, key: KeyEvent) -> Option<usize> {
+fn typeahead(
+    items: &(impl super::list::ListRows + ?Sized),
+    current: Option<usize>,
+    key: KeyEvent,
+) -> Option<usize> {
     let KeyCode::Char(initial) = key.code else {
         return None;
     };
@@ -855,7 +859,9 @@ fn typeahead(items: &[ListItem], current: Option<usize>, key: KeyEvent) -> Optio
     }
     let start = current.map_or(0, |index| index.saturating_add(1).min(items.len()));
     (start..items.len()).chain(0..start).find(|&index| {
-        let item = &items[index];
+        let Some(item) = items.get(index) else {
+            return false;
+        };
         item.id.is_some()
             && item.is_selectable()
             && current != Some(index)

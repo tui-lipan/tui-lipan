@@ -354,7 +354,7 @@ inherit ScrollView clipping from the overlay's declaration site.
 |------|------|-------------|
 | `trigger` | `Element` | The trigger element |
 | `content` | `Element` | Popover content |
-| `anchor_table_cursor` | `bool` | Anchor to the visible cursor cell of a direct `Table` trigger. Requests closure when that cell leaves view. Default `false`. |
+| `anchor_table_cursor` | `bool` | Anchor to the visible cursor cell of a direct `Table` trigger. Requests closure when that cell leaves view. While the selected row of an on-demand table is loading, the content hides without closing. Default `false`. |
 | `open` | `bool` | Controlled open state |
 | `scope` | `OverlayScope` | `RootPortal` (default) or `Local` |
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup lifecycle timing and custom effects; keep the widget mounted and change `open` |

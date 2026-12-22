@@ -297,13 +297,13 @@ compared on every streamed update:
   collection is unchanged between frames.
 - For streaming updates pass `LogView::buffer(&logs)` to retain generation and
   entry numbers. With a fixed query, matching visits the appended tail and
-  retains surviving hits. Repeated snapshots share their storage. A write
-  invalidates the live snapshot, so batch appends before rendering to amortize
-  copying into contiguous entry and list slices. See [streaming logs](widgets/data.md#streaming-and-events).
-- Tiny label collections (`Radio`, `Breadcrumb`, `ComboBox`), recursive trees
-  (`Tree` children), filesystem-sourced `FileTree`, and text-content widgets
-  (`DiffView`, `DocumentView`) intentionally skip the convention — the clone
-  win is negligible or a shared top slice would still deep-clone on child edit.
+  retains surviving hits. See [streaming logs](widgets/data.md#streaming-and-events).
+- Tables too large to hold in memory can [load rows on demand](widgets/data.md#rows-on-demand).
+- `TreeNode` clones share their children. Keep built branches in state and
+  replace the one that changed. See [large trees](widgets/data.md#large-trees).
+- Tiny label collections (`Radio`, `Breadcrumb`, `ComboBox`), filesystem-sourced
+  `FileTree`, and text-content widgets (`DiffView`, `DocumentView`) intentionally
+  skip the convention because the clone win is negligible.
 - Put an `Arc::ptr_eq` fast path first in hand-written prop equality, followed by
   an allocation-free structural comparison when different allocations can still
   represent equal content.

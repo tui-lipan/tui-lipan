@@ -1,6 +1,4 @@
 //! Composed rows use the same tree model and selection events as text rows.
-use std::rc::Rc;
-
 use super::*;
 use crate::callback::Link;
 use crate::core::event::{KeyMods, MouseRegionEvent};
@@ -8,32 +6,24 @@ use crate::widgets::list::ElementSlot;
 use crate::widgets::list::composed::{ComposedListProps, RowRenderer, RowView, text_row};
 use crate::widgets::{HStack, MouseRegion, ScrollKeymap, Text, VStack};
 
-pub(super) fn has_content(node: &TreeNode) -> bool {
-    node.item.content.is_some()
-        || node.leading.is_some()
-        || node.icon.is_some()
-        || node.children.iter().any(has_content)
-}
-
 pub(super) fn toggle(ctx: &mut Context<TreeComponent>, index: usize) -> Update {
-    let Some(entry) = entry_at_index(ctx, index) else {
+    let rows = visible_rows(ctx);
+    let Some(row) = rows.row(index) else {
         return Update::none();
     };
-    if entry.node.item.disabled || !entry.node.is_collapsible() {
+    if row.entry.node.item.disabled || !row.entry.node.is_collapsible() {
         return Update::none();
     }
-    let id = entry.node.item.id.clone();
-    let path = entry.path.clone();
     let expanded = if ctx.props.controlled_expansion {
-        !entry.expanded
+        !row.entry.expanded
     } else {
-        toggle_path(&mut ctx.state.expanded, &path)
+        Rc::make_mut(&mut ctx.state.expanded).toggle(row.path.segments())
     };
     if let Some(cb) = &ctx.props.on_toggle {
         cb.emit(TreeToggleEvent {
-            id,
+            id: row.entry.node.item.id.clone(),
             index,
-            path,
+            path: row.path,
             expanded,
         });
     }
@@ -42,12 +32,12 @@ pub(super) fn toggle(ctx: &mut Context<TreeComponent>, index: usize) -> Update {
 
 pub(super) fn hover(ctx: &mut Context<TreeComponent>, index: usize, hovered: bool) -> Update {
     if let Some(cb) = &ctx.props.on_hover
-        && let Some(entry) = entry_at_index(ctx, index)
+        && let Some(row) = visible_rows(ctx).row(index)
     {
         cb.emit(TreeHoverEvent {
-            id: entry.node.item.id.clone(),
+            id: row.entry.node.item.id.clone(),
             index,
-            path: entry.path,
+            path: row.path,
             hovered,
         });
     }
@@ -56,31 +46,34 @@ pub(super) fn hover(ctx: &mut Context<TreeComponent>, index: usize, hovered: boo
 
 pub(super) fn pointer_move(ctx: &Context<TreeComponent>, index: usize) -> Update {
     if let Some(cb) = &ctx.props.on_pointer_move
-        && let Some(entry) = entry_at_index(ctx, index)
+        && let Some(row) = visible_rows(ctx).row(index)
     {
-        cb.emit(entry.event(index));
+        cb.emit(row.event(index));
     }
     Update::none()
 }
 
 pub(super) fn action(ctx: &mut Context<TreeComponent>, action: TreeAction) -> Update {
-    let expanded = resolved_expanded(ctx);
-    let entries = visible_entries(&ctx.props, expanded.as_ref());
-    let Some(index) = selected_index(ctx, &entries) else {
+    let rows = visible_rows(ctx);
+    let Some(index) = selected_index(ctx, &rows) else {
         return Update::none();
     };
-    let Some(entry) = entries
-        .get(index)
-        .filter(|entry| entry.node.item.is_selectable())
-    else {
+    let Some(row) = rows.selectable_row(index) else {
         return Update::none();
     };
-    if should_toggle(entry, action) {
+    if should_toggle(&row.entry, action) {
         return toggle(ctx, index);
     }
     let next = match action {
-        TreeAction::Expand if entry.expanded => child_index(&entries, index),
-        TreeAction::Collapse => parent_index(&entries, entry),
+        TreeAction::Expand if row.entry.expanded => {
+            (index + 1..=index + rows.rows_below(index)).find(|&below| rows.selectable(below))
+        }
+        TreeAction::Collapse => row
+            .path
+            .segments()
+            .split_last()
+            .and_then(|(_, parent)| rows.row_of(parent))
+            .filter(|&parent| rows.selectable(parent)),
         _ => None,
     };
     next.map(|index| select(ctx, index))
@@ -96,40 +89,23 @@ fn should_toggle(entry: &TreeEntry<'_>, action: TreeAction) -> bool {
     )
 }
 
-fn child_index(entries: &[TreeEntry<'_>], index: usize) -> Option<usize> {
-    let parent = entries.get(index)?.path.segments();
-    entries
-        .iter()
-        .enumerate()
-        .skip(index + 1)
-        .take_while(|(_, entry)| entry.path.segments().starts_with(parent))
-        .find(|(_, entry)| entry.node.item.is_selectable())
-        .map(|(index, _)| index)
-}
-
-fn parent_index(entries: &[TreeEntry<'_>], entry: &TreeEntry<'_>) -> Option<usize> {
-    let (_, parent) = entry.path.segments().split_last()?;
-    entries.iter().position(|candidate| {
-        candidate.path.segments() == parent && candidate.node.item.is_selectable()
-    })
-}
-
 fn select(ctx: &mut Context<TreeComponent>, index: usize) -> Update {
     ctx.state.selected = Some(index);
     if let Some(cb) = &ctx.props.on_select
-        && let Some(entry) = entry_at_index(ctx, index)
+        && let Some(row) = visible_rows(ctx).row(index)
     {
-        cb.emit(entry.event(index));
+        cb.emit(row.event(index));
     }
     Update::full()
 }
 
 /// A composed row's item: the node's, keyed by its path unless the node has a key of its own, so
 /// a row keeps its widgets' state as rows above it expand and collapse.
-pub(super) fn item(entry: &TreeEntry<'_>) -> ListItem {
+fn item(row: &TreeRow<'_>) -> ListItem {
+    let entry = &row.entry;
     let mut item = entry.node.item.clone();
     if item.key.is_none() {
-        item.key = Some(format!("tree-path-{:?}", entry.path.segments()).into());
+        item.key = Some(format!("tree-path-{:?}", row.path.segments()).into());
     }
     let name = item.plain_content();
     item.with_semantic(crate::widgets::list::ListItemSemantic {
@@ -143,21 +119,32 @@ pub(super) fn item(entry: &TreeEntry<'_>) -> ListItem {
 
 /// Composed rows render through the list's composed-row engine, which owns selection, hover,
 /// clicks, and navigation. The tree adds its guides, arrows, and icons in front of each row.
-pub(super) fn view(
-    ctx: &Context<TreeComponent>,
-    list: crate::widgets::List,
-    entries: &[TreeEntry<'_>],
-    rows: &ListRows,
-    max_depth: usize,
-) -> Element {
-    let mut parts: Vec<Option<Rc<RowParts>>> = vec![None; list.items.len()];
-    let mut hoverable = vec![false; list.items.len()];
-    for (index, entry) in entries.iter().enumerate() {
-        if let Some(position) = rows.position(index) {
-            parts[position] = Some(Rc::new(RowParts::new(ctx, entry, index, max_depth)));
-            hoverable[position] = row_interactive(entry);
+pub(super) fn view(ctx: &Context<TreeComponent>, rows: &Rc<VisibleRows>) -> Element {
+    let mut items = Vec::with_capacity(rows.len());
+    let mut parts: Vec<Option<Rc<RowParts>>> = Vec::with_capacity(rows.len());
+    let mut hoverable = Vec::with_capacity(rows.len());
+    let mut index = 0;
+    rows.for_each(|spacers, row| {
+        for _ in 0..spacers {
+            items.push(
+                ListItem::spacer()
+                    .content(Text::new(""))
+                    .content_height(row.entry.node.gap_before),
+            );
+            parts.push(None);
+            hoverable.push(false);
         }
-    }
+        items.push(item(&row));
+        parts.push(Some(Rc::new(RowParts::new(
+            ctx,
+            &row.entry,
+            index,
+            rows.max_depth(),
+        ))));
+        hoverable.push(row_interactive(&row.entry));
+        index += 1;
+    });
+    let list = list(ctx, items.into_iter().collect(), rows, true);
     let parts: Rc<[Option<Rc<RowParts>>]> = parts.into();
     let link = ctx.link().clone();
     let ctrl = ctx.props.on_ctrl_activate.is_some();

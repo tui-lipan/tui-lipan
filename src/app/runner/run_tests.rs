@@ -1686,7 +1686,7 @@ fn first_list_description_spinners<C: Component>(runner: &AppRunner<C>) -> (usiz
         .iter()
         .find_map(|node| match &node.kind {
             NodeKind::List(list) => {
-                let item = list.items.first()?;
+                let item = list.items.get(0)?;
                 let primary = item.description_spinner.as_ref()?.frame;
                 let line = list.items[1].extra_lines[0]
                     .description_spinner

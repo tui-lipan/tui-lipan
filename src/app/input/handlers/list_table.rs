@@ -47,12 +47,12 @@ pub(crate) fn handle_list_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) ->
         if let Some(cb) = on_select.as_ref() {
             let node_ref = tree.node(id);
             let inner = node_ref.rect.inner(border_val, padding_val);
-            let page_size = visible_items_for_height(items.as_ref(), offset_val, inner.h)
+            let page_size = visible_items_for_height(&items, offset_val, inner.h)
                 .saturating_sub(1)
                 .max(1);
             if let Some(next) = crate::widgets::List::navigation_target(
                 selected,
-                items.as_ref(),
+                &items,
                 &key,
                 scroll_keys_val,
                 navigation_wrap,
@@ -177,30 +177,16 @@ pub(crate) fn handle_table_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent, r
             // Home and its configured aliases search forward from the first
             // row. End and its aliases search backward from the last row.
             let forward = seed == Some(SeedDirection::Forward);
-            let valid = |&i: &usize| {
-                let row = &node.rows[i];
-                node.row_enabled(i)
-                    && cell_column.is_none_or(|c| {
-                        c < row.cells.len() && row.role == crate::TableRowRole::Normal
-                    })
-            };
-            let eligible = if forward {
-                (next..len).find(valid)
-            } else {
-                (0..=next).rev().find(valid)
-            };
-            if let Some(next) = eligible
+            if let Some(next) = node.next_target(next, forward, cell_column)
                 && Some(next) != selected
             {
-                node.emit_row(next, false);
-                if let Some(column) = cell_column {
-                    let bounds = node.geometry(rect, parent).visible_cell(node, next, column);
-                    node.emit_cell(next, column, bounds, false);
-                }
-                node.scroll_override = None;
+                node.select(next, forward, cell_column, rect, parent);
             }
             return true;
         }
+    }
+    if key.code == KeyCode::Enter && node.awaiting.is_some() {
+        return true;
     }
     if key.code == KeyCode::Enter
         && node.can_activate()
@@ -359,11 +345,7 @@ pub(crate) fn handle_table_scroll(tree: &mut NodeTree, id: NodeId, action: Scrol
     let NodeKind::Table(table_node) = &mut tree.node_mut(id).kind else {
         return false;
     };
-    table_node.update_window(target.next, target.available_h, None);
-    table_node.scroll_override = Some(table_node.offset);
-    if let Some(cb) = &table_node.on_scroll_to {
-        cb.emit(table_node.offset);
-    }
+    table_node.scroll_to(target.next, target.available_h);
     true
 }
 

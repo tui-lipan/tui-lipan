@@ -70,7 +70,11 @@ pub(crate) fn reconcile_popover(
             match table_cursor_rect(tree, trigger_id, overlay_state.bounds) {
                 Some(cell) => (true, cell),
                 None => {
-                    if let Some(cb) = &popover.on_close {
+                    // A record that is still loading may return to view, so an open editor
+                    // hides and keeps its draft.
+                    let loading = matches!(&tree.node(trigger_id).kind,
+                        NodeKind::Table(table) if table.selection_is_loading());
+                    if !loading && let Some(cb) = &popover.on_close {
                         cb.emit(());
                     }
                     (false, tree.node(trigger_id).rect)

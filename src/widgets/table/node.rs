@@ -9,11 +9,26 @@ use crate::style::{
 };
 use crate::widgets::{ColumnWidth, ScrollKeymap, Table, TableEvent, TableRow};
 
+/// Selection callbacks always describe a loaded row, so a move onto a missing one waits for it.
+#[derive(Clone, Debug)]
+pub(crate) struct AwaitedRow {
+    pub generation: usize,
+    pub index: usize,
+    /// Direction to continue in if the row turns out not to be selectable.
+    pub forward: bool,
+    pub column: Option<usize>,
+    /// Selection to restore if the user scrolls elsewhere first.
+    pub previous: Option<usize>,
+}
+
 /// A table node.
 #[derive(Clone)]
 pub struct TableNode {
     pub(crate) grid: super::grid::Grid,
-    pub rows: Arc<[TableRow]>,
+    pub(crate) rows: super::TableRows,
+    pub(crate) on_load: Option<Callback<super::TablePageRequest>>,
+    /// A row the user moved to that is still loading.
+    pub(crate) awaiting: Option<AwaitedRow>,
     pub header: Option<TableRow>,
     pub widths: Vec<ColumnWidth>,
     /// Cached derived column widths when `widths` does not cover every column.
@@ -22,6 +37,8 @@ pub struct TableNode {
     pub column_styles: Vec<Style>,
     pub row_styles: Vec<Style>,
     pub selected: Option<usize>,
+    /// The index the application asked for, before input moved the selection.
+    pub(crate) controlled: Option<usize>,
     pub column_spacing: u16,
     pub row_gap: u16,
     pub style: Style,
@@ -81,7 +98,8 @@ impl TableNode {
         crate::style::effects_animation_interval(
             self.header
                 .iter()
-                .chain(self.rows.iter())
+                .chain(self.rows.loaded().map(|(_, row)| row))
+                .chain(self.rows.shown_placeholder())
                 .flat_map(|row| row.effects.iter()),
         )
     }
@@ -98,12 +116,15 @@ impl TableNode {
         Self {
             grid: value.grid,
             rows: value.rows,
+            on_load: value.on_load,
+            awaiting: None,
             header: value.header,
             widths: value.widths,
             resolved_widths,
             column_styles: value.column_styles,
             row_styles: value.row_styles,
             selected,
+            controlled: value.selected,
             column_spacing: value.column_spacing,
             row_gap: value.row_gap,
             style: value.style,
@@ -200,7 +221,7 @@ impl TableNode {
         parent_border_x: Option<i16>,
     ) -> Option<usize> {
         let index = self.geometry(rect, parent_border_x).row_at(self, x, y)?;
-        (self.rows[index].role == super::TableRowRole::Normal).then_some(index)
+        (self.rows.at(index).role == super::TableRowRole::Normal).then_some(index)
     }
 }
 
@@ -250,7 +271,7 @@ impl WidgetNode for TableNode {
             return Some(crate::PointerShape::Pointer);
         }
         let index = geometry.row_at(self, x, y)?;
-        (self.rows[index].role == super::TableRowRole::Normal
+        (self.rows.at(index).role == super::TableRowRole::Normal
             && (self.can_select() || self.can_activate() || self.on_click.is_some()))
         .then_some(crate::PointerShape::Pointer)
     }

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::widgets::table::{resolved_row_total_height, table_header_reserved_height};
+use crate::widgets::table::{TableRows, resolved_row_total_height, table_header_reserved_height};
 use crate::widgets::{ColumnWidth, Table, TableDisclosureState, TableRow, TableRowRole};
 
 fn cell_display_width(content: &str) -> u16 {
@@ -42,17 +42,34 @@ pub(crate) fn table_inspector_prefix_width(
 
 pub(crate) fn resolved_column_widths<'a>(
     header: Option<&TableRow>,
-    rows: &[TableRow],
+    rows: &TableRows,
     widths: &'a [ColumnWidth],
     selection_symbol: Option<&str>,
     unselected_symbol: Option<&str>,
     inspector_prefix_width: impl Fn(&TableRow) -> u16,
 ) -> Cow<'a, [ColumnWidth]> {
+    if rows.is_paged() {
+        let columns = header
+            .into_iter()
+            .chain(rows.placeholder())
+            .chain(rows.loaded().map(|(_, row)| row).take(1))
+            .map(|row| row.cells.len())
+            .max()
+            .unwrap_or(0);
+        if widths.len() >= columns {
+            return Cow::Borrowed(widths);
+        }
+        let mut shared = widths.to_vec();
+        shared.resize(columns, ColumnWidth::Fill(1));
+        return Cow::Owned(shared);
+    }
+
     let content_cols = header
         .map(|h| h.cells.len())
         .into_iter()
         .chain(
-            rows.iter()
+            rows.loaded()
+                .map(|(_, row)| row)
                 .filter(|r| matches!(r.role, TableRowRole::Normal))
                 .map(|r| r.cells.len()),
         )
@@ -87,7 +104,8 @@ pub(crate) fn resolved_column_widths<'a>(
     }
 
     for row in rows
-        .iter()
+        .loaded()
+        .map(|(_, row)| row)
         .filter(|r| matches!(r.role, TableRowRole::Normal))
     {
         for (col_idx, cell) in row.cells.iter().enumerate().skip(start_col) {
@@ -152,7 +170,7 @@ pub(crate) fn widest_spanning_row_width(table: &Table) -> u16 {
         .min(u16::MAX as usize) as u16;
 
     let mut max_w = 0u16;
-    for row in table.rows.iter() {
+    for row in table.memory_rows() {
         let w = match row.role {
             TableRowRole::Normal => 0,
             TableRowRole::Separator => separator_w,
@@ -208,7 +226,16 @@ pub(crate) fn measure_table(table: &Table) -> (u16, u16) {
     let mut h = 0usize;
     h += table_header_reserved_height(table.header.as_ref(), table.rows.len(), table.row_gap)
         as usize;
-    for (idx, row) in table.rows.iter().enumerate() {
+    if table.rows.is_paged() {
+        let row = table
+            .placeholder
+            .as_ref()
+            .map_or(1, |row| resolved_row_total_height(row));
+        let step = usize::from(row) + usize::from(table.row_gap);
+        let total = table.rows.len().saturating_mul(step);
+        h += total.saturating_sub(usize::from(table.row_gap));
+    }
+    for (idx, row) in table.memory_rows().enumerate() {
         if idx > 0 {
             h += table.row_gap as usize;
         }
@@ -220,7 +247,7 @@ pub(crate) fn measure_table(table: &Table) -> (u16, u16) {
     w = w.saturating_add(table.padding.horizontal());
     let h = h.saturating_add(table.padding.vertical() as usize);
 
-    let (mut w, mut h) = (w, h as u16);
+    let (mut w, mut h) = (w, h.min(usize::from(u16::MAX)) as u16);
 
     if table.border {
         w = w.saturating_add(2);
@@ -420,11 +447,12 @@ mod tests {
 
     #[test]
     fn visible_rows_for_height_accounts_for_row_gap_between_visible_rows() {
-        let rows = vec![
+        let rows: crate::widgets::table::TableRows = vec![
             TableRow::new(["row-1"]),
             TableRow::new(["row-2"]),
             TableRow::new(["row-3"]),
-        ];
+        ]
+        .into();
 
         assert_eq!(visible_rows_for_height(&rows, 0, 1, 1), 1);
         assert_eq!(visible_rows_for_height(&rows, 0, 3, 1), 2);
@@ -435,10 +463,11 @@ mod tests {
 
     #[test]
     fn visible_rows_for_height_combines_row_gap_with_bottom_margin() {
-        let rows = vec![
+        let rows: crate::widgets::table::TableRows = vec![
             TableRow::new(["row-1"]).bottom_margin(1),
             TableRow::new(["row-2"]),
-        ];
+        ]
+        .into();
 
         assert_eq!(visible_rows_for_height(&rows, 0, 3, 1), 1);
         assert_eq!(visible_rows_for_height(&rows, 0, 4, 1), 2);
@@ -446,11 +475,12 @@ mod tests {
 
     #[test]
     fn row_index_at_visual_offset_returns_none_for_gap_rows() {
-        let rows = vec![
+        let rows: crate::widgets::table::TableRows = vec![
             TableRow::new(["row-1"]),
             TableRow::new(["row-2"]),
             TableRow::new(["row-3"]),
-        ];
+        ]
+        .into();
 
         assert_eq!(row_index_at_visual_offset(&rows, 0, 0, 1), Some(0));
         assert_eq!(row_index_at_visual_offset(&rows, 0, 1, 1), None);

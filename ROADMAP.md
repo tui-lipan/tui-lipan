@@ -19,8 +19,6 @@ across terminals, web, embedded hosts and headless tests.
   reduce how much code applications keep for widgets they never construct.
 - **[Developer tools](docs/design/developer-tools.md).** Expand the widget
   playground, inspect layout and focus, and trace input through to paint.
-- **[Large collections](docs/design/large-collections.md).** Load table data
-  on demand, share unchanged log entries and update trees incrementally.
 
 ## Later
 
@@ -28,6 +26,7 @@ across terminals, web, embedded hosts and headless tests.
 - Expand [Python, JavaScript and TypeScript bindings](crates/lipan-bridge/README.md) with
   shared behavior tests.
 - Make browser examples editable and shareable.
+- Update [`FileTree`](docs/widgets/data.md#filetree) incrementally in very large workspaces.
 
 ## Exploring
 

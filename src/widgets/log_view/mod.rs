@@ -3,6 +3,7 @@
 mod buffer;
 pub(crate) mod component;
 pub(crate) mod matching;
+mod ring;
 
 pub use buffer::{LogBuffer, LogEntry, LogEntryId, LogLevel};
 
@@ -147,7 +148,7 @@ impl LogView {
         Self::default()
     }
 
-    /// Use the visible snapshot and track append and eviction by stream generation.
+    /// Share the visible entries and track append and eviction by stream generation.
     pub fn buffer(mut self, buffer: &LogBuffer) -> Self {
         self.props.source = buffer.source();
         self
@@ -181,10 +182,7 @@ impl LogView {
 
     /// Set source entries from a shared slice.
     pub fn entries_arc(mut self, entries: Arc<[LogEntry]>) -> Self {
-        self.props.source = buffer::Source {
-            entries,
-            first: None,
-        };
+        self.props.source = entries.into();
         self
     }
 

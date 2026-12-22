@@ -45,26 +45,7 @@ fn node_kind_has_spinners(kind: &NodeKind) -> bool {
                 .as_ref()
                 .is_some_and(|leading| leading.has_animated_spinner())
         }),
-        NodeKind::List(list) => list.items.iter().any(|item| {
-            item.status
-                .as_ref()
-                .is_some_and(|status| status.has_animated_spinner())
-                || item
-                    .gutter
-                    .as_ref()
-                    .is_some_and(|gutter| gutter.has_animated_spinner())
-                || item
-                    .description_spinner
-                    .as_ref()
-                    .is_some_and(|s| s.animated())
-                || item.label_spinner.as_ref().is_some_and(|s| s.animated())
-                || item.extra_lines.iter().any(|line| {
-                    line.description_spinner
-                        .as_ref()
-                        .is_some_and(|s| s.animated())
-                        || line.label_spinner.as_ref().is_some_and(|s| s.animated())
-                })
-        }),
+        NodeKind::List(list) => list.items.has_spinners(),
         _ => false,
     }
 }

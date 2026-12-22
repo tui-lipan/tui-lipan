@@ -21,7 +21,7 @@ use crate::widgets::{
 };
 
 use super::utils::list_item_height;
-use super::{ComposedTextRow, ListColumns};
+use super::{ComposedTextRow, ListColumns, ListItems, ListRows};
 
 /// What a row renderer knows about the row it draws.
 pub struct RowView<'a> {
@@ -282,7 +282,12 @@ fn on_key(ctx: &Context<ComposedList>, key: KeyEvent) -> bool {
 
 /// How many rows a page key moves past: the rows a viewport, less one line, holds beyond the
 /// selection in the key's direction. The row that crosses the edge counts, as on a text list.
-fn page_rows(items: &[ListItem], selected: Option<usize>, height: u16, forward: bool) -> usize {
+fn page_rows(
+    items: &(impl ListRows + ?Sized),
+    selected: Option<usize>,
+    height: u16,
+    forward: bool,
+) -> usize {
     let mut remaining = height.saturating_sub(1).max(1) as usize;
     let mut at = selected.unwrap_or(0);
     let mut rows = 0;
@@ -297,7 +302,7 @@ fn page_rows(items: &[ListItem], selected: Option<usize>, height: u16, forward: 
         };
         at = next;
         rows += 1;
-        remaining = remaining.saturating_sub(list_item_height(&items[at]));
+        remaining = remaining.saturating_sub(items.get(at).map_or(1, list_item_height));
     }
     rows.max(1)
 }
@@ -373,7 +378,7 @@ fn mixed_text_row(list: &List, item: &ListItem, selected: bool, row: ComposedTex
     item.effects.clear();
     List {
         composed_row: Some(row),
-        items: Rc::new([item]),
+        items: ListItems::from_iter([item]),
         selected: selected.then_some(0),
         height: Length::Auto,
         focusable: false,

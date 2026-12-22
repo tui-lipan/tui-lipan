@@ -3,7 +3,6 @@ use crate::core::node::{Node, NodeId, NodeKind, NodeTree};
 use crate::style::Span;
 use crate::style::text::RichText;
 use crate::widgets::CheckboxState;
-use crate::widgets::list::ListItem;
 
 use super::kind::UiWidgetKind;
 use super::options::UiSnapshotOptions;
@@ -142,9 +141,13 @@ fn describe_node(
             if total > 0 {
                 let labels = table
                     .rows
-                    .iter()
+                    .iter_from(if table.rows.is_paged() {
+                        table.offset
+                    } else {
+                        0
+                    })
                     .take(options.max_list_items)
-                    .map(table_row_label)
+                    .map(|(_, row)| table_row_label(row))
                     .collect();
                 desc.item_labels = Some(labels);
                 desc.total_items = Some(total);
@@ -259,7 +262,7 @@ fn rich_text_plain(text: Option<&RichText>) -> Option<String> {
         .map(|t| t.plain_content().into_owned())
 }
 
-fn collect_list_labels(items: &[ListItem], max: usize) -> Vec<String> {
+fn collect_list_labels(items: &crate::widgets::list::ListItems, max: usize) -> Vec<String> {
     items
         .iter()
         .take(max)

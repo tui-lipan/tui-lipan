@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::style::{Length, Rect};
 use crate::widgets::{Table, TableRow};
@@ -22,7 +20,7 @@ fn headers_have_same_cell_text(a: Option<&TableRow>, b: Option<&TableRow>) -> bo
 }
 
 fn can_reuse_resolved_widths(old: &TableNode, table: &Table) -> bool {
-    Arc::ptr_eq(&old.rows, &table.rows)
+    old.rows.same(&table.rows)
         && old.widths == table.widths
         && old.selection_symbol == table.selection_symbol
         && old.unselected_symbol == table.unselected_symbol
@@ -50,10 +48,11 @@ pub(crate) fn reconcile_table(
         }
     }
 
+    let parent = tree.ancestor_frame_integrated_vscrollbar_x(tree.node(id).parent);
     {
         let node = tree.node_mut(id);
 
-        let (old_offset, scroll_override, cached_resolved_widths) =
+        let (mut old_offset, mut scroll_override, cached_resolved_widths) =
             if let NodeKind::Table(old) = &mut node.kind {
                 let reusable = can_reuse_resolved_widths(old, table);
                 (
@@ -79,18 +78,38 @@ pub(crate) fn reconcile_table(
         let mut value = table.clone();
         if value.grid.selected_id.is_some()
             && let NodeKind::Table(old) = &node.kind
-            && Arc::ptr_eq(&old.rows, &value.rows)
+            && old.rows.same_data(&value.rows)
         {
             value.grid.row_ids = old.grid.row_ids.clone();
         }
         let mut next = TableNode::from_table_with_resolved_widths(value, resolved_widths);
+        if let NodeKind::Table(old) = &mut node.kind {
+            // A query of unknown length starts at the top.
+            if next.rows.len_unknown() && old.rows.generation() != next.rows.generation() {
+                old_offset = 0;
+                scroll_override = None;
+            }
+            next.offset = old_offset;
+            // An event can describe the viewport before this pass updates it.
+            next.top_indicator = old.top_indicator;
+            next.bottom_indicator = old.bottom_indicator;
+            // The application's own choice wins over a move that is still waiting. Following the
+            // move before that one is not such a choice.
+            let moved =
+                old.controlled != next.controlled || old.grid.selected_id != next.grid.selected_id;
+            if let Some(awaited) = old.awaiting.take().filter(|awaited| {
+                !moved || (awaited.previous.is_some() && awaited.previous == next.selected)
+            }) {
+                next.resume_selection(awaited, rect, parent);
+            }
+        }
         // Selection changes own the viewport again after manual scrolling.
         let scroll_override = scroll_override.filter(|_| {
             matches!(&node.kind, NodeKind::Table(old)
                 if old.selected == next.selected && old.grid.cursor == next.grid.cursor)
         });
         let visible = crate::widgets::table::visible_rows_for_height(
-            &table.rows,
+            &next.rows,
             old_offset.min(len.saturating_sub(1)),
             available_h,
             table.row_gap,

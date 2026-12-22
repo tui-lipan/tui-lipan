@@ -1516,6 +1516,36 @@ impl From<&'static str> for ListItem {
     }
 }
 
+impl ListItem {
+    pub(crate) fn has_wrap_markers(&self) -> bool {
+        self.primary_wrap_label
+            || self.primary_wrap_description
+            || self
+                .extra_lines
+                .iter()
+                .any(|line| line.wrap_label || line.wrap_description)
+    }
+
+    pub(crate) fn has_animated_spinner(&self) -> bool {
+        let animated = |spinner: &Option<ListItemSpinnerSlot>| {
+            spinner.as_ref().is_some_and(|spinner| spinner.animated())
+        };
+        self.status
+            .as_ref()
+            .is_some_and(|status| status.has_animated_spinner())
+            || self
+                .gutter
+                .as_ref()
+                .is_some_and(|gutter| gutter.has_animated_spinner())
+            || animated(&self.description_spinner)
+            || animated(&self.label_spinner)
+            || self
+                .extra_lines
+                .iter()
+                .any(|line| animated(&line.description_spinner) || animated(&line.label_spinner))
+    }
+}
+
 impl From<String> for ListItem {
     fn from(value: String) -> Self {
         Self::new(value)
@@ -1529,7 +1559,7 @@ impl From<Arc<str>> for ListItem {
 }
 
 pub(crate) fn reserved_symbol_width_for_items(
-    items: &[ListItem],
+    items: &(impl ListRows + ?Sized),
     symbol_column: bool,
     active_symbol_position: ListSymbolPosition,
     active_symbol: Option<&str>,
@@ -1541,7 +1571,7 @@ pub(crate) fn reserved_symbol_width_for_items(
     }
 
     let status_width = items
-        .iter()
+        .iter_from(if items.facts().status { 0 } else { items.len() })
         .filter(|item| item.is_selectable())
         .filter_map(|item| item.status.as_ref())
         .map(ListItemStatus::width)
@@ -1646,12 +1676,12 @@ pub(crate) fn item_uses_gutter(item: &ListItem, gutter_for_non_selectable: bool)
 }
 
 pub(crate) fn reserved_gutter_width_for_items(
-    items: &[ListItem],
+    items: &(impl ListRows + ?Sized),
     gutter_gap: u16,
     gutter_for_non_selectable: bool,
 ) -> u16 {
     let width = items
-        .iter()
+        .iter_from(if items.facts().gutter { 0 } else { items.len() })
         .filter(|item| item_uses_gutter(item, gutter_for_non_selectable))
         .filter_map(|item| item.gutter.as_ref())
         .map(ListItemGutter::width)
@@ -1745,10 +1775,14 @@ impl ListColumns {
     }
 }
 
-pub(crate) fn max_numbered_prefix_width_for_items(items: &[ListItem]) -> u16 {
+pub(crate) fn max_numbered_prefix_width_for_items(items: &(impl ListRows + ?Sized)) -> u16 {
     // Decimal digits and the trailing ". " each take one cell.
     items
-        .iter()
+        .iter_from(if items.facts().numbered {
+            0
+        } else {
+            items.len()
+        })
         .filter_map(|item| match item.prefix_kind {
             ListItemPrefixKind::Numbered(n) => Some(n),
             ListItemPrefixKind::Plain => None,
@@ -1803,10 +1837,12 @@ pub(crate) struct ComposedTextRow {
 pub struct List {
     composed_row: Option<ComposedTextRow>,
     identity: super::choice::IdControl,
+    /// The owner already reported duplicate item IDs.
+    pub(crate) ids_checked: bool,
     pub(crate) exact_selection: bool,
     on_select_id: Option<Callback<super::ChoiceEvent>>,
     on_activate_id: Option<Callback<super::ChoiceEvent>>,
-    pub(crate) items: Rc<[ListItem]>,
+    pub(crate) items: ListItems,
     pub(crate) selected: Option<usize>,
     pub(crate) scroll_keys: ScrollKeymap,
     pub(crate) scroll_wheel: bool,
@@ -1872,8 +1908,9 @@ impl Default for List {
     fn default() -> Self {
         Self {
             composed_row: None,
-            items: Rc::new([]),
+            items: ListItems::default(),
             identity: Default::default(),
+            ids_checked: false,
             exact_selection: false,
             on_select_id: None,
             on_activate_id: None,
@@ -1961,7 +1998,7 @@ impl List {
     pub fn item(mut self, item: impl Into<ListItem>) -> Self {
         let mut items = self.items.to_vec();
         items.push(item.into());
-        self.items = items.into();
+        self.items = items.into_iter().collect();
         self
     }
 
@@ -1969,6 +2006,11 @@ impl List {
     ///
     /// This is efficient for avoiding allocations when the list items don't change often.
     pub fn items_rc(mut self, items: Rc<[ListItem]>) -> Self {
+        self.items = items.into();
+        self
+    }
+
+    pub(crate) fn shared_items(mut self, items: ListItems) -> Self {
         self.items = items;
         self
     }
@@ -2001,7 +2043,7 @@ impl List {
         self
     }
 
-    pub(crate) fn resolved_selection(&self, items: &[ListItem]) -> Option<usize> {
+    pub(crate) fn resolved_selection(&self, items: &(impl ListRows + ?Sized)) -> Option<usize> {
         let index = self.selected?;
         if self.exact_selection {
             return items
@@ -2511,46 +2553,51 @@ impl List {
         self
     }
 
-    pub(crate) fn first_selectable_index(items: &[ListItem]) -> Option<usize> {
-        items.iter().position(ListItem::is_selectable)
+    pub(crate) fn first_selectable_index(items: &(impl ListRows + ?Sized)) -> Option<usize> {
+        items.iter_from(0).position(ListItem::is_selectable)
     }
 
-    pub(crate) fn last_selectable_index(items: &[ListItem]) -> Option<usize> {
-        items.iter().rposition(ListItem::is_selectable)
+    pub(crate) fn last_selectable_index(items: &(impl ListRows + ?Sized)) -> Option<usize> {
+        Self::selectable_at_or_before(items, items.len())
     }
 
-    pub(crate) fn is_selectable_index(items: &[ListItem], index: usize) -> bool {
+    pub(crate) fn is_selectable_index(items: &(impl ListRows + ?Sized), index: usize) -> bool {
         items.get(index).is_some_and(ListItem::is_selectable)
     }
 
-    pub(crate) fn selectable_at_or_after(items: &[ListItem], start: usize) -> Option<usize> {
+    pub(crate) fn selectable_at_or_after(
+        items: &(impl ListRows + ?Sized),
+        start: usize,
+    ) -> Option<usize> {
         if items.is_empty() {
             return None;
         }
 
         let from = start.min(items.len().saturating_sub(1));
         items
-            .iter()
-            .enumerate()
-            .skip(from)
-            .find_map(|(idx, item)| item.is_selectable().then_some(idx))
+            .iter_from(from)
+            .position(ListItem::is_selectable)
+            .map(|offset| from + offset)
     }
 
-    pub(crate) fn selectable_at_or_before(items: &[ListItem], start: usize) -> Option<usize> {
+    pub(crate) fn selectable_at_or_before(
+        items: &(impl ListRows + ?Sized),
+        start: usize,
+    ) -> Option<usize> {
         if items.is_empty() {
             return None;
         }
 
         let to = start.min(items.len().saturating_sub(1));
-        items
-            .iter()
-            .enumerate()
-            .take(to.saturating_add(1))
-            .rfind(|(_, item)| item.is_selectable())
-            .map(|(idx, _)| idx)
+        (0..=to)
+            .rev()
+            .find(|&index| Self::is_selectable_index(items, index))
     }
 
-    pub(crate) fn nearest_selectable_index(items: &[ListItem], preferred: usize) -> Option<usize> {
+    pub(crate) fn nearest_selectable_index(
+        items: &(impl ListRows + ?Sized),
+        preferred: usize,
+    ) -> Option<usize> {
         if items.is_empty() {
             return None;
         }
@@ -2579,7 +2626,7 @@ impl List {
 
     pub(crate) fn selection_for_action(
         selected: usize,
-        items: &[ListItem],
+        items: &(impl ListRows + ?Sized),
         action: ScrollAction,
         wrap: bool,
     ) -> Option<usize> {
@@ -2595,17 +2642,12 @@ impl List {
                 ScrollAction::LineUp(n) => {
                     let before = Self::selectable_at_or_before(items, selected)
                         .or_else(|| wrap.then(|| Self::last_selectable_index(items)).flatten())?;
-                    return Self::step_selectable(
-                        before,
-                        items,
-                        -(n.saturating_sub(1) as isize),
-                        wrap,
-                    );
+                    return Self::step_rows(before, items, -(n.saturating_sub(1) as isize), wrap);
                 }
                 ScrollAction::LineDown(n) => {
                     let after = Self::selectable_at_or_after(items, selected)
                         .or_else(|| wrap.then(|| Self::first_selectable_index(items)).flatten())?;
-                    return Self::step_selectable(after, items, n.saturating_sub(1) as isize, wrap);
+                    return Self::step_rows(after, items, n.saturating_sub(1) as isize, wrap);
                 }
                 _ => {}
             }
@@ -2614,11 +2656,9 @@ impl List {
 
         match action {
             ScrollAction::LineUp(lines) => {
-                Self::step_selectable(selected, items, -(lines as isize), wrap)
+                Self::step_rows(selected, items, -(lines as isize), wrap)
             }
-            ScrollAction::LineDown(lines) => {
-                Self::step_selectable(selected, items, lines as isize, wrap)
-            }
+            ScrollAction::LineDown(lines) => Self::step_rows(selected, items, lines as isize, wrap),
             ScrollAction::LineLeft(_) | ScrollAction::LineRight(_) => None,
             ScrollAction::Home => Self::first_selectable_index(items),
             ScrollAction::End => Self::last_selectable_index(items),
@@ -2673,12 +2713,47 @@ impl List {
         delta: isize,
         wrap: bool,
     ) -> Option<usize> {
-        let rows: Vec<usize> = items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| item.is_selectable().then_some(index))
-            .collect();
-        Self::step_among(&rows, selected, delta, wrap)
+        Self::step_rows(selected, items, delta, wrap)
+    }
+
+    /// Walk outward from the selection, so a step costs the rows it passes.
+    fn step_rows(
+        selected: usize,
+        items: &(impl ListRows + ?Sized),
+        delta: isize,
+        wrap: bool,
+    ) -> Option<usize> {
+        let mut at = if Self::is_selectable_index(items, selected) {
+            selected
+        } else {
+            Self::first_selectable_index(items)?
+        };
+        let origin = at;
+        let mut left = delta.unsigned_abs();
+        let mut steps = 0;
+        while left > 0 {
+            let next = if delta > 0 {
+                (at + 1 < items.len())
+                    .then(|| Self::selectable_at_or_after(items, at + 1))
+                    .flatten()
+                    .or_else(|| wrap.then(|| Self::first_selectable_index(items)).flatten())
+            } else {
+                at.checked_sub(1)
+                    .and_then(|before| Self::selectable_at_or_before(items, before))
+                    .or_else(|| wrap.then(|| Self::last_selectable_index(items)).flatten())
+            };
+            match next.filter(|&next| next != at) {
+                Some(next) => at = next,
+                None => break,
+            }
+            left -= 1;
+            steps += 1;
+            // Back at the start: skip the full rounds.
+            if at == origin {
+                left %= steps;
+            }
+        }
+        Some(at)
     }
 
     fn step_among(rows: &[usize], selected: usize, delta: isize, wrap: bool) -> Option<usize> {
@@ -2721,7 +2796,7 @@ impl List {
     /// `page_size` rows and land on the nearest selectable row in their direction.
     pub(crate) fn navigation_target(
         selected: Option<usize>,
-        items: &[ListItem],
+        items: &(impl ListRows + ?Sized),
         key: &KeyEvent,
         scroll_keys: ScrollKeymap,
         wrap: bool,
@@ -2752,7 +2827,7 @@ impl List {
 
     pub(crate) fn next_selection(
         selected: usize,
-        items: &[ListItem],
+        items: &(impl ListRows + ?Sized),
         key: &KeyEvent,
         scroll_keys: ScrollKeymap,
         wrap: bool,
@@ -2764,7 +2839,7 @@ impl List {
 
 impl From<List> for Element {
     fn from(mut value: List) -> Self {
-        if value.items.iter().any(|item| item.id.is_some()) || value.identity.by_id.is_some() {
+        if (value.items.facts().ids && !value.ids_checked) || value.identity.by_id.is_some() {
             let ids = super::choice::IdIndex::new(
                 "List",
                 value.items.iter().map(|item| item.id.as_ref()),
@@ -2775,11 +2850,12 @@ impl From<List> for Element {
                 if value.items.iter().any(|item| {
                     item.is_selectable() && item.id.as_ref().and_then(|id| ids.get(id)).is_none()
                 }) {
-                    for item in Rc::make_mut(&mut value.items) {
+                    for index in 0..value.items.len() {
+                        let item = &value.items[index];
                         if item.is_selectable()
                             && item.id.as_ref().and_then(|id| ids.get(id)).is_none()
                         {
-                            item.disabled = true;
+                            value.items.get_mut(index).disabled = true;
                         }
                     }
                 }
@@ -2805,7 +2881,7 @@ impl From<List> for Element {
                 }));
             }
         }
-        if value.items.iter().any(|item| item.content.is_some()) {
+        if value.items.facts().content && value.items.iter().any(|item| item.content.is_some()) {
             return composed::ComposedListProps::new(value).into_element();
         }
         Element::new(ElementKind::List(Box::new(value)))
@@ -2918,20 +2994,30 @@ impl crate::layout::hash::LayoutHash for List {
 
         if needs_content || needs_len {
             self.selected.hash(hasher);
-            for item in self.items.iter() {
-                hash_list_item_layout(item, hasher);
-                hash_spans_content(&item.spans, hasher);
-                hash_spans_content(&item.description_spans, hasher);
-                for line in &item.extra_lines {
-                    hash_list_item_line_layout(line, hasher);
-                    hash_spans_content(&line.spans, hasher);
-                    hash_spans_content(&line.description_spans, hasher);
-                }
+            for (skip, chunk) in self.items.chunks() {
+                skip.hash(hasher);
+                let hash = chunk.layout_hash(|items| {
+                    let mut hasher = rustc_hash::FxHasher::default();
+                    for item in items {
+                        hash_list_item_layout(item, &mut hasher);
+                        hash_spans_content(&item.spans, &mut hasher);
+                        hash_spans_content(&item.description_spans, &mut hasher);
+                        for line in &item.extra_lines {
+                            hash_list_item_line_layout(line, &mut hasher);
+                            hash_spans_content(&line.spans, &mut hasher);
+                            hash_spans_content(&line.description_spans, &mut hasher);
+                        }
+                    }
+                    std::hash::Hasher::finish(&hasher)
+                });
+                hash.hash(hasher);
             }
         }
 
-        for item in self.items.iter() {
-            item.effects.hash(hasher);
+        if self.items.facts().effects {
+            for item in self.items.iter() {
+                item.effects.hash(hasher);
+            }
         }
 
         self.title.hash(hasher);
@@ -3026,6 +3112,21 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn large_wrapping_steps_take_the_remainder() {
+        let items = [
+            ListItem::header("group"),
+            ListItem::new("a"),
+            ListItem::new("b"),
+            ListItem::new("c"),
+        ];
+        for (delta, expected) in [(isize::MAX, 1 + (isize::MAX % 3) as usize), (-7, 3), (7, 2)] {
+            let next = List::step_selectable(1, &items, delta, true);
+            assert_eq!(next, Some(expected), "{delta}");
+        }
+        assert_eq!(List::step_selectable(1, &items, isize::MAX, false), Some(3));
     }
 
     #[test]
@@ -3239,7 +3340,9 @@ impl List {
 pub(crate) mod layout;
 pub(crate) mod node;
 pub(crate) mod reconcile;
+mod rows;
 pub(crate) mod utils;
 
 pub use node::ListNode;
 pub(crate) use reconcile::reconcile_list;
+pub(crate) use rows::{CHUNK_ROWS, ListChunk, ListItems, ListRows};

@@ -367,6 +367,9 @@ Structured data with rows, columns, and optional scrollbar.
 |------|------|-------------|
 | `header` | `TableRow` | Column header row |
 | `rows` | `Arc<[TableRow]>` / `rows_arc` | Data rows (`rows(...)` collects into `Arc`; prefer `rows_arc` when sharing) |
+| `pages` | `&TablePages` | Rows that [load on demand](#rows-on-demand), in place of `rows` |
+| `on_load` | `Callback<TablePageRequest>` | Fetch rows for `pages` |
+| `placeholder` | `TableRow` | Drawn while a row loads, blank by default |
 | `widths` | `Vec<ColumnWidth>` | Column widths |
 | `selected` | `Option<usize>` | Selected row index |
 | `selected_id` | `impl Into<Option<ItemId>>` | Controlled row identity, including an explicit empty selection |
@@ -458,6 +461,56 @@ width. Store `ColumnWidth::Fixed(event.width)` on that column to accept it.
 Run `cargo run --example table_grid` for a [working editor](../../examples/table_grid.rs).
 It anchors a focus-capturing `Popover` to the current cell, validates a draft
 in an `Input` and restores table focus on save or cancel.
+
+### Rows on demand
+
+Keep a `TablePages` cache in component state to browse a collection that is too
+large to load. The table requests the rows in view plus one screen on each side.
+
+```rust
+use tui_lipan::{TablePageRequest, TablePages};
+
+Table::new()
+    .columns([TableColumn::new("id", "ID"), TableColumn::new("name", "Name")])
+    .pages(&ctx.state.pages)
+    .on_load(ctx.link().callback(Msg::Load))
+```
+
+```rust
+Msg::Load(request) => {
+    return Update::command_only(ctx.link().command(move |link| {
+        let (total, rows) = query(request.rows()); // LIMIT and OFFSET
+        link.send(Msg::Loaded(request, total, rows));
+    }));
+}
+Msg::Loaded(request, total, rows) => {
+    ctx.state.pages.insert(&request, total, rows);
+}
+```
+
+Answer every request with `insert` or `fail`. The table keeps at most two open,
+so a long scrollbar drag skips the pages it passes. Failed rows keep their
+placeholder until you call `retry`. Fewer rows than `total` promises also count
+as a failure. A cache follows one table, so give each mounted table its own.
+
+| `TablePages` method | Use |
+|------|-------------|
+| `page_size(rows)` / `max_pages(pages)` | Bound memory. Defaults: 128 rows and 16 pages. Pages around the viewport always stay |
+| `reset(len)` | Start a new query and ignore late results. Pass `None` for a new filter, or the current `len()` to keep the scroll position across a sort |
+| `locate(id, index)` | Say where a record is after a sort, or `None` if it was deleted |
+| `set_row(index, row)` | Replace a loaded row after an edit |
+| `is_loading()` / `has_failed()` | Show progress or offer a retry |
+
+Give rows an ID and use `selected_id` to keep the selection on its record. It
+survives scrolling away from the loaded page. After `reset`, the selection
+returns when its row loads, or straight away if you call `locate`. An editor
+[anchored to the cell](overlays.md#popover) hides in the meantime and stays open.
+
+Moving onto a missing row scrolls there and calls `on_select` once it loads.
+Columns without a width share the space equally, and `placeholder` rows should
+match the height of real ones, so arriving rows don't shift the layout.
+
+Run `cargo run --example table_pages` to [scroll a million rows](../../examples/table_pages.rs).
 
 ### Column Widths
 
@@ -762,6 +815,23 @@ Everything else about the item is kept: `gutter`, `status`, and `prefix` stay co
 the indentation, and extra lines, `extra_line_indent`, and `primary_max_label_width` move right
 with the label so they keep lining up under it, including on numbered rows. Left label spinners
 render after the tree guides and arrow, keeping connectors aligned with adjacent rows.
+
+### Large trees
+
+A clone of a `TreeNode` shares its children. Keep built branches in component
+state, replace the ones that change and pass clones to the tree:
+
+```rust
+ctx.state.branches[changed] = build_branch(&data[changed]);
+```
+
+```rust
+Tree::forest(ctx.state.branches.iter().cloned())
+```
+
+An edit or toggle then rebuilds the rows of that branch and compares its
+siblings. Other branches keep their rows, whether open or closed. Trees with
+composed rows still build each visible row.
 
 ### Guides for composed rows
 
@@ -1157,7 +1227,7 @@ snapshot, mode change or broader query starts a fresh search.
 | Prop | Type | Description |
 |------|------|-------------|
 | `entries_arc` | `Arc<[LogEntry]>` | Shared replacement slice |
-| `buffer` | `&LogBuffer` | Snapshot with stream identity for incremental updates |
+| `buffer` | `&LogBuffer` | Shared entries with stream identity for incremental updates |
 | `filter` | `impl Into<Arc<str>>` | Search query, empty by default |
 | `match_style` / `extend_match_style` / `inherit_match_style` | `Style` / `Style` / `()` | Replace, extend or inherit effective selection styling for search hits |
 | `filter_mode` | `LogFilterMode` | `Fuzzy`, `Substring`, `Exact` |
@@ -1194,15 +1264,17 @@ LogView::new()
 ### Streaming and events
 
 Call `buffer(&logs)` on each render. A fixed query examines only newly retained
-entries, discards evicted matches and rebases source indices. Filtering runs in a
-keyed command. If the stream advances during a query, the next batch catches up.
-Unchanged snapshots share one allocation. Creating a snapshot after a write
-copies the retained entries into a contiguous slice. The backing list also uses
-a contiguous row slice, so updates can copy retained items.
+entries and discards evicted matches. Filtering runs in a keyed command. If the
+stream advances during a query, the next batch catches up.
 
-`LogBuffer::set_paused(true)` freezes the shared snapshot while the bounded ring
+The buffer, the view and its rows share unchanged entries in blocks, so an
+append costs the same in a long log as in a short one. `LogBuffer::snapshot()`
+copies the visible entries into one slice and reuses it until they change. Call
+it when you need a slice, not on each render.
+
+`LogBuffer::set_paused(true)` freezes the visible entries while the bounded ring
 continues rolling. Resume to see the newest retained rows. Clearing empties both
-slices and keeps the pause setting. `LogView::paused(true)` only stops following.
+and keeps the pause setting. `LogView::paused(true)` only stops following.
 Try pausing and appending in `cargo run --example log_viewer`.
 
 Selection, activation and context menus report the displayed `LogViewEvent`
