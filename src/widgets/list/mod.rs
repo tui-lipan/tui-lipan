@@ -1837,6 +1837,8 @@ pub(crate) struct ComposedTextRow {
 pub struct List {
     composed_row: Option<ComposedTextRow>,
     identity: super::choice::IdControl,
+    /// The owner already reported duplicate item IDs.
+    pub(crate) ids_checked: bool,
     pub(crate) exact_selection: bool,
     on_select_id: Option<Callback<super::ChoiceEvent>>,
     on_activate_id: Option<Callback<super::ChoiceEvent>>,
@@ -1908,6 +1910,7 @@ impl Default for List {
             composed_row: None,
             items: ListItems::default(),
             identity: Default::default(),
+            ids_checked: false,
             exact_selection: false,
             on_select_id: None,
             on_activate_id: None,
@@ -2827,7 +2830,7 @@ impl List {
 
 impl From<List> for Element {
     fn from(mut value: List) -> Self {
-        if value.items.facts().ids || value.identity.by_id.is_some() {
+        if (value.items.facts().ids && !value.ids_checked) || value.identity.by_id.is_some() {
             let ids = super::choice::IdIndex::new(
                 "List",
                 value.items.iter().map(|item| item.id.as_ref()),

@@ -7,18 +7,196 @@ use std::sync::Arc;
 
 use super::guides::{TreeBranch, TreeGuides};
 use super::types::*;
+use super::visible::{Expansion, Shape, VisibleRows, same_authored};
 use crate::core::component::{Component, Context, Update};
 use crate::core::element::{Element, IntoElement};
 use crate::style::{Length, Span};
+use crate::utils::gradient::ColorGradient;
 use crate::widgets::ListItem;
-use std::borrow::Cow;
-use std::collections::HashSet;
+use crate::widgets::list::ListItems;
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::rc::Rc;
 use unicode_width::UnicodeWidthStr;
 
-#[derive(Clone, Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct TreeState {
-    pub expanded: HashSet<TreePath>,
+    /// Unused while the application controls expansion.
+    pub expanded: Rc<Expansion>,
     pub selected: Option<usize>,
+    source: Source,
+    cache: RefCell<RowCache>,
+}
+
+/// The nodes with ID control applied.
+#[derive(Debug, Default)]
+struct Source {
+    root: Option<TreeNode>,
+    /// How many nodes carry each ID, closed branches included.
+    ids: FxHashMap<crate::ItemId, usize>,
+    duplicates: usize,
+}
+
+impl Source {
+    /// Follow a new tree. Branches shared with the previous one are not visited.
+    fn update(&mut self, props: &TreeProps) {
+        let before = self.root.take();
+        self.count(before.as_ref(), Some(&props.root));
+        let mut root = props.root.clone();
+        if props.selected_id.is_some() && self.duplicates > 0 {
+            // An ambiguous ID cannot say which row it selects.
+            root.edit_all(&|node| node.item.disabled |= self.ambiguous(node.item.id.as_ref()));
+        }
+        self.root = Some(root);
+    }
+
+    fn ambiguous(&self, id: Option<&crate::ItemId>) -> bool {
+        id.is_some_and(|id| self.ids.get(id).is_some_and(|count| *count > 1))
+    }
+
+    fn count(&mut self, before: Option<&TreeNode>, after: Option<&TreeNode>) {
+        let has_ids = |node: Option<&TreeNode>| node.is_some_and(|node| node.facts().ids);
+        if !has_ids(before) && !has_ids(after) {
+            return;
+        }
+        let id = |node: Option<&TreeNode>| node.and_then(|node| node.item.id.clone());
+        let (old, new) = (id(before), id(after));
+        if old != new {
+            if let Some(count) = old.as_ref().and_then(|id| self.ids.get_mut(id)) {
+                *count -= 1;
+                self.duplicates -= usize::from(*count == 1);
+                if *count == 0
+                    && let Some(id) = &old
+                {
+                    self.ids.remove(id);
+                }
+            }
+            if let Some(id) = new {
+                let count = self.ids.entry(id).or_default();
+                *count += 1;
+                if *count == 2 {
+                    self.duplicates += 1;
+                    crate::debug::internal_log!("Tree: duplicate item ID");
+                }
+            }
+        }
+        let empty = TreeBranchNodes::default();
+        let old = before.map_or(&empty, |node| &node.children);
+        let new = after.map_or(&empty, |node| &node.children);
+        if !old.ptr_eq(new) {
+            for index in 0..old.len().max(new.len()) {
+                self.count(old.get(index), new.get(index));
+            }
+        }
+    }
+}
+
+/// Rows of the last update, reused for branches that stay the same.
+#[derive(Debug, Default)]
+struct RowCache {
+    look: Option<Look>,
+    /// The inputs `rows` was built from.
+    source: Option<(TreeNode, Option<Rc<Expansion>>)>,
+    rows: Option<Rc<VisibleRows>>,
+    items: Option<ListItems>,
+    /// Where the controlled ID was found last.
+    selected: usize,
+}
+
+/// Settings that change how rows are laid out or drawn.
+#[derive(Clone, Debug, PartialEq)]
+struct Look {
+    forest: bool,
+    composed: bool,
+    icon_column: bool,
+    show_arrows: bool,
+    arrows: [Option<Arc<str>>; 3],
+    arrow_style: crate::style::Style,
+    indent: u16,
+    content_gap: u16,
+    indent_style: IndentStyle,
+    guide_style: crate::style::Style,
+    gradient: Option<ColorGradient>,
+    guide_start: usize,
+}
+
+impl Look {
+    fn new(props: &TreeProps) -> Self {
+        let facts = props.root.facts();
+        Self {
+            forest: props.forest,
+            composed: facts.content,
+            icon_column: props.show_icons && facts.icon,
+            show_arrows: props.show_arrows,
+            arrows: [
+                Some(props.expanded_arrow.clone()),
+                Some(props.collapsed_arrow.clone()),
+                props.leaf_arrow.clone(),
+            ],
+            arrow_style: props.arrow_style,
+            indent: props.indent,
+            content_gap: props.content_gap,
+            indent_style: props.indent_style,
+            guide_style: props.indent_guide_style,
+            gradient: props.indent_gradient,
+            guide_start: props.indent_guide_start_depth,
+        }
+    }
+}
+
+impl RowCache {
+    fn rows(
+        &mut self,
+        root: &TreeNode,
+        props: &TreeProps,
+        expansion: Option<&Rc<Expansion>>,
+    ) -> Rc<VisibleRows> {
+        let look = Look::new(props);
+        if self.look.as_ref() != Some(&look) {
+            *self = Self::default();
+        }
+        if let (Some((before, open)), Some(rows)) = (&self.source, &self.rows)
+            && before.children.ptr_eq(&root.children)
+            && before.expanded == root.expanded
+            && before.same_row(root)
+            && match (open, expansion) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        {
+            return rows.clone();
+        }
+        let shape = Shape {
+            composed: look.composed,
+            child_gap: &|node, branch| child_gap(node, branch, props),
+        };
+        let build = |old: Option<&VisibleRows>| {
+            VisibleRows::new(root, look.forest, look.icon_column, expansion, shape, old)
+        };
+        let mut rows = build(self.rows.as_deref());
+        // A gradient spreads over the whole depth, so a deeper row recolors every guide.
+        if look.gradient.is_some()
+            && self
+                .rows
+                .as_ref()
+                .is_some_and(|old| old.max_depth() != rows.max_depth())
+        {
+            rows = build(None);
+        }
+        let rows = Rc::new(rows);
+        self.look = Some(look);
+        self.source = Some((root.clone(), expansion.cloned()));
+        self.rows = Some(rows.clone());
+        self.items = None;
+        rows
+    }
+
+    fn items(&mut self, rows: &VisibleRows, props: &TreeProps) -> ListItems {
+        self.items
+            .get_or_insert_with(|| rows.items(&|entry| build_item(entry, props, rows.max_depth())))
+            .clone()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -49,12 +227,19 @@ impl Component for TreeComponent {
     type State = TreeState;
 
     fn create_state(&self, props: &Self::Properties) -> Self::State {
+        let mut source = Source::default();
+        source.update(props);
         TreeState {
-            expanded: expanded_paths_from_root(&props.root),
+            expanded: match props.controlled_expansion {
+                true => Rc::default(),
+                false => Rc::new(Expansion::authored(&props.root)),
+            },
             selected: match props.selected {
                 Some(selected) => selected,
                 None => Some(0),
             },
+            source,
+            cache: RefCell::default(),
         }
     }
 
@@ -63,11 +248,14 @@ impl Component for TreeComponent {
         old_props: &Self::Properties,
         ctx: &mut Context<Self>,
     ) -> Update {
-        let old_expanded = expanded_paths_from_root(&old_props.root);
-        let next_expanded = expanded_paths_from_root(&ctx.props.root);
-
-        if ctx.props.controlled_expansion || old_expanded != next_expanded {
-            ctx.state.expanded = next_expanded;
+        ctx.state.source.update(&ctx.props);
+        let controlled = ctx.props.controlled_expansion;
+        let expansion_changed = old_props.controlled_expansion != controlled
+            || !same_authored(&old_props.root, &ctx.props.root);
+        if controlled || expansion_changed {
+            if !controlled {
+                ctx.state.expanded = Rc::new(Expansion::authored(&ctx.props.root));
+            }
             sync_selection_from_props(&ctx.props, &mut ctx.state);
             return Update::full();
         }
@@ -91,46 +279,43 @@ impl Component for TreeComponent {
             TreeMsg::Select(index) => {
                 ctx.state.selected = Some(index);
                 if let Some(cb) = ctx.props.on_select.as_ref()
-                    && let Some(entry) = entry_at_index(ctx, index)
+                    && let Some(row) = visible_rows(ctx).row(index)
                 {
-                    cb.emit(entry.event(index));
+                    cb.emit(row.event(index));
                 }
                 Update::full()
             }
-            TreeMsg::Click(index, click) => match entry_at_index(ctx, index) {
-                Some(entry) if click.toggles(entry.node, &ctx.props) => rich::toggle(ctx, index),
+            TreeMsg::Click(index, click) => match visible_rows(ctx).node(index) {
+                Some(node) if click.toggles(node, &ctx.props) => rich::toggle(ctx, index),
                 _ => Update::none(),
             },
             TreeMsg::ContextMenu(index, mouse) => {
                 if let Some(cb) = &ctx.props.on_context_menu
-                    && let Some(entry) = entry_at_index(ctx, index)
-                    && entry.node.item.is_selectable()
+                    && let Some(row) = visible_rows(ctx).selectable_row(index)
                 {
-                    cb.emit((entry.event(index), mouse));
+                    cb.emit((row.event(index), mouse));
                 }
                 Update::none()
             }
             TreeMsg::CtrlActivate(index) => {
-                if let Some(entry) =
-                    entry_at_index(ctx, index).filter(|entry| entry.node.item.is_selectable())
-                    && let Some(cb) = &ctx.props.on_ctrl_activate
+                if let Some(cb) = &ctx.props.on_ctrl_activate
+                    && let Some(row) = visible_rows(ctx).selectable_row(index)
                 {
-                    cb.emit(entry.event(index));
+                    cb.emit(row.event(index));
                 }
                 Update::none()
             }
             TreeMsg::Activate(index) => {
-                let Some(entry) =
-                    entry_at_index(ctx, index).filter(|entry| entry.node.item.is_selectable())
-                else {
+                let rows = visible_rows(ctx);
+                let Some(row) = rows.selectable_row(index) else {
                     return Update::none();
                 };
 
                 if let Some(cb) = ctx.props.on_activate.as_ref() {
-                    cb.emit(entry.event(index));
+                    cb.emit(row.event(index));
                 }
 
-                if !ctx.props.toggle_on_activate || !entry.node.is_collapsible() {
+                if !ctx.props.toggle_on_activate || !row.entry.node.is_collapsible() {
                     return Update::full();
                 }
 
@@ -141,43 +326,12 @@ impl Component for TreeComponent {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
-        let expanded = resolved_expanded(ctx);
-        let entries = visible_entries(&ctx.props, expanded.as_ref());
-        let max_depth = entries
-            .iter()
-            .map(|entry| entry.branch.depth())
-            .max()
-            .unwrap_or(0);
-        let composed = rich::has_content(&ctx.props.root);
-        // Gaps before top-level nodes are spacer items, so the list's positions run ahead of the
-        // tree's row indices; `rows` maps one onto the other.
-        let mut items = Vec::with_capacity(entries.len());
-        let mut positions = Vec::with_capacity(entries.len());
-        for (index, entry) in entries.iter().enumerate() {
-            let gap = gap_before(index, entry);
-            if composed && gap > 0 {
-                // One spacer of the gap's height: the scroll view's `gap` goes between each pair of
-                // rows, so a spacer per line would widen the gap.
-                items.push(
-                    ListItem::spacer()
-                        .content(crate::widgets::Text::new(""))
-                        .content_height(gap),
-                );
-            } else {
-                items.extend((0..gap).map(|_| ListItem::spacer()));
-            }
-            positions.push(items.len());
-            items.push(if composed {
-                rich::item(entry)
-            } else {
-                build_item(entry, &ctx.props, max_depth)
-            });
+        let rows = visible_rows(ctx);
+        if ctx.props.root.facts().content {
+            return rich::view(ctx, &rows);
         }
-        let rows = ListRows(Arc::from(positions));
-        let list = list(ctx, items, &rows, &entries, composed);
-        if composed {
-            return rich::view(ctx, list, &entries, &rows, max_depth);
-        }
+        let items = ctx.state.cache.borrow_mut().items(&rows, &ctx.props);
+        let list = list(ctx, items, &rows, false);
         let list: Element = match ctx.props.focus_key.clone() {
             Some(key) => list.key(key),
             None => list.into(),
@@ -190,44 +344,40 @@ impl Component for TreeComponent {
     }
 }
 
-/// The list a tree renders through, as text rows or composed rows. Its positions include the
-/// spacers that gaps add, which `rows` maps back to tree rows.
+/// The list a tree renders through, as text rows or composed rows. Gaps before top-level nodes
+/// are spacer items, so list positions run ahead of tree rows; `rows` maps one onto the other.
 fn list(
     ctx: &Context<TreeComponent>,
-    items: Vec<ListItem>,
-    rows: &ListRows,
-    entries: &[TreeEntry<'_>],
+    items: ListItems,
+    rows: &Rc<VisibleRows>,
     composed: bool,
 ) -> crate::widgets::List {
-    let selected = selected_index(ctx, entries)
-        .map(|s| s.min(entries.len().saturating_sub(1)))
-        .and_then(|s| rows.position(s));
+    let selected = selected_index(ctx, rows).and_then(|row| rows.position(row));
 
     let on_select = {
         let rows = rows.clone();
         ctx.link()
-            .callback(move |event: crate::widgets::ListEvent| {
-                TreeMsg::Select(rows.row(event.index))
+            .callback_opt(move |event: crate::widgets::ListEvent| {
+                rows.row_at(event.index).map(TreeMsg::Select)
             })
     };
     let on_activate = {
         let rows = rows.clone();
         ctx.link()
-            .callback(move |event: crate::widgets::ListEvent| {
-                TreeMsg::Activate(rows.row(event.index))
+            .callback_opt(move |event: crate::widgets::ListEvent| {
+                rows.row_at(event.index).map(TreeMsg::Activate)
             })
     };
     let on_item_click = {
         let rows = rows.clone();
         ctx.link()
-            .callback(move |event: crate::widgets::ListEvent| {
-                TreeMsg::Click(
-                    rows.row(event.index),
-                    Click {
-                        mods: event.mods,
-                        double: event.clicks == 2,
-                    },
-                )
+            .callback_opt(move |event: crate::widgets::ListEvent| {
+                let click = Click {
+                    mods: event.mods,
+                    double: event.clicks == 2,
+                };
+                rows.row_at(event.index)
+                    .map(|row| TreeMsg::Click(row, click))
             })
     };
 
@@ -249,7 +399,7 @@ fn list(
     };
 
     let mut list = crate::widgets::List::new()
-        .items(items)
+        .shared_items(items)
         .selected(selected)
         .style(ctx.props.style)
         .hover_style_slot(ctx.props.hover_style)
@@ -275,16 +425,13 @@ fn list(
         .on_activate(on_activate)
         .on_key(on_key);
     list.exact_selection = ctx.props.selected_id.is_some();
+    // The tree already checked its IDs, including the ones in closed branches.
+    list.ids_checked = true;
     if let Some(drag) = ctx.props.host_drag.clone() {
         let rows = rows.clone();
-        let events: Arc<[TreeEvent]> = entries
-            .iter()
-            .enumerate()
-            .map(|(index, entry)| entry.event(index))
-            .collect();
         list = list.host_drag(crate::dnd::HostDragItems::new(move |position| {
-            let row = rows.row_at(position)?;
-            drag.offer(events.get(row)?)
+            let index = rows.row_at(position)?;
+            drag.offer(&rows.row(index)?.event(index))
         }));
     }
     if ctx.props.on_hover.is_some() {
@@ -298,16 +445,19 @@ fn list(
     }
     if ctx.props.on_context_menu.is_some() {
         let rows = rows.clone();
-        list = list.on_context_menu(ctx.link().callback(
+        list = list.on_context_menu(ctx.link().callback_opt(
             move |(event, mouse): (crate::widgets::ListEvent, _)| {
-                TreeMsg::ContextMenu(rows.row(event.index), mouse)
+                rows.row_at(event.index)
+                    .map(|row| TreeMsg::ContextMenu(row, mouse))
             },
         ));
     }
     if ctx.props.on_ctrl_activate.is_some() {
         let rows = rows.clone();
-        list = list.on_ctrl_activate(ctx.link().callback(
-            move |event: crate::widgets::ListEvent| TreeMsg::CtrlActivate(rows.row(event.index)),
+        list = list.on_ctrl_activate(ctx.link().callback_opt(
+            move |event: crate::widgets::ListEvent| {
+                rows.row_at(event.index).map(TreeMsg::CtrlActivate)
+            },
         ));
     }
     if let Some(cb) = ctx.props.on_focus.clone() {
@@ -337,126 +487,60 @@ fn list(
     list
 }
 
+/// What a row draws: its node and where it sits among the others.
 #[derive(Clone, Debug)]
-struct TreeEntry<'a> {
-    path: TreePath,
-    node: &'a TreeNode,
-    expanded: bool,
-    branch: TreeBranch,
+pub(super) struct TreeEntry<'a> {
+    pub node: &'a TreeNode,
+    pub expanded: bool,
+    pub branch: TreeBranch,
     /// Some node in the tree has an icon, so every row keeps the column icons share.
-    icon_column: bool,
+    pub icon_column: bool,
 }
 
-impl TreeEntry<'_> {
+/// A row with the address events report.
+pub(super) struct TreeRow<'a> {
+    pub path: TreePath,
+    pub entry: TreeEntry<'a>,
+}
+
+impl TreeRow<'_> {
     fn event(&self, index: usize) -> TreeEvent {
         TreeEvent {
             index,
             path: self.path.clone(),
-            id: self.node.item.id.clone(),
+            id: self.entry.node.item.id.clone(),
         }
     }
 }
 
-fn collect_expanded_paths(node: &TreeNode, path: &mut Vec<usize>, out: &mut HashSet<TreePath>) {
-    // AlwaysOpen is a visibility rule, not authored expansion state. Storing it here
-    // would make a mode-only prop change reset unrelated uncontrolled user expansions.
-    if node.expanded {
-        out.insert(TreePath::from(path.clone()));
+impl VisibleRows {
+    fn selectable(&self, index: usize) -> bool {
+        self.node(index)
+            .is_some_and(|node| node.item.is_selectable())
     }
 
-    for (idx, child) in node.children.iter().enumerate() {
-        path.push(idx);
-        collect_expanded_paths(child, path, out);
-        path.pop();
+    fn selectable_row(&self, index: usize) -> Option<TreeRow<'_>> {
+        self.row(index)
+            .filter(|row| row.entry.node.item.is_selectable())
     }
 }
 
-fn expanded_paths_from_root(root: &TreeNode) -> HashSet<TreePath> {
-    let mut expanded = HashSet::new();
-    let mut path = Vec::new();
-    collect_expanded_paths(root, &mut path, &mut expanded);
-    expanded
-}
-
-fn flatten_tree<'a>(
-    root: &'a TreeNode,
-    expanded: &HashSet<TreePath>,
-    props: &TreeProps,
-) -> Vec<TreeEntry<'a>> {
-    let mut out = Vec::new();
-    let mut path = Vec::new();
-    push_entries(
-        root,
-        &mut path,
-        TreeBranch::root(),
-        expanded,
-        props,
-        &mut out,
-    );
-    out
-}
-
-fn visible_entries<'a>(props: &'a TreeProps, expanded: &HashSet<TreePath>) -> Vec<TreeEntry<'a>> {
-    let mut entries = nested_entries(props, expanded);
-    if props.show_icons && has_icon(&props.root) {
-        for entry in &mut entries {
-            entry.icon_column = true;
-        }
-    }
-    entries
-}
-
-fn has_icon(node: &TreeNode) -> bool {
-    node.icon.is_some() || node.children.iter().any(has_icon)
-}
-
-fn nested_entries<'a>(props: &'a TreeProps, expanded: &HashSet<TreePath>) -> Vec<TreeEntry<'a>> {
-    if !props.forest {
-        return flatten_tree(&props.root, expanded, props);
-    }
-    let mut entries = Vec::new();
-    for (index, node) in props.root.children.iter().enumerate() {
-        push_entries(
-            node,
-            &mut vec![index],
-            TreeBranch::root(),
-            expanded,
-            props,
-            &mut entries,
-        );
-    }
-    entries
-}
-
-fn resolved_expanded(ctx: &Context<TreeComponent>) -> Cow<'_, HashSet<TreePath>> {
-    if ctx.props.controlled_expansion {
-        return Cow::Owned(expanded_paths_from_root(&ctx.props.root));
-    }
-    let Some(policy) = ctx.props.focus_policy else {
-        return Cow::Borrowed(&ctx.state.expanded);
+fn visible_rows(ctx: &Context<TreeComponent>) -> Rc<VisibleRows> {
+    let root = ctx.state.source.root.as_ref().unwrap_or(&ctx.props.root);
+    let kept = (!ctx.props.controlled_expansion).then_some(&ctx.state.expanded);
+    let rows = ctx.state.cache.borrow_mut().rows(root, &ctx.props, kept);
+    let Some(policy) = ctx.props.focus_policy.filter(|_| kept.is_some()) else {
+        return rows;
     };
-    if !ctx.has_focus_within() {
-        return Cow::Borrowed(&ctx.state.expanded);
+    if !ctx.has_focus_within() || ctx.viewport().h >= policy.squash_threshold {
+        return rows;
     }
-
-    let available = ctx.viewport().h;
-    if available >= policy.squash_threshold {
-        return Cow::Borrowed(&ctx.state.expanded);
-    }
-
-    let entries = visible_entries(&ctx.props, &ctx.state.expanded);
-    let Some(entry) = selected_index(ctx, &entries).and_then(|index| entries.get(index)) else {
-        return Cow::Borrowed(&ctx.state.expanded);
+    let Some(row) = selected_index(ctx, &rows).and_then(|index| rows.row(index)) else {
+        return rows;
     };
-
-    let mut constrained = HashSet::new();
-    constrained.insert(TreePath::from(Vec::new()));
-    let mut path = Vec::new();
-    for segment in entry.path.segments() {
-        path.push(*segment);
-        constrained.insert(TreePath::from(path.clone()));
-    }
-    Cow::Owned(constrained)
+    let along = Rc::new(Expansion::along(row.path.segments()));
+    let mut cache = ctx.state.cache.borrow_mut();
+    cache.rows(root, &ctx.props, Some(&along))
 }
 
 /// Reconcile internal selection state with the current props.
@@ -475,93 +559,33 @@ fn sync_selection_from_props(props: &TreeProps, state: &mut TreeState) {
     }
 }
 
-/// The blank lines [`TreeNode::gap_before`] puts before row `index`: only on a top-level node, and
-/// not on the first row.
-fn gap_before(index: usize, entry: &TreeEntry<'_>) -> u16 {
-    if index > 0 && entry.branch.depth() == 0 {
-        entry.node.gap_before
-    } else {
-        0
-    }
-}
-
-/// Where each tree row sits in the tree's list, which also holds the gaps' spacers.
-#[derive(Clone)]
-pub(super) struct ListRows(Arc<[usize]>);
-
-impl ListRows {
-    /// The list position of tree row `row`.
-    fn position(&self, row: usize) -> Option<usize> {
-        self.0.get(row).copied()
-    }
-
-    /// The tree row at list position `position`, or the first after it for a spacer, which the
-    /// list never reports since it cannot be selected.
-    fn row(&self, position: usize) -> usize {
-        self.0.partition_point(|&row| row < position)
-    }
-
-    /// The tree row at list position `position`, or `None` for a spacer: a gap is space between
-    /// rows, not a row of its own.
-    fn row_at(&self, position: usize) -> Option<usize> {
-        let row = self.row(position);
-        (self.position(row) == Some(position)).then_some(row)
-    }
-}
-
-fn selected_index(ctx: &Context<TreeComponent>, entries: &[TreeEntry<'_>]) -> Option<usize> {
+fn selected_index(ctx: &Context<TreeComponent>, rows: &VisibleRows) -> Option<usize> {
     if let Some(id) = &ctx.props.selected_id {
         let id = id.as_ref()?;
-        return entries
-            .iter()
-            .position(|entry| entry.node.item.id.as_ref() == Some(id));
+        if ctx.state.source.ambiguous(Some(id)) {
+            return None;
+        }
+        let last = ctx.state.cache.borrow().selected;
+        let row = rows
+            .node(last)
+            .filter(|node| node.item.id.as_ref() == Some(id))
+            .map(|_| last)
+            .or_else(|| rows.find(id))?;
+        ctx.state.cache.borrow_mut().selected = row;
+        return Some(row);
     }
     let preferred = ctx.props.selected.unwrap_or(ctx.state.selected)?;
-    let preferred = preferred.min(entries.len().saturating_sub(1));
-    entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| entry.node.item.is_selectable())
-        .min_by_key(|(index, _)| (index.abs_diff(preferred), *index < preferred))
-        .map(|(index, _)| index)
-}
-
-fn push_entries<'a>(
-    node: &'a TreeNode,
-    path: &mut Vec<usize>,
-    branch: TreeBranch,
-    expanded: &HashSet<TreePath>,
-    props: &TreeProps,
-    out: &mut Vec<TreeEntry<'a>>,
-) {
-    let path_key = TreePath::from(path.clone());
-    let is_expanded =
-        node.expansion_mode == TreeExpansionMode::AlwaysOpen || expanded.contains(&path_key);
-    let children = is_expanded.then_some(&node.children);
-    out.push(TreeEntry {
-        path: path_key,
-        node,
-        expanded: is_expanded,
-        branch: branch.clone(),
-        icon_column: false,
-    });
-
-    if let Some(children) = children {
-        let gap = child_gap(node, &branch, props);
-        let child_count = children.len();
-        for (idx, child) in children.iter().enumerate() {
-            path.push(idx);
-            push_entries(
-                child,
-                path,
-                branch.child_with_gap(idx == child_count - 1, gap),
-                expanded,
-                props,
-                out,
-            );
-            path.pop();
-        }
-    }
+    let preferred = preferred.min(rows.len().saturating_sub(1));
+    // The nearest selectable row, the later one of two at the same distance.
+    (0..rows.len()).find_map(|distance| {
+        [
+            preferred.checked_add(distance),
+            preferred.checked_sub(distance),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|&row| rows.selectable(row))
+    })
 }
 
 /// Children hang beneath their parent's first glyph after its branch: its arrow, or, on a row
@@ -602,23 +626,6 @@ impl Click {
         let arrow = props.show_arrows && node.show_arrow;
         let activation_toggles = self.activates(props) && props.toggle_on_activate;
         node.is_collapsible() && !arrow && !self.ctrl_activates(props) && !activation_toggles
-    }
-}
-
-fn entry_at_index(ctx: &Context<TreeComponent>, index: usize) -> Option<TreeEntry<'_>> {
-    let expanded = resolved_expanded(ctx);
-    visible_entries(&ctx.props, &expanded)
-        .into_iter()
-        .nth(index)
-}
-
-fn toggle_path(expanded: &mut HashSet<TreePath>, path: &TreePath) -> bool {
-    if expanded.contains(path) {
-        expanded.remove(path);
-        false
-    } else {
-        expanded.insert(path.clone());
-        true
     }
 }
 
@@ -850,7 +857,6 @@ mod tests {
             .indent_style(IndentStyle::Branch)
             .props;
         let entry = TreeEntry {
-            path: TreePath::from(vec![0]),
             node: &leaf,
             expanded: false,
             branch: TreeBranch::root().child(true),
@@ -887,7 +893,6 @@ mod tests {
             .show_arrows(false)
             .props;
         let entry = TreeEntry {
-            path: TreePath::from(Vec::new()),
             node: &root,
             expanded: false,
             branch: TreeBranch {
@@ -929,22 +934,12 @@ mod tests {
         let tree = crate::widgets::Tree::new(root);
         let mut backend = crate::TestBackend::new_with_props(TreeComponent::new(), tree.props);
 
-        assert!(
-            backend
-                .state()
-                .expanded
-                .contains(&TreePath::from(Vec::new()))
-        );
+        assert!(backend.state().expanded.is_open(&[]));
         backend
             .dispatch(TreeMsg::Activate(0))
             .expect("activate empty expandable node");
 
-        assert!(
-            !backend
-                .state()
-                .expanded
-                .contains(&TreePath::from(Vec::new()))
-        );
+        assert!(!backend.state().expanded.is_open(&[]));
     }
 
     /// Render a `Tree` through the real component and report the selection the
@@ -999,10 +994,7 @@ mod tests {
     fn leaving_selected_none_restores_a_cursor_even_when_expansion_also_changed() {
         // Both branches of on_props_changed must run the same sync; the
         // expansion branch used to skip the restore and leave the tree blank.
-        let mut state = TreeState {
-            expanded: HashSet::new(),
-            selected: None,
-        };
+        let mut state = TreeState::default();
 
         let cleared = crate::widgets::Tree::new(sample_tree())
             .selected(None)
@@ -1064,7 +1056,6 @@ mod tests {
                     .props;
                 let branch = TreeBranch::root().child(true);
                 let entry = TreeEntry {
-                    path: TreePath::from(vec![0]),
                     node: &child,
                     expanded: false,
                     branch: branch.clone(),
@@ -1109,7 +1100,12 @@ mod tests {
         .indent_style(IndentStyle::Branch)
         .content_gap(3)
         .props;
-        let entries = visible_entries(&props, &HashSet::new());
+        let rows =
+            |props: &TreeProps| RowCache::default().rows(&props.root, props, Some(&Rc::default()));
+        let nested = rows(&props);
+        let entries: Vec<_> = (0..nested.len())
+            .filter_map(|index| Some(nested.row(index)?.entry))
+            .collect();
         let prefixes: Vec<String> = entries
             .iter()
             .map(|entry| {
@@ -1134,10 +1130,11 @@ mod tests {
         .indent_style(IndentStyle::Branch)
         .content_gap(3)
         .props;
-        let prefixes: Vec<String> = visible_entries(&props, &HashSet::new())
-            .iter()
+        let shown = rows(&props);
+        let prefixes: Vec<String> = (0..shown.len())
+            .filter_map(|index| Some(shown.row(index)?.entry))
             .map(|entry| {
-                prefix_spans(entry, &props, 2)
+                prefix_spans(&entry, &props, 2)
                     .iter()
                     .map(|span| span.content.as_ref())
                     .collect()

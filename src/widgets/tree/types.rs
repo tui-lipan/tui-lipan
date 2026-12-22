@@ -8,6 +8,7 @@ use crate::utils::gradient::ColorGradient;
 use crate::widgets::ScrollKeymap;
 use crate::widgets::list::ElementSlot;
 use crate::widgets::{FocusAccordion, ListItem};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// A path to a tree node (index-based).
@@ -203,7 +204,95 @@ pub enum TreeExpansionMode {
     AlwaysOpen,
 }
 
+/// What a node or a set of nodes contains, including closed descendants.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NodeFacts {
+    /// Some node was built with [`TreeNode::expanded`].
+    pub expanded: bool,
+    /// Some node needs composed rows.
+    pub content: bool,
+    pub icon: bool,
+    pub ids: bool,
+}
+
+impl NodeFacts {
+    fn or(self, other: Self) -> Self {
+        Self {
+            expanded: self.expanded | other.expanded,
+            content: self.content | other.content,
+            icon: self.icon | other.icon,
+            ids: self.ids | other.ids,
+        }
+    }
+}
+
+/// The children of a node, shared by every clone of it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TreeBranchNodes(Option<Rc<(NodeFacts, Vec<TreeNode>)>>);
+
+impl TreeBranchNodes {
+    pub fn facts(&self) -> NodeFacts {
+        self.0
+            .as_ref()
+            .map_or_else(NodeFacts::default, |shared| shared.0)
+    }
+
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    fn push(&mut self, node: TreeNode) {
+        let shared = Rc::make_mut(self.0.get_or_insert_default());
+        shared.0 = shared.0.or(node.facts());
+        shared.1.push(node);
+    }
+
+    fn edit(&mut self, edit: &dyn Fn(&mut TreeNode)) {
+        if let Some(shared) = &mut self.0 {
+            let shared = Rc::make_mut(shared);
+            shared.1.iter_mut().for_each(edit);
+            shared.0 = facts_of(&shared.1);
+        }
+    }
+}
+
+fn facts_of(nodes: &[TreeNode]) -> NodeFacts {
+    nodes
+        .iter()
+        .fold(NodeFacts::default(), |facts, node| facts.or(node.facts()))
+}
+
+impl FromIterator<TreeNode> for TreeBranchNodes {
+    fn from_iter<I: IntoIterator<Item = TreeNode>>(nodes: I) -> Self {
+        let nodes: Vec<_> = nodes.into_iter().collect();
+        Self((!nodes.is_empty()).then(|| Rc::new((facts_of(&nodes), nodes))))
+    }
+}
+
+impl std::ops::Deref for TreeBranchNodes {
+    type Target = [TreeNode];
+
+    fn deref(&self) -> &[TreeNode] {
+        self.0.as_ref().map_or(&[], |shared| &shared.1)
+    }
+}
+
+impl PartialEq for TreeBranchNodes {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other) || **self == **other
+    }
+}
+
+impl Eq for TreeBranchNodes {}
+
 /// A node in a tree.
+///
+/// Clones share their children. Keep built branches in application state and pass clones to
+/// [`TreeNode::children`], so an update costs what changed instead of the whole tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeNode {
     pub(crate) item: ListItem,
@@ -212,7 +301,7 @@ pub struct TreeNode {
     pub(crate) arrow_style: Option<Style>,
     pub(crate) show_arrow: bool,
     pub(crate) gap_before: u16,
-    pub(crate) children: Vec<TreeNode>,
+    pub(crate) children: TreeBranchNodes,
     pub(crate) expanded: bool,
     pub(crate) expansion_mode: TreeExpansionMode,
 }
@@ -227,7 +316,7 @@ impl TreeNode {
             arrow_style: None,
             show_arrow: true,
             gap_before: 0,
-            children: Vec::new(),
+            children: TreeBranchNodes::default(),
             expanded: false,
             expansion_mode: TreeExpansionMode::Auto,
         }
@@ -358,6 +447,33 @@ impl TreeNode {
     pub fn expansion_mode(mut self, mode: TreeExpansionMode) -> Self {
         self.expansion_mode = mode;
         self
+    }
+
+    pub(crate) fn facts(&self) -> NodeFacts {
+        self.children.facts().or(NodeFacts {
+            expanded: self.expanded,
+            content: self.item.content.is_some() || self.leading.is_some() || self.icon.is_some(),
+            icon: self.icon.is_some(),
+            ids: self.item.id.is_some(),
+        })
+    }
+
+    /// Edit this node and all its descendants.
+    pub(crate) fn edit_all(&mut self, edit: &dyn Fn(&mut TreeNode)) {
+        edit(self);
+        self.children.edit(&|child| child.edit_all(edit));
+    }
+
+    /// Whether both nodes draw the same row when they are equally open.
+    pub(crate) fn same_row(&self, other: &Self) -> bool {
+        self.item == other.item
+            && self.leading == other.leading
+            && self.icon == other.icon
+            && self.arrow_style == other.arrow_style
+            && self.show_arrow == other.show_arrow
+            && self.gap_before == other.gap_before
+            && self.expansion_mode == other.expansion_mode
+            && self.children.is_empty() == other.children.is_empty()
     }
 
     pub(crate) fn is_collapsible(&self) -> bool {

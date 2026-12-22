@@ -3,6 +3,7 @@
 mod component;
 mod guides;
 mod types;
+mod visible;
 
 pub(crate) use component::*;
 pub use guides::{TreeBranch, TreeGuides};
@@ -94,7 +95,13 @@ impl Tree {
 
     /// A tree with multiple top-level nodes and no artificial parent row.
     pub fn forest(roots: impl IntoIterator<Item = TreeNode>) -> Self {
-        let mut tree = Self::new(TreeNode::new("").expanded(true).children(roots));
+        Self::forest_nodes(roots.into_iter().collect())
+    }
+
+    pub(crate) fn forest_nodes(roots: TreeBranchNodes) -> Self {
+        let mut root = TreeNode::new("").expanded(true);
+        root.children = roots;
+        let mut tree = Self::new(root);
         tree.props.forest = true;
         tree
     }
@@ -563,35 +570,11 @@ impl Tree {
 }
 
 impl From<Tree> for Element {
-    fn from(mut tree: Tree) -> Self {
-        // Check the whole source, including descendants behind closed branches.
-        let mut stack = vec![&tree.props.root];
-        let ids = crate::widgets::choice::IdIndex::new(
-            "Tree",
-            std::iter::from_fn(|| {
-                let node = stack.pop()?;
-                stack.extend(node.children.iter().rev());
-                Some(node.item.id.as_ref())
-            }),
-        );
-        if let Some(selected) = &mut tree.props.selected_id {
-            if tree.props.selected.is_some() {
-                crate::debug::internal_log!(
-                    "Tree: both index and ID control supplied, using ID control"
-                );
-            }
-            if selected.as_ref().is_some_and(|id| ids.get(id).is_none()) {
-                *selected = None;
-            }
-            let mut stack = vec![&mut tree.props.root];
-            while let Some(node) = stack.pop() {
-                node.item.disabled |= node
-                    .item
-                    .id
-                    .as_ref()
-                    .is_some_and(|id| ids.get(id).is_none());
-                stack.extend(&mut node.children);
-            }
+    fn from(tree: Tree) -> Self {
+        if tree.props.selected_id.is_some() && tree.props.selected.is_some() {
+            crate::debug::internal_log!(
+                "Tree: both index and ID control supplied, using ID control"
+            );
         }
         crate::child(TreeComponent::new, tree.props)
             .semantic_role(crate::automation::SemanticRole::Tree)
