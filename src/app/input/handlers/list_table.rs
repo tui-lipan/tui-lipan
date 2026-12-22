@@ -47,12 +47,12 @@ pub(crate) fn handle_list_key(tree: &mut NodeTree, id: NodeId, key: KeyEvent) ->
         if let Some(cb) = on_select.as_ref() {
             let node_ref = tree.node(id);
             let inner = node_ref.rect.inner(border_val, padding_val);
-            let page_size = visible_items_for_height(items.as_ref(), offset_val, inner.h)
+            let page_size = visible_items_for_height(&items, offset_val, inner.h)
                 .saturating_sub(1)
                 .max(1);
             if let Some(next) = crate::widgets::List::navigation_target(
                 selected,
-                items.as_ref(),
+                &items,
                 &key,
                 scroll_keys_val,
                 navigation_wrap,

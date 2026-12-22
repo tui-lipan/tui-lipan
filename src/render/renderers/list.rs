@@ -1,5 +1,6 @@
 use crate::render::primitives::{Block, Clear, Paragraph};
 use crate::render::text::{Line, Span, Text as RText};
+use crate::widgets::list::{ListItems, ListRows};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::ContrastPolicy;
@@ -251,9 +252,9 @@ struct ListRowStateStyleInput<'a> {
     active_style: &'a Style,
 }
 
-pub(crate) struct ListRenderParams<'f, 'b, 'a> {
+pub(crate) struct ListRenderParams<'f, 'b, 'a, I: ListRows + ?Sized = ListItems> {
     pub f: &'f mut crate::render::Frame<'b>,
-    pub items: &'a [ListItem],
+    pub items: &'a I,
     pub selected: Option<usize>,
     pub offset: usize,
     pub style: Style,
@@ -638,12 +639,12 @@ fn resolve_list_row_state_style(input: ListRowStateStyleInput<'_>) -> Style {
 }
 
 #[cfg(test)]
-fn render_list(params: ListRenderParams<'_, '_, '_>) {
+fn render_list(params: ListRenderParams<'_, '_, '_, impl ListRows + ?Sized>) {
     render_list_with_columns(params, None)
 }
 
 fn render_list_with_columns(
-    params: ListRenderParams<'_, '_, '_>,
+    params: ListRenderParams<'_, '_, '_, impl ListRows + ?Sized>,
     columns: Option<crate::widgets::list::ListColumns>,
 ) {
     let ListRenderParams {
@@ -933,7 +934,7 @@ fn render_list_with_columns(
     ) as usize;
 
     // Render items
-    for (idx, item) in items.iter().enumerate().take(end_index).skip(start_index) {
+    for (idx, item) in (start_index..end_index).zip(items.iter_from(start_index)) {
         let item_height = crate::widgets::list::utils::list_item_height(item);
         let remaining_item_lines = item_area_lines.saturating_sub(used_item_lines);
         let render_lines = item_height.min(remaining_item_lines);

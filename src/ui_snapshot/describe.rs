@@ -3,7 +3,6 @@ use crate::core::node::{Node, NodeId, NodeKind, NodeTree};
 use crate::style::Span;
 use crate::style::text::RichText;
 use crate::widgets::CheckboxState;
-use crate::widgets::list::ListItem;
 
 use super::kind::UiWidgetKind;
 use super::options::UiSnapshotOptions;
@@ -263,7 +262,7 @@ fn rich_text_plain(text: Option<&RichText>) -> Option<String> {
         .map(|t| t.plain_content().into_owned())
 }
 
-fn collect_list_labels(items: &[ListItem], max: usize) -> Vec<String> {
+fn collect_list_labels(items: &crate::widgets::list::ListItems, max: usize) -> Vec<String> {
     items
         .iter()
         .take(max)

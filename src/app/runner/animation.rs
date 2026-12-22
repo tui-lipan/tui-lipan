@@ -107,7 +107,8 @@ fn advance_list_spinners(
     next_tick: &mut usize,
 ) -> bool {
     let mut changed = false;
-    for item in std::rc::Rc::make_mut(&mut node.items) {
+    for index in node.items.spinner_rows() {
+        let item = node.items.get_mut(index);
         changed |= advance_list_spinner(
             item.status.as_mut().and_then(|s| s.spinner_mut()),
             tick,

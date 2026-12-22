@@ -1,4 +1,3 @@
-use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::callback::{Callback, KeyHandler};
@@ -8,12 +7,12 @@ use crate::core::node::{ScrollbarZone, ScrollbarZonesParams, WidgetNode, compute
 use crate::style::{
     BorderStyle, Padding, Rect, ScrollbarVariant, Style, StyleSlot, Theme, ThemeRole,
 };
-use crate::widgets::list::{ListEvent, ListHoverEvent, ListItem, ListSymbolPosition};
+use crate::widgets::list::{ListEvent, ListHoverEvent, ListRows, ListSymbolPosition};
 /// A realized list node.
 #[derive(Clone)]
 pub struct ListNode {
     pub(crate) composed_row: Option<super::ComposedTextRow>,
-    pub items: Rc<[ListItem]>,
+    pub(crate) items: super::ListItems,
     pub selected: Option<usize>,
     pub scroll_keys: crate::widgets::ScrollKeymap,
     pub scroll_wheel: bool,
@@ -85,6 +84,9 @@ pub struct ListNode {
 impl ListNode {
     /// Smallest requested animation interval among animated per-row effects, if any.
     pub(crate) fn animated_effect_interval(&self) -> Option<std::time::Duration> {
+        if !self.items.facts().effects {
+            return None;
+        }
         crate::style::effects_animation_interval(
             self.items.iter().flat_map(|item| item.effects.iter()),
         )
@@ -156,7 +158,7 @@ impl ListNode {
             return None;
         }
         let mut rel_y = usize::from(top);
-        for item in &self.items[start..index] {
+        for item in self.items.iter_from(start).take(index - start) {
             rel_y = rel_y.saturating_add(super::utils::list_item_height(item));
         }
         if rel_y >= inner.h as usize {

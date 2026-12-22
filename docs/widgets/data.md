@@ -1207,7 +1207,7 @@ snapshot, mode change or broader query starts a fresh search.
 | Prop | Type | Description |
 |------|------|-------------|
 | `entries_arc` | `Arc<[LogEntry]>` | Shared replacement slice |
-| `buffer` | `&LogBuffer` | Snapshot with stream identity for incremental updates |
+| `buffer` | `&LogBuffer` | Shared entries with stream identity for incremental updates |
 | `filter` | `impl Into<Arc<str>>` | Search query, empty by default |
 | `match_style` / `extend_match_style` / `inherit_match_style` | `Style` / `Style` / `()` | Replace, extend or inherit effective selection styling for search hits |
 | `filter_mode` | `LogFilterMode` | `Fuzzy`, `Substring`, `Exact` |
@@ -1244,15 +1244,17 @@ LogView::new()
 ### Streaming and events
 
 Call `buffer(&logs)` on each render. A fixed query examines only newly retained
-entries, discards evicted matches and rebases source indices. Filtering runs in a
-keyed command. If the stream advances during a query, the next batch catches up.
-Unchanged snapshots share one allocation. Creating a snapshot after a write
-copies the retained entries into a contiguous slice. The backing list also uses
-a contiguous row slice, so updates can copy retained items.
+entries and discards evicted matches. Filtering runs in a keyed command. If the
+stream advances during a query, the next batch catches up.
 
-`LogBuffer::set_paused(true)` freezes the shared snapshot while the bounded ring
+The buffer, the view and its rows share unchanged entries in blocks, so an
+append costs the same in a long log as in a short one. `LogBuffer::snapshot()`
+copies the visible entries into one slice and reuses it until they change. Call
+it when you need a slice, not on each render.
+
+`LogBuffer::set_paused(true)` freezes the visible entries while the bounded ring
 continues rolling. Resume to see the newest retained rows. Clearing empties both
-slices and keeps the pause setting. `LogView::paused(true)` only stops following.
+and keeps the pause setting. `LogView::paused(true)` only stops following.
 Try pausing and appending in `cargo run --example log_viewer`.
 
 Selection, activation and context menus report the displayed `LogViewEvent`
