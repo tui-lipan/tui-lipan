@@ -1,5 +1,12 @@
 //! Utility functions.
 
+/// A process-wide number for each new stream or query, so stale results are recognizable.
+pub(crate) fn next_generation() -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) mod arena;
 pub(crate) mod atomic_file;
 /// Braille glyph and sub-cell drawing helpers.

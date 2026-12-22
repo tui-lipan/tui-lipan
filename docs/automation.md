@@ -29,6 +29,10 @@ for visible and active items only. Scroll the table with
 An offscreen selected row or cursor cell can remain discoverable with
 `in_view == false`.
 
+Tables with [rows on demand](widgets/data.md#rows-on-demand) always use this
+window. A row that is still loading has `busy == true`, no actions and the
+cells of its placeholder.
+
 In either projection, `SemanticNode::table` exposes logical row and column
 counts, zero-based indices, application IDs when supplied and the sort
 direction on a sorted header. A unique `ItemId` preserves the corresponding

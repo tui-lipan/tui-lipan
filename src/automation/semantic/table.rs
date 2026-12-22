@@ -57,6 +57,8 @@ pub(super) fn project(
     let layout = table.geometry(node.rect, parent_border_x);
     let cursor = table.grid.cursor();
     let mut output = Vec::new();
+    // A collection that loads on demand can be too large to describe in full.
+    let windowed = windowed || table.rows.is_paged();
     let mut append = |index: Option<usize>, row: &crate::TableRow, bounds: Rect| {
         let header = index.is_none();
         let row_clip = clip.intersection(if header { &layout.header } else { &layout.body });
@@ -184,6 +186,7 @@ pub(super) fn project(
             overlay_order,
             cells,
         );
+        projected.busy = index.is_some_and(|index| table.rows.get(index).is_none());
         projected.table = Some(Box::new(info));
         output.push(projected);
     };
@@ -198,9 +201,9 @@ pub(super) fn project(
         }
         if !emitted
             && let Some(i) = table.selected
-            && let Some(row) = table.rows.get(i)
+            && i < table.rows.len()
         {
-            append(Some(i), row, Rect::default());
+            append(Some(i), table.rows.at(i), Rect::default());
         }
     } else {
         for (i, row, bounds) in layout.rows(table) {

@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+
+use crate::utils::next_generation;
 
 /// Severity level for a log line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -72,11 +73,6 @@ pub struct LogEntryId {
     pub generation: usize,
     /// Zero-based entry number within the stream.
     pub number: u64,
-}
-
-fn next_generation() -> usize {
-    static NEXT: AtomicUsize = AtomicUsize::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 #[derive(Clone, Debug, Default)]

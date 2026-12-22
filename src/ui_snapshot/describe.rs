@@ -142,9 +142,13 @@ fn describe_node(
             if total > 0 {
                 let labels = table
                     .rows
-                    .iter()
+                    .iter_from(if table.rows.is_paged() {
+                        table.offset
+                    } else {
+                        0
+                    })
                     .take(options.max_list_items)
-                    .map(table_row_label)
+                    .map(|(_, row)| table_row_label(row))
                     .collect();
                 desc.item_labels = Some(labels);
                 desc.total_items = Some(total);

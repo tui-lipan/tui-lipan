@@ -116,10 +116,10 @@ pub use crate::widgets::{
     Scrollbar, SearchEvent, SearchItem, SearchPalette, Select, SequenceDiagram, SequenceMessage,
     Slider, Spacer, Sparkline, SparklineVariant, Spinner, SpinnerSpeed, SpinnerStyle, Splitter,
     SplitterResizeEvent, StateDiagram, StatusBar, Tab, Table, TableCell, TableCellEvent,
-    TableColumn, TableEvent, TableHeaderEvent, TableResizeEvent, TableRow, TableRowEvent,
-    TableSort, TableSortDirection, Tabs, TabsEvent, Text, TextArea, TextAreaEvent,
-    TextAreaLineNumberMode, ThemeProvider, TimePicker, Toast, Tooltip, TooltipConfig, Tree,
-    TreeEvent, TreeExpansionMode, TreeNode, TreeToggleEvent, VStack, ZStack,
+    TableColumn, TableEvent, TableHeaderEvent, TablePageRequest, TablePages, TableResizeEvent,
+    TableRow, TableRowEvent, TableSort, TableSortDirection, Tabs, TabsEvent, Text, TextArea,
+    TextAreaEvent, TextAreaLineNumberMode, ThemeProvider, TimePicker, Toast, Tooltip,
+    TooltipConfig, Tree, TreeEvent, TreeExpansionMode, TreeNode, TreeToggleEvent, VStack, ZStack,
 };
 pub use crate::widgets::{Choice, RadioEvent, SelectEvent};
 

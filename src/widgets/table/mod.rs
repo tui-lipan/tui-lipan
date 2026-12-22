@@ -237,7 +237,7 @@ pub(crate) fn table_header_reserved_height(
 }
 
 pub(crate) fn row_index_at_visual_offset(
-    rows: &[TableRow],
+    rows: &TableRows,
     offset: usize,
     visual_y: u16,
     row_gap: u16,
@@ -247,7 +247,7 @@ pub(crate) fn row_index_at_visual_offset(
     }
 
     let mut remaining = visual_y;
-    for (index, row) in rows.iter().enumerate().skip(offset) {
+    for (index, row) in rows.iter_from(offset) {
         let row_h = resolved_row_total_height(row).max(1);
         if remaining < row_h {
             return (remaining < resolved_row_height(row)).then_some(index);
@@ -266,7 +266,7 @@ pub(crate) fn row_index_at_visual_offset(
 }
 
 pub(crate) fn visible_rows_for_height(
-    rows: &[TableRow],
+    rows: &TableRows,
     offset: usize,
     available_height: u16,
     row_gap: u16,
@@ -277,7 +277,7 @@ pub(crate) fn visible_rows_for_height(
 
     let mut remaining = available_height;
     let mut count = 0usize;
-    for row in rows.iter().skip(offset) {
+    for (_, row) in rows.iter_from(offset) {
         let height = resolved_row_height(row);
         if height > remaining {
             break;
@@ -322,7 +322,9 @@ pub enum ColumnWidth {
 #[derive(Clone)]
 pub struct Table {
     pub(crate) grid: grid::Grid,
-    pub(crate) rows: Arc<[TableRow]>,
+    pub(crate) rows: TableRows,
+    pub(crate) placeholder: Option<TableRow>,
+    pub(crate) on_load: Option<Callback<TablePageRequest>>,
     pub(crate) header: Option<TableRow>,
     pub(crate) widths: Vec<ColumnWidth>,
     pub(crate) column_styles: Vec<Style>,
@@ -386,7 +388,9 @@ impl Default for Table {
     fn default() -> Self {
         Self {
             grid: grid::Grid::default(),
-            rows: Arc::new([]),
+            rows: TableRows::default(),
+            placeholder: None,
+            on_load: None,
             header: None,
             widths: Vec::new(),
             column_styles: Vec::new(),
@@ -447,19 +451,45 @@ impl Table {
 
     /// Set table rows.
     pub fn rows(mut self, rows: impl IntoIterator<Item = impl Into<TableRow>>) -> Self {
-        self.rows = rows.into_iter().map(Into::into).collect::<Vec<_>>().into();
+        self.rows = TableRows::Memory(rows.into_iter().map(Into::into).collect());
         self
     }
 
     /// Set rows from a shared slice.
     pub fn rows_arc(mut self, rows: Arc<[TableRow]>) -> Self {
-        self.rows = rows;
+        self.rows = TableRows::Memory(rows);
+        self
+    }
+
+    /// Show rows that load as they scroll into view, in place of [`rows`](Self::rows).
+    ///
+    /// Handle [`on_load`](Self::on_load) to fetch them. Columns without an explicit width share
+    /// the space equally, so a page that arrives cannot move them.
+    pub fn pages(mut self, pages: &TablePages) -> Self {
+        self.rows = TableRows::from(pages);
+        self
+    }
+
+    /// Fetch rows for a [`TablePages`] cache. Answer every request with [`TablePages::insert`]
+    /// or [`TablePages::fail`].
+    pub fn on_load(mut self, cb: Callback<TablePageRequest>) -> Self {
+        self.on_load = Some(cb);
+        self
+    }
+
+    /// Row to draw in place of one that is still loading, blank by default. Give it the usual
+    /// row height so that loading does not move the rows below.
+    pub fn placeholder(mut self, row: impl Into<TableRow>) -> Self {
+        self.placeholder = Some(row.into());
         self
     }
 
     /// Add a row.
     pub fn row(mut self, row: impl Into<TableRow>) -> Self {
-        let mut rows = self.rows.to_vec();
+        let mut rows = match self.rows {
+            TableRows::Memory(rows) => rows.to_vec(),
+            TableRows::Paged(_) => Vec::new(),
+        };
         rows.push(row.into());
         self.rows = rows.into();
         self
@@ -481,11 +511,7 @@ impl Table {
 
     /// Set base style for all rows.
     pub fn row_style(mut self, style: Style) -> Self {
-        let mut rows = self.rows.to_vec();
-        for row in &mut rows {
-            row.style = row.style.patch(style);
-        }
-        self.rows = rows.into();
+        self.rows.patch_style(style);
         self
     }
 
@@ -870,6 +896,16 @@ impl Table {
     }
 }
 
+impl Table {
+    /// Rows that may size the table. Paged rows never do, or loading would move the layout.
+    fn memory_rows(&self) -> impl Iterator<Item = &TableRow> {
+        self.rows
+            .loaded()
+            .filter(|_| !self.rows.is_paged())
+            .map(|(_, row)| row)
+    }
+}
+
 impl From<Table> for Element {
     fn from(value: Table) -> Self {
         Element::new(ElementKind::Table(Box::new(value)))
@@ -897,7 +933,8 @@ impl crate::layout::hash::LayoutHash for Table {
                 resolved_row_height(header).hash(hasher);
                 header.bottom_margin.hash(hasher);
             }
-            for row in self.rows.iter() {
+            let placeholder = self.placeholder.iter().filter(|_| self.rows.is_paged());
+            for row in self.memory_rows().chain(placeholder) {
                 resolved_row_height(row).hash(hasher);
                 row.bottom_margin.hash(hasher);
             }
@@ -921,7 +958,7 @@ impl crate::layout::hash::LayoutHash for Table {
         if let Some(header) = &self.header {
             header.effects.hash(hasher);
         }
-        for row in self.rows.iter() {
+        for (_, row) in self.rows.loaded() {
             row.effects.hash(hasher);
         }
         self.selected.hash(hasher);
@@ -937,6 +974,9 @@ pub use grid::{
 };
 mod layout;
 mod node;
+mod pages;
+pub(crate) use pages::TableRows;
+pub use pages::{TablePageRequest, TablePages};
 mod reconcile;
 mod shared;
 
@@ -957,6 +997,6 @@ mod arc_setter_tests {
     fn rows_arc_preserves_shared_slice() {
         let rows: Arc<[TableRow]> = Arc::from([TableRow::new(vec!["a", "b"])]);
         let table = Table::new().rows_arc(Arc::clone(&rows));
-        assert!(Arc::ptr_eq(&table.rows, &rows));
+        assert!(table.rows.same(&super::TableRows::Memory(rows)));
     }
 }

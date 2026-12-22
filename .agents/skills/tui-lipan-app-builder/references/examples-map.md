@@ -15,6 +15,7 @@ Check each example’s required features in the framework’s `Cargo.toml` or `d
 
 - See `examples/on_call.rs` for a live queue with filtering, sorting, diagram inspection and editing.
 - See `examples/table_grid.rs` for controlled sort, pinned columns, resizing and an anchored cell editor.
+- See `examples/table_pages.rs` for rows fetched on demand from a slow source.
 - See `examples/choice_identity.rs` for stable IDs, disabled choices and a separate highlight.
 - See `examples/keyboard_workspace.rs` for keyboard drag, resize and shortcut capture.
 - See `examples/custom_widget.rs` for a measured cell painter with focus, mouse and keyboard events.

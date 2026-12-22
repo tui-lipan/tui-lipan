@@ -380,6 +380,7 @@ pub(crate) fn render_table(
             Style::default()
         }
         .patch(row.style)
+        .patch(table.rows.paint_style())
         .patch(row_styles.get(idx).copied().unwrap_or_default());
         let row_base_style = finalize_style(
             resolve_table_state_style(

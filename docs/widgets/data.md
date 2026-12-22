@@ -367,6 +367,9 @@ Structured data with rows, columns, and optional scrollbar.
 |------|------|-------------|
 | `header` | `TableRow` | Column header row |
 | `rows` | `Arc<[TableRow]>` / `rows_arc` | Data rows (`rows(...)` collects into `Arc`; prefer `rows_arc` when sharing) |
+| `pages` | `&TablePages` | Rows that [load on demand](#rows-on-demand), in place of `rows` |
+| `on_load` | `Callback<TablePageRequest>` | Fetch rows for `pages` |
+| `placeholder` | `TableRow` | Drawn while a row loads, blank by default |
 | `widths` | `Vec<ColumnWidth>` | Column widths |
 | `selected` | `Option<usize>` | Selected row index |
 | `selected_id` | `impl Into<Option<ItemId>>` | Controlled row identity, including an explicit empty selection |
@@ -458,6 +461,53 @@ width. Store `ColumnWidth::Fixed(event.width)` on that column to accept it.
 Run `cargo run --example table_grid` for a [working editor](../../examples/table_grid.rs).
 It anchors a focus-capturing `Popover` to the current cell, validates a draft
 in an `Input` and restores table focus on save or cancel.
+
+### Rows on demand
+
+Keep a `TablePages` cache in component state to browse a collection that is too
+large to load. The table requests the rows in view plus one screen on each side.
+
+```rust
+Table::new()
+    .columns([TableColumn::new("id", "ID"), TableColumn::new("name", "Name")])
+    .pages(&ctx.state.pages)
+    .on_load(ctx.link().callback(Msg::Load))
+```
+
+```rust
+Msg::Load(request) => {
+    return Update::command_only(ctx.link().command(move |link| {
+        let (total, rows) = query(request.rows()); // LIMIT and OFFSET
+        link.send(Msg::Loaded(request, total, rows));
+    }));
+}
+Msg::Loaded(request, total, rows) => {
+    ctx.state.pages.insert(&request, total, rows);
+}
+```
+
+Answer every request with `insert` or `fail`. The table keeps at most two open,
+so a long scrollbar drag skips the pages it passes. Failed rows keep their
+placeholder until you call `retry`.
+
+| `TablePages` method | Use |
+|------|-------------|
+| `page_size(rows)` / `max_pages(pages)` | Bound memory. Defaults: 128 rows and 16 pages. Pages around the viewport always stay |
+| `reset(len)` | Start a new query and ignore late results. Pass `None` for a new filter, or the current `len()` to keep the scroll position across a sort |
+| `locate(id, index)` | Say where a record is after a sort, or `None` if it was deleted |
+| `set_row(index, row)` | Replace a loaded row after an edit |
+| `is_loading()` / `has_failed()` | Show progress or offer a retry |
+
+Give rows an ID and use `selected_id` to keep the selection on its record. It
+survives scrolling away from the loaded page. After `reset`, the selection
+returns when its row loads, or straight away if you call `locate`. An editor
+[anchored to the cell](overlays.md#popover) hides in the meantime and stays open.
+
+Moving onto a missing row scrolls there and calls `on_select` once it loads.
+Columns without a width share the space equally, and `placeholder` rows should
+match the height of real ones, so arriving rows don't shift the layout.
+
+Run `cargo run --example table_pages` to [scroll a million rows](../../examples/table_pages.rs).
 
 ### Column Widths
 

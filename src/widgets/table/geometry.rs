@@ -180,20 +180,15 @@ impl TableGeometry {
         table: &'a TableNode,
     ) -> impl Iterator<Item = (usize, &'a TableRow, Rect)> + use<'a> {
         let mut bounds = self.body;
-        table
-            .rows
-            .iter()
-            .enumerate()
-            .skip(table.offset)
-            .map(move |(i, row)| {
-                bounds.h = resolved_row_height(row);
-                let current = bounds;
-                bounds.y = bounds
-                    .y
-                    .saturating_add_unsigned(resolved_row_total_height(row))
-                    .saturating_add_unsigned(table.row_gap);
-                (i, row, current)
-            })
+        table.rows.iter_from(table.offset).map(move |(i, row)| {
+            bounds.h = resolved_row_height(row);
+            let current = bounds;
+            bounds.y = bounds
+                .y
+                .saturating_add_unsigned(resolved_row_total_height(row))
+                .saturating_add_unsigned(table.row_gap);
+            (i, row, current)
+        })
     }
     pub fn visible_rows<'a>(
         &self,
@@ -243,10 +238,10 @@ impl TableNode {
         }
         let indicators = self.show_scroll_indicators;
         let mut start = end.min(self.rows.len() - 1);
-        let mut used = usize::from(resolved_row_height(&self.rows[start]));
+        let mut used = usize::from(resolved_row_height(self.rows.at(start)));
         let bottom = usize::from(indicators && start + 1 < self.rows.len() && height > 2);
         while start > 0 {
-            let previous = &self.rows[start - 1];
+            let previous = self.rows.at(start - 1);
             let next =
                 used + usize::from(resolved_row_total_height(previous)) + usize::from(self.row_gap);
             let top = usize::from(indicators && start > 1 && height > 1);
@@ -291,5 +286,113 @@ impl TableNode {
         } else {
             0
         };
+        self.rows.request(offset, height, self.on_load.as_ref());
+    }
+
+    /// Move the viewport without moving the selection, and report it.
+    pub(crate) fn scroll_to(&mut self, offset: usize, height: u16) {
+        let old = self.offset;
+        if let Some(awaited) = self.awaiting.take() {
+            self.selected = awaited.previous;
+        }
+        self.update_window(offset, height, None);
+        self.scroll_override = Some(self.offset);
+        if self.offset != old
+            && let Some(cb) = &self.on_scroll_to
+        {
+            cb.emit(self.offset);
+        }
+    }
+
+    /// The nearest row the selection can move to, or the first one that is not loaded yet.
+    pub(crate) fn next_target(
+        &self,
+        start: usize,
+        forward: bool,
+        cell: Option<usize>,
+    ) -> Option<usize> {
+        let valid = |index: &usize| {
+            self.rows.get(*index).is_none_or(|row| {
+                self.row_enabled(*index)
+                    && cell.is_none_or(|column| {
+                        column < row.cells.len() && row.role == super::TableRowRole::Normal
+                    })
+            })
+        };
+        if forward {
+            (start..self.rows.len()).find(valid)
+        } else {
+            (0..=start).rev().find(valid)
+        }
+    }
+
+    /// Move the selection and report it, or wait for the row if it is not loaded.
+    pub(crate) fn select(
+        &mut self,
+        index: usize,
+        forward: bool,
+        column: Option<usize>,
+        rect: Rect,
+        parent_border_x: Option<i16>,
+    ) {
+        if self.rows.get(index).is_none() {
+            let previous = match &self.awaiting {
+                Some(awaited) => awaited.previous,
+                None => self.selected,
+            };
+            self.awaiting = Some(super::node::AwaitedRow {
+                generation: self.rows.generation(),
+                index,
+                forward,
+                column,
+                previous,
+            });
+            self.selected = Some(index);
+            let height = self.body_rect(rect).h;
+            self.update_window(self.offset, height, Some(index));
+            self.scroll_override = None;
+            return;
+        }
+        self.awaiting = None;
+        self.emit_row(index, false);
+        if let Some(column) = column {
+            let bounds = self
+                .geometry(rect, parent_border_x)
+                .visible_cell(self, index, column);
+            self.emit_cell(index, column, bounds, false);
+        }
+        self.scroll_override = None;
+    }
+
+    /// Continue a move that was waiting for its row.
+    pub(crate) fn resume_selection(
+        &mut self,
+        awaited: super::node::AwaitedRow,
+        rect: Rect,
+        parent_border_x: Option<i16>,
+    ) {
+        if awaited.generation != self.rows.generation() || awaited.index >= self.rows.len() {
+            return;
+        }
+        let Some(index) = self.next_target(awaited.index, awaited.forward, awaited.column) else {
+            return;
+        };
+        if self.rows.get(index).is_some() {
+            let (forward, column) = (awaited.forward, awaited.column);
+            self.select(index, forward, column, rect, parent_border_x);
+        } else {
+            self.awaiting = Some(super::node::AwaitedRow { index, ..awaited });
+        }
+        // Show the move now. The application confirms it in its next view.
+        self.selected = Some(index);
+    }
+
+    /// Whether the selected record is in rows that have not arrived.
+    pub(crate) fn selection_is_loading(&self) -> bool {
+        match (&self.grid.selected_id, self.selected) {
+            (Some(Some(id)), _) => self.rows.may_load(id),
+            (None, Some(index)) => index < self.rows.len() && self.rows.get(index).is_none(),
+            _ => false,
+        }
     }
 }

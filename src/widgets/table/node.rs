@@ -9,11 +9,26 @@ use crate::style::{
 };
 use crate::widgets::{ColumnWidth, ScrollKeymap, Table, TableEvent, TableRow};
 
+/// Selection callbacks always describe a loaded row, so a move onto a missing one waits for it.
+#[derive(Clone, Debug)]
+pub(crate) struct AwaitedRow {
+    pub generation: usize,
+    pub index: usize,
+    /// Direction to continue in if the row turns out not to be selectable.
+    pub forward: bool,
+    pub column: Option<usize>,
+    /// Selection to restore if the user scrolls elsewhere first.
+    pub previous: Option<usize>,
+}
+
 /// A table node.
 #[derive(Clone)]
 pub struct TableNode {
     pub(crate) grid: super::grid::Grid,
-    pub rows: Arc<[TableRow]>,
+    pub(crate) rows: super::TableRows,
+    pub(crate) on_load: Option<Callback<super::TablePageRequest>>,
+    /// A row the user moved to that is still loading.
+    pub(crate) awaiting: Option<AwaitedRow>,
     pub header: Option<TableRow>,
     pub widths: Vec<ColumnWidth>,
     /// Cached derived column widths when `widths` does not cover every column.
@@ -81,7 +96,7 @@ impl TableNode {
         crate::style::effects_animation_interval(
             self.header
                 .iter()
-                .chain(self.rows.iter())
+                .chain(self.rows.loaded().map(|(_, row)| row))
                 .flat_map(|row| row.effects.iter()),
         )
     }
@@ -94,10 +109,15 @@ impl TableNode {
         mut value: Table,
         resolved_widths: Option<Vec<ColumnWidth>>,
     ) -> Self {
+        if let Some(row) = value.placeholder {
+            value.rows.set_placeholder(std::rc::Rc::new(row));
+        }
         let selected = value.grid.resolve(&value.rows, value.selected);
         Self {
             grid: value.grid,
             rows: value.rows,
+            on_load: value.on_load,
+            awaiting: None,
             header: value.header,
             widths: value.widths,
             resolved_widths,
@@ -200,7 +220,7 @@ impl TableNode {
         parent_border_x: Option<i16>,
     ) -> Option<usize> {
         let index = self.geometry(rect, parent_border_x).row_at(self, x, y)?;
-        (self.rows[index].role == super::TableRowRole::Normal).then_some(index)
+        (self.rows.at(index).role == super::TableRowRole::Normal).then_some(index)
     }
 }
 
@@ -250,7 +270,7 @@ impl WidgetNode for TableNode {
             return Some(crate::PointerShape::Pointer);
         }
         let index = geometry.row_at(self, x, y)?;
-        (self.rows[index].role == super::TableRowRole::Normal
+        (self.rows.at(index).role == super::TableRowRole::Normal
             && (self.can_select() || self.can_activate() || self.on_click.is_some()))
         .then_some(crate::PointerShape::Pointer)
     }
