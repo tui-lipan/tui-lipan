@@ -72,16 +72,16 @@ codegen-units = 16
 # ─── Required ────────────────────────────────────────────────────────────────
 
 [dependencies]
-lipan-match = "0.1.0"
+lipan-match = "0.1.1"
 lipan-render = "=0.1.2"
 lipan-diff = { version = "0.1.3", optional = true }
-lipan-syntax = { version = "0.2.0", optional = true }
+lipan-syntax = { version = "0.2.1", optional = true }
 lipan-vt = { version = "=0.2.1", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 tempfile = { version = "3.27.0", optional = true }
 
 unicode-width = "0.2.3"
-unicode-segmentation = "1.10"
+unicode-segmentation = "1.14"
 web-time = "1.1"
 
 regex-lite = { version = "0.1", optional = true }
@@ -93,22 +93,22 @@ bitflags = "2"
 
 base64 = "0.23.1"
 # HMAC-SHA256 of the machine id the drag-and-drop protocol compares across machines.
-sha2 = { version = "0.11.1", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }
 # Program resume tokens (OSC 7577) for terminal hosts.
-getrandom = { version = "0.4.3", optional = true }
-memchr = { version = "2.8.3", optional = true }
+getrandom = { version = "0.4.4", optional = true }
+memchr = { version = "2.8.4", optional = true }
 
-thiserror = "2.0.19"
+thiserror = "2.0.21"
 tracing = { version = "0.1", optional = true, default-features = false, features = ["std"] }
-serde = { version = "1.0.229", optional = true, features = ["derive"] }
-serde_json = { version = "1.0.151", optional = true }
-toml = { version = "1.1.3", optional = true, default-features = false, features = ["parse", "serde", "std"] }
-notify = { version = "8.2.0", optional = true }
+serde = { version = "1.0.230", optional = true, features = ["derive"] }
+serde_json = { version = "1.0.157", optional = true }
+toml = { version = "1.2.3", optional = true, default-features = false, features = ["parse", "serde", "std"] }
+notify = { version = "9.0.1", optional = true }
 
-wasm-bindgen = { version = "0.2.100", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
-js-sys = { version = "0.3.77", optional = true }
-web-sys = { version = "0.3.77", optional = true, features = [
+js-sys = { version = "0.3.107", optional = true }
+web-sys = { version = "0.3.107", optional = true, features = [
     "console",
     "Window",
     "Navigator",
@@ -132,7 +132,7 @@ fontdb = { version = "0.24", optional = true }
 ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std"] }
 ab_glyph_rasterizer = { version = "0.1.10", optional = true }
 png = { version = "0.18", optional = true }
-qrcode = { version = "0.14.1", optional = true, default-features = false }
+qrcode = { version = "0.15.0", optional = true, default-features = false }
 pulldown-cmark = { version = "0.13", optional = true, default-features = false }
 # Kitty graphics `o=z` payloads. Keep miniz explicit: Ghostty 1.3.1's Zig DEFLATE reader crashes
 # on valid streams emitted by zlib-rs.
@@ -147,13 +147,13 @@ simd-adler32 = { version = "0.3.10", optional = true }
 # a prefix test, which is why this is a dependency rather than a helper.
 dunce = "1.0.5"
 unicode-normalization = "0.1.26"
-windows-sys = { version = "0.61", features = ["Win32_System_Console"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_System_Console"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-syntect = { version = "5.2", optional = true, default-features = false, features = ["default-syntaxes", "default-themes", "plist-load", "regex-onig"] }
-two-face = { version = "0.5.1", optional = true, default-features = false, features = ["syntect-onig"] }
+syntect = { version = "5.3", optional = true, default-features = false, features = ["default-syntaxes", "default-themes", "plist-load", "regex-onig"] }
+two-face = { version = "0.5.3", optional = true, default-features = false, features = ["syntect-onig"] }
 libc = "0.2"
-lipan-pty = { version = "0.2.0", optional = true }
+lipan-pty = { version = "0.2.1", optional = true }
 
 [target.'cfg(all(not(unix), not(target_arch = "wasm32")))'.dependencies]
 crossterm = { version = "0.29", default-features = false, features = ["windows", "events", "bracketed-paste"] }
@@ -166,18 +166,18 @@ crossterm = { version = "0.29", default-features = false, features = ["events", 
 signal-hook = { version = "0.4", default-features = false }
 
 [target.'cfg(all(target_os = "linux", not(target_arch = "wasm32")))'.dependencies]
-arboard = { version = "3.6.1", default-features = false, optional = true }
-rustix = { version = "1.1.6", features = ["fs"], optional = true }
-wayland-client = { version = "0.31.11", optional = true }
-wayland-protocols = { version = "0.32.9", features = ["client", "staging"], optional = true }
-wayland-protocols-wlr = { version = "0.3.9", features = ["client"], optional = true }
+arboard = { version = "3.7.0", default-features = false, optional = true }
+rustix = { version = "1.1.7", features = ["fs"], optional = true }
+wayland-client = { version = "0.31.15", optional = true }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"], optional = true }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"], optional = true }
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-syntect = { version = "5.2", optional = true, default-features = false, features = ["default-syntaxes", "default-themes", "plist-load", "regex-fancy"] }
-two-face = { version = "0.5.1", optional = true, default-features = false, features = ["syntect-fancy"] }
+syntect = { version = "5.3", optional = true, default-features = false, features = ["default-syntaxes", "default-themes", "plist-load", "regex-fancy"] }
+two-face = { version = "0.5.3", optional = true, default-features = false, features = ["syntect-fancy"] }
 
 # ─── Features ────────────────────────────────────────────────────────────────
 
@@ -225,9 +225,9 @@ web = [
 criterion = "0.8"
 # Also a feature dependency of `terminal-images`; tests need it with any feature set.
 tempfile = "3.27.0"
-serde_json = "1.0.151"
-serde = { version = "1.0.229", features = ["derive"] }
-toml = { version = "1.1.3", default-features = false, features = ["parse", "serde", "std"] }
+serde_json = "1.0.157"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 
 # ─── Examples ────────────────────────────────────────────────────────────────
 
