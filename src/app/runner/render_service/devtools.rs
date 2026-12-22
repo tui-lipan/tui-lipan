@@ -66,6 +66,12 @@ impl<C: Component> AppRunner<C> {
         reconcile_duration: std::time::Duration,
         draw_duration: std::time::Duration,
     ) {
+        if !self.devtools_metrics_suppressed && !self.devtools_input_frame {
+            self.trace_frame(
+                reconcile_duration,
+                (!self.skip_draw).then_some(draw_duration),
+            );
+        }
         // A reconcile held back from the screen while more input is queued is not a frame.
         // What it gathered stays pending for the frame that is drawn.
         if self.skip_draw {
@@ -274,6 +280,11 @@ impl<C: Component> AppRunner<C> {
             .into_iter()
             .flatten()
             .collect();
+        if self.highlight() != self.painted_highlight.get() {
+            self.draw_current_tree(screen, DrawMode::LayoutOnly)?;
+            screen.sync_mouse_motion(self)?;
+            return Ok(());
+        }
         match self.plan_area_damage(&areas, frame_area) {
             Ok(plan) => screen.draw_rows(self, &plan)?,
             Err(super::row_damage::DamageRejection::NothingVisible) => {}

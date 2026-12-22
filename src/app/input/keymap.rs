@@ -50,6 +50,8 @@ pub enum Action {
     FocusPrev,
     /// Toggle DevTools visibility.
     ToggleDevTools,
+    /// Pick a widget to inspect in DevTools.
+    InspectWidget,
 
     // Navigation
     MoveLeft,
@@ -146,7 +148,7 @@ macro_rules! bindable_actions {
             }
 
             /// The bindable action this runs as, if it is one.
-            fn framework_action(self) -> Option<FrameworkAction> {
+            pub(crate) fn framework_action(self) -> Option<FrameworkAction> {
                 match self {
                     $(Self::$variant => Some(FrameworkAction::$variant),)+
                     Self::InsertChar(_) | Self::None => None,
@@ -169,6 +171,8 @@ bindable_actions! {
     /// Toggle DevTools visibility.
     ToggleDevTools = "toggle_devtools" | "devtools_toggle" | "devtools" | "toggle_dev_tools"
         | "toggle_debug" | "debug_toggle";
+    /// Pick a widget to inspect in DevTools, opening the panel if needed.
+    InspectWidget = "inspect_widget" | "inspect" | "pick_widget";
     /// Copy the selection to the clipboard.
     Copy = "copy";
     /// Cut the selection to the clipboard.
@@ -369,6 +373,7 @@ impl Action {
                     | Self::FocusNext
                     | Self::FocusPrev
                     | Self::ToggleDevTools
+                    | Self::InspectWidget
                     | Self::InsertChar(_)
                     | Self::None
             )
@@ -844,6 +849,7 @@ fn default_bindings(config: &KeymapConfig) -> Vec<Binding> {
 
     // --- DevTools ---
     bind("f12", Action::ToggleDevTools);
+    bind("shift-f12", Action::InspectWidget);
 
     bindings
 }

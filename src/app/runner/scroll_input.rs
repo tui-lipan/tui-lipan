@@ -334,6 +334,9 @@ impl<C: Component> AppRunner<C> {
             }
             CoalescedPointer::Ignored => return Ok(false),
         };
+        if self.pick_mouse(mouse) {
+            return Ok(false);
+        }
         let mut raw_x = 0.0_f64;
         let mut raw_y = 0.0_f64;
         let (dx0, dy0) = self.scroll_delta_cells(scroll.delta);

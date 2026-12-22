@@ -103,6 +103,8 @@ fn root_active_theme_for_extra_root(default_theme: &Theme, root: &Element) -> Th
 #[derive(Debug, Default)]
 pub(crate) struct BubbleKeyResult {
     pub(crate) handled: bool,
+    /// The component that consumed the key.
+    pub(crate) handled_by: Option<ScopeId>,
     // A handler can request a refresh even when the key continues to its parent.
     pub(crate) updates: smallvec::SmallVec<[(ScopeId, UpdateLevel); 2]>,
 }
@@ -289,6 +291,8 @@ where
                 if accepting_messages.get() {
                     #[cfg(all(unix, feature = "mcp"))]
                     let msg = crate::automation::mcp::tag_message(runtime_id, msg);
+                    #[cfg(feature = "devtools")]
+                    let msg = crate::devtools::trace::tag_message(msg);
                     queue.borrow_mut().push_back((scope, msg));
                     if wake_on_dispatch.get() {
                         wake.notify();
@@ -961,6 +965,7 @@ where
                 result.updates.push((cur, level));
             }
             result.handled = handled;
+            result.handled_by = handled.then_some(cur);
 
             if handled || cur == ScopeId(1) {
                 break;

@@ -996,7 +996,10 @@ impl<C: Component> AppRunner<C> {
         );
         self.notify_focus_change();
         #[cfg(feature = "devtools")]
-        self.update_devtools_focus_metrics();
+        {
+            self.update_devtools_focus_metrics();
+            self.refresh_inspection();
+        }
         self.mouse.hovered = self.mouse.hovered.filter(|id| self.core.tree.is_valid(*id));
         self.refresh_active_selection_drag_from_last_pointer();
         self.refresh_hover_from_last_mouse();
@@ -1220,6 +1223,8 @@ impl<C: Component> AppRunner<C> {
         self.emit_terminal_focus_change();
         #[cfg(not(feature = "terminal"))]
         self.core.tree.refresh_live_texts();
+        #[cfg(feature = "devtools")]
+        self.painted_highlight.set(None);
         screen.draw_tree(self, draw_mode)
     }
 
@@ -1229,6 +1234,11 @@ impl<C: Component> AppRunner<C> {
     /// would disturb, so a tree with images is left out.
     #[cfg(test)]
     fn assert_frame_is_a_full_paint(&self) {
+        // An inspector outline just switched off is erased by the panel refresh behind this paint.
+        #[cfg(feature = "devtools")]
+        if self.highlight() != self.painted_highlight.get() {
+            return;
+        }
         let has_images = self.core.tree.iter().any(|node| match &node.kind {
             #[cfg(feature = "terminal-images")]
             NodeKind::Terminal(terminal) => !terminal.images.is_empty(),
@@ -1548,7 +1558,12 @@ impl<C: Component> AppRunner<C> {
         let _host_palette_scope =
             crate::render::common::push_render_host_palette(self.core.ctx.host_terminal_colors());
         // Inspector outline, so what a client highlights is what the operator sees.
-        let _highlight_scope = crate::render::common::push_render_highlight(self.highlight());
+        let highlight = self.highlight();
+        #[cfg(feature = "devtools")]
+        if highlight.is_some() {
+            self.painted_highlight.set(highlight);
+        }
+        let _highlight_scope = crate::render::common::push_render_highlight(highlight);
 
         f(&ctx)
     }

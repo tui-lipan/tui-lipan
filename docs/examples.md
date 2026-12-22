@@ -390,6 +390,7 @@ cargo run --example theme_hot_reload --features theme-reload
 | Example | Description |
 |---------|-------------|
 | `devtools` | Minimal app that emits periodic `debug_log!` lines for the DevTools logs tab |
+| `inspector` | Clipped table, modal and slow command to pick apart with the DevTools inspector (`Shift+F12`) |
 
 ```bash
 cargo run --example devtools --features devtools

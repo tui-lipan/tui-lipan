@@ -190,6 +190,7 @@ pub(super) fn dispatch_text_area_vim_normal_key(
         | Action::Quit
         | Action::DismissOverlay
         | Action::ToggleDevTools
+        | Action::InspectWidget
         | Action::InsertNewline => return VimKeyOutcome::Unhandled,
         Action::MoveLeft => {
             return vim_repeat_motion(editor, state, false, |editor| editor.move_left());
@@ -305,6 +306,7 @@ pub(super) fn dispatch_text_area_vim_visual_key(
         | Action::Quit
         | Action::DismissOverlay
         | Action::ToggleDevTools
+        | Action::InspectWidget
         | Action::InsertNewline => return VimKeyOutcome::Unhandled,
         Action::MoveLeft | Action::SelectLeft => {
             return vim_visual_repeat_motion(editor, state, false, |editor| {
@@ -414,6 +416,7 @@ pub(super) fn dispatch_text_area_vim_visual_line_key(
         | Action::Quit
         | Action::DismissOverlay
         | Action::ToggleDevTools
+        | Action::InspectWidget
         | Action::InsertNewline => return VimKeyOutcome::Unhandled,
         Action::MoveLeft | Action::SelectLeft => {
             return vim_visual_line_repeat_target(
@@ -1277,6 +1280,7 @@ pub(super) fn vim_action_should_bubble(action: Action) -> bool {
             | Action::Quit
             | Action::DismissOverlay
             | Action::ToggleDevTools
+            | Action::InspectWidget
     )
 }
 

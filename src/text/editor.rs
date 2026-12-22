@@ -647,6 +647,7 @@ impl TextEditor {
             | Action::CopyImage
             | Action::PasteImage
             | Action::ToggleDevTools
+            | Action::InspectWidget
             | Action::Quit => false,
             Action::Undo => self.core.undo(),
             Action::Redo => self.core.redo(),

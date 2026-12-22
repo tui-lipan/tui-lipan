@@ -1,5 +1,7 @@
 //! Layered keyboard dispatch for the native event loop.
 
+use std::sync::Arc;
+
 use crate::app::FocusPolicy;
 use crate::app::focus_service::{self, FocusRefs, FocusStackEntry, OverlayKey};
 use crate::app::input::command_registry::{CommandRegistry, CommandShortcutResult};
@@ -11,12 +13,15 @@ use crate::app::input::key_dispatch::{
     TerminalPreflightDispatch, dispatch_key,
 };
 use crate::app::input::keyboard;
-use crate::app::input::keymap::{Action, BindingMode, Keymap, KeymapRuntime, KeymapRuntimeResult};
+use crate::app::input::keymap::{
+    Action, BindingMatch, BindingMode, Keymap, KeymapRuntime, KeymapRuntimeResult,
+};
 use crate::app::input::runtime_dispatch::{
     FrameworkSideEffect, RuntimeKeyDispatchConfig, RuntimeKeyDispatchOutcome,
     RuntimeKeyDispatchState, outcome_to_dispatch_result,
 };
 use crate::app::interaction_state::DirtyLevel;
+use crate::callback::ScopeId;
 use crate::core::component::Component;
 use crate::core::element::Key;
 use crate::core::event::{KeyCode, KeyEvent, KeyEventKind};
@@ -26,8 +31,32 @@ use crate::runtime::BubbleKeyResult;
 
 use super::AppRunner;
 
+/// Who took a key, for the DevTools inspector.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(feature = "devtools"), allow(dead_code))]
+pub(crate) enum KeyHandler {
+    #[default]
+    Nobody,
+    KeyCapture,
+    /// The command whose shortcut is still held down.
+    HeldShortcut,
+    /// A chord the key continued, cancelled or completed.
+    Chord,
+    Clipboard,
+    /// The key dismissed an overlay.
+    Dismissal,
+    /// An overlay with nothing to focus keeps keys from what is beneath.
+    BlockingOverlay,
+    FocusedWidget,
+    Component(ScopeId),
+    Command(Option<Arc<str>>),
+    Framework,
+    PageScroll,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct LayeredKeyEventResult {
+    pub handler: KeyHandler,
     pub bubble: BubbleKeyResult,
     pub consumed: bool,
     pub quit: bool,
@@ -60,6 +89,7 @@ impl<C: Component> AppRunner<C> {
             self.keymap_runtime.reset();
             self.reset_command_chord();
             return LayeredKeyEventResult {
+                handler: KeyHandler::KeyCapture,
                 consumed: true,
                 mark_full: true,
                 ..Default::default()
@@ -86,6 +116,7 @@ impl<C: Component> AppRunner<C> {
             .dispatch_held_repeat(key, commands_allowed, &registry)
         {
             return LayeredKeyEventResult {
+                handler: KeyHandler::HeldShortcut,
                 consumed: true,
                 mark_full: true,
                 ..Default::default()
@@ -101,6 +132,7 @@ impl<C: Component> AppRunner<C> {
             // and still reaches whatever has focus.
             if self.reset_command_chord() {
                 return LayeredKeyEventResult {
+                    handler: KeyHandler::Chord,
                     consumed: true,
                     mark_full: true,
                     ..Default::default()
@@ -123,6 +155,7 @@ impl<C: Component> AppRunner<C> {
             match self.keymap_runtime.feed(key) {
                 KeymapRuntimeResult::Pending => {
                     return LayeredKeyEventResult {
+                        handler: KeyHandler::Chord,
                         consumed: true,
                         ..Default::default()
                     };
@@ -130,6 +163,7 @@ impl<C: Component> AppRunner<C> {
                 KeymapRuntimeResult::Matched(binding) if binding.is_chord => {
                     if binding.action == Action::Quit {
                         return LayeredKeyEventResult {
+                            handler: KeyHandler::Framework,
                             consumed: true,
                             quit: true,
                             mark_full: true,
@@ -138,6 +172,7 @@ impl<C: Component> AppRunner<C> {
                     }
                     if binding.action == Action::DismissOverlay && self.handle_overlay_escape() {
                         return LayeredKeyEventResult {
+                            handler: KeyHandler::Dismissal,
                             consumed: true,
                             mark_full: true,
                             ..Default::default()
@@ -145,6 +180,7 @@ impl<C: Component> AppRunner<C> {
                     }
                     if !binding.action.runs_in_text_widget() {
                         return LayeredKeyEventResult {
+                            handler: KeyHandler::Chord,
                             consumed: true,
                             ..Default::default()
                         };
@@ -163,6 +199,7 @@ impl<C: Component> AppRunner<C> {
             let selection = self.dispatch_selection_clipboard_shortcut(key);
             if selection.handled {
                 return LayeredKeyEventResult {
+                    handler: KeyHandler::Clipboard,
                     consumed: true,
                     dirty_override: selection.dirty_override,
                     mark_full: selection.dirty_override.is_none(),
@@ -179,6 +216,7 @@ impl<C: Component> AppRunner<C> {
             && self.handle_overlay_escape();
         if dismiss_handled {
             return LayeredKeyEventResult {
+                handler: KeyHandler::Dismissal,
                 consumed: true,
                 mark_full: true,
                 ..Default::default()
@@ -193,16 +231,14 @@ impl<C: Component> AppRunner<C> {
                 .any(|binding| binding.action == Action::Quit)
             {
                 return LayeredKeyEventResult {
+                    handler: KeyHandler::Framework,
                     consumed: true,
                     quit: true,
                     mark_full: true,
                     ..Default::default()
                 };
             }
-            return LayeredKeyEventResult {
-                consumed: true,
-                ..Default::default()
-            };
+            return self.blocked_by_overlay(key);
         }
 
         if self
@@ -213,10 +249,7 @@ impl<C: Component> AppRunner<C> {
             && self.focus.focused.is_none()
             && !matches!(key.code, KeyCode::Esc)
         {
-            return LayeredKeyEventResult {
-                consumed: true,
-                ..Default::default()
-            };
+            return self.blocked_by_overlay(key);
         }
 
         if focus_kind == FocusKind::Terminal {
@@ -265,6 +298,7 @@ impl<C: Component> AppRunner<C> {
                 &mut key_ctx,
             );
             return LayeredKeyEventResult {
+                handler: KeyHandler::Chord,
                 consumed: true,
                 dirty_override: key_ctx.dirty_override,
                 mark_full: true,
@@ -273,10 +307,12 @@ impl<C: Component> AppRunner<C> {
         }
 
         let mut bubble = BubbleKeyResult::default();
+        let mut command = None;
         let mut ops = RunnerDispatchOps {
             drag: &mut self.drag,
             core,
             bubble: &mut bubble,
+            command: &mut command,
             focused: &mut focus_state.focused,
             focused_key: &mut focus_state.focused_key,
             focused_tag: &mut focus_state.focused_tag,
@@ -305,6 +341,19 @@ impl<C: Component> AppRunner<C> {
             &mut ops,
         );
         let dispatch = ops.finish(outcome);
+        let handler = match outcome {
+            DispatchOutcome::Unhandled => KeyHandler::Nobody,
+            DispatchOutcome::Widget
+            | DispatchOutcome::Terminal
+            | DispatchOutcome::TerminalPreflight => KeyHandler::FocusedWidget,
+            DispatchOutcome::Bubble => bubble
+                .handled_by
+                .map_or(KeyHandler::Nobody, KeyHandler::Component),
+            DispatchOutcome::Command => KeyHandler::Command(command),
+            DispatchOutcome::CommandPending => KeyHandler::Chord,
+            DispatchOutcome::Framework | DispatchOutcome::FrameworkQuit => KeyHandler::Framework,
+            DispatchOutcome::AmbientScroll => KeyHandler::PageScroll,
+        };
 
         let terminal_shift_navigation = dispatch.handled
             && focus_kind == FocusKind::Terminal
@@ -315,6 +364,7 @@ impl<C: Component> AppRunner<C> {
             );
 
         LayeredKeyEventResult {
+            handler,
             consumed: dispatch.handled,
             bubble,
             quit: dispatch.quit,
@@ -322,6 +372,22 @@ impl<C: Component> AppRunner<C> {
             mark_layout: dispatch.layout_dirty,
             mark_full: dispatch.dirty && !dispatch.layout_dirty,
             terminal_shift_navigation,
+        }
+    }
+
+    /// Keep a key from what an overlay with nothing to focus covers. DevTools is above the overlay.
+    fn blocked_by_overlay(&mut self, key: KeyEvent) -> LayeredKeyEventResult {
+        let handler = match devtools_effect(&self.keymap.matches(key)) {
+            Some(effect) => {
+                self.framework_effects.push(effect);
+                KeyHandler::Framework
+            }
+            None => KeyHandler::BlockingOverlay,
+        };
+        LayeredKeyEventResult {
+            handler,
+            consumed: true,
+            ..Default::default()
         }
     }
 
@@ -341,10 +407,21 @@ impl<C: Component> AppRunner<C> {
     }
 }
 
+/// The DevTools shortcut among `matches`, if any.
+fn devtools_effect(matches: &[BindingMatch]) -> Option<FrameworkSideEffect> {
+    matches.iter().find_map(|binding| match binding.action {
+        Action::ToggleDevTools => Some(FrameworkSideEffect::ToggleDevtools),
+        Action::InspectWidget => Some(FrameworkSideEffect::InspectWidget),
+        _ => None,
+    })
+}
+
 struct RunnerDispatchOps<'a, 'b, C: Component> {
     core: &'a mut crate::runtime::RuntimeCore<C>,
     drag: &'a mut crate::app::interaction_state::DragState,
     bubble: &'a mut BubbleKeyResult,
+    /// The command the key ran.
+    command: &'a mut Option<Arc<str>>,
     focused: &'a mut Option<NodeId>,
     focused_key: &'a mut Option<Key>,
     focused_tag: &'a mut Option<Tag>,
@@ -470,6 +547,7 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
             .bubble_key(*self.focused, self.focused_key.as_ref(), key);
         self.bubble.updates.extend(result.updates);
         self.bubble.handled = result.handled;
+        self.bubble.handled_by = result.handled_by;
         result.handled
     }
 
@@ -541,6 +619,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             }
             CommandShortcutResult::Matched(id) => {
                 self.key_dispatch_state.pending_command_prefix = None;
+                *self.command = Some(id.as_str().into());
                 self.key_dispatch_state.held_shortcut = self.command_registry.run_shortcut(
                     id.clone(),
                     key,
@@ -613,6 +692,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
                 true
             }
             CommandShortcutResult::Matched(id) => {
+                *self.command = Some(id.as_str().into());
                 self.key_dispatch_state.held_shortcut =
                     self.command_registry
                         .run_shortcut(id, key, key.kind == KeyEventKind::Repeat);
@@ -717,12 +797,8 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             return FrameworkDispatch::None;
         }
 
-        if matches
-            .iter()
-            .any(|binding| binding.action == Action::ToggleDevTools)
-        {
-            self.framework_effects
-                .push(FrameworkSideEffect::ToggleDevtools);
+        if let Some(effect) = devtools_effect(&matches) {
+            self.framework_effects.push(effect);
             return FrameworkDispatch::Handled;
         }
 

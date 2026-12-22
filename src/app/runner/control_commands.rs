@@ -240,7 +240,7 @@ impl<C: Component> AppRunner<C> {
         if let Some(id) = self.core.duplicate_automation_id() {
             return Err(std::io::Error::other(format!("duplicate automation ID `{id}`")).into());
         }
-        let _highlight = crate::render::common::push_render_highlight(self.highlight);
+        let _highlight = crate::render::common::push_render_highlight(self.highlight());
         let _animations = self.core.capture_animations();
         let _snapshot = crate::ui_snapshot::build_ui_snapshot(
             &self.core.tree,

@@ -49,6 +49,7 @@ focus_next = tab
 focus_prev = shift-tab
 quit = ctrl-q, ctrl-c   # ctrl-c is lowest-priority fallback (skipped while editing text)
 toggle_devtools = f12
+inspect_widget = shift-f12
 ```
 
 **Available actions:**
@@ -60,7 +61,7 @@ toggle_devtools = f12
 | Movement | `move_left`, `move_right`, `move_up`, `move_down`, `move_home`, `move_end`, `move_word_left`, `move_word_right`, `move_visual_line_home`, `move_visual_line_end`, `move_buffer_home`, `move_buffer_end` |
 | Selection | `select_all`, `select_left`, `select_right`, `select_up`, `select_down`, `select_home`, `select_end`, `select_word_left`, `select_word_right`, `select_visual_line_home`, `select_visual_line_end`, `select_buffer_home`, `select_buffer_end` |
 | Editing | `backspace`, `delete`, `delete_word_left`, `delete_word_right`, `delete_to_line_start`, `delete_to_line_end`, `delete_line`, `clear`, `insert_newline` |
-| App | `quit`, `dismiss_overlay`, `focus_next`, `focus_prev`, `toggle_devtools` |
+| App | `quit`, `dismiss_overlay`, `focus_next`, `focus_prev`, `toggle_devtools`, `inspect_widget` |
 
 Every action can also be bound from Rust with `FrameworkKeymap::bind(FrameworkAction::…, bindings)`.
 `FrameworkAction::ALL` lists them, `name()` gives the canonical name above (`select_all`), and
@@ -103,7 +104,7 @@ A chord can run any movement, selection, editing, or history action on the focus
 typed and never reaches `key_interceptor` or `on_key`. Besides these, chords also run `quit` and
 `dismiss_overlay`; a chord for a clipboard, focus, or DevTools action does nothing.
 
-`toggle_devtools` is available when the `devtools` feature is enabled. `F12` is the default binding, but you can remap or unbind it in `keymap.conf`. App code can also control the panel directly with `ctx.show_devtools()`, `ctx.hide_devtools()`, and `ctx.toggle_devtools()`.
+`toggle_devtools` is available when the `devtools` feature is enabled. `F12` is the default binding, but you can remap or unbind it in `keymap.conf`. `inspect_widget` (`Shift+F12`) opens the panel's [Inspect tab](perf.md#inspect-a-widget-and-its-input) and starts picking a widget; it also works while a modal is open. App code can also control the panel directly with `ctx.show_devtools()`, `ctx.hide_devtools()`, and `ctx.toggle_devtools()`.
 
 Clipboard actions are performable: copy/cut only consume when the action can run on a selection, and paste only consumes when the focused widget can accept it. Copy shortcuts such as `Ctrl+C` and `Ctrl+Insert` also copy active mouse selections from Input, TextArea, DocumentView, and Terminal even when those widgets are not focusable. The focused widget's own selection comes first, and a focused Terminal ignores selections in other widgets; if its own selection does not handle the shortcut, the key continues through the configured `TerminalKeyPolicy`. See [Clipboard](clipboard.md). Cut shortcuts such as `Ctrl+X` cut editable Input/TextArea selections.
 

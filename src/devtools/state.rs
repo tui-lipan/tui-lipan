@@ -6,6 +6,7 @@ use web_time::Instant;
 
 use unicode_width::UnicodeWidthStr;
 
+use super::inspect::Inspector;
 use crate::app::FocusPolicy;
 use crate::app::interaction_state::DirtyLevel;
 use crate::callback::ScopeId;
@@ -24,6 +25,7 @@ const LOG_BUFFER_CAP: usize = 1000;
 const FPS_WINDOW: Duration = Duration::from_secs(2);
 const LOGS_TAB_INDEX: usize = 1;
 const APP_TAB_INDEX: usize = 2;
+pub(crate) const INSPECT_TAB_INDEX: usize = 3;
 const ATTRIBUTION_PENDING_CAP: usize = 16;
 const ATTRIBUTION_FRAME_CAP: usize = 6;
 
@@ -55,6 +57,14 @@ pub(crate) const PANEL_CHROME_HEIGHT: u16 = 2;
 /// Floor for the content-sized App tab, so a host with one metric still gets a
 /// panel that reads as a panel rather than a sliver.
 const APP_PANEL_MIN_HEIGHT: u16 = 6;
+
+/// Narrowest screen on which the Inspect tab has two columns.
+const INSPECT_COLUMNS_MIN_WIDTH: u16 = 100;
+/// Controls, then the taller of the two columns with room for a command and its frame.
+const INSPECT_COLUMN_ROWS: u16 = 11;
+const INSPECT_STACKED_ROWS: u16 = 20;
+/// The hint and the widget under the pointer.
+const INSPECT_PICKING_ROWS: u16 = 2;
 
 /// Origin of a dirty-level request recorded for DevTools frame metrics.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -244,6 +254,7 @@ pub(crate) struct DevToolsState {
     pub(crate) fps_samples: VecDeque<Instant>,
     pub(crate) focus: FocusMetrics,
     pub(crate) app_metrics: Rc<crate::core::runtime_env::DevToolsMetrics>,
+    pub(crate) inspector: Inspector,
 }
 
 impl Default for DevToolsState {
@@ -264,6 +275,7 @@ impl Default for DevToolsState {
             fps_samples: VecDeque::new(),
             focus: FocusMetrics::default(),
             app_metrics: Rc::new(crate::core::runtime_env::DevToolsMetrics::default()),
+            inspector: Inspector::default(),
         }
     }
 }
@@ -281,10 +293,24 @@ impl DevToolsState {
     pub(crate) fn set_visible(&mut self, visible: bool) {
         self.visible = visible;
         self.app_metrics.set_visible(visible);
+        if !visible {
+            self.inspector.stop();
+        }
     }
 
     pub(crate) fn set_active_tab(&mut self, tab: usize) {
-        self.active_tab = tab.min(APP_TAB_INDEX);
+        self.active_tab = tab.min(INSPECT_TAB_INDEX);
+        if !self.is_inspect_tab_active() {
+            self.inspector.stop();
+        }
+    }
+
+    pub(crate) fn show_inspect_tab(&mut self) {
+        self.set_active_tab(INSPECT_TAB_INDEX);
+    }
+
+    pub(crate) fn is_inspect_tab_active(&self) -> bool {
+        self.active_tab == INSPECT_TAB_INDEX
     }
 
     pub(crate) fn is_logs_tab_active(&self) -> bool {
@@ -296,7 +322,7 @@ impl DevToolsState {
     }
 
     pub(crate) fn is_stats_tab_active(&self) -> bool {
-        !self.is_logs_tab_active() && !self.is_app_tab_active()
+        !self.is_logs_tab_active() && !self.is_app_tab_active() && !self.is_inspect_tab_active()
     }
 
     /// Drop frame samples older than the FPS window, reporting whether any were dropped. Without
@@ -341,9 +367,10 @@ impl DevToolsState {
         let use_default_height = self.panel_height == DEFAULT_CONFIG_PANEL_HEIGHT;
         let showing_logs = self.active_tab == LOGS_TAB_INDEX;
         let showing_app = self.active_tab == APP_TAB_INDEX;
+        let showing_inspect = self.is_inspect_tab_active();
 
         let width = if use_default_width {
-            if showing_logs {
+            if showing_logs || showing_inspect {
                 DEFAULT_LOGS_PANEL_WIDTH
             } else if showing_app {
                 Length::Px(self.app_panel_width(viewport_w))
@@ -355,7 +382,9 @@ impl DevToolsState {
         };
 
         let height = if use_default_height {
-            if showing_logs {
+            if showing_inspect {
+                Length::Px(self.inspect_panel_height(viewport_w, viewport_h))
+            } else if showing_logs {
                 DEFAULT_LOGS_PANEL_HEIGHT
             } else if showing_app {
                 let body_rows = self.app_metrics.rows.borrow().len().max(1);
@@ -372,6 +401,27 @@ impl DevToolsState {
         };
 
         (width, height)
+    }
+
+    /// Whether the widget and the input it was given fit next to each other.
+    pub(crate) fn inspect_in_columns(viewport_w: u16) -> bool {
+        viewport_w >= INSPECT_COLUMNS_MIN_WIDTH
+    }
+
+    /// Two rows while a widget is chosen, to cover as little of the app as possible. Otherwise a
+    /// fixed height, and no more than half the screen.
+    fn inspect_panel_height(&self, viewport_w: u16, viewport_h: u16) -> u16 {
+        if self.inspector.picking {
+            return PANEL_CHROME_HEIGHT + INSPECT_PICKING_ROWS;
+        }
+        let rows = if Self::inspect_in_columns(viewport_w) {
+            INSPECT_COLUMN_ROWS
+        } else {
+            INSPECT_STACKED_ROWS
+        };
+        (rows + PANEL_CHROME_HEIGHT)
+            .min(viewport_h / 2)
+            .max(APP_PANEL_MIN_HEIGHT.min(viewport_h.max(1)))
     }
 
     pub(crate) fn app_label_width(&self, viewport_w: u16) -> u16 {

@@ -350,6 +350,7 @@ Actions configurable from Rust via `FrameworkKeymap` and `App::framework_keymap(
 | `FocusNext` | `tab` | Tab traversal |
 | `FocusPrev` | `shift-tab` | Reverse tab traversal |
 | `ToggleDevTools` | `f12` | DevTools panel (requires `devtools` feature at runtime) |
+| `InspectWidget` | `shift-f12` | Pick a widget to inspect in DevTools (requires `devtools` feature at runtime) |
 | `DeleteWordLeft` | `ctrl-backspace`, `alt-backspace` | Add `ctrl-w` for readline-style deletion, keeping the defaults you want |
 | `DeleteToLineStart` | None | Delete from the cursor to the line start, typically `ctrl-u` |
 | `DeleteToLineEnd` | None | Delete from the cursor to the line end, typically `ctrl-k` |

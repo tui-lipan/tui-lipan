@@ -13936,7 +13936,7 @@ fn control_highlight_by_cell_picks_the_smallest_widget() {
 
     control_exchange(&mut runner, &cell).expect("highlight by cell");
     assert_eq!(
-        runner.highlight(),
+        runner.highlight().map(|highlight| highlight.rect),
         Some(button),
         "cell targeting should resolve to the smallest covering widget"
     );

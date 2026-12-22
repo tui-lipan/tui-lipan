@@ -368,11 +368,19 @@ pub(crate) fn style_backdrop(style: Style) -> Option<Color> {
 
 thread_local! {
     /// Inspector highlight rect for the current draw, if any.
-    static RENDER_HIGHLIGHT: StdCell<Option<crate::style::Rect>> = const { StdCell::new(None) };
+    static RENDER_HIGHLIGHT: StdCell<Option<Highlight>> = const { StdCell::new(None) };
+}
+
+/// The outline an inspector draws around a widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Highlight {
+    pub(crate) rect: crate::style::Rect,
+    /// Leave the DevTools panel readable, for the outline of a widget it may cover.
+    pub(crate) beneath_devtools: bool,
 }
 
 /// RAII guard restoring the previous inspector highlight on drop.
-pub(crate) struct HighlightScope(Option<crate::style::Rect>);
+pub(crate) struct HighlightScope(Option<Highlight>);
 
 impl Drop for HighlightScope {
     fn drop(&mut self) {
@@ -380,21 +388,21 @@ impl Drop for HighlightScope {
     }
 }
 
-/// Install the inspector highlight rect for the current draw.
+/// Install the inspector highlight for the current draw.
 ///
 /// Drawn as an outline over the finished frame, so it marks a widget whether or
 /// not that widget styles itself for hover or focus. This is a debugging aid,
 /// like a browser's element inspector, not part of any widget's own appearance.
-pub(crate) fn push_render_highlight(rect: Option<crate::style::Rect>) -> HighlightScope {
+pub(crate) fn push_render_highlight(highlight: Option<Highlight>) -> HighlightScope {
     let prev = RENDER_HIGHLIGHT.with(|slot| {
         let prev = slot.get();
-        slot.set(rect);
+        slot.set(highlight);
         prev
     });
     HighlightScope(prev)
 }
 
-/// The inspector highlight rect for the current draw, if any.
-pub(crate) fn current_render_highlight() -> Option<crate::style::Rect> {
+/// The inspector highlight for the current draw, if any.
+pub(crate) fn current_render_highlight() -> Option<Highlight> {
     RENDER_HIGHLIGHT.with(|slot| slot.get())
 }

@@ -1432,6 +1432,48 @@ impl NodeTree {
         self.geometric_path(self.root, x, y)
     }
 
+    /// What owns `(x, y)` in the app under `base`, by the hit test input goes through.
+    ///
+    /// `base` is the app's root, which leaves out the DevTools panel drawn over it.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn inspect_at(&self, base: NodeId, x: u16, y: u16) -> CellOwner {
+        let (Ok(x), Ok(y)) = (i16::try_from(x), i16::try_from(y)) else {
+            return CellOwner::default();
+        };
+        for root in self.overlay_roots.iter().rev() {
+            if !self.is_valid(root.id) {
+                continue;
+            }
+            let blocks_pointer = self.overlay_captures_pointer(root, x, y);
+            let owner = self
+                .owner_within(root.id, x, y)
+                .or(blocks_pointer.then_some(root.id));
+            if let Some(node) = owner {
+                return CellOwner {
+                    node: Some(node),
+                    overlay: Some(root.id),
+                    blocks_pointer: blocks_pointer
+                        || self
+                            .depth_first_test(root.id, x, y, TestKind::Hit)
+                            .is_some(),
+                    beneath: self.owner_within(base, x, y),
+                };
+            }
+        }
+        CellOwner {
+            node: self.owner_within(base, x, y),
+            ..CellOwner::default()
+        }
+    }
+
+    /// The node under `start` a click at the point goes to, or the innermost one there when none
+    /// takes clicks.
+    #[cfg(feature = "devtools")]
+    fn owner_within(&self, start: NodeId, x: i16, y: i16) -> Option<NodeId> {
+        self.depth_first_test(start, x, y, TestKind::Hit)
+            .or_else(|| self.geometric_path(start, x, y).first().copied())
+    }
+
     /// Descend from `start` through the topmost child holding the point, innermost first.
     fn geometric_path(&self, start: NodeId, x: i16, y: i16) -> Vec<NodeId> {
         let usable = |id: NodeId| {
@@ -2456,6 +2498,19 @@ impl NodeTree {
             "incremental animated image ids must match full scan",
         );
     }
+}
+
+/// Who owns a cell, for the DevTools inspector.
+#[cfg(feature = "devtools")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CellOwner {
+    pub(crate) node: Option<NodeId>,
+    /// The root of the overlay `node` is in.
+    pub(crate) overlay: Option<NodeId>,
+    /// Pointer input there stops at the overlay.
+    pub(crate) blocks_pointer: bool,
+    /// Who would own the cell without the overlay.
+    pub(crate) beneath: Option<NodeId>,
 }
 
 #[derive(Clone, Copy)]

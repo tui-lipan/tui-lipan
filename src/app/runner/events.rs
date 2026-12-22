@@ -16,6 +16,7 @@ use crate::widgets::internal::terminal_mouse_content_rect;
 use std::sync::Arc;
 
 use super::AppRunner;
+use super::inspector::AppInput;
 
 #[cfg(feature = "diff-view")]
 fn node_has_diff_context_separator_hover(kind: &NodeKind) -> bool {
@@ -668,6 +669,16 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn dispatch_mouse(&mut self, mouse: MouseEvent) -> bool {
+        if self.pick_mouse(mouse) {
+            return false;
+        }
+        let trace = self.trace_input(AppInput::Mouse(mouse));
+        let handled = self.route_mouse(mouse);
+        self.finish_target_trace(trace, handled);
+        handled
+    }
+
+    fn route_mouse(&mut self, mouse: MouseEvent) -> bool {
         self.note_pointer_for_trail(mouse);
         let cancelled = matches!(mouse.kind, crate::core::event::MouseKind::Down(_))
             && self.drag.cancel_keyboard_drag(&mut self.core.tree);
@@ -1137,6 +1148,22 @@ impl<C: Component> AppRunner<C> {
         mouse: MouseEvent,
         wheel: mouse::Wheel,
     ) -> (super::DirtyLevel, bool) {
+        if self.pick_mouse(mouse) {
+            return (super::DirtyLevel::None, false);
+        }
+        let trace = self.trace_input(AppInput::Wheel(mouse));
+        let (level, taken_by) = self.route_wheel(mouse, wheel);
+        let consumed = taken_by.is_some();
+        self.finish_wheel_trace(trace, taken_by.flatten(), level.is_dirty());
+        (level, consumed)
+    }
+
+    /// Turn the wheel. Returns who took it, if anyone did.
+    fn route_wheel(
+        &mut self,
+        mouse: MouseEvent,
+        wheel: mouse::Wheel,
+    ) -> (super::DirtyLevel, Option<Option<NodeId>>) {
         self.note_pointer_for_trail(mouse);
         let (x, y) = self.to_content_coords(mouse.x, mouse.y);
         let adjusted_mouse = MouseEvent { x, y, ..mouse };
@@ -1161,11 +1188,12 @@ impl<C: Component> AppRunner<C> {
                 } else {
                     super::DirtyLevel::None
                 };
-                return (level, false);
+                return (level, None);
             }
         } else if self.forward_terminal_mouse_ticks(adjusted_mouse, wheel.steps) {
             let _ = self.revalidate_terminal_link_hover();
-            return (super::DirtyLevel::LayoutOnly, true);
+            let terminal = self.core.tree.wheel_test(x as i16, y as i16);
+            return (super::DirtyLevel::LayoutOnly, Some(terminal));
         }
 
         let fallback_multiplier = self.core.ctx.env().scroll_multiplier.get().discrete;
@@ -1188,7 +1216,12 @@ impl<C: Component> AppRunner<C> {
         #[cfg(not(feature = "terminal"))]
         let link_hover_dirty = false;
 
-        let consumed = scrolled != mouse::WheelScroll::None;
+        let consumed = match scrolled {
+            mouse::WheelScroll::None => None,
+            #[cfg(feature = "terminal")]
+            mouse::WheelScroll::Paint(id) => Some(Some(id)),
+            mouse::WheelScroll::Layout(id) => Some(Some(id)),
+        };
         if toast_hover_dirty || hover_dirty || selection_dirty {
             return (super::DirtyLevel::LayoutOnly, consumed);
         }
@@ -1196,8 +1229,8 @@ impl<C: Component> AppRunner<C> {
             mouse::WheelScroll::None if link_hover_dirty => super::DirtyLevel::PaintOnly,
             mouse::WheelScroll::None => super::DirtyLevel::None,
             #[cfg(feature = "terminal")]
-            mouse::WheelScroll::Paint => super::DirtyLevel::PaintOnly,
-            mouse::WheelScroll::Layout => super::DirtyLevel::LayoutOnly,
+            mouse::WheelScroll::Paint(_) => super::DirtyLevel::PaintOnly,
+            mouse::WheelScroll::Layout(_) => super::DirtyLevel::LayoutOnly,
         };
         (level, consumed)
     }

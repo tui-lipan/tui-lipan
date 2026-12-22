@@ -1,5 +1,7 @@
 //! What a pass of the loop does with a host's input.
 use super::input_queue::{EventSource, InputQueue};
+use super::inspector::AppInput;
+use super::key_dispatch::KeyHandler;
 use super::pointer_burst::{BurstEnd, CoalescedPointer, PointerBurst};
 use super::{
     AppRunner, DirtyLevel, DirtyTracker, active_drag_dirty_level, apply_dirty_level,
@@ -18,6 +20,7 @@ use crate::host::HostPointer;
 pub(crate) struct KeyPress {
     pub handled: bool,
     pub component_update: bool,
+    handler: KeyHandler,
 }
 
 impl<C: Component> AppRunner<C> {
@@ -94,12 +97,27 @@ impl<C: Component> AppRunner<C> {
 
     /// Dispatch a key. An unconsumed key can still update a component.
     pub(crate) fn press_key(&mut self, key: KeyEvent, dirty: &mut DirtyTracker) -> KeyPress {
+        if self.pick_key(&key) {
+            return KeyPress {
+                handled: true,
+                component_update: false,
+                handler: KeyHandler::default(),
+            };
+        }
         if !key.is_dispatched() {
             return KeyPress {
                 handled: self.deliver_undispatched_key(key, dirty),
                 component_update: false,
+                handler: KeyHandler::default(),
             };
         }
+        let trace = self.trace_input(AppInput::Key(&key));
+        let press = self.route_key(key, dirty);
+        self.finish_key_trace(trace, press.handler.clone(), dirty.is_dirty());
+        press
+    }
+
+    fn route_key(&mut self, key: KeyEvent, dirty: &mut DirtyTracker) -> KeyPress {
         if self
             .drag
             .handle_keyboard_drag(&mut self.core.tree, self.focus.focused, key)
@@ -111,6 +129,7 @@ impl<C: Component> AppRunner<C> {
             return KeyPress {
                 handled: true,
                 component_update: false,
+                handler: KeyHandler::FocusedWidget,
             };
         }
 
@@ -176,6 +195,7 @@ impl<C: Component> AppRunner<C> {
         KeyPress {
             handled: result.consumed || result.quit,
             component_update,
+            handler: result.handler,
         }
     }
 

@@ -218,6 +218,9 @@ pub struct CommandLink<Msg: Send + 'static> {
     clock: crate::core::runtime_env::SessionClock,
     runtime_id: RuntimeId,
     activity: Arc<crate::core::runtime_env::RuntimeActivity>,
+    /// The input the inspector is tracing this command back to.
+    #[cfg(feature = "devtools")]
+    origin: Option<crate::devtools::trace::CommandOrigin>,
     _marker: PhantomData<fn(Msg)>,
 }
 
@@ -233,6 +236,8 @@ impl<Msg: Send + 'static> Clone for CommandLink<Msg> {
             clock: self.clock.clone(),
             runtime_id: self.runtime_id,
             activity: self.activity.clone(),
+            #[cfg(feature = "devtools")]
+            origin: self.origin,
             _marker: PhantomData,
         }
     }
@@ -254,8 +259,19 @@ impl<Msg: Send + 'static> CommandLink<Msg> {
             clock,
             runtime_id,
             activity,
+            #[cfg(feature = "devtools")]
+            origin: crate::devtools::trace::CommandOrigin::current(),
             _marker: PhantomData,
         }
+    }
+
+    fn message(&self, msg: Msg) -> Box<dyn Any + Send> {
+        let msg: Box<dyn Any + Send> = Box::new(msg);
+        #[cfg(feature = "devtools")]
+        if let Some(origin) = self.origin {
+            return origin.tag(msg);
+        }
+        msg
     }
 
     /// Track work that will outlive the command closure.
@@ -280,7 +296,7 @@ impl<Msg: Send + 'static> CommandLink<Msg> {
 
     /// Send a message back to this component instance.
     pub fn send(&self, msg: Msg) {
-        let _ = self.tx.send((self.scope, Box::new(msg)));
+        let _ = self.tx.send((self.scope, self.message(msg)));
     }
 
     /// Send a message unless this command has already been cancelled.
@@ -288,7 +304,7 @@ impl<Msg: Send + 'static> CommandLink<Msg> {
         if self.is_cancelled() {
             return false;
         }
-        self.tx.send((self.scope, Box::new(msg))).is_ok()
+        self.tx.send((self.scope, self.message(msg))).is_ok()
     }
 
     /// Send a message after `delay`, without holding a thread while it waits.

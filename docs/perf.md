@@ -545,16 +545,16 @@ App::new().devtools_config(DevToolsConfig {
 ```
 
 The panel docks to the bottom of the viewport, with `DevTools` on its top border
-and the `Stats` / `Logs` / `App` tab strip on its last body row, directly above
+and the `Stats` / `Logs` / `App` / `Inspect` tab strip on its last body row, directly above
 the bottom border. Because that edge is the anchored one, the tabs stay in the
 same cells no matter how tall the active tab's body is.
 
 Stats and App share one width policy: grow to fit the widest row, never below a
-48-column floor, never past the viewport. Logs always fills the width, because
-log lines are long and their wrapping should not resize the panel. The panel
-claims no keys of its own beyond `ctrl+c` on a selected Logs row; use the
-`toggle_devtools` binding (`F12` by default) or `Context::hide_devtools()` to
-close it.
+48-column floor, never past the viewport. Logs and Inspect always fill the
+width, because log lines are long and neither tab's content should resize the
+panel. Outside picking a widget, the panel claims no keys of its own beyond
+`ctrl+c` on a selected Logs row; use the `toggle_devtools` binding (`F12` by
+default) or `Context::hide_devtools()` to close it.
 
 An open panel costs the app almost nothing, so its numbers describe the app
 rather than DevTools. It rebuilds itself apart from the app: only its own view
@@ -614,6 +614,34 @@ place - the fallback simply stands down - and the wheel is unaffected on both.
 
 The overlay and sampling slightly perturb the workload, so use tracing or a
 benchmark for final comparisons.
+
+### Inspect a widget and its input
+
+Press `Shift+F12` (`inspect_widget`), or `Pick a widget` in the Inspect tab, and
+click a cell. The arrow keys move the pick, `Enter` takes it and `Esc` cancels.
+The app sees none of this input, so picking never moves focus or presses a
+button. `cargo run --example inspector --features devtools` has a clipped table,
+a modal and a slow command to try it on.
+
+The tab describes the widget that would get a click on that cell:
+
+- `Bounds` is its whole rectangle and `Visible` the part left after clipping,
+  naming the ancestor that cuts it off.
+- `Layer` is the overlay it belongs to and the widget underneath: `blocks` when
+  the overlay keeps the pointer from it, `over` when it does not.
+- `Path` and `Focus` lead from the root component to the widget and to whatever
+  has focus.
+
+The pick is a cell, not a widget. Close the modal, scroll or resize, and the tab
+describes what is there now.
+
+While the tab is open it also follows the app's last key, press, wheel, text or
+paste: the widget it was sent to, what took it, and each step up to the frame
+that shows the result. `Took` separates time spent waiting for commands from the
+rest. A step is a component's update, the wait for a command that update started,
+a layout or a paint. Pointer movement is left out, and typed text never appears:
+a plain character shows as `Character key`. With the tab closed nothing is
+recorded.
 
 For runtime spans and timing events, enable instrumentation and install a
 subscriber in the app binary:

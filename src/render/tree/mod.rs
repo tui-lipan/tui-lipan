@@ -535,6 +535,9 @@ fn paint_with_overlay_limit_and_skips(
         }
     }
 
+    let highlight = paint_post_overlays
+        .then(crate::render::common::current_render_highlight)
+        .flatten();
     if paint_post_overlays {
         if let (Some(label), Some((mx, my))) = (ctx.drag_preview_label, ctx.mouse_pos) {
             render_drag_preview(&mut state, ctx, label, mx, my);
@@ -601,6 +604,10 @@ fn paint_with_overlay_limit_and_skips(
             render_subtree(&mut state, preview_node, Some(content_rect), offset);
         }
 
+        if let Some(highlight) = highlight.filter(|highlight| highlight.beneath_devtools) {
+            draw_inspector_highlight(state.f, highlight.rect);
+        }
+
         // The synthetic extra root hosts framework chrome such as DevTools. Render it
         // after app overlays/backdrops/effect scopes so app-level visual treatments
         // cannot dim or cover the DevTools panel. Input hit-testing still uses the
@@ -618,10 +625,10 @@ fn paint_with_overlay_limit_and_skips(
     #[cfg(feature = "terminal-images")]
     flush_occluded_image_cells(state.f, &state.images);
 
-    // Last, so the inspector outline sits above overlays and chrome alike. It is
+    // Last, so the outline a client asked for sits above overlays and chrome alike. It is
     // a debugging marker, not part of any widget's appearance.
-    if paint_post_overlays && let Some(rect) = crate::render::common::current_render_highlight() {
-        draw_inspector_highlight(state.f, rect);
+    if let Some(highlight) = highlight.filter(|highlight| !highlight.beneath_devtools) {
+        draw_inspector_highlight(state.f, highlight.rect);
     }
     tree.animation_full_paint(crate::widgets::label::FullPaint::Finish);
     #[cfg(feature = "image")]
