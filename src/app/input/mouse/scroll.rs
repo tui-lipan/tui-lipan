@@ -93,9 +93,9 @@ pub(crate) enum WheelScroll {
     /// A terminal moved through its scrollback. It reads its rows when it paints and has no
     /// children to place, so a repaint shows the new offset.
     #[cfg(feature = "terminal")]
-    Paint,
+    Paint(NodeId),
     /// Any other scrollable, whose newly visible children may need laying out.
-    Layout,
+    Layout(NodeId),
 }
 
 /// [`handle_scroll_wheel_n`], reporting what scrolled rather than only whether something did.
@@ -251,9 +251,9 @@ pub(crate) fn scroll_wheel_n(
             }
             #[cfg(feature = "terminal")]
             if tag == ScrollableTag::Terminal {
-                return WheelScroll::Paint;
+                return WheelScroll::Paint(id);
             }
-            return WheelScroll::Layout;
+            return WheelScroll::Layout(id);
         }
 
         cur = parent;

@@ -35,6 +35,9 @@ impl<C: Component> AppRunner<C> {
             || !self.core.tree.overlay_roots().is_empty()
             || self.active_selection_drag_requires_full_repaint()
             || self.cursor_trail_requires_full_draw()
+            // The mark stays where it is while the cells under it move.
+            || self.highlight().is_some()
+            || self.painted_highlight.borrow().is_some()
             || (self.images.is_host() && self.presentation.has_images())
             || {
                 #[cfg(feature = "devtools")]

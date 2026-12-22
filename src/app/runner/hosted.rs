@@ -315,6 +315,13 @@ impl<C: Component> HostedApp<C> {
                 self.turn.pacer.batch(pass.frame(), now);
                 self.ready = true;
             }
+            // The panel is rebuilt while a frame is drawn, also when the app has nothing to show.
+            #[cfg(feature = "devtools")]
+            {
+                self.runner.note_devtools_staleness(now);
+                let due = self.runner.devtools_panel_due(now);
+                self.ready |= due.is_some_and(|due| due <= now);
+            }
             // The frame is not kept waiting. The host advances again after it.
             if self.ready {
                 self.sync_render_palette();
@@ -966,6 +973,30 @@ mod tests {
         app.advance().unwrap();
         shown(&mut app, PresentOutcome::Presented);
         assert_eq!(app.advance().unwrap(), Wait::Idle);
+    }
+
+    /// Choosing a widget changes nothing in the app, so the panel has to ask for its own frame.
+    #[cfg(feature = "devtools")]
+    #[test]
+    fn choosing_a_widget_in_devtools_reaches_the_host() {
+        let mut app = host(Typist::default());
+        app.dispatch(HostEvent::Resize(HostSize::new(60, 20)));
+        app.advance().unwrap();
+        shown(&mut app, PresentOutcome::Presented);
+        let shift = KeyMods {
+            shift: true,
+            ..KeyMods::NONE
+        };
+        app.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(12), shift)));
+        app.advance().unwrap();
+        shown(&mut app, PresentOutcome::Presented);
+        while app.advance().unwrap() == Wait::Now {
+            shown(&mut app, PresentOutcome::Presented);
+        }
+
+        app.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::Up, shift)));
+        assert_eq!(app.advance().unwrap(), Wait::Now);
+        assert!(shown(&mut app, PresentOutcome::Presented).is_some());
     }
 
     #[test]

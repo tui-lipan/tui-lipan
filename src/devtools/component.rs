@@ -4,24 +4,27 @@ use std::sync::Arc;
 
 use crate::core::component::{Component, Context, KeyUpdate, Update};
 use crate::core::element::{Element, IntoElement};
-use crate::core::event::KeyCode;
+use crate::core::event::{KeyCode, MouseDragEvent};
 use crate::style::{Align, BorderStyle, Justify, Length, Paint, ScrollbarConfig, Style};
 use crate::utils::gradient::ColorGradient;
 use crate::widgets::{
     BorderMergeMode, Button, ButtonVariant, Frame, FrameLabel, HStack, Input, InputEvent,
-    LogFilterMode, LogView, LogViewEvent, Overflow, ScrollView, Spacer, Sparkline,
+    LogFilterMode, LogView, LogViewEvent, MouseRegion, Overflow, ScrollView, Spacer, Sparkline,
     SparklineBarsPreset, SparklineVariant, SparklineZeroPolicy, TabEdge, TabsEvent, Text, VStack,
 };
 
 use unicode_width::UnicodeWidthStr;
 
-use super::state::DevToolsState;
+use super::inspect::{Inspection, Inspector};
+use super::state::{DevToolsState, INSPECT_TAB_INDEX};
+use super::trace::{InputTrace, StepKind, TraceStep};
 
 pub(crate) const DEVTOOLS_KEY: &str = "devtools-panel";
 const DEVTOOLS_FILTER_KEY: &str = "devtools-filter";
 const DEVTOOLS_TAB_LOGS: usize = 1;
 const DEVTOOLS_TAB_APP: usize = 2;
 const DEVTOOLS_APP_METRICS_KEY: &str = "devtools-app-metrics";
+const DEVTOOLS_INSPECT_KEY: &str = "devtools-inspect";
 
 pub(crate) struct DevToolsPanel;
 
@@ -43,6 +46,17 @@ pub(crate) enum DevToolsMsg {
     TogglePaused,
     ToggleFrameworkLogs,
     ClearLogs,
+    /// Start choosing a widget to inspect, or stop.
+    TogglePick,
+    /// Look at another widget on the path to the chosen cell.
+    ChooseDepth(usize),
+    /// Look at no widget.
+    ClearPick,
+    /// The pointer is on the border that resizes the panel, or left it.
+    HoverGrip(bool),
+    DragGrip(MouseDragEvent),
+    /// Fit the panel to what it shows again.
+    FitHeight,
     /// Copy the currently selected log row (Ctrl+C).
     CopySelected,
     /// Copy a specific log line (double-click / Enter on a row).
@@ -108,6 +122,25 @@ impl Component for DevToolsPanel {
             DevToolsMsg::ClearLogs => {
                 state.clear_logs();
             }
+            DevToolsMsg::TogglePick => {
+                if state.inspector.picking {
+                    state.inspector.cancel_picking();
+                } else {
+                    state.inspector.start_picking(None);
+                }
+            }
+            DevToolsMsg::ChooseDepth(depth) => state.inspector.choose_depth(depth),
+            DevToolsMsg::ClearPick => state.inspector.clear(),
+            DevToolsMsg::HoverGrip(hovered) => state.grip_hovered = hovered,
+            // The panel ends at the bottom of the screen, so its top border is the only edge moved.
+            DevToolsMsg::DragGrip(event) => {
+                let height = ctx.viewport().h.saturating_sub(event.y);
+                state.drag_height(Some(height));
+            }
+            DevToolsMsg::FitHeight => {
+                state.drag_height(None);
+                state.inspector.fit();
+            }
             DevToolsMsg::CopySelected | DevToolsMsg::CopyEntry(_) => unreachable!(),
         }
         // Only the panel's own view reads this state.
@@ -132,9 +165,7 @@ impl Component for DevToolsPanel {
         // only the view knows how its rows format. Every content-sized tab then
         // goes through the same width policy, so Stats and App grow alike
         // instead of Stats truncating at a hardcoded width.
-        let stats_rows = (state.active_tab != DEVTOOLS_TAB_LOGS
-            && state.active_tab != DEVTOOLS_TAB_APP)
-            .then(|| stats_rows(&state));
+        let stats_rows = state.is_stats_tab_active().then(|| stats_rows(&state));
         let stats_width = stats_rows.as_deref().map_or(0, stats_content_width);
         let (panel_width, panel_height) =
             state.resolved_panel_size(viewport.w, viewport.h, stats_width);
@@ -142,19 +173,34 @@ impl Component for DevToolsPanel {
         let body = match (state.active_tab, stats_rows) {
             (DEVTOOLS_TAB_LOGS, _) => logs_body(ctx, &state),
             (DEVTOOLS_TAB_APP, _) => app_body(ctx, &state, state.app_label_width(viewport.w)),
+            (INSPECT_TAB_INDEX, _) => inspect_body(
+                ctx,
+                &state.inspector,
+                DevToolsState::body_columns(panel_width, viewport.w),
+            ),
             (_, Some(rows)) => stats_body(
                 ctx,
                 &state,
                 rows,
-                DevToolsState::sparkline_columns(panel_width, viewport.w),
+                DevToolsState::body_columns(panel_width, viewport.w),
             ),
             (_, None) => Spacer::new().height(Length::Px(0)).into(),
         };
 
-        VStack::new()
-            .width(Length::Flex(1))
-            .height(Length::Flex(1))
-            .justify(Justify::End)
+        // Dragging the top border resizes the panel. The heavier line in its middle says so, and
+        // spells it out under the pointer.
+        let accent = fg_style(theme.accent.fg.or(theme.primary.fg));
+        let (grip, hint) = if state.grip_hovered {
+            (accent.bold(), "drag to resize, click to fit")
+        } else {
+            (secondary_style, "")
+        };
+        let mut panel: Element = MouseRegion::new()
+            .hit_test(|_, y| y == 0)
+            .drag_threshold(1, 1)
+            .on_hover_change(ctx.link().callback(DevToolsMsg::HoverGrip))
+            .on_drag(ctx.link().callback(DevToolsMsg::DragGrip))
+            .on_click(ctx.link().callback(|_| DevToolsMsg::FitHeight))
             .child(
                 Frame::new()
                     .border(true)
@@ -165,13 +211,15 @@ impl Component for DevToolsPanel {
                     .style(frame_style)
                     .title(FrameLabel::new("DevTools").style(secondary_style))
                     .title_style(secondary_style)
+                    .title_center(FrameLabel::new("\u{2501}\u{2501}\u{2501}\u{2501}").style(grip))
+                    .title_right(FrameLabel::new(hint).style(accent))
                     // The panel is bottom-anchored, so tabs on the bottom border
                     // keep the same screen position no matter how tall the active
                     // tab's body is. On the top border they moved with every
                     // switch, which is what made them hard to hit.
-                    .tab_titles(["Stats", "Logs", "App"])
+                    .tab_titles(["Stats", "Logs", "App", "Inspect"])
                     .tab_edge(TabEdge::Bottom)
-                    .active_tab(state.active_tab.min(DEVTOOLS_TAB_APP))
+                    .active_tab(state.active_tab.min(INSPECT_TAB_INDEX))
                     .on_tab_change(ctx.link().callback(DevToolsMsg::TabChanged))
                     .footer_style(secondary_style)
                     .width(panel_width)
@@ -179,6 +227,15 @@ impl Component for DevToolsPanel {
                     .child(body)
                     .key(DEVTOOLS_KEY),
             )
+            .into();
+        if state.grip_hovered {
+            panel = panel.pointer_shape(crate::PointerShape::NsResize);
+        }
+        VStack::new()
+            .width(Length::Flex(1))
+            .height(Length::Flex(1))
+            .justify(Justify::End)
+            .child(panel)
             .into()
     }
 }
@@ -706,6 +763,384 @@ fn app_body(ctx: &Context<DevToolsPanel>, state: &DevToolsState, label_width: u1
         .estimated_child_height(1)
         .children(rows)
         .key(DEVTOOLS_APP_METRICS_KEY)
+}
+
+/// Between the steps of a path.
+const PATH_SEPARATOR: &str = " \u{203a} ";
+/// Stands for the steps of a path left out at either end.
+const PATH_GAP: &str = "\u{2026}";
+/// The labels before the facts, including the gap after them.
+const INSPECT_LABEL_WIDTH: u16 = 8;
+/// Room for a step's time after its bar.
+const INSPECT_TIME_WIDTH: usize = 9;
+
+/// `10x3 at 4,2`, in cells.
+fn rect_text(rect: crate::style::Rect) -> String {
+    format!("{}x{} at {},{}", rect.w, rect.h, rect.x, rect.y)
+}
+
+/// The steps of `path` that fit in `width` cells: always `keep`, then those after it, then those
+/// before it.
+fn path_window(path: &[String], keep: usize, width: usize) -> std::ops::Range<usize> {
+    let separator = PATH_SEPARATOR.width();
+    let gap = PATH_GAP.width() + separator;
+    let fits = |range: &std::ops::Range<usize>| {
+        let steps: usize = path[range.clone()].iter().map(|step| step.width()).sum();
+        let gaps = usize::from(range.start > 0) + usize::from(range.end < path.len());
+        steps + separator * range.len().saturating_sub(1) + gap * gaps <= width
+    };
+    let mut window = keep..(keep + 1).min(path.len());
+    // Tried from the widest, as a step that ends the path also saves the mark for a cut one.
+    if let Some(end) = (window.end..=path.len())
+        .rev()
+        .find(|end| fits(&(keep..*end)))
+    {
+        window.end = end;
+    }
+    if let Some(start) = (0..keep).find(|start| fits(&(*start..window.end))) {
+        window.start = start;
+    }
+    window
+}
+
+/// What there is to know about the chosen widget besides its name. Only what is out of the
+/// ordinary is spelled out.
+fn widget_facts(found: &Inspection) -> String {
+    let mut facts = vec![rect_text(found.bounds)];
+    if let Some(by) = &found.clipped_by {
+        let left = if found.visible.is_empty() {
+            "nothing".to_string()
+        } else {
+            format!("{}x{}", found.visible.w, found.visible.h)
+        };
+        facts.push(format!("{left} visible, clipped by {by}"));
+    }
+    if let Some(overlay) = &found.overlay {
+        let beneath = overlay.beneath.as_deref().unwrap_or("nothing");
+        let verb = if overlay.blocks_pointer {
+            "blocks"
+        } else {
+            "is over"
+        };
+        facts.push(if overlay.name == found.widget() {
+            format!("{verb} {beneath}")
+        } else {
+            format!("{} {verb} {beneath}", overlay.name)
+        });
+    }
+    if let Some(id) = &found.automation_id {
+        facts.push(format!("automation ID {id}"));
+    }
+    facts.join(" \u{b7} ")
+}
+
+/// Where an input went, after its name.
+fn trace_route(trace: &InputTrace) -> String {
+    let target = trace.target.as_deref().unwrap_or("no widget");
+    match &trace.handler {
+        Some(handler) if Some(handler) == trace.target.as_ref() => format!("\u{2192} {target}"),
+        Some(handler) => format!("\u{2192} {target} \u{b7} taken by {handler}"),
+        None => format!("\u{2192} {target} \u{b7} nothing took it"),
+    }
+}
+
+/// Where in the input's time a step lies, as a bar on a line of `width` cells. Bars start and end
+/// on half cells, and waiting is drawn thinner than work.
+fn step_bar(step: &TraceStep, total: std::time::Duration, width: usize) -> String {
+    let halves = width * 2;
+    if halves == 0 {
+        return String::new();
+    }
+    let half = |time: std::time::Duration| {
+        if total.is_zero() {
+            0
+        } else {
+            (time.as_secs_f64() / total.as_secs_f64() * halves as f64).round() as usize
+        }
+    };
+    let start = half(step.at).min(halves - 1);
+    let end = half(step.at + step.took).clamp(start + 1, halves);
+    let [full, left, right] = match step.kind {
+        StepKind::Command(_) => ['\u{2500}', '\u{2574}', '\u{2576}'],
+        _ => ['\u{2501}', '\u{2578}', '\u{257a}'],
+    };
+    (0..width)
+        .map(|cell| {
+            let on = |half: usize| (start..end).contains(&half);
+            match (on(cell * 2), on(cell * 2 + 1)) {
+                (true, true) => full,
+                (true, false) => left,
+                (false, true) => right,
+                (false, false) => ' ',
+            }
+        })
+        .collect()
+}
+
+fn step_name(step: &TraceStep) -> String {
+    let name = match &step.kind {
+        StepKind::Dispatch => "dispatch".to_string(),
+        StepKind::Command(name) => format!("{name} command"),
+        StepKind::Update(name) => format!("{name} update"),
+        StepKind::Layout => "layout".to_string(),
+        StepKind::Paint => "paint".to_string(),
+    };
+    if step.count > 1 {
+        format!("{name} x{}", step.count)
+    } else {
+        name
+    }
+}
+
+/// How the Inspect tab's text reads.
+struct InspectStyles {
+    label: Style,
+    value: Style,
+    dim: Style,
+    accent: Style,
+    /// A step of a path that can be clicked.
+    link: Style,
+}
+
+impl InspectStyles {
+    fn new(theme: &crate::style::Theme) -> Self {
+        let primary = fg_style(theme.primary.fg);
+        let accent = fg_style(theme.accent.fg.or(theme.primary.fg));
+        let value = fg_style(theme.muted.fg.or(theme.primary.fg));
+        Self {
+            label: primary.bold(),
+            value,
+            dim: dim_fg(theme),
+            accent,
+            link: value.underline(),
+        }
+    }
+}
+
+fn inspect_body(ctx: &Context<DevToolsPanel>, inspector: &Inspector, width: usize) -> Element {
+    let styles = InspectStyles::new(&ctx.theme());
+    let line = |text: String, style: Style| {
+        Text::new(text)
+            .overflow(Overflow::Ellipsis)
+            .width(Length::Flex(1))
+            .style(style)
+    };
+    // Not focusable, for the reason the App tab is not: a click here must leave the focus the tab
+    // describes where it is.
+    let button = |label: &str, msg: DevToolsMsg| {
+        Button::new(label)
+            .variant(ButtonVariant::Filled)
+            .focusable(false)
+            .on_click(ctx.link().callback(move |_| msg.clone()))
+    };
+    let row = || HStack::new().height(Length::Auto);
+
+    // The path to the cell, each step a way to look at that parent.
+    let path = |width: usize| -> Element {
+        let Some(found) = &inspector.found else {
+            let text = inspector
+                .cell
+                .map_or_else(String::new, |(x, y)| format!("nothing at {x},{y}"));
+            return line(text, styles.value).into();
+        };
+        let window = path_window(&found.path, found.depth, width);
+        let mut steps = row().width(Length::Flex(1));
+        if window.start > 0 {
+            steps = steps.child(Text::new(format!("{PATH_GAP}{PATH_SEPARATOR}")).style(styles.dim));
+        }
+        for depth in window.clone() {
+            if depth > window.start {
+                steps = steps.child(Text::new(PATH_SEPARATOR).style(styles.dim));
+            }
+            let name = found.path[depth].as_str();
+            steps = if depth == found.depth {
+                steps.child(
+                    Text::new(name)
+                        .overflow(Overflow::Ellipsis)
+                        .style(styles.accent.bold()),
+                )
+            } else if depth == 0 {
+                // The root component is not a widget.
+                steps.child(Text::new(name).style(styles.value))
+            } else {
+                steps.child(
+                    button(name, DevToolsMsg::ChooseDepth(depth))
+                        .style(styles.link)
+                        .hover_style(styles.accent.underline())
+                        .padding((0, 0)),
+                )
+            };
+        }
+        if window.end < found.path.len() {
+            steps = steps.child(Text::new(format!("{PATH_SEPARATOR}{PATH_GAP}")).style(styles.dim));
+        }
+        steps.into()
+    };
+
+    if inspector.picking {
+        let hint = "Click a widget \u{b7} arrows move \u{b7} Shift+Up parent \u{b7} Enter picks \u{b7} Esc cancels";
+        return VStack::new()
+            .height(Length::Flex(1))
+            .child(line(hint.to_string(), styles.accent))
+            .child(path(width))
+            .into();
+    }
+
+    // Filled in the accent color, so they read as the things to press here.
+    let theme = ctx.theme();
+    let filled = |style: Style| style.bold().bg(theme.surface.menu).reverse();
+    let commands = ctx.command_registry();
+    let shortcut = commands
+        .entry(&"app.inspect-widget".into())
+        .and_then(|command| commands.display_hint(&command));
+    let pick = shortcut.map_or_else(
+        || "Pick a widget".to_string(),
+        |shortcut| format!("Pick a widget  {shortcut}"),
+    );
+    let pick = button(&pick, DevToolsMsg::TogglePick)
+        .style(filled(styles.accent))
+        .hover_style(filled(styles.label));
+    let mut actions = row().gap(1).child(pick);
+    if inspector.cell.is_some() {
+        let chip = theme.surface.element;
+        actions = actions.child(
+            button("Unpick", DevToolsMsg::ClearPick)
+                .style(styles.accent.bold().bg(chip))
+                .hover_style(styles.label.bg(chip)),
+        );
+    } else {
+        actions = actions.child(line(
+            "to see where it sits and what clips it".to_string(),
+            styles.value,
+        ));
+    }
+    let label = |text: &'static str| {
+        Text::new(text)
+            .width(Length::Px(INSPECT_LABEL_WIDTH))
+            .style(styles.label)
+    };
+    let widget = inspector.cell.map(|_| {
+        row()
+            .child(label("Widget"))
+            .child(path(width.saturating_sub(usize::from(INSPECT_LABEL_WIDTH))))
+    });
+    let size = inspector.found.as_ref().map(|found| {
+        row()
+            .child(label("Size"))
+            .child(line(widget_facts(found), styles.value))
+    });
+    let focus = if inspector.focus.is_empty() {
+        ("nothing".to_string(), styles.value)
+    } else {
+        let path = &inspector.focus;
+        let window = path_window(
+            path,
+            path.len() - 1,
+            width.saturating_sub(usize::from(INSPECT_LABEL_WIDTH)),
+        );
+        let mut text = path[window.clone()].join(PATH_SEPARATOR);
+        if window.start > 0 {
+            text = format!("{PATH_GAP}{PATH_SEPARATOR}{text}");
+        }
+        (text, styles.value)
+    };
+    let focus = row().child(label("Focus")).child(line(focus.0, focus.1));
+
+    VStack::new()
+        .height(Length::Flex(1))
+        .children(
+            std::iter::once(actions)
+                .chain(widget)
+                .chain(size)
+                .chain([focus])
+                .map(Element::from),
+        )
+        .child(Text::new(""))
+        .child(match &inspector.trace {
+            Some(trace) => trace_body(trace, width, &styles),
+            None => line(
+                "Use the app to see where its input goes and what it costs".to_string(),
+                styles.value,
+            )
+            .into(),
+        })
+        .into()
+}
+
+/// The last input: where it went, then each step up to the frame that showed the result.
+fn trace_body(trace: &InputTrace, width: usize, styles: &InspectStyles) -> Element {
+    let (total, waited) = (trace.total(), trace.waited());
+    let took = if waited.is_zero() {
+        fmt_ms(total)
+    } else {
+        format!("{}, {} in commands", fmt_ms(total), fmt_ms(waited))
+    };
+    let head = HStack::new()
+        .height(Length::Auto)
+        .gap(1)
+        .child(Text::new(trace.event.as_str()).style(styles.label))
+        .child(
+            Text::new(trace_route(trace))
+                .overflow(Overflow::Ellipsis)
+                .width(Length::Flex(1))
+                .style(styles.value),
+        )
+        // In line with the times below it, which leave a column for the scrollbar.
+        .child(Text::new(format!("{took} ")).style(styles.label));
+
+    let names: Vec<_> = trace.steps.iter().map(step_name).collect();
+    // Two gaps, and a column for the scrollbar.
+    let room = width.saturating_sub(INSPECT_TIME_WIDTH + 3);
+    let name_width = names.iter().map(|name| name.width()).max().unwrap_or(0);
+    let name_width = name_width.min(room / 2);
+    let bar_width = room - name_width;
+    let steps = names.into_iter().zip(&trace.steps).map(|(name, step)| {
+        let waits = matches!(step.kind, StepKind::Command(_));
+        let bar = if waits { styles.value } else { styles.accent };
+        let cells = |width: usize| Length::Px(u16::try_from(width).unwrap_or(u16::MAX));
+        HStack::new()
+            .height(Length::Auto)
+            .gap(1)
+            .child(
+                Text::new(name)
+                    .overflow(Overflow::Ellipsis)
+                    .width(cells(name_width))
+                    .style(styles.value),
+            )
+            .child(
+                Text::new(step_bar(step, total, bar_width))
+                    .overflow(Overflow::Clip)
+                    .width(cells(bar_width))
+                    .style(bar),
+            )
+            .child(
+                Text::new(format!("{:>INSPECT_TIME_WIDTH$}", fmt_ms(step.took)))
+                    .overflow(Overflow::Clip)
+                    .width(cells(INSPECT_TIME_WIDTH))
+                    .style(styles.value),
+            )
+            .into()
+    });
+    let left_out = trace.truncated.then(|| {
+        Text::new("Later steps are left out.")
+            .style(styles.dim)
+            .into()
+    });
+    VStack::new()
+        .height(Length::Flex(1))
+        .child(head)
+        // Scrolls like the App tab: by the wheel, never by taking the focus.
+        .child(
+            ScrollView::new()
+                .height(Length::Flex(1))
+                .scrollbar(true)
+                .scrollbar_config(ScrollbarConfig::new())
+                .focusable(false)
+                .estimated_child_height(1)
+                .children(steps.chain(left_out))
+                .key(DEVTOOLS_INSPECT_KEY),
+        )
+        .into()
 }
 
 #[cfg(test)]

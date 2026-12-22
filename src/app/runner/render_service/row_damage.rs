@@ -138,9 +138,9 @@ where
         if !matches!(self.drag.active, crate::app::runner::ActiveDrag::None) {
             return Err(DamageRejection::CompositeSurface);
         }
-        // The inspector outline is drawn over the finished frame by `render`, and `render_regions`
-        // has no equivalent. A repainted row would erase the part of the outline crossing it.
-        if self.highlight().is_some() {
+        // Every repainted region gets its part of the highlight. One that changed also has to be
+        // painted or erased where nothing else is damaged.
+        if self.highlight() != *self.painted_highlight.borrow() {
             return Err(DamageRejection::CompositeSurface);
         }
         Ok(())

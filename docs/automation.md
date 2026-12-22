@@ -332,6 +332,22 @@ cargo run --example todo
 semantic Markdown. `snapshot markdown` and `snapshot json` return the semantic
 tree; `snapshot png` returns the rendered frame.
 
+With the `devtools` and `ui-snapshot-json` features, two commands answer what the
+DevTools [Inspect tab](perf.md#inspect-a-widget-and-its-input) shows. They return
+JSON and leave the panel closed. `hello` reports them as `inspect` and `trace`.
+
+- `inspect #save` or `inspect 12,4` describes a widget by automation ID, or the
+  one that gets a click on a cell: `path`, `bounds`, the `visible` part, who it is
+  `clipped_by`, its `overlay` and the `focus` path. `covered_by` names what a
+  click in the middle of the widget reaches instead of it.
+- `trace click:#save` runs an action script and follows its last input: `target`,
+  `handler` and timed `steps`, in microseconds. It waits for the commands that
+  input started, delayed ones included, and answers with `"finished":false` when
+  the request's time runs out first. Other background work does not hold it up.
+  Off-screen layout is timed, painting is not.
+
+Names, keys and geometry are included. Values and typed text are not.
+
 ## Live MCP
 
 On Unix, the optional `mcp` feature lets an MCP client inspect and operate

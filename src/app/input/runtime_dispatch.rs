@@ -125,6 +125,7 @@ pub(crate) struct RuntimeKeyDispatchOutcome {
 
 pub(crate) enum FrameworkSideEffect {
     ToggleDevtools,
+    InspectWidget,
 }
 
 /// Map a dispatch outcome to the work the frame owes it.
@@ -469,6 +470,16 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
             self.env
                 .framework_effects
                 .push(FrameworkSideEffect::ToggleDevtools);
+            return FrameworkDispatch::Handled;
+        }
+
+        if matches
+            .iter()
+            .any(|binding| binding.action == Action::InspectWidget)
+        {
+            self.env
+                .framework_effects
+                .push(FrameworkSideEffect::InspectWidget);
             return FrameworkDispatch::Handled;
         }
 

@@ -289,6 +289,10 @@ name = "devtools"
 required-features = ["devtools"]
 
 [[example]]
+name = "inspector"
+required-features = ["devtools"]
+
+[[example]]
 name = "rich_document"
 required-features = ["markdown"]
 

@@ -29,6 +29,7 @@ use crate::core::event::{MouseEvent, MouseKind};
 use crate::core::nested::ComponentEvent;
 use crate::core::node::NodeId;
 use crate::host::{HostEvent, HostPointer};
+use crate::render::common::Highlight;
 #[cfg(feature = "image")]
 use crate::render::renderers::image::image_protocol_ready_epoch;
 use crate::render::tree::JoinIndex;
@@ -78,6 +79,7 @@ mod input;
 #[cfg(unix)]
 pub(crate) mod input_coordinator;
 mod input_queue;
+mod inspector;
 mod key_dispatch;
 mod late_paste;
 #[cfg(all(unix, feature = "mcp"))]
@@ -170,6 +172,8 @@ pub(super) enum FrameworkCommandAction {
     Quit,
     #[cfg(feature = "devtools")]
     ToggleDevtools,
+    #[cfg(feature = "devtools")]
+    InspectWidget,
     FocusNext,
     FocusPrev,
     DismissOverlay,
@@ -357,8 +361,10 @@ pub struct AppRunner<C: Component> {
     control_queue: control::ControlQueue,
     #[cfg(all(unix, feature = "mcp"))]
     mcp: Option<crate::McpPolicy>,
-    /// Widget outlined by the inspector highlight, if any.
+    /// Widget an automation client asked to have marked, if any.
     highlight: Option<crate::style::Rect>,
+    /// The highlight on the screen. Only a full paint can move it.
+    painted_highlight: std::cell::RefCell<Option<Highlight>>,
     /// Bounds of the most recent layout pass.
     ///
     /// The control channel captures between frames, where the context's viewport
@@ -618,6 +624,19 @@ impl<C: Component> AppRunner<C> {
                 ))
                 .build(),
         );
+        #[cfg(feature = "devtools")]
+        command_registry.register(
+            CommandEntry::builder("app.inspect-widget")
+                .label("Inspect widget")
+                .description("Pick a widget to inspect in DevTools")
+                .category("Application")
+                .keybinding_from_keymap(&keymap, Action::InspectWidget)
+                .handler(framework_command_handler(
+                    framework_command_queue.clone(),
+                    FrameworkCommandAction::InspectWidget,
+                ))
+                .build(),
+        );
         command_registry.register(
             CommandEntry::builder("app.focus-next")
                 .label("Focus next")
@@ -743,6 +762,7 @@ impl<C: Component> AppRunner<C> {
             #[cfg(all(unix, feature = "mcp"))]
             mcp: app.mcp,
             highlight: None,
+            painted_highlight: Default::default(),
             last_bounds: crate::style::Rect::default(),
             dnd_snapshot_cells: std::cell::RefCell::new(None),
             frame_rendered: false,
@@ -917,6 +937,16 @@ impl<C: Component> AppRunner<C> {
     }
 
     fn dispatch_focused_paste(&mut self, text: &str, origin: crate::PasteOrigin) -> bool {
+        if self.picking() {
+            return false;
+        }
+        let trace = self.trace_input(inspector::AppInput::Paste);
+        let handled = self.route_paste(text, origin);
+        self.finish_target_trace(trace, handled);
+        handled
+    }
+
+    fn route_paste(&mut self, text: &str, origin: crate::PasteOrigin) -> bool {
         let focused = self.focus.focused;
         let mut key_ctx = crate::app::input::handlers::KeyCtx {
             read_only_selection: Some(&self.widgets.read_only_selection),
@@ -944,6 +974,16 @@ impl<C: Component> AppRunner<C> {
 
     /// Type `text` into what has the focus. Returns what that dirtied.
     pub(crate) fn type_text(&mut self, text: &str) -> DirtyLevel {
+        if self.picking() {
+            return DirtyLevel::None;
+        }
+        let trace = self.trace_input(inspector::AppInput::Text);
+        let level = self.route_text(text);
+        self.finish_target_trace(trace, level.is_dirty());
+        level
+    }
+
+    fn route_text(&mut self, text: &str) -> DirtyLevel {
         self.keymap_runtime.reset();
         let canceled = self.reset_command_chord();
         let mut level = if canceled {
@@ -1144,9 +1184,15 @@ impl<C: Component> AppRunner<C> {
             let effects = std::mem::take(&mut self.framework_effects);
             let mut changed = false;
             for effect in effects {
-                if matches!(effect, FrameworkSideEffect::ToggleDevtools) {
-                    let visible = self.devtools_state.borrow().visible;
-                    changed |= self.set_devtools_visible(!visible);
+                match effect {
+                    FrameworkSideEffect::ToggleDevtools => {
+                        let visible = self.devtools_state.borrow().visible;
+                        changed |= self.set_devtools_visible(!visible);
+                    }
+                    FrameworkSideEffect::InspectWidget => {
+                        self.inspect_widget();
+                        changed = true;
+                    }
                 }
             }
             changed
@@ -1217,6 +1263,14 @@ impl<C: Component> AppRunner<C> {
         if event.to_focus || (event.pointer && self.pointer_over_devtools()) {
             dirty.end_devtools_input(event.app_work_before);
         }
+        #[cfg(feature = "devtools")]
+        {
+            use crate::devtools::state::PointerHold;
+            let hold = &mut self.devtools_state.borrow_mut().pointer_hold;
+            if *hold == PointerHold::PanelReleased {
+                *hold = PointerHold::Nobody;
+            }
+        }
         #[cfg(not(feature = "devtools"))]
         let _ = (event, dirty);
     }
@@ -1237,6 +1291,10 @@ impl<C: Component> AppRunner<C> {
     fn pointer_over_devtools(&self) -> bool {
         if !self.devtools_state.borrow().visible {
             return false;
+        }
+        // Dragging its border moves the pointer off it.
+        if self.devtools_state.borrow().pointer_hold.is_panel() {
+            return true;
         }
         let Some((x, y)) = self.mouse.last_mouse.get() else {
             return false;
@@ -1455,9 +1513,13 @@ impl<C: Component> AppRunner<C> {
             .map(|node| node.rect)
     }
 
-    /// The inspector highlight rect, if one is set.
-    pub(crate) fn highlight(&self) -> Option<crate::style::Rect> {
-        self.highlight
+    /// The inspector highlight, if one is set: the one a client asked for before DevTools' own.
+    pub(crate) fn highlight(&self) -> Option<Highlight> {
+        let asked_for = self.highlight.map(Highlight::new);
+        #[cfg(feature = "devtools")]
+        return asked_for.or_else(|| self.inspector_mark());
+        #[cfg(not(feature = "devtools"))]
+        asked_for
     }
 
     /// Initialize the app in `bounds`, build its tree and resolve what has focus.

@@ -26,6 +26,8 @@ impl<C: Component> AppRunner<C> {
     /// Lay out and resolve focus for one off-screen frame.
     pub(crate) fn lay_out(&mut self, bounds: Rect) {
         self.last_bounds = bounds;
+        #[cfg(feature = "devtools")]
+        let started = web_time::Instant::now();
         #[cfg(feature = "terminal")]
         let _ = self.refresh_live_terminals_detailed();
         #[cfg(feature = "devtools")]
@@ -43,10 +45,17 @@ impl<C: Component> AppRunner<C> {
             self.core.tree.refresh_live_texts();
             self.apply_pending_title_request();
             self.settle_after_reconcile();
-            if !self.core.views_read_stale_focus() {
+            // The inspector may have found another widget at its cell.
+            #[cfg(feature = "devtools")]
+            let panel_stale = std::mem::take(&mut self.devtools_panel_refresh_now);
+            #[cfg(not(feature = "devtools"))]
+            let panel_stale = false;
+            if !panel_stale && !self.core.views_read_stale_focus() {
                 break;
             }
         }
+        #[cfg(feature = "devtools")]
+        self.trace_off_screen_frame(started.elapsed());
         self.clear_dirty_scopes();
     }
 
@@ -58,6 +67,8 @@ impl<C: Component> AppRunner<C> {
             self.lay_out(bounds);
             return Ok(());
         }
+        #[cfg(feature = "devtools")]
+        let started = web_time::Instant::now();
         #[cfg(feature = "terminal")]
         let _ = self.refresh_live_terminals_detailed();
         if level == DirtyLevel::LayoutOnly {
@@ -73,6 +84,20 @@ impl<C: Component> AppRunner<C> {
         }
         self.core.tree.refresh_live_texts();
         self.apply_pending_title_request();
+        #[cfg(feature = "devtools")]
+        {
+            let laid_out = level == DirtyLevel::LayoutOnly;
+            let took = if laid_out {
+                started.elapsed()
+            } else {
+                Duration::ZERO
+            };
+            self.trace_off_screen_frame(took);
+            // The panel shows the trace, which is over now.
+            if self.devtools_panel_refresh_now {
+                self.lay_out(bounds);
+            }
+        }
         Ok(())
     }
 
@@ -93,6 +118,10 @@ impl<C: Component> AppRunner<C> {
             dirty.mark_full();
         }
         self.take_up_copy_feedback(&mut dirty);
+        #[cfg(feature = "devtools")]
+        if std::mem::take(&mut self.devtools_panel_refresh_now) {
+            dirty.mark_full();
+        }
         Ok(dirty.is_dirty()
             | self.core.take_full_repaint_request()
             | self.apply_pending_title_request()
@@ -278,7 +307,7 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.env().clock.elapsed(),
             crate::animation::registry::PaintExtent::Full,
         );
-        let _highlight = crate::render::common::push_render_highlight(self.highlight);
+        let _highlight = crate::render::common::push_render_highlight(self.highlight());
         crate::render::capture_render::render_to_captured_frame_with_interaction(
             &self.core.tree,
             bounds,

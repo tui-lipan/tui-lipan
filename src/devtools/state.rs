@@ -6,6 +6,7 @@ use web_time::Instant;
 
 use unicode_width::UnicodeWidthStr;
 
+use super::inspect::Inspector;
 use crate::app::FocusPolicy;
 use crate::app::interaction_state::DirtyLevel;
 use crate::callback::ScopeId;
@@ -24,6 +25,7 @@ const LOG_BUFFER_CAP: usize = 1000;
 const FPS_WINDOW: Duration = Duration::from_secs(2);
 const LOGS_TAB_INDEX: usize = 1;
 const APP_TAB_INDEX: usize = 2;
+pub(crate) const INSPECT_TAB_INDEX: usize = 3;
 const ATTRIBUTION_PENDING_CAP: usize = 16;
 const ATTRIBUTION_FRAME_CAP: usize = 6;
 
@@ -55,6 +57,27 @@ pub(crate) const PANEL_CHROME_HEIGHT: u16 = 2;
 /// Floor for the content-sized App tab, so a host with one metric still gets a
 /// panel that reads as a panel rather than a sliver.
 const APP_PANEL_MIN_HEIGHT: u16 = 6;
+
+/// The least a panel can be dragged to: its borders and two rows.
+const PANEL_MIN_HEIGHT: u16 = PANEL_CHROME_HEIGHT + 2;
+
+/// Who a held mouse button was pressed on. Its drag and release belong there too, wherever the
+/// pointer is by then.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PointerHold {
+    #[default]
+    Nobody,
+    App,
+    Panel,
+    /// The panel's button was just released, in the event being handled.
+    PanelReleased,
+}
+
+impl PointerHold {
+    pub(crate) fn is_panel(self) -> bool {
+        matches!(self, Self::Panel | Self::PanelReleased)
+    }
+}
 
 /// Origin of a dirty-level request recorded for DevTools frame metrics.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,6 +254,11 @@ pub(crate) struct DevToolsState {
     pub(crate) active_tab: usize,
     pub(crate) panel_width: Length,
     pub(crate) panel_height: Length,
+    /// The height each tab was dragged to. The others fit what they show.
+    dragged_heights: [Option<u16>; INSPECT_TAB_INDEX + 1],
+    /// The pointer is on the border that resizes the panel.
+    pub(crate) grip_hovered: bool,
+    pub(crate) pointer_hold: PointerHold,
     pub(crate) frame_history: VecDeque<FrameMetrics>,
     pub(crate) log_buffer: VecDeque<DevLogEntry>,
     pub(crate) log_entries: Arc<[LogEntry]>,
@@ -244,6 +272,7 @@ pub(crate) struct DevToolsState {
     pub(crate) fps_samples: VecDeque<Instant>,
     pub(crate) focus: FocusMetrics,
     pub(crate) app_metrics: Rc<crate::core::runtime_env::DevToolsMetrics>,
+    pub(crate) inspector: Inspector,
 }
 
 impl Default for DevToolsState {
@@ -253,6 +282,9 @@ impl Default for DevToolsState {
             active_tab: 0,
             panel_width: DEFAULT_CONFIG_PANEL_WIDTH,
             panel_height: DEFAULT_CONFIG_PANEL_HEIGHT,
+            dragged_heights: Default::default(),
+            grip_hovered: false,
+            pointer_hold: PointerHold::Nobody,
             frame_history: VecDeque::with_capacity(FRAME_HISTORY_CAP),
             log_buffer: VecDeque::with_capacity(LOG_BUFFER_CAP),
             log_entries: Arc::new([]),
@@ -264,6 +296,7 @@ impl Default for DevToolsState {
             fps_samples: VecDeque::new(),
             focus: FocusMetrics::default(),
             app_metrics: Rc::new(crate::core::runtime_env::DevToolsMetrics::default()),
+            inspector: Inspector::default(),
         }
     }
 }
@@ -281,10 +314,30 @@ impl DevToolsState {
     pub(crate) fn set_visible(&mut self, visible: bool) {
         self.visible = visible;
         self.app_metrics.set_visible(visible);
+        if !visible {
+            self.pointer_hold = PointerHold::Nobody;
+            self.inspector.stop();
+        }
     }
 
     pub(crate) fn set_active_tab(&mut self, tab: usize) {
-        self.active_tab = tab.min(APP_TAB_INDEX);
+        self.active_tab = tab.min(INSPECT_TAB_INDEX);
+        if !self.is_inspect_tab_active() {
+            self.inspector.stop();
+        }
+    }
+
+    /// Drag the open tab to `height` rows, or have it fit what it shows again.
+    pub(crate) fn drag_height(&mut self, height: Option<u16>) {
+        self.dragged_heights[self.active_tab] = height;
+    }
+
+    pub(crate) fn show_inspect_tab(&mut self) {
+        self.set_active_tab(INSPECT_TAB_INDEX);
+    }
+
+    pub(crate) fn is_inspect_tab_active(&self) -> bool {
+        self.active_tab == INSPECT_TAB_INDEX
     }
 
     pub(crate) fn is_logs_tab_active(&self) -> bool {
@@ -296,7 +349,7 @@ impl DevToolsState {
     }
 
     pub(crate) fn is_stats_tab_active(&self) -> bool {
-        !self.is_logs_tab_active() && !self.is_app_tab_active()
+        !self.is_logs_tab_active() && !self.is_app_tab_active() && !self.is_inspect_tab_active()
     }
 
     /// Drop frame samples older than the FPS window, reporting whether any were dropped. Without
@@ -341,9 +394,10 @@ impl DevToolsState {
         let use_default_height = self.panel_height == DEFAULT_CONFIG_PANEL_HEIGHT;
         let showing_logs = self.active_tab == LOGS_TAB_INDEX;
         let showing_app = self.active_tab == APP_TAB_INDEX;
+        let showing_inspect = self.is_inspect_tab_active();
 
         let width = if use_default_width {
-            if showing_logs {
+            if showing_logs || showing_inspect {
                 DEFAULT_LOGS_PANEL_WIDTH
             } else if showing_app {
                 Length::Px(self.app_panel_width(viewport_w))
@@ -354,8 +408,13 @@ impl DevToolsState {
             self.panel_width
         };
 
-        let height = if use_default_height {
-            if showing_logs {
+        let dragged = self.dragged_heights[self.active_tab].filter(|_| !self.inspector.picking);
+        let height = if let Some(height) = dragged {
+            Length::Px(height.max(PANEL_MIN_HEIGHT).min(viewport_h.max(1)))
+        } else if use_default_height {
+            if showing_inspect {
+                Length::Px(self.inspect_panel_height(viewport_h))
+            } else if showing_logs {
                 DEFAULT_LOGS_PANEL_HEIGHT
             } else if showing_app {
                 let body_rows = self.app_metrics.rows.borrow().len().max(1);
@@ -372,6 +431,14 @@ impl DevToolsState {
         };
 
         (width, height)
+    }
+
+    /// As tall as what it shows, and no more than half the screen.
+    fn inspect_panel_height(&self, viewport_h: u16) -> u16 {
+        let rows = self.inspector.rows(self.pointer_hold == PointerHold::App);
+        (rows.saturating_add(PANEL_CHROME_HEIGHT))
+            .min((viewport_h / 2).max(PANEL_MIN_HEIGHT))
+            .min(viewport_h.max(1))
     }
 
     pub(crate) fn app_label_width(&self, viewport_w: u16) -> u16 {
@@ -657,7 +724,7 @@ impl DevToolsState {
     /// the frame border (the panel has no horizontal padding); a larger
     /// overhead leaves blank columns because `ClipStart` right-aligns the bars
     /// in the wider content area.
-    pub(crate) fn sparkline_columns(panel_width: Length, viewport_w: u16) -> usize {
+    pub(crate) fn body_columns(panel_width: Length, viewport_w: u16) -> usize {
         let width = match panel_width {
             Length::Px(w) => w,
             _ => viewport_w,

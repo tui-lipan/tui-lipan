@@ -996,7 +996,10 @@ impl<C: Component> AppRunner<C> {
         );
         self.notify_focus_change();
         #[cfg(feature = "devtools")]
-        self.update_devtools_focus_metrics();
+        {
+            self.update_devtools_focus_metrics();
+            self.refresh_inspection();
+        }
         self.mouse.hovered = self.mouse.hovered.filter(|id| self.core.tree.is_valid(*id));
         self.refresh_active_selection_drag_from_last_pointer();
         self.refresh_hover_from_last_mouse();
@@ -1094,7 +1097,7 @@ impl<C: Component> AppRunner<C> {
         if graphics_only {
             crate::core::terminal_metrics::update(|metrics| metrics.graphics_widened_normal += 1);
         }
-        let draw_duration = screen.draw_tree(self, DrawMode::PaintOnly)?;
+        let draw_duration = self.draw_whole_tree(screen, DrawMode::PaintOnly)?;
         #[cfg(feature = "devtools")]
         self.record_devtools_frame_metrics(
             DrawMode::PaintOnly,
@@ -1138,7 +1141,7 @@ impl<C: Component> AppRunner<C> {
             Err(row_damage::DamageRejection::NothingVisible) => Ok(()),
             Err(reason) => {
                 crate::debug::internal_log!("[tui-lipan] paint damage fallback: {reason:?}");
-                screen.draw_tree(self, DrawMode::PaintOnly)?;
+                self.draw_whole_tree(screen, DrawMode::PaintOnly)?;
                 Ok(())
             }
         }?;
@@ -1220,7 +1223,19 @@ impl<C: Component> AppRunner<C> {
         self.emit_terminal_focus_change();
         #[cfg(not(feature = "terminal"))]
         self.core.tree.refresh_live_texts();
-        screen.draw_tree(self, draw_mode)
+        self.draw_whole_tree(screen, draw_mode)
+    }
+
+    /// Draw the tree and remember the highlight it was drawn with. Partial paints rely on it.
+    fn draw_whole_tree<S: Screen>(
+        &mut self,
+        screen: &mut S,
+        draw_mode: DrawMode,
+    ) -> Result<std::time::Duration> {
+        let highlight = self.highlight();
+        let took = screen.draw_tree(self, draw_mode)?;
+        self.painted_highlight.replace(highlight);
+        Ok(took)
     }
 
     /// Check that a partial paint left the retained frame as a full one would have.
@@ -1547,7 +1562,7 @@ impl<C: Component> AppRunner<C> {
         // The ANSI slots the host reported, so blends resolve theme colors exactly.
         let _host_palette_scope =
             crate::render::common::push_render_host_palette(self.core.ctx.host_terminal_colors());
-        // Inspector outline, so what a client highlights is what the operator sees.
+        // What a client highlights is what the operator sees.
         let _highlight_scope = crate::render::common::push_render_highlight(self.highlight());
 
         f(&ctx)

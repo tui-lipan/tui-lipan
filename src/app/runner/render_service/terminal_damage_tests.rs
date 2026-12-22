@@ -1165,6 +1165,62 @@ fn one_changed_row_matches_a_full_paint() {
     assert_patch_matches_full_paint(PaneCfg::new(), SETUP, b"\rX");
 }
 
+/// A mark that appears between frames is painted by whichever draw comes next, and only once.
+#[cfg(feature = "terminal-images")]
+#[test]
+fn a_program_output_frame_that_paints_a_new_highlight_settles_it() {
+    let mut harness = build(PaneCfg::new(), SETUP);
+    let mut terminal = crate::backend::create_test_terminal(COLS, ROWS).unwrap();
+    harness.runner.images = terminal.backend().image_target();
+    harness.runner.highlight = Some(Rect {
+        x: 2,
+        y: 0,
+        w: 6,
+        h: 3,
+    });
+    harness.screen.borrow_mut().process_bytes(b"\x1b[1;1HX");
+    harness
+        .runner
+        .render_terminal_paint_only(&mut terminal)
+        .unwrap();
+    assert_eq!(
+        *harness.runner.painted_highlight.borrow(),
+        harness.runner.highlight()
+    );
+}
+
+/// Marking a widget must not change what the app's own updates cost to paint.
+#[test]
+fn a_changed_row_under_a_highlight_repaints_alone_once_the_highlight_is_painted() {
+    let mut harness = build(PaneCfg::new(), SETUP);
+    // The tint mixes with the background the host reported.
+    harness.runner.terminal_bg = Some(Color::Rgb(40, 60, 80));
+    harness.runner.highlight = Some(Rect {
+        x: 2,
+        y: 0,
+        w: 6,
+        h: 3,
+    });
+    harness.screen.borrow_mut().process_bytes(b"\x1b[1;1HX");
+    assert_eq!(
+        plan_for(&mut harness),
+        Err(DamageRejection::CompositeSurface)
+    );
+
+    let unmarked = harness.retained.clone();
+    harness.retained = full_paint(&harness.runner, &mut harness.term).0;
+    assert!(!changed_cells(&unmarked, &harness.retained).is_empty());
+    harness.runner.presentation.frame = Some(harness.retained.clone().into());
+    let highlight = harness.runner.highlight();
+    harness.runner.painted_highlight.replace(highlight);
+
+    harness
+        .screen
+        .borrow_mut()
+        .process_bytes(b"\x1b[2;1HYYYYYYYY");
+    assert_harness_patch_matches_full_paint(&mut harness);
+}
+
 #[test]
 fn successive_patches_restore_the_screen_background_after_a_wide_glyph() {
     let mut harness = build(PaneCfg::new(), SETUP);
@@ -2162,6 +2218,17 @@ fn incremental_host_scroll_with_terminal_images_requires_a_full_paint() {
         plan(&harness).is_some(),
         "text-only scrolls retain the fast path"
     );
+    harness.runner.highlight = Some(Rect {
+        x: 0,
+        y: 0,
+        w: 4,
+        h: 2,
+    });
+    assert!(
+        plan(&harness).is_none(),
+        "a mark stays where it is while the cells under it move"
+    );
+    harness.runner.highlight = None;
     harness
         .screen
         .borrow_mut()

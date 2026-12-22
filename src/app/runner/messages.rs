@@ -116,9 +116,16 @@ impl<C: Component> AppRunner<C> {
             && let Some((scope, msg)) = { self.core.queue.borrow_mut().pop_front() }
         {
             self.messages_taken += 1;
+            #[cfg(feature = "devtools")]
+            let (traced, msg) = {
+                let (origin, msg) = crate::devtools::trace::untag(msg);
+                (self.begin_traced_update(origin), msg)
+            };
             let mut update = self.core.dispatch_message(scope, msg)?;
             let edit = update.text_area_edit.take();
             let update_level = update.run(&self.core.command_tx, self.core.ctx.env());
+            #[cfg(feature = "devtools")]
+            self.end_traced_update(traced, scope, update_level != UpdateLevel::None);
             if self.sync_theme_request(true) {
                 dirty.mark_full();
             }
@@ -387,6 +394,11 @@ impl<C: Component> AppRunner<C> {
                 #[cfg(feature = "devtools")]
                 FrameworkCommandAction::ToggleDevtools => {
                     self.core.ctx.toggle_devtools();
+                    dirty = true;
+                }
+                #[cfg(feature = "devtools")]
+                FrameworkCommandAction::InspectWidget => {
+                    self.inspect_widget();
                     dirty = true;
                 }
                 FrameworkCommandAction::FocusNext => {
