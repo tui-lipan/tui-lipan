@@ -345,10 +345,8 @@ impl SemanticObserver {
     }
 }
 
-/// Join OSC sub-params back with `;`, the delimiter `vte` split them on.
-///
-/// Paths/URIs can legally contain `;`, which `vte`'s generic OSC splitting has no way to know
-/// about; rejoining recovers the original payload. Returns `None` once the joined length exceeds
+/// Rejoin OSC parameters to recover literal semicolons in paths and URIs.
+/// Returns `None` once the joined length exceeds
 /// [`MAX_SEMANTIC_VALUE_LEN`], so a pathological child cannot force unbounded work here.
 fn join_params(parts: &[&[u8]]) -> Option<Vec<u8>> {
     if parts.is_empty() {
@@ -498,14 +496,13 @@ fn basename(path: &str) -> Option<Arc<str>> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::screen::SemanticTestDriver as VteParser;
+    use super::super::screen::TerminalScreen;
     use super::*;
 
     fn drive(bytes: &[u8]) -> (TerminalSemanticState, Vec<TerminalSemanticEvent>) {
-        let mut parser = VteParser::new();
-        let mut observer = SemanticObserver::default();
-        parser.advance(&mut observer, bytes);
-        (observer.state(), observer.drain_events())
+        let mut screen = TerminalScreen::new(4, 40, 0);
+        screen.process_bytes(bytes);
+        (screen.semantic_state(), screen.drain_semantic_events())
     }
 
     #[test]
@@ -528,8 +525,7 @@ mod tests {
 
     #[test]
     fn osc7_accepts_st_termination_and_split_pty_chunks() {
-        let mut parser = VteParser::new();
-        let mut observer = SemanticObserver::default();
+        let mut screen = TerminalScreen::new(4, 40, 0);
         // Split mid-escape, mid-path, and across the ST terminator.
         for chunk in [
             &b"\x1b]7;file://"[..],
@@ -537,9 +533,9 @@ mod tests {
             &b"/b\x1b"[..],
             &b"\\"[..],
         ] {
-            parser.advance(&mut observer, chunk);
+            screen.process_bytes(chunk);
         }
-        let cwd = observer.state().cwd.expect("cwd");
+        let cwd = screen.semantic_state().cwd.expect("cwd");
         assert_eq!(cwd.path_str(), Some("/home/a/b"));
     }
 
@@ -563,7 +559,7 @@ mod tests {
 
     #[test]
     fn osc7_semicolons_in_path_round_trip() {
-        // `vte` splits OSC params on `;`; a literal `;` in the path must be rejoined, not lost.
+        // Preserve literal semicolons when rejoining OSC parameters.
         let (state, _) = drive(b"\x1b]7;file:///tmp/a;b\x07");
         assert_eq!(
             state.cwd.expect("cwd").path_str(),
@@ -583,30 +579,35 @@ mod tests {
 
     #[test]
     fn osc133_tracks_prompt_input_execution_and_completion() {
-        let mut parser = VteParser::new();
-        let mut observer = SemanticObserver::default();
+        let mut screen = TerminalScreen::new(4, 40, 0);
 
-        parser.advance(&mut observer, b"\x1b]133;A\x07");
-        assert_eq!(observer.state().command_phase, TerminalCommandPhase::Prompt);
-
-        parser.advance(&mut observer, b"\x1b]133;B\x07");
-        assert_eq!(observer.state().command_phase, TerminalCommandPhase::Input);
-
-        parser.advance(&mut observer, b"\x1b]133;C\x07");
+        screen.process_bytes(b"\x1b]133;A\x07");
         assert_eq!(
-            observer.state().command_phase,
+            screen.semantic_state().command_phase,
+            TerminalCommandPhase::Prompt
+        );
+
+        screen.process_bytes(b"\x1b]133;B\x07");
+        assert_eq!(
+            screen.semantic_state().command_phase,
+            TerminalCommandPhase::Input
+        );
+
+        screen.process_bytes(b"\x1b]133;C\x07");
+        assert_eq!(
+            screen.semantic_state().command_phase,
             TerminalCommandPhase::Executing
         );
 
-        parser.advance(&mut observer, b"\x1b]133;D;0\x07");
+        screen.process_bytes(b"\x1b]133;D;0\x07");
         assert_eq!(
-            observer.state().command_phase,
+            screen.semantic_state().command_phase,
             TerminalCommandPhase::Completed {
                 exit_status: Some(0)
             }
         );
 
-        let events = observer.drain_events();
+        let events = screen.drain_semantic_events();
         assert_eq!(events.len(), 4);
     }
 
@@ -661,13 +662,12 @@ mod tests {
 
     #[test]
     fn osc133_new_prompt_clears_previous_executable() {
-        let mut parser = VteParser::new();
-        let mut observer = SemanticObserver::default();
-        parser.advance(&mut observer, b"\x1b]133;C;vendor_exe=vim\x07");
-        assert_eq!(observer.state().executable, Some(Arc::from("vim")));
+        let mut screen = TerminalScreen::new(4, 40, 0);
+        screen.process_bytes(b"\x1b]133;C;vendor_exe=vim\x07");
+        assert_eq!(screen.semantic_state().executable, Some(Arc::from("vim")));
 
-        parser.advance(&mut observer, b"\x1b]133;A\x07");
-        assert_eq!(observer.state().executable, None);
+        screen.process_bytes(b"\x1b]133;A\x07");
+        assert_eq!(screen.semantic_state().executable, None);
     }
 
     #[test]

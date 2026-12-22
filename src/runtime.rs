@@ -389,7 +389,7 @@ where
             devtools_metrics,
             pending_ui_snapshot,
             paint_observers,
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             terminal_presentation_observers: Rc::default(),
             copy_feedback_request,
             command_chord_pending_since,

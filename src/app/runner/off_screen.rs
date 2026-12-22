@@ -26,7 +26,7 @@ impl<C: Component> AppRunner<C> {
     /// Lay out and resolve focus for one off-screen frame.
     pub(crate) fn lay_out(&mut self, bounds: Rect) {
         self.last_bounds = bounds;
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         let _ = self.refresh_live_terminals_detailed();
         #[cfg(feature = "devtools")]
         self.install_devtools_overlay();
@@ -58,7 +58,7 @@ impl<C: Component> AppRunner<C> {
             self.lay_out(bounds);
             return Ok(());
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         let _ = self.refresh_live_terminals_detailed();
         if level == DirtyLevel::LayoutOnly {
             if !self.reconcile_scoped_layout(bounds)? {
@@ -186,13 +186,13 @@ impl<C: Component> AppRunner<C> {
         let Some(released) = self.presentation.presented(generation, outcome) else {
             return Ok(false);
         };
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         self.core
             .ctx
             .env()
             .terminal_presentation_observers
             .deliver(released.tokens);
-        #[cfg(not(feature = "terminal-core"))]
+        #[cfg(not(feature = "terminal"))]
         let _ = released;
         Ok(true)
     }

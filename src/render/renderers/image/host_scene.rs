@@ -18,7 +18,7 @@ use crate::host::{
     ImagePixels, PixelRect, PixelSize, RecolorKey, RecolorTable, RecolorTables, SourcePixels,
 };
 use crate::widgets::ImageFit;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 use crate::widgets::TerminalImagePlacement;
 
 /// Stands in for the text of a cell an image covers. No text holds this noncharacter.
@@ -31,7 +31,7 @@ pub(crate) type ImageOwner = (NodeId, u32);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SourceIdentity {
     /// A source a terminal program transmitted.
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     Terminal(crate::widgets::ImageSourceKey),
     /// Pixels without an identity beyond themselves: a still image, or one frame of a moving one.
     Pixels { hash: u64, frame: usize },
@@ -64,7 +64,7 @@ pub(crate) struct RecordedImage {
     /// The cells that show it, top to bottom.
     pub(crate) visible: Vec<CellRun>,
     /// For a terminal program's image, the pane's content it was laid out in.
-    #[cfg_attr(not(feature = "terminal-core-images"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal-images"), allow(dead_code))]
     pub(crate) pane: Option<crate::style::Rect>,
     /// The size of the picture, in its own pixels.
     size: Option<(u32, u32)>,
@@ -82,7 +82,7 @@ impl RecordedImage {
 
     /// The pixels `placement` now has, where it is the same terminal image at the same place. What
     /// recolors it there still does.
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     pub(crate) fn refreshed(
         &self,
         placement: &TerminalImagePlacement,
@@ -256,7 +256,7 @@ pub(super) struct HostImage {
 }
 
 pub(super) enum Picture {
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     Terminal(crate::widgets::TerminalImage),
     Decoded(Arc<image::DynamicImage>),
 }
@@ -264,7 +264,7 @@ pub(super) enum Picture {
 impl Picture {
     fn decoded(&self) -> Option<&Arc<image::DynamicImage>> {
         match self {
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             Self::Terminal(image) => image.pixels(),
             Self::Decoded(image) => Some(image),
         }
@@ -640,7 +640,7 @@ pub(crate) fn repaint_runs(runs: &mut Vec<CellRun>, areas: &[RRect], painted: &[
 }
 
 /// Where a terminal program's image goes, in frame pixels, and the part of it that does.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub(super) fn terminal_image(
     placement: &TerminalImagePlacement,
     content: crate::style::Rect,

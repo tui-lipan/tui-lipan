@@ -145,7 +145,7 @@ fn dictionary_merge_preserves_existing_live_packed_emoji_rows() {
     );
 }
 
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 #[test]
 fn viewport_and_history_snapshot_decline_screens_with_images_even_at_empty_scrollback() {
     let mut screen = TerminalScreen::new(6, 30, 100);

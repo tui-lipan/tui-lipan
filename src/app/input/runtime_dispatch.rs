@@ -32,7 +32,7 @@ use crate::runtime::BubbleKeyResult;
 use crate::text::editor::TextEditor;
 use crate::text::input::TextInput;
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::app::input::handlers::terminal::{TerminalPreflightResult, forward_key, preflight_key};
 
 #[derive(Clone, Copy)]
@@ -260,7 +260,7 @@ struct RuntimeDispatchOps<'a, 'b> {
 
 impl RuntimeDispatchOps<'_, '_> {
     fn forward_terminal_key(&mut self, key: KeyEvent) -> bool {
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         if let Some(id) = self.env.focused.filter(|id| self.env.tree.is_valid(*id))
             && is_terminal(self.env.tree, id)
         {
@@ -491,12 +491,12 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
     }
 
     fn dispatch_terminal_preflight(&mut self, key: KeyEvent) -> TerminalPreflightDispatch {
-        #[cfg(not(feature = "terminal-core"))]
+        #[cfg(not(feature = "terminal"))]
         {
             let _ = key;
             TerminalPreflightDispatch::NotApplicable
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         {
             let Some(id) = self.env.focused.filter(|id| self.env.tree.is_valid(*id)) else {
                 return TerminalPreflightDispatch::NotApplicable;
@@ -568,11 +568,11 @@ pub(crate) fn dispatch_framework_fallback(
 }
 
 fn is_terminal(tree: &NodeTree, id: NodeId) -> bool {
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     {
         matches!(tree.node(id).kind, NodeKind::Terminal(_))
     }
-    #[cfg(not(feature = "terminal-core"))]
+    #[cfg(not(feature = "terminal"))]
     {
         let _ = (tree, id);
         false

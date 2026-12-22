@@ -8,10 +8,7 @@
 //! can run in a terminal, a [native window](https://github.com/tui-lipan/tui-lipan-desktop),
 //! a [browser](https://tui-lipan.dev/#/showcase), or a headless test.
 
-#[cfg(all(
-    target_arch = "wasm32",
-    any(feature = "image", feature = "terminal-core")
-))]
+#[cfg(all(target_arch = "wasm32", any(feature = "image", feature = "terminal")))]
 compile_error!(
     "tui-lipan: wasm32 builds cannot enable image or terminal features. Use --no-default-features"
 );
@@ -99,7 +96,7 @@ mod widgets;
 /// "Startup" is when the app enters the terminal, which is after the root component's
 /// `create_state` has run: called there, this returns the fallback guess. Ask from
 /// [`Component::init`] or later.
-#[cfg(all(feature = "terminal-core-images", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "terminal-images", not(target_arch = "wasm32")))]
 pub fn host_cell_size() -> crate::widgets::TerminalCellSize {
     crate::backend::image_support::host_cell_size()
 }
@@ -166,7 +163,7 @@ impl PixelPointerStatus {
 /// the startup probe, and is otherwise invisible - hence this.
 ///
 /// Always false under `TMUX`, where the reader is tmux rather than a terminal on this machine.
-#[cfg(all(feature = "terminal-core-images", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "terminal-images", not(target_arch = "wasm32")))]
 pub fn host_reads_shared_frames() -> bool {
     crate::backend::shared_frame::host_reads_named_frames() && std::env::var_os("TMUX").is_none()
 }
@@ -280,7 +277,7 @@ pub use crate::style::{
 };
 #[cfg(feature = "theme-reload")]
 pub use crate::style::{ThemeWatcher, load_theme_from_toml};
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub use crate::test_backend::TerminalGraphicsBlocker;
 pub use crate::test_backend::TestBackend;
 pub use crate::text::edit::{TextEditEvent, TextEditKind};
@@ -305,7 +302,7 @@ pub use crate::utils::gradient::{ColorGradient, GradientDirection, GradientRange
 pub use crate::validation::{StringValidator, ValidationError, Validator};
 #[cfg(feature = "syntax-lipan")]
 pub use crate::widgets::LipanSyntax;
-#[cfg(all(feature = "terminal-core", unix))]
+#[cfg(all(feature = "terminal", unix))]
 pub use crate::widgets::TerminalPtyHandoff;
 pub use crate::widgets::{
     Accordion, AccordionExpansion, AccordionExpansionEvent, AccordionItem, ActivationTheme,
@@ -396,7 +393,7 @@ pub use crate::widgets::{
     insert_sentinel, rank_search_palette_indices, rank_search_palette_indices_with_mode,
     rank_search_palette_indices_with_score, terminal_graphics_metrics,
 };
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub use crate::widgets::{
     AltScreenHistoryReader, CopyModeAction, CopyModeGrid, CopyModeViewport, DamagedRow,
     ForwardedMouseEvent, GraphicsDamage, HistoryRead, HistoryReadError, HistoryReadFrame,
@@ -432,7 +429,7 @@ pub use crate::widgets::{
     DiffLineSide, DiffPane, DiffPrefixes, DiffScrollEvent, DiffSourceLine, DiffView,
     DiffViewBackend, DiffViewMode, InvalidDiffRange,
 };
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub use crate::widgets::{
     GraphicsDependency, GraphicsMediaPolicy, GraphicsRelayPolicy, ImagePlacementIdentity,
     ImagePlacementKey, ImageSourceKey, ImageSourceRevision, TerminalImage, TerminalImageCrop,

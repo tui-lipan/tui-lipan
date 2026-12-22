@@ -186,7 +186,7 @@ fn mode_toggles_and_cluster_starts_match_scalar_delivery() {
 fn styled_runs_resume_normal_parsing_at_sequence_boundaries() {
     let mut bytes = b"long printable prefix \x1b[32mgreen\x1b[m normal\r\n".repeat(12);
     // A whole read takes the run path. A byte at a time goes through
-    // vte, including private and extended forms with the same final byte.
+    // the parser, including private and extended forms with the same final byte.
     bytes.extend_from_slice(b"\x1b[?25l\x1b[?25$p\x1b[?25h\x1b[?25$p");
     bytes.extend_from_slice(b"\x1b[;5Habc\x1b[D\x1b[2X!\x1b[65537C\x1b[6n\x1b[;f");
     bytes.extend_from_slice(b"\x1b[2;3r\x1b[1;2;3r\x1b[?2H\x1b[4:1C\x1b[3 K\x1b[6n");
@@ -312,7 +312,7 @@ fn cancelled_and_overlong_osc_cannot_publish_partial_payloads() {
     assert_eq!(s.text_lines(0, 1), ["visible"]);
 }
 
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 #[test]
 fn held_escape_completes_an_osc_but_can_cancels_it() {
     let mut s = TerminalScreen::new(2, 20, 0);
@@ -328,7 +328,7 @@ fn held_escape_completes_an_osc_but_can_cancels_it() {
     assert_eq!(s.text_lines(0, 1), ["ok"]);
 }
 
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 #[test]
 fn discarded_apc_still_terminates_the_preceding_osc() {
     let input = b"\x1b]2;title\x1b_ignored\x1b\\ok";

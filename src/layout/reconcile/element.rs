@@ -10,7 +10,7 @@ use crate::layout::tag::can_reuse;
 use crate::widgets::internal::reconcile_big_text;
 #[cfg(feature = "image")]
 use crate::widgets::internal::reconcile_image;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::internal::reconcile_terminal;
 use crate::widgets::internal::{
     CanvasReconcile, DividerReconcile, GridReconcile, HStackReconcile, PanViewReconcile,
@@ -242,7 +242,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         ElementKind::TextArea(text_area) => {
             reconcile_text_area(ctx.tree, id, text_area, rect, &resolved_layout)
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         ElementKind::Terminal(terminal) => {
             reconcile_terminal(ctx.tree, id, terminal, rect, &resolved_layout)
         }

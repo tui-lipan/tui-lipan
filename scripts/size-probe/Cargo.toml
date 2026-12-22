@@ -12,7 +12,7 @@ tui-lipan = { path = "../..", default-features = false }
 
 [features]
 default = ["tui-lipan/default"]
-terminal = ["tui-lipan/terminal-rust"]
+terminal = ["tui-lipan/terminal"]
 flowchart = []
 
 [profile.release]

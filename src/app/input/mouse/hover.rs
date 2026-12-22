@@ -232,9 +232,9 @@ pub(crate) fn release_pointer_hover(
     overlays: &mut crate::overlay::OverlayManager,
 ) -> bool {
     let toast_dirty = overlays.set_hovered_toast(None);
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     let link_dirty = crate::app::input::handlers::terminal::clear_link_hover(tree, state);
-    #[cfg(not(feature = "terminal-core"))]
+    #[cfg(not(feature = "terminal"))]
     let link_dirty = false;
     let width_lock_cleared = if let Some(id) = state.hovered.filter(|id| tree.is_valid(*id))
         && let NodeKind::DraggableTabBar(tab_bar) = &mut tree.node_mut(id).kind
@@ -245,7 +245,7 @@ pub(crate) fn release_pointer_hover(
     };
     state.last_mouse.set(None);
     state.sub_cell.set(None);
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     {
         state.last_pointer_mods = crate::core::event::KeyMods::NONE;
     }

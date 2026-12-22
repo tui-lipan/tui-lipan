@@ -14,7 +14,7 @@ use crate::ui::capabilities::{
     InputClipboardContext, ReadOnlyClipboardContext, TextAreaClipboardContext,
     TextAreaClipboardParams, selection_range,
 };
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::internal::terminal_node_copy_text;
 
 /// Whether the user asked for a selection copy or it happened as a side effect.
@@ -203,7 +203,7 @@ pub(crate) fn dispatch_selection_clipboard_shortcut(
 /// input while the user copies from a log.
 fn shortcut_scope(tree: &NodeTree, focused: Option<NodeId>) -> SelectionScope {
     let focused = focused.filter(|id| tree.is_valid(*id));
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     if let Some(id) = focused
         && matches!(tree.node(id).kind, NodeKind::Terminal(_))
     {
@@ -233,7 +233,7 @@ pub(crate) fn copy_active_selection(
 /// Copy `selection`, which a mouse gesture made on controlled terminal `id`, as a finished mouse
 /// selection is copied. The terminal's own selection belongs to its parent, so the copy flash
 /// paints the copied cells instead and never clears the parent's selection.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn copy_terminal_selection(
     tree: &NodeTree,
     id: NodeId,
@@ -303,7 +303,7 @@ fn dispatch_selection_clipboard_request(
                         .selection_anchor
                         .is_some_and(|anchor| anchor != doc.selection_cursor)
             }
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             NodeKind::Terminal(term) => term
                 .selection
                 .as_ref()
@@ -613,7 +613,7 @@ fn dispatch_selection_clipboard_request(
                     }
                 }
             }
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             NodeKind::Terminal(node) => {
                 let Some(selection) = node
                     .selection
@@ -732,7 +732,7 @@ pub(crate) fn dispatch_key(
         handlers::InteractiveTag::TextArea => handlers::text_area::handle_key(tree, id, key, ctx),
         handlers::InteractiveTag::Splitter => handlers::splitter::handle_key(tree, id, key),
         handlers::InteractiveTag::Slider => handlers::slider::handle_key(tree, id, key),
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         handlers::InteractiveTag::Terminal => handlers::terminal::handle_key(tree, id, key, ctx),
         handlers::InteractiveTag::PanView => handlers::pan_view::handle_key(tree, id, &key),
         handlers::InteractiveTag::ScrollView => handlers::scroll_view::handle_key(tree, id, &key),
@@ -805,7 +805,7 @@ pub(crate) fn dispatch_paste(
     origin: crate::PasteOrigin,
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
-    #[cfg(not(feature = "terminal-core"))]
+    #[cfg(not(feature = "terminal"))]
     let _ = origin;
     let Some(id) = focused else {
         return false;
@@ -822,7 +822,7 @@ pub(crate) fn dispatch_paste(
         handlers::InteractiveTag::TextArea => {
             handlers::text_area::handle_paste(tree, id, text, ctx)
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         handlers::InteractiveTag::Terminal => {
             handlers::terminal::handle_paste(tree, id, text, origin, ctx)
         }
@@ -851,11 +851,11 @@ pub(crate) fn dispatch_late_paste(
             handlers::text_area::handle_key(tree, id, key, ctx);
             ctx.chord_action = None;
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         (InteractiveTag::Terminal, Wanted::Pane(key)) => {
             handlers::terminal::handle_late_key(tree, id, key, ctx);
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         (InteractiveTag::Terminal, Wanted::Content(origin)) => {
             handlers::terminal::handle_paste(tree, id, "", origin, ctx);
         }
@@ -873,7 +873,7 @@ pub(crate) fn dispatch_text(
     match handlers::classify_interactive(&tree.node(id).kind) {
         handlers::InteractiveTag::Input => handlers::input_widget::handle_text(tree, id, text, ctx),
         handlers::InteractiveTag::TextArea => handlers::text_area::handle_text(tree, id, text, ctx),
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         handlers::InteractiveTag::Terminal => handlers::terminal::handle_text(tree, id, text),
         _ => false,
     }
@@ -1999,7 +1999,7 @@ mod tests {
         assert!(writes.borrow().is_empty());
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     #[test]
     fn copy_shortcut_copies_terminal_selection_without_blank_edge_lines() {
         let row = |text: &str| vec![crate::style::Span::new(text.to_string())];

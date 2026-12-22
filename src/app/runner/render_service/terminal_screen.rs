@@ -16,7 +16,7 @@ use crate::app::runner::scroll_optimize::{
 };
 use crate::app::runner::terminal_loop::invalidate_previous_frame;
 use crate::backend::{Terminal, create_inline_terminal};
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::core::node::LiveTerminalRefresh;
 use crate::host::HostSize;
 use crate::render::render_regions;
@@ -59,17 +59,17 @@ impl Screen for Terminal {
         runner.draw_rows_to_terminal(self, plan)
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     fn draw_graphics<C: Component>(
         &mut self,
         runner: &mut AppRunner<C>,
         refresh: &LiveTerminalRefresh,
     ) -> Result<bool> {
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         {
             runner.try_present_terminal_graphics(self, refresh)
         }
-        #[cfg(not(feature = "terminal-core-images"))]
+        #[cfg(not(feature = "terminal-images"))]
         {
             let _ = (runner, refresh);
             Ok(false)
@@ -160,7 +160,7 @@ impl<C: Component> AppRunner<C> {
         self.sync_pointer_item_hover_suppression();
 
         let frame_area = terminal.area();
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
         // `init()` and render-time updates run after the event loop's own drain; adopt their
@@ -214,7 +214,7 @@ impl<C: Component> AppRunner<C> {
                     trail.draw(f, ctx, &cursor_position, false);
                 }) {
                     Ok(_) => {}
-                    #[cfg(feature = "terminal-core-images")]
+                    #[cfg(feature = "terminal-images")]
                     Err(error)
                         if crate::render::renderers::image::native_source_unavailable(&error) =>
                     {
@@ -274,10 +274,10 @@ impl<C: Component> AppRunner<C> {
             &self.widgets.text_area_vim_state,
         )?;
         terminal.backend_mut().set_cursor_style(style)?;
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         self.presentation.hold_tokens(presentations.take());
         self.present_to_terminal(terminal, output_frame)?;
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         if self.host_frame_presented {
             self.graphics_plan_epoch = Some(self.graphics_presentation_epochs(frame_area));
             self.native_terminal_plans = terminal.backend().native_plan_owners();
@@ -321,7 +321,7 @@ impl<C: Component> AppRunner<C> {
         let Some(released) = self.presentation.presented(generation, outcome) else {
             return;
         };
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         {
             // A terminal that lost a frame has everything painted for it again, not this frame.
             self.presentation.drop_tokens();
@@ -331,11 +331,11 @@ impl<C: Component> AppRunner<C> {
                 .terminal_presentation_observers
                 .deliver(released.tokens);
         }
-        #[cfg(not(feature = "terminal-core"))]
+        #[cfg(not(feature = "terminal"))]
         let _ = released;
     }
 
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     pub(super) fn try_present_terminal_graphics(
         &mut self,
         terminal: &mut Terminal,
@@ -387,7 +387,7 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     fn presented_graphics_tokens(
         &self,
         terminal: &Terminal,
@@ -516,7 +516,7 @@ impl<C: Component> AppRunner<C> {
         }
 
         self.images = terminal.backend().partial_image_target();
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let output_frame = terminal.backend().begin_output_frame()?;
         let cursor_position = StdCell::new(None);
@@ -575,7 +575,7 @@ impl<C: Component> AppRunner<C> {
         #[cfg(test)]
         self.assert_frame_is_a_full_paint();
         self.set_presented_cursor(frame_area, caret);
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         self.presentation.hold_tokens(presentations.take());
         self.present_to_terminal(terminal, output_frame)?;
         Ok(())

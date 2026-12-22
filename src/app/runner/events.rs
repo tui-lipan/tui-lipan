@@ -4,14 +4,14 @@ use crate::app::interaction_state::{HoverPaintTarget, MouseRegionHoverState};
 use crate::app::mouse_dispatch;
 use crate::core::component::Component;
 use crate::core::event::{KeyEvent, MouseEvent};
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::core::event::{MouseButton, MouseKind};
 use crate::core::node::{NodeId, NodeKind};
 use crate::runtime::BubbleKeyResult;
 use crate::style::ThemeRole;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::ForwardedMouseEvent;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::internal::terminal_mouse_content_rect;
 use std::sync::Arc;
 
@@ -483,7 +483,7 @@ impl<C: Component> AppRunner<C> {
                     }
                     return Some(SelectionOwner::Node(id));
                 }
-                #[cfg(feature = "terminal-core")]
+                #[cfg(feature = "terminal")]
                 NodeKind::Terminal(_) => return Some(SelectionOwner::Node(id)),
                 _ => {
                     cur = node.parent;
@@ -689,12 +689,12 @@ impl<C: Component> AppRunner<C> {
         self.cursor_trail.note_pointer(now, owner, at, mouse.kind);
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub(crate) fn forward_terminal_mouse(&mut self, mouse: MouseEvent) -> bool {
         self.forward_terminal_mouse_ticks(mouse, 1)
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub(crate) fn forward_terminal_mouse_at(&mut self, hit: NodeId, mouse: MouseEvent) -> bool {
         if consume_terminal_focus_gesture(&mut self.mouse, mouse.kind) {
             return true;
@@ -720,7 +720,7 @@ impl<C: Component> AppRunner<C> {
     ///
     /// The app-level `scroll_wheel_multiplier` stays out of this deliberately - forwarding is a
     /// passthrough of what the host sent, and the child program applies its own scroll step.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub(crate) fn forward_terminal_mouse_ticks(&mut self, mouse: MouseEvent, ticks: u16) -> bool {
         if consume_terminal_focus_gesture(&mut self.mouse, mouse.kind) {
             return true;
@@ -733,7 +733,7 @@ impl<C: Component> AppRunner<C> {
         self.apply_terminal_mouse_forward(plan, mouse, ticks)
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     fn apply_terminal_mouse_forward(
         &mut self,
         plan: TerminalMouseForward,
@@ -1141,7 +1141,7 @@ impl<C: Component> AppRunner<C> {
         let (x, y) = self.to_content_coords(mouse.x, mouse.y);
         let adjusted_mouse = MouseEvent { x, y, ..mouse };
         self.mouse.last_mouse.set(Some((x, y)));
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         {
             self.mouse.last_pointer_mods = adjusted_mouse.mods;
         }
@@ -1152,7 +1152,7 @@ impl<C: Component> AppRunner<C> {
             .borrow_mut()
             .set_hovered_toast(hovered_toast);
 
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         if wheel.horizontal {
             // A program that has the mouse has all of it, and is not told of a horizontal wheel.
             if terminal_mouse_forward_plan(&self.core.tree, adjusted_mouse, None).is_some() {
@@ -1183,9 +1183,9 @@ impl<C: Component> AppRunner<C> {
             false
         };
         let hover_dirty = self.update_hover_impl(x, y, true);
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         let link_hover_dirty = self.revalidate_terminal_link_hover();
-        #[cfg(not(feature = "terminal-core"))]
+        #[cfg(not(feature = "terminal"))]
         let link_hover_dirty = false;
 
         let consumed = scrolled != mouse::WheelScroll::None;
@@ -1195,7 +1195,7 @@ impl<C: Component> AppRunner<C> {
         let level = match scrolled {
             mouse::WheelScroll::None if link_hover_dirty => super::DirtyLevel::PaintOnly,
             mouse::WheelScroll::None => super::DirtyLevel::None,
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             mouse::WheelScroll::Paint => super::DirtyLevel::PaintOnly,
             mouse::WheelScroll::Layout => super::DirtyLevel::LayoutOnly,
         };
@@ -1211,7 +1211,7 @@ impl<C: Component> AppRunner<C> {
 ///
 /// Only [`MouseEncoding::SgrPixels`] reads this, and that encoding is only reachable once
 /// `pixel_mouse` has a measured size, so the fallback never reaches a child.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn host_cell_size() -> crate::widgets::TerminalCellSize {
     #[cfg(unix)]
     if let Some((width, height)) = crate::app::input::pixel_mouse::cell_size() {
@@ -1221,7 +1221,7 @@ fn host_cell_size() -> crate::widgets::TerminalCellSize {
 }
 
 /// The cell size the child was told through `TIOCGWINSZ`. Snapshot-only terminals use the host size.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn terminal_mouse_cell_size(
     terminal: &crate::widgets::internal::TerminalNode,
 ) -> crate::widgets::TerminalCellSize {
@@ -1240,7 +1240,7 @@ pub(crate) fn terminal_mouse_cell_size(
 ///
 /// Resolving into a plan (rather than acting directly) keeps the tree borrow separate from the
 /// `&mut self` needed to move focus.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) struct TerminalMouseForward {
     pub(crate) hit: crate::core::node::NodeId,
     pub(crate) event: ForwardedMouseEvent,
@@ -1250,7 +1250,7 @@ pub(crate) struct TerminalMouseForward {
     pub(crate) focus: bool,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl TerminalMouseForward {
     pub(crate) fn emit(mut self, ticks: u16) {
         self.event.repeat_count = ticks.max(1);
@@ -1268,7 +1268,7 @@ impl TerminalMouseForward {
 ///
 /// This runs before hit-testing so the release is still consumed if the pointer leaves the
 /// terminal. A fresh press abandons stale state from a release the host never delivered.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn consume_terminal_focus_gesture(
     mouse: &mut crate::app::interaction_state::MouseTrackingState,
     kind: MouseKind,
@@ -1287,7 +1287,7 @@ pub(crate) fn consume_terminal_focus_gesture(
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn terminal_mouse_forward_plan(
     tree: &crate::core::node::NodeTree,
     mouse: MouseEvent,
@@ -1309,7 +1309,7 @@ pub(crate) fn terminal_mouse_forward_plan(
     terminal_mouse_forward_plan_for_hit(tree, hit, mouse, sub_cell)
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn terminal_mouse_forward_plan_for_hit(
     tree: &crate::core::node::NodeTree,
     hit: NodeId,
@@ -1335,7 +1335,7 @@ pub(crate) fn terminal_mouse_forward_plan_for_hit(
     terminal_mouse_forward_plan_at(tree, hit, mouse, sub_cell)
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn terminal_mouse_forward_plan_at(
     tree: &crate::core::node::NodeTree,
     hit: NodeId,

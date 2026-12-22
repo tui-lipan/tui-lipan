@@ -232,11 +232,11 @@ fn wait_until_writable(fd: libc::c_int) {
 }
 
 /// Image id for the startup graphics probe, high enough not to collide with a real placement's.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 const GRAPHICS_PROBE_ID: u32 = u32::MAX;
 /// The image id of the startup probe's temporary-file question, asked alongside the
 /// shared-memory one.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 const TEMP_FILE_PROBE_ID: u32 = u32::MAX - 1;
 
 pub(crate) type Terminal = crate::backend::terminal::Terminal<HostBackend<TerminalWriter>>;
@@ -245,7 +245,7 @@ pub(crate) type Terminal = crate::backend::terminal::Terminal<HostBackend<Termin
 const CURSOR_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Outcome of an attempt to present graphics without repainting cells.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub(crate) enum GraphicsPresentation {
     Unavailable,
     Unchanged,
@@ -318,28 +318,28 @@ pub(crate) struct HostBackend<W: io::Write> {
     /// The size a test terminal reports, so tests never ask a host that may not be a tty.
     #[cfg(test)]
     test_size: Option<crate::render::layout::Size>,
-    #[cfg(all(test, feature = "terminal-core"))]
+    #[cfg(all(test, feature = "terminal"))]
     test_output: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
     dropped: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     images: crate::render::image_target::TerminalTarget,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     composed_scene: crate::render::renderers::image::HostComposedScene,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     kitty_uploads: crate::render::renderers::image::HostKittyUploads,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     graphics_scene: crate::render::renderers::image::HostGraphicsScene,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     pending_scene: Option<(
         crate::render::renderers::image::SceneTransition,
         usize,
         bool,
     )>,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     retired_native_ids: Vec<u32>,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     retired_native_epoch: Option<usize>,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     uploads: Vec<(
         std::sync::Arc<crate::render::renderers::image::KittyUpload>,
         usize,
@@ -365,24 +365,24 @@ impl<W: io::Write> HostBackend<W> {
             test_flush_action: 0,
             #[cfg(test)]
             test_size: None,
-            #[cfg(all(test, feature = "terminal-core"))]
+            #[cfg(all(test, feature = "terminal"))]
             test_output: None,
             dropped: Default::default(),
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             uploads: Vec::new(),
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             images: Default::default(),
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             composed_scene: Default::default(),
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             kitty_uploads: Default::default(),
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             graphics_scene: Default::default(),
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             pending_scene: None,
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             retired_native_ids: Vec::new(),
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             retired_native_epoch: None,
         }
     }
@@ -479,11 +479,11 @@ impl<W: io::Write> HostBackend<W> {
         }
         self.title = None;
         self.pending_title = None;
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         self.invalidate_graphics_state();
     }
 
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     fn invalidate_graphics_state(&mut self) {
         self.graphics_scene.invalidate();
         self.composed_scene.invalidate();
@@ -546,7 +546,7 @@ impl<W: io::Write> HostBackend<W> {
         Ok(PresentOutcome::Lost)
     }
 
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     fn prepare_scene(
         &self,
         desired: crate::render::renderers::image::DesiredScene,
@@ -562,11 +562,11 @@ impl<W: io::Write> HostBackend<W> {
 
     /// Where a paint of a whole frame leaves its images for this terminal.
     pub(crate) fn image_target(&self) -> ImageTarget {
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         {
             ImageTarget::terminal(self.images.for_draw())
         }
-        #[cfg(not(feature = "terminal-core-images"))]
+        #[cfg(not(feature = "terminal-images"))]
         {
             ImageTarget::default()
         }
@@ -574,29 +574,29 @@ impl<W: io::Write> HostBackend<W> {
 
     /// [`Self::image_target`] for a paint of part of the frame the terminal shows.
     pub(crate) fn partial_image_target(&self) -> ImageTarget {
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         {
             ImageTarget::terminal(self.images.over(self.graphics_scene.committed_plans()))
         }
-        #[cfg(not(feature = "terminal-core-images"))]
+        #[cfg(not(feature = "terminal-images"))]
         {
             ImageTarget::default()
         }
     }
 
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     pub(crate) fn native_plan_owners(
         &self,
     ) -> std::collections::HashSet<crate::core::node::NodeId> {
         self.graphics_scene.native_plan_owners()
     }
 
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     pub(crate) fn terminal_graphics_visible(&self, owner: crate::core::node::NodeId) -> bool {
         self.graphics_scene.terminal_visible(owner)
     }
 
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     pub(crate) fn present_graphics<'a>(
         &mut self,
         updates: impl Iterator<
@@ -640,7 +640,7 @@ impl<W: io::Write> HostBackend<W> {
         self.dropped.load(Ordering::Relaxed)
     }
 
-    #[cfg(all(test, feature = "terminal-core"))]
+    #[cfg(all(test, feature = "terminal"))]
     pub(crate) fn test_fail_next_flush(&mut self, discard: bool) {
         self.test_flush_action = if discard { 2 } else { 1 };
     }
@@ -681,7 +681,7 @@ impl<W: io::Write> HostBackend<W> {
         {
             self.title = Some(title);
         }
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         {
             let unplaced = self
                 .composed_scene
@@ -691,14 +691,14 @@ impl<W: io::Write> HostBackend<W> {
                 self.retired_native_ids.clear();
             }
         }
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         for (upload, epoch) in self.uploads.drain(..) {
             if result.is_ok() && epoch == self.dropped.load(Ordering::Relaxed) {
                 self.kitty_uploads.acknowledge(&upload);
                 upload.handed_over();
             }
         }
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         if let Some((transition, epoch, ready)) = self.pending_scene.as_mut() {
             if result.is_ok() && *ready && *epoch == self.dropped.load(Ordering::Relaxed) {
                 for upload in &transition.uploads {
@@ -718,7 +718,7 @@ impl<W: io::Write> HostBackend<W> {
 
 impl<W: io::Write> Drop for HostBackend<W> {
     fn drop(&mut self) {
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         {
             let pending = self
                 .pending_scene
@@ -740,7 +740,7 @@ impl<W: io::Write> Drop for HostBackend<W> {
 }
 
 impl HostBackend<TerminalWriter> {
-    #[cfg(all(test, feature = "terminal-core"))]
+    #[cfg(all(test, feature = "terminal"))]
     pub(crate) fn test_output(&self) -> Vec<u8> {
         self.test_output
             .as_ref()
@@ -752,10 +752,10 @@ impl HostBackend<TerminalWriter> {
 
     pub(crate) fn buffered(writer: TerminalWriter) -> Self {
         let dropped = std::sync::Arc::clone(&writer.get_ref().dropped);
-        #[cfg(all(test, feature = "terminal-core"))]
+        #[cfg(all(test, feature = "terminal"))]
         let test_output = writer.get_ref().test_buffer.clone();
         let mut backend = Self::new(writer);
-        #[cfg(all(test, feature = "terminal-core"))]
+        #[cfg(all(test, feature = "terminal"))]
         {
             backend.test_output = test_output;
         }
@@ -824,7 +824,7 @@ impl<W: io::Write> HostBackend<W> {
                 self.release_foreground()?;
             }
         }
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         {
             let epoch = self.dropped.load(Ordering::Relaxed);
             if let Some(desired) = self.images.take_scene() {
@@ -871,7 +871,7 @@ impl<W: io::Write> HostBackend<W> {
                 *ready = true;
             }
         }
-        #[cfg(not(feature = "terminal-core-images"))]
+        #[cfg(not(feature = "terminal-images"))]
         encode(&mut self.writer, content, &mut style)?;
         #[cfg(unix)]
         {
@@ -895,7 +895,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
         self.draw_with(changes, draw_changes)
     }
 
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     fn can_scroll_text(&self) -> bool {
         self.pending_scene.is_none()
             && !self.graphics_scene.has_placements()
@@ -903,7 +903,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
             && !self.composed_scene.needs_preparation()
     }
 
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     fn has_pending_graphics(&self) -> bool {
         self.images.has_scene()
     }
@@ -949,7 +949,7 @@ impl<W: io::Write> Backend for HostBackend<W> {
     }
 
     fn clear_region(&mut self, clear_type: crate::backend::terminal::ClearType) -> io::Result<()> {
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         self.invalidate_graphics_state();
         self.release_foreground()?;
         control::clear(&mut self.writer, clear_type)
@@ -1014,7 +1014,7 @@ fn buffered_stdout() -> TerminalWriter {
     BufWriter::with_capacity(TERMINAL_BUFFER_CAPACITY, FrameOutput::new())
 }
 
-#[cfg(all(test, feature = "terminal-core-images"))]
+#[cfg(all(test, feature = "terminal-images"))]
 pub(crate) fn buffered_test_output() -> (
     HostBackend<TerminalWriter>,
     std::sync::MutexGuard<'static, ()>,
@@ -1105,7 +1105,7 @@ pub(crate) fn set_mouse_capture_enabled(
 }
 
 pub(crate) struct TerminalGuard {
-    #[cfg_attr(not(feature = "terminal-core"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal"), allow(dead_code))]
     pub(crate) host_cursor_style: Option<crate::style::TerminalCursorStyle>,
     stdout: Stdout,
     policy: SurfaceTerminalPolicy,
@@ -1153,7 +1153,7 @@ impl TerminalGuard {
         //
         // Both media are asked about in the one round trip, shared memory first because it is
         // cheaper: a terminal that declines it can still read a temporary file (Ghostty on macOS).
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         let graphics_probes: Vec<_> = if super::shared_frame::worth_asking_about_shared_memory() {
             use super::shared_frame::Medium;
             [
@@ -1175,11 +1175,11 @@ impl TerminalGuard {
             image_support::startup_probe_query(allow_apc_graphics)
         };
         let extra_probe: Vec<u8> = {
-            #[cfg(any(feature = "terminal-core-images", all(unix, feature = "image")))]
+            #[cfg(any(feature = "terminal-images", all(unix, feature = "image")))]
             let mut bytes = Vec::new();
-            #[cfg(not(any(feature = "terminal-core-images", all(unix, feature = "image"))))]
+            #[cfg(not(any(feature = "terminal-images", all(unix, feature = "image"))))]
             let bytes = Vec::new();
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             bytes.extend(
                 graphics_probes
                     .iter()
@@ -1227,7 +1227,7 @@ impl TerminalGuard {
                 );
             }
         }
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         super::shared_frame::note_host_medium(
             graphics_probes
                 .iter()

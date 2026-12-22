@@ -563,7 +563,7 @@ mod tests {
 
     /// The two directions have to agree on the namespace and on who unlinks: this reads back a frame
     /// written by the same code that hands frames to a host terminal, then checks the object is gone.
-    #[cfg(all(unix, feature = "terminal-core-images", not(target_arch = "wasm32")))]
+    #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn a_frame_written_for_a_host_reads_back_through_the_shared_memory_medium() {
         use crate::backend::shared_frame::SharedFrame;
@@ -596,7 +596,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(target_vendor = "apple", feature = "terminal-core-images"))]
+    #[cfg(all(target_vendor = "apple", feature = "terminal-images"))]
     #[test]
     fn a_renewed_shared_frame_keeps_its_pixels() {
         use crate::backend::shared_frame::SharedFrame;
@@ -622,7 +622,7 @@ mod tests {
 
     /// A frame nobody ever draws must not leave its object behind, or a pane closed mid-encode leaks
     /// one per frame until the machine reboots.
-    #[cfg(all(unix, feature = "terminal-core-images", not(target_arch = "wasm32")))]
+    #[cfg(all(unix, feature = "terminal-images", not(target_arch = "wasm32")))]
     #[test]
     fn a_frame_the_host_was_never_told_about_is_unlinked_on_drop() {
         use crate::backend::shared_frame::SharedFrame;

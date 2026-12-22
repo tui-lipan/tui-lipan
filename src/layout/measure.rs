@@ -7,7 +7,7 @@ use crate::core::element::{Element, ElementKind, MeasureCacheEntry, MeasureConte
 use crate::widgets::internal::measure_big_text;
 #[cfg(feature = "image")]
 use crate::widgets::internal::measure_image_constrained;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::internal::measure_terminal;
 use crate::widgets::internal::{
     drag_source_is_snapshot_collapsed, measure_animated_within, measure_ascii_canvas,
@@ -578,7 +578,7 @@ fn min_size_unconstrained_constrained(
         ElementKind::Image(i) => measure_image_constrained(i, max_w, max_h),
         ElementKind::List(l) => crate::widgets::list::layout::measure_list_constrained(l, max_w),
         ElementKind::TextArea(t) => measure_text_area(t),
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         ElementKind::Terminal(t) => measure_terminal(t),
         ElementKind::Popover(p) => min_size_constrained(p.trigger.as_ref(), max_w, max_h),
         ElementKind::Portal(_) => (0, 0),

@@ -213,11 +213,6 @@ tui-lipan = { version = "*", features = ["image", "big-text"] }
 | `terminal` | No | Embedded PTY widgets powered by lipan-vt |
 | `terminal-images` | No | Kitty graphics in terminal panes: the program running in a pane can draw images, whatever the host terminal supports; includes `terminal` and `image` |
 | `terminal-serde` | No | Serde derives for terminal snapshot leaf style/mouse types used by external, versioned snapshot transports; includes `terminal` |
-| `terminal-core-images` | No | Kitty graphics for terminal panes. Includes `terminal-core` and `image` |
-| `terminal-core-serde` | No | Serde support for terminal snapshot types. Includes `terminal-core` |
-| `terminal-core` | No | Shared support for the Native engine, terminal widgets and PTYs |
-| `terminal-rust` | No | Compatibility alias for `terminal-core` |
-| `terminal-native` | No | Compatibility alias for `terminal` |
 | `theme-reload` | No | Live reload of TOML theme files without restarting the app - see [Styling](styling.md) |
 | `web` | No | Browser/WASM backend - see [Web / WASM Backend](web-backend.md) |
 

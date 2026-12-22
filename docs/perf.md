@@ -28,7 +28,7 @@ An update's refresh level determines how much of the UI pipeline runs:
 | Return | Use when |
 |--------|----------|
 | `Update::none()` | Only non-visual metadata changed, or a widget already updated its runtime-owned visual state |
-| `Update::terminal_paint()` | Only live terminal rows or fixed-size `TextSource` labels changed (requires `terminal-core`) |
+| `Update::terminal_paint()` | Only live terminal rows or fixed-size `TextSource` labels changed (requires `terminal`) |
 | `Update::paint()` | The realized tree only needs repainting; no `view()` output or layout changed |
 | `Update::paint_with_command(cmd)` | Repaint the existing tree and start work without rebuilding view or layout |
 | `ctx.text_area_edit(key, &editor)` | Accept a [controlled editor change](text-editing.md#local-editor-updates) and allow a local repaint while it fits |
@@ -808,7 +808,7 @@ for field metadata, folded Unicode text and the last set of results.
 
 ### Unix PTY reads
 
-Run `cargo bench --bench terminal_pty --features terminal-rust` on Unix.
+Run `cargo bench --bench terminal_pty --features terminal` on Unix.
 The child writes a three-byte echo per key. Compare a single key with eight
 keys in one write and in eight separate writes. The percentiles measure
 the time from the first input write to the reader callback for the final

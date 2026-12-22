@@ -92,7 +92,7 @@ pub(crate) enum WheelScroll {
     None,
     /// A terminal moved through its scrollback. It reads its rows when it paints and has no
     /// children to place, so a repaint shows the new offset.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     Paint,
     /// Any other scrollable, whose newly visible children may need laying out.
     Layout,
@@ -230,7 +230,7 @@ pub(crate) fn scroll_wheel_n(
                 handlers::text_area::handle_scroll(tree, id, action, parent_integrated_v_edge)
             }
             ScrollableTag::HexArea => handlers::hex_area::handle_scroll(tree, id, action),
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             ScrollableTag::Terminal => handlers::terminal::handle_scroll(tree, id, action),
             ScrollableTag::DraggableTabBar => {
                 handlers::tabs::handle_tab_bar_scroll(tree, id, action)
@@ -249,7 +249,7 @@ pub(crate) fn scroll_wheel_n(
             {
                 left.commit(key, next_rem);
             }
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             if tag == ScrollableTag::Terminal {
                 return WheelScroll::Paint;
             }
@@ -288,7 +288,7 @@ fn effective_scroll_multiplier(
         NodeKind::ScrollView(node) => node.scroll_wheel_multiplier,
         NodeKind::TextArea(node) => node.scroll_wheel_multiplier,
         NodeKind::DocumentView(node) => node.scroll_wheel_multiplier,
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         NodeKind::Terminal(node) => node.scroll_wheel_multiplier,
         // PanView scales each tick by its own `key_step` instead, so the
         // dispatcher must hand it raw tick counts.
@@ -330,7 +330,7 @@ fn node_can_scroll(
             handlers::text_area::can_scroll(tree, id, action, parent_integrated_v_edge)
         }
         ScrollableTag::HexArea => handlers::hex_area::can_scroll(tree, id, action),
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         ScrollableTag::Terminal => handlers::terminal::can_scroll(tree, id, action),
         ScrollableTag::DraggableTabBar => handlers::tabs::can_scroll_tab_bar(tree, id, action),
         ScrollableTag::DocumentView => handlers::document_view::can_scroll(tree, id, action),

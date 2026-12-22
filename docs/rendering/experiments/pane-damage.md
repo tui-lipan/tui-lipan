@@ -72,7 +72,7 @@ On Linux with a free logical CPU, build the test binary once. Substitute
 the printed executable path for `$binary` and pin to an available CPU.
 
 ```sh
-cargo test --release --lib --features terminal-core --no-run
+cargo test --release --lib --features terminal --no-run
 for run in $(seq 1 9); do
   taskset -c 5 "$binary" profile_live_pane_damage --ignored --nocapture --test-threads=1
 done

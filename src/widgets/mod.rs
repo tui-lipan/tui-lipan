@@ -71,7 +71,7 @@ mod key_capture;
 pub(crate) mod label;
 pub(crate) mod list;
 pub(crate) mod log_view;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 mod managed_terminal;
 mod marquee;
 mod number_input;
@@ -106,9 +106,9 @@ mod status_bar;
 pub(crate) mod status_bar_layout;
 pub(crate) mod table;
 mod tabs;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 mod terminal;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) use terminal::presentation;
 mod text;
 mod text_area;
@@ -124,7 +124,7 @@ pub(crate) use scroll_view::utils::{
     calc_scroll_view_window, normalize_input_offset, scroll_view_scrollbar_metrics,
 };
 pub(crate) use status_bar_layout::StatusBarLayout;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub(crate) use terminal::{
     KITTY_PLACEHOLDER, composite_terminal_images, crop_for_visible_cells, image_cell_has_pixels,
     image_cell_is_opaque, image_covers_cell, kitty_diacritic, terminal_images_use_placements,
@@ -266,7 +266,7 @@ pub use list::{
 pub use log_view::{
     LogBuffer, LogEntry, LogEntryId, LogFilterMode, LogLevel, LogView, LogViewEvent,
 };
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub use managed_terminal::{
     ManagedTerminal, ManagedTerminalHandle, ManagedTerminalProps, ManagedTerminalStatus,
 };
@@ -333,9 +333,9 @@ pub use table::{
 };
 pub use tabs::{Tab, TabIdEvent, Tabs, TabsEvent, TabsOverflow};
 pub(crate) use tabs::{tab_divider_width, tab_segment_width, tab_width_budgets};
-#[cfg(all(feature = "terminal-core", unix))]
+#[cfg(all(feature = "terminal", unix))]
 pub use terminal::TerminalPtyHandoff;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub use terminal::{
     AltScreenHistoryReader, CopyModeAction, CopyModeGrid, CopyModeViewport, ForwardedMouseEvent,
     HistoryRead, HistoryReadError, HistoryReadFrame, HistoryReadRow, HistoryReadStep,
@@ -356,7 +356,7 @@ pub use terminal::{
     focus_sequences, from_viewport, key_event_to_bytes, mouse_event_to_bytes, paste_sequences,
     rebase_selection, terminal_selection_text, to_viewport, viewport_row,
 };
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub use terminal::{
     GraphicsMediaPolicy, GraphicsRelayPolicy, ImagePlacementIdentity, ImagePlacementKey,
     ImageSourceKey, ImageSourceRevision, TerminalImage, TerminalImageCrop, TerminalImagePlacement,
@@ -405,13 +405,13 @@ pub use zstack::ZStack;
 
 pub(crate) mod internal;
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub use terminal::{
     DamagedRow, GraphicsDamage, PresentedTerminal, TerminalDamage, TerminalMutation,
     TerminalPresentationSubscription,
 };
 
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub use terminal::{
     GraphicsDependency, TerminalImmutableFile, TerminalOutputClass, TerminalOutputMedia,
     TerminalOutputTransaction,

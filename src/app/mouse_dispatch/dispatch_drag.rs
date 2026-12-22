@@ -591,7 +591,7 @@ pub(crate) fn transition_drag_release<C: Component, T: MouseDispatchCtx<C>>(
         ctx.drag_state().autoscroll_layout_dirty = false;
         match release_copy {
             Some(ReleaseCopy::Node(id)) => ctx.copy_selection_on_release(id),
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             Some(ReleaseCopy::Terminal(drag)) => {
                 if let Some(selection) = drag.proposed {
                     ctx.copy_terminal_selection_on_release(drag.id, selection, drag.lineage);
@@ -610,7 +610,7 @@ enum ReleaseCopy {
     Node(NodeId),
     /// The selection a terminal drag made. A controlled terminal holds its parent's selection, not
     /// the mouse's, so the drag carries what it selected.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     Terminal(crate::app::input::drag::TerminalDrag),
 }
 
@@ -624,7 +624,7 @@ fn release_copy(active: &crate::app::interaction_state::ActiveDrag) -> Option<Re
         }
         crate::app::interaction_state::ActiveDrag::Input(drag) => Some(ReleaseCopy::Node(drag.id)),
         // A click that only moves a controlled terminal's cursor made no selection to copy.
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         crate::app::interaction_state::ActiveDrag::Terminal(drag) => drag
             .proposed
             .is_some_and(|selection| !selection.is_empty())

@@ -1653,7 +1653,7 @@ fn zstack_later_overlapping_sibling_keeps_scroll_view_merged() {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 mod pane_motion_tests {
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -2303,7 +2303,7 @@ fn surface_motion_falls_back_on_scroll_direction_reversal() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 mod terminal_pixel_scroll_tests {
     use std::cell::RefCell;
     use std::rc::Rc;

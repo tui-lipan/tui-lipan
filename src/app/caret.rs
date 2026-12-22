@@ -57,7 +57,7 @@ pub(crate) fn focused_caret(
             })
         }
         // Honor the child program's DECSCUSR shape.
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         NodeKind::Terminal(node) if node.cursor_visible => Some(FocusedCaret {
             shape: node.cursor_shape,
             blinking: node.cursor_blinking,

@@ -70,14 +70,14 @@ struct CopyFeedbackFlash {
     feedback: CopyFeedback,
     /// The range to paint, for callers that copied a range they are no longer
     /// keeping selected. `None` flashes whatever the node currently has selected.
-    #[cfg_attr(not(feature = "terminal-core"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal"), allow(dead_code))]
     range: Option<CopyFeedbackRange>,
     clear: ClearOnEnd,
 }
 
 /// A copied range paired with the rows that were visible when it was copied.
 #[derive(Clone)]
-#[cfg_attr(not(feature = "terminal-core"), allow(dead_code))]
+#[cfg_attr(not(feature = "terminal"), allow(dead_code))]
 pub(crate) struct CopyFeedbackRange {
     pub(crate) selection: GridSelection,
     pub(crate) first_row: usize,
@@ -85,7 +85,7 @@ pub(crate) struct CopyFeedbackRange {
 }
 
 impl CopyFeedbackRange {
-    #[cfg_attr(not(feature = "terminal-core"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal"), allow(dead_code))]
     pub(crate) fn line(&self, row: usize) -> Option<&[Span]> {
         row.checked_sub(self.first_row)
             .and_then(|row| self.lines.get(row))
@@ -98,7 +98,7 @@ pub(crate) fn capture_terminal_range(
     id: NodeId,
     selection: GridSelection,
 ) -> Option<CopyFeedbackRange> {
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     {
         let NodeKind::Terminal(node) = &tree.node(id).kind else {
             return None;
@@ -117,7 +117,7 @@ pub(crate) fn capture_terminal_range(
             lines,
         })
     }
-    #[cfg(not(feature = "terminal-core"))]
+    #[cfg(not(feature = "terminal"))]
     {
         let _ = (tree, id, selection);
         None
@@ -139,7 +139,7 @@ pub(crate) enum SelectionSnapshot {
         anchor: Option<usize>,
         table: Option<DocumentTableRectSelection>,
     },
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     Terminal(crate::widgets::TerminalSelection),
 }
 
@@ -208,7 +208,7 @@ pub(crate) fn selection_snapshot(
             node.selection_anchor,
             node.table_rect_selection.as_ref(),
         ),
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         NodeKind::Terminal(node) => node
             .selection
             .filter(|selection| selection.anchor != selection.cursor)
@@ -380,7 +380,7 @@ pub(crate) struct FeedbackFrame {
 
 impl FeedbackFrame {
     /// Whether cells need their own position to know their style.
-    #[cfg_attr(not(feature = "terminal-core"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal"), allow(dead_code))]
     pub(crate) fn is_positional(&self) -> bool {
         self.effect == CopyFeedbackEffect::Scan
     }
@@ -603,7 +603,7 @@ impl CopyFeedbackState {
     }
 
     /// The explicit range of an active flash, if one was supplied.
-    #[cfg_attr(not(feature = "terminal-core"), allow(dead_code))]
+    #[cfg_attr(not(feature = "terminal"), allow(dead_code))]
     pub fn active_range(&self, id: NodeId) -> Option<CopyFeedbackRange> {
         if !self.is_active(id) {
             return None;

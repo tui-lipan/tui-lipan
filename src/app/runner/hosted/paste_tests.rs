@@ -270,7 +270,7 @@ fn an_app_that_reads_the_clipboard_itself_has_nothing_done_again() {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 mod pane {
     use super::*;
     use crate::widgets::{TerminalInputEvent, TerminalPasteEvent, TerminalPasteShortcutBehavior};

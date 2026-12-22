@@ -205,7 +205,7 @@ pub(crate) fn scroll_bounds_for_node(tree: &NodeTree, id: NodeId) -> Option<Scro
                 no_shift_remap: false,
             })
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         NodeKind::Terminal(term)
             if term.scroll_wheel
                 && term.screen.is_some()
@@ -242,7 +242,7 @@ fn resolve_pixel_scroll_target(
         if !tree.is_valid(id) {
             break;
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         if let NodeKind::Terminal(term) = &tree.node(id).kind
             && !shift
             && term.on_mouse_forward.is_some()
@@ -361,7 +361,7 @@ impl<C: Component> AppRunner<C> {
         }
         let y_handled = self.scroll_by(mouse, y, by_pixels, false, dirty);
         let x_handled = self.scroll_by(mouse, x, by_pixels, true, dirty);
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         if x == 0 && y == 0 {
             let (cx, cy) = self.to_content_coords(mouse.x, mouse.y);
             self.mouse.last_mouse.set(Some((cx, cy)));
@@ -639,7 +639,7 @@ impl<C: Component> AppRunner<C> {
         dirty: &mut DirtyTracker,
     ) {
         let (cx, cy) = self.to_content_coords(mouse.x, mouse.y);
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         {
             let adjusted = MouseEvent {
                 x: cx,

@@ -346,7 +346,7 @@ demonstrate the extended grammar set.
 
 | Example | Description |
 |---------|-------------|
-| `managed_terminal` | Start, restart and inspect the exit of a widget-owned child process. With `terminal-native` the demo selects Native explicitly |
+| `managed_terminal` | Start, restart and inspect the exit of a widget-owned child process |
 | `terminal_filetree_devtools` | `FileTree` + `ManagedTerminal` devtools split |
 | `terminal_search_highlight` | Display-column search highlighting through snapshot decorations |
 | `terminal_copy_mode` | Vim-style copy-mode navigation, selection copying, and copy feedback |
@@ -354,7 +354,7 @@ demonstrate the extended grammar set.
 | `animated_panes` | Moving and resizing terminal panes via `Animated` (`position_transition` + `size_transition`) with surface motion and deferred PTY resize |
 
 ```bash
-cargo run --example managed_terminal --features terminal-native
+cargo run --example managed_terminal --features terminal
 cargo run --example terminal_filetree_devtools --features terminal
 cargo run --example terminal_search_highlight --features terminal
 cargo run --example terminal_copy_mode --features terminal

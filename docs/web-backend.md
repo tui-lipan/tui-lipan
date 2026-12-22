@@ -55,7 +55,7 @@ is passed on a native host so the wrong combination is caught at compile time.
 tui-lipan = { path = "…", default-features = false, features = ["web"] }
 ```
 
-On wasm32, `web` is incompatible with `image`, `terminal-core` and features
+On wasm32, `web` is incompatible with `image`, `terminal` and features
 that include either of them, such as `terminal` or `terminal-images`.
 
 The `syntax-lipan` feature uses the same pure-Rust lexer on native and

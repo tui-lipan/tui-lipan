@@ -30,10 +30,10 @@ use crate::layout::LayoutEngine;
 use crate::render::buffer::Cell as PaintCell;
 use crate::render::primitives::Paragraph;
 use crate::runtime::RuntimeCore;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::style::Span;
 use crate::style::{Color, HostTerminalColors, Length, Rect, Style, Theme};
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::Terminal;
 use crate::widgets::internal::AnimatedNode;
 use crate::widgets::{
@@ -928,7 +928,7 @@ impl Component for PaintOnlyMessageProbe {
     }
 
     fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> crate::KeyUpdate {
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         if key.code == KeyCode::Char('t') {
             ctx.state.set([crate::Span::new("live")]);
             return crate::KeyUpdate::handled(Update::terminal_paint());
@@ -3250,7 +3250,7 @@ fn full_paint_stops_a_clipped_text_marquee() {
     runner.capture_painted_frame();
     assert!(runner.until_next_effect_tick().is_some());
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     {
         crate::render::capture_render::render_regions_to_buffer_with_interaction(
             &runner.core.tree,
@@ -8034,7 +8034,7 @@ fn bubbling_keys_preserve_paint_levels_and_live_text() {
     let mut backend = crate::TestBackend::new(PaintOnlyMessageProbe);
     for (ch, level, title) in [
         ('p', DirtyLevel::PaintOnly, "tick"),
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         ('t', DirtyLevel::TerminalPaintOnly, "live"),
     ] {
         let mut dirty = DirtyTracker::default();
@@ -8935,12 +8935,12 @@ fn app_command_highest_priority_policy_affects_real_dispatch() {
     assert!(high_hit.get());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct TerminalKeyPolicySmoke {
     keys: Rc<RefCell<Vec<KeyEvent>>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for TerminalKeyPolicySmoke {
     type Message = ();
     type Properties = ();
@@ -8964,7 +8964,7 @@ impl Component for TerminalKeyPolicySmoke {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn chord_mismatch_policy_affects_real_dispatch() {
     let terminal_keys = Rc::new(RefCell::new(Vec::new()));
@@ -9010,13 +9010,13 @@ fn chord_mismatch_policy_affects_real_dispatch() {
 
 /// A terminal that declines function keys and takes everything else, recording all it sees,
 /// inside a component that records the keys bubbling past it.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct FunctionKeyDecliningTerminal {
     keys: Rc<RefCell<Vec<KeyEvent>>>,
     bubbled: Rc<RefCell<Vec<KeyEvent>>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for FunctionKeyDecliningTerminal {
     type Message = ();
     type Properties = ();
@@ -9047,7 +9047,7 @@ impl Component for FunctionKeyDecliningTerminal {
 
 /// A `TerminalFirst` app with `F1 F2` and `F3` registered: the keys the terminal saw, the keys
 /// that bubbled, and how often each command ran.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct TerminalFirstChord {
     backend: crate::TestBackend<FunctionKeyDecliningTerminal>,
     keys: Rc<RefCell<Vec<KeyEvent>>>,
@@ -9056,7 +9056,7 @@ struct TerminalFirstChord {
     single: Rc<Cell<u32>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn terminal_first_chord(policy: crate::ChordMismatchPolicy) -> TerminalFirstChord {
     let keys = Rc::new(RefCell::new(Vec::new()));
     let bubbled = Rc::new(RefCell::new(Vec::new()));
@@ -9103,12 +9103,12 @@ fn terminal_first_chord(policy: crate::ChordMismatchPolicy) -> TerminalFirstChor
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn function_key(n: u8) -> KeyEvent {
     KeyEvent::new(KeyCode::F(n), KeyMods::default())
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_first_replays_a_key_that_breaks_a_chord_as_a_fresh_command() {
     let TerminalFirstChord {
@@ -9126,7 +9126,7 @@ fn terminal_first_replays_a_key_that_breaks_a_chord_as_a_fresh_command() {
     assert!(!backend.runner.core.ctx.command_chord_pending());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_first_cancel_only_drops_the_key_that_breaks_a_chord() {
     let TerminalFirstChord {
@@ -9150,7 +9150,7 @@ fn terminal_first_cancel_only_drops_the_key_that_breaks_a_chord() {
     assert!(!backend.runner.core.ctx.command_chord_pending());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_first_forwards_each_chord_key_to_the_terminal_once() {
     let TerminalFirstChord {
@@ -9171,7 +9171,7 @@ fn terminal_first_forwards_each_chord_key_to_the_terminal_once() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn focused_terminal_receives_ctrl_c_without_quitting() {
     // Under the default TerminalKeyPolicy::FrameworkFirst, Ctrl+C must still reach the
@@ -9246,7 +9246,7 @@ fn focused_terminal_receives_ctrl_c_without_quitting() {
     assert_eq!(runner_keys.borrow().as_slice(), &[ctrl_char('c')]);
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9395,7 +9395,7 @@ fn file_configured_quit_keeps_ctrl_c_fallback_for_terminal_and_selection_copy() 
     let _ = std::fs::remove_file(&path);
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn forward_prefix_replays_swallowed_prefix_on_pending_chord_mismatch() {
     let terminal_keys = Rc::new(RefCell::new(Vec::new()));
@@ -9441,13 +9441,13 @@ fn forward_prefix_replays_swallowed_prefix_on_pending_chord_mismatch() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct TerminalWheelForwardSmoke {
     forwarded: Rc<RefCell<Vec<Vec<u8>>>>,
     multiplier: Option<u16>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for TerminalWheelForwardSmoke {
     type Message = ();
     type Properties = ();
@@ -9483,7 +9483,7 @@ impl Component for TerminalWheelForwardSmoke {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn wheel_forward_runner(
     forwarded: &Rc<RefCell<Vec<Vec<u8>>>>,
     app: App,
@@ -9491,7 +9491,7 @@ fn wheel_forward_runner(
     wheel_forward_runner_with_multiplier(forwarded, app, None)
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn wheel_forward_runner_with_multiplier(
     forwarded: &Rc<RefCell<Vec<Vec<u8>>>>,
     app: App,
@@ -9515,7 +9515,7 @@ fn wheel_forward_runner_with_multiplier(
     runner
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn first_left_gesture_focuses_a_tracking_terminal_without_reaching_the_child() {
     let forwarded = Rc::new(RefCell::new(Vec::new()));
@@ -9565,7 +9565,7 @@ fn first_left_gesture_focuses_a_tracking_terminal_without_reaching_the_child() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn a_click_forwarded_to_a_tracking_terminal_clears_its_shift_selection() {
     let forwarded = Rc::new(RefCell::new(Vec::new()));
@@ -9605,7 +9605,7 @@ fn a_click_forwarded_to_a_tracking_terminal_clears_its_shift_selection() {
     assert_eq!(forwarded.borrow().len(), 1, "and still reaches the child");
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn coalesced_wheel_ticks_forward_one_sequence_per_tick() {
     let forwarded = Rc::new(RefCell::new(Vec::new()));
@@ -9633,7 +9633,7 @@ fn coalesced_wheel_ticks_forward_one_sequence_per_tick() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn forwarded_wheel_ticks_ignore_app_scroll_wheel_multiplier() {
     let forwarded = Rc::new(RefCell::new(Vec::new()));
@@ -9660,7 +9660,7 @@ fn forwarded_wheel_ticks_ignore_app_scroll_wheel_multiplier() {
 }
 
 /// A wheel burst is reported where it turned, not where the pointer did what ended the burst.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn a_wheel_burst_keeps_its_place_in_the_cell_when_another_report_ends_it() {
     use crate::Mockup;
@@ -9711,7 +9711,7 @@ fn a_wheel_burst_keeps_its_place_in_the_cell_when_another_report_ends_it() {
 
 /// A terminal's own multiplier scales its scrollback only. A mouse-tracking child still gets one
 /// wheel report per host tick, so the child's own scroll step is not multiplied by it.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn forwarded_wheel_ticks_ignore_terminal_scroll_wheel_multiplier() {
     let forwarded = Rc::new(RefCell::new(Vec::new()));
@@ -9733,7 +9733,7 @@ fn forwarded_wheel_ticks_ignore_terminal_scroll_wheel_multiplier() {
     assert_eq!(emitted[0], b"\x1b[<64;3;2M".to_vec());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[derive(Clone)]
 struct TerminalLinkClickSmoke {
     snapshot: crate::widgets::TerminalRenderSnapshot,
@@ -9742,7 +9742,7 @@ struct TerminalLinkClickSmoke {
     paths: Option<crate::widgets::TerminalPathFilter>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for TerminalLinkClickSmoke {
     type Message = ();
     type Properties = ();
@@ -9777,7 +9777,7 @@ impl Component for TerminalLinkClickSmoke {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn terminal_link_snapshot(text: &str) -> crate::widgets::TerminalRenderSnapshot {
     crate::widgets::TerminalRenderSnapshot::from_parts(
         text,
@@ -9799,7 +9799,7 @@ fn terminal_link_snapshot(text: &str) -> crate::widgets::TerminalRenderSnapshot 
     )
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn terminal_link_backend(
     snapshot: crate::widgets::TerminalRenderSnapshot,
     activated: &Rc<RefCell<Vec<crate::widgets::TerminalLinkEvent>>>,
@@ -9813,7 +9813,7 @@ fn terminal_link_backend(
     })
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn terminal_link_backend_with(
     component: TerminalLinkClickSmoke,
 ) -> crate::TestBackend<TerminalLinkClickSmoke> {
@@ -9828,7 +9828,7 @@ fn terminal_link_backend_with(
     backend
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn send_left_mouse(
     backend: &mut crate::TestBackend<TerminalLinkClickSmoke>,
     x: u16,
@@ -9845,7 +9845,7 @@ fn send_left_mouse(
         .expect("mouse dispatch");
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn ctrl_click_activates_plain_terminal_urls_before_mouse_forwarding() {
     let activated = Rc::new(RefCell::new(Vec::new()));
@@ -9884,7 +9884,7 @@ fn ctrl_click_activates_plain_terminal_urls_before_mouse_forwarding() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn activation_modifiers_hover_only_the_terminal_link_under_the_pointer() {
     let activated = Rc::new(RefCell::new(Vec::new()));
@@ -9914,7 +9914,7 @@ fn activation_modifiers_hover_only_the_terminal_link_under_the_pointer() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_link_hover_requests_native_pointer_motion_reports() {
     let component = TerminalLinkClickSmoke {
@@ -9973,7 +9973,7 @@ fn terminal_link_hover_requests_native_pointer_motion_reports() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn paths_are_links_only_when_the_filter_accepts_them() {
     let activated = Rc::new(RefCell::new(Vec::new()));
@@ -10015,14 +10015,14 @@ fn paths_are_links_only_when_the_filter_accepts_them() {
 }
 
 /// A terminal that switches to its second screen and path filter on its one message.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct TerminalLinkSwitch {
     screens: [crate::widgets::TerminalRenderSnapshot; 2],
     accepts: [bool; 2],
     activated: Rc<RefCell<Vec<crate::widgets::TerminalLinkEvent>>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for TerminalLinkSwitch {
     type Message = ();
     type Properties = ();
@@ -10051,7 +10051,7 @@ impl Component for TerminalLinkSwitch {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn a_path_link_follows_the_current_filter_and_kind() {
     let path = terminal_link_snapshot("src/main.rs");
@@ -10124,7 +10124,7 @@ fn a_path_link_follows_the_current_filter_and_kind() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_link_activation_prefers_explicit_osc8_destinations() {
     let activated = Rc::new(RefCell::new(Vec::new()));
@@ -10154,7 +10154,7 @@ fn terminal_link_activation_prefers_explicit_osc8_destinations() {
     assert!(forwarded.borrow().is_empty());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn ordinary_terminal_clicks_forward_after_the_focus_gesture() {
     let activated = Rc::new(RefCell::new(Vec::new()));
@@ -10178,7 +10178,7 @@ fn ordinary_terminal_clicks_forward_after_the_focus_gesture() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn scan_test_tags(line: &str, out: &mut Vec<std::ops::Range<usize>>) {
     let mut cursor = 0usize;
     while let Some(rel) = line[cursor..].find("tag:") {
@@ -10197,7 +10197,7 @@ fn scan_test_tags(line: &str, out: &mut Vec<std::ops::Range<usize>>) {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn custom_link_patterns_hover_and_activate_across_soft_wraps() {
     const TAG_ID: u16 = 7;
@@ -10355,7 +10355,7 @@ fn custom_link_patterns_hover_and_activate_across_soft_wraps() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn on_link_hover_deduplicates_survives_rebuild_and_clears_on_content_change() {
     const TAG_ID: u16 = 3;
@@ -10464,7 +10464,7 @@ fn on_link_hover_deduplicates_survives_rebuild_and_clears_on_content_change() {
     assert!(events.borrow()[2].is_none());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_link_hover_survives_unrelated_live_output_and_ends_when_link_changes() {
     const TAG_ID: u16 = 4;
@@ -10590,7 +10590,7 @@ fn terminal_link_hover_survives_unrelated_live_output_and_ends_when_link_changes
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_link_hover_ends_when_layout_moves_terminal_or_overlay_covers_pointer() {
     const TAG_ID: u16 = 5;
@@ -10732,7 +10732,7 @@ fn terminal_link_hover_ends_when_layout_moves_terminal_or_overlay_covers_pointer
     assert!(events.borrow()[3].is_none());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_link_hover_syncs_modifiers_from_wheel_and_click_reports() {
     const TAG_ID: u16 = 6;
@@ -10917,13 +10917,13 @@ fn terminal_link_hover_syncs_modifiers_from_wheel_and_click_reports() {
     assert!(events.borrow()[5].is_none());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct ControlledTerminalSelectionSmoke {
     selection: crate::widgets::TerminalSelection,
     events: Rc<RefCell<Vec<crate::widgets::TerminalSelectionEvent>>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for ControlledTerminalSelectionSmoke {
     type Message = ();
     type Properties = ();
@@ -10957,7 +10957,7 @@ impl Component for ControlledTerminalSelectionSmoke {
 
 /// A controlled selection is whatever the parent last rendered (a copy-mode cursor cell, say),
 /// so a drag must grow from where the button went down and report the pointer on each event.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn controlled_terminal_drag_anchors_at_the_press_and_reports_the_pointer() {
     use crate::widgets::{TerminalPos, TerminalSelection};
@@ -11013,7 +11013,7 @@ fn controlled_terminal_drag_anchors_at_the_press_and_reports_the_pointer() {
 }
 
 /// A controlled terminal rendering a copy-mode cursor cell at column 8, as `[8, 9)`.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn copy_cursor_runner(
     app: App,
     events: &Rc<RefCell<Vec<crate::widgets::TerminalSelectionEvent>>>,
@@ -11041,7 +11041,7 @@ fn copy_cursor_runner(
     runner
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn left_mouse_at(
     runner: &mut AppRunner<ControlledTerminalSelectionSmoke>,
     x: u16,
@@ -11057,7 +11057,7 @@ fn left_mouse_at(
 
 /// The rendered cursor cell is parent state, not a selection the mouse made: a click that only
 /// moves the cursor must not copy it, while a real drag still does.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn controlled_terminal_click_does_not_copy_the_rendered_selection() {
     let writes = Rc::new(RefCell::new(Vec::new()));
@@ -11108,7 +11108,7 @@ fn controlled_terminal_click_does_not_copy_the_rendered_selection() {
 
 /// The copy flash follows the copied range, not the parent's `[8, 9)`, and a ranged flash leaves
 /// that unrelated parent selection alone even when copies clear their selection.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn controlled_terminal_drag_flashes_the_copied_range() {
     use crate::utils::{GridPos, GridSelection};
@@ -11160,7 +11160,7 @@ fn controlled_terminal_drag_flashes_the_copied_range() {
 
 /// Dragging one cell right from the cursor proposes exactly the cell the parent already renders;
 /// that is still a new selection and must be reported.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn controlled_terminal_reports_a_drag_matching_the_rendered_selection() {
     use crate::widgets::{TerminalPos, TerminalSelection};
@@ -11182,7 +11182,7 @@ fn controlled_terminal_reports_a_drag_matching_the_rendered_selection() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn dragging_cancels_terminal_link_activation_without_leaking_to_the_child() {
     let activated = Rc::new(RefCell::new(Vec::new()));
@@ -11221,7 +11221,7 @@ fn dragging_cancels_terminal_link_activation_without_leaking_to_the_child() {
 /// `SwallowPrefixReplayCurrent`. The leader prefix is swallowed, a completing key runs the
 /// command, a mismatching key is replayed to the PTY while the prefix is dropped, and plain typing
 /// reaches the PTY untouched.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn mux_leader_chord_model_matches_prefix_semantics() {
     let terminal_keys = Rc::new(RefCell::new(Vec::new()));
@@ -11287,7 +11287,7 @@ fn mux_leader_chord_model_matches_prefix_semantics() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn ctrl_shift_char(ch: char) -> KeyEvent {
     KeyEvent::new(
         KeyCode::Char(ch),
@@ -11299,10 +11299,10 @@ fn ctrl_shift_char(ch: char) -> KeyEvent {
     )
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct StaticReadClipboardProvider(&'static str);
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl ClipboardProvider for StaticReadClipboardProvider {
     fn read_clipboard_text(&mut self) -> Result<String, ClipboardError> {
         Ok(self.0.to_string())
@@ -11313,13 +11313,13 @@ impl ClipboardProvider for StaticReadClipboardProvider {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct ClassifiedClipboardProvider {
     content: crate::ClipboardPasteContent,
     text_fallback: Option<&'static str>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl ClipboardProvider for ClassifiedClipboardProvider {
     fn read_clipboard_text(&mut self) -> Result<String, ClipboardError> {
         self.text_fallback.map(str::to_string).ok_or_else(|| {
@@ -11339,10 +11339,10 @@ impl ClipboardProvider for ClassifiedClipboardProvider {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct FailingClipboardProvider;
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl ClipboardProvider for FailingClipboardProvider {
     fn read_clipboard_text(&mut self) -> Result<String, ClipboardError> {
         Err(ClipboardError::provider(
@@ -11356,7 +11356,7 @@ impl ClipboardProvider for FailingClipboardProvider {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct CapturedTerminalPasteSmoke {
     keys: Rc<RefCell<Vec<KeyEvent>>>,
     inputs: Rc<RefCell<Vec<crate::widgets::TerminalInputEvent>>>,
@@ -11364,7 +11364,7 @@ struct CapturedTerminalPasteSmoke {
     key_modes: crate::widgets::TerminalKeyModes,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for CapturedTerminalPasteSmoke {
     type Message = ();
     type Properties = ();
@@ -11395,7 +11395,7 @@ impl Component for CapturedTerminalPasteSmoke {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct PasteDispatchResult {
     keys: Rc<RefCell<Vec<KeyEvent>>>,
     inputs: Rc<RefCell<Vec<crate::widgets::TerminalInputEvent>>>,
@@ -11403,7 +11403,7 @@ struct PasteDispatchResult {
     errors: Rc<RefCell<Vec<ClipboardError>>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn dispatch_ctrl_v(
     provider: impl ClipboardProvider + 'static,
     behavior: crate::widgets::TerminalPasteShortcutBehavior,
@@ -11452,13 +11452,13 @@ fn dispatch_ctrl_v(
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct TerminalDispatchSmoke {
     keys: Rc<RefCell<Vec<KeyEvent>>>,
     inputs: Rc<RefCell<Vec<crate::widgets::TerminalInputKind>>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for TerminalDispatchSmoke {
     type Message = ();
     type Properties = ();
@@ -11489,7 +11489,7 @@ impl Component for TerminalDispatchSmoke {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn set_terminal_selection<C: Component>(
     backend: &mut crate::TestBackend<C>,
     terminal_id: NodeId,
@@ -11508,7 +11508,7 @@ fn set_terminal_selection<C: Component>(
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_ctrl_c_with_selection_copies_before_app_command() {
     let command_hit = Rc::new(Cell::new(false));
@@ -11550,16 +11550,16 @@ fn terminal_ctrl_c_with_selection_copies_before_app_command() {
 }
 
 /// Keys each pane's `on_key` received, tagged with the pane's key.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 type PaneKeyLog = Rc<RefCell<Vec<(&'static str, KeyEvent)>>>;
 
 /// Two terminals side by side, as multiplexer panes, plus an input that is not a terminal.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct PanesWithInputSmoke {
     keys: PaneKeyLog,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for PanesWithInputSmoke {
     type Message = ();
     type Properties = ();
@@ -11595,7 +11595,7 @@ impl Component for PanesWithInputSmoke {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn panes_with_input_backend(
     policy: Option<crate::TerminalKeyPolicy>,
 ) -> (
@@ -11630,7 +11630,7 @@ fn panes_with_input_backend(
 }
 
 /// A selection left in one pane must not swallow `Ctrl+C` meant for the program in another.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn ctrl_c_in_focused_terminal_ignores_selection_in_another_terminal() {
     let (mut backend, keys, writes) = panes_with_input_backend(None);
@@ -11656,7 +11656,7 @@ fn ctrl_c_in_focused_terminal_ignores_selection_in_another_terminal() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn ctrl_c_copies_the_focused_terminal_selection_before_another() {
     let (mut backend, keys, writes) = panes_with_input_backend(None);
@@ -11677,7 +11677,7 @@ fn ctrl_c_copies_the_focused_terminal_selection_before_another() {
 
 /// Declining another pane's selection only hands the key back to the terminal key policy. Under
 /// `AppCommandsThenTerminal` an app command on the same key still runs before the terminal does.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn app_command_on_ctrl_c_still_runs_when_another_terminal_has_a_selection() {
     let (mut backend, keys, writes) =
@@ -11715,7 +11715,7 @@ fn app_command_on_ctrl_c_still_runs_when_another_terminal_has_a_selection() {
 
 /// Outside a terminal, focus does not own the shortcut: an app can keep focus in an input while
 /// the user copies a selection made elsewhere.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn ctrl_c_in_focused_input_still_copies_a_selection_elsewhere() {
     let (mut backend, keys, writes) = panes_with_input_backend(None);
@@ -11730,13 +11730,13 @@ fn ctrl_c_in_focused_input_still_copies_a_selection_elsewhere() {
     assert!(keys.borrow().is_empty());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct LiveScreenSmoke {
     screen: Rc<RefCell<crate::widgets::TerminalScreen>>,
     views: Rc<Cell<usize>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn live_terminal_preserves_legacy_emoji_columns_on_repaint() {
     use crate::widgets::TerminalScreen;
@@ -11837,7 +11837,7 @@ fn live_terminal_preserves_legacy_emoji_columns_on_repaint() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn live_emoji_row_labels_snap_before_wide_cells() {
     use crate::widgets::{TerminalDecoration, TerminalScreen};
@@ -11897,7 +11897,7 @@ fn live_emoji_row_labels_snap_before_wide_cells() {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for LiveScreenSmoke {
     type Message = ();
     type Properties = ();
@@ -11919,7 +11919,7 @@ impl Component for LiveScreenSmoke {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn live_cursor_blink_override_survives_child_requests_and_paint_only_refreshes() {
     use crate::core::node::NodeKind;
@@ -11968,7 +11968,7 @@ fn live_cursor_blink_override_survives_child_requests_and_paint_only_refreshes()
 
 /// An app-placed caret wins over the child's on bind and on every paint-only refresh, shows while
 /// the child hides its own, still yields to `show_cursor(false)`, and leaves the child's state alone.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn live_cursor_override_places_and_shows_the_caret_over_the_childs() {
     use crate::core::node::NodeKind;
@@ -12030,7 +12030,7 @@ fn live_cursor_override_places_and_shows_the_caret_over_the_childs() {
 
 /// A selection hides the child's caret but not an app-placed one, which is drawn where the app put
 /// it: a copy mode selects and keeps its cursor.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn an_app_placed_caret_is_drawn_over_a_selection() {
     struct Selecting {
@@ -12083,7 +12083,7 @@ fn an_app_placed_caret_is_drawn_over_a_selection() {
 }
 
 /// Host state belongs to the runtime, and applies to screens bound before or after startup.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn live_screens_inherit_host_cursor_defaults_and_keep_explicit_preferences() {
     use crate::{CaretShape, TerminalCursorStyle};
@@ -12145,7 +12145,7 @@ fn live_screens_inherit_host_cursor_defaults_and_keep_explicit_preferences() {
 /// Output written to a screen the widget holds a handle to must reach the node without `view()`
 /// running again. That is what lets a streaming pane cost a repaint instead of a rebuild of every
 /// pane, workbar segment and sidebar row in the window.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn live_screen_output_reaches_the_node_without_a_view_pass() {
     let screen = Rc::new(RefCell::new(crate::widgets::TerminalScreen::new(
@@ -12196,13 +12196,13 @@ fn live_screen_output_reaches_the_node_without_a_view_pass() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct LivePixelMouse {
     screen: Rc<RefCell<crate::widgets::TerminalScreen>>,
     views: Rc<Cell<usize>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for LivePixelMouse {
     type Message = ();
     type Properties = ();
@@ -12227,7 +12227,7 @@ impl Component for LivePixelMouse {
 
 /// A child asks for pixel reports whenever it likes, and a live screen carries that to the node
 /// without a view pass. The host has to be asked anyway, or the child gets cell corners only.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn a_live_screen_asking_for_pixel_reports_is_heard_without_a_view_pass() {
     let screen = Rc::new(RefCell::new(crate::widgets::TerminalScreen::new(
@@ -12260,13 +12260,13 @@ fn a_live_screen_asking_for_pixel_reports_is_heard_without_a_view_pass() {
     assert_eq!(views.get(), views_after_first_frame, "with no view pass");
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct WheelTerminalSmoke {
     screen: Rc<RefCell<crate::widgets::TerminalScreen>>,
     multiplier: Option<u16>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for WheelTerminalSmoke {
     type Message = usize;
     type Properties = ();
@@ -12296,7 +12296,7 @@ impl Component for WheelTerminalSmoke {
 /// A terminal reads its rows when it paints and has no children to place, so a wheel tick that
 /// moves its scrollback asks for a repaint. Reconciling the whole tree for every tick of a fast
 /// wheel is what made scrolling a pane cost a large share of a core.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn wheel_over_a_terminal_asks_only_for_a_repaint() {
     let viewport = Rect {
@@ -12352,7 +12352,7 @@ fn wheel_over_a_terminal_asks_only_for_a_repaint() {
 
 /// A terminal's own multiplier sets how many scrollback rows a wheel tick moves, over the app-wide
 /// default, and coalesced ticks multiply by it too.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_scroll_wheel_multiplier_overrides_the_app_default() {
     let viewport = Rect {
@@ -12407,7 +12407,7 @@ fn terminal_scroll_wheel_multiplier_overrides_the_app_default() {
 
 /// Dragging a terminal's scrollbar moves its scrollback the way the wheel does, so it costs a
 /// repaint per report rather than a reconcile of the whole tree.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn dragging_a_terminal_scrollbar_asks_only_for_a_repaint() {
     let viewport = Rect {
@@ -12450,13 +12450,13 @@ fn dragging_a_terminal_scrollbar_asks_only_for_a_repaint() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 struct RebindScrollbarSmoke {
     screen: Rc<RefCell<crate::widgets::TerminalScreen>>,
     terminal: Rc<Cell<bool>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for RebindScrollbarSmoke {
     type Message = ();
     type Properties = ();
@@ -12487,7 +12487,7 @@ impl Component for RebindScrollbarSmoke {
 /// A scrollbar drag follows its key across reconciliation, and the key can come to name another
 /// kind of widget. The drag must then cost what the new widget needs: a `ScrollView` has children
 /// to lay out, so carrying the terminal's paint-only verdict over would leave rows unplaced.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn a_rebound_scrollbar_drag_takes_the_new_widgets_dirty_level() {
     let viewport = Rect {
@@ -12546,7 +12546,7 @@ fn a_rebound_scrollbar_drag_takes_the_new_widgets_dirty_level() {
 /// A pane nobody is looking at still has a child program writing to it, so the cadence the loop
 /// wakes on has to follow the live screen rather than the focus. The interval is the app's frame
 /// rate, which is at once the fastest such a pane can redraw and the only cost an idle one imposes.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn an_unfocused_live_terminal_paces_the_loop_at_the_configured_frame_rate() {
     let viewport = Rect {
@@ -12582,7 +12582,7 @@ fn an_unfocused_live_terminal_paces_the_loop_at_the_configured_frame_rate() {
 /// Chord mismatch under `AppCommandsThenTerminal` forwards the key (no frame for the key itself)
 /// but must still claim a frame so PREFIX chrome can clear. Without that, a busy child TUI keeps
 /// painting the pane while the stale badge stays until an unrelated full `view()` pass.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn chord_mismatch_while_terminal_focused_claims_a_frame_for_prefix_chrome() {
     let keys = Rc::new(RefCell::new(Vec::new()));
@@ -12657,7 +12657,7 @@ fn chord_mismatch_while_terminal_focused_claims_a_frame_for_prefix_chrome() {
 /// A key forwarded to a terminal changes nothing on screen: it becomes bytes for the child program,
 /// and whatever the child draws in response arrives later as output that asks for its own frame.
 /// Claiming a frame here too means every keystroke costs two — one speculative, one real.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn a_key_forwarded_to_a_terminal_claims_no_frame() {
     let keys = Rc::new(RefCell::new(Vec::new()));
@@ -12701,7 +12701,7 @@ fn a_key_forwarded_to_a_terminal_claims_no_frame() {
 }
 
 /// Dropping a live selection *is* a visible change, so that key does owe a frame.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn a_key_that_clears_a_terminal_selection_still_claims_a_frame() {
     let keys = Rc::new(RefCell::new(Vec::new()));
@@ -12746,7 +12746,7 @@ fn a_key_that_clears_a_terminal_selection_still_claims_a_frame() {
     assert!(result.mark_full, "so the frame still happens");
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_ctrl_c_without_selection_runs_app_command_before_forwarding_in_mux_policy() {
     let command_hit = Rc::new(Cell::new(false));
@@ -12780,7 +12780,7 @@ fn terminal_ctrl_c_without_selection_runs_app_command_before_forwarding_in_mux_p
     assert!(keys.borrow().is_empty());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_ctrl_shift_v_still_pastes_to_terminal_before_command() {
     let command_hit = Rc::new(Cell::new(false));
@@ -12822,7 +12822,7 @@ fn terminal_ctrl_shift_v_still_pastes_to_terminal_before_command() {
     assert!(!command_hit.get());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_pastes_text_before_app_command() {
     let command_hit = Rc::new(Cell::new(false));
@@ -12861,7 +12861,7 @@ fn terminal_performable_ctrl_v_pastes_text_before_app_command() {
     assert!(!command_hit.get());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_native_ctrl_v_clears_a_pending_command_chord_and_prefix_state() {
     let command_hit = Rc::new(Cell::new(false));
@@ -12931,7 +12931,7 @@ fn terminal_native_ctrl_v_clears_a_pending_command_chord_and_prefix_state() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn assert_performable_forwarded(result: &PasteDispatchResult, modes: crate::TerminalKeyModes) {
     let key = ctrl_char('v');
     assert_eq!(result.keys.borrow().as_slice(), &[key]);
@@ -12949,7 +12949,7 @@ fn assert_performable_forwarded(result: &PasteDispatchResult, modes: crate::Term
     assert!(result.errors.borrow().is_empty());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_emits_plain_text_without_bracketed_mode() {
     let result = dispatch_ctrl_v(
@@ -12971,7 +12971,7 @@ fn terminal_performable_ctrl_v_emits_plain_text_without_bracketed_mode() {
     assert!(result.errors.borrow().is_empty());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_wraps_text_in_bracketed_mode() {
     let modes = crate::TerminalKeyModes {
@@ -13000,7 +13000,7 @@ fn terminal_performable_ctrl_v_wraps_text_in_bracketed_mode() {
     assert!(result.errors.borrow().is_empty());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_prefers_file_list_over_text_fallback() {
     let result = dispatch_ctrl_v(
@@ -13014,7 +13014,7 @@ fn terminal_performable_ctrl_v_prefers_file_list_over_text_fallback() {
     assert_performable_forwarded(&result, crate::TerminalKeyModes::default());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_prefers_image_over_text_fallback() {
     let result = dispatch_ctrl_v(
@@ -13028,7 +13028,7 @@ fn terminal_performable_ctrl_v_prefers_image_over_text_fallback() {
     assert_performable_forwarded(&result, crate::TerminalKeyModes::default());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_forwards_file_list_without_text() {
     let result = dispatch_ctrl_v(
@@ -13042,7 +13042,7 @@ fn terminal_performable_ctrl_v_forwards_file_list_without_text() {
     assert_performable_forwarded(&result, crate::TerminalKeyModes::default());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_forwards_image_without_text() {
     let result = dispatch_ctrl_v(
@@ -13056,7 +13056,7 @@ fn terminal_performable_ctrl_v_forwards_image_without_text() {
     assert_performable_forwarded(&result, crate::TerminalKeyModes::default());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_forwards_empty_clipboard() {
     let result = dispatch_ctrl_v(
@@ -13070,7 +13070,7 @@ fn terminal_performable_ctrl_v_forwards_empty_clipboard() {
     assert_performable_forwarded(&result, crate::TerminalKeyModes::default());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_forwards_unknown_unsupported_format() {
     let result = dispatch_ctrl_v(
@@ -13084,7 +13084,7 @@ fn terminal_performable_ctrl_v_forwards_unknown_unsupported_format() {
     assert_performable_forwarded(&result, crate::TerminalKeyModes::default());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_consumes_and_reports_provider_failure() {
     let result = dispatch_ctrl_v(
@@ -13104,7 +13104,7 @@ fn terminal_performable_ctrl_v_consumes_and_reports_provider_failure() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_performable_ctrl_v_forwards_through_negotiated_key_encoder() {
     let modes = crate::TerminalKeyModes {
@@ -13127,7 +13127,7 @@ fn terminal_performable_ctrl_v_forwards_through_negotiated_key_encoder() {
     assert_ne!(result.inputs.borrow()[0].bytes.as_ref(), &[0x16]);
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_forward_behavior_leaves_ctrl_v_to_the_existing_app_command() {
     let result = dispatch_ctrl_v(
@@ -13167,7 +13167,7 @@ fn non_terminal_focus_keeps_normal_app_command_routing_for_ctrl_v() {
     assert!(command_hit.get());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_only_forwards_ctrl_q_and_f12_without_framework_actions() {
     let keys = Rc::new(RefCell::new(Vec::new()));
@@ -13202,7 +13202,7 @@ fn terminal_only_forwards_ctrl_q_and_f12_without_framework_actions() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn a_held_repeat_follows_focus_into_a_terminal_only_terminal_without_running() {
     let keys = Rc::new(RefCell::new(Vec::new()));
@@ -13982,7 +13982,7 @@ fn control_highlight_marks_cells_in_the_captured_frame() {
 /// Esc cancels a pending chord, and a keystroke that cancels a chord must not also reach the pane.
 /// A leaked `Esc` is not a harmless extra byte: terminals read `ESC` followed by a key as `Alt+key`,
 /// so cancelling the prefix silently turns the *next* keystroke into a meta chord.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn esc_cancelling_a_pending_chord_is_not_forwarded_to_the_terminal() {
     let keys = Rc::new(RefCell::new(Vec::new()));
@@ -14051,7 +14051,7 @@ fn esc_cancelling_a_pending_chord_is_not_forwarded_to_the_terminal() {
 /// `CancelOnly` must actually swallow the mismatching key, not merely stop replaying the prefix:
 /// once the prefix has been pressed the user is in the app's command state, and an unbound key
 /// there means "nothing", not "type this into the pane".
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn cancel_only_swallows_an_unbound_key_after_the_prefix() {
     let keys = Rc::new(RefCell::new(Vec::new()));
@@ -14615,7 +14615,7 @@ fn chord_for_a_non_text_action_does_not_type_its_final_key() {
     assert!(values.borrow().is_empty());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[derive(Clone)]
 struct TerminalFocusReportSmoke {
     views: Rc<Cell<usize>>,
@@ -14623,7 +14623,7 @@ struct TerminalFocusReportSmoke {
     reports: Rc<RefCell<Vec<(usize, crate::widgets::TerminalInputKind)>>>,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 impl Component for TerminalFocusReportSmoke {
     type Message = ();
     type Properties = ();
@@ -14655,7 +14655,7 @@ impl Component for TerminalFocusReportSmoke {
 
 /// A session replay can enable reports after focus was assigned. Refreshing the live screen
 /// must announce that focus once, without requiring a click or rebuilding the widget tree.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_focus_reports_follow_live_mode_and_window_changes() {
     use crate::widgets::{
@@ -14735,7 +14735,7 @@ fn terminal_focus_reports_follow_live_mode_and_window_changes() {
 
 /// Exercise both production paint entry points. Neither should need reconciliation for a
 /// reporting-mode change in an already-focused live screen.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_focus_reports_sync_in_ordinary_and_terminal_only_paints() {
     use crate::widgets::{TerminalInputKind::FocusIn, TerminalScreen};
@@ -14795,7 +14795,7 @@ fn terminal_focus_reports_sync_in_ordinary_and_terminal_only_paints() {
 
 /// Reconciliation preserves a keyed node but can replace its screen and input callback. The
 /// replacement child needs focus-in; it must not receive the previous child's focus-out.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_focus_reports_follow_a_replaced_live_recipient() {
     use crate::widgets::{TerminalInputKind::FocusIn, TerminalScreen};
@@ -15041,7 +15041,7 @@ fn scripted_focus_during_an_exit_animation_outlasts_it() {
     assert_eq!(closing_modal_focused_key(&runner).as_deref(), Some("after"));
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn notifying_live_terminals_do_not_poll_at_frame_cadence() {
     let screen = Rc::new(RefCell::new(crate::widgets::TerminalScreen::new(8, 20, 0)));
@@ -15086,7 +15086,7 @@ fn notifying_live_terminals_do_not_poll_at_frame_cadence() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 mod terminal_attachment_paste {
     use super::*;
     use crate::{ClipboardContent, ImageContent, ImageFormat, PasteOrigin, TerminalPasteEvent};
@@ -15304,7 +15304,7 @@ mod terminal_attachment_paste {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 mod structured_mouse_contract_tests {
     use super::*;
     use crate::{ForwardedMouseEvent, MouseEncoding, MouseMode, MouseModeState};
@@ -15858,7 +15858,7 @@ fn a_caret_in_a_sliding_overlay_does_not_start_a_jump_trail() {
 
 /// A key queued behind a focus change must reach a terminal child after its focus-in. The
 /// held-back frame skips the draw, and the draw is what normally announces the focus change.
-#[cfg(all(feature = "terminal-core", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "terminal", not(target_arch = "wasm32")))]
 #[test]
 fn queued_key_reaches_a_terminal_after_its_focus_in() {
     use crate::widgets::{
@@ -15908,7 +15908,7 @@ fn queued_key_reaches_a_terminal_after_its_focus_in() {
 /// A focused terminal that asks for focus reports must hear focus-in before a key queued behind
 /// that output. Its frame is paint-only, so nothing is reconciled, but the held-back pass still
 /// has to read the live screen; having consumed its damage, it owes an ordinary paint.
-#[cfg(all(feature = "terminal-core", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "terminal", not(target_arch = "wasm32")))]
 #[test]
 fn queued_key_reaches_a_terminal_after_it_enables_focus_reports() {
     use crate::widgets::{

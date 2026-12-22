@@ -17,9 +17,9 @@ use crate::app::interaction_state::ActiveDrag;
 use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay};
 use crate::app::runner::pass::Redraw;
 use crate::core::component::Component;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::core::node::LiveTerminalRefresh;
-#[cfg(any(feature = "terminal-core", feature = "image"))]
+#[cfg(any(feature = "terminal", feature = "image"))]
 use crate::core::node::NodeKind;
 use crate::host::{HostSize, PixelPoint, PixelRect, PixelSize, SurfaceId};
 use crate::render::image_target::ImageTarget;
@@ -98,13 +98,13 @@ impl Screen for HostScreen {
         runner.draw_rows_to_host(self, plan)
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     fn draw_graphics<C: Component>(
         &mut self,
         runner: &mut AppRunner<C>,
         refresh: &LiveTerminalRefresh,
     ) -> Result<bool> {
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         if runner.refresh_host_graphics(refresh, self.cell) {
             return Ok(true);
         }
@@ -149,7 +149,7 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.env().clock.elapsed(),
             crate::animation::registry::PaintExtent::Partial,
         );
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
         let draw_start = Instant::now();
@@ -229,7 +229,7 @@ impl<C: Component> AppRunner<C> {
             self.set_viewport_metrics(area);
             self.finish_host_paint(area, caret);
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         self.presentation.hold_tokens(presentations.take());
 
         #[cfg(any(feature = "devtools", feature = "profiling-tracing"))]
@@ -255,7 +255,7 @@ impl<C: Component> AppRunner<C> {
             self.core.ctx.env().clock.elapsed(),
             crate::animation::registry::PaintExtent::Partial,
         );
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         let presentations = crate::widgets::presentation::PresentationScope::begin();
         let cursor_position = StdCell::new(None);
         let area = screen.area();
@@ -276,7 +276,7 @@ impl<C: Component> AppRunner<C> {
         #[cfg(test)]
         self.assert_frame_is_a_full_paint();
         self.finish_host_paint(area, caret);
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         self.presentation.hold_tokens(presentations.take());
         Ok(())
     }
@@ -300,7 +300,7 @@ impl<C: Component> AppRunner<C> {
         {
             return false;
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         {
             let refresh = self.refresh_live_terminals_detailed();
             self.emit_terminal_focus_change();
@@ -308,7 +308,7 @@ impl<C: Component> AppRunner<C> {
                 return false;
             }
         }
-        #[cfg(not(feature = "terminal-core"))]
+        #[cfg(not(feature = "terminal"))]
         {
             if !self.core.tree.refresh_live_texts().is_empty() {
                 return false;
@@ -351,7 +351,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Hand the host new pictures of panes nothing else changed in, without painting, when each
     /// shows where it was painted.
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     fn refresh_host_graphics(&mut self, refresh: &LiveTerminalRefresh, cell: PixelSize) -> bool {
         if self.presentation.has_dynamic_surfaces() {
             return false;
@@ -411,7 +411,7 @@ impl<C: Component> AppRunner<C> {
 
     /// The least to paint for new pictures of panes nothing else changed in. A paint of any row of a
     /// pane tells of all its pictures.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     fn plan_host_graphics(
         &self,
         refresh: &LiveTerminalRefresh,

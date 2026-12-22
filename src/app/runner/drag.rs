@@ -2,11 +2,11 @@ use crate::app::input::drag;
 use crate::app::input::scrollbar;
 use crate::core::component::Component;
 use crate::core::node::{NodeId, NodeKind, ScrollbarAxis};
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::utils::SelectionEnd;
 use crate::widgets::internal::{ScrollAction, apply_scroll_action, scroll_metrics};
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::internal::{
     apply_terminal_selection_input, rebase_selection, terminal_mouse_content_rect,
     terminal_node_selection_text,
@@ -16,7 +16,7 @@ use crate::widgets::{
     ProgressEvent, ScrollEvent, ScrollMetrics, TabsEvent, TextAreaEvent, calc_scroll_view_window,
     normalize_input_offset,
 };
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::{TerminalPos, TerminalSelection, absolute_line};
 
 use super::{ActiveDrag, AppRunner};
@@ -53,7 +53,7 @@ fn emit_draggable_tab_transfer(
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 type TerminalDragAutoscrollTarget = (
     usize,
     ScrollMetrics,
@@ -453,7 +453,7 @@ impl<C: Component> AppRunner<C> {
         ))
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     fn terminal_edge_autoscroll_target_for(
         &self,
         id: NodeId,
@@ -701,7 +701,7 @@ impl<C: Component> AppRunner<C> {
         true
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     fn maybe_autoscroll_terminal_drag_edge(&mut self, id: NodeId, y: u16) -> bool {
         let Some((next, metrics, on_scroll_to, on_scroll)) =
             self.terminal_edge_autoscroll_target_for(id, y)
@@ -794,7 +794,7 @@ impl<C: Component> AppRunner<C> {
                         .is_some()
                 })
             }
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             ActiveDrag::Terminal(drag) => {
                 self.core.tree.is_valid(drag.id)
                     && self
@@ -827,7 +827,7 @@ impl<C: Component> AppRunner<C> {
             ActiveDrag::HexArea(drag) if self.core.tree.is_valid(drag.id) => {
                 return self.handle_hex_area_drag(x, y, drag.id, drag.anchor);
             }
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             ActiveDrag::Terminal(drag) if self.core.tree.is_valid(drag.id) => {
                 return self.handle_terminal_drag(x, y, *drag);
             }
@@ -904,7 +904,7 @@ impl<C: Component> AppRunner<C> {
                     false
                 }
             }
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             ActiveDrag::Terminal(drag) => {
                 let id = drag.id;
                 if !self.core.tree.is_valid(id) {
@@ -1547,7 +1547,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Handle terminal mouse drag selection.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub(crate) fn handle_terminal_drag(
         &mut self,
         x: u16,
@@ -1722,7 +1722,7 @@ impl<C: Component> AppRunner<C> {
                 NodeKind::ScrollView(sv) => sv.scroll_override.unwrap_or(sv.scroll_offset as usize),
                 NodeKind::TextArea(ta) => ta.scroll_override.unwrap_or(ta.scroll_offset),
                 NodeKind::DocumentView(dv) => dv.scroll_override.unwrap_or(dv.scroll_offset),
-                #[cfg(feature = "terminal-core")]
+                #[cfg(feature = "terminal")]
                 NodeKind::Terminal(term) => term.scroll_override.unwrap_or(term.scrollback_offset),
                 _ => 0,
             },
@@ -1920,7 +1920,7 @@ impl<C: Component> AppRunner<C> {
                 }
                 Some(self.handle_hex_area_drag(x, y, id, anchor))
             }
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             ActiveDrag::Terminal(drag) => {
                 let drag = *drag;
                 if !self.core.tree.is_valid(drag.id) {

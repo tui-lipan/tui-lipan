@@ -166,9 +166,9 @@ The [corpus guide](testing.md#terminal-byte-stream-corpus) covers fixture captur
 
 ```sh
 cargo test --all-features --test widget_behavior_suite terminal_corpus
-TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --features terminal-native --lib malformed_native_streams
+TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --features terminal --lib malformed_native_streams
 TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --all-features --lib malformed_native_streams
-cargo test --release --features terminal-native --lib --test widget_behavior_suite -- --ignored --nocapture native_edit_byte_cuts native_structured_unicode_reads terminal_corpus_native_byte_cuts
+cargo test --release --features terminal --lib --test widget_behavior_suite -- --ignored --nocapture native_edit_byte_cuts native_structured_unicode_reads terminal_corpus_native_byte_cuts
 cargo test --release --all-features --lib --test widget_behavior_suite -- --ignored --nocapture native_edit_byte_cuts native_structured_unicode_reads terminal_corpus_native_byte_cuts
 ```
 

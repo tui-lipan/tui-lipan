@@ -654,7 +654,7 @@ fn wheel_passthrough_stays_orthogonal_to_click_through() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn secondary_clicks_pass_through_click_through_overlay_to_tracking_terminal() {
     use std::cell::RefCell;
@@ -771,7 +771,7 @@ fn secondary_clicks_pass_through_click_through_overlay_to_tracking_terminal() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn modifier_capture_with_click_through_forwards_deferred_clicks_to_wrapped_terminal() {
     use std::cell::RefCell;

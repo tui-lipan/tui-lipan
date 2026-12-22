@@ -64,7 +64,7 @@ mod exit_view;
 mod focus_events;
 mod frame_clock;
 mod frame_pacer;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 mod graphics_plan;
 #[cfg(not(target_arch = "wasm32"))]
 mod headless;
@@ -124,7 +124,7 @@ enum RunnerEvent {
     Control,
     /// A background command queued a message or finished.
     Command,
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     TerminalMutation,
     /// The input reader resumed after an external handoff, or the host asked for a re-probe.
     #[cfg(unix)]
@@ -140,7 +140,7 @@ impl RunnerEvent {
     fn is_wake(&self) -> bool {
         match self {
             Self::Command => true,
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             Self::TerminalMutation => true,
             _ => false,
         }
@@ -205,7 +205,7 @@ fn active_drag_dirty_level(drag: &ActiveDrag) -> Option<DirtyLevel> {
         | ActiveDrag::DocumentView(_)
         | ActiveDrag::Input(_)
         | ActiveDrag::HexArea(_) => Some(DirtyLevel::PaintOnly),
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         ActiveDrag::Terminal(_) => Some(DirtyLevel::PaintOnly),
         _ => None,
     }
@@ -253,9 +253,9 @@ fn apply_dirty_level(dirty: &mut DirtyTracker, level: DirtyLevel) {
         DirtyLevel::None => {}
         DirtyLevel::PaintOnly => dirty.mark_paint(),
         DirtyLevel::DamagePaintOnly => dirty.mark_damage_paint(),
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         DirtyLevel::TerminalGraphicsOnly => dirty.mark_terminal_graphics(),
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         DirtyLevel::TerminalPaintOnly => dirty.mark_terminal_paint(),
         #[cfg(feature = "image")]
         DirtyLevel::ImageFramesOnly => dirty.mark_image_frames(),
@@ -376,9 +376,9 @@ pub struct AppRunner<C: Component> {
     pub(crate) presentation: crate::app::presentation::Presentation,
     /// Where the latest draw left its images.
     pub(crate) images: crate::render::image_target::ImageTarget,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     graphics_plan_epoch: Option<graphics_plan::GraphicsPresentationEpochs>,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     native_terminal_plans: std::collections::HashSet<NodeId>,
     /// Where the latest draw's paint asked for the caret, before any cursor trail hid it.
     ///
@@ -750,9 +750,9 @@ impl<C: Component> AppRunner<C> {
             host_frame_presented: false,
             presentation: Default::default(),
             images: Default::default(),
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             graphics_plan_epoch: None,
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             native_terminal_plans: Default::default(),
             recorded_caret: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1023,7 +1023,7 @@ impl<C: Component> AppRunner<C> {
     ///
     /// A controlled terminal holds its parent's selection, so the drag's own selection is copied
     /// and flashed; an uncontrolled one holds the drag's selection and takes the usual path.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub(crate) fn copy_terminal_drag_selection(
         &mut self,
         id: crate::core::node::NodeId,
@@ -1567,7 +1567,7 @@ impl<C: Component> AppRunner<C> {
             _ => None,
         };
         #[cfg_attr(
-            not(any(feature = "terminal-core", feature = "devtools")),
+            not(any(feature = "terminal", feature = "devtools")),
             allow(unused_mut)
         )]
         let mut reconciled = false;
@@ -1593,7 +1593,7 @@ impl<C: Component> AppRunner<C> {
         // routed by the focus settled here, so the child must hear of that first. Reading a
         // live screen consumes its damage, so a frame that did owes an ordinary paint, which
         // repaints the retained tree without needing that damage.
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         {
             reconciled |= self.refresh_live_terminals_detailed().changed;
             self.emit_terminal_focus_change();

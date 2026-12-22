@@ -13,7 +13,7 @@ unicode-width = "0.2.3"
 
 [dependencies.tui-lipan]
 path = ".."
-features = ["terminal-native"]
+features = ["terminal"]
 
 [[bin]]
 name = "native_history_snapshot"

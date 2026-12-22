@@ -405,7 +405,7 @@ fn context_menu_disabled_widgets_bubble_to_the_ancestor() {
     assert_eq!(ancestors.borrow().len(), 1);
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn context_menu_terminal_preempts_mouse_forwarding_for_the_whole_gesture() {
     let (menus, callback) = capture();
@@ -425,7 +425,7 @@ fn context_menu_terminal_preempts_mouse_forwarding_for_the_whole_gesture() {
     assert!(forwarded.borrow().is_empty());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_left_gestures_do_not_forward_partial_reports_across_capture_boundary() {
     let outside_to_inside = terminal_capture_reports(MouseButton::Left, 5, 1, KeyMods::ALT);
@@ -444,7 +444,7 @@ fn terminal_left_gestures_do_not_forward_partial_reports_across_capture_boundary
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_right_gestures_keep_the_press_owner_across_capture_boundary() {
     assert_eq!(
@@ -458,7 +458,7 @@ fn terminal_right_gestures_keep_the_press_owner_across_capture_boundary() {
     assert!(terminal_capture_reports(MouseButton::Right, 1, 5, KeyMods::ALT).is_empty());
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn terminal_capture_reports(
     button: MouseButton,
     press_x: u16,
@@ -510,7 +510,7 @@ fn terminal_capture_reports(
     reports.borrow().iter().map(|report| report.kind).collect()
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn right_release_does_not_reach_a_replacement_snapshot_terminal() {
     struct Snapshots {
@@ -604,7 +604,7 @@ fn right_release_does_not_reach_a_replacement_snapshot_terminal() {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn stable_byte_mouse_callback_keeps_snapshot_gesture_across_press_update() {
     #[derive(Default)]
@@ -670,7 +670,7 @@ fn stable_byte_mouse_callback_keeps_snapshot_gesture_across_press_update() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_right_release_with_coarse_input_can_exceed_u16_pixels() {
     let mut screen = TerminalScreen::new(3, 5, 0);
@@ -706,7 +706,7 @@ fn terminal_right_release_with_coarse_input_can_exceed_u16_pixels() {
     assert_eq!(reports[1].pixel, None);
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn terminal_right_gesture_clamps_pixels_per_axis() {
     let mut screen = TerminalScreen::new(3, 4, 0);
@@ -914,7 +914,7 @@ fn context_menu_diff_maps_source_anchors_in_both_backends_and_modes() {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn context_menu_managed_terminal_forwards_the_opt_in_callback() {
     let (menus, callback) = capture();
@@ -1825,7 +1825,7 @@ fn context_menu_rows_use_parent_integrated_scrollbar_geometry_when_picking() {
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn context_menu_terminal_chrome_reaches_lower_passthrough_handler() {
     let (upper, callback) = context_menu_counter();
