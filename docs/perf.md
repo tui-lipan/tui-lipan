@@ -617,31 +617,33 @@ benchmark for final comparisons.
 
 ### Inspect a widget and its input
 
-Press `Shift+F12` (`inspect_widget`), or `Pick a widget` in the Inspect tab, and
-click a cell. The arrow keys move the pick, `Enter` takes it and `Esc` cancels.
-The app sees none of this input, so picking never moves focus or presses a
-button. `cargo run --example inspector --features devtools` has a clipped table,
-a modal and a slow command to try it on.
+Press `Shift+F12` (`inspect_widget`), or `Pick` in the Inspect tab, and click a
+cell. The arrow keys move the pick, `Shift+Up` and `Shift+Down` go to its parent
+and back, `Enter` takes it and `Esc` cancels. The app sees none of this input, so
+picking never moves focus or presses a button. `cargo run --example inspector
+--features devtools` is a small app to try it on.
 
-The tab describes the widget that would get a click on that cell:
+The widget that would get a click on that cell is tinted on the screen for as
+long as the tab is open, or until `Clear`. The tab describes it:
 
-- `Bounds` is its whole rectangle and `Visible` the part left after clipping,
-  naming the ancestor that cuts it off.
-- `Layer` is the overlay it belongs to and the widget underneath: `blocks` when
-  the overlay keeps the pointer from it, `over` when it does not.
-- `Path` and `Focus` lead from the root component to the widget and to whatever
-  has focus.
+- The first line leads from the root component to the widget. Click a step to
+  look at that parent instead.
+- `Size` is its whole rectangle. When an ancestor clips it, the part left and
+  that ancestor follow. For a widget in an overlay, so does what is underneath:
+  the overlay `blocks` it when it keeps the pointer from it, and `is over` it
+  when it does not.
+- `Focus` leads to whatever has focus.
 
 The pick is a cell, not a widget. Close the modal, scroll or resize, and the tab
 describes what is there now.
 
 While the tab is open it also follows the app's last key, press, wheel, text or
-paste: the widget it was sent to, what took it, and each step up to the frame
-that shows the result. `Took` separates time spent waiting for commands from the
-rest. A step is a component's update, the wait for a command that update started,
-a layout or a paint. Pointer movement is left out, and typed text never appears:
-a plain character shows as `Character key`. With the tab closed nothing is
-recorded.
+paste: the widget it was sent to, what took it when that was something else, and
+each step up to the frame that shows the result. A step is a component's update,
+the wait for a command that update started, a layout or a paint. Waiting is drawn
+as a thin line and work as a thick one. Pointer movement is left out, and typed
+text never appears: a plain character shows as `Character key`. With the tab
+closed nothing is recorded.
 
 For runtime spans and timing events, enable instrumentation and install a
 subscriber in the app binary:

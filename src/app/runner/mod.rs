@@ -361,11 +361,10 @@ pub struct AppRunner<C: Component> {
     control_queue: control::ControlQueue,
     #[cfg(all(unix, feature = "mcp"))]
     mcp: Option<crate::McpPolicy>,
-    /// Widget outlined by the inspector highlight, if any.
+    /// Widget an automation client asked to have marked, if any.
     highlight: Option<crate::style::Rect>,
-    /// The outline on the screen. A partial paint leaves one that is gone where it was.
-    #[cfg(feature = "devtools")]
-    painted_highlight: std::cell::Cell<Option<Highlight>>,
+    /// The highlight on the screen. Only a full paint can move it.
+    painted_highlight: std::cell::RefCell<Option<Highlight>>,
     /// Bounds of the most recent layout pass.
     ///
     /// The control channel captures between frames, where the context's viewport
@@ -763,7 +762,6 @@ impl<C: Component> AppRunner<C> {
             #[cfg(all(unix, feature = "mcp"))]
             mcp: app.mcp,
             highlight: None,
-            #[cfg(feature = "devtools")]
             painted_highlight: Default::default(),
             last_bounds: crate::style::Rect::default(),
             dnd_snapshot_cells: std::cell::RefCell::new(None),
@@ -1505,17 +1503,9 @@ impl<C: Component> AppRunner<C> {
 
     /// The inspector highlight, if one is set: the one a client asked for before DevTools' own.
     pub(crate) fn highlight(&self) -> Option<Highlight> {
-        let asked_for = self.highlight.map(|rect| Highlight {
-            rect,
-            beneath_devtools: false,
-        });
+        let asked_for = self.highlight.map(Highlight::new);
         #[cfg(feature = "devtools")]
-        return asked_for.or_else(|| {
-            self.inspector_outline().map(|rect| Highlight {
-                rect,
-                beneath_devtools: true,
-            })
-        });
+        return asked_for.or_else(|| self.inspector_mark());
         #[cfg(not(feature = "devtools"))]
         asked_for
     }

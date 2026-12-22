@@ -20,9 +20,9 @@ use crate::host::{
 };
 use crate::overlay::{OverlayId, OverlayLayer};
 use crate::render::common::{
-    apply_effect_style_clipped, apply_visual_effects_over_backdrop, current_render_highlight,
-    current_render_screen_background, from_cell_color, paint_to_cell_bg, push_render_terminal_bg,
-    push_surface_caret_origin,
+    apply_effect_style_clipped, apply_visual_effects_over_backdrop,
+    current_render_screen_background, from_cell_color, has_render_highlight, paint_to_cell_bg,
+    push_render_terminal_bg, push_surface_caret_origin,
 };
 use crate::render::glyph_paint_cache::ActiveMemoGuard;
 use crate::render::image_target::ImageTarget;
@@ -307,7 +307,7 @@ fn can_split_frame(
     if ctx.drag_preview_label.is_some()
         || ctx.drag_preview_snapshot_rect.is_some()
         || ctx.drag_preview_node.is_some()
-        || current_render_highlight().is_some()
+        || has_render_highlight()
         || preedit::showing()
     {
         return false;
@@ -2147,7 +2147,7 @@ pub(crate) fn compute_surface_motion_updates(
     if input.existing.is_empty() {
         return None;
     }
-    if current_render_highlight().is_some() || preedit::showing() {
+    if has_render_highlight() || preedit::showing() {
         return None;
     }
     if let Some((_base, extra)) = extra_root_wrapper_children(tree)

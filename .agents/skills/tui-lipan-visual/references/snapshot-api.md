@@ -283,7 +283,7 @@ clock, or omit it to drive a terminal session.
 | `keys` | Rendered automation IDs |
 | `snapshot` / `snapshot json` / `snapshot png` | Snapshot bytes |
 | `act <script>` | Runs an action script |
-| `highlight <automation-id>` / `highlight <col>,<row>` / `highlight clear` | Inspector outline |
+| `highlight <automation-id>` / `highlight <col>,<row>` / `highlight clear` | Tint a widget for whoever is watching |
 | `cancel <request-id>` | Cancel an active request |
 | `quit` | Ask the app to exit |
 

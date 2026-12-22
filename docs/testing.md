@@ -850,12 +850,11 @@ A predicate's value rides inside the first field so the three comma-separated
 fields stay fixed, which is what keeps a comma-bearing selector - a `12,7` point
 or a `text~a, b` needle - parsable. A value cannot itself contain a comma.
 
-`highlight` is an inspector marker, drawn over the finished frame in magenta. It
-does not depend on the widget styling itself for hover or focus, so it marks
-anything - including widgets with no interactive styling at all. Large rects are
-outlined so the content underneath stays readable; rects one or two cells thick
-are filled, having no interior to preserve. The outline reaches captures as well
-as the live paint, so `snapshot png` shows what the operator sees.
+`highlight` tints a widget over the finished frame, magenta behind text that stays
+readable. It does not depend on the widget styling itself for hover or focus, so it
+marks anything - including widgets with no interactive styling at all. The tint
+reaches captures as well as the live paint, so `snapshot png` shows what the
+operator sees.
 
 Cell targeting resolves to the **smallest** widget covering that cell rather than
 the topmost, which lands on the leaf a user would say they are pointing at

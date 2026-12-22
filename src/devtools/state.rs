@@ -58,11 +58,8 @@ pub(crate) const PANEL_CHROME_HEIGHT: u16 = 2;
 /// panel that reads as a panel rather than a sliver.
 const APP_PANEL_MIN_HEIGHT: u16 = 6;
 
-/// Narrowest screen on which the Inspect tab has two columns.
-const INSPECT_COLUMNS_MIN_WIDTH: u16 = 100;
-/// Controls, then the taller of the two columns with room for a command and its frame.
-const INSPECT_COLUMN_ROWS: u16 = 11;
-const INSPECT_STACKED_ROWS: u16 = 20;
+/// The path, the facts, the focus, a blank line, the input and room for a command and its frame.
+const INSPECT_ROWS: u16 = 11;
 /// The hint and the widget under the pointer.
 const INSPECT_PICKING_ROWS: u16 = 2;
 
@@ -383,7 +380,7 @@ impl DevToolsState {
 
         let height = if use_default_height {
             if showing_inspect {
-                Length::Px(self.inspect_panel_height(viewport_w, viewport_h))
+                Length::Px(self.inspect_panel_height(viewport_h))
             } else if showing_logs {
                 DEFAULT_LOGS_PANEL_HEIGHT
             } else if showing_app {
@@ -403,23 +400,13 @@ impl DevToolsState {
         (width, height)
     }
 
-    /// Whether the widget and the input it was given fit next to each other.
-    pub(crate) fn inspect_in_columns(viewport_w: u16) -> bool {
-        viewport_w >= INSPECT_COLUMNS_MIN_WIDTH
-    }
-
     /// Two rows while a widget is chosen, to cover as little of the app as possible. Otherwise a
     /// fixed height, and no more than half the screen.
-    fn inspect_panel_height(&self, viewport_w: u16, viewport_h: u16) -> u16 {
+    fn inspect_panel_height(&self, viewport_h: u16) -> u16 {
         if self.inspector.picking {
             return PANEL_CHROME_HEIGHT + INSPECT_PICKING_ROWS;
         }
-        let rows = if Self::inspect_in_columns(viewport_w) {
-            INSPECT_COLUMN_ROWS
-        } else {
-            INSPECT_STACKED_ROWS
-        };
-        (rows + PANEL_CHROME_HEIGHT)
+        (INSPECT_ROWS + PANEL_CHROME_HEIGHT)
             .min(viewport_h / 2)
             .max(APP_PANEL_MIN_HEIGHT.min(viewport_h.max(1)))
     }
@@ -707,7 +694,7 @@ impl DevToolsState {
     /// the frame border (the panel has no horizontal padding); a larger
     /// overhead leaves blank columns because `ClipStart` right-aligns the bars
     /// in the wider content area.
-    pub(crate) fn sparkline_columns(panel_width: Length, viewport_w: u16) -> usize {
+    pub(crate) fn body_columns(panel_width: Length, viewport_w: u16) -> usize {
         let width = match panel_width {
             Length::Px(w) => w,
             _ => viewport_w,

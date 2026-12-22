@@ -15,22 +15,27 @@ pub(crate) struct OverlayLayer {
     pub(crate) beneath: Option<String>,
 }
 
-/// The widget that owns a cell, by the same hit test input goes through.
+/// The widget that owns a cell, by the same hit test input goes through, or a parent of it.
 ///
 /// Names, keys and geometry only: a widget's value may be sensitive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Inspection {
-    pub(crate) widget: String,
-    /// The component whose view built it.
-    pub(crate) component: String,
+    /// From the root component to the widget that owns the cell.
+    pub(crate) path: Vec<String>,
+    /// Which of `path` this describes. Never the root component, which is not a widget.
+    pub(crate) depth: usize,
     pub(crate) automation_id: Option<String>,
     pub(crate) bounds: Rect,
     /// What is left of `bounds` once its ancestors and the screen clip it.
     pub(crate) visible: Rect,
     pub(crate) clipped_by: Option<String>,
     pub(crate) overlay: Option<OverlayLayer>,
-    /// From the root to the widget.
-    pub(crate) path: Vec<String>,
+}
+
+impl Inspection {
+    pub(crate) fn widget(&self) -> &str {
+        &self.path[self.depth]
+    }
 }
 
 /// The Inspect tab's state.
@@ -40,59 +45,66 @@ pub(crate) struct Inspector {
     pub(crate) picking: bool,
     /// The cell looked at. It stays put, so what it shows follows scrolling, dismissals and resizes.
     pub(crate) cell: Option<(u16, u16)>,
+    /// The parent looked at instead of the widget that owns the cell, by its path. It lasts for as
+    /// long as the cell stays inside it.
+    pub(crate) parent: Option<Vec<String>>,
     /// The widget there, or `None` when nothing is.
     pub(crate) found: Option<Inspection>,
-    /// From the root to the focused widget.
+    /// From the root component to the focused widget.
     pub(crate) focus: Vec<String>,
-    /// Outline the widget. Off while the app is being used, as an outline rules out the partial
-    /// repaints whose cost the trace should show.
-    pub(crate) outlined: bool,
     pub(crate) trace: Option<InputTrace>,
     /// The button press that chose the cell: its drag and release are not the app's either.
     pub(crate) holds_pointer: bool,
     /// The key press that ended picking, until it is released.
     pub(crate) held_key: Option<KeyCode>,
-    /// The cell chosen before picking began, restored on cancel.
-    previous: Option<(u16, u16)>,
+    /// The cell and parent chosen before picking began, restored on cancel.
+    previous: (Option<(u16, u16)>, Option<Vec<String>>),
 }
 
 impl Inspector {
     pub(crate) fn start_picking(&mut self, cell: Option<(u16, u16)>) {
         if !self.picking {
-            self.previous = self.cell;
+            self.previous = (self.cell, self.parent.clone());
         }
         self.picking = true;
-        self.outlined = true;
         self.cell = self.cell.or(cell);
     }
 
     pub(crate) fn cancel_picking(&mut self) {
         if std::mem::take(&mut self.picking) {
-            self.cell = self.previous.take();
-            self.outlined = false;
+            (self.cell, self.parent) = std::mem::take(&mut self.previous);
         }
     }
 
     pub(crate) fn pick(&mut self) {
         self.picking = false;
-        self.previous = None;
-        self.outlined = true;
+        self.previous = Default::default();
+    }
+
+    /// Look at another cell, at the widget that owns it.
+    pub(crate) fn look_at(&mut self, cell: (u16, u16)) {
+        self.cell = Some(cell);
+        self.parent = None;
+    }
+
+    /// Look at the widget `depth` steps down the path to the cell.
+    pub(crate) fn choose_depth(&mut self, depth: usize) {
+        if let Some(found) = &self.found
+            && (1..found.path.len()).contains(&depth)
+        {
+            self.parent = (depth + 1 < found.path.len()).then(|| found.path[..=depth].to_vec());
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.cell = None;
+        self.parent = None;
     }
 
     /// The tab was left: follow nothing more. The cell is kept for coming back.
     pub(crate) fn stop(&mut self) {
         self.cancel_picking();
-        self.outlined = false;
         self.trace = None;
-    }
-
-    /// Where to outline the widget looked at.
-    pub(crate) fn outline(&self) -> Option<Rect> {
-        self.found
-            .as_ref()
-            .filter(|_| self.outlined)
-            .map(|found| found.visible)
-            .filter(|rect| !rect.is_empty())
     }
 }
 

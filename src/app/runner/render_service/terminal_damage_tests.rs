@@ -1165,6 +1165,36 @@ fn one_changed_row_matches_a_full_paint() {
     assert_patch_matches_full_paint(PaneCfg::new(), SETUP, b"\rX");
 }
 
+/// Marking a widget must not change what the app's own updates cost to paint.
+#[test]
+fn a_changed_row_under_a_highlight_repaints_alone_once_the_highlight_is_painted() {
+    let mut harness = build(PaneCfg::new(), SETUP);
+    harness.runner.highlight = Some(Rect {
+        x: 2,
+        y: 0,
+        w: 6,
+        h: 3,
+    });
+    harness.screen.borrow_mut().process_bytes(b"\x1b[1;1HX");
+    assert_eq!(
+        plan_for(&mut harness),
+        Err(DamageRejection::CompositeSurface)
+    );
+
+    let unmarked = harness.retained.clone();
+    harness.retained = full_paint(&harness.runner, &mut harness.term).0;
+    assert!(!changed_cells(&unmarked, &harness.retained).is_empty());
+    harness.runner.presentation.frame = Some(harness.retained.clone().into());
+    let highlight = harness.runner.highlight();
+    harness.runner.painted_highlight.replace(highlight);
+
+    harness
+        .screen
+        .borrow_mut()
+        .process_bytes(b"\x1b[2;1HYYYYYYYY");
+    assert_harness_patch_matches_full_paint(&mut harness);
+}
+
 #[test]
 fn successive_patches_restore_the_screen_background_after_a_wide_glyph() {
     let mut harness = build(PaneCfg::new(), SETUP);

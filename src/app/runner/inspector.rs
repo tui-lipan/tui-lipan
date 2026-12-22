@@ -25,12 +25,13 @@ mod on {
     use crate::app::runner::AppRunner;
     use crate::app::runner::key_dispatch::KeyHandler;
     use crate::callback::ScopeId;
-    use crate::core::component::{Component, node_scope};
+    use crate::core::component::Component;
     use crate::core::element::Key;
     use crate::core::event::{KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseKind};
     use crate::core::node::{NodeId, NodeKind, OverlayRoot};
     use crate::devtools::inspect::{Inspection, OverlayLayer, key_label};
     use crate::devtools::trace::{InputTrace, MessageOrigin, TraceScope};
+    use crate::render::common::Highlight;
     use crate::style::Rect;
 
     fn with_key(name: String, key: Option<&Key>) -> String {
@@ -110,13 +111,16 @@ mod on {
             if !self.inspecting() {
                 return;
             }
-            let cell = self.devtools_state.borrow().inspector.cell;
-            let found = cell.and_then(|(x, y)| self.inspect(x, y));
+            let (cell, parent) = {
+                let inspector = &self.devtools_state.borrow().inspector;
+                (inspector.cell, inspector.parent.clone())
+            };
+            let found = cell.and_then(|cell| self.inspect(cell, parent.as_deref()));
             let focus = self
                 .focus
                 .focused
                 .filter(|id| self.core.tree.is_valid(*id))
-                .map(|id| self.path_to(id))
+                .map(|id| self.path_labels(&self.nodes_to(id)))
                 .unwrap_or_default();
             let mut state = self.devtools_state.borrow_mut();
             let inspector = &mut state.inspector;
@@ -128,26 +132,47 @@ mod on {
             }
         }
 
-        /// Where the inspector outlines the widget it shows.
-        pub(crate) fn inspector_outline(&self) -> Option<Rect> {
+        /// How the widget the Inspect tab shows is marked on the screen. It stays marked while the
+        /// tab is open, and has a name tag while a widget is being chosen.
+        pub(crate) fn inspector_mark(&self) -> Option<Highlight> {
+            if !self.inspecting() {
+                return None;
+            }
             let state = self.devtools_state.borrow();
-            (state.visible && state.is_inspect_tab_active())
-                .then(|| state.inspector.outline())
-                .flatten()
+            let found = state.inspector.found.as_ref()?;
+            if found.visible.is_empty() {
+                return None;
+            }
+            let label = state.inspector.picking.then(|| {
+                let bounds = found.bounds;
+                format!(" {} {}x{} ", found.widget(), bounds.w, bounds.h).into()
+            });
+            Some(Highlight {
+                label,
+                except: self.devtools_panel_rect().unwrap_or_default(),
+                ..Highlight::new(found.visible)
+            })
         }
 
-        fn inspect(&self, x: u16, y: u16) -> Option<Inspection> {
+        /// What owns the cell, or the `parent` of it that was asked for, while it still is one.
+        fn inspect(&self, (x, y): (u16, u16), parent: Option<&[String]>) -> Option<Inspection> {
             let tree = &self.core.tree;
             let viewport = self.core.viewport();
             if x >= viewport.w || y >= viewport.h || !tree.is_valid(tree.root) {
                 return None;
             }
             let owner = tree.inspect_at(self.app_content_root_node(), x, y);
-            let id = owner.node?;
+            let nodes = self.nodes_to(owner.node?);
+            let path = self.path_labels(&nodes);
+            let depth = parent
+                .filter(|parent| parent.len() > 1 && path.starts_with(parent))
+                .map_or(nodes.len(), |parent| parent.len() - 1);
+            // The path starts with the root component, which has no node.
+            let id = nodes[depth - 1];
             let (visible, clipped_by) = self.visible_part(id);
             Some(Inspection {
-                widget: self.widget_label(id),
-                component: self.component_label(node_scope(tree, id)),
+                path,
+                depth,
                 automation_id: tree
                     .node(id)
                     .automation_id
@@ -157,11 +182,10 @@ mod on {
                 visible,
                 clipped_by,
                 overlay: owner.overlay.map(|overlay| OverlayLayer {
-                    name: self.widget_label(overlay),
                     blocks_pointer: owner.blocks_pointer,
+                    name: self.widget_label(overlay),
                     beneath: owner.beneath.map(|id| self.widget_label(id)),
                 }),
-                path: self.path_to(id),
             })
         }
 
@@ -191,21 +215,21 @@ mod on {
             (on_screen, clipped_by)
         }
 
-        /// The widgets from the root of the app to `id`.
-        fn path_to(&self, id: NodeId) -> Vec<String> {
+        /// The nodes from the root of the app to `id`.
+        fn nodes_to(&self, id: NodeId) -> Vec<NodeId> {
             let tree = &self.core.tree;
             let wrapper = self.core.extra_root_element.is_some().then_some(tree.root);
-            let mut path = Vec::new();
-            let mut current = Some(id);
-            while let Some(id) = current {
-                if Some(id) != wrapper {
-                    path.push(self.widget_label(id));
-                }
-                current = tree.node(id).parent;
-            }
-            path.push(self.component_label(ScopeId(1)));
-            path.reverse();
-            path
+            let up = std::iter::successors(Some(id), |id| tree.node(*id).parent);
+            let mut nodes: Vec<_> = up.filter(|id| Some(*id) != wrapper).collect();
+            nodes.reverse();
+            nodes
+        }
+
+        /// The root component, then `nodes`, by name.
+        fn path_labels(&self, nodes: &[NodeId]) -> Vec<String> {
+            std::iter::once(self.component_label(ScopeId(1)))
+                .chain(nodes.iter().map(|id| self.widget_label(*id)))
+                .collect()
         }
 
         /// A widget by its type and key, or a component by its name.
@@ -283,7 +307,9 @@ mod on {
                 if inspector.cell == Some((x, y)) && !picked {
                     return true;
                 }
-                inspector.cell = Some((x, y));
+                if inspector.cell != Some((x, y)) {
+                    inspector.look_at((x, y));
+                }
                 if picked {
                     inspector.pick();
                     inspector.holds_pointer = true;
@@ -316,6 +342,17 @@ mod on {
                 return true;
             }
             let step = match key.code {
+                KeyCode::Up | KeyCode::Down if key.mods.shift => {
+                    let inspector = &mut self.devtools_state.borrow_mut().inspector;
+                    if let Some(depth) = inspector.found.as_ref().map(|found| found.depth) {
+                        inspector.choose_depth(if key.code == KeyCode::Up {
+                            depth.saturating_sub(1)
+                        } else {
+                            depth + 1
+                        });
+                    }
+                    (0, 0)
+                }
                 KeyCode::Left => (-1, 0),
                 KeyCode::Right => (1, 0),
                 KeyCode::Up => (0, -1),
@@ -345,7 +382,7 @@ mod on {
                 let start = self.start_cell();
                 let inspector = &mut self.devtools_state.borrow_mut().inspector;
                 if let Some((x, y)) = inspector.cell.or(start) {
-                    inspector.cell = Some((
+                    inspector.look_at((
                         x.saturating_add_signed(step.0)
                             .min(viewport.w.saturating_sub(1)),
                         y.saturating_add_signed(step.1)
@@ -370,9 +407,6 @@ mod on {
                 AppInput::Key(_) | AppInput::Text | AppInput::Paste => self.focus_in_devtools(),
             };
             let moved = matches!(&input, AppInput::Mouse(mouse) if mouse.kind == MouseKind::Moved);
-            if to_panel || !moved {
-                self.outline_inspected(to_panel);
-            }
             if to_panel || moved {
                 return None;
             }
@@ -405,17 +439,6 @@ mod on {
                 _scope: TraceScope::enter(trace.id),
                 trace,
             })
-        }
-
-        /// Outline the widget looked at while the pointer is on the panel, and not while the app is
-        /// used: an outline rules out the partial repaints a trace is there to time.
-        fn outline_inspected(&mut self, outlined: bool) {
-            let inspector = &mut self.devtools_state.borrow_mut().inspector;
-            if inspector.outlined != outlined && inspector.found.is_some() {
-                inspector.outlined = outlined;
-                self.devtools_panel_stale = true;
-                self.devtools_panel_refresh_now = true;
-            }
         }
 
         fn focused_label(&self) -> Option<String> {
@@ -834,7 +857,7 @@ mod tests {
         click(&mut backend, 30, 18);
 
         let modal = found(&backend);
-        assert!(modal.widget.starts_with("Modal"), "{modal:?}");
+        assert_eq!(modal.widget(), "Modal \"confirm\"");
         let overlay = modal.overlay.expect("the modal is an overlay");
         assert!(overlay.blocks_pointer);
         assert_eq!(overlay.beneath.as_deref(), Some("Table \"users\""));
@@ -843,26 +866,39 @@ mod tests {
         assert_eq!(
             backend.runner.highlight().map(|highlight| highlight.rect),
             Some(modal.visible),
-            "the chosen widget is outlined"
+            "the chosen widget is marked"
         );
-        assert!(screen_text(&mut backend).contains("Modal \"confirm\""));
+        assert!(screen_text(&mut backend).contains("blocks Table \"users\""));
 
         backend.dispatch(Msg::Close).unwrap();
         backend.set_viewport(screen(22));
         backend.render();
         backend.advance(Duration::from_secs(1));
         let table = found(&backend);
-        assert_eq!(table.widget, "Table \"users\"");
+        assert_eq!(table.widget(), "Table \"users\"");
         assert_eq!(table.overlay, None);
         assert_eq!(table.bounds.h, 20);
         assert!(table.visible.h < 20, "{table:?}");
         assert!(table.clipped_by.unwrap().starts_with("ScrollView"));
-        assert!(screen_text(&mut backend).contains("Table \"users\""));
 
-        // The table now ends above the cell.
+        // A parent is a click on the path away, for as long as the cell stays inside it.
+        let text = screen_text(&mut backend);
+        let step = |line: &str| {
+            line.find("ScrollView \u{203a}")
+                .map(|at| line[..at].chars().count())
+        };
+        let (row, column) = text
+            .lines()
+            .enumerate()
+            .find_map(|(row, line)| Some((row, step(line)?)))
+            .expect("the path leads through the scroll view");
+        click(&mut backend, column as u16 + 1, row as u16);
+        assert_eq!(found(&backend).widget(), "ScrollView");
+        assert_eq!(heard.borrow().as_slice(), ["Close"]);
+
         backend.set_viewport(screen(20));
         backend.render();
-        assert_eq!(found(&backend).widget, "Input \"name\"");
+        assert_eq!(found(&backend).widget(), "Input \"name\"");
     }
 
     #[test]
@@ -875,11 +911,21 @@ mod tests {
         let key = |code| KeyEvent::new(code, KeyMods::NONE);
         backend.send_key(inspect_key()).unwrap();
         heard.borrow_mut().clear();
-        assert_eq!(found(&backend).widget, "Input \"name\"");
-        for code in [KeyCode::Char('x'), KeyCode::Up, KeyCode::Up, KeyCode::Enter] {
+        assert_eq!(found(&backend).widget(), "Input \"name\"");
+        for code in [KeyCode::Char('x'), KeyCode::Up, KeyCode::Up] {
             backend.send_key(key(code)).unwrap();
         }
-        assert_eq!(found(&backend).widget, "ScrollView");
+        assert_eq!(found(&backend).widget(), "ScrollView");
+        let parent = KeyMods {
+            shift: true,
+            ..KeyMods::NONE
+        };
+        backend
+            .send_key(KeyEvent::new(KeyCode::Up, parent))
+            .unwrap();
+        backend.send_key(key(KeyCode::Enter)).unwrap();
+        let chosen = found(&backend);
+        assert_eq!(chosen.widget(), "VStack");
         assert_eq!(heard.borrow().as_slice(), [] as [String; 0]);
 
         backend.send_key(key(KeyCode::Char('x'))).unwrap();
@@ -887,7 +933,11 @@ mod tests {
         let trace = trace(&backend);
         assert_eq!(trace.event, "Character key", "what is typed stays private");
         assert_eq!(trace.handler.as_deref(), Some("Input \"name\""));
-        assert_eq!(backend.runner.highlight(), None);
+        assert_eq!(
+            backend.runner.highlight().map(|highlight| highlight.rect),
+            Some(chosen.visible),
+            "the mark stays while the app is used"
+        );
 
         backend.send_key(inspect_key()).unwrap();
         assert_eq!(self::trace(&backend).event, "Character key");
@@ -929,12 +979,6 @@ mod tests {
         );
         assert!(!trace.awaits_frame());
 
-        // Two columns at their narrowest.
-        backend.set_viewport(Rect {
-            w: 100,
-            ..screen(40)
-        });
-        backend.render();
         let text = screen_text(&mut backend);
         let step = text.lines().find(|line| line.contains("Users command"));
         assert!(step.is_some_and(|line| line.contains("ms")), "{text}");

@@ -280,7 +280,7 @@ impl<C: Component> AppRunner<C> {
             .into_iter()
             .flatten()
             .collect();
-        if self.highlight() != self.painted_highlight.get() {
+        if self.highlight() != *self.painted_highlight.borrow() {
             self.draw_current_tree(screen, DrawMode::LayoutOnly)?;
             screen.sync_mouse_motion(self)?;
             return Ok(());

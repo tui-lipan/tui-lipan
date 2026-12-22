@@ -535,9 +535,6 @@ fn paint_with_overlay_limit_and_skips(
         }
     }
 
-    let highlight = paint_post_overlays
-        .then(crate::render::common::current_render_highlight)
-        .flatten();
     if paint_post_overlays {
         if let (Some(label), Some((mx, my))) = (ctx.drag_preview_label, ctx.mouse_pos) {
             render_drag_preview(&mut state, ctx, label, mx, my);
@@ -604,10 +601,6 @@ fn paint_with_overlay_limit_and_skips(
             render_subtree(&mut state, preview_node, Some(content_rect), offset);
         }
 
-        if let Some(highlight) = highlight.filter(|highlight| highlight.beneath_devtools) {
-            draw_inspector_highlight(state.f, highlight.rect);
-        }
-
         // The synthetic extra root hosts framework chrome such as DevTools. Render it
         // after app overlays/backdrops/effect scopes so app-level visual treatments
         // cannot dim or cover the DevTools panel. Input hit-testing still uses the
@@ -625,52 +618,13 @@ fn paint_with_overlay_limit_and_skips(
     #[cfg(feature = "terminal-images")]
     flush_occluded_image_cells(state.f, &state.images);
 
-    // Last, so the outline a client asked for sits above overlays and chrome alike. It is
-    // a debugging marker, not part of any widget's appearance.
-    if let Some(highlight) = highlight.filter(|highlight| !highlight.beneath_devtools) {
-        draw_inspector_highlight(state.f, highlight.rect);
+    // Last, over overlays and chrome alike: it is a debugging mark, not part of any widget.
+    if paint_post_overlays {
+        crate::render::common::paint_render_highlight(state.f.buffer_mut(), content, content);
     }
     tree.animation_full_paint(crate::widgets::label::FullPaint::Finish);
     #[cfg(feature = "image")]
     state.images
-}
-
-/// Colour of the inspector highlight outline.
-///
-/// Deliberately loud and unlike any theme accent, so it reads as an annotation
-/// rather than as UI a widget drew for itself.
-const INSPECTOR_HIGHLIGHT: crate::render::style::Color =
-    crate::render::style::Color::Rgb(255, 0, 128);
-
-/// Outline `rect` on top of the finished frame.
-///
-/// Draws on the border cells of the rect rather than filling it, so the widget
-/// underneath stays readable while being marked. A one-cell-tall or -wide rect
-/// is marked in full, since it has no interior to preserve.
-fn draw_inspector_highlight(f: &mut crate::render::Frame<'_>, rect: crate::style::Rect) {
-    let area = f.area();
-    let style = crate::render::style::Style::default()
-        .fg(INSPECTOR_HIGHLIGHT)
-        .add_modifier(crate::render::style::Modifier::REVERSED);
-
-    let x0 = rect.x.max(0) as u16;
-    let y0 = rect.y.max(0) as u16;
-    let x1 = x0.saturating_add(rect.w).min(area.x + area.width);
-    let y1 = y0.saturating_add(rect.h).min(area.y + area.height);
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-
-    let buf = f.buffer_mut();
-    let thin = (y1 - y0) <= 2 || (x1 - x0) <= 2;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let edge = thin || y == y0 || y == y1 - 1 || x == x0 || x == x1 - 1;
-            if edge && let Some(cell) = buf.cell_mut((x, y)) {
-                cell.set_style(style);
-            }
-        }
-    }
 }
 
 fn extra_root_wrapper_children(tree: &NodeTree) -> Option<(NodeId, NodeId)> {
@@ -784,6 +738,7 @@ pub(crate) fn render_regions(
     state.images.finish(&ctx.images, state.f.buffer_mut());
     let areas = regions.iter().map(|region| to_buffer_rect(*region));
     for area in areas {
+        crate::render::common::paint_render_highlight(state.f.buffer_mut(), content, area);
         state.f.buffer_mut().normalize(area);
     }
 }
