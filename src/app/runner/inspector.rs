@@ -30,6 +30,7 @@ mod on {
     use crate::core::event::{KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseKind};
     use crate::core::node::{NodeId, NodeKind, OverlayRoot};
     use crate::devtools::inspect::{Inspection, OverlayLayer, key_label};
+    use crate::devtools::state::PointerHold;
     use crate::devtools::trace::{InputTrace, MessageOrigin, TraceScope};
     use crate::render::common::Highlight;
     use crate::style::Rect;
@@ -280,8 +281,31 @@ mod on {
                     .is_some_and(|rect| rect.contains(x, y))
         }
 
+        /// Remember who a held button was pressed on, for as long as its events go there.
+        fn follow_hold(&mut self, mouse: MouseEvent) {
+            let (x, y) = self.to_content_coords(mouse.x, mouse.y);
+            let on_panel = self.over_devtools_panel(x, y);
+            let state = &mut self.devtools_state.borrow_mut();
+            let before = state.pointer_hold;
+            state.pointer_hold = match mouse.kind {
+                MouseKind::Down(_) if on_panel => PointerHold::Panel,
+                MouseKind::Down(_) => PointerHold::App,
+                MouseKind::Drag(_) => before,
+                // The release is still the panel's.
+                MouseKind::Up(_) if before == PointerHold::Panel => before,
+                _ => PointerHold::Nobody,
+            };
+            // The panel may have waited for the release to grow.
+            if before == PointerHold::App && state.pointer_hold != before {
+                self.devtools_panel_stale = true;
+            }
+        }
+
         /// Take a pointer event that chooses a widget. Returns whether the app must not see it.
         pub(crate) fn pick_mouse(&mut self, mouse: MouseEvent) -> bool {
+            if self.devtools_state.borrow().visible {
+                self.follow_hold(mouse);
+            }
             let (picking, holds) = {
                 let state = self.devtools_state.borrow();
                 (state.inspector.picking, state.inspector.holds_pointer)
@@ -403,6 +427,7 @@ mod on {
                 AppInput::Mouse(mouse) | AppInput::Wheel(mouse) => {
                     let (x, y) = self.to_content_coords(mouse.x, mouse.y);
                     self.over_devtools_panel(x, y)
+                        || self.devtools_state.borrow().pointer_hold == PointerHold::Panel
                 }
                 AppInput::Key(_) | AppInput::Text | AppInput::Paste => self.focus_in_devtools(),
             };
@@ -991,5 +1016,59 @@ mod tests {
         assert_eq!(heard.borrow().last().unwrap(), "Picked");
         let state = backend.runner.devtools_state.borrow();
         assert_eq!(state.inspector.trace, None);
+    }
+
+    #[test]
+    fn the_panel_grows_for_a_trace_after_the_release_and_follows_its_border() {
+        let (mut backend, _) = users();
+        backend.dispatch(Msg::Close).unwrap();
+        backend.advance(Duration::from_secs(1));
+        backend.send_key(inspect_key()).unwrap();
+        backend
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+            .unwrap();
+        let height = |backend: &TestBackend<Users>| backend.runner.devtools_panel_rect().unwrap().h;
+        let mouse = |kind, y| MouseEvent {
+            kind,
+            x: 30,
+            y,
+            mods: KeyMods::NONE,
+        };
+        let left = MouseButton::Left;
+
+        let idle = height(&backend);
+        backend.send_mouse(mouse(MouseKind::Down(left), 5)).unwrap();
+        backend.render();
+        assert_eq!(
+            height(&backend),
+            idle,
+            "the release must not meet the panel"
+        );
+        backend.send_mouse(mouse(MouseKind::Up(left), 5)).unwrap();
+        backend.render();
+        let fitted = height(&backend);
+        assert!(fitted > idle);
+
+        let traced = trace(&backend);
+        let border = 40 - fitted;
+        for kind in [
+            MouseKind::Down(left),
+            MouseKind::Drag(left),
+            MouseKind::Up(left),
+        ] {
+            let y = if kind == MouseKind::Down(left) {
+                border
+            } else {
+                border - 6
+            };
+            backend.send_mouse(mouse(kind, y)).unwrap();
+            backend.render();
+        }
+        assert_eq!(height(&backend), fitted + 6);
+        assert_eq!(trace(&backend), traced, "the app got none of the drag");
+
+        click(&mut backend, 30, border - 6);
+        backend.render();
+        assert_eq!(height(&backend), fitted);
     }
 }

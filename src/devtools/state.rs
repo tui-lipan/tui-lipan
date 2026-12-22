@@ -58,10 +58,18 @@ pub(crate) const PANEL_CHROME_HEIGHT: u16 = 2;
 /// panel that reads as a panel rather than a sliver.
 const APP_PANEL_MIN_HEIGHT: u16 = 6;
 
-/// The path, the facts, the focus, a blank line, the input and room for a command and its frame.
-const INSPECT_ROWS: u16 = 11;
-/// The hint and the widget under the pointer.
-const INSPECT_PICKING_ROWS: u16 = 2;
+/// The least a panel can be dragged to: its borders and two rows.
+const PANEL_MIN_HEIGHT: u16 = PANEL_CHROME_HEIGHT + 2;
+
+/// Who a held mouse button was pressed on. Its drag and release belong there too, wherever the
+/// pointer is by then.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PointerHold {
+    #[default]
+    Nobody,
+    App,
+    Panel,
+}
 
 /// Origin of a dirty-level request recorded for DevTools frame metrics.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -238,6 +246,11 @@ pub(crate) struct DevToolsState {
     pub(crate) active_tab: usize,
     pub(crate) panel_width: Length,
     pub(crate) panel_height: Length,
+    /// The height each tab was dragged to. The others fit what they show.
+    dragged_heights: [Option<u16>; INSPECT_TAB_INDEX + 1],
+    /// The pointer is on the border that resizes the panel.
+    pub(crate) grip_hovered: bool,
+    pub(crate) pointer_hold: PointerHold,
     pub(crate) frame_history: VecDeque<FrameMetrics>,
     pub(crate) log_buffer: VecDeque<DevLogEntry>,
     pub(crate) log_entries: Arc<[LogEntry]>,
@@ -261,6 +274,9 @@ impl Default for DevToolsState {
             active_tab: 0,
             panel_width: DEFAULT_CONFIG_PANEL_WIDTH,
             panel_height: DEFAULT_CONFIG_PANEL_HEIGHT,
+            dragged_heights: Default::default(),
+            grip_hovered: false,
+            pointer_hold: PointerHold::Nobody,
             frame_history: VecDeque::with_capacity(FRAME_HISTORY_CAP),
             log_buffer: VecDeque::with_capacity(LOG_BUFFER_CAP),
             log_entries: Arc::new([]),
@@ -300,6 +316,11 @@ impl DevToolsState {
         if !self.is_inspect_tab_active() {
             self.inspector.stop();
         }
+    }
+
+    /// Drag the open tab to `height` rows, or have it fit what it shows again.
+    pub(crate) fn drag_height(&mut self, height: Option<u16>) {
+        self.dragged_heights[self.active_tab] = height;
     }
 
     pub(crate) fn show_inspect_tab(&mut self) {
@@ -378,7 +399,10 @@ impl DevToolsState {
             self.panel_width
         };
 
-        let height = if use_default_height {
+        let dragged = self.dragged_heights[self.active_tab].filter(|_| !self.inspector.picking);
+        let height = if let Some(height) = dragged {
+            Length::Px(height.max(PANEL_MIN_HEIGHT).min(viewport_h.max(1)))
+        } else if use_default_height {
             if showing_inspect {
                 Length::Px(self.inspect_panel_height(viewport_h))
             } else if showing_logs {
@@ -400,15 +424,12 @@ impl DevToolsState {
         (width, height)
     }
 
-    /// Two rows while a widget is chosen, to cover as little of the app as possible. Otherwise a
-    /// fixed height, and no more than half the screen.
+    /// As tall as what it shows, and no more than half the screen.
     fn inspect_panel_height(&self, viewport_h: u16) -> u16 {
-        if self.inspector.picking {
-            return PANEL_CHROME_HEIGHT + INSPECT_PICKING_ROWS;
-        }
-        (INSPECT_ROWS + PANEL_CHROME_HEIGHT)
-            .min(viewport_h / 2)
-            .max(APP_PANEL_MIN_HEIGHT.min(viewport_h.max(1)))
+        let rows = self.inspector.rows(self.pointer_hold == PointerHold::App);
+        (rows.saturating_add(PANEL_CHROME_HEIGHT))
+            .min((viewport_h / 2).max(PANEL_MIN_HEIGHT))
+            .min(viewport_h.max(1))
     }
 
     pub(crate) fn app_label_width(&self, viewport_w: u16) -> u16 {

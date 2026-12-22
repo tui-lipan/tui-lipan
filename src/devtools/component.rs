@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use crate::core::component::{Component, Context, KeyUpdate, Update};
 use crate::core::element::{Element, IntoElement};
-use crate::core::event::KeyCode;
+use crate::core::event::{KeyCode, MouseDragEvent};
 use crate::style::{Align, BorderStyle, Justify, Length, Paint, ScrollbarConfig, Style};
 use crate::utils::gradient::ColorGradient;
 use crate::widgets::{
     BorderMergeMode, Button, ButtonVariant, Frame, FrameLabel, HStack, Input, InputEvent,
-    LogFilterMode, LogView, LogViewEvent, Overflow, ScrollView, Spacer, Sparkline,
+    LogFilterMode, LogView, LogViewEvent, MouseRegion, Overflow, ScrollView, Spacer, Sparkline,
     SparklineBarsPreset, SparklineVariant, SparklineZeroPolicy, TabEdge, TabsEvent, Text, VStack,
 };
 
@@ -52,6 +52,11 @@ pub(crate) enum DevToolsMsg {
     ChooseDepth(usize),
     /// Look at no widget.
     ClearPick,
+    /// The pointer is on the border that resizes the panel, or left it.
+    HoverGrip(bool),
+    DragGrip(MouseDragEvent),
+    /// Fit the panel to what it shows again.
+    FitHeight,
     /// Copy the currently selected log row (Ctrl+C).
     CopySelected,
     /// Copy a specific log line (double-click / Enter on a row).
@@ -126,6 +131,16 @@ impl Component for DevToolsPanel {
             }
             DevToolsMsg::ChooseDepth(depth) => state.inspector.choose_depth(depth),
             DevToolsMsg::ClearPick => state.inspector.clear(),
+            DevToolsMsg::HoverGrip(hovered) => state.grip_hovered = hovered,
+            // The panel ends at the bottom of the screen, so its top border is the only edge moved.
+            DevToolsMsg::DragGrip(event) => {
+                let height = ctx.viewport().h.saturating_sub(event.y);
+                state.drag_height(Some(height));
+            }
+            DevToolsMsg::FitHeight => {
+                state.drag_height(None);
+                state.inspector.fit();
+            }
             DevToolsMsg::CopySelected | DevToolsMsg::CopyEntry(_) => unreachable!(),
         }
         // Only the panel's own view reads this state.
@@ -172,10 +187,20 @@ impl Component for DevToolsPanel {
             (_, None) => Spacer::new().height(Length::Px(0)).into(),
         };
 
-        VStack::new()
-            .width(Length::Flex(1))
-            .height(Length::Flex(1))
-            .justify(Justify::End)
+        // Dragging the top border resizes the panel. The heavier line in its middle says so, and
+        // spells it out under the pointer.
+        let accent = fg_style(theme.accent.fg.or(theme.primary.fg));
+        let (grip, hint) = if state.grip_hovered {
+            (accent.bold(), "drag to resize, click to fit")
+        } else {
+            (secondary_style, "")
+        };
+        let mut panel: Element = MouseRegion::new()
+            .hit_test(|_, y| y == 0)
+            .drag_threshold(1, 1)
+            .on_hover_change(ctx.link().callback(DevToolsMsg::HoverGrip))
+            .on_drag(ctx.link().callback(DevToolsMsg::DragGrip))
+            .on_click(ctx.link().callback(|_| DevToolsMsg::FitHeight))
             .child(
                 Frame::new()
                     .border(true)
@@ -186,6 +211,8 @@ impl Component for DevToolsPanel {
                     .style(frame_style)
                     .title(FrameLabel::new("DevTools").style(secondary_style))
                     .title_style(secondary_style)
+                    .title_center(FrameLabel::new("\u{2501}\u{2501}\u{2501}\u{2501}").style(grip))
+                    .title_right(FrameLabel::new(hint).style(accent))
                     // The panel is bottom-anchored, so tabs on the bottom border
                     // keep the same screen position no matter how tall the active
                     // tab's body is. On the top border they moved with every
@@ -200,6 +227,15 @@ impl Component for DevToolsPanel {
                     .child(body)
                     .key(DEVTOOLS_KEY),
             )
+            .into();
+        if state.grip_hovered {
+            panel = panel.pointer_shape(crate::PointerShape::NsResize);
+        }
+        VStack::new()
+            .width(Length::Flex(1))
+            .height(Length::Flex(1))
+            .justify(Justify::End)
+            .child(panel)
             .into()
     }
 }
@@ -733,8 +769,8 @@ fn app_body(ctx: &Context<DevToolsPanel>, state: &DevToolsState, label_width: u1
 const PATH_SEPARATOR: &str = " \u{203a} ";
 /// Stands for the steps of a path left out at either end.
 const PATH_GAP: &str = "\u{2026}";
-/// The `Pick` button and the labels below it, including the gap after them.
-const INSPECT_LABEL_WIDTH: u16 = 7;
+/// The labels before the facts, including the gap after them.
+const INSPECT_LABEL_WIDTH: u16 = 8;
 /// Room for a step's time after its bar.
 const INSPECT_TIME_WIDTH: usize = 9;
 
@@ -862,19 +898,21 @@ struct InspectStyles {
     value: Style,
     dim: Style,
     accent: Style,
-    chip: Style,
+    /// A step of a path that can be clicked.
+    link: Style,
 }
 
 impl InspectStyles {
     fn new(theme: &crate::style::Theme) -> Self {
         let primary = fg_style(theme.primary.fg);
         let accent = fg_style(theme.accent.fg.or(theme.primary.fg));
+        let value = fg_style(theme.muted.fg.or(theme.primary.fg));
         Self {
             label: primary.bold(),
-            value: fg_style(theme.muted.fg.or(theme.primary.fg)),
+            value,
             dim: dim_fg(theme),
             accent,
-            chip: accent.bold().bg(theme.surface.element),
+            link: value.underline(),
         }
     }
 }
@@ -889,12 +927,10 @@ fn inspect_body(ctx: &Context<DevToolsPanel>, inspector: &Inspector, width: usiz
     };
     // Not focusable, for the reason the App tab is not: a click here must leave the focus the tab
     // describes where it is.
-    let button = |label: &str, style: Style, msg: DevToolsMsg| {
+    let button = |label: &str, msg: DevToolsMsg| {
         Button::new(label)
             .variant(ButtonVariant::Filled)
             .focusable(false)
-            .style(style)
-            .hover_style(styles.label.bg(ctx.theme().surface.element))
             .on_click(ctx.link().callback(move |_| msg.clone()))
     };
     let row = || HStack::new().height(Length::Auto);
@@ -902,10 +938,9 @@ fn inspect_body(ctx: &Context<DevToolsPanel>, inspector: &Inspector, width: usiz
     // The path to the cell, each step a way to look at that parent.
     let path = |width: usize| -> Element {
         let Some(found) = &inspector.found else {
-            let text = match inspector.cell {
-                Some((x, y)) => format!("nothing at {x},{y}"),
-                None => "a widget to see where it sits and what clips it".to_string(),
-            };
+            let text = inspector
+                .cell
+                .map_or_else(String::new, |(x, y)| format!("nothing at {x},{y}"));
             return line(text, styles.value).into();
         };
         let window = path_window(&found.path, found.depth, width);
@@ -929,7 +964,10 @@ fn inspect_body(ctx: &Context<DevToolsPanel>, inspector: &Inspector, width: usiz
                 steps.child(Text::new(name).style(styles.value))
             } else {
                 steps.child(
-                    button(name, styles.value, DevToolsMsg::ChooseDepth(depth)).padding((0, 0)),
+                    button(name, DevToolsMsg::ChooseDepth(depth))
+                        .style(styles.link)
+                        .hover_style(styles.accent.underline())
+                        .padding((0, 0)),
                 )
             };
         }
@@ -948,24 +986,49 @@ fn inspect_body(ctx: &Context<DevToolsPanel>, inspector: &Inspector, width: usiz
             .into();
     }
 
-    let head = row()
-        .gap(1)
-        .child(button("Pick", styles.chip, DevToolsMsg::TogglePick))
-        .child(path(width.saturating_sub(usize::from(INSPECT_LABEL_WIDTH))));
+    // Filled in the accent color, so they read as the things to press here.
+    let theme = ctx.theme();
+    let filled = |style: Style| style.bold().bg(theme.surface.menu).reverse();
+    let commands = ctx.command_registry();
+    let shortcut = commands
+        .entry(&"app.inspect-widget".into())
+        .and_then(|command| commands.display_hint(&command));
+    let pick = shortcut.map_or_else(
+        || "Pick a widget".to_string(),
+        |shortcut| format!("Pick a widget  {shortcut}"),
+    );
+    let pick = button(&pick, DevToolsMsg::TogglePick)
+        .style(filled(styles.accent))
+        .hover_style(filled(styles.label));
+    let mut actions = row().gap(1).child(pick);
+    if inspector.cell.is_some() {
+        let chip = theme.surface.element;
+        actions = actions.child(
+            button("Unpick", DevToolsMsg::ClearPick)
+                .style(styles.accent.bold().bg(chip))
+                .hover_style(styles.label.bg(chip)),
+        );
+    } else {
+        actions = actions.child(line(
+            "to see where it sits and what clips it".to_string(),
+            styles.value,
+        ));
+    }
     let label = |text: &'static str| {
         Text::new(text)
             .width(Length::Px(INSPECT_LABEL_WIDTH))
             .style(styles.label)
     };
-    let mut facts = row();
-    if let Some(found) = &inspector.found {
-        facts = facts
+    let widget = inspector.cell.map(|_| {
+        row()
+            .child(label("Widget"))
+            .child(path(width.saturating_sub(usize::from(INSPECT_LABEL_WIDTH))))
+    });
+    let size = inspector.found.as_ref().map(|found| {
+        row()
             .child(label("Size"))
             .child(line(widget_facts(found), styles.value))
-            .child(button("Clear", styles.chip, DevToolsMsg::ClearPick));
-    } else {
-        facts = facts.child(Text::new(""));
-    }
+    });
     let focus = if inspector.focus.is_empty() {
         ("nothing".to_string(), styles.value)
     } else {
@@ -985,9 +1048,13 @@ fn inspect_body(ctx: &Context<DevToolsPanel>, inspector: &Inspector, width: usiz
 
     VStack::new()
         .height(Length::Flex(1))
-        .child(head)
-        .child(facts)
-        .child(focus)
+        .children(
+            std::iter::once(actions)
+                .chain(widget)
+                .chain(size)
+                .chain([focus])
+                .map(Element::from),
+        )
         .child(Text::new(""))
         .child(match &inspector.trace {
             Some(trace) => trace_body(trace, width, &styles),

@@ -1,5 +1,7 @@
 //! What the Inspect tab knows about the widget at one cell.
 
+use std::cell::Cell;
+
 use crate::core::event::{KeyCode, KeyEvent};
 use crate::style::Rect;
 
@@ -57,6 +59,9 @@ pub(crate) struct Inspector {
     pub(crate) holds_pointer: bool,
     /// The key press that ended picking, until it is released.
     pub(crate) held_key: Option<KeyCode>,
+    /// Rows the trace has been given. A longer trace takes more, but a shorter one gives none back:
+    /// the panel would jump with every input.
+    trace_rows: Cell<u16>,
     /// The cell and parent chosen before picking began, restored on cancel.
     previous: (Option<(u16, u16)>, Option<Vec<String>>),
 }
@@ -78,6 +83,7 @@ impl Inspector {
 
     pub(crate) fn pick(&mut self) {
         self.picking = false;
+        self.fit();
         self.previous = Default::default();
     }
 
@@ -99,12 +105,39 @@ impl Inspector {
     pub(crate) fn clear(&mut self) {
         self.cell = None;
         self.parent = None;
+        self.fit();
+    }
+
+    /// Give back the rows an earlier trace took.
+    pub(crate) fn fit(&mut self) {
+        self.trace_rows.take();
+    }
+
+    /// The rows the tab's body needs. It gets no taller while the app `holds_pointer`, as the
+    /// release could then land on the panel instead of on what was pressed.
+    pub(crate) fn rows(&self, app_holds_pointer: bool) -> u16 {
+        if self.picking {
+            // The hint and the widget under the pointer.
+            return 2;
+        }
+        if !app_holds_pointer {
+            let trace = self
+                .trace
+                .as_ref()
+                .map_or(0, |trace| trace.steps.len() + usize::from(trace.truncated));
+            let trace = u16::try_from(trace).unwrap_or(u16::MAX);
+            self.trace_rows.set(self.trace_rows.get().max(trace));
+        }
+        // The buttons, the widget, its size, the focus, a blank line and the input.
+        let head = 4 + u16::from(self.cell.is_some()) + u16::from(self.found.is_some());
+        head.saturating_add(self.trace_rows.get())
     }
 
     /// The tab was left: follow nothing more. The cell is kept for coming back.
     pub(crate) fn stop(&mut self) {
         self.cancel_picking();
         self.trace = None;
+        self.fit();
     }
 }
 

@@ -1284,6 +1284,10 @@ impl<C: Component> AppRunner<C> {
         if !self.devtools_state.borrow().visible {
             return false;
         }
+        // Dragging its border moves the pointer off it.
+        if self.devtools_state.borrow().pointer_hold == crate::devtools::state::PointerHold::Panel {
+            return true;
+        }
         let Some((x, y)) = self.mouse.last_mouse.get() else {
             return false;
         };
