@@ -41,7 +41,10 @@ emulator.
 - **Idle** refreshes without writing anything.
 
 For each update the [profile](../../../src/app/runner/render_service/terminal_damage_tests/profile.rs)
-checks the retained cells and caret against an independent full draw.
+checks the retained cells against an independent full draw. Neither pane
+has focus, so both draws must leave the caret hidden. The profile does
+not measure visible caret movement.
+
 The wide control expands each planned rectangle to the pane edge and
 performs the same checks. This keeps the rows and number of tree walks
 fixed. Both use the same plan timing.
