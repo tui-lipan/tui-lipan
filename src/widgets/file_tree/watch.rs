@@ -326,7 +326,7 @@ mod backend {
     use std::sync::{Arc, Mutex};
 
     use notify::event::{AccessKind, AccessMode, EventKind, MetadataKind, ModifyKind};
-    use notify::{RecursiveMode, Watcher};
+    use notify::{PathOp, RecursiveMode, Watcher};
 
     use super::{ChangeMask, RepositoryWatchDirs, SharedPending};
 
@@ -483,13 +483,16 @@ mod backend {
         /// Bring the watch set to `dirs`. Returns whether every directory is watched, or
         /// `None` if the watcher must be replaced before retrying.
         pub(crate) fn update(&self, dirs: RepositoryWatchDirs) -> Option<bool> {
-            self.update_with_commit(dirs, |paths| paths.commit())
+            self.update_with_commit(dirs, |watcher, ops| watcher.update_paths(ops).err())
         }
 
         fn update_with_commit(
             &self,
             dirs: RepositoryWatchDirs,
-            commit: impl FnOnce(Box<dyn notify::PathsMut + '_>) -> notify::Result<()>,
+            mut commit: impl FnMut(
+                &mut notify::RecommendedWatcher,
+                Vec<PathOp>,
+            ) -> Option<notify::UpdatePathsError>,
         ) -> Option<bool> {
             let mut state = self.state.lock().ok()?;
             let RepositoryWatchState { watcher, watched } = state.as_mut()?;
@@ -499,43 +502,46 @@ mod backend {
             *metadata = dirs.metadata;
             drop(metadata);
 
-            let to_remove: Vec<Arc<str>> = watched
-                .iter()
-                .filter(|path| !desired.contains(*path))
-                .cloned()
-                .collect();
-            let to_add: Vec<Arc<str>> = desired
-                .into_iter()
-                .filter(|path| !watched.contains(path))
+            // FSEvents rebuilds its stream once per batch. A path error stops the batch,
+            // so continue with the unattempted suffix if a directory disappeared.
+            let mut ops: Vec<_> = watched
+                .difference(&desired)
+                .map(|path| PathOp::unwatch(path.as_ref()))
+                .chain(
+                    desired
+                        .difference(watched)
+                        .map(|path| PathOp::watch_non_recursive(path.as_ref())),
+                )
                 .collect();
             let mut complete = dirs.complete;
-            if to_remove.is_empty() && to_add.is_empty() {
-                return Some(complete);
-            }
-
-            // Batch removals and additions into one commit so backends like macOS FSEvents stop
-            // and restart their stream once per update rather than once per directory.
-            let mut paths = watcher.paths_mut();
-            for path in to_remove {
-                let _ = paths.remove(Path::new(path.as_ref()));
-                watched.remove(&path);
-            }
-            for path in to_add {
-                if paths
-                    .add(Path::new(path.as_ref()), RecursiveMode::NonRecursive)
-                    .is_ok()
-                {
-                    watched.insert(path);
-                } else {
-                    complete = false;
+            while !ops.is_empty() {
+                let Some(error) = commit(watcher, ops) else {
+                    break;
+                };
+                match error.origin {
+                    Some(PathOp::Watch(path, _)) => {
+                        desired.remove(path.to_string_lossy().as_ref());
+                        complete = false;
+                        if matches!(error.source.kind, notify::ErrorKind::MaxFilesWatch) {
+                            // Removals ran first. Defer the remaining additions until capacity returns.
+                            for op in error.remaining {
+                                if let PathOp::Watch(path, _) = op {
+                                    desired.remove(path.to_string_lossy().as_ref());
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    Some(PathOp::Unwatch(_)) => {}
+                    _ => {
+                        // A failed stream restart can invalidate even the old watches.
+                        *state = None;
+                        return None;
+                    }
                 }
+                ops = error.remaining;
             }
-            if commit(paths).is_err() {
-                // A failed commit can leave the entire stream stopped, including old paths.
-                // Discard the backend and its bookkeeping together before the next retry.
-                *state = None;
-                return None;
-            }
+            *watched = desired;
             Some(complete)
         }
     }
@@ -791,6 +797,48 @@ mod backend {
         }
 
         #[test]
+        fn repository_watch_continues_after_missing_paths_but_stops_at_the_os_limit() {
+            for (error, batches, retry) in [
+                (notify::Error::path_not_found(), vec![2, 1], 1),
+                (
+                    notify::Error::new(notify::ErrorKind::MaxFilesWatch),
+                    vec![2],
+                    2,
+                ),
+            ] {
+                let dirs = || RepositoryWatchDirs {
+                    worktree: [Arc::from("first"), Arc::from("second")]
+                        .into_iter()
+                        .collect(),
+                    complete: true,
+                    ..RepositoryWatchDirs::default()
+                };
+                let watcher = RepositoryWatch::start(SharedPending::default(), || {}).unwrap();
+                let mut first_error = Some(error);
+                let mut seen = Vec::new();
+                assert_eq!(
+                    watcher.update_with_commit(dirs(), |_, mut ops| {
+                        seen.push(ops.len());
+                        first_error.take().map(|error| {
+                            notify::UpdatePathsError::new(error, Some(ops.remove(0)), ops)
+                        })
+                    }),
+                    Some(false)
+                );
+                assert_eq!(seen, batches);
+                let mut retried = 0;
+                assert_eq!(
+                    watcher.update_with_commit(dirs(), |_, ops| {
+                        retried = ops.len();
+                        None
+                    }),
+                    Some(true)
+                );
+                assert_eq!(retried, retry);
+            }
+        }
+
+        #[test]
         fn a_failed_repository_watch_commit_retires_the_watcher() {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -807,10 +855,14 @@ mod backend {
             let watcher = RepositoryWatch::start(SharedPending::default(), || {}).unwrap();
             assert_eq!(watcher.update(dirs(&[root])), Some(true));
 
-            let failed = watcher.update_with_commit(dirs(&[root, &child]), |paths| {
+            let failed = watcher.update_with_commit(dirs(&[root, &child]), |backend, ops| {
                 // Model a backend that accepted the path edits but could not commit the batch.
-                paths.commit()?;
-                Err(notify::Error::generic("injected commit failure"))
+                backend.update_paths(ops).unwrap();
+                Some(notify::UpdatePathsError::new(
+                    notify::Error::generic("injected commit failure"),
+                    None,
+                    vec![],
+                ))
             });
             assert_eq!(failed, None);
             assert_eq!(watcher.update(dirs(&[root, &child])), None);

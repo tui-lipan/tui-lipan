@@ -44,6 +44,6 @@ required-features = ["formatters"]
 [dependencies]
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
-syn = { version = "3.0.2", features = ["full"] }
+syn = { version = "3.0.10", features = ["full"] }
 proc-macro-crate = { version = "3", optional = true }
 prettyplease = { version = "0.3.0", optional = true }
