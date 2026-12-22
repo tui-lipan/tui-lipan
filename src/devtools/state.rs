@@ -69,6 +69,14 @@ pub(crate) enum PointerHold {
     Nobody,
     App,
     Panel,
+    /// The panel's button was just released, in the event being handled.
+    PanelReleased,
+}
+
+impl PointerHold {
+    pub(crate) fn is_panel(self) -> bool {
+        matches!(self, Self::Panel | Self::PanelReleased)
+    }
 }
 
 /// Origin of a dirty-level request recorded for DevTools frame metrics.
@@ -307,6 +315,7 @@ impl DevToolsState {
         self.visible = visible;
         self.app_metrics.set_visible(visible);
         if !visible {
+            self.pointer_hold = PointerHold::Nobody;
             self.inspector.stop();
         }
     }

@@ -237,7 +237,7 @@ impl<Msg: Send + 'static> Clone for CommandLink<Msg> {
             runtime_id: self.runtime_id,
             activity: self.activity.clone(),
             #[cfg(feature = "devtools")]
-            origin: self.origin,
+            origin: self.origin.clone(),
             _marker: PhantomData,
         }
     }
@@ -268,7 +268,7 @@ impl<Msg: Send + 'static> CommandLink<Msg> {
     fn message(&self, msg: Msg) -> Box<dyn Any + Send> {
         let msg: Box<dyn Any + Send> = Box::new(msg);
         #[cfg(feature = "devtools")]
-        if let Some(origin) = self.origin {
+        if let Some(origin) = &self.origin {
             return origin.tag(msg);
         }
         msg

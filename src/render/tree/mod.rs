@@ -650,6 +650,7 @@ pub(crate) fn render_regions(
     ctx: &RenderContext<'_>,
     regions: &[Rect],
 ) {
+    let _terminal_bg_scope = push_render_terminal_bg(ctx.terminal_bg);
     let tree = ctx.tree;
     let content = f.area();
     let focus_chain = build_focus_chain(tree, ctx.focused);

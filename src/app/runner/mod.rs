@@ -1263,6 +1263,14 @@ impl<C: Component> AppRunner<C> {
         if event.to_focus || (event.pointer && self.pointer_over_devtools()) {
             dirty.end_devtools_input(event.app_work_before);
         }
+        #[cfg(feature = "devtools")]
+        {
+            use crate::devtools::state::PointerHold;
+            let hold = &mut self.devtools_state.borrow_mut().pointer_hold;
+            if *hold == PointerHold::PanelReleased {
+                *hold = PointerHold::Nobody;
+            }
+        }
         #[cfg(not(feature = "devtools"))]
         let _ = (event, dirty);
     }
@@ -1285,7 +1293,7 @@ impl<C: Component> AppRunner<C> {
             return false;
         }
         // Dragging its border moves the pointer off it.
-        if self.devtools_state.borrow().pointer_hold == crate::devtools::state::PointerHold::Panel {
+        if self.devtools_state.borrow().pointer_hold.is_panel() {
             return true;
         }
         let Some((x, y)) = self.mouse.last_mouse.get() else {

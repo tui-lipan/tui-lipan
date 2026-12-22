@@ -1152,6 +1152,8 @@ where
         )
         .expect("expanded extra root element should exist before reconciliation");
         self.tree.set_session_now(self.ctx.env().now());
+        self.tree
+            .wrap_root(self.extra_root_element.is_some(), EXTRA_ROOT_WRAPPER_KEY);
         {
             crate::probe_bucket!(crate::alloc_probe::RECONCILE);
             LayoutEngine::reconcile_with_overlay_bounds(
@@ -1227,6 +1229,8 @@ where
         )
         .expect("expanded extra root element should exist before reconciliation");
         self.tree.set_session_now(self.ctx.env().now());
+        self.tree
+            .wrap_root(self.extra_root_element.is_some(), EXTRA_ROOT_WRAPPER_KEY);
         LayoutEngine::reconcile_with_overlay_bounds(
             &mut self.tree,
             root.as_element(),

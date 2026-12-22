@@ -2000,6 +2000,41 @@ impl NodeTree {
         self.arena.alloc_with(Node::blank, Node::reset_for_reuse)
     }
 
+    /// Put the root into a wrapper keyed `key`, or take it out of one, so that the next reconcile
+    /// finds the app's nodes where they are described. They would all be rebuilt otherwise, without
+    /// what they hold: scroll positions, selections, a press in progress.
+    pub(crate) fn wrap_root(&mut self, wrapped: bool, key: &'static str) {
+        let root = self.root;
+        if !self.is_valid(root) {
+            return;
+        }
+        let is_wrapper = self
+            .node(root)
+            .key
+            .as_ref()
+            .is_some_and(|k| k.as_ref() == key);
+        if wrapped && !is_wrapper {
+            let wrapper = self.alloc();
+            let rect = self.node(root).rect;
+            let node = self.node_mut(wrapper);
+            node.key = Some(key.into());
+            node.kind = NodeKind::ZStack(Default::default());
+            node.rect = rect;
+            node.parent = None;
+            node.children = vec![root];
+            self.node_mut(root).parent = Some(wrapper);
+            self.root = wrapper;
+        } else if !wrapped
+            && is_wrapper
+            && let Some(&app) = self.node(root).children.first()
+            && self.is_valid(app)
+        {
+            self.node_mut(root).children.remove(0);
+            self.node_mut(app).parent = None;
+            self.root = app;
+        }
+    }
+
     pub(crate) fn sweep(&mut self, current_epoch: u32) {
         self.arena
             .sweep(|node| node.epoch != current_epoch, Node::reset_for_free);

@@ -67,6 +67,8 @@ impl<C: Component> AppRunner<C> {
             self.lay_out(bounds);
             return Ok(());
         }
+        #[cfg(feature = "devtools")]
+        let started = web_time::Instant::now();
         #[cfg(feature = "terminal")]
         let _ = self.refresh_live_terminals_detailed();
         if level == DirtyLevel::LayoutOnly {
@@ -82,6 +84,20 @@ impl<C: Component> AppRunner<C> {
         }
         self.core.tree.refresh_live_texts();
         self.apply_pending_title_request();
+        #[cfg(feature = "devtools")]
+        {
+            let laid_out = level == DirtyLevel::LayoutOnly;
+            let took = if laid_out {
+                started.elapsed()
+            } else {
+                Duration::ZERO
+            };
+            self.trace_off_screen_frame(took);
+            // The panel shows the trace, which is over now.
+            if self.devtools_panel_refresh_now {
+                self.lay_out(bounds);
+            }
+        }
         Ok(())
     }
 

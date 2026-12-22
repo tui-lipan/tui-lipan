@@ -23,9 +23,10 @@ mod on {
     use super::AppInput;
     use crate::app::input::keymap::Action;
     use crate::app::runner::AppRunner;
-    use crate::app::runner::key_dispatch::KeyHandler;
+    use crate::app::runner::DirtyTracker;
     #[cfg(all(feature = "ui-snapshot-json", any(unix, test)))]
-    use crate::app::runner::{DirtyTracker, control::WidgetTarget};
+    use crate::app::runner::control::WidgetTarget;
+    use crate::app::runner::key_dispatch::KeyHandler;
     use crate::callback::ScopeId;
     use crate::core::component::Component;
     use crate::core::element::Key;
@@ -33,7 +34,7 @@ mod on {
     use crate::core::node::{CellOwner, NodeId, NodeKind, OverlayRoot};
     use crate::devtools::inspect::{Inspection, OverlayLayer, key_label};
     use crate::devtools::state::PointerHold;
-    use crate::devtools::trace::{InputTrace, MessageOrigin, TraceScope};
+    use crate::devtools::trace::{InputTrace, MessageOrigin, TraceId, TraceScope};
     use crate::render::common::Highlight;
     use crate::style::Rect;
 
@@ -296,7 +297,8 @@ mod on {
             Ok(crate::devtools::wire::trace(&trace, finished))
         }
 
-        /// Keep the app going until no command runs. Returns whether that was before `until`.
+        /// Keep the app going until nothing the followed input started runs any more. Returns
+        /// whether that was before `until`.
         #[cfg(all(feature = "ui-snapshot-json", any(unix, test)))]
         fn finish_commands(
             &mut self,
@@ -305,6 +307,9 @@ mod on {
         ) -> Result<bool, crate::automation::AutomationError> {
             let bounds = self.core.viewport();
             loop {
+                // Read first: what a command sent before it ended is taken up below.
+                let running = self.core.ctx.env().activity.tracked_commands() > 0;
+                self.core.drain_due_timers();
                 let mut dirty = DirtyTracker::default();
                 self.drain_messages_and_commands(&mut dirty)?;
                 if dirty.is_dirty() {
@@ -313,20 +318,27 @@ mod on {
                 if cancelled.load(std::sync::atomic::Ordering::Acquire) {
                     return Err(crate::automation::AutomationError::Cancelled);
                 }
-                let running = self.core.ctx.env().activity.tracked_commands() > 0
-                    || !self.core.queue.borrow().is_empty();
-                if !running && !dirty.is_dirty() {
-                    return Ok(true);
+                let goes_on = {
+                    let state = self.devtools_state.borrow();
+                    let trace = state.inspector.trace.as_ref();
+                    trace.is_some_and(InputTrace::goes_on)
+                };
+                if !goes_on || self.core.ctx.should_quit() {
+                    return Ok(!goes_on);
                 }
+                if dirty.is_dirty() {
+                    continue;
+                }
+                // Only a script moves a controlled clock, so a timer would never fire.
+                let clock = self.core.ctx.env().clock.mode();
                 let left = until.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() {
+                if left.is_zero() || (!running && clock == crate::automation::ClockMode::Controlled)
+                {
                     return Ok(false);
                 }
-                if !dirty.is_dirty() {
-                    let _ = self
-                        .core
-                        .wait_for_command(left.min(Duration::from_millis(20)));
-                }
+                let _ = self
+                    .core
+                    .wait_for_command(left.min(Duration::from_millis(20)));
             }
         }
 
@@ -440,9 +452,10 @@ mod on {
                 MouseKind::Down(_) if on_panel => PointerHold::Panel,
                 MouseKind::Down(_) => PointerHold::App,
                 MouseKind::Drag(_) => before,
-                // The release is still the panel's.
-                MouseKind::Up(_) if before == PointerHold::Panel => before,
-                _ => PointerHold::Nobody,
+                MouseKind::Up(_) if before == PointerHold::Panel => PointerHold::PanelReleased,
+                MouseKind::Up(_) | MouseKind::Moved => PointerHold::Nobody,
+                // The wheel turns under a held button too.
+                _ => before,
             };
             // The panel may have waited for the release to grow.
             if before == PointerHold::App && state.pointer_hold != before {
@@ -459,19 +472,28 @@ mod on {
                 let state = self.devtools_state.borrow();
                 (state.inspector.picking, state.inspector.holds_pointer)
             };
-            if holds {
+            if let Some(held) = holds {
                 match mouse.kind {
-                    MouseKind::Up(_) => {
-                        self.devtools_state.borrow_mut().inspector.holds_pointer = false;
+                    MouseKind::Drag(button) if button == held => return true,
+                    MouseKind::Up(button) if button == held => {
+                        self.devtools_state.borrow_mut().inspector.holds_pointer = None;
                         return true;
                     }
-                    MouseKind::Drag(_) => return true,
                     // The release was lost.
-                    _ => self.devtools_state.borrow_mut().inspector.holds_pointer = false,
+                    MouseKind::Moved => {
+                        self.devtools_state.borrow_mut().inspector.holds_pointer = None;
+                    }
+                    MouseKind::Down(button) if button == held => {
+                        self.devtools_state.borrow_mut().inspector.holds_pointer = None;
+                    }
+                    _ => {}
                 }
             }
+            // A press ends picking, so what is dragged or released now was pressed before it began
+            // and goes where the press went.
+            let pressed_before = matches!(mouse.kind, MouseKind::Drag(_) | MouseKind::Up(_));
             let (x, y) = self.to_content_coords(mouse.x, mouse.y);
-            if !picking || self.over_devtools_panel(x, y) {
+            if !picking || pressed_before || self.over_devtools_panel(x, y) {
                 return false;
             }
             let picked = matches!(mouse.kind, MouseKind::Down(_));
@@ -483,9 +505,9 @@ mod on {
                 if inspector.cell != Some((x, y)) {
                     inspector.look_at((x, y));
                 }
-                if picked {
+                if let MouseKind::Down(button) = mouse.kind {
                     inspector.pick();
-                    inspector.holds_pointer = true;
+                    inspector.holds_pointer = Some(button);
                 }
             }
             self.inspection_changed();
@@ -493,25 +515,55 @@ mod on {
         }
 
         /// Take a key that chooses a widget. Returns whether the app must not see it.
-        pub(crate) fn pick_key(&mut self, key: &KeyEvent) -> bool {
-            let release = key.kind == KeyEventKind::Release;
+        pub(crate) fn pick_key(&mut self, key: &KeyEvent, dirty: &mut DirtyTracker) -> bool {
+            let picking = self.picking();
             {
-                let inspector = &mut self.devtools_state.borrow_mut().inspector;
-                if inspector.held_key == Some(key.code) {
-                    if release {
-                        inspector.held_key = None;
+                let held = &mut self.devtools_state.borrow_mut().inspector.held_keys;
+                let taken = held.contains(&key.code);
+                match key.kind {
+                    // A key pressed before picking began is released where it was pressed.
+                    KeyEventKind::Release => {
+                        held.retain(|code| *code != key.code);
+                        return taken;
                     }
-                    // Its repeats are part of the same press.
-                    if release || key.kind == KeyEventKind::Repeat {
-                        return true;
+                    // Repeats are part of the press, and one from before picking picks nothing.
+                    KeyEventKind::Repeat if !(picking && taken) => return taken || picking,
+                    _ if !picking => {
+                        held.retain(|code| *code != key.code);
+                        return false;
                     }
-                }
-                inspector.held_key = None;
-                if !inspector.picking {
-                    return false;
+                    _ => {}
                 }
             }
-            if release {
+            // The ways out of DevTools and of the app stay open.
+            let bound = |action| {
+                let bindings = self.keymap.matches(*key);
+                bindings.iter().any(|binding| binding.action == action)
+            };
+            let (hide, stop, quit) = (
+                bound(Action::ToggleDevTools),
+                bound(Action::InspectWidget),
+                bound(Action::Quit),
+            );
+            if quit {
+                // The app decides what its own shortcut does.
+                self.devtools_state.borrow_mut().inspector.cancel_picking();
+                self.inspection_changed();
+                return false;
+            }
+            {
+                let held = &mut self.devtools_state.borrow_mut().inspector.held_keys;
+                if !held.contains(&key.code) {
+                    held.push(key.code);
+                }
+            }
+            if hide {
+                self.set_devtools_visible(false);
+                dirty.mark_full();
+                return true;
+            }
+            if stop {
+                self.inspect_widget();
                 return true;
             }
             let step = match key.code {
@@ -537,18 +589,9 @@ mod on {
                     } else {
                         inspector.cancel_picking();
                     }
-                    inspector.held_key = Some(key.code);
                     (0, 0)
                 }
-                // The ways out of DevTools and of the app stay open.
-                _ => {
-                    return !self.keymap.matches(*key).iter().any(|binding| {
-                        matches!(
-                            binding.action,
-                            Action::ToggleDevTools | Action::InspectWidget | Action::Quit
-                        )
-                    });
-                }
+                _ => return true,
             };
             if step != (0, 0) {
                 let viewport = self.core.viewport();
@@ -576,7 +619,7 @@ mod on {
                 AppInput::Mouse(mouse) | AppInput::Wheel(mouse) => {
                     let (x, y) = self.to_content_coords(mouse.x, mouse.y);
                     self.over_devtools_panel(x, y)
-                        || self.devtools_state.borrow().pointer_hold == PointerHold::Panel
+                        || self.devtools_state.borrow().pointer_hold.is_panel()
                 }
                 AppInput::Key(_) | AppInput::Text | AppInput::Paste => self.focus_in_devtools(),
             };
@@ -605,12 +648,13 @@ mod on {
             let continues = matches!(&input, AppInput::Mouse(mouse)
                 if matches!(mouse.kind, MouseKind::Drag(_) | MouseKind::Up(_)))
                 && self.devtools_state.borrow().inspector.trace.is_some();
-            let trace = InputTrace::start(event, target);
+            let id = TraceId::default();
+            let trace = InputTrace::start(&id, event, target);
             Some(PendingTrace {
                 binding,
                 messages_before: self.messages_queued_through(),
                 continues,
-                _scope: TraceScope::enter(trace.id),
+                _scope: TraceScope::enter(id),
                 trace,
             })
         }
@@ -757,10 +801,10 @@ mod on {
             let origin = origin?;
             let state = self.devtools_state.borrow();
             let trace = state.inspector.trace.as_ref()?;
-            (trace.id == origin.id).then(|| TracedUpdate {
-                origin,
+            trace.is_of(&origin.id).then(|| TracedUpdate {
                 began: Instant::now(),
-                _scope: TraceScope::enter(origin.id),
+                _scope: TraceScope::enter(origin.id.clone()),
+                origin,
             })
         }
 
@@ -820,8 +864,8 @@ mod on {
 #[cfg(not(feature = "devtools"))]
 mod off {
     use super::AppInput;
-    use crate::app::runner::AppRunner;
     use crate::app::runner::key_dispatch::KeyHandler;
+    use crate::app::runner::{AppRunner, DirtyTracker};
     use crate::core::component::Component;
     use crate::core::event::{KeyEvent, MouseEvent};
     use crate::core::node::NodeId;
@@ -837,7 +881,7 @@ mod off {
             false
         }
 
-        pub(crate) fn pick_key(&mut self, _key: &KeyEvent) -> bool {
+        pub(crate) fn pick_key(&mut self, _key: &KeyEvent, _dirty: &mut DirtyTracker) -> bool {
             false
         }
 
@@ -1273,10 +1317,10 @@ mod tests {
         assert_eq!(trace["finished"], true);
         let steps: Vec<_> = trace["steps"].as_array().unwrap().iter().collect();
         let steps: Vec<_> = steps.iter().map(|step| step["step"].as_str()).collect();
-        let expected = [
-            "dispatch", "update", "layout", "command", "update", "layout",
-        ];
-        assert_eq!(steps, expected.map(Some));
+        // A command that answers at once shares its frame with the click.
+        assert_eq!(steps.first(), Some(&Some("dispatch")));
+        assert_eq!(steps.last(), Some(&Some("layout")));
+        assert!(steps.contains(&Some("command")), "{trace}");
 
         // A command that takes longer than the request is reported as it stands.
         let slow = ask(
@@ -1285,9 +1329,82 @@ mod tests {
             Duration::from_millis(150),
         );
         assert_eq!(slow["finished"], false);
+        // It does not hold up what another input led to.
+        let other = ask(&mut backend, "trace click:30,5", time);
+        assert_eq!(other["finished"], true, "{other}");
         saved.wait();
 
         assert!(!backend.runner.devtools_state.borrow().visible);
         assert_eq!(backend.runner.devtools_state.borrow().inspector.trace, None);
+    }
+
+    #[test]
+    fn a_press_and_its_release_go_to_the_same_side_when_choosing_begins_or_ends() {
+        let (mut backend, heard) = users();
+        backend.dispatch(Msg::Close).unwrap();
+        backend.advance(Duration::from_secs(1));
+        backend.render();
+        heard.borrow_mut().clear();
+        let left = MouseButton::Left;
+        let save = backend.rect_of_key(&"save".into()).unwrap();
+        let (x, y) = (save.x as u16 + 1, save.y as u16);
+
+        // Pressed in the app before choosing began: the release follows it there.
+        backend
+            .send_mouse(mouse(MouseKind::Down(left), x, y))
+            .unwrap();
+        // Opening the panel keeps the widgets, or there would be no button left to click.
+        backend.send_key(inspect_key()).unwrap();
+        heard.borrow_mut().clear();
+        backend
+            .send_mouse(mouse(MouseKind::Up(left), x, y))
+            .unwrap();
+        assert_eq!(heard.borrow().as_slice(), ["Save"]);
+        backend.runner.core.component.saved.wait();
+        assert!(backend.runner.picking());
+        heard.borrow_mut().clear();
+
+        // Pressed to choose: a wheel tick in between does not hand the release to the app.
+        backend
+            .send_mouse(mouse(MouseKind::Down(left), x, y))
+            .unwrap();
+        backend
+            .send_mouse(mouse(MouseKind::ScrollDown, x, y))
+            .unwrap();
+        assert!(
+            backend
+                .runner
+                .devtools_state
+                .borrow()
+                .inspector
+                .holds_pointer
+                .is_some()
+        );
+        backend
+            .send_mouse(mouse(MouseKind::Up(left), x, y))
+            .unwrap();
+        assert!(!heard.borrow().iter().any(|msg| msg == "Save"));
+        let held = backend
+            .runner
+            .devtools_state
+            .borrow()
+            .inspector
+            .holds_pointer;
+        assert_eq!(held, None);
+
+        // The keys that leave DevTools are its own, release included.
+        backend.send_key(inspect_key()).unwrap();
+        heard.borrow_mut().clear();
+        let hide = KeyEvent::new(KeyCode::F(12), KeyMods::NONE);
+        backend.send_key(hide).unwrap();
+        assert!(!backend.runner.devtools_state.borrow().visible);
+        let mut release = hide;
+        release.kind = crate::core::event::KeyEventKind::Release;
+        assert!(
+            backend
+                .runner
+                .pick_key(&release, &mut crate::app::runner::DirtyTracker::default())
+        );
+        assert_eq!(heard.borrow().as_slice(), [] as [String; 0]);
     }
 }

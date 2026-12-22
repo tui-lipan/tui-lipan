@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use crate::core::event::{KeyCode, KeyEvent};
+use crate::core::event::{KeyCode, KeyEvent, MouseButton};
 use crate::style::Rect;
 
 use super::trace::InputTrace;
@@ -58,9 +58,9 @@ pub(crate) struct Inspector {
     /// A control client follows input with the tab closed.
     pub(crate) followed_by_client: bool,
     /// The button press that chose the cell: its drag and release are not the app's either.
-    pub(crate) holds_pointer: bool,
-    /// The key press that ended picking, until it is released.
-    pub(crate) held_key: Option<KeyCode>,
+    pub(crate) holds_pointer: Option<MouseButton>,
+    /// The keys pressed while picking, until they are released: the app never saw the press.
+    pub(crate) held_keys: Vec<KeyCode>,
     /// Rows the trace has been given. A longer trace takes more, but a shorter one gives none back:
     /// the panel would jump with every input.
     trace_rows: Cell<u16>,

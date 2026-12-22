@@ -1092,6 +1092,16 @@ impl<C: Component> AppRunner<C> {
     pub(crate) fn apply_pointer_leave(&mut self, dirty: &mut super::DirtyTracker) {
         self.forget_scroll(dirty);
         self.discrete_scroll_left.clear();
+        // Its release may never be reported.
+        #[cfg(feature = "devtools")]
+        {
+            use crate::devtools::state::PointerHold;
+            let hold = &mut self.devtools_state.borrow_mut().pointer_hold;
+            if *hold == PointerHold::App {
+                *hold = PointerHold::Nobody;
+                self.devtools_panel_stale = true;
+            }
+        }
         let overlays = std::rc::Rc::clone(&self.core.overlay_manager);
         let hover_dirty = mouse::release_pointer_hover(
             &mut self.mouse,

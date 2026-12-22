@@ -108,14 +108,17 @@ impl Highlight {
             .bg(to_cell_color(MARK))
             .add_modifier(Modifier::BOLD);
         let tag = BufferRect::new(left, row as u16, width, 1);
-        for x in tag.left()..tag.right() {
-            if let Some(cell) = buffer.cell_mut((x, tag.y)) {
-                cell.reset();
-            }
-        }
+        let mut painted = Buffer::empty(tag);
         Paragraph::new(label.to_string())
             .style(style)
-            .render(tag, buffer);
+            .render(tag, &mut painted);
+        for x in tag.left().max(region.left())..tag.right().min(region.right()) {
+            if let (Some(cell), Some(tagged)) =
+                (buffer.cell_mut((x, tag.y)), painted.cell((x, tag.y)))
+            {
+                *cell = tagged.clone();
+            }
+        }
     }
 }
 

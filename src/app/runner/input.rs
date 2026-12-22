@@ -97,7 +97,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Dispatch a key. An unconsumed key can still update a component.
     pub(crate) fn press_key(&mut self, key: KeyEvent, dirty: &mut DirtyTracker) -> KeyPress {
-        if self.pick_key(&key) {
+        if self.pick_key(&key, dirty) {
             return KeyPress {
                 handled: true,
                 component_update: false,

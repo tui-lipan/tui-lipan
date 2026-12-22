@@ -1097,7 +1097,7 @@ impl<C: Component> AppRunner<C> {
         if graphics_only {
             crate::core::terminal_metrics::update(|metrics| metrics.graphics_widened_normal += 1);
         }
-        let draw_duration = screen.draw_tree(self, DrawMode::PaintOnly)?;
+        let draw_duration = self.draw_whole_tree(screen, DrawMode::PaintOnly)?;
         #[cfg(feature = "devtools")]
         self.record_devtools_frame_metrics(
             DrawMode::PaintOnly,
@@ -1141,7 +1141,7 @@ impl<C: Component> AppRunner<C> {
             Err(row_damage::DamageRejection::NothingVisible) => Ok(()),
             Err(reason) => {
                 crate::debug::internal_log!("[tui-lipan] paint damage fallback: {reason:?}");
-                screen.draw_tree(self, DrawMode::PaintOnly)?;
+                self.draw_whole_tree(screen, DrawMode::PaintOnly)?;
                 Ok(())
             }
         }?;
@@ -1223,8 +1223,19 @@ impl<C: Component> AppRunner<C> {
         self.emit_terminal_focus_change();
         #[cfg(not(feature = "terminal"))]
         self.core.tree.refresh_live_texts();
-        self.painted_highlight.replace(self.highlight());
-        screen.draw_tree(self, draw_mode)
+        self.draw_whole_tree(screen, draw_mode)
+    }
+
+    /// Draw the tree and remember the highlight it was drawn with. Partial paints rely on it.
+    fn draw_whole_tree<S: Screen>(
+        &mut self,
+        screen: &mut S,
+        draw_mode: DrawMode,
+    ) -> Result<std::time::Duration> {
+        let highlight = self.highlight();
+        let took = screen.draw_tree(self, draw_mode)?;
+        self.painted_highlight.replace(highlight);
+        Ok(took)
     }
 
     /// Check that a partial paint left the retained frame as a full one would have.

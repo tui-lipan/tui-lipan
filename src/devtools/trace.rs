@@ -6,10 +6,8 @@
 //! on whichever thread they end up. Outside a scope nothing is tagged.
 
 use std::any::Any;
-use std::cell::Cell;
-use std::num::NonZeroU64;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::cell::RefCell;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use web_time::Instant;
@@ -17,19 +15,25 @@ use web_time::Instant;
 /// How many steps one trace keeps. A command that streams replies would add them forever.
 const STEP_CAP: usize = 24;
 
-/// Identity of one traced input, unique in the process: runtimes share the UI thread.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TraceId(NonZeroU64);
+/// Held by everything one traced input led to that is not over: the scopes handling it, its
+/// commands and the messages on their way.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TraceId(Arc<()>);
 
-impl TraceId {
-    fn next() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        Self(NonZeroU64::new(NEXT.fetch_add(1, Ordering::Relaxed)).unwrap_or(NonZeroU64::MIN))
+/// The trace's own end of a [`TraceId`], which keeps nothing going.
+#[derive(Clone, Debug)]
+struct Followed(Weak<()>);
+
+impl PartialEq for Followed {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
     }
 }
 
+impl Eq for Followed {}
+
 thread_local! {
-    static CURRENT: Cell<Option<TraceId>> = const { Cell::new(None) };
+    static CURRENT: RefCell<Option<TraceId>> = const { RefCell::new(None) };
 }
 
 /// Attributes messages and commands to a trace until dropped.
@@ -41,18 +45,18 @@ impl TraceScope {
     }
 
     pub(crate) fn is_active() -> bool {
-        CURRENT.get().is_some()
+        CURRENT.with_borrow(Option::is_some)
     }
 }
 
 impl Drop for TraceScope {
     fn drop(&mut self) {
-        CURRENT.set(self.0);
+        CURRENT.set(self.0.take());
     }
 }
 
 /// Where a command came from, kept by its link.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct CommandOrigin {
     id: TraceId,
     started: Instant,
@@ -60,14 +64,18 @@ pub(crate) struct CommandOrigin {
 
 impl CommandOrigin {
     pub(crate) fn current() -> Option<Self> {
-        CURRENT.get().map(|id| Self {
+        let id = CURRENT.with_borrow(Clone::clone)?;
+        Some(Self {
             id,
             started: Instant::now(),
         })
     }
 
-    pub(crate) fn tag(self, msg: Box<dyn Any + Send>) -> Box<dyn Any + Send> {
-        Box::new(TracedReply { origin: self, msg })
+    pub(crate) fn tag(&self, msg: Box<dyn Any + Send>) -> Box<dyn Any + Send> {
+        Box::new(TracedReply {
+            origin: self.clone(),
+            msg,
+        })
     }
 }
 
@@ -82,7 +90,7 @@ struct TracedReply {
 }
 
 /// What a message answers.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct MessageOrigin {
     pub(crate) id: TraceId,
     /// When the command that sent it started, for a message a command sent.
@@ -91,7 +99,7 @@ pub(crate) struct MessageOrigin {
 
 /// Tag a message sent on the UI thread with the input being handled.
 pub(crate) fn tag_message(msg: Box<dyn Any>) -> Box<dyn Any> {
-    match CURRENT.get() {
+    match CURRENT.with_borrow(Clone::clone) {
         Some(id) => Box::new(TracedMessage { id, msg }),
         None => msg,
     }
@@ -154,7 +162,7 @@ impl TraceStep {
 /// One input and what came of it. Holds names and times, never what was typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InputTrace {
-    pub(crate) id: TraceId,
+    id: Followed,
     pub(crate) event: String,
     /// The widget the event was routed to.
     pub(crate) target: Option<String>,
@@ -168,9 +176,9 @@ pub(crate) struct InputTrace {
 }
 
 impl InputTrace {
-    pub(crate) fn start(event: String, target: Option<String>) -> Self {
+    pub(crate) fn start(id: &TraceId, event: String, target: Option<String>) -> Self {
         Self {
-            id: TraceId::next(),
+            id: Followed(Arc::downgrade(&id.0)),
             event,
             target,
             handler: None,
@@ -179,6 +187,16 @@ impl InputTrace {
             started: Instant::now(),
             awaits_frame: false,
         }
+    }
+
+    pub(crate) fn is_of(&self, id: &TraceId) -> bool {
+        self.id.0.as_ptr() == Arc::as_ptr(&id.0)
+    }
+
+    /// Whether a command it started, or a message on its way, may still add to it.
+    #[cfg(all(feature = "ui-snapshot-json", any(unix, test)))]
+    pub(crate) fn goes_on(&self) -> bool {
+        self.id.0.strong_count() > 0
     }
 
     pub(crate) fn dispatched(&mut self, now: Instant, handler: Option<String>, dirty: bool) {
@@ -235,13 +253,23 @@ impl InputTrace {
             .unwrap_or_default()
     }
 
-    /// Time spent on nothing but a command's answer.
+    /// Time during which at least one command ran. Commands can run side by side, and one can
+    /// answer more than once.
     pub(crate) fn waited(&self) -> Duration {
-        self.steps
+        let mut commands: Vec<_> = self
+            .steps
             .iter()
             .filter(|step| matches!(step.kind, StepKind::Command(_)))
-            .map(|step| step.took)
-            .sum()
+            .map(|step| (step.at, step.end()))
+            .collect();
+        commands.sort_unstable();
+        let mut counted = Duration::ZERO;
+        let mut waited = Duration::ZERO;
+        for (start, end) in commands {
+            waited += end.saturating_sub(start.max(counted));
+            counted = counted.max(end);
+        }
+        waited
     }
 
     fn push_ending(&mut self, kind: StepKind, ended: Instant, took: Duration) {
@@ -270,5 +298,21 @@ impl InputTrace {
             took,
             count: 1,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_that_overlap_are_not_waited_for_twice() {
+        let mut trace = InputTrace::start(&TraceId::default(), "Enter".into(), None);
+        let at = |ms| trace.started + Duration::from_millis(ms);
+        let (start, replies) = (at(0), [at(20), at(40), at(60)]);
+        for reply in replies {
+            trace.updated(Arc::from("App"), Some(start), reply, reply, true);
+        }
+        assert_eq!(trace.waited(), Duration::from_millis(60));
     }
 }
