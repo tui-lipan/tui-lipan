@@ -2,6 +2,7 @@
 use tui_lipan::core::event::MouseKind;
 use tui_lipan::prelude::*;
 use tui_lipan::{AutomationOptions, AutomationSession, SemanticRole, TestBackend};
+use tui_lipan::{TablePageRequest, TablePages};
 
 struct Remote;
 

@@ -116,10 +116,7 @@ pub(crate) fn calc_list_window_with_heights(
         return (0, 0, false, false);
     }
 
-    if total <= max_display
-        && total <= max_display
-        && (0..total).map(&height).sum::<usize>() <= max_display
-    {
+    if total <= max_display && (0..total).map(&height).sum::<usize>() <= max_display {
         return (0, total, false, false);
     }
 

@@ -1,6 +1,7 @@
 //! A million rows from a slow source. Run with `cargo run --example table_pages`.
 use std::time::Duration;
 use tui_lipan::prelude::*;
+use tui_lipan::{TablePageRequest, TablePages};
 
 const TOTAL: usize = 1_000_000;
 
@@ -15,7 +16,7 @@ enum Msg {
     Load(TablePageRequest),
     Loaded(TablePageRequest, Vec<u64>),
     Select(TableRowEvent),
-    Sort(TableHeaderEvent),
+    Sort,
 }
 
 /// Stands in for a query such as `ORDER BY id LIMIT … OFFSET …`.
@@ -69,7 +70,7 @@ impl Component for Orders {
                 state.pages.insert(&request, TOTAL, rows);
             }
             Msg::Select(event) => state.selected = event.id,
-            Msg::Sort(_) => {
+            Msg::Sort => {
                 state.descending = !state.descending;
                 state.pages.reset(TOTAL);
                 if let Some(ItemId::Number(id)) = state.selected {
@@ -100,7 +101,7 @@ impl Component for Orders {
             .selected_id(state.selected.clone())
             .on_select_id(ctx.link().callback(Msg::Select))
             .sort(TableSort::new("id", direction))
-            .on_header_activate(ctx.link().callback(Msg::Sort))
+            .on_header_activate(ctx.link().callback(|_: TableHeaderEvent| Msg::Sort))
             .scrollbar(true)
             .key("orders");
         VStack::new()

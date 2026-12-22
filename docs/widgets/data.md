@@ -468,6 +468,8 @@ Keep a `TablePages` cache in component state to browse a collection that is too
 large to load. The table requests the rows in view plus one screen on each side.
 
 ```rust
+use tui_lipan::{TablePageRequest, TablePages};
+
 Table::new()
     .columns([TableColumn::new("id", "ID"), TableColumn::new("name", "Name")])
     .pages(&ctx.state.pages)
@@ -812,6 +814,23 @@ Everything else about the item is kept: `gutter`, `status`, and `prefix` stay co
 the indentation, and extra lines, `extra_line_indent`, and `primary_max_label_width` move right
 with the label so they keep lining up under it, including on numbered rows. Left label spinners
 render after the tree guides and arrow, keeping connectors aligned with adjacent rows.
+
+### Large trees
+
+A clone of a `TreeNode` shares its children. Keep built branches in component
+state, replace the ones that change and pass clones to the tree:
+
+```rust
+ctx.state.branches[changed] = build_branch(&data[changed]);
+```
+
+```rust
+Tree::forest(ctx.state.branches.iter().cloned())
+```
+
+An edit or toggle then rebuilds the rows of that branch and compares its
+siblings. Other branches keep their rows, whether open or closed. Trees with
+composed rows still build each visible row.
 
 ### Guides for composed rows
 
