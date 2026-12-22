@@ -93,14 +93,13 @@ pub(crate) fn reconcile_table(
             // An event can describe the viewport before this pass updates it.
             next.top_indicator = old.top_indicator;
             next.bottom_indicator = old.bottom_indicator;
-            // The application's own choice wins over a move that is still waiting.
+            // The application's own choice wins over a move that is still waiting. Following the
+            // move before that one is not such a choice.
             let moved =
                 old.controlled != next.controlled || old.grid.selected_id != next.grid.selected_id;
-            if let Some(awaited) = old
-                .awaiting
-                .take()
-                .filter(|awaited| !moved || awaited.previous == next.selected)
-            {
+            if let Some(awaited) = old.awaiting.take().filter(|awaited| {
+                !moved || (awaited.previous.is_some() && awaited.previous == next.selected)
+            }) {
                 next.resume_selection(awaited, rect, parent);
             }
         }

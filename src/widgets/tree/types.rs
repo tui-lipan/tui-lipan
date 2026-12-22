@@ -456,19 +456,25 @@ impl TreeNode {
         if !self.facts().ids {
             return None;
         }
-        let children: Vec<_> = self.children.iter().map(|c| c.disable(matches)).collect();
+        // Most branches have no match, so copy one only from its first match on.
+        let mut children: Option<Vec<Self>> = None;
+        for (index, node) in self.children.iter().enumerate() {
+            let changed = node.disable(matches);
+            if children.is_none() && changed.is_some() {
+                children = Some(self.children[..index].to_vec());
+            }
+            if let Some(children) = &mut children {
+                children.push(changed.unwrap_or_else(|| node.clone()));
+            }
+        }
         let hit = !self.item.disabled && self.item.id.as_ref().is_some_and(matches);
-        if !hit && children.iter().all(Option::is_none) {
+        if !hit && children.is_none() {
             return None;
         }
         let mut out = self.clone();
         out.item.disabled |= hit;
-        if children.iter().any(Option::is_some) {
-            out.children = children
-                .into_iter()
-                .zip(self.children.iter())
-                .map(|(changed, node)| changed.unwrap_or_else(|| node.clone()))
-                .collect();
+        if let Some(children) = children {
+            out.children = children.into_iter().collect();
         }
         Some(out)
     }

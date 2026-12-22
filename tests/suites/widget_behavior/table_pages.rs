@@ -367,6 +367,26 @@ fn a_selection_made_by_the_app_wins_over_a_waiting_move() {
     answer_all(&mut b);
     assert!(b.state().selected.is_empty());
     assert_eq!(b.state().row, Some(5usize.into()));
+
+    // Also when neither the old nor the new choice is loaded.
+    let mut b = mount(1_000);
+    b.state_mut().row = None;
+    send(&mut b, Msg::Render);
+    press(&mut b, KeyCode::End);
+    send(&mut b, Msg::Choose(500));
+    answer_all(&mut b);
+    assert!(b.state().selected.is_empty());
+    assert_eq!(b.state().row, Some(500usize.into()));
+
+    // Following an earlier key is not a choice of its own.
+    let mut b = mount(1_000);
+    for code in [KeyCode::Down, KeyCode::End] {
+        b.send_key(KeyEvent::new(code, KeyMods::NONE)).unwrap();
+    }
+    b.pump().unwrap();
+    b.render();
+    answer_all(&mut b);
+    assert_eq!(b.state().selected, [1, 999]);
 }
 
 #[test]
