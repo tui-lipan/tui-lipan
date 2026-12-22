@@ -1813,7 +1813,7 @@ export. The reader enforces traversal and restoration deadlines and bounds retai
 The Native parser and grid live in [lipan-vt](https://github.com/tui-lipan/lipan-vt).
 Use it directly when you already own the byte stream and need a headless
 emulator. A standalone application needs no tui-lipan, PTY backend, Zig
-or other emulator. Add `lipan-vt = "0.2.1"` to your Cargo dependencies.
+or other emulator. Add `lipan-vt = "0.3"` to your Cargo dependencies.
 
 ```rust
 use lipan_vt::Terminal;

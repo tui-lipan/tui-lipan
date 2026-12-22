@@ -16,7 +16,7 @@ use engine::{
     AnchorKind, CellAttrs, CellColor, CellRead, CursorAnchor, EngineAnchor, EngineConfig,
     EngineCursorShape, EngineCursorStyle, EngineObserver, GridPoint, GridStep, LinkRead, ModeFlags,
     NamedColor, NativeEngine, PromptAnchor as ActivePromptMark, ResizeRequest, RowRead,
-    SGR_PIXELS_MOUSE, TerminalEngine, TrackedPoint,
+    SGR_PIXELS_MOUSE, TrackedPoint,
 };
 
 use super::events::{MouseEncoding, MouseMode, MouseModeState, terminal_selection_text_with};
@@ -3970,8 +3970,6 @@ struct SemanticAnchor {
     pointer_response: Option<Vec<u8>>,
     /// Reply to XTVERSION.
     xtversion_response: Option<Vec<u8>>,
-    /// Replies the shared parser made, such as `DECRPM` for a mouse tracking mode.
-    ordered_replies: Vec<Vec<u8>>,
     /// The command phase changed: record marks for the semantic events before this count.
     marks_until: Option<usize>,
 }
@@ -4082,16 +4080,8 @@ impl EngineObserver for FeedObserver<'_> {
         self.semantic.alternate_screen(active);
     }
 
-    fn ordered_reply(&mut self, reply: Vec<u8>) {
-        self.semantic.ordered_reply(reply);
-    }
-
-    fn wants_anchor(&self) -> bool {
-        self.semantic.wants_cursor() || self.semantic.wants_order()
-    }
-
     fn take_anchor(&mut self) -> Option<SemanticAnchor> {
-        if !self.wants_anchor() {
+        if !self.semantic.wants_cursor() && !self.semantic.wants_order() {
             return None;
         }
         let xtversion = self.semantic.take_xtversion_query() && self.xtversion_enabled;
@@ -4105,7 +4095,6 @@ impl EngineObserver for FeedObserver<'_> {
             boundary: self.semantic.take_prompt_boundary(),
             pointer_response: self.semantic.pointer.response.take(),
             xtversion_response: xtversion.then(|| xtversion_response(self.identity)),
-            ordered_replies: self.semantic.take_ordered_replies(),
             marks_until,
         })
     }
@@ -4125,7 +4114,6 @@ impl EngineObserver for FeedObserver<'_> {
         }
         self.responses.extend(anchor.pointer_response);
         self.responses.extend(anchor.xtversion_response);
-        self.responses.extend(anchor.ordered_replies);
         if let (Some(until), Some(cursor)) = (anchor.marks_until, cursor) {
             self.record_semantic_marks_until(until, cursor);
         }
@@ -4278,7 +4266,7 @@ fn renderable_content_lines(
     // Keep the handle alive while comparing URI addresses. An OSC 8 link
     // can cover thousands of cells across several rows. Compare the bytes
     // only when the engine changes allocations, even within a single span.
-    let mut last_link: Option<<NativeEngine as TerminalEngine>::Link> = None;
+    let mut last_link: Option<Rc<str>> = None;
     let mut hyperlinks: Vec<TerminalHyperlink> = Vec::new();
     let mut underlines: Vec<TerminalUnderline> = Vec::new();
     let mut run_text = String::with_capacity(usize::from(cols));
