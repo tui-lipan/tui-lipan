@@ -548,10 +548,14 @@ struct Harness {
 }
 
 fn build(cfg: PaneCfg, setup: &[u8]) -> Harness {
+    build_at(cfg, setup, viewport())
+}
+
+fn build_at(cfg: PaneCfg, setup: &[u8], size: Rect) -> Harness {
     let columns = if cfg.side_by_side || cfg.frame_beside {
-        COLS / 2
+        size.w / 2
     } else {
-        COLS
+        size.w
     };
     let screen = Rc::new(RefCell::new(TerminalScreen::new(
         cfg.grid_rows(),
@@ -590,7 +594,7 @@ fn build(cfg: PaneCfg, setup: &[u8]) -> Harness {
     runner.core = RuntimeCore::new_test_with_clock(
         component(),
         (),
-        viewport(),
+        size,
         Theme::default(),
         SurfaceMode::Fullscreen,
         Rc::new(StdCell::new(false)),
@@ -608,7 +612,7 @@ fn build(cfg: PaneCfg, setup: &[u8]) -> Harness {
         runner.devtools_state.borrow_mut().set_active_tab(1);
         runner.install_devtools_overlay();
     }
-    runner.core.render_element(viewport(), None, None, None);
+    runner.core.render_element(size, None, None, None);
     runner.core.tree.refresh_live_terminals();
     // The first reconcile fills the node straight from the live snapshot and marks it current
     // without taking damage, so the accumulator still holds everything the setup wrote - starting
@@ -641,7 +645,7 @@ fn build(cfg: PaneCfg, setup: &[u8]) -> Harness {
     }
 
     let mut term =
-        Terminal::new(TestBackend::new(COLS, ROWS)).expect("test terminal should initialize");
+        Terminal::new(TestBackend::new(size.w, size.h)).expect("test terminal should initialize");
     let (retained, caret) = full_paint(&runner, &mut term);
     runner.presentation.frame = Some(retained.clone().into());
     runner.recorded_caret = caret;
@@ -4247,3 +4251,5 @@ fn a_partial_paint_keeps_a_host_s_images_where_they_show() {
     assert!(harness.runner.images.take_deferred());
     assert_eq!(harness.runner.presentation.scene_for_test().0, partial);
 }
+
+mod profile;

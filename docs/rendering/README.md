@@ -22,6 +22,8 @@ Unicode label through a recycled row and a styled log through four terminal
 panes. They include raw timings and instructions for repeating the comparison.
 The [follow-up](experiments/qualification.md) measures downstream ASCII,
 changing log lines and prompt edits, and explains how we bound pane damage.
+The [pane profile](experiments/pane-damage.md) counts cell comparisons
+and times planning, painting and changed-column discovery separately.
 
 ## Experiment logs
 
