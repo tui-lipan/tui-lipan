@@ -389,6 +389,8 @@ pub fn reconcile_document_view(
             dv_node.code_block_padding.hash(&mut h);
             dv_node.code_block_header.hash(&mut h);
             dv_node.code_block_inset.hash(&mut h);
+            #[cfg(all(feature = "markdown", feature = "diff-view"))]
+            (dv_node.diff_block_mode, dv_node.diff_block_line_numbers).hash(&mut h);
             h.finish()
         };
         Some(VisualCacheKey {

@@ -324,7 +324,7 @@ fn document_view_copy_emits_mermaid_source_once_for_visual_diagram_rows() {
                     .visual_cache
                     .lines
                     .iter()
-                    .filter(|line| matches!(line.kind, VisualLineKind::DiagramRow { .. }))
+                    .filter(|line| matches!(line.kind, VisualLineKind::SourceBlockRow { .. }))
                     .count();
                 assert!(diagram_rows > 1);
                 document_view_selected_text_from_node(
@@ -798,4 +798,62 @@ fn find_junction_splitter_click_coordinate_does_not_overflow_i16() {
     assert!(
         super::find_junction_splitter(&tree, primary, Orientation::Vertical, 40_000, 0).is_none()
     );
+}
+
+#[cfg(all(feature = "markdown", feature = "diff-view"))]
+#[test]
+fn markdown_diff_blocks_copy_original_patch_once_across_wrapped_rows() {
+    use crate::widgets::DiffViewMode;
+    const PATCH: &str = "--- a/ui.rs\n+++ b/ui.rs\n@@ -42 +53 @@\n-let text = \"Hello, world!\";\n+let text = \"Hello, 世界 and everyone!\";";
+    struct Patch(DiffViewMode);
+    impl Component for Patch {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> crate::core::element::Element {
+            DocumentView::new(format!("Before\n\n```diff\n{PATCH}\n```\n\nAfter"))
+                .markdown()
+                .diff_blocks(self.0)
+                .code_block_padding(crate::widgets::CodeBlockPadding::HalfBlock)
+                .wrap(true)
+                .border(false)
+                .into()
+        }
+    }
+    for mode in [DiffViewMode::Unified, DiffViewMode::Split] {
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 36,
+            h: 25,
+        };
+        let mut runtime = RuntimeCore::new_test(
+            Patch(mode),
+            (),
+            viewport,
+            Theme::default(),
+            SurfaceMode::Fullscreen,
+            Rc::new(Cell::new(false)),
+        );
+        runtime.init();
+        runtime.render_element(viewport, None, None, None);
+        let copied = runtime
+            .tree
+            .iter()
+            .find_map(|node| match &node.kind {
+                NodeKind::DocumentView(doc) => document_view_selected_text_from_node(
+                    doc,
+                    0,
+                    doc.visual_cache.flat_text.len(),
+                    false,
+                ),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(copied, format!("Before\n\n{PATCH}\n\nAfter"), "{mode:?}");
+    }
 }

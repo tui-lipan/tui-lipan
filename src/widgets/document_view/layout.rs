@@ -492,6 +492,8 @@ fn document_measure_base_key(dv: &DocumentView) -> u64 {
     dv.code_block_padding.hash(&mut h);
     dv.code_block_header.hash(&mut h);
     dv.code_block_inset.hash(&mut h);
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    (dv.diff_block_mode, dv.diff_block_line_numbers).hash(&mut h);
 
     h.finish()
 }
@@ -980,6 +982,8 @@ mod tests {
                 code_block_padding: dv.code_block_padding,
                 code_block_header: dv.code_block_header,
                 code_block_inset: dv.code_block_inset,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -1035,6 +1039,8 @@ mod tests {
                 code_block_padding: dv.code_block_padding,
                 code_block_header: dv.code_block_header,
                 code_block_inset: dv.code_block_inset,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,

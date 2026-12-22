@@ -8,6 +8,8 @@
 //! than just applying syntax highlighting.
 
 pub mod diagram;
+#[cfg(all(feature = "markdown", feature = "diff-view"))]
+mod diff_blocks;
 mod format;
 pub(crate) mod media;
 pub use media::{DocumentImage, DocumentImageResolver};
@@ -240,6 +242,10 @@ pub struct DocumentView {
     /// Blank columns between a code block's edge and its code.
     /// Default: `1`.
     pub code_block_inset: u16,
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    pub(crate) diff_block_mode: Option<crate::widgets::DiffViewMode>,
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    pub(crate) diff_block_line_numbers: bool,
 
     // ── Styling ──────────────────────────────────────────────────────────
     /// Base text style.
@@ -415,6 +421,10 @@ impl Default for DocumentView {
             code_block_padding: CodeBlockPadding::None,
             code_block_header: CodeBlockHeader::None,
             code_block_inset: 1,
+            #[cfg(all(feature = "markdown", feature = "diff-view"))]
+            diff_block_mode: None,
+            #[cfg(all(feature = "markdown", feature = "diff-view"))]
+            diff_block_line_numbers: true,
             style: Style::default(),
             hover_style: StyleSlot::Inherit,
             focus_style: StyleSlot::Inherit,
@@ -1154,6 +1164,24 @@ impl DocumentView {
         self
     }
 
+    /// Render complete Markdown `diff` and `patch` fences with DiffView's
+    /// alignment, syntax and word highlighting. Use with [`Self::markdown`].
+    /// The default, unfinished fences and malformed patches retain ordinary
+    /// code-block rendering. Split blocks copy as a single unified patch.
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    pub fn diff_blocks(mut self, mode: crate::widgets::DiffViewMode) -> Self {
+        self.diff_block_mode = Some(mode);
+        self
+    }
+
+    /// Show file line numbers inside [`Self::diff_blocks`] (default: true).
+    /// Independent of the outer document's line numbers.
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    pub fn diff_block_line_numbers(mut self, show: bool) -> Self {
+        self.diff_block_line_numbers = show;
+        self
+    }
+
     /// Toggle Mermaid diagram rendering on the active [`MarkdownFormatter`].
     ///
     /// Defaults to `true` via `.markdown()` / `.markdown_spacing(...)`. Set to
@@ -1248,6 +1276,8 @@ impl crate::layout::hash::LayoutHash for DocumentView {
         self.code_block_padding.hash(hasher);
         self.code_block_header.hash(hasher);
         self.code_block_inset.hash(hasher);
+        #[cfg(all(feature = "markdown", feature = "diff-view"))]
+        (self.diff_block_mode, self.diff_block_line_numbers).hash(hasher);
 
         Some(())
     }

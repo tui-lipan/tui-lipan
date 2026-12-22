@@ -167,6 +167,8 @@ display content differs from source text.
 | `code_block_padding` | `CodeBlockPadding` | Vertical padding around fenced code blocks (`None` default, `HalfBlock`, `Full`) |
 | `code_block_inset` | `u16` | Blank columns between a code block's edge and its code (default `1`) |
 | `code_block_header` | `CodeBlockHeader` | Language header row at top of fenced code blocks (`None` default, `Label`, `Icon`, `IconAndLabel`) |
+| `diff_blocks` | `DiffViewMode` | Opt into unified or split rendering for fenced patches (requires `markdown` and `diff-view`) |
+| `diff_block_line_numbers` | `bool` | Show source coordinates from patch hunks inside enhanced diff blocks (default `true`) |
 | `tooltips` | `TooltipConfig` | Hover tooltips for parts that hide information: an icon-only header names its language, a link shows its URL |
 | `scroll_offset` | `usize` | Controlled vertical scroll offset |
 | `scroll_to_source_line` | `usize` | Scroll-sync target source line |
@@ -464,11 +466,41 @@ let preview = DocumentView::new("```rust\nfn main() {}\n```")
     .code_syntax_strategy(LipanSyntax::default());
 ```
 
-Fences tagged `diff` or `patch` use the document's diff palette.
-
 For broad grammar coverage, enable `syntax-extra` in addition to
 `syntax-syntect`. It supplies the bat-curated syntax set, including TOML,
 TypeScript/TSX, Dockerfile, Vue, Zig, and Terraform.
+
+### Fenced patches
+
+By default, `diff` and `patch` fences use the document's diff palette for
+line coloring. With `markdown` and `diff-view` enabled, opt into DiffView's
+word highlights, source line numbers and side-by-side alignment.
+
+```rust features=markdown,diff-view
+use tui_lipan::{DiffViewMode, DocumentView};
+
+let patch = "```diff\n--- a/retry.rs\n+++ b/retry.rs\n@@ -42 +42 @@\n-let n = 3;\n+let n = 5;\n```";
+let preview = DocumentView::new(patch)
+    .markdown()
+    .diff_blocks(DiffViewMode::Split)
+    .wrap(true);
+```
+
+Use `DiffViewMode::Unified` for one column. Split blocks also switch to one
+column when fewer than 24 columns are available inside the insets. Both
+layouts scroll with the surrounding document. Unified text is selectable
+by character. A split block selects and copies as one original unified
+patch, without gutters, visual wraps or the divider.
+
+File headers (`---` and `+++`) supply the extension for the configured code
+syntax strategy. Hunk headers (`@@`) supply line numbers. Call
+`.diff_block_line_numbers(false)` to hide them independently of document
+line numbers. Headerless change fragments can still show word highlights.
+Unclosed fences, malformed hunks and unsupported patch formats keep their
+ordinary code-block presentation, including while Markdown streams in.
+
+Run `cargo snap sketches --features markdown,diff-view,syntax-lipan -- diff-blocks`
+to compare both layouts.
 
 ---
 

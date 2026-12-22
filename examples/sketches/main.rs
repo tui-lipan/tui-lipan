@@ -29,6 +29,8 @@
 //! as a single example, so new sketches never touch build config.
 
 mod code_blocks;
+#[cfg(all(feature = "markdown", feature = "diff-view"))]
+mod diff_blocks;
 mod login;
 mod search_palette_items;
 
@@ -40,6 +42,8 @@ type SketchFn = fn() -> Result<()>;
 /// Every sketch that can be run by name.
 const SKETCHES: &[(&str, SketchFn)] = &[
     ("code-blocks", code_blocks::sketch),
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    ("diff-blocks", diff_blocks::sketch),
     ("login", login::sketch),
     ("search-palette-items", search_palette_items::sketch),
 ];

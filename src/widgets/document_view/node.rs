@@ -94,8 +94,10 @@ pub(crate) enum VisualLineKind {
         block_style: Style,
         /// Leading container indentation (e.g. list nesting) painted with canvas background.
         indent_cols: u16,
-        /// Blank code-background columns before the code (0 in one-column viewports).
+        /// Code-background columns before the code, including any file number.
         left_inset: u16,
+        /// Optional file number painted within the render-only left inset.
+        number: Option<Box<Span>>,
         /// Target background rectangle width in columns (starting after `indent_cols`).
         rect_width: u16,
     },
@@ -108,11 +110,11 @@ pub(crate) enum VisualLineKind {
         left_inset: u16,
         rect_width: u16,
     },
-    /// A rendered row from a parsed Mermaid diagram.
-    DiagramRow {
+    /// A diagram or split patch whose visual rows share one selectable source.
+    SourceBlockRow {
         spans: Vec<Span>,
-        /// Original Mermaid source. Each visual row maps to the same source span so
-        /// row-granular hit testing can select the whole diagram; copy extraction
+        /// Original source. Each visual row maps to the same source span so
+        /// row-granular hit testing can select the whole block; copy extraction
         /// de-duplicates continuation rows.
         source_text: Option<Arc<str>>,
     },
@@ -280,7 +282,7 @@ impl VisualLineKind {
 impl VisualCache {
     /// Byte offset of the `\n` that follows visual row `index` in `flat_text`.
     ///
-    /// `None` for rows that add no newline: previews, code-block chrome, diagram rows
+    /// `None` for rows that add no newline: previews, code-block chrome, source block rows
     /// continued on the next row, and the final content row.
     pub(crate) fn newline_after(&self, index: usize) -> Option<usize> {
         let line = self.lines.get(index)?;
@@ -376,6 +378,10 @@ pub(crate) struct DocumentViewNode {
     pub code_block_padding: CodeBlockPadding,
     pub code_block_header: CodeBlockHeader,
     pub code_block_inset: u16,
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    pub diff_block_mode: Option<crate::widgets::DiffViewMode>,
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    pub diff_block_line_numbers: bool,
 
     // ── Styling ──────────────────────────────────────────────────────────
     pub style: Style,
@@ -968,6 +974,10 @@ impl From<DocumentView> for DocumentViewNode {
             code_block_padding: dv.code_block_padding,
             code_block_header: dv.code_block_header,
             code_block_inset: dv.code_block_inset,
+            #[cfg(all(feature = "markdown", feature = "diff-view"))]
+            diff_block_mode: dv.diff_block_mode,
+            #[cfg(all(feature = "markdown", feature = "diff-view"))]
+            diff_block_line_numbers: dv.diff_block_line_numbers,
             style: dv.style,
             line_number_style: dv.line_number_style,
             hover_style: dv.hover_style,
@@ -1071,6 +1081,8 @@ pub(crate) struct DocumentFlattenCtx<'a> {
     pub code_block_padding: CodeBlockPadding,
     pub code_block_header: CodeBlockHeader,
     pub code_block_inset: u16,
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    pub(super) diff_blocks: Option<super::diff_blocks::Fences<'a>>,
     pub doc_styles: &'a DocumentStyles,
     #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
     pub code_strategy: Option<&'a dyn crate::widgets::TextAreaColorStrategy>,
@@ -1246,7 +1258,7 @@ fn merge_visual_line_spans(line: &mut DocumentVisualLine) {
         VisualLineKind::Text { spans, .. }
         | VisualLineKind::BlockQuoteLine { spans, .. }
         | VisualLineKind::CodeLine { spans, .. }
-        | VisualLineKind::DiagramRow { spans, .. }
+        | VisualLineKind::SourceBlockRow { spans, .. }
         | VisualLineKind::CodeBlockChrome {
             kind: CodeBlockChromeKind::Header { spans, .. },
             ..
@@ -1376,6 +1388,8 @@ fn flatten_block(
                     code_block_header: ctx.code_block_header,
                     code_block_inset: ctx.code_block_inset,
                     doc_styles,
+                    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                    diff_blocks: ctx.diff_blocks.as_ref(),
                     base_indent_cols: accum.base_indent_cols,
                     #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                     code_strategy,
@@ -1759,6 +1773,8 @@ fn flatten_table(
 }
 
 struct CodeFlattenCtx<'a> {
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    diff_blocks: Option<&'a super::diff_blocks::Fences<'a>>,
     inner_w: u16,
     wrap: bool,
     code_block_width: Length,
@@ -1963,52 +1979,80 @@ fn flatten_code_block(
         .as_ref()
         .map_or(0, |(spans, _)| span_width(spans));
 
-    let mut rendered_rows: Vec<(Vec<Span>, Style, usize)> = Vec::with_capacity(raw_lines.len());
-    let mut actual_max_content_w = header_content_w;
+    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+    let diff = ctx
+        .diff_blocks
+        .as_ref()
+        .filter(|_| is_diff)
+        .and_then(|fences| {
+            fences.layout(
+                cb,
+                if matches!(ctx.code_block_width, Length::Auto) {
+                    available_w
+                } else {
+                    target_rect_w
+                },
+                left_inset,
+                right_inset,
+                ctx.base_indent_cols,
+            )
+        });
+    #[cfg(not(all(feature = "markdown", feature = "diff-view")))]
+    let diff: Option<(Vec<DocumentVisualLine>, u16)> = None;
+    let mut rendered_rows = Vec::new();
+    let rect_width = if let Some((_, width)) = &diff {
+        *max_w = (*max_w).max(ctx.base_indent_cols.saturating_add(*width));
+        *width
+    } else {
+        rendered_rows.reserve(raw_lines.len());
+        let mut actual_max_content_w = header_content_w;
 
-    for (spans, block_style, source_line) in raw_lines {
-        let code_w = span_width(&spans);
-        if ctx.wrap && code_w > wrap_budget {
-            for wrapped in crate::utils::text::wrap_preformatted_spans_for_budgets(
-                &spans,
-                wrap_budget,
-                wrap_budget,
-            ) {
-                actual_max_content_w = actual_max_content_w.max(span_width(&wrapped));
-                rendered_rows.push((wrapped, block_style, source_line));
-            }
-        } else {
-            actual_max_content_w = actual_max_content_w.max(code_w);
-            rendered_rows.push((spans, block_style, source_line));
-        }
-    }
-
-    let content_rect_w = actual_max_content_w.saturating_add(h_insets);
-    let rect_width = match ctx.code_block_width {
-        Length::Auto => {
-            if ctx.wrap {
-                content_rect_w.min(available_w)
+        for (spans, block_style, source_line) in raw_lines {
+            let code_w = span_width(&spans);
+            if ctx.wrap && code_w > wrap_budget {
+                for wrapped in crate::utils::text::wrap_preformatted_spans_for_budgets(
+                    &spans,
+                    wrap_budget,
+                    wrap_budget,
+                ) {
+                    actual_max_content_w = actual_max_content_w.max(span_width(&wrapped));
+                    rendered_rows.push((wrapped, block_style, source_line));
+                }
             } else {
-                content_rect_w
+                actual_max_content_w = actual_max_content_w.max(code_w);
+                rendered_rows.push((spans, block_style, source_line));
             }
         }
-        // A wide glyph can exceed a one-column budget; grow so it stays inside.
-        _ => target_rect_w.max(actual_max_content_w.saturating_add(left_inset)),
-    };
 
-    let reported_w = match ctx.code_block_width {
-        Length::Flex(_) => ctx.base_indent_cols.saturating_add(content_rect_w),
-        _ => ctx
-            .base_indent_cols
-            .saturating_add(rect_width.max(content_rect_w)),
-    };
-    *max_w = (*max_w).max(reported_w);
+        let content_rect_w = actual_max_content_w.saturating_add(h_insets);
+        let rect_width = match ctx.code_block_width {
+            Length::Auto => {
+                if ctx.wrap {
+                    content_rect_w.min(available_w)
+                } else {
+                    content_rect_w
+                }
+            }
+            // A wide glyph can exceed a one-column budget; grow so it stays inside.
+            _ => target_rect_w.max(actual_max_content_w.saturating_add(left_inset)),
+        };
 
+        let reported_w = match ctx.code_block_width {
+            Length::Flex(_) => ctx.base_indent_cols.saturating_add(content_rect_w),
+            _ => ctx
+                .base_indent_cols
+                .saturating_add(rect_width.max(content_rect_w)),
+        };
+
+        *max_w = (*max_w).max(reported_w);
+        rect_width
+    };
     let first_source_line = cb.source_line_start;
-    let last_source_line = rendered_rows
-        .last()
-        .map_or(first_source_line, |(_, _, line)| *line);
-
+    let last_source_line = diff
+        .as_ref()
+        .and_then(|(rows, _)| rows.last().map(|line| line.source_line))
+        .or_else(|| rendered_rows.last().map(|(_, _, line)| *line))
+        .unwrap_or(first_source_line);
     match ctx.code_block_padding {
         CodeBlockPadding::None => {}
         CodeBlockPadding::HalfBlock => {
@@ -2050,17 +2094,24 @@ fn flatten_code_block(
         });
     }
 
-    for (spans, block_style, source_line) in rendered_rows {
-        out.push(DocumentVisualLine {
-            kind: VisualLineKind::CodeLine {
-                spans,
-                block_style,
-                indent_cols: ctx.base_indent_cols,
-                left_inset,
-                rect_width,
-            },
-            source_line,
-        });
+    if let Some((rows, _)) = diff {
+        out.extend(rows);
+    } else {
+        out.extend(
+            rendered_rows
+                .into_iter()
+                .map(|(spans, block_style, source_line)| DocumentVisualLine {
+                    kind: VisualLineKind::CodeLine {
+                        spans,
+                        block_style,
+                        indent_cols: ctx.base_indent_cols,
+                        left_inset,
+                        rect_width,
+                        number: None,
+                    },
+                    source_line,
+                }),
+        );
     }
 
     match ctx.code_block_padding {
@@ -2150,7 +2201,7 @@ fn flatten_diagram(
         spans = with_visual_indent(spans, base_indent_cols);
         *max_w = (*max_w).max(span_width(&spans));
         out.push(DocumentVisualLine {
-            kind: VisualLineKind::DiagramRow {
+            kind: VisualLineKind::SourceBlockRow {
                 spans,
                 source_text: Some(diagram.source_code.clone()),
             },
@@ -2281,7 +2332,7 @@ pub(crate) fn build_visual_text_index(
     let mut line_starts = Vec::with_capacity(lines.len());
     let mut line_lengths = Vec::with_capacity(lines.len());
     let mut flat = String::new();
-    let mut active_diagram_start: Option<(usize, usize)> = None;
+    let mut active_block_start: Option<(usize, usize)> = None;
     let last_content = lines.iter().rposition(|line| !line.kind.is_chrome());
 
     for (i, line) in lines.iter().enumerate() {
@@ -2293,39 +2344,43 @@ pub(crate) fn build_visual_text_index(
             }
             | VisualLineKind::CodeLine { spans, .. }
             | VisualLineKind::BlockQuoteLine { spans, .. } => shared_span_text(spans),
+            VisualLineKind::SourceBlockRow {
+                source_text: Some(source),
+                ..
+            } => Arc::clone(source),
             _ => Arc::from(visual_line_plain_text(line, hr_width)),
         };
         let is_chrome = line.kind.is_chrome();
-        let is_diagram_row = matches!(line.kind, VisualLineKind::DiagramRow { .. });
-        let is_diagram_continuation = is_diagram_row
+        let is_block_row = matches!(line.kind, VisualLineKind::SourceBlockRow { .. });
+        let is_block_continuation = is_block_row
             && i > 0
             && lines[i - 1].source_line == line.source_line
-            && matches!(lines[i - 1].kind, VisualLineKind::DiagramRow { .. });
-        let start = if is_diagram_continuation {
-            active_diagram_start
+            && matches!(lines[i - 1].kind, VisualLineKind::SourceBlockRow { .. });
+        let start = if is_block_continuation {
+            active_block_start
                 .filter(|(source_line, _)| *source_line == line.source_line)
                 .map(|(_, start)| start)
                 .unwrap_or_else(|| flat.len())
         } else {
             let start = flat.len();
-            if is_diagram_row {
-                active_diagram_start = Some((line.source_line, start));
+            if is_block_row {
+                active_block_start = Some((line.source_line, start));
             } else {
-                active_diagram_start = None;
+                active_block_start = None;
             }
             start
         };
         let len = text.len();
-        if !is_diagram_continuation && !is_chrome {
+        if !is_block_continuation && !is_chrome {
             flat.push_str(&text);
         }
-        let next_is_diagram_continuation = lines.get(i + 1).is_some_and(|next| {
-            is_diagram_row
+        let next_is_block_continuation = lines.get(i + 1).is_some_and(|next| {
+            is_block_row
                 && next.source_line == line.source_line
-                && matches!(next.kind, VisualLineKind::DiagramRow { .. })
+                && matches!(next.kind, VisualLineKind::SourceBlockRow { .. })
         });
         let has_later_non_chrome = last_content.is_some_and(|last| i < last);
-        if !is_chrome && !next_is_diagram_continuation && has_later_non_chrome {
+        if !is_chrome && !next_is_block_continuation && has_later_non_chrome {
             flat.push('\n');
         }
         line_starts.push(start);
@@ -2460,11 +2515,11 @@ pub(crate) fn visual_line_plain_text(vline: &DocumentVisualLine, hr_width: u16) 
             table_border_line(kind, widths, glyphs, *outer_frame, *column_separators)
         }
         VisualLineKind::HorizontalRule => "─".repeat(hr_width.max(1) as usize),
-        VisualLineKind::DiagramRow {
+        VisualLineKind::SourceBlockRow {
             source_text: Some(source),
             ..
         } => source.to_string(),
-        VisualLineKind::DiagramRow {
+        VisualLineKind::SourceBlockRow {
             source_text: None, ..
         } => String::new(),
         VisualLineKind::CodeLine { spans, .. } => {
@@ -2531,6 +2586,7 @@ mod tests {
 
         let line = DocumentVisualLine {
             kind: VisualLineKind::CodeLine {
+                number: None,
                 spans: vec![Span::new("fn main()")],
                 block_style: crate::style::Style::default(),
                 indent_cols: 0,
@@ -2573,6 +2629,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &doc_styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -2637,6 +2695,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &doc_styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -2717,6 +2777,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &doc_styles,
                 code_strategy: Some(&strategy),
             },
@@ -2768,6 +2830,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &doc_styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -2818,6 +2882,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &doc_styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -2875,6 +2941,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &doc_styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -2914,6 +2982,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &doc_styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -2961,6 +3031,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &doc_styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -3011,6 +3083,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &DocumentStyles::default(),
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -3058,6 +3132,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &DocumentStyles::default(),
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -3066,7 +3142,7 @@ mod tests {
         let diagram_text = lines
             .iter()
             .filter_map(|line| match &line.kind {
-                VisualLineKind::DiagramRow { spans, .. } => Some(spans_plain_text(spans)),
+                VisualLineKind::SourceBlockRow { spans, .. } => Some(spans_plain_text(spans)),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -3123,6 +3199,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &DocumentStyles::default(),
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -3131,7 +3209,7 @@ mod tests {
 
         assert!(lines.iter().any(|line| {
             match &line.kind {
-                VisualLineKind::DiagramRow { spans, .. } => spans
+                VisualLineKind::SourceBlockRow { spans, .. } => spans
                     .iter()
                     .any(|span| span.style.bg == Some(Color::Rgb(0x4c, 0xaf, 0x50).into())),
                 _ => false,
@@ -3184,6 +3262,8 @@ mod tests {
                 code_block_padding: crate::widgets::document_view::CodeBlockPadding::None,
                 code_block_header: crate::widgets::document_view::CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &doc_styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -3246,6 +3326,8 @@ mod tests {
                     code_block_padding: padding,
                     code_block_header: header,
                     code_block_inset: 1,
+                    #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                    diff_blocks: None,
                     doc_styles: &doc_styles,
                     #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                     code_strategy: None,
@@ -3404,6 +3486,8 @@ mod tests {
                         code_block_padding: CodeBlockPadding::Full,
                         code_block_header: CodeBlockHeader::Label,
                         code_block_inset: inset,
+                        #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                        diff_blocks: None,
                         doc_styles: &doc_styles,
                         #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                         code_strategy: None,
@@ -3475,6 +3559,8 @@ mod tests {
                 code_block_padding: CodeBlockPadding::None,
                 code_block_header: CodeBlockHeader::None,
                 code_block_inset: 1,
+                #[cfg(all(feature = "markdown", feature = "diff-view"))]
+                diff_blocks: None,
                 doc_styles: &doc_styles,
                 #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
                 code_strategy: None,
@@ -3523,6 +3609,8 @@ mod tests {
             code_block_padding: padding,
             code_block_header: header,
             code_block_inset: 1,
+            #[cfg(all(feature = "markdown", feature = "diff-view"))]
+            diff_blocks: None,
             doc_styles: &doc_styles,
             #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
             code_strategy: None,

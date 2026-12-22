@@ -227,6 +227,11 @@ that shared group (in visual order), including selections temporarily virtualize
 out of the live tree by parent `ScrollView` scrolling. Groups with different ids
 are copied independently.
 
+In [fenced patches](widgets/display.md#fenced-patches), unified lines support
+ordinary text selection. Selecting a split block copies its original patch
+once, preserving the order of removals and additions. Neither layout copies
+generated line numbers or visual wrapping.
+
 ## Programmatic Access
 
 Use `ctx.clipboard()` from any component to copy or read text programmatically:

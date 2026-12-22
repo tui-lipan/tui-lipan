@@ -1720,3 +1720,122 @@ mod change_bar {
         }
     }
 }
+
+#[cfg(all(feature = "markdown", feature = "diff-view"))]
+mod markdown_diff_blocks {
+    use super::*;
+    use tui_lipan::{DiffPalette, DocumentStyles};
+
+    const PATCH: &str = "```patch\n@@ -42,2 +53,2 @@\n-let value = 2;\n+let value = 3;\n value";
+    const ADDED: Color = Color::Rgb(10, 70, 30);
+    const WORD: Color = Color::Rgb(10, 120, 40);
+
+    #[derive(Default)]
+    struct Options {
+        mode: Option<DiffViewMode>,
+        suffix: &'static str,
+        hide_numbers: bool,
+    }
+
+    struct Preview;
+    impl Component for Preview {
+        type State = Options;
+        type Message = ();
+        type Properties = ();
+
+        fn create_state(&self, _: &()) -> Options {
+            Options::default()
+        }
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let mut view = DocumentView::new(format!("{PATCH}{}", ctx.state.suffix))
+                .markdown()
+                .border(false)
+                .scrollbar(false)
+                .wrap(true)
+                .doc_styles(DocumentStyles {
+                    diff_palette: DiffPalette {
+                        added: Style::new().bg(ADDED),
+                        added_word: Style::new().bg(WORD),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                });
+            if let Some(mode) = ctx.state.mode {
+                view = view.diff_blocks(mode);
+            }
+            if ctx.state.hide_numbers {
+                view = view.diff_block_line_numbers(false);
+            }
+            view.into()
+        }
+    }
+
+    #[test]
+    fn only_complete_valid_fences_promote_and_reflow_with_the_document() {
+        let mut backend = TestBackend::new(Preview);
+        let mut viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 70,
+            h: 10,
+        };
+        backend.set_viewport(viewport);
+        backend.state_mut().mode = Some(DiffViewMode::Split);
+        for suffix in ["", "\n+overrun\n```"] {
+            backend.state_mut().suffix = suffix;
+            backend.render();
+            let text = backend.capture_frame().to_fixed_grid_lines().join("\n");
+            assert!(
+                text.contains("-let value = 2;") && !text.contains("42 -"),
+                "{text}"
+            );
+            if !suffix.is_empty() {
+                assert!(text.contains("+overrun"));
+            }
+        }
+
+        backend.state_mut().suffix = "\n```";
+        backend.render();
+        let lines = backend.capture_frame().to_fixed_grid_lines();
+        assert!(
+            lines[1].contains("42 -let value = 2;") && lines[1].contains("53 +let value = 3;"),
+            "{lines:?}"
+        );
+        assert!(lines[2].contains("43  value") && lines[2].contains("54  value"));
+
+        viewport.w = 22;
+        backend.set_viewport(viewport);
+        backend.render();
+        let frame = backend.capture_frame();
+        let lines = frame.to_fixed_grid_lines();
+        assert!(
+            lines[1].contains("42 -let") && lines[2].contains("53 +let"),
+            "{lines:?}"
+        );
+        let changed = lines[2].find("3;").unwrap();
+        assert_eq!(frame.row(2)[changed].bg, WORD);
+        assert_eq!(frame.row(2).last().unwrap().bg, ADDED);
+
+        backend.state_mut().hide_numbers = true;
+        backend.render();
+        assert_eq!(
+            backend.capture_frame().to_fixed_grid_lines()[2].trim(),
+            "+let value = 3;"
+        );
+        *backend.state_mut() = Options {
+            suffix: "\n```",
+            ..Default::default()
+        };
+        backend.render();
+        assert!(
+            !backend
+                .capture_frame()
+                .row(2)
+                .iter()
+                .any(|cell| cell.bg == WORD)
+        );
+    }
+}

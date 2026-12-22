@@ -1087,7 +1087,7 @@ pub(crate) fn document_view_cursor_from_coords(
     };
     let line_text = doc.visual_cache.line_texts[visual_idx].as_ref();
     let vline = doc.visual_cache.lines.get(visual_idx)?;
-    if matches!(&vline.kind, VisualLineKind::DiagramRow { .. }) {
+    if matches!(&vline.kind, VisualLineKind::SourceBlockRow { .. }) {
         let line_start = doc
             .visual_cache
             .line_starts

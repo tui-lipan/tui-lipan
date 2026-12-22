@@ -864,6 +864,17 @@ impl PatchHunkSide {
     }
 }
 
+#[cfg(feature = "markdown")]
+pub(crate) fn checked_hunk_counts(header: &str) -> Option<(usize, usize)> {
+    let mut fields = header.strip_prefix("@@ ")?.split_whitespace();
+    let old = PatchHunkSide::parse(fields.next()?.strip_prefix('-')?);
+    let new = PatchHunkSide::parse(fields.next()?.strip_prefix('+')?);
+    if fields.next()? != "@@" || !old.is_valid() || !new.is_valid() {
+        return None;
+    }
+    Some((old.count?, new.count?))
+}
+
 /// Lines a patch skips between the previous hunk (ending just before `next`)
 /// and a hunk that starts at `start`.
 fn hunk_gap(next: Option<usize>, start: Option<usize>) -> Option<usize> {

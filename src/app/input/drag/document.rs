@@ -68,7 +68,7 @@ pub(crate) fn document_view_selected_text_from_node(
     };
 
     let mut out = String::new();
-    let mut emitted_diagram_ranges = Vec::<(usize, usize)>::new();
+    let mut emitted_block_ranges = Vec::<(usize, usize)>::new();
 
     for (index, line) in doc.visual_cache.lines.iter().enumerate() {
         if line.kind.is_chrome() {
@@ -77,20 +77,20 @@ pub(crate) fn document_view_selected_text_from_node(
         let line_start = *doc.visual_cache.line_starts.get(index)?;
         let line_len = *doc.visual_cache.line_lengths.get(index)?;
         let line_end = line_start.saturating_add(line_len);
-        let diagram_range = matches!(line.kind, VisualLineKind::DiagramRow { .. })
+        let block_range = matches!(line.kind, VisualLineKind::SourceBlockRow { .. })
             .then_some((line_start, line_end));
 
         let overlap_start = start.max(line_start);
         let overlap_end = end.min(line_end);
-        let duplicate_diagram_row =
-            diagram_range.is_some_and(|range| emitted_diagram_ranges.contains(&range));
-        if overlap_start < overlap_end && !duplicate_diagram_row {
+        let duplicate_block_row =
+            block_range.is_some_and(|range| emitted_block_ranges.contains(&range));
+        if overlap_start < overlap_end && !duplicate_block_row {
             let text = doc.visual_cache.line_texts.get(index)?.as_ref();
             let local_start = overlap_start.saturating_sub(line_start);
             let local_end = overlap_end.saturating_sub(line_start);
             out.push_str(text.get(local_start..local_end)?);
-            if let Some(range) = diagram_range {
-                emitted_diagram_ranges.push(range);
+            if let Some(range) = block_range {
+                emitted_block_ranges.push(range);
             }
         }
 
@@ -141,7 +141,7 @@ fn is_soft_document_view_line_break(
         (VisualLineKind::Text { .. }, VisualLineKind::Text { continuation, .. }) => *continuation,
         (VisualLineKind::BlockQuoteLine { .. }, VisualLineKind::BlockQuoteLine { .. }) => true,
         (VisualLineKind::CodeLine { .. }, VisualLineKind::CodeLine { .. }) => true,
-        (VisualLineKind::DiagramRow { .. }, VisualLineKind::DiagramRow { .. }) => true,
+        (VisualLineKind::SourceBlockRow { .. }, VisualLineKind::SourceBlockRow { .. }) => true,
         _ => false,
     }
 }
