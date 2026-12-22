@@ -270,8 +270,14 @@ fn paint_with_overlay_limit_and_skips(
     let focus_chain = build_focus_chain(tree, focused);
 
     let overlay_nodes = collect_overlay_nodes(tree);
-    let overlay_roots = &tree.overlay_roots()[..overlay_limit.min(tree.overlay_roots().len())];
-    let paint_post_overlays = overlay_roots.len() == tree.overlay_roots().len();
+    let overlays = tree.overlay_roots();
+    let paint_post_overlays = overlay_limit == overlays.len();
+    // The first split overlay may leave its spotlight backdrop on this surface. Include it
+    // when resolving exclusions and recoloring images, but never clear or paint its body.
+    let backdrop_only = overlays
+        .get(overlay_limit)
+        .is_some_and(surfaces::spotlight_backdrop);
+    let overlay_roots = &overlays[..overlay_limit + usize::from(backdrop_only)];
     let content_rect = crate::style::Rect {
         x: content.x as i16,
         y: content.y as i16,
@@ -308,6 +314,7 @@ fn paint_with_overlay_limit_and_skips(
     let image_occlusions = image_occlusion_rects(
         tree,
         overlay_roots,
+        overlay_limit,
         &overlay_spotlights,
         content_rect,
         extra_root,
@@ -393,6 +400,9 @@ fn paint_with_overlay_limit_and_skips(
                 overlay_opacity,
                 &overlay_spotlights[overlay_index],
             );
+        }
+        if overlay_index == overlay_limit {
+            break;
         }
         let slide_offset = overlay_slide_offset(tree, overlay);
         let overlay_rect =
@@ -710,6 +720,7 @@ pub(crate) fn render_regions(
             &image_occlusion_rects(
                 tree,
                 overlays,
+                overlays.len(),
                 &overlay_spotlights,
                 content_rect,
                 extra_root,
@@ -3322,6 +3333,7 @@ fn overlay_image_backdrops(
 fn image_occlusion_rects(
     tree: &NodeTree,
     overlays: &[crate::core::node::OverlayRoot],
+    overlay_limit: usize,
     overlay_spotlights: &[Vec<Rect>],
     content_rect: Rect,
     extra_root: Option<(NodeId, NodeId)>,
@@ -3357,6 +3369,9 @@ fn image_occlusion_rects(
                     rects.push((Some(index), rect));
                 }
             }
+        }
+        if index == overlay_limit {
+            break;
         }
         let clear_rect = clip_overlay_clear_rect(
             content_rect,

@@ -313,7 +313,9 @@ fn draw(frame: &PresentationFrame<'_>) {
 - Overlays (`Modal`, `CommandPalette`, `Popover`, `Toast`) and `Theme::overlay_chrome` can opt in
   to host-drawn rounded corners and soft drop shadows via `OverlayChrome` (off by default);
   resolved pixel values are exposed on `Surface::corner_radius` and `Surface::shadow`, and ignored
-  by terminal frontends.
+  by terminal frontends. A modal with a spotlight can keep its own surface and chrome. The
+  framework paints its backdrop on the base surface with the highlighted regions excluded,
+  so the host sees no extra backdrop transform for that modal.
 
 ## Images
 
