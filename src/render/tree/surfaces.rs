@@ -115,6 +115,11 @@ pub(crate) fn render_host_surfaces(
             visible_candidates += 1;
         }
         cand_start = index;
+        // A spotlight reads everything below the dialog. Keep those cells together on
+        // surface 0 so the backdrop can exclude the keyed regions in a single pass.
+        if !is_noop && spotlight_backdrop(&overlays[index]) {
+            break;
+        }
     }
 
     if cand_start >= total_overlays && pixel_scroll.is_none() && pane_candidates.is_empty() {
@@ -127,8 +132,7 @@ pub(crate) fn render_host_surfaces(
     }
 
     // Paint overlay candidates top-down so the first post-paint rejection cleanly bounds the split suffix.
-    // Overlays above any split surface are also split, so their BackdropTransform is composited by
-    // the host renderer over lower surfaces' cells and images rather than baked into ImageScene.
+    // Only the lowest split overlay can leave its backdrop on the base surface.
     let mut painted_rev = Vec::with_capacity(total_overlays.saturating_sub(cand_start));
     let mut split_start = cand_start;
     for index in (cand_start..total_overlays).rev() {
@@ -145,11 +149,12 @@ pub(crate) fn render_host_surfaces(
     }
     painted_rev.reverse();
 
-    // Promote animating base-tree panes when no merged overlay sits above surface 0.
+    // A split dialog with a spotlight still paints its backdrop above the base tree.
+    let can_promote_base = split_start == 0 && !overlays.first().is_some_and(spotlight_backdrop);
     #[cfg_attr(not(feature = "terminal"), allow(unused_mut))]
     let mut promoted_pane_ids: Vec<NodeId> = Vec::new();
     let mut painted_panes: Vec<LocalOverlayResult> = Vec::new();
-    if split_start == 0 && !pane_candidates.is_empty() {
+    if can_promote_base && !pane_candidates.is_empty() {
         let budget = max_extra
             .saturating_sub(painted_rev.len())
             .saturating_sub(usize::from(pixel_scroll.is_some()));
@@ -246,7 +251,7 @@ pub(crate) fn render_host_surfaces(
     if let Some(ps) = pixel_scroll
         && overlays_out.len() < max_extra
         && let Some((raw_insert_at, owner_root)) =
-            scroll_surface_insert_pos(tree, overlays, split_start, &overlay_indices, ps.node)
+            scroll_surface_insert_pos(tree, overlays, can_promote_base, &overlay_indices, ps.node)
         && let Some(scroll_result) =
             paint_scroll_surface(ps, owner_root, ctx, &focus_chain, content_rect, cell_size)
     {
@@ -370,8 +375,13 @@ fn overlay_content_opacity(tree: &NodeTree, overlay: &OverlayRoot) -> f32 {
     }
 }
 
-/// Returns `Some(transform)` if the overlay's backdrop can be composited by the host (`Some(None)`
-/// for an empty backdrop), or `None` if the backdrop requires merging into surface 0.
+/// A host transform covers the whole viewport. Only the base painter can leave holes in it.
+pub(super) fn spotlight_backdrop(overlay: &OverlayRoot) -> bool {
+    !overlay.backdrop_spotlight.is_empty()
+        && overlay.backdrop.is_some_and(|style| !style.is_empty())
+}
+
+/// The host transform, if any. An outer `None` requires merging the whole overlay.
 fn compositable_backdrop(
     tree: &NodeTree,
     overlay: &OverlayRoot,
@@ -379,8 +389,8 @@ fn compositable_backdrop(
     let Some(style) = overlay.backdrop.filter(|style| !style.is_empty()) else {
         return Some((None, BackdropChannels::Background));
     };
-    if !overlay.backdrop_spotlight.is_empty() {
-        return None;
+    if spotlight_backdrop(overlay) {
+        return Some((None, BackdropChannels::Background));
     }
     // `transform_bg` reaches backgrounds only; `dim_by` (or the same transform on both channels)
     // reaches text too.
@@ -859,7 +869,7 @@ fn resolve_overlay_chrome(
 fn scroll_surface_insert_pos(
     tree: &NodeTree,
     overlays: &[OverlayRoot],
-    split_start: usize,
+    can_promote_base: bool,
     split_indices: &[usize],
     node_id: NodeId,
 ) -> Option<(usize, NodeId)> {
@@ -882,8 +892,8 @@ fn scroll_surface_insert_pos(
         cur = tree.node(id).parent;
     }
     match owner_overlay {
-        None => (split_start == 0).then_some((0, tree.root)),
-        Some(oi) if oi >= split_start => {
+        None => can_promote_base.then_some((0, tree.root)),
+        Some(oi) => {
             let overlay = &overlays[oi];
             if !overlay_is_at_rest(tree, overlay) {
                 return None;
@@ -893,7 +903,6 @@ fn scroll_surface_insert_pos(
                 .position(|&idx| idx == oi)
                 .map(|pos| (pos + 1, overlay.id))
         }
-        Some(_) => None,
     }
 }
 
@@ -2177,8 +2186,13 @@ pub(crate) fn compute_surface_motion_updates(
     }
 
     let overlays = tree.overlay_roots();
+    // Visibility changes also change the spotlight dim baked into surface 0.
     for &oid in input.motion_only_overlays {
-        if !has_key(OverlaySurfaceKey::Managed(oid)) {
+        if !has_key(OverlaySurfaceKey::Managed(oid))
+            || overlays
+                .iter()
+                .any(|o| o.overlay_id == Some(oid) && spotlight_backdrop(o))
+        {
             return None;
         }
     }
@@ -2198,6 +2212,7 @@ pub(crate) fn compute_surface_motion_updates(
             }
             NodeKind::Popover(_) | NodeKind::Portal(_) => overlays.iter().any(|o| {
                 matches!(o.animation, Some(OverlayAnimationSource::Node(src)) if src == nid)
+                    && !spotlight_backdrop(o)
                     && has_key(overlay_key(o))
             }),
             _ => false,

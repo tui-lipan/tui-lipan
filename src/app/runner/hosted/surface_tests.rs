@@ -616,6 +616,7 @@ impl CellEffect for BackdropReaderEffect {
 enum StackScenario {
     DimBackdropModal,
     SpotlightBackdropModal,
+    SpotlightOverModal,
     TintBackdropModal,
     FullDimBackdropModal,
     CustomBackdropEffectModal,
@@ -704,10 +705,19 @@ impl Component for ScenarioApp {
                         .child(Text::new("Modal over dim backdrop")),
                 );
             }
-            StackScenario::SpotlightBackdropModal => {
+            StackScenario::SpotlightBackdropModal | StackScenario::SpotlightOverModal => {
+                if matches!(self.scenario, StackScenario::SpotlightOverModal) {
+                    root = root.child(
+                        Modal::new()
+                            .title("Lower")
+                            .width(Length::Px(48))
+                            .child(Text::new("This dialog must also dim")),
+                    );
+                }
                 root = root.child(
                     Modal::new()
                         .title("Spotlit")
+                        .chrome(crate::style::OverlayChrome::soft())
                         .width(Length::Px(30))
                         .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
                         .spotlight([Key::from("spotlit")])
@@ -836,7 +846,8 @@ impl Component for ScenarioApp {
 fn merge_first_and_surface_limits_flatten_to_single_surface() {
     let cases = [
         (StackScenario::DimBackdropModal, 16, 2),
-        (StackScenario::SpotlightBackdropModal, 16, 1),
+        (StackScenario::SpotlightBackdropModal, 16, 2),
+        (StackScenario::SpotlightOverModal, 16, 2),
         (StackScenario::TintBackdropModal, 16, 2),
         (StackScenario::FullDimBackdropModal, 16, 2),
         (StackScenario::CustomBackdropEffectModal, 16, 1),
@@ -860,6 +871,12 @@ fn merge_first_and_surface_limits_flatten_to_single_surface() {
             expected_surfaces,
             "unexpected surface count for max_surfaces={max_surfaces}"
         );
+        if matches!(scenario, StackScenario::SpotlightBackdropModal) {
+            let modal = &frame.surfaces[1];
+            assert!(modal.corner_radius > 0.0);
+            assert!(modal.shadow.is_some());
+            assert!(modal.backdrop.is_none(), "the base already carries the dim");
+        }
         let multi_flat = flatten_frame(&frame);
         let generation = frame.generation;
         drop(frame);
@@ -1176,7 +1193,9 @@ fn fading_and_sliding_modal_uses_host_opacity_and_subcell_origin_with_zero_cell_
     }
 }
 
-struct BackdropAnimApp;
+struct BackdropAnimApp {
+    spotlight: bool,
+}
 
 #[derive(Default)]
 struct BackdropAnimState {
@@ -1218,6 +1237,7 @@ impl Component for BackdropAnimApp {
                         .fg(Color::Rgb(220, 224, 230)),
                 )
                 .padding(1)
+                .child(Text::new("Agent").key("agent"))
                 .child(Text::new(
                     "Live application content beneath picker\n".repeat(8),
                 )),
@@ -1234,6 +1254,7 @@ impl Component for BackdropAnimApp {
                 });
             let modal: Element = Modal::new()
                 .title("Picker")
+                .spotlight(self.spotlight.then_some(Key::from("agent")))
                 .width(Length::Px(44))
                 .animation(anim)
                 .backdrop_style(Style::new().transform_bg(ColorTransform::dim(0.35)))
@@ -1247,9 +1268,33 @@ impl Component for BackdropAnimApp {
 }
 
 #[test]
+fn spotlight_dim_tracks_the_split_dialog_through_its_fade() {
+    let mut app = make_host(BackdropAnimApp { spotlight: true }, 80, 24, 2);
+    let initial = drive_to_rest(&mut app);
+    app.dispatch(key_event(KeyCode::Char('m')));
+    app.advance().unwrap();
+    let _ = present_next(&mut app);
+
+    let mut previous = initial.cells[0].bg;
+    for ms in [80, 100, 240] {
+        app.advance_clock(Duration::from_millis(ms));
+        assert_eq!(app.advance().unwrap(), Wait::Now);
+        let frame = app.frame().unwrap().unwrap();
+        assert_eq!(frame.surfaces.len(), 2);
+        let flat = flatten_frame(&frame);
+        assert_eq!(flat.cells[81], initial.cells[81], "agent stays lit");
+        assert_ne!(flat.cells[0].bg, previous, "dim must follow the fade");
+        previous = flat.cells[0].bg;
+        let generation = frame.generation;
+        drop(frame);
+        app.presented(generation, PresentOutcome::Presented);
+    }
+}
+
+#[test]
 fn compositable_dim_backdrop_animates_without_damaging_cells() {
-    let mut single = make_host(BackdropAnimApp, 80, 24, 1);
-    let mut multi = make_host(BackdropAnimApp, 80, 24, 16);
+    let mut single = make_host(BackdropAnimApp { spotlight: false }, 80, 24, 1);
+    let mut multi = make_host(BackdropAnimApp { spotlight: false }, 80, 24, 16);
     assert_eq!(drive_to_rest(&mut single), drive_to_rest(&mut multi));
 
     single.dispatch(key_event(KeyCode::Char('m')));
