@@ -1,5 +1,5 @@
 const MAX_OSC_BYTES: usize = 4 * 1024 * 1024;
-use crate::{TerminalEngineKind, TerminalScreen};
+use crate::TerminalScreen;
 
 #[test]
 fn styled_streams_preserve_archive_colors_after_eviction_and_reflow() {
@@ -9,7 +9,7 @@ fn styled_streams_preserve_archive_colors_after_eviction_and_reflow() {
     let reference = format!("\x1b[K{line}").repeat(40);
     let stream = line.repeat(40);
     let run = |input: &str, size| {
-        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 24, 20);
+        let mut screen = TerminalScreen::new(3, 24, 20);
         for part in input.as_bytes().chunks(size) {
             screen.process_bytes(part);
         }
@@ -40,8 +40,7 @@ fn repeated_styled_rows_preserve_replies_scrollback_and_rep() {
         (5, 6, 1),
     ] {
         let run = |size| {
-            let mut s =
-                TerminalScreen::with_engine(TerminalEngineKind::Native, height, width, limit);
+            let mut s = TerminalScreen::new(height, width, limit);
             s.process_bytes(b"old\r\nrow\r\nmore\r\n");
             s.set_scrollback(1);
             let mut input = line.repeat(17);
@@ -98,8 +97,7 @@ fn mixed_runs_preserve_width_marks_and_repeat_across_reads() {
         for cluster in [false, true] {
             let run = |n| {
                 let mut screen =
-                    TerminalScreen::with_engine(TerminalEngineKind::Native, 4, width, 16)
-                        .with_grapheme_clustering(cluster);
+                    TerminalScreen::new(4, width, 16).with_grapheme_clustering(cluster);
                 screen.process_bytes("a界\x1b[H".as_bytes());
                 for bytes in input.chunks(n) {
                     screen.process_bytes(bytes);
@@ -127,7 +125,7 @@ fn mixed_runs_preserve_width_marks_and_repeat_across_reads() {
 fn del_stays_before_following_printable_text_in_large_reads() {
     let input = b"\x0c\x7f&\x1b[0m".repeat(24);
     let run = |read| {
-        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 6, 17, 24);
+        let mut screen = TerminalScreen::new(6, 17, 24);
         for chunk in input.chunks(read) {
             screen.process_bytes(chunk);
         }
@@ -141,8 +139,7 @@ fn clustered_runs_break_after_complete_flags_and_joiners() {
     let text = "🧑🏽\u{200d}🚀🇵🇱🇯🇵e\u{301}❤\u{fe0f}中".repeat(2);
     // Each copy occupies 2 + 2 + 2 + 1 + 2 + 2 columns.
     for split in 0..=text.len() {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 32, 0)
-            .with_grapheme_clustering(true);
+        let mut s = TerminalScreen::new(2, 32, 0).with_grapheme_clustering(true);
         s.process_bytes(&text.as_bytes()[..split]);
         s.process_bytes(&text.as_bytes()[split..]);
         s.process_bytes(b"\x1b[6n");
@@ -168,7 +165,7 @@ fn mode_toggles_and_cluster_starts_match_scalar_delivery() {
     }
     for width in [1, 7, 23, 80] {
         let run = |n| {
-            let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, width, 40);
+            let mut screen = TerminalScreen::new(4, width, 40);
             for bytes in input.chunks(n) {
                 screen.process_bytes(bytes);
             }
@@ -195,7 +192,7 @@ fn styled_runs_resume_normal_parsing_at_sequence_boundaries() {
     bytes.extend_from_slice(b"\x1b[2;3r\x1b[1;2;3r\x1b[?2H\x1b[4:1C\x1b[3 K\x1b[6n");
     bytes.extend_from_slice(b"\x1b[?2026h\x1b[31mred\x1b[m\x1b[6n\x1b[?2026l\x1b[38;2;");
     let run = |prefix: &[u8], size| {
-        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 20, 20);
+        let mut screen = TerminalScreen::new(3, 20, 20);
         screen.process_bytes(prefix);
         for part in bytes.chunks(size) {
             screen.process_bytes(part);
@@ -221,7 +218,7 @@ fn synchronized_frames_consume_only_through_the_first_terminator() {
     let start = b"\x1b[?2026h";
     let end = b"\x1b[?2026l";
     for cut in 0..=end.len() {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 32, 20);
+        let mut s = TerminalScreen::new(3, 32, 20);
         s.process_bytes(b"\x1b[?2026hone\x1b[6n");
         s.process_bytes(&end[..cut]);
         if cut < end.len() {
@@ -245,7 +242,7 @@ fn links_preserve_unicode_and_sync_boundaries_across_reads() {
         "\x1b[?2026hheld\x1b[6n",
     );
     let run = |split| {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 24, 10);
+        let mut s = TerminalScreen::new(2, 24, 10);
         let (a, b) = input.as_bytes().split_at(split);
         s.process_bytes(a);
         s.process_bytes(b);
@@ -266,7 +263,7 @@ fn links_preserve_unicode_and_sync_boundaries_across_reads() {
 #[test]
 fn cancelled_osc_only_preserves_the_prompt_lifecycle() {
     for cancel in [0x18, 0x1a] {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+        let mut s = TerminalScreen::new(2, 20, 0);
         s.process_bytes(b"\x1b]7;file:///original\x07\x1b]22;pointer\x07");
         let cwd = s.semantic_state().cwd;
         assert_eq!(
@@ -302,7 +299,7 @@ fn cancelled_osc_only_preserves_the_prompt_lifecycle() {
 
 #[test]
 fn cancelled_and_overlong_osc_cannot_publish_partial_payloads() {
-    let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+    let mut s = TerminalScreen::new(2, 20, 0);
     s.process_bytes(b"\x1b]2;ok\x07\x1b]52;c;Zm9v\x18\x1b]2;cancelled\x1a\x1b");
     s.process_bytes(b"\x00]2;");
     for _ in 0..MAX_OSC_BYTES / 65536 {
@@ -318,7 +315,7 @@ fn cancelled_and_overlong_osc_cannot_publish_partial_payloads() {
 #[cfg(feature = "terminal-core-images")]
 #[test]
 fn held_escape_completes_an_osc_but_can_cancels_it() {
-    let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+    let mut s = TerminalScreen::new(2, 20, 0);
     s.process_bytes(b"\x1b]2;first\x1b");
     assert_eq!(s.title().as_deref(), Some("first"));
     s.process_bytes(b"\\\x1b]2;cancelled\x18\x1b]4;1;?\x1b");
@@ -336,7 +333,7 @@ fn held_escape_completes_an_osc_but_can_cancels_it() {
 fn discarded_apc_still_terminates_the_preceding_osc() {
     let input = b"\x1b]2;title\x1b_ignored\x1b\\ok";
     for split in 0..=input.len() {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+        let mut s = TerminalScreen::new(2, 20, 0);
         s.process_bytes(&input[..split]);
         s.process_bytes(&input[split..]);
         assert_eq!(s.title().as_deref(), Some("title"), "split {split}");
@@ -346,7 +343,7 @@ fn discarded_apc_still_terminates_the_preceding_osc() {
 
 #[test]
 fn fragmented_c1_does_not_replace_the_last_printed_character() {
-    let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0);
+    let mut s = TerminalScreen::new(2, 20, 0);
     s.process_bytes(b"a\xc2");
     s.process_bytes(b"\x94\x1b[2b");
     assert_eq!(s.text_lines(0, 1), ["aaa"]);
@@ -355,8 +352,7 @@ fn fragmented_c1_does_not_replace_the_last_printed_character() {
 #[test]
 fn repeated_combining_marks_cannot_grow_one_cell_indefinitely() {
     for cluster in [false, true] {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 20, 0)
-            .with_grapheme_clustering(cluster);
+        let mut s = TerminalScreen::new(2, 20, 0).with_grapheme_clustering(cluster);
         s.process_bytes(format!("a{}b", "\u{301}".repeat(8192)).as_bytes());
         assert_eq!(
             s.text_lines(0, 1),
@@ -415,12 +411,8 @@ fn malformed_native_streams_are_chunk_invariant() {
             }
         }
         let observe = |chunk, cut| {
-            let mut screen = TerminalScreen::with_engine(
-                TerminalEngineKind::Native,
-                1 + ((seed / 5) % 6) as u16,
-                1 + (seed % 17) as u16,
-                20,
-            );
+            let mut screen =
+                TerminalScreen::new(1 + ((seed / 5) % 6) as u16, 1 + (seed % 17) as u16, 20);
             for part in data[..cut].chunks(chunk).chain(data[cut..].chunks(chunk)) {
                 screen.process_bytes(part);
             }
@@ -482,7 +474,7 @@ fn synchronized_redraw_frames_preserve_ed2_history_and_chunk_invariance() {
         input.extend_from_slice(b"\x1b[?2026l");
     }
     let run = |chunk| {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 40, 30);
+        let mut s = TerminalScreen::new(4, 40, 30);
         for part in input.chunks(chunk) {
             s.process_bytes(part);
         }
@@ -512,7 +504,7 @@ fn indexed_fg_fast_path_matches_scalar_sgr_across_pen_states() {
         "\x1b[0m\x1b[1\"q\x1b[38;5;77mk\x1b[0\"q\x1b[38;5;88ml\x1b[?2Km\r\n",
     );
     let run = |chunk| {
-        let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 32, 4);
+        let mut s = TerminalScreen::new(2, 32, 4);
         for part in input.as_bytes().chunks(chunk) {
             s.process_bytes(part);
         }

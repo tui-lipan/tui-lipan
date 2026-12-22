@@ -39,9 +39,8 @@ exclude = [
 all-features = true
 
 [workspace]
-members = ["crates/lipan-cli", "crates/tui-lipan-macro", "crates/ghostty-vt-sys", "crates/lipan-game", "crates/lipan-media", "crates/lipan-bridge"]
-# Generated and published on its own; see scripts/package-ghostty-src.sh.
-exclude = ["crates/ghostty-vt-src", "fuzz"]
+members = ["crates/lipan-cli", "crates/tui-lipan-macro", "crates/lipan-game", "crates/lipan-media", "crates/lipan-bridge"]
+exclude = ["fuzz"]
 
 [profile.dev]
 debug = 0
@@ -77,7 +76,7 @@ lipan-match = "0.1.0"
 lipan-render = "=0.1.2"
 lipan-diff = { version = "0.1.3", optional = true }
 lipan-syntax = { version = "0.2.0", optional = true }
-lipan-vt = { version = "=0.2.0", optional = true }
+lipan-vt = { version = "=0.2.1", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 tempfile = { version = "3.27.0", optional = true }
 
@@ -135,8 +134,6 @@ ab_glyph_rasterizer = { version = "0.1.10", optional = true }
 png = { version = "0.18", optional = true }
 qrcode = { version = "0.14.1", optional = true, default-features = false }
 pulldown-cmark = { version = "0.13", optional = true, default-features = false }
-bytemuck = { version = "1", features = ["derive"], optional = true }
-alacritty_terminal = { version = "0.26.0", optional = true, default-features = false }
 # Kitty graphics `o=z` payloads. Keep miniz explicit: Ghostty 1.3.1's Zig DEFLATE reader crashes
 # on valid streams emitted by zlib-rs.
 flate2 = { version = "1.1", optional = true, default-features = false, features = ["miniz_oxide"] }
@@ -153,9 +150,6 @@ unicode-normalization = "0.1.26"
 windows-sys = { version = "0.61", features = ["Win32_System_Console"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# Opt-in libghostty-vt engine for `TerminalScreen`; needs Zig 0.17 to build. See
-# crates/ghostty-vt-sys/build.rs. Native only: terminal features do not build for wasm32 (see lib.rs).
-ghostty-vt-sys = { package = "tui-lipan-ghostty-vt-sys", version = "0.3.2", path = "crates/ghostty-vt-sys", optional = true }
 syntect = { version = "5.2", optional = true, default-features = false, features = ["default-syntaxes", "default-themes", "plist-load", "regex-onig"] }
 two-face = { version = "0.5.1", optional = true, default-features = false, features = ["syntect-onig"] }
 libc = "0.2"
@@ -202,19 +196,13 @@ syntax-syntect = ["dep:syntect"]
 syntax-extra = ["syntax-syntect", "dep:two-face"]
 markdown       = ["dep:pulldown-cmark"]
 terminal-core = ["dep:lipan-vt", "dep:lipan-pty", "dep:memchr", "dep:getrandom"]
-# Native is the default. Keep Alacritty available for explicit selection.
-terminal      = ["terminal-rust", "dep:alacritty_terminal", "dep:bytemuck"]
-# The original image and serialization features also include Alacritty.
+terminal = ["terminal-rust"]
 terminal-images = ["terminal", "terminal-core-images"]
 terminal-serde = ["terminal", "terminal-core-serde"]
 terminal-core-images = ["lipan-vt/image-placeholders", "terminal-core", "image", "dep:flate2", "dep:simd-adler32", "dep:tempfile"]
-terminal-core-serde = ["lipan-vt/serde", "terminal-core", "dep:serde", "serde/rc", "alacritty_terminal?/serde"]
-# An opt-in libghostty-vt engine for `TerminalScreen` (needs Zig 0.17). The default engine is
-# unchanged.
-terminal-ghostty = ["terminal", "dep:ghostty-vt-sys"]
-# Compatibility alias for applications that requested both engines.
+terminal-core-serde = ["lipan-vt/serde", "terminal-core", "dep:serde", "serde/rc"]
+# Older names for the same native emulator.
 terminal-native = ["terminal"]
-# Native without requiring Alacritty.
 terminal-rust = ["terminal-core"]
 profiling-tracing = ["dep:tracing"]
 # Investigation-only allocation attribution hooks; see src/alloc_probe.rs.

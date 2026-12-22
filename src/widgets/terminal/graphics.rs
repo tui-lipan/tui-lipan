@@ -9,8 +9,7 @@
 //! cannot speak Kitty, a pane that is only half on screen, and two panes that both picked image
 //! id `1`.
 //!
-//! Decoding rather than forwarding also keeps the cell grid honest. Nothing here touches the
-//! Alacritty grid: [`TerminalScreen`](super::TerminalScreen) splits the byte stream around each
+//! [`TerminalScreen`](super::TerminalScreen) splits the byte stream around each
 //! command, so the grid sees a stream with the graphics escapes removed, plus the cursor movement
 //! the protocol specifies for a placement. Images are a parallel layer keyed to the same
 //! absolute-line space as [`SemanticMark`](super::SemanticMark)s, and they scroll, evict, and
@@ -533,7 +532,6 @@ impl GraphicsScanner {
         self.wire_ordered = self.state != ScanState::Ground;
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     pub(super) fn holds_escape(&self) -> bool {
         self.state == ScanState::Escape
     }
@@ -2323,7 +2321,6 @@ impl TerminalGraphics {
 
     /// Shift primary-screen placements down by `prepended` lines inserted ahead of existing
     /// scrollback history (mirroring [`Self::drop_evicted`] in reverse).
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     pub(super) fn shift_prepended(&mut self, prepended: usize) {
         if prepended == 0 {
             return;

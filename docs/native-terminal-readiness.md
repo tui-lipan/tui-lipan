@@ -1,11 +1,11 @@
-# When to make Native the default
+# Native terminal qualification
 
-**Native passed the [extended qualification](terminal/experiments/extended-qualification.md)**
-on tui-lipan `849ffe5` and Rozi `02fdccf`. Native is now the
-framework default. Alacritty and Ghostty remain available for explicit
-selection. See the [migration guide](widgets/terminal.md#migrating-from-alacritty).
-Use these checks for future candidates, including the actual engine
-features, `TerminalScreen::new`, managed PTYs and session restoration.
+The [extended qualification](terminal/experiments/extended-qualification.md)
+of tui-lipan `849ffe5` and Rozi `02fdccf` led to Native becoming the default.
+Today [lipan-vt is the only embedded emulator](widgets/terminal.md#migrating-to-lipan-vt).
+The historical comparisons below use builds from before engine selection was
+removed. For new comparisons use the [standalone benchmark](https://github.com/tui-lipan/lipan-vt/tree/main/benches/standalone-vt).
+For current framework checks see the [corpus guide](testing.md#terminal-byte-stream-corpus).
 
 The [independent audit of Native](terminal/experiments/native-correctness-audit.md)
 records the original reconnect, resize and redraw failures. See the
@@ -112,7 +112,8 @@ The analyzer rejects a series of the wrong length.
 python3 scripts/terminal_latency.py --extended docs/terminal/experiments/extended-latency.tsv
 ```
 
-For a new Linux run, use Python 3.11 or later and a release Rozi binary
+To reproduce the historical Linux comparison, use the [original collector](https://github.com/tui-lipan/tui-lipan/blob/eb4ac549d760b0c0d6cbb807ada11595c519abad/scripts/measure_terminal_latency.py)
+from that checkout, Python 3.11 or later and a Rozi `02fdccf` release binary
 built with `native-engine,ghostty-engine`. Set `ROZI` to its path. Run
 the idle step first. Start and maintain compiler load separately for
 the loaded step. Record worker count and activity. The collector does
@@ -161,13 +162,10 @@ attributing it to the emulator.
 
 ## Repeatable checks
 
-The [corpus guide](testing.md) covers fixture capture and reviewed engine
-differences. Run the release sweep separately from the short CI sample.
+The [corpus guide](testing.md#terminal-byte-stream-corpus) covers fixture capture and reviewed snapshots. Run the release sweep separately from the short CI sample.
 
 ```sh
 cargo test --all-features --test widget_behavior_suite terminal_corpus
-TUI_LIPAN_TEST_ENGINE=alacritty cargo test --all-features --lib
-TUI_LIPAN_TEST_ENGINE=ghostty cargo test --all-features --lib
 TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --features terminal-native --lib malformed_native_streams
 TUI_LIPAN_VT_STRESS_SEEDS=1000000 cargo test --release --all-features --lib malformed_native_streams
 cargo test --release --features terminal-native --lib --test widget_behavior_suite -- --ignored --nocapture native_edit_byte_cuts native_structured_unicode_reads terminal_corpus_native_byte_cuts

@@ -6,8 +6,6 @@ mod copy_mode;
 pub(crate) mod damage;
 mod drag_and_drop;
 mod events;
-#[cfg(feature = "terminal-ghostty")]
-mod ghostty;
 #[cfg(feature = "terminal-core-images")]
 mod graphics;
 #[cfg(feature = "terminal-core-images")]
@@ -96,10 +94,9 @@ pub use pty::{TerminalPty, TerminalPtyConfig, TerminalPtyError, TerminalPtyEvent
 pub use read_gate::{TerminalReadGate, TerminalReadGateStats};
 pub use screen::{
     SemanticMark, SemanticMarkKind, TerminalCellSize, TerminalClipboardEvent,
-    TerminalClipboardTarget, TerminalColorPalette, TerminalDecoration, TerminalEngineKind,
-    TerminalHistorySnapshot, TerminalHyperlink, TerminalLogicalLine, TerminalRenderSnapshot,
-    TerminalScreen, TerminalScreenHandle, TerminalTextPosition, TerminalUnderline,
-    TerminalViewport,
+    TerminalClipboardTarget, TerminalColorPalette, TerminalDecoration, TerminalHistorySnapshot,
+    TerminalHyperlink, TerminalLogicalLine, TerminalRenderSnapshot, TerminalScreen,
+    TerminalScreenHandle, TerminalTextPosition, TerminalUnderline, TerminalViewport,
 };
 #[cfg(feature = "terminal-core")]
 pub use selection::{

@@ -13,8 +13,7 @@
     any(feature = "image", feature = "terminal-core")
 ))]
 compile_error!(
-    "tui-lipan: wasm32 builds cannot enable image or terminal features (terminal-ghostty \
-     included); use --no-default-features"
+    "tui-lipan: wasm32 builds cannot enable image or terminal features. Use --no-default-features"
 );
 
 pub mod prelude;
@@ -306,8 +305,6 @@ pub use crate::utils::gradient::{ColorGradient, GradientDirection, GradientRange
 pub use crate::validation::{StringValidator, ValidationError, Validator};
 #[cfg(feature = "syntax-lipan")]
 pub use crate::widgets::LipanSyntax;
-#[cfg(feature = "terminal-core")]
-pub use crate::widgets::TerminalEngineKind;
 #[cfg(all(feature = "terminal-core", unix))]
 pub use crate::widgets::TerminalPtyHandoff;
 pub use crate::widgets::{

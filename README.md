@@ -57,7 +57,7 @@ components in a terminal, a desktop window, or a browser. Test them headlessly.
   paints a shared grid of styled cells and tracks changes across frames.
 - **Embedded terminals.** Run a shell or another TUI in a pane. The
   [Terminal widget](docs/widgets/terminal.md#native-engine) uses
-  [lipan-vt](https://github.com/tui-lipan/lipan-vt) by default for emulation and scrollback.
+  [lipan-vt](https://github.com/tui-lipan/lipan-vt) for emulation and scrollback.
 - **Language bindings.** Drive a subset of the widgets from Python, JavaScript
   or TypeScript through [lipan-bridge](crates/lipan-bridge/README.md).
 
@@ -305,14 +305,13 @@ paints the same cell grid for terminals, desktop hosts, the browser and headless
 | `syntax-lipan` | [`LipanSyntax`](docs/text-editing.md#syntax-highlighting) for incremental editor highlighting, read-only source, Markdown fences and diffs in pure Rust |
 | `syntax-syntect` | Syntect grammars and themes for `TextArea`, `DocumentView`, and `DiffView`. Native uses Oniguruma and WASM uses `fancy-regex` |
 | `syntax-extra` | Opt-in bat-curated grammar set for broad language coverage; adds about 0.6 MiB to the binary and includes `syntax-syntect` |
-| `terminal` | Embedded PTY widgets with Native as the default emulator and Alacritty available explicitly |
+| `terminal` | Embedded PTY widgets powered by lipan-vt |
 | `terminal-images` | Kitty graphics protocol in terminal panes: the program running in a pane can draw images, whatever the host terminal supports (includes `terminal` and `image`) |
 | `terminal-serde` | Serde derives for terminal snapshot leaf style/mouse types used by external, versioned snapshot transports; includes `terminal` |
-| `terminal-ghostty` | Opt-in libghostty-vt engine for `TerminalScreen` (needs Zig 0.17.x to build), selected with `TerminalScreen::with_engine(TerminalEngineKind::Ghostty, …)`; `TerminalScreen::new` keeps the default engine. Includes `terminal` |
-| `terminal-core-images` | Kitty graphics for the selected terminal engine. Includes `terminal-core` and `image` |
-| `terminal-core-serde` | Serde support for terminal snapshot types without selecting an engine. Includes `terminal-core` |
+| `terminal-core-images` | Kitty graphics for terminal panes. Includes `terminal-core` and `image` |
+| `terminal-core-serde` | Serde support for terminal snapshot types. Includes `terminal-core` |
 | `terminal-core` | Shared support for the Native engine, terminal widgets and PTYs |
-| `terminal-rust` | Native terminal emulator and widgets without requiring Alacritty |
+| `terminal-rust` | Compatibility alias for `terminal-core` |
 | `terminal-native` | Compatibility alias for `terminal` |
 | `theme-reload` | Live reload of TOML theme files without restarting the app - see [`docs/styling.md`](docs/styling.md) |
 | `web` | Browser/WASM backend - see [`docs/web-backend.md`](docs/web-backend.md) |

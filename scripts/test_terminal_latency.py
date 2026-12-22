@@ -1,9 +1,5 @@
 import io
-import itertools
-import random
-import sys
 import unittest
-from collections import Counter
 
 import terminal_latency as gate
 
@@ -64,16 +60,6 @@ class LatencyTests(unittest.TestCase):
         rows.seek(0)
         with self.assertRaises(ValueError):
             gate.read_sessions(rows)
-
-    @unittest.skipUnless(sys.platform == "linux", "collector uses Linux PTYs")
-    def test_extended_schedule_balances_each_group(self):
-        from measure_terminal_latency import launch_orders
-
-        orders = list(launch_orders(random.Random(369377), 192))
-        self.assertEqual(len(orders), 192)
-        expected = Counter(list(itertools.permutations("NCAG")) * 2)
-        for offset in range(0, 192, 48):
-            self.assertEqual(Counter(orders[offset:offset + 48]), expected)
 
     def test_missing_duplicate_or_invalid_observations(self):
         header = "load\tmode\tround\tengine\tsamples\tp99_us\n"

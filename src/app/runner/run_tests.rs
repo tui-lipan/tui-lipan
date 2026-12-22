@@ -11736,17 +11736,12 @@ struct LiveScreenSmoke {
     views: Rc<Cell<usize>>,
 }
 
-#[cfg(feature = "terminal-ghostty")]
+#[cfg(feature = "terminal-core")]
 #[test]
 fn live_terminal_preserves_legacy_emoji_columns_on_repaint() {
-    use crate::widgets::{TerminalEngineKind, TerminalScreen};
+    use crate::widgets::TerminalScreen;
 
-    let screen = Rc::new(RefCell::new(TerminalScreen::with_engine(
-        TerminalEngineKind::Ghostty,
-        4,
-        20,
-        0,
-    )));
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 0)));
     screen
         .borrow_mut()
         .process_bytes("👨‍👩‍👧X\r\n❤️X\r\n👍🏽X\r\n🇯🇵X".as_bytes());
@@ -11762,7 +11757,7 @@ fn live_terminal_preserves_legacy_emoji_columns_on_repaint() {
     });
     backend.render();
     let frame = backend.capture_frame();
-    for (x, y) in [(6, 0), (1, 1), (4, 2), (4, 3)] {
+    for (x, y) in [(6, 0), (1, 1), (4, 2), (2, 3)] {
         assert_eq!(
             frame.cell(x, y).symbol,
             "X",
@@ -11779,14 +11774,14 @@ fn live_terminal_preserves_legacy_emoji_columns_on_repaint() {
     };
     node.decorations = vec![
         crate::TerminalDecoration::highlight(0, 6..7, Style::new().fg(Color::Rgb(200, 10, 20))),
-        crate::TerminalDecoration::overlay(3, 1, Span::new("Z")),
+        crate::TerminalDecoration::overlay(0, 1, Span::new("Z")),
         crate::TerminalDecoration::label(2, 4, Span::new("!")),
     ]
     .into();
     let decorated = backend.capture_frame();
     assert_eq!(decorated.cell(6, 0).fg, Color::Rgb(200, 10, 20));
-    assert_eq!(decorated.cell(0, 3).symbol, " ");
-    assert_eq!(decorated.cell(1, 3).symbol, "Z");
+    assert_eq!(decorated.cell(0, 0).symbol, " ");
+    assert_eq!(decorated.cell(1, 0).symbol, "Z");
     assert_eq!(decorated.cell(4, 2).symbol, "!");
     assert_eq!(decorated.cell(5, 2).symbol, "X");
     let NodeKind::Terminal(node) = &mut backend.runner.core.tree.node_mut(id).kind else {
@@ -11842,16 +11837,11 @@ fn live_terminal_preserves_legacy_emoji_columns_on_repaint() {
     );
 }
 
-#[cfg(feature = "terminal-ghostty")]
+#[cfg(feature = "terminal-core")]
 #[test]
 fn live_emoji_row_labels_snap_before_wide_cells() {
-    use crate::widgets::{TerminalDecoration, TerminalEngineKind, TerminalScreen};
-    let screen = Rc::new(RefCell::new(TerminalScreen::with_engine(
-        TerminalEngineKind::Ghostty,
-        1,
-        20,
-        0,
-    )));
+    use crate::widgets::{TerminalDecoration, TerminalScreen};
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(1, 20, 0)));
     // A sensitive emoji selects cell layout without affecting the earlier CJK glyph.
     screen.borrow_mut().process_bytes("a界b ❤️".as_bytes());
     let mut backend = crate::TestBackend::new(LiveScreenSmoke {

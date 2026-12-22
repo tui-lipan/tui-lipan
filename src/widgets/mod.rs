@@ -333,8 +333,6 @@ pub use table::{
 };
 pub use tabs::{Tab, TabIdEvent, Tabs, TabsEvent, TabsOverflow};
 pub(crate) use tabs::{tab_divider_width, tab_segment_width, tab_width_budgets};
-#[cfg(feature = "terminal-core")]
-pub use terminal::TerminalEngineKind;
 #[cfg(all(feature = "terminal-core", unix))]
 pub use terminal::TerminalPtyHandoff;
 #[cfg(feature = "terminal-core")]

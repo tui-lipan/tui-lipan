@@ -13,8 +13,7 @@ Keep UI state single-threaded (`Rc`/`RefCell`). Background work sends messages t
   and respect local approval. The visual skill's developer commands are unavailable.
 - CI has no TTY. Paint offscreen with a native `Buffer` and `Frame` without terminal queries.
   See `render_inline_element_commit_buffer` in `src/app/runner/render_service/inline.rs`.
-- Regenerate vendored Ghostty sources with `scripts/package-ghostty-src.sh`.
-  `scripts/bump_version.py` creates a commit and tag with `--commit`. Use `--dry-run` for previews.
+- `scripts/bump_version.py` creates a commit and tag with `--commit`. Use `--dry-run` for previews.
 
 ## Check the affected surfaces
 

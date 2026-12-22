@@ -1,10 +1,9 @@
 use super::super::super::{MouseEncoding, MouseMode, TerminalCellSize, TerminalScreen};
-use super::super::TerminalEngineKind;
 use crate::style::{CaretShape, TerminalCursorStyle};
 use crate::widgets::terminal::ModifyOtherKeys;
 
 fn native_screen(rows: u16, cols: u16) -> TerminalScreen {
-    TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, 20)
+    TerminalScreen::new(rows, cols, 20)
 }
 
 fn replies(screen: &mut TerminalScreen, input: &[u8]) -> Vec<Vec<u8>> {
@@ -174,54 +173,6 @@ fn xtgettcap_answers_static_allowlist_and_denies_unknown_or_malformed() {
     }
     many.extend_from_slice(b"\x1b\\");
     assert_eq!(replies(&mut screen, &many).len(), 16);
-}
-
-#[cfg(feature = "terminal-ghostty")]
-#[test]
-fn decrqss_and_xtgettcap_match_ghostty_on_shared_queries() {
-    let probe = b"\x1b[0;1;4:3;38;2;12;34;56;48;5;200m\x1bP$qm\x1b\\\
-                  \x1b[4 q\x1bP$q q\x1b\\\
-                  \x1b[2;7r\x1bP$qr\x1b\\\
-                  \x1bP$qz\x1b\\\
-                  \x1bP+q524742;5463;5375;4158;5854;66756C6C6B6264;616D;626365;78656E6C;636F6C6F7273;436F;536D756C78;536574756C63;73657472676266;73657472676262;544E\x1b\\\
-                  \x1bP+q5373;5365;4D73;53796E63;4533;4245;4244;5053;5045;6665;6664;6B78494E;6B784F5554;584D;786D\x1b\\\
-                  \x1bP+q7369746D;7269746D;736D7878;726D7878;736D637570;726D637570;7536;7537;7538;7539;5256;5852\x1b\\";
-    let mut native = TerminalScreen::with_engine(TerminalEngineKind::Native, 10, 40, 10);
-    let mut ghostty = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, 10, 40, 10);
-    let native_probe = replies(&mut native, probe);
-    assert_eq!(native_probe.len(), 4 + 42);
-    assert_eq!(native_probe, replies(&mut ghostty, probe));
-
-    // Differential check against Ghostty on alt-screen 47h -> 1049h/1049l, DECSTR,
-    // XTSAVE/XTRESTORE, DECRQM (including ANSI permanently-reset modes and ?1048),
-    // DECXCPR, DA3, DECID, CTC, DECST8C, OSC 12 query, DECALN, and XTWINOPS 16/19 t.
-    let cell = TerminalCellSize {
-        width: 9,
-        height: 18,
-    };
-    native.set_cell_size(cell);
-    ghostty.set_cell_size(cell);
-    let controls = b"\x1b[?47ha\x1b[?1049h\x1b[?1049l\
-                     \x1b[2;4H\x1b7\x1b[4;6H\x1b[?47h\x1b[?1049l\x1b[6n\
-                     \x1b[?1;66;1004;2004h\x1b[?1;66;1004;2004s\x1b[?1;66;1004;2004l\
-                     \x1b[?1;66;1004;2004r\x1b[?66$p\x1b[?1007$p\x1b[?117$p\
-                     \x1b[?1048$p\x1b[?1048h\x1b[?1048$p\x1b[?1048l\x1b[?1048$p\
-                     \x1b[1$p\x1b[5$p\x1b[7$p\x1b[10$p\x1b[11$p\x1b[13$p\x1b[19$p\x1b[9$p\
-                     \x1b[3;7r\x1b[?6h\x1b[2;4H\x1b[6n\x1b[?6n\
-                     \x1b[!p\x1b[?6$p\x1bP$qr\x1b\\\
-                     \x1b[5W\x1b[1;5H\x1b[0W\x1b[1;1H\t\x1b[6n\x1b[2W\x1b[1;1H\t\x1b[6n\x1b[?5W\
-                     \x1b]12;#112233\x07\x1b]12;?\x07\x1b]112\x07\
-                     \x1b[2;5r\x1b[?6h\x1b#8\x1b[6n\x1b[?6$p\x1bP$qr\x1b\\\
-                     \x1bZ\x1b[=c\x1b[16t\x1b[19t";
-    assert_eq!(
-        replies(&mut native, controls),
-        replies(&mut ghostty, controls)
-    );
-    assert_eq!(
-        native.render_snapshot().text,
-        ghostty.render_snapshot().text
-    );
-    assert_eq!(native.key_modes(), ghostty.key_modes());
 }
 
 #[test]
@@ -468,17 +419,11 @@ fn decstbm_alt_screen_tabs_selective_erase_and_ls2_ls3_edge_cases() {
 
 #[test]
 fn vertical_position_relative_obeys_origin_mode_across_scroll_margins() {
-    for &kind in super::super::ENGINES {
-        for (setup, expected_row) in [("\n", 3), ("\x1b[?6h", 2)] {
-            let mut screen = TerminalScreen::with_engine(kind, 4, 7, 10);
-            screen.process_bytes(format!("\x1b[2;3r{setup}ab\x1b[2e").as_bytes());
-            let frame = screen.render_snapshot();
-            assert_eq!(
-                (frame.cursor_row, frame.cursor_col),
-                (expected_row, 2),
-                "{kind:?}"
-            );
-        }
+    for (setup, expected_row) in [("\n", 3), ("\x1b[?6h", 2)] {
+        let mut screen = TerminalScreen::new(4, 7, 10);
+        screen.process_bytes(format!("\x1b[2;3r{setup}ab\x1b[2e").as_bytes());
+        let frame = screen.render_snapshot();
+        assert_eq!((frame.cursor_row, frame.cursor_col), (expected_row, 2));
     }
 }
 
@@ -520,15 +465,13 @@ fn decstr_and_xtmodkeys_disable_reset_modify_other_keys() {
 }
 
 #[test]
-fn decrst_1049_restores_primary_saved_cursor_across_engines() {
+fn decrst_1049_restores_primary_saved_cursor() {
     // Entering via ?47h does not save primary's cursor, so leaving via ?1049l must restore
-    // primary's DECSC saved cursor (defaulting to home 0,0). Matches Alacritty and Ghostty.
-    for &kind in super::super::ENGINES {
-        let mut screen = TerminalScreen::with_engine(kind, 4, 10, 10);
-        screen.process_bytes(b"\r\n\x1b[?47h\x1b8\x1b[?1049l");
-        let snap = screen.render_snapshot();
-        assert_eq!((snap.cursor_row, snap.cursor_col), (0, 0), "{kind:?}");
-    }
+    // primary's DECSC saved cursor (defaulting to home 0,0).
+    let mut screen = TerminalScreen::new(4, 10, 10);
+    screen.process_bytes(b"\r\n\x1b[?47h\x1b8\x1b[?1049l");
+    let snap = screen.render_snapshot();
+    assert_eq!((snap.cursor_row, snap.cursor_col), (0, 0));
 
     // Explicit primary DECSC survives ?47h and is restored by ?1049l.
     let mut screen = native_screen(6, 20);
@@ -543,95 +486,46 @@ fn decrst_1049_restores_primary_saved_cursor_across_engines() {
 }
 
 #[test]
-fn decset_1049_clears_alt_screen_with_active_background_across_engines() {
+fn decset_1049_clears_alt_screen_with_active_background() {
     use crate::style::Color;
     // Fuzz seed 81278 (4x6): entering alt screen with a non-default background fills alt blanks
     // using the active background color (BCE) across repeated 1049h/1049l cycles.
-    let mut frames = Vec::new();
-    for &kind in super::super::ENGINES {
-        let mut screen = TerminalScreen::with_engine(kind, 4, 6, 10);
-        screen.process_bytes(b"\x1b[44m\x1b[?1049h\x1b[?1049l\x1b[?1049h");
-        let frame = screen.capture_frame();
-        let bgs: Vec<Vec<Color>> = (0..4)
-            .map(|r| frame.row(r).iter().map(|c| c.bg).collect())
-            .collect();
-        assert_eq!(bgs[0][0], Color::Blue, "{kind:?}");
-        frames.push((kind, bgs));
-    }
-    let reference = &frames[0].1;
-    for (kind, bgs) in &frames[1..] {
-        assert_eq!(bgs, reference, "{kind:?}");
-    }
+    let mut screen = TerminalScreen::new(4, 6, 10);
+    screen.process_bytes(b"\x1b[44m\x1b[?1049h\x1b[?1049l\x1b[?1049h");
+    let frame = screen.capture_frame();
+    assert!(frame.cells.iter().all(|cell| cell.bg == Color::Blue));
 }
 
 #[test]
-#[cfg(feature = "terminal")]
 fn decrst_1049_preserves_reflowed_primary_cursor_after_hidden_resize() {
-    // Resizing while on the alternate screen reflows the hidden primary screen and moves its
-    // cursor. Leaving via ?1049l must preserve that reflowed primary cursor so subsequent text
-    // continues after "fgh" instead of restoring stale pre-reflow DECSC coordinates (0, 8 -> 0, 4)
-    // and overwriting "abcde".
-    let run = |kind, rows, cols| {
-        let mut screen = TerminalScreen::with_engine(kind, 4, 10, 20);
-        screen.process_bytes(b"abcdefgh\x1b[?1049halt");
-        screen.resize(rows, cols);
-        screen.process_bytes(b"\x1b[?1049lX");
-        let snap = screen.render_snapshot();
+    for (input, sizes, expected) in [
+        ("abcdefgh", &[(4, 5)][..], "fghX"),
         (
-            snap.cursor_row,
-            snap.cursor_col,
-            screen.text_lines(0, screen.total_text_lines()),
-        )
-    };
-    let reference = run(TerminalEngineKind::Alacritty, 4, 5);
-    assert!(
-        reference.2.iter().any(|line| line == "abcde")
-            && reference.2.iter().any(|line| line == "fghX"),
-        "unexpected Alacritty reflow: {reference:?}"
-    );
-    let native = run(TerminalEngineKind::Native, 4, 5);
-    assert!(
-        native.2.iter().any(|line| line == "abcde") && native.2.iter().any(|line| line == "fghX"),
-        "Native failed to preserve reflowed cursor: {native:?}"
-    );
-    assert_eq!(native.1, reference.1, "{native:?} vs {reference:?}");
-
-    // Narrowing then re-widening while hidden on alt screen matches Alacritty completely.
-    let roundtrip = |kind| {
-        let mut screen = TerminalScreen::with_engine(kind, 4, 10, 20);
-        screen.process_bytes(b"line0\r\nline1\r\nabcdefgh\x1b[?1049halt");
-        screen.resize(4, 5);
-        screen.resize(4, 10);
+            "line0\r\nline1\r\nabcdefgh",
+            &[(4, 5), (4, 10)],
+            "abcdefghX",
+        ),
+        ("r0\r\nr1\r\nr2\r\nabc", &[(2, 10)], "abcX"),
+    ] {
+        let mut screen = TerminalScreen::new(4, 10, 20);
+        screen.process_bytes(input.as_bytes());
+        screen.process_bytes(b"\x1b[?1049halt");
+        for &(rows, cols) in sizes {
+            screen.resize(rows, cols);
+        }
         screen.process_bytes(b"\x1b[?1049lX");
-        let snap = screen.render_snapshot();
-        (
-            snap.cursor_row,
-            snap.cursor_col,
-            screen.text_lines(0, screen.total_text_lines()),
-        )
-    };
-    assert_eq!(
-        roundtrip(TerminalEngineKind::Native),
-        roundtrip(TerminalEngineKind::Alacritty)
-    );
-
-    // Height shrink while hidden on alt screen also keeps the relocated primary cursor.
-    let shrink = |kind| {
-        let mut screen = TerminalScreen::with_engine(kind, 4, 10, 20);
-        screen.process_bytes(b"r0\r\nr1\r\nr2\r\nabc\x1b[?1049halt");
-        screen.resize(2, 10);
-        screen.process_bytes(b"\x1b[?1049lX");
-        let snap = screen.render_snapshot();
-        (
-            snap.cursor_row,
-            snap.cursor_col,
-            screen.text_lines(0, screen.total_text_lines()),
-        )
-    };
-    assert_eq!(
-        shrink(TerminalEngineKind::Native),
-        shrink(TerminalEngineKind::Alacritty)
-    );
+        let snapshot = screen.render_snapshot();
+        assert_eq!(
+            snapshot
+                .text
+                .lines()
+                .nth(snapshot.cursor_row as usize)
+                .unwrap()
+                .trim_end(),
+            expected
+        );
+        assert_eq!(usize::from(snapshot.cursor_col), expected.len());
+    }
 }
 
 #[test]

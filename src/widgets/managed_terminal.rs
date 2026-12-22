@@ -38,9 +38,9 @@ use crate::core::element::Element;
 use crate::core::event::KeyMods;
 use crate::style::{Length, Style, StyleSlot};
 use crate::widgets::terminal::{
-    Terminal, TerminalClipboardTarget, TerminalEngineKind, TerminalInputEvent, TerminalLinkEvent,
-    TerminalLinkPattern, TerminalPathFilter, TerminalPty, TerminalPtyConfig, TerminalPtyEvent,
-    TerminalScreen, TerminalScreenHandle, TerminalViewport,
+    Terminal, TerminalClipboardTarget, TerminalInputEvent, TerminalLinkEvent, TerminalLinkPattern,
+    TerminalPathFilter, TerminalPty, TerminalPtyConfig, TerminalPtyEvent, TerminalScreen,
+    TerminalScreenHandle, TerminalViewport,
 };
 use crate::widgets::{Text, VStack};
 
@@ -94,8 +94,6 @@ const IO_FAILURE_GRACE: Duration =
 pub struct ManagedTerminalProps {
     /// PTY configuration (shell, cwd, env vars, etc.)
     pub config: TerminalPtyConfig,
-    /// Emulator for the next launch. Defaults to the engine used by [`TerminalScreen::new`].
-    pub engine: Option<TerminalEngineKind>,
     /// Receive the control handle once at mount, before any automatic launch.
     pub on_handle: Option<Callback<ManagedTerminalHandle>>,
     /// Scrollback buffer size in lines.
@@ -169,7 +167,6 @@ impl Default for ManagedTerminalProps {
     fn default() -> Self {
         Self {
             config: TerminalPtyConfig::default(),
-            engine: None,
             on_handle: None,
             scrollback: 2000,
             initial_cols: 120,
@@ -234,12 +231,6 @@ impl ManagedTerminal {
     /// Set the PTY configuration.
     pub fn config(mut self, config: TerminalPtyConfig) -> Self {
         self.props.config = config;
-        self
-    }
-
-    /// Select the emulator for the next launch. Changing this prop leaves a live session alone.
-    pub fn engine(mut self, engine: TerminalEngineKind) -> Self {
-        self.props.engine = Some(engine);
         self
     }
 
@@ -766,10 +757,7 @@ impl Component for ManagedTerminal {
 
 impl ManagedTerminal {
     fn screen(props: &ManagedTerminalProps, cols: u16, rows: u16) -> Rc<RefCell<TerminalScreen>> {
-        let mut screen = match props.engine {
-            Some(kind) => TerminalScreen::with_engine(kind, rows, cols, props.scrollback),
-            None => TerminalScreen::new(rows, cols, props.scrollback),
-        };
+        let mut screen = TerminalScreen::new(rows, cols, props.scrollback);
         screen.set_prompt_redraw_on_resize(cfg!(unix));
         Rc::new(RefCell::new(screen))
     }
@@ -1307,24 +1295,6 @@ mod tests {
         handle.borrow().as_ref().unwrap().start();
         wait_until(&mut backend, |_| statuses.borrow().len() >= 4);
         assert_eq!(*statuses.borrow(), [Starting, Ready, Starting, Ready]);
-    }
-
-    #[cfg(all(feature = "terminal", feature = "terminal-rust"))]
-    #[test]
-    fn explicit_engine_selects_native_history_support() {
-        for (engine, supported) in [
-            (TerminalEngineKind::Alacritty, false),
-            (TerminalEngineKind::Native, true),
-        ] {
-            let terminal = ManagedTerminal::new().auto_start(false).engine(engine);
-            let props = terminal.props.clone();
-            let backend = crate::TestBackend::new_with_props(terminal, props);
-            let screen = backend.state().screen.borrow();
-            assert_eq!(
-                screen.write_history_snapshot(&mut Vec::new()).unwrap(),
-                supported
-            );
-        }
     }
 
     #[test]

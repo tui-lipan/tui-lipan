@@ -1,5 +1,5 @@
 //! A long-lived PTY server and two clients with independent address spaces.
-use super::{Session, TerminalEngineKind, TerminalScreen, encode_paste};
+use super::{Session, TerminalScreen, encode_paste};
 use crate::core::event::{KeyCode, KeyEvent, KeyMods};
 use crate::widgets::terminal::key_event_to_bytes;
 use std::io::{Read, Write};
@@ -26,7 +26,7 @@ fn client(address: SocketAddr) {
     assert!(len <= 1024 * 1024);
     let mut replay = vec![0; len];
     stream.read_exact(&mut replay).unwrap();
-    let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 18, 64, 50);
+    let mut screen = TerminalScreen::new(18, 64, 50);
     screen.process_bytes(&replay);
 
     if !screen.has_images() {

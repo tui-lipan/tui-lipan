@@ -1,9 +1,9 @@
-//! Integration with TerminalScreen, including replay across different engines.
+//! Integration with TerminalScreen and replay.
 mod control;
 mod history;
 mod parser;
 mod snapshot;
-use crate::{TerminalEngineKind, TerminalScreen};
+use crate::TerminalScreen;
 use std::collections::VecDeque;
 #[test]
 fn variation_sequences_match_scalar_input_at_wrap_and_overwrite_boundaries() {
@@ -18,7 +18,7 @@ fn variation_sequences_match_scalar_input_at_wrap_and_overwrite_boundaries() {
     .repeat(6);
     for cols in [1, 2, 3, 5, 13, 30, 80] {
         let run = |read| {
-            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, 5, cols, 100);
+            let mut s = TerminalScreen::new(5, cols, 100);
             for chunk in input.as_bytes().chunks(read) {
                 s.process_bytes(chunk);
             }
@@ -33,7 +33,7 @@ fn variation_sequences_match_scalar_input_at_wrap_and_overwrite_boundaries() {
 }
 #[test]
 fn archived_graphemes_survive_rollover_resize_and_mixed_styles() {
-    let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 72, 8);
+    let mut screen = TerminalScreen::new(2, 72, 8);
     let mut expected = VecDeque::new();
     for i in 0..40 {
         let line = match i % 5 {
@@ -61,7 +61,7 @@ fn archived_graphemes_survive_rollover_resize_and_mixed_styles() {
     screen.set_scrollback(0);
     let text = expected.make_contiguous().join("\n");
     assert_eq!(screen.export_text(0, 9), text);
-    let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 72, 8);
+    let mut restored = TerminalScreen::new(2, 72, 8);
     restored.process_bytes(&screen.export_replay_bytes());
     assert_eq!(restored.export_text(0, 9), text);
     for width in [7, 72, 1, 72] {

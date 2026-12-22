@@ -671,7 +671,7 @@ cargo bench --bench list_rows
 cargo bench --bench search_palette
 cargo bench --bench image_backdrop --features terminal-images
 cargo bench --bench terminal_snapshot --features terminal -- terminal_resize
-cargo bench --bench terminal_snapshot --features terminal-ghostty -- terminal_ingest_program
+cargo bench --bench terminal_snapshot --features terminal -- terminal_ingest_program
 cargo bench --bench terminal_ingest --features terminal -- program_status_ingest
 ```
 
@@ -699,10 +699,8 @@ shell. Height changes keep archived scrollback compact, so they cost about as mu
 without a prompt.
 
 The `terminal_ingest_program` group feeds nine checked-in PTY recordings to fresh 80×24
-screens with 10,000 history lines. Only `process_bytes` is timed. Use the `terminal` feature
-to compare Native and Alacritty on the same recordings. Add `terminal-ghostty`
-to include Ghostty. The historical unprefixed benchmark IDs still refer to
-Alacritty. Native IDs use the `native/` prefix.
+screens with 10,000 history lines. Only `process_bytes` is timed. For comparisons across emulators, use
+the [standalone lipan-vt suite](https://github.com/tui-lipan/lipan-vt/tree/main/benches/standalone-vt).
 
 The `program_status_ingest` group compares OSC 7501 enabled, disabled with an empty store,
 and disabled with a retained working record. It ingests 256 KiB of ordinary log output or
@@ -862,7 +860,7 @@ a specific prompt. Keep an uninterrupted stream as a separate workload.
 
 For [Unicode rows](terminal/experiments/unicode-rows-and-latency.md), vary how often
 the consumer reads the viewport. A loop that only feeds bytes can miss work
-deferred until the first frame. For end-to-end input use the
+deferred until the first frame. For the historical end-to-end input comparison see the
 [paired latency gate](native-terminal-readiness.md#paired-latency-gate).
 
 ### Terminal history and replay
@@ -871,17 +869,14 @@ See [Native replay and throughput](terminal/experiments/native-replay-and-throug
 comparisons with Alacritty, Ghostty and standalone rio-vt. Include a numbered version
 of each repeated record when estimating how a change will affect real logs.
 
-`terminal_lifecycle` runs each engine, workload and idle policy in a fresh process
-so one allocator's retained pages cannot affect another measurement. Use `terminal`
-for Native and Alacritty, `terminal-rust` for Native alone, or `terminal-ghostty`
-for all three engines. The optional filter selects a substring of the case ID.
+`terminal_lifecycle` runs each workload in a fresh process so retained
+allocator pages cannot affect another measurement. The optional filter selects a substring of the case ID.
 
 ```bash
-cargo bench --bench terminal_lifecycle --features terminal-ghostty -- build
-cargo bench --bench terminal_lifecycle --features terminal-ghostty -- ghostty/unicode/idle
-cargo bench --bench terminal_lifecycle --features terminal-ghostty
-cargo bench --bench terminal_lifecycle --features terminal-ghostty -- wide
-cargo bench --bench terminal_lifecycle --features terminal-ghostty -- cyrillic --chunk=64
+cargo bench --bench terminal_lifecycle --features terminal -- build
+cargo bench --bench terminal_lifecycle --features terminal
+cargo bench --bench terminal_lifecycle --features terminal -- wide
+cargo bench --bench terminal_lifecycle --features terminal -- cyrillic --chunk=64
 ```
 
 By default each batch is one read. Use `--chunk=N` to split each batch into
@@ -902,7 +897,7 @@ Each 120×32 screen receives two passes of 50,048 lines in batches of 128, first
 filling a 50,000-row history and then replacing it. The cases cover styled build
 logs, short ASCII, full-width rows, Unicode with links, pseudorandom printable
 text and a style change in every column. Repeat runs and alternate case order
-when comparing engines. The probe prints one record per process.
+when comparing revisions. The probe prints one record per process.
 
 The `wide` filter runs two 112-column cases. Compare repeated CJK with a
 changing counter (`wide`) against independent ideographs (`wide-distinct`).
@@ -920,11 +915,9 @@ the same input on each pass. Generation precedes the timers. The source
 bytes remain resident, so compare RSS growth from `initial` within each case.
 
 - Linux RSS in KiB includes both Rust and native allocations. `initial` is before
-  feeding, `live` after both passes, `settled` after optional compression, `awake`
+  feeding, `live` after both passes, `awake`
   after scrolling and `read` after exporting all text. Unavailable readings print `-`.
-- Times are in microseconds. `fill` and `roll` each ingest `input` bytes. Only
-  `idle` cases call `compress_idle` until it returns false. `steps` counts calls
-  including the final one and `compress` times the whole loop.
+- Times are in microseconds. `fill` and `roll` each ingest `input` bytes.
 - `resume` times writing a prompt and taking a snapshot. `wake` jumps to the
   oldest row and snapshots it. `scroll` measures 250 three-row advances and
   snapshot text hashing. `frames` measures 250 single-cell edits with snapshots.

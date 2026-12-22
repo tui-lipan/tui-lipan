@@ -827,9 +827,6 @@ impl TerminalKeyEncoder {
     }
 }
 
-#[cfg(all(test, feature = "terminal-ghostty"))]
-mod ghostty_tests;
-
 #[cfg(test)]
 mod tests {
     use super::*;

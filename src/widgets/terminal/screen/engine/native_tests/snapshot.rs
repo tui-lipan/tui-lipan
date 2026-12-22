@@ -9,11 +9,7 @@ const ROW_WRAPPED_BIT: u8 = 0x80;
 const VT_HISTORY_MAGIC: &[u8; 4] = b"TLVH";
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::widgets::terminal::{TerminalEngineKind, TerminalHistorySnapshot, TerminalScreen};
-
-fn new_native(rows: u16, cols: u16, scrollback: usize) -> TerminalScreen {
-    TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, scrollback)
-}
+use crate::widgets::terminal::{TerminalHistorySnapshot, TerminalScreen};
 
 fn export_snapshot(screen: &TerminalScreen) -> Vec<u8> {
     let mut buf = Vec::new();
@@ -42,7 +38,7 @@ fn make_tlnh(cols: u16, dict: &[(u8, char, u16)], rows: &[Vec<u8>]) -> Vec<u8> {
 
 #[test]
 fn round_trip_preserves_ascii_cjk_emoji_styles_links_and_wraps() {
-    let mut src = new_native(12, 80, 2000);
+    let mut src = TerminalScreen::new(12, 80, 2000);
     src.process_bytes(b"\x1b[?2027h");
     for i in 0..120 {
         let line = match i % 6 {
@@ -67,7 +63,7 @@ fn round_trip_preserves_ascii_cjk_emoji_styles_links_and_wraps() {
     assert!(src.write_viewport_replay_bytes(&mut vp).unwrap());
     let snap_bytes = export_snapshot(&src);
 
-    let mut dst = new_native(12, 80, 2000);
+    let mut dst = TerminalScreen::new(12, 80, 2000);
     dst.process_bytes(&vp);
     let mut decoded = TerminalHistorySnapshot::decode(&snap_bytes).unwrap();
     let prepended = dst.prepend_history_snapshot(&mut decoded, None).unwrap();
@@ -82,7 +78,7 @@ fn round_trip_preserves_ascii_cjk_emoji_styles_links_and_wraps() {
 
 #[test]
 fn incremental_sliced_prepend_matches_atomic_prepend_even_with_live_scroll() {
-    let mut src = new_native(10, 60, 500);
+    let mut src = TerminalScreen::new(10, 60, 500);
     for i in 0..250 {
         let line = format!("\x1b[3{}mjob {i:04} 漢字 🚀\x1b[m\r\n", i % 7);
         src.process_bytes(line.as_bytes());
@@ -91,7 +87,7 @@ fn incremental_sliced_prepend_matches_atomic_prepend_even_with_live_scroll() {
     assert!(src.write_viewport_replay_bytes(&mut vp).unwrap());
     let snap_bytes = export_snapshot(&src);
 
-    let mut dst = new_native(10, 60, 500);
+    let mut dst = TerminalScreen::new(10, 60, 500);
     dst.process_bytes(&vp);
     // Simulate live output scrolling while Phase 2 history arrives.
     src.process_bytes(b"live-after-1\r\nlive-after-2\r\n");
@@ -123,7 +119,7 @@ fn incremental_sliced_prepend_matches_atomic_prepend_even_with_live_scroll() {
 
 #[test]
 fn dictionary_merge_preserves_existing_live_packed_emoji_rows() {
-    let mut src = new_native(6, 50, 200);
+    let mut src = TerminalScreen::new(6, 50, 200);
     src.process_bytes(b"\x1b[?2027h");
     for i in 0..30 {
         src.process_bytes(format!("hist {i:02} 👨‍👨‍👧‍👦 👩🏽‍🚀 🏳️‍🌈\r\n").as_bytes());
@@ -132,7 +128,7 @@ fn dictionary_merge_preserves_existing_live_packed_emoji_rows() {
     assert!(src.write_viewport_replay_bytes(&mut vp).unwrap());
     let snap_bytes = export_snapshot(&src);
 
-    let mut dst = new_native(6, 50, 200);
+    let mut dst = TerminalScreen::new(6, 50, 200);
     dst.process_bytes(&vp);
     // Scroll DIFFERENT emoji into `dst`'s dictionary BEFORE prepending `snap_bytes`.
     for i in 0..10 {
@@ -152,7 +148,7 @@ fn dictionary_merge_preserves_existing_live_packed_emoji_rows() {
 #[cfg(feature = "terminal-core-images")]
 #[test]
 fn viewport_and_history_snapshot_decline_screens_with_images_even_at_empty_scrollback() {
-    let mut screen = new_native(6, 30, 100);
+    let mut screen = TerminalScreen::new(6, 30, 100);
     screen.process_bytes(b"\x1b_Ga=T,f=24,s=1,v=1,t=d,i=7,c=2,r=2,q=2;gICA\x1b\\");
     assert!(screen.has_images());
     assert_eq!(screen.total_scrollback_rows(), 0);
@@ -264,7 +260,7 @@ fn hostile_payloads_are_rejected_without_panicking_or_leaking_controls() {
 
     for (name, payload) in cases {
         let res = catch_unwind(AssertUnwindSafe(|| {
-            let mut dst = new_native(10, 40, 100);
+            let mut dst = TerminalScreen::new(10, 40, 100);
             let err = TerminalHistorySnapshot::decode(payload)
                 .and_then(|mut s| dst.prepend_history_snapshot(&mut s, None));
             assert!(err.is_err(), "hostile case {name} must be rejected");
@@ -276,13 +272,13 @@ fn hostile_payloads_are_rejected_without_panicking_or_leaking_controls() {
 
 #[test]
 fn column_width_mismatch_is_rejected_atomically() {
-    let mut src = new_native(6, 50, 100);
+    let mut src = TerminalScreen::new(6, 50, 100);
     for i in 0..10 {
         src.process_bytes(format!("line {i}\r\n").as_bytes());
     }
     let snap = export_snapshot(&src);
     let mut decoded = TerminalHistorySnapshot::decode(&snap).unwrap();
-    let mut narrower = new_native(6, 30, 100);
+    let mut narrower = TerminalScreen::new(6, 30, 100);
     assert!(
         narrower
             .prepend_history_snapshot(&mut decoded, None)
@@ -293,7 +289,7 @@ fn column_width_mismatch_is_rejected_atomically() {
 
 #[test]
 fn alt_screen_active_preserves_primary_scrollback_across_viewport_and_snapshot() {
-    let mut src = new_native(8, 50, 200);
+    let mut src = TerminalScreen::new(8, 50, 200);
     for i in 0..40 {
         src.process_bytes(format!("\x1b[36mprimary {i:03} 漢字\x1b[m\r\n").as_bytes());
     }
@@ -304,7 +300,7 @@ fn alt_screen_active_preserves_primary_scrollback_across_viewport_and_snapshot()
     assert!(src.write_viewport_replay_bytes(&mut vp).unwrap());
     let snap = export_snapshot(&src);
 
-    let mut dst = new_native(8, 50, 200);
+    let mut dst = TerminalScreen::new(8, 50, 200);
     dst.process_bytes(&vp);
     assert!(dst.is_alternate_screen());
     assert_eq!(src.snapshot(), dst.snapshot());
@@ -327,57 +323,8 @@ fn alt_screen_active_preserves_primary_scrollback_across_viewport_and_snapshot()
 }
 
 #[test]
-fn non_native_engines_report_unsupported_for_binary_history_snapshot() {
-    let mut native = new_native(6, 40, 100);
-    for i in 0..12 {
-        native.process_bytes(format!("line {i}\r\n").as_bytes());
-    }
-    #[cfg_attr(
-        not(any(feature = "terminal", feature = "terminal-ghostty")),
-        allow(unused_variables)
-    )]
-    let snap = export_snapshot(&native);
-
-    #[cfg(feature = "terminal")]
-    {
-        let mut alac = TerminalScreen::with_engine(TerminalEngineKind::Alacritty, 6, 40, 100);
-        for i in 0..12 {
-            alac.process_bytes(format!("line {i}\r\n").as_bytes());
-        }
-        let mut out = Vec::new();
-        assert!(!alac.write_history_snapshot(&mut out).unwrap());
-        assert!(out.is_empty());
-
-        let mut decoded = TerminalHistorySnapshot::decode(&snap).unwrap();
-        let err = alac
-            .prepend_history_snapshot(&mut decoded, None)
-            .unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-    }
-
-    #[cfg(feature = "terminal-ghostty")]
-    {
-        let mut ghostty = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, 6, 40, 100);
-        for i in 0..12 {
-            ghostty.process_bytes(format!("line {i}\r\n").as_bytes());
-        }
-        let mut out = Vec::new();
-        assert!(!ghostty.write_history_snapshot(&mut out).unwrap());
-        assert!(out.is_empty());
-
-        let mut decoded = TerminalHistorySnapshot::decode(&snap).unwrap();
-        let err = ghostty
-            .prepend_history_snapshot(&mut decoded, None)
-            .unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-    }
-}
-
-/// Deterministic mutation and random-input fuzz test exercising decode -> prepend -> export ->
-/// scroll -> resize -> replay under `catch_unwind`.
-#[test]
 fn deterministic_fuzz_never_panics_or_leaks_control_chars() {
-    let mut src = new_native(8, 40, 200);
+    let mut src = TerminalScreen::new(8, 40, 200);
     src.process_bytes(b"\x1b[?2027h");
     for i in 0..24 {
         let line = match i % 4 {
@@ -403,7 +350,7 @@ fn deterministic_fuzz_never_panics_or_leaks_control_chars() {
             let Ok(mut snap) = TerminalHistorySnapshot::decode(payload) else {
                 return;
             };
-            let mut dst = new_native(8, 40, 200);
+            let mut dst = TerminalScreen::new(8, 40, 200);
             if dst.prepend_history_snapshot(&mut snap, None).is_err() {
                 return;
             }
@@ -480,7 +427,7 @@ fn deterministic_fuzz_never_panics_or_leaks_control_chars() {
 fn dense_palette_and_long_combining_round_trip() {
     // Exceed Native's 16-entry runtime style interner so many distinct `Rc<Style>` allocations
     // hold identical 256-color values, plus a cell with 100 combining marks.
-    let mut src = new_native(6, 120, 2_000);
+    let mut src = TerminalScreen::new(6, 120, 2_000);
     for row in 0..2_000u32 {
         let mut line = String::with_capacity(600);
         for c in 0..40u32 {
@@ -499,7 +446,7 @@ fn dense_palette_and_long_combining_round_trip() {
     assert!(src.write_history_snapshot(&mut snap).unwrap());
 
     let mut decoded = TerminalHistorySnapshot::decode(&snap).unwrap();
-    let mut dst = new_native(6, 120, 2_000);
+    let mut dst = TerminalScreen::new(6, 120, 2_000);
     dst.process_bytes(&vp);
     dst.prepend_history_snapshot(&mut decoded, None).unwrap();
     assert_eq!(
@@ -511,7 +458,7 @@ fn dense_palette_and_long_combining_round_trip() {
 
 #[test]
 fn encoder_returns_false_without_writing_when_style_cap_exceeded() {
-    let mut src = new_native(4, 120, 2_000);
+    let mut src = TerminalScreen::new(4, 120, 2_000);
     // 660 rows * 100 unique truecolor RGB pens = 66,000 genuinely distinct styles (> MAX_STYLES).
     for row in 0..660u32 {
         let mut line = String::with_capacity(2048);
@@ -718,7 +665,7 @@ fn hostile_cell_width_mismatches_are_rejected() {
 
 #[test]
 fn valid_clustered_keycap_variation_regional_and_leading_spacer_round_trip() {
-    let mut src = new_native(4, 15, 200);
+    let mut src = TerminalScreen::new(4, 15, 200);
     // Exercise mode 2027 ON and OFF: VS16 widening, VS15 narrowing, keycap on ASCII base,
     // lone and paired regional indicators, ZWJ emoji, tab over spacer, and leading wrap spacer.
     let inputs: &[&[u8]] = &[
@@ -739,11 +686,11 @@ fn valid_clustered_keycap_variation_regional_and_leading_spacer_round_trip() {
     assert!(src.write_viewport_replay_bytes(&mut vp).unwrap());
     assert!(src.write_history_snapshot(&mut snap).unwrap());
 
-    let mut dst_vt = new_native(4, 15, 200);
+    let mut dst_vt = TerminalScreen::new(4, 15, 200);
     dst_vt.process_bytes(&src.export_replay_bytes());
 
     let mut decoded = TerminalHistorySnapshot::decode(&snap).unwrap();
-    let mut dst = new_native(4, 15, 200);
+    let mut dst = TerminalScreen::new(4, 15, 200);
     dst.process_bytes(&vp);
     dst.prepend_history_snapshot(&mut decoded, None).unwrap();
     assert_eq!(
@@ -760,7 +707,7 @@ fn valid_clustered_keycap_variation_regional_and_leading_spacer_round_trip() {
 
 #[test]
 fn history_clear_epoch_bumps_on_ed3_even_when_empty_and_on_ris() {
-    let mut s = new_native(4, 20, 100);
+    let mut s = TerminalScreen::new(4, 20, 100);
     let e0 = s.history_clear_epoch();
     // Normal printing/scrolling does not bump the clear epoch.
     s.process_bytes(b"a\r\nb\r\nc\r\nd\r\ne\r\n");
@@ -791,7 +738,7 @@ fn prepend_shifts_semantic_marks_prompt_and_survives_resize() {
     // Reproduces B1: live OSC 133 marks and an active prompt recorded between Phase 1 viewport
     // replay and Phase 2 history prepend must shift by the prepended row count (and bump
     // `history_epoch`) so prompt jumps and resize `clear_prompt` match a continuous screen.
-    let mut src = new_native(5, 30, 200);
+    let mut src = TerminalScreen::new(5, 30, 200);
     for i in 0..40 {
         src.process_bytes(format!("hist {i:03}\r\n").as_bytes());
     }
@@ -800,7 +747,7 @@ fn prepend_shifts_semantic_marks_prompt_and_survives_resize() {
     assert!(src.write_viewport_replay_bytes(&mut vp).unwrap());
     assert!(src.write_history_snapshot(&mut snap).unwrap());
 
-    let mut dst = new_native(5, 30, 200);
+    let mut dst = TerminalScreen::new(5, 30, 200);
     dst.process_bytes(&vp);
 
     let live = b"out\r\n\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07file\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07";
@@ -842,7 +789,7 @@ fn prepend_shifts_semantic_marks_prompt_and_survives_resize() {
 #[test]
 fn size_gate_picks_vt_for_non_repetitive_han_and_latin_and_tlnh_for_dense_wide_emoji() {
     // Non-repetitive Han: TLVH avoids the +34% NUL-continuation overhead of TLNH.
-    let mut han = new_native(24, 120, 2000);
+    let mut han = TerminalScreen::new(24, 120, 2000);
     let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
     let mut next = || {
         state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -872,13 +819,13 @@ fn size_gate_picks_vt_for_non_repetitive_han_and_latin_and_tlnh_for_dense_wide_e
     );
     let mut han_vp = Vec::new();
     assert!(han.write_viewport_replay_bytes(&mut han_vp).unwrap());
-    let mut han_dst = new_native(24, 120, 2000);
+    let mut han_dst = TerminalScreen::new(24, 120, 2000);
     han_dst.process_bytes(&han_vp);
     let mut han_dec = TerminalHistorySnapshot::decode(&han_snap).unwrap();
     han_dst
         .prepend_history_snapshot(&mut han_dec, None)
         .unwrap();
-    let mut han_ref = new_native(24, 120, 2000);
+    let mut han_ref = TerminalScreen::new(24, 120, 2000);
     han_ref.process_bytes(&han_full_vt);
     assert_eq!(
         han_dst.export_text(0, han_dst.total_text_lines()),
@@ -888,7 +835,7 @@ fn size_gate_picks_vt_for_non_repetitive_han_and_latin_and_tlnh_for_dense_wide_e
 
     // Non-repetitive Latin: TLVH avoids TLNH row-header overhead.
     let alphabet: Vec<char> = "aüšłêßéź".chars().collect();
-    let mut latin = new_native(24, 120, 2000);
+    let mut latin = TerminalScreen::new(24, 120, 2000);
     for i in 0..400 {
         let mut line = format!("job {i:05} ");
         for _ in 0..77 {
@@ -907,13 +854,13 @@ fn size_gate_picks_vt_for_non_repetitive_han_and_latin_and_tlnh_for_dense_wide_e
     assert!(latin_snap.len() <= latin_full_vt.len());
     let mut latin_vp = Vec::new();
     assert!(latin.write_viewport_replay_bytes(&mut latin_vp).unwrap());
-    let mut latin_dst = new_native(24, 120, 2000);
+    let mut latin_dst = TerminalScreen::new(24, 120, 2000);
     latin_dst.process_bytes(&latin_vp);
     let mut latin_dec = TerminalHistorySnapshot::decode(&latin_snap).unwrap();
     latin_dst
         .prepend_history_snapshot(&mut latin_dec, None)
         .unwrap();
-    let mut latin_ref = new_native(24, 120, 2000);
+    let mut latin_ref = TerminalScreen::new(24, 120, 2000);
     latin_ref.process_bytes(&latin_full_vt);
     assert_eq!(
         latin_dst.export_replay_bytes(),
@@ -921,7 +868,7 @@ fn size_gate_picks_vt_for_non_repetitive_han_and_latin_and_tlnh_for_dense_wide_e
     );
 
     // Dense SGR: TLNH must still win dramatically.
-    let mut dense = new_native(24, 120, 2000);
+    let mut dense = TerminalScreen::new(24, 120, 2000);
     for i in 0..400 {
         let mut line = format!("job {i:05} ");
         for c in 0..90 {
@@ -945,7 +892,7 @@ fn size_gate_picks_vt_for_non_repetitive_han_and_latin_and_tlnh_for_dense_wide_e
     );
 
     // Repetitive wide CJK: TLNH packed/patch must still win.
-    let mut wide = new_native(24, 120, 2000);
+    let mut wide = TerminalScreen::new(24, 120, 2000);
     for i in 0..400 {
         let line = format!("job {i:05} {}\r\n", "漢字画像認識".repeat(8));
         wide.process_bytes(line.as_bytes());
@@ -960,7 +907,7 @@ fn size_gate_picks_vt_for_non_repetitive_han_and_latin_and_tlnh_for_dense_wide_e
     assert!(wide_snap.len() * 4 < wide_full_vt.len());
 
     // Emoji with DEC 2027: TLNH packed must still win.
-    let mut emoji = new_native(24, 120, 2000);
+    let mut emoji = TerminalScreen::new(24, 120, 2000);
     emoji.process_bytes(b"\x1b[?2027h");
     let units = [
         "👨\u{200d}👨\u{200d}👧\u{200d}👦",
@@ -1016,7 +963,7 @@ fn tlvh_round_trip_handles_wrapped_last_row_leading_spacer_colors_links_and_alt_
             b"plain-hist-0\r\nplain-hist-1\r\nplain-hist-2\r\nplain-hist-3\r\nplain-hist-4\r\n\x1b[?1049halt-view",
         ),
     ] {
-        let mut src = new_native(3, 10, 200);
+        let mut src = TerminalScreen::new(3, 10, 200);
         src.process_bytes(payload);
         let mut vp = Vec::new();
         assert!(src.write_viewport_replay_bytes(&mut vp).unwrap());
@@ -1027,21 +974,15 @@ fn tlvh_round_trip_handles_wrapped_last_row_leading_spacer_colors_links_and_alt_
         let tlvh = if &snap[..4] == b"TLVH" {
             snap
         } else {
-            // Directly invoke the primary history VT writer through the Native engine.
-            #[allow(unreachable_patterns)]
-            let native = match &src.engine {
-                crate::widgets::terminal::screen::engine::Engine::Native(native) => native,
-                _ => unreachable!(),
-            };
-            native.vt_history_bytes().unwrap()
+            src.engine.vt_history_bytes().unwrap()
         };
 
-        let mut dst = new_native(3, 10, 200);
+        let mut dst = TerminalScreen::new(3, 10, 200);
         dst.process_bytes(&vp);
         let mut decoded = TerminalHistorySnapshot::decode(&tlvh)
             .unwrap_or_else(|e| panic!("{case_name}: TLVH decode failed: {e}"));
         dst.prepend_history_snapshot(&mut decoded, None).unwrap();
-        let mut full_ref = new_native(3, 10, 200);
+        let mut full_ref = TerminalScreen::new(3, 10, 200);
         full_ref.process_bytes(&src.export_replay_bytes());
         assert_eq!(
             dst.export_text(0, dst.total_text_lines()),

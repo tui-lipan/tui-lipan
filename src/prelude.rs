@@ -151,7 +151,6 @@ pub use crate::widgets::SyntectStrategy;
 #[cfg(feature = "terminal-core")]
 pub use crate::widgets::{
     ManagedTerminal, ManagedTerminalStatus, Terminal, TerminalContextMenuPolicy,
-    TerminalEngineKind, TerminalInputEvent, TerminalLinkEvent, TerminalPty, TerminalPtyConfig,
-    TerminalPtyEvent, TerminalRenderSnapshot, TerminalScreen, TerminalSelectionEvent,
-    TerminalViewport,
+    TerminalInputEvent, TerminalLinkEvent, TerminalPty, TerminalPtyConfig, TerminalPtyEvent,
+    TerminalRenderSnapshot, TerminalScreen, TerminalSelectionEvent, TerminalViewport,
 };

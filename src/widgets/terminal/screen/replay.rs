@@ -1,4 +1,4 @@
-//! Replay streams: terminal state written back out as VT bytes, for any engine.
+//! Replay streams: terminal state written back out as VT bytes.
 
 pub(super) use lipan_vt::integration::replay::{
     write_cursor, write_dec_mode, write_grid_repaint, write_protection,
@@ -130,10 +130,9 @@ impl Utf8Tail {
 #[cfg(test)]
 mod tests {
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_replay_preserves_independent_indicators_and_history() {
-        use super::super::{TerminalEngineKind, TerminalHistorySnapshot, TerminalScreen};
+        use super::super::{TerminalHistorySnapshot, TerminalScreen};
 
         for (cols, prefix) in [
             // Two wide indicators written out of order. Joining them would pull X up a row.
@@ -143,7 +142,7 @@ mod tests {
             // Independent indicators next to an intact flag, on a packed history row.
             (10, "\x1b[?2027he\u{301}    🇵🇱\x1b[4G🇧\x1b[2G🇦"),
         ] {
-            let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 2, cols, 100);
+            let new = || TerminalScreen::new(2, cols, 100);
             let mut original = new();
             original.process_bytes(prefix.as_bytes());
             for scroll in [false, true] {
@@ -188,13 +187,12 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_replay_preserves_alternate_link_boundaries() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
         for viewport in [false, true] {
-            let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 12, 100);
+            let new = || TerminalScreen::new(3, 12, 100);
             let mut source = new();
             source.process_bytes(b"\x1b]8;;https://example.test/\x07A\x1b[?1049h\x1b]8;;\x07X");
             let mut bytes = Vec::new();
@@ -215,12 +213,11 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_replay_preserves_link_on_replaced_wide_wrap_padding() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 3, 20);
+        let new = || TerminalScreen::new(4, 3, 20);
         let mut source = new();
         source.process_bytes("\x1b]8;;https://example.test/\x07猫猫\x1b8\n中".as_bytes());
         let mut restored = new();
@@ -233,12 +230,11 @@ mod tests {
         assert_eq!(after.wrapped_rows, before.wrapped_rows);
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_replay_preserves_viewport_tab_stops() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 12, 100);
+        let new = || TerminalScreen::new(3, 12, 100);
         let mut source = new();
         source.process_bytes(b"\x1b[3g\x1b[4G\x1bH\r");
         let mut bytes = Vec::new();
@@ -249,12 +245,11 @@ mod tests {
         assert_eq!(restored.render_snapshot().cursor_col, 4);
     }
 
-    #[cfg(feature = "terminal-rust")]
     #[test]
     fn plain_history_replay_keeps_patches_tabs_and_link_boundaries() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let mut original = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 32, 100);
+        let mut original = TerminalScreen::new(3, 32, 100);
         // Replay initializes both screen buffers through mode 1049, which
         // saves the home cursor. Make that state explicit on both sides
         // before comparing the serialized bytes.
@@ -304,7 +299,7 @@ mod tests {
                 .as_bytes(),
         );
         let bytes = original.export_replay_bytes();
-        let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 32, 100);
+        let mut restored = TerminalScreen::new(3, 32, 100);
         restored.process_bytes(&bytes);
         assert_eq!(
             restored.text_lines(0, restored.total_text_lines()),
@@ -324,113 +319,71 @@ mod tests {
 
     #[test]
     fn replay_resumes_dec_line_drawing_on_active_and_saved_cursors() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let engines = [
-            #[cfg(feature = "terminal")]
-            TerminalEngineKind::Alacritty,
-            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-            TerminalEngineKind::Native,
-            #[cfg(feature = "terminal-ghostty")]
-            TerminalEngineKind::Ghostty,
-        ];
-        for source in engines {
-            for (prefix, suffix, expected) in [
-                ("MARK\x1b(0lq", "qk\x1b(B!", "MARK┌──┐!"),
-                ("\x1b)0\x0elq", "qk\x0fq", "┌──┐q"),
-                ("\x1b)0l", "\x0eqk", "l─┐"),
-                ("\x1b(0l\x1b7\x1b(Bxyz", "\x1b8qk", "┌─┐z"),
-                ("\x1b)0\x0el\x1b7\x1b)Bxyz", "\x1b8qk", "┌─┐z"),
-                ("\x1b)0\x0el\x1b7\x0fxyz", "\x1b8qk", "┌─┐z"),
-                ("\x1b(0l\x1b[?1049h\x1b[H\x1b(Bq\x1b)0\x0el", "qk", "q┌─┐"),
-                ("\x1b[?1049h\x1b(0l\x1b7\x1b(Bxyz", "\x1b8qk", "┌─┐z"),
-                ("\x1b(0l\x1b[?1049h\x1b(Bxyz", "\x1b[?1049lqk", "┌─┐"),
-                ("\x1b)0\x0el\x1b[?1049h\x0fxyz", "\x1b[?1049lqk", "┌─┐"),
-                ("\x1b(0l\x1b7\x1b(Bxyz\x1b8", "qk", "┌─┐z"),
-                ("\x1b(0l\x1b7\x1bcq", "\x1b8k", "k"),
-                ("\x1b(0l\x1b7\x1b(Bq\x1b7xy", "\x1b8k", "┌qky"),
-            ] {
-                let mut live = TerminalScreen::with_engine(source, 4, 20, 10);
-                live.process_bytes(prefix.as_bytes());
-                let replay = live.export_replay_bytes();
-                live.process_bytes(suffix.as_bytes());
-                assert_eq!(
-                    live.text_lines(0, 1),
-                    [expected],
-                    "live {source:?} {prefix:?}"
-                );
-                for receiver in engines {
-                    let mut restored = TerminalScreen::with_engine(receiver, 4, 20, 10);
-                    for byte in &replay {
-                        restored.process_bytes(std::slice::from_ref(byte));
-                    }
-                    restored.process_bytes(suffix.as_bytes());
-                    assert_eq!(
-                        restored.text_lines(0, 1),
-                        [expected],
-                        "{source:?} -> {receiver:?} {prefix:?}"
-                    );
-                }
-            }
-            // The first graphic after a filled margin must still wrap.
-            let mut live = TerminalScreen::with_engine(source, 3, 2, 10);
-            live.process_bytes(b"\x1b(0lq");
+        for (prefix, suffix, expected) in [
+            ("MARK\x1b(0lq", "qk\x1b(B!", "MARK┌──┐!"),
+            ("\x1b)0\x0elq", "qk\x0fq", "┌──┐q"),
+            ("\x1b)0l", "\x0eqk", "l─┐"),
+            ("\x1b(0l\x1b7\x1b(Bxyz", "\x1b8qk", "┌─┐z"),
+            ("\x1b)0\x0el\x1b7\x1b)Bxyz", "\x1b8qk", "┌─┐z"),
+            ("\x1b)0\x0el\x1b7\x0fxyz", "\x1b8qk", "┌─┐z"),
+            ("\x1b(0l\x1b[?1049h\x1b[H\x1b(Bq\x1b)0\x0el", "qk", "q┌─┐"),
+            ("\x1b[?1049h\x1b(0l\x1b7\x1b(Bxyz", "\x1b8qk", "┌─┐z"),
+            ("\x1b(0l\x1b[?1049h\x1b(Bxyz", "\x1b[?1049lqk", "┌─┐"),
+            ("\x1b)0\x0el\x1b[?1049h\x0fxyz", "\x1b[?1049lqk", "┌─┐"),
+            ("\x1b(0l\x1b7\x1b(Bxyz\x1b8", "qk", "┌─┐z"),
+            ("\x1b(0l\x1b7\x1bcq", "\x1b8k", "k"),
+            ("\x1b(0l\x1b7\x1b(Bq\x1b7xy", "\x1b8k", "┌qky"),
+        ] {
+            let mut live = TerminalScreen::new(4, 20, 10);
+            live.process_bytes(prefix.as_bytes());
             let replay = live.export_replay_bytes();
-            for receiver in engines {
-                let mut restored = TerminalScreen::with_engine(receiver, 3, 2, 10);
-                restored.process_bytes(&replay);
-                restored.process_bytes(b"qk");
-                assert_eq!(
-                    restored.text_lines(0, 2),
-                    ["┌─", "─┐"],
-                    "{source:?} -> {receiver:?}"
-                );
+            live.process_bytes(suffix.as_bytes());
+            assert_eq!(live.text_lines(0, 1), [expected], "live {prefix:?}");
+            let mut restored = TerminalScreen::new(4, 20, 10);
+            for byte in &replay {
+                restored.process_bytes(std::slice::from_ref(byte));
             }
+            restored.process_bytes(suffix.as_bytes());
+            assert_eq!(restored.text_lines(0, 1), [expected], "{prefix:?}");
         }
+        // The first graphic after a filled margin must still wrap.
+        let mut live = TerminalScreen::new(3, 2, 10);
+        live.process_bytes(b"\x1b(0lq");
+        let replay = live.export_replay_bytes();
+        let mut restored = TerminalScreen::new(3, 2, 10);
+        restored.process_bytes(&replay);
+        restored.process_bytes(b"qk");
+        assert_eq!(restored.text_lines(0, 2), ["┌─", "─┐"]);
     }
 
-    #[cfg(any(
-        feature = "terminal-rust",
-        not(feature = "terminal"),
-        feature = "terminal-ghostty"
-    ))]
     #[test]
     fn replay_keeps_primary_saved_graphics_when_mode_47_copies_the_cursor() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        // These engines implement the screen switches that leave DECSC intact.
-        for kind in [
-            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-            TerminalEngineKind::Native,
-            #[cfg(feature = "terminal-ghostty")]
-            TerminalEngineKind::Ghostty,
-        ] {
-            let new = || TerminalScreen::with_engine(kind, 4, 20, 10);
-            for mode in [47, 1047] {
-                let mut live = new();
-                live.process_bytes(
-                    format!("\x1b)0\x0el\x1b7\x0fxyz\x1b[?{mode}h\x1b[Halt").as_bytes(),
-                );
-                let mut restored = new();
-                let mut replay = Vec::new();
-                assert!(live.write_viewport_replay_bytes(&mut replay).unwrap());
-                restored.process_bytes(&replay);
-                for screen in [&mut live, &mut restored] {
-                    screen.process_bytes(format!("\x1b[?{mode}l\x1b8qk").as_bytes());
-                    assert_eq!(screen.text_lines(0, 1), ["┌─┐z"], "{kind:?} {mode}");
-                }
+        let new = || TerminalScreen::new(4, 20, 10);
+        for mode in [47, 1047] {
+            let mut live = new();
+            live.process_bytes(format!("\x1b)0\x0el\x1b7\x0fxyz\x1b[?{mode}h\x1b[Halt").as_bytes());
+            let mut restored = new();
+            let mut replay = Vec::new();
+            assert!(live.write_viewport_replay_bytes(&mut replay).unwrap());
+            restored.process_bytes(&replay);
+            for screen in [&mut live, &mut restored] {
+                screen.process_bytes(format!("\x1b[?{mode}l\x1b8qk").as_bytes());
+                assert_eq!(screen.text_lines(0, 1), ["┌─┐z"], "{mode}");
             }
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn replay_keeps_tab_revealed_by_overwriting_wrapped_wide_glyph() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
         // Seed 58815. HT annotates the last-column wrap padding. Its marker
         // becomes visible only after a narrow write replaces the wide glyph.
-        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 9, 20);
+        let new = || TerminalScreen::new(4, 9, 20);
         for erase in ["", "\x1b[K"] {
             let mut live = new();
             live.process_bytes("\t\x1b[44m中\x1b[m\x1b[?6l\t\t\x1b[2;1H".as_bytes());
@@ -455,78 +408,50 @@ mod tests {
 
     #[test]
     fn replay_keeps_tabs_reflowed_to_the_wrapped_margin() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        // Ghostty stores spaces rather than HT markers.
-        for kind in [
-            #[cfg(feature = "terminal")]
-            TerminalEngineKind::Alacritty,
-            #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
-            TerminalEngineKind::Native,
+        // A tab originally points at a stop further right. Narrowing moves
+        // the marker to the final column, sometimes in the history ring.
+        for (start, input, rows, cols) in [
+            (5, "\x1b[2;3H\t", 2, 3),
+            (9, "ABC\t", 1, 4),
+            (6, "\t", 1, 1),
+            (6, "\x1b[44m\x1b[K\t\x1b[m", 5, 1),
         ] {
-            // A tab originally points at a stop further right. Narrowing moves
-            // the marker to the final column, sometimes in the history ring.
-            for (start, input, rows, cols) in [
-                (5, "\x1b[2;3H\t", 2, 3),
-                (9, "ABC\t", 1, 4),
-                (6, "\t", 1, 1),
-                (6, "\x1b[44m\x1b[K\t\x1b[m", 5, 1),
-            ] {
-                let new = |rows, cols| TerminalScreen::with_engine(kind, rows, cols, 20);
-                let mut original = new(4, start);
-                original.process_bytes(input.as_bytes());
-                original.resize(rows, cols);
-                let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
-                let expected = text(&original);
-                assert!(
-                    expected.iter().any(|line| line.ends_with('\t')),
-                    "{input:?}: {expected:?}"
-                );
-                let mut restored = new(rows, cols);
-                for byte in original.export_replay_bytes() {
-                    restored.process_bytes(&[byte]);
-                }
-                assert_eq!(text(&restored), expected, "{input:?}");
-                let before = original.render_snapshot();
-                let after = restored.render_snapshot();
-                assert_eq!(after.wrapped_rows, before.wrapped_rows, "{input:?}");
-                assert_eq!(after.color_lines, before.color_lines, "{input:?}");
-                assert_eq!(
-                    (after.cursor_row, after.cursor_col),
-                    (before.cursor_row, before.cursor_col)
-                );
-                // A later DECRC must not revive the temporary pending wrap.
-                restored.process_bytes(b"\x1b8Z");
-                assert_eq!(restored.capture_frame().cell(0, 0).symbol, "Z");
+            let new = |rows, cols| TerminalScreen::new(rows, cols, 20);
+            let mut original = new(4, start);
+            original.process_bytes(input.as_bytes());
+            original.resize(rows, cols);
+            let text = |s: &TerminalScreen| s.text_lines(0, s.total_text_lines());
+            let expected = text(&original);
+            assert!(
+                expected.iter().any(|line| line.ends_with('\t')),
+                "{input:?}: {expected:?}"
+            );
+            let mut restored = new(rows, cols);
+            for byte in original.export_replay_bytes() {
+                restored.process_bytes(&[byte]);
             }
+            assert_eq!(text(&restored), expected, "{input:?}");
+            let before = original.render_snapshot();
+            let after = restored.render_snapshot();
+            assert_eq!(after.wrapped_rows, before.wrapped_rows, "{input:?}");
+            assert_eq!(after.color_lines, before.color_lines, "{input:?}");
+            assert_eq!(
+                (after.cursor_row, after.cursor_col),
+                (before.cursor_row, before.cursor_col)
+            );
+            // A later DECRC must not revive the temporary pending wrap.
+            restored.process_bytes(b"\x1b8Z");
+            assert_eq!(restored.capture_frame().cell(0, 0).symbol, "Z");
         }
     }
 
-    #[cfg(all(feature = "terminal-ghostty", feature = "terminal-native"))]
-    #[test]
-    fn ghostty_replay_into_native_keeps_alternate_blanks_at_default_background() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
-
-        let mut source = TerminalScreen::with_engine(TerminalEngineKind::Ghostty, 2, 6, 8);
-        source.process_bytes(b"main\x1b[44m\x1b[?1049h\x1b[0m\x1b[2J\x1b[Halt");
-        let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 2, 6, 8);
-        restored.process_bytes(&source.export_replay_bytes());
-        assert_eq!(restored.capture_frame().cells, source.capture_frame().cells);
-
-        for screen in [&mut source, &mut restored] {
-            screen.process_bytes(b"\x1b[?1049lX");
-        }
-        assert_eq!(restored.capture_frame().cells, source.capture_frame().cells);
-        assert_eq!(restored.total_scrollback_rows(), 0);
-    }
-
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn replay_preserves_default_blanks_after_colored_alternate_entry() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
         for mode in [47, 1049] {
-            let new =
-                |rows, cols| TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, 8);
+            let new = |rows, cols| TerminalScreen::new(rows, cols, 8);
             let mut original = new(2, 4);
             original.process_bytes(format!("main\x1b[44m\x1b[?{mode}h").as_bytes());
             original.resize(3, 6);
@@ -555,12 +480,11 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn replay_keeps_cluster_mode_across_independent_glyphs() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 40, 4);
+        let new = || TerminalScreen::new(3, 40, 4);
         let mut original = new();
         original.process_bytes("\x1b[?2027h👩🏿‍🦯 😀 👨🏽‍🍳".as_bytes());
         let bytes = original.export_replay_bytes();
@@ -582,7 +506,7 @@ mod tests {
         // A shorter screen archives the first three rows. Compare the
         // actual wire through the final marker with the same cells live.
         let repaint = |height| {
-            let mut s = TerminalScreen::with_engine(TerminalEngineKind::Native, height, 40, 8);
+            let mut s = TerminalScreen::new(height, 40, 8);
             s.process_bytes(
                 concat!(
                     "\x1b[?2027h👩🏿‍🦯 😀 👨🏽‍🍳\r\n",
@@ -599,12 +523,11 @@ mod tests {
         assert_eq!(repaint(1), repaint(4));
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn regional_indicators_join_after_growing_a_nonwrapping_alternate_screen() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let new = |cols| TerminalScreen::with_engine(TerminalEngineKind::Native, 1, cols, 20);
+        let new = |cols| TerminalScreen::new(1, cols, 20);
         let mut original = new(2);
         original.process_bytes(b"\x1b[?1049h\x1b[?7lab\x1b[?2027h");
         original.resize(1, 5);
@@ -619,13 +542,11 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn replay_keeps_separate_clusters_across_a_soft_wrap() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let new =
-            |rows, cols| TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, 20);
+        let new = |rows, cols| TerminalScreen::new(rows, cols, 20);
         let mut original = new(4, 8);
         original.process_bytes("\x1b[?2027h👩\u{200d}ab\x1b[1G".as_bytes());
         original.resize(1, 2);
@@ -652,12 +573,11 @@ mod tests {
         );
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn replay_preserves_a_bottom_row_wrapped_below_the_scroll_region() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 3, 5);
+        let new = || TerminalScreen::new(4, 3, 5);
         let mut original = new();
         original.process_bytes(b"\x1b[2;3r\x1b[4;1Habc ");
         let mut restored = new();
@@ -682,12 +602,11 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_replay_keeps_the_next_print_in_its_original_cell() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 4, 20);
+        let new = || TerminalScreen::new(4, 4, 20);
         for (setup, next) in [
             ("abcd", "!"),
             ("ab中", "!"),
@@ -739,39 +658,24 @@ mod tests {
         }
     }
 
-    /// Receivers without modes 47 and 1047 must still switch screens, so
-    /// the alternate repaint never lands on the primary screen.
-    #[cfg(feature = "terminal-native")]
     #[test]
-    fn native_alternate_replay_keeps_the_primary_screen_on_every_receiver() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+    fn native_alternate_replay_keeps_the_primary_screen() {
+        use super::super::TerminalScreen;
 
-        let receivers = [
-            TerminalEngineKind::Native,
-            TerminalEngineKind::Alacritty,
-            #[cfg(feature = "terminal-ghostty")]
-            TerminalEngineKind::Ghostty,
-        ];
         for (enter, exit) in [("47", "1049"), ("1047", "1049"), ("1049", "1049")] {
-            let mut source = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 12, 10);
+            let mut source = TerminalScreen::new(4, 12, 10);
             source.process_bytes(format!("primary\x1b[?{enter}h\x1b[2;3Halt").as_bytes());
             let replay = source.export_replay_bytes();
-            for kind in receivers {
-                let mut restored = TerminalScreen::with_engine(kind, 4, 12, 10);
-                restored.process_bytes(&replay);
-                assert_eq!(
-                    restored.text_lines(0, 4),
-                    ["", "  alt", "", ""],
-                    "{kind:?} {enter}"
-                );
-                restored.process_bytes(format!("\x1b[?{exit}l").as_bytes());
-                assert_eq!(restored.text_lines(0, 1), ["primary"], "{kind:?} {enter}");
-            }
+            let mut restored = TerminalScreen::new(4, 12, 10);
+            restored.process_bytes(&replay);
+            assert_eq!(restored.text_lines(0, 4), ["", "  alt", "", ""], "{enter}");
+            restored.process_bytes(format!("\x1b[?{exit}l").as_bytes());
+            assert_eq!(restored.text_lines(0, 1), ["primary"], "{enter}");
         }
         // Mode 47 keeps the primary saved cursor for a later DECRC.
-        let mut original = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 12, 10);
+        let mut original = TerminalScreen::new(4, 12, 10);
         original.process_bytes(b"\x1b[2;3H\x1b7\x1b[4;1H\x1b[?47hx");
-        let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 12, 10);
+        let mut restored = TerminalScreen::new(4, 12, 10);
         restored.process_bytes(&original.export_replay_bytes());
         for screen in [&mut original, &mut restored] {
             screen.process_bytes(b"\x1b[?47l\x1b8!");
@@ -784,12 +688,11 @@ mod tests {
         assert_eq!(restored.text_lines(0, 4), original.text_lines(0, 4));
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn replay_restores_a_saved_pending_advance_without_detaching_the_wrap() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 4, 10);
+        let new = || TerminalScreen::new(3, 4, 10);
         let mut original = new();
         original.process_bytes(b"abcd\x1b7ef");
         let mut restored = new();
@@ -807,19 +710,18 @@ mod tests {
         assert_eq!(restored.text_lines(0, 2), ["abcd", "Xf"]);
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_replay_keeps_the_saved_cursor_across_later_resizes() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
         for (setup, next) in [
             ("\x1b[2;15H\x1b7\x1b[H", "\x1b8!"),
             ("\x1b[2;1Habcdefghijklmn\x1b[?1049h", "\x1b[?1049l\x1b8!"),
         ] {
-            let mut original = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 20, 20);
+            let mut original = TerminalScreen::new(4, 20, 20);
             original.process_bytes(setup.as_bytes());
             original.resize(4, 10);
-            let mut restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 10, 20);
+            let mut restored = TerminalScreen::new(4, 10, 20);
             restored.process_bytes(&original.export_replay_bytes());
             for screen in [&mut original, &mut restored] {
                 screen.resize(4, 20);
@@ -839,10 +741,9 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_replay_keeps_custom_backtab_and_one_row_width_clusters() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
         let cases: &[((u16, u16), &str, &[&str])] = &[
             // Custom backtab targets (live, cleared defaults, DECSC, hidden primary, cleared stop).
@@ -894,11 +795,9 @@ mod tests {
 
         for &((rows, cols), setup, futures) in cases {
             for &next in futures {
-                let mut original =
-                    TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, 20);
+                let mut original = TerminalScreen::new(rows, cols, 20);
                 original.process_bytes(setup.as_bytes());
-                let mut restored =
-                    TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, 20);
+                let mut restored = TerminalScreen::new(rows, cols, 20);
                 for byte in original.export_replay_bytes() {
                     restored.process_bytes(&[byte]);
                 }
@@ -928,11 +827,9 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
-    fn native_replay_custom_tabs_and_clusters_interoperate_across_engines() {
-        use super::super::engine::ENGINES;
-        use super::super::{TerminalEngineKind, TerminalScreen};
+    fn native_replay_custom_tabs_and_clusters() {
+        use super::super::TerminalScreen;
 
         for &((rows, cols), setup, next) in &[
             ((2, 4), "\x1b[3G\x1bH\x1b[1Gabcd\x1b[Z", "!"),
@@ -941,43 +838,39 @@ mod tests {
             ((1, 4), "\x1b[?2027hab🇵🇱", "!"),
             ((1, 4), "\x1b[?2027hab❤\u{fe0f}", "!"),
         ] {
-            let mut native =
-                TerminalScreen::with_engine(TerminalEngineKind::Native, rows, cols, 20);
+            let mut native = TerminalScreen::new(rows, cols, 20);
             native.process_bytes(setup.as_bytes());
             let replay = native.export_replay_bytes();
 
-            for &kind in ENGINES {
-                let mut direct = TerminalScreen::with_engine(kind, rows, cols, 20);
-                direct.process_bytes(setup.as_bytes());
-                let mut from_replay = TerminalScreen::with_engine(kind, rows, cols, 20);
-                from_replay.process_bytes(&replay);
+            let mut direct = TerminalScreen::new(rows, cols, 20);
+            direct.process_bytes(setup.as_bytes());
+            let mut from_replay = TerminalScreen::new(rows, cols, 20);
+            from_replay.process_bytes(&replay);
 
-                for input in ["", next] {
-                    for screen in [&mut direct, &mut from_replay] {
-                        screen.process_bytes(input.as_bytes());
-                    }
-                    let expected = direct.render_snapshot();
-                    let actual = from_replay.render_snapshot();
-                    assert_eq!(actual.text, expected.text, "{kind:?} {setup:?} {input:?}");
-                    assert_eq!(
-                        (actual.cursor_row, actual.cursor_col),
-                        (expected.cursor_row, expected.cursor_col),
-                        "{kind:?} {setup:?} {input:?}"
-                    );
+            for input in ["", next] {
+                for screen in [&mut direct, &mut from_replay] {
+                    screen.process_bytes(input.as_bytes());
                 }
+                let expected = direct.render_snapshot();
+                let actual = from_replay.render_snapshot();
+                assert_eq!(actual.text, expected.text, "{setup:?} {input:?}");
+                assert_eq!(
+                    (actual.cursor_row, actual.cursor_col),
+                    (expected.cursor_row, expected.cursor_col),
+                    "{setup:?} {input:?}"
+                );
             }
         }
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_replay_restores_pending_advance_without_overwriting_tabs_or_padding() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
         // 1-row grid ending in HT with pending advance restored via DECRC.
-        let mut ht = TerminalScreen::with_engine(TerminalEngineKind::Native, 1, 4, 8);
+        let mut ht = TerminalScreen::new(1, 4, 8);
         ht.process_bytes(b"abc \x1b7\x1b[C\t\x1b8");
-        let mut ht_restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 1, 4, 8);
+        let mut ht_restored = TerminalScreen::new(1, 4, 8);
         ht_restored.process_bytes(&ht.export_replay_bytes());
         assert_eq!(ht_restored.text_lines(0, 1), ht.text_lines(0, 1));
         assert_eq!(
@@ -991,9 +884,9 @@ mod tests {
         }
 
         // 2-col 1-row grid starting with a widened narrow base after a leading wide spacer.
-        let mut spacer = TerminalScreen::with_engine(TerminalEngineKind::Native, 1, 2, 8);
+        let mut spacer = TerminalScreen::new(1, 2, 8);
         spacer.process_bytes("\x1b[?2027ha❤\u{fe0f}".as_bytes());
-        let mut spacer_restored = TerminalScreen::with_engine(TerminalEngineKind::Native, 1, 2, 8);
+        let mut spacer_restored = TerminalScreen::new(1, 2, 8);
         spacer_restored.process_bytes(&spacer.export_replay_bytes());
         assert_eq!(
             spacer_restored.text_lines(0, spacer_restored.total_text_lines()),
@@ -1011,12 +904,11 @@ mod tests {
         );
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn cursor_report_restore_requires_a_complete_supported_record() {
-        use super::super::{TerminalEngineKind, TerminalScreen};
+        use super::super::TerminalScreen;
 
-        let new = || TerminalScreen::with_engine(TerminalEngineKind::Native, 4, 4, 8);
+        let new = || TerminalScreen::new(4, 4, 8);
         let valid = b"\x1bP1$t1;4;1;@;@;I;0;2;@;BBBB\x1b\\";
         for cut in 0..=valid.len() {
             let mut s = new();
@@ -1044,149 +936,120 @@ mod tests {
 
     #[test]
     fn replay_carries_a_split_utf8_character_into_the_next_read() {
-        use super::super::{TerminalScreen, engine::ENGINES};
+        use super::super::TerminalScreen;
 
-        for &kind in ENGINES {
-            for glyph in ["ł", "中", "🦀"] {
-                for split in 1..glyph.len() {
-                    let mut source = TerminalScreen::with_engine(kind, 3, 16, 8);
-                    source.process_bytes(b"job ");
-                    for byte in glyph.as_bytes()[..split].chunks(1) {
-                        source.process_bytes(byte);
-                    }
-                    let mut replay = Vec::new();
-                    assert!(source.write_viewport_replay_bytes(&mut replay).unwrap());
-                    assert_eq!(source.export_replay_bytes(), replay);
-                    let rest = [&glyph.as_bytes()[split..], " é".as_bytes()].concat();
-                    for &target in ENGINES {
-                        let mut copy = TerminalScreen::with_engine(target, 3, 16, 8);
-                        copy.process_bytes(&replay);
-                        copy.process_bytes(&rest);
-                        assert_eq!(
-                            copy.export_text(0, 3).trim_end(),
-                            format!("job {glyph} é"),
-                            "{kind:?} to {target:?} at {split}"
-                        );
-                    }
-                    source.reset();
-                    assert!(
-                        !source
-                            .export_replay_bytes()
-                            .ends_with(&glyph.as_bytes()[..split])
-                    );
+        for glyph in ["ł", "中", "🦀"] {
+            for split in 1..glyph.len() {
+                let mut source = TerminalScreen::new(3, 16, 8);
+                source.process_bytes(b"job ");
+                for byte in glyph.as_bytes()[..split].chunks(1) {
+                    source.process_bytes(byte);
                 }
+                let mut replay = Vec::new();
+                assert!(source.write_viewport_replay_bytes(&mut replay).unwrap());
+                assert_eq!(source.export_replay_bytes(), replay);
+                let rest = [&glyph.as_bytes()[split..], " é".as_bytes()].concat();
+                let mut copy = TerminalScreen::new(3, 16, 8);
+                copy.process_bytes(&replay);
+                copy.process_bytes(&rest);
+                assert_eq!(
+                    copy.export_text(0, 3).trim_end(),
+                    format!("job {glyph} é"),
+                    "at {split}"
+                );
+                source.reset();
+                assert!(
+                    !source
+                        .export_replay_bytes()
+                        .ends_with(&glyph.as_bytes()[..split])
+                );
             }
         }
     }
 
     #[test]
     fn replay_resumes_split_controls_without_repeating_events() {
-        use super::super::{TerminalScreen, engine::ENGINES};
+        use super::super::TerminalScreen;
 
-        for &kind in ENGINES {
-            let input = b"M\x1b[2;3H\x1b(0lqk";
-            for cut in 1..input.len() {
-                let mut source = TerminalScreen::with_engine(kind, 3, 10, 8);
-                for byte in input[..cut].chunks(1) {
-                    source.process_bytes(byte);
-                }
-                assert!(!source.replay_pending());
-                let replay = source.export_replay_bytes();
-                for &receiver in ENGINES {
-                    let mut copy = TerminalScreen::with_engine(receiver, 3, 10, 8);
-                    copy.process_bytes(&replay);
-                    copy.process_bytes(&input[cut..]);
-                    assert_eq!(
-                        copy.text_lines(0, 2),
-                        ["M", "  ┌─┐"],
-                        "{kind:?} to {receiver:?} at {cut}"
-                    );
-                }
+        let input = b"M\x1b[2;3H\x1b(0lqk";
+        for cut in 1..input.len() {
+            let mut source = TerminalScreen::new(3, 10, 8);
+            for byte in input[..cut].chunks(1) {
+                source.process_bytes(byte);
             }
-
-            let mut source = TerminalScreen::with_engine(kind, 3, 10, 8);
-            source.process_bytes(b"\x1b[1\x07;");
-            assert!(source.export_replay_bytes().ends_with(b"\x1b[1;"));
-            source.process_bytes(&[b'2'; 40]);
-            assert!(source.replay_pending());
-            source.process_bytes(b"m");
             assert!(!source.replay_pending());
-            for prefix in [b"\x1b]52;c;".as_slice(), b"\x1bPq", b"\x1b_"] {
-                source.process_bytes(prefix);
-                source.process_bytes(b"hidden");
-                assert!(source.replay_pending());
-                assert!(
-                    !source
-                        .export_replay_bytes()
-                        .windows(6)
-                        .any(|s| s == b"hidden")
-                );
-                source.process_bytes(b"\x1b\\");
-                assert!(!source.replay_pending());
-            }
+            let replay = source.export_replay_bytes();
+            let mut copy = TerminalScreen::new(3, 10, 8);
+            copy.process_bytes(&replay);
+            copy.process_bytes(&input[cut..]);
+            assert_eq!(copy.text_lines(0, 2), ["M", "  ┌─┐"], "at {cut}");
+        }
+
+        let mut source = TerminalScreen::new(3, 10, 8);
+        source.process_bytes(b"\x1b[1\x07;");
+        assert!(source.export_replay_bytes().ends_with(b"\x1b[1;"));
+        source.process_bytes(&[b'2'; 40]);
+        assert!(source.replay_pending());
+        source.process_bytes(b"m");
+        assert!(!source.replay_pending());
+        for prefix in [b"\x1b]52;c;".as_slice(), b"\x1bPq", b"\x1b_"] {
+            source.process_bytes(prefix);
+            source.process_bytes(b"hidden");
+            assert!(source.replay_pending());
+            assert!(
+                !source
+                    .export_replay_bytes()
+                    .windows(6)
+                    .any(|s| s == b"hidden")
+            );
+            source.process_bytes(b"\x1b\\");
+            assert!(!source.replay_pending());
         }
     }
 
     #[test]
     fn timed_out_synchronized_update_can_seed_a_client_mid_sequence() {
-        use super::super::{TerminalScreen, engine::ENGINES};
+        use super::super::TerminalScreen;
 
-        for &kind in ENGINES {
-            let mut source = TerminalScreen::with_engine(kind, 3, 12, 8);
-            source.process_bytes(b"\x1b[?2026hHELLO\x1b[2;");
-            assert!(source.replay_pending());
-            source.commit_synchronized_update();
-            assert!(!source.replay_pending(), "{kind:?}");
-            let replay = source.export_replay_bytes();
-            assert_eq!(source.commit_synchronized_update(), Default::default());
-            for &receiver in ENGINES {
-                let mut copy = TerminalScreen::with_engine(receiver, 3, 12, 8);
-                copy.process_bytes(&replay);
-                copy.process_bytes(b"3Hworld\x1b[?2026l!");
-                assert_eq!(
-                    copy.text_lines(0, 2),
-                    ["HELLO", "  world!"],
-                    "{kind:?} to {receiver:?}"
-                );
-            }
-            source.process_bytes(b"3Hworld\x1b[?2026l!");
-            assert_eq!(source.text_lines(0, 2), ["HELLO", "  world!"]);
-        }
+        let mut source = TerminalScreen::new(3, 12, 8);
+        source.process_bytes(b"\x1b[?2026hHELLO\x1b[2;");
+        assert!(source.replay_pending());
+        source.commit_synchronized_update();
+        assert!(!source.replay_pending());
+        let replay = source.export_replay_bytes();
+        assert_eq!(source.commit_synchronized_update(), Default::default());
+        let mut copy = TerminalScreen::new(3, 12, 8);
+        copy.process_bytes(&replay);
+        copy.process_bytes(b"3Hworld\x1b[?2026l!");
+        assert_eq!(copy.text_lines(0, 2), ["HELLO", "  world!"]);
+        source.process_bytes(b"3Hworld\x1b[?2026l!");
+        assert_eq!(source.text_lines(0, 2), ["HELLO", "  world!"]);
     }
 
     #[test]
     fn replay_after_synchronized_update_preserves_editing_modes() {
-        use super::super::{TerminalScreen, engine::ENGINES};
+        use super::super::TerminalScreen;
 
-        for &kind in ENGINES {
-            let mut source = TerminalScreen::with_engine(kind, 3, 10, 8);
-            source.process_bytes(b"\x1b[?2026habcd\r");
-            assert!(source.synchronized_update_pending(), "{kind:?}");
-            source.process_bytes(b"\x1b[4h\x1b[20h\x1b[?2026l");
-            assert!(!source.synchronized_update_pending(), "{kind:?}");
-            let replay = source.export_replay_bytes();
-            for &target in ENGINES {
-                let mut copy = TerminalScreen::with_engine(target, 3, 10, 8);
-                copy.process_bytes(&replay);
-                copy.process_bytes(b"x\nY");
-                // Compare LF with the receiver's own live semantics.
-                // Some engines report LNM but only apply it to NEL.
-                let mut live = TerminalScreen::with_engine(target, 3, 10, 8);
-                live.process_bytes(b"abcd\r\x1b[4h\x1b[20hx\nY");
-                let text = copy.export_text(0, 3);
-                assert!(
-                    text.starts_with("xabcd\n"),
-                    "{kind:?} to {target:?}: {text:?}"
-                );
-                assert_eq!(text, live.export_text(0, 3), "{kind:?} to {target:?}");
-            }
-        }
+        let mut source = TerminalScreen::new(3, 10, 8);
+        source.process_bytes(b"\x1b[?2026habcd\r");
+        assert!(source.synchronized_update_pending());
+        source.process_bytes(b"\x1b[4h\x1b[20h\x1b[?2026l");
+        assert!(!source.synchronized_update_pending());
+        let replay = source.export_replay_bytes();
+        let mut copy = TerminalScreen::new(3, 10, 8);
+        copy.process_bytes(&replay);
+        copy.process_bytes(b"x\nY");
+        // Compare LF with the receiver's own live semantics.
+        let mut live = TerminalScreen::new(3, 10, 8);
+        live.process_bytes(b"abcd\r\x1b[4h\x1b[20hx\nY");
+        let text = copy.export_text(0, 3);
+        assert!(text.starts_with("xabcd\n"), "{text:?}");
+        assert_eq!(text, live.export_text(0, 3));
     }
 
     #[test]
-    fn replay_preserves_styled_trailing_blanks_across_engines() {
+    fn replay_preserves_styled_trailing_blanks() {
         use super::super::TerminalScreen;
-        use super::super::engine::ENGINES;
 
         let cases: &[(&str, &[u8])] = &[
             ("bold", b"ok\x1b[1m \x1b[0m   \r\n"),
@@ -1210,97 +1073,84 @@ mod tests {
             ),
         ];
 
-        for &kind in ENGINES {
-            for &(name, input) in cases {
-                let mut original = TerminalScreen::with_engine(kind, 3, 8, 16);
-                original.process_bytes(input);
-                let bytes = original.export_replay_bytes();
-                let mut restored = TerminalScreen::with_engine(kind, 3, 8, 16);
-                restored.process_bytes(&bytes);
+        for &(name, input) in cases {
+            let mut original = TerminalScreen::new(3, 8, 16);
+            original.process_bytes(input);
+            let bytes = original.export_replay_bytes();
+            let mut restored = TerminalScreen::new(3, 8, 16);
+            restored.process_bytes(&bytes);
 
-                let before = original.render_snapshot();
-                let after = restored.render_snapshot();
-                assert_eq!(after.text, before.text, "{kind:?} {name}");
-                assert_eq!(after.color_lines, before.color_lines, "{kind:?} {name}");
-                assert_eq!(after.underlines, before.underlines, "{kind:?} {name}");
-                assert_eq!(after.hyperlinks, before.hyperlinks, "{kind:?} {name}");
-                assert_eq!(after.wrapped_rows, before.wrapped_rows, "{kind:?} {name}");
-                assert_eq!(
-                    (after.cursor_row, after.cursor_col),
-                    (before.cursor_row, before.cursor_col),
-                    "{kind:?} {name}"
-                );
-                let frame = restored.capture_frame();
-                assert_eq!(frame, original.capture_frame(), "{kind:?} {name}");
-                match name {
-                    "bold" => {
-                        assert!(frame.cell(2, 0).modifiers.bold, "{kind:?} bold cell");
-                        assert!(!frame.cell(3, 0).modifiers.bold, "{kind:?} plain tail");
-                    }
-                    "dim" => assert!(frame.cell(2, 0).modifiers.dim, "{kind:?} dim cell"),
-                    "italic" => assert!(frame.cell(2, 0).modifiers.italic, "{kind:?} italic cell"),
-                    "hidden" => assert!(frame.cell(2, 0).modifiers.hidden, "{kind:?} hidden cell"),
-                    "underline_color" => assert_eq!(
-                        frame.cell(2, 0).underline_color,
-                        crate::style::Color::Rgb(255, 0, 0),
-                        "{kind:?} underline_color cell"
-                    ),
-                    _ => {}
-                }
-                assert_eq!(
-                    restored.text_lines(0, restored.total_text_lines()),
-                    original.text_lines(0, original.total_text_lines()),
-                    "{kind:?} {name}"
-                );
-
-                let history = original.total_scrollback_rows();
-                assert_eq!(
-                    restored.total_scrollback_rows(),
-                    history,
-                    "{kind:?} {name} history"
-                );
-                if history > 0 {
-                    original.set_scrollback(history);
-                    restored.set_scrollback(history);
-                    assert_eq!(
-                        restored.render_snapshot().color_lines,
-                        original.render_snapshot().color_lines,
-                        "{kind:?} {name} scrollback colors"
-                    );
-                    assert_eq!(
-                        restored.capture_frame(),
-                        original.capture_frame(),
-                        "{kind:?} {name} scrollback frame"
-                    );
-                }
-                if name == "alt_screen_bold" {
-                    for screen in [&mut original, &mut restored] {
-                        screen.process_bytes(b"\x1b[?1049l");
-                    }
-                    let primary = restored.capture_frame();
-                    assert_eq!(
-                        primary,
-                        original.capture_frame(),
-                        "{kind:?} {name} primary frame"
-                    );
-                    assert!(
-                        primary.cell(4, 0).modifiers.bold,
-                        "{kind:?} primary bold cell"
-                    );
-                }
-            }
-
-            // Keep the following graphic identical so the REP register also matches.
-            // Plain trailing blanks on the first row must still be trimmed.
-            let mut trimmed = TerminalScreen::with_engine(kind, 3, 8, 16);
-            trimmed.process_bytes(b"ok\r\n!");
-            let mut spaced = TerminalScreen::with_engine(kind, 3, 8, 16);
-            spaced.process_bytes(b"ok   \r\n!");
+            let before = original.render_snapshot();
+            let after = restored.render_snapshot();
+            assert_eq!(after.text, before.text, "{name}");
+            assert_eq!(after.color_lines, before.color_lines, "{name}");
+            assert_eq!(after.underlines, before.underlines, "{name}");
+            assert_eq!(after.hyperlinks, before.hyperlinks, "{name}");
+            assert_eq!(after.wrapped_rows, before.wrapped_rows, "{name}");
             assert_eq!(
-                spaced.export_replay_bytes(),
-                trimmed.export_replay_bytes(),
-                "{kind:?} plain trailing spaces"
+                (after.cursor_row, after.cursor_col),
+                (before.cursor_row, before.cursor_col),
+                "{name}"
             );
+            let frame = restored.capture_frame();
+            assert_eq!(frame, original.capture_frame(), "{name}");
+            match name {
+                "bold" => {
+                    assert!(frame.cell(2, 0).modifiers.bold, "bold cell");
+                    assert!(!frame.cell(3, 0).modifiers.bold, "plain tail");
+                }
+                "dim" => assert!(frame.cell(2, 0).modifiers.dim, "dim cell"),
+                "italic" => assert!(frame.cell(2, 0).modifiers.italic, "italic cell"),
+                "hidden" => assert!(frame.cell(2, 0).modifiers.hidden, "hidden cell"),
+                "underline_color" => assert_eq!(
+                    frame.cell(2, 0).underline_color,
+                    crate::style::Color::Rgb(255, 0, 0),
+                    "underline_color cell"
+                ),
+                _ => {}
+            }
+            assert_eq!(
+                restored.text_lines(0, restored.total_text_lines()),
+                original.text_lines(0, original.total_text_lines()),
+                "{name}"
+            );
+
+            let history = original.total_scrollback_rows();
+            assert_eq!(restored.total_scrollback_rows(), history, "{name} history");
+            if history > 0 {
+                original.set_scrollback(history);
+                restored.set_scrollback(history);
+                assert_eq!(
+                    restored.render_snapshot().color_lines,
+                    original.render_snapshot().color_lines,
+                    "{name} scrollback colors"
+                );
+                assert_eq!(
+                    restored.capture_frame(),
+                    original.capture_frame(),
+                    "{name} scrollback frame"
+                );
+            }
+            if name == "alt_screen_bold" {
+                for screen in [&mut original, &mut restored] {
+                    screen.process_bytes(b"\x1b[?1049l");
+                }
+                let primary = restored.capture_frame();
+                assert_eq!(primary, original.capture_frame(), "{name} primary frame");
+                assert!(primary.cell(4, 0).modifiers.bold, "primary bold cell");
+            }
         }
+
+        // Keep the following graphic identical so the REP register also matches.
+        // Plain trailing blanks on the first row must still be trimmed.
+        let mut trimmed = TerminalScreen::new(3, 8, 16);
+        trimmed.process_bytes(b"ok\r\n!");
+        let mut spaced = TerminalScreen::new(3, 8, 16);
+        spaced.process_bytes(b"ok   \r\n!");
+        assert_eq!(
+            spaced.export_replay_bytes(),
+            trimmed.export_replay_bytes(),
+            "plain trailing spaces"
+        );
     }
 }

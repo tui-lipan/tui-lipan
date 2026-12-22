@@ -79,12 +79,6 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      # setup-zig can hang after installing Zig (#505 waited 44 min). A cold MSVC build takes
-      # about 10 min, so this fails a stuck step long before the 6-hour default.
-      - name: Restore or prepare libghostty-vt
-        uses: ./.github/actions/libghostty-vt
-        timeout-minutes: 25
-
       - name: Fetch dependencies
         run: cargo fetch
 
@@ -92,7 +86,7 @@ jobs:
         run: |
           cargo check --lib --features terminal-rust
           features=terminal-rust,terminal-core-images,terminal-core-serde
-          cargo tree -p tui-lipan --features "$features" --edges normal --prefix none > "$RUNNER_TEMP/terminal-rust.tree"
+          cargo tree -p tui-lipan --features terminal-images,terminal-serde --edges normal --prefix none > "$RUNNER_TEMP/terminal-rust.tree"
           if grep -E '^(vte|alacritty_terminal|tui-lipan-ghostty-vt-sys) ' "$RUNNER_TEMP/terminal-rust.tree"; then
             exit 1
           fi
@@ -139,12 +133,6 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      # setup-zig can hang after installing Zig (#505 waited 44 min). A cold MSVC build takes
-      # about 10 min, so this fails a stuck step long before the 6-hour default.
-      - name: Restore or prepare libghostty-vt
-        uses: ./.github/actions/libghostty-vt
-        timeout-minutes: 25
-
       - name: Check all targets on MSRV
         run: cargo check --workspace --all-targets --all-features
 
@@ -177,12 +165,6 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      # setup-zig can hang after installing Zig (#505 waited 44 min). A cold MSVC build takes
-      # about 10 min, so this fails a stuck step long before the 6-hour default.
-      - name: Restore or prepare libghostty-vt
-        uses: ./.github/actions/libghostty-vt
-        timeout-minutes: 25
-
       - name: Check all targets on MSRV
         run: cargo check --workspace --all-targets --all-features
 
@@ -203,25 +185,14 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      # setup-zig can hang after installing Zig (#505 waited 44 min). A cold MSVC build takes
-      # about 10 min, so this fails a stuck step long before the 6-hour default.
-      - name: Restore or prepare libghostty-vt
-        uses: ./.github/actions/libghostty-vt
-        timeout-minutes: 25
-
       - name: Fetch dependencies
         run: cargo fetch
 
       - name: Run cargo tests
         run: cargo test --workspace --all-features
 
-      - name: Check Native and Alacritty with the terminal feature alone
+      - name: Run the terminal corpus with the terminal feature alone
         run: cargo test --features terminal --test widget_behavior_suite terminal_corpus
-
-      - name: Exercise the Alacritty fallback
-        env:
-          TUI_LIPAN_TEST_ENGINE: alacritty
-        run: cargo test --all-features --lib widgets::terminal
 
       # `cargo test --workspace` builds no example test target, and `check`/`clippy
       # --all-targets` builds each example as a binary without its `#[cfg(test)]` code, so
@@ -246,12 +217,6 @@ jobs:
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
-
-      # setup-zig can hang after installing Zig (#505 waited 44 min). A cold MSVC build takes
-      # about 10 min, so this fails a stuck step long before the 6-hour default.
-      - name: Restore or prepare libghostty-vt
-        uses: ./.github/actions/libghostty-vt
-        timeout-minutes: 25
 
       - name: Exercise Native PTY, client reconnect and image replay
         run: cargo test --all-features --lib widgets::terminal::pty::native_tests
@@ -291,12 +256,6 @@ jobs:
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
-
-      # setup-zig can hang after installing Zig (#505 waited 44 min). A cold MSVC build takes
-      # about 10 min, so this fails a stuck step long before the 6-hour default.
-      - name: Restore or prepare libghostty-vt
-        uses: ./.github/actions/libghostty-vt
-        timeout-minutes: 25
 
       - name: Fetch dependencies
         run: cargo fetch

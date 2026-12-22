@@ -7,11 +7,6 @@ mod tests {
 
     #[test]
     fn a_spinner_rewrite_damages_one_row() {
-        if super::super::screen::engine_differs(
-            "libghostty-vt reports dirty rows without column ranges",
-        ) {
-            return;
-        }
         let mut screen = TerminalScreen::new(24, 80, 1000);
         screen.process_bytes(b"hello\r\n");
         let _ = screen.take_damage();
@@ -211,11 +206,9 @@ mod mutation_tests {
         assert_ne!(pending.cells, TerminalDamage::None);
     }
 
-    #[cfg(any(feature = "terminal-rust", not(feature = "terminal")))]
     #[test]
     fn native_text_after_split_controls_reports_metadata_and_damage() {
-        use crate::TerminalEngineKind;
-        let mut screen = TerminalScreen::with_engine(TerminalEngineKind::Native, 3, 24, 10);
+        let mut screen = TerminalScreen::new(3, 24, 10);
         screen.process_bytes(b"\x1b]2;partial");
         assert!(screen.process_bytes(b" title\x07").title_changed);
         screen.process_bytes(b"\x1b[?25");

@@ -186,7 +186,7 @@ of paced and 72% of burst experiments. The rest were inconclusive.
 These are sensitivity checks on a small historical sample. The observed
 rates do not guarantee the same behavior on other hosts.
 
-The [collector](../../../scripts/measure_terminal_latency.py) passed a
+The [collector](https://github.com/tui-lipan/tui-lipan/blob/eb4ac549d760b0c0d6cbb807ada11595c519abad/scripts/measure_terminal_latency.py) passed a
 one-round smoke test. The full runs used the lab harness, which starts
 the next mode's warm-up as each slot finishes its last block. The
 collector warms all four slots at the start of each mode. Both use the

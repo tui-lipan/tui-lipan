@@ -1,15 +1,13 @@
 # Terminal emulation experiments
 
-These experiments compare the Native, Alacritty and Ghostty engines behind the `Terminal`
-widget. Rozi is the client and server we used to test live sessions. Start with a topic
+These experiments compared Native, Alacritty and Ghostty in the `Terminal` widget. Rozi is the client and server we used to test live sessions. Start with a topic
 below or [read the logs in order](#experiment-logs).
 
 **Native passed the [extended qualification](experiments/extended-qualification.md)**
-on tui-lipan `849ffe5` and Rozi `02fdccf`. The framework now uses
-[Native by default](../widgets/terminal.md#native-engine) on `main`.
-[Rozi chooses its engine separately](experiments/extended-qualification.md#what-changed-after-qualification).
-Earlier logs describe the defaults at the revisions they measured.
-See the [release criteria](../native-terminal-readiness.md) for how to evaluate a candidate.
+on tui-lipan `849ffe5` and Rozi `02fdccf`. The framework now embeds
+[only lipan-vt](../widgets/terminal.md#native-engine). Earlier logs describe
+the engine choices available at the revisions they measured.
+See the [original release criteria](../native-terminal-readiness.md) for the selection process.
 
 The [independent Native audit](experiments/native-correctness-audit.md) shows where a restored
 screen diverged from a running session. The [repair results](experiments/native-replay-repairs.md)
@@ -120,7 +118,7 @@ For a slow response under load, start with the
 [compiler placement experiment](experiments/rapid-input-under-load.md#does-separating-the-compiler-workers-help).
 
 Use the [paired latency gate](../native-terminal-readiness.md#paired-latency-gate)
-to collect a new run or [check all six comparisons](experiments/extended-qualification.md#latency-results).
+to reproduce the original run or [check all six comparisons](experiments/extended-qualification.md#latency-results).
 
 For periodic stalls, see the [process discovery experiment](experiments/production-qualification.md#isolating-host-latency-codex)
 and the [recovered scan-window measurements](experiments/production-qualification.md#a-scan-window-peak-and-a-session-percentile-answer-different-questions).
