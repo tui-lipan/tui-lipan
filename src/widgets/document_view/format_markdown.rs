@@ -916,6 +916,23 @@ fn parse_fence_start_trimmed(trimmed_start: &str, indent: usize) -> Option<Fence
     })
 }
 
+// The public FormattedCodeBlock also represents unfinished streaming input.
+// Verify the matching fence against the source before promoting a block.
+#[cfg(feature = "diff-view")]
+pub(super) fn closed_fence(lines: &[&str], block: &FormattedCodeBlock) -> bool {
+    let start = block.source_line_start;
+    let Some(open) = lines
+        .get(start)
+        .and_then(|line| parse_fence_start_trimmed(line.trim_start(), 0))
+    else {
+        return false;
+    };
+    let end = start + 1 + block.code.split('\n').count();
+    lines
+        .get(end)
+        .is_some_and(|line| is_fence_close_trimmed(line.trim_start(), open))
+}
+
 fn is_fence_close(line: &str, open: FenceOpen<'_>) -> bool {
     is_fence_close_at(line, 0, open)
 }

@@ -1105,7 +1105,7 @@ fn line_segments<'a>(
             )]
         }
         VisualLineKind::ImageRow { .. } => Vec::new(),
-        VisualLineKind::DiagramRow { spans, .. } => spans
+        VisualLineKind::SourceBlockRow { spans, .. } => spans
             .iter()
             .map(|span| {
                 (
@@ -1116,6 +1116,7 @@ fn line_segments<'a>(
             .collect(),
         VisualLineKind::CodeLine {
             spans,
+            number,
             block_style,
             indent_cols,
             left_inset,
@@ -1126,8 +1127,16 @@ fn line_segments<'a>(
             if *indent_cols > 0 {
                 segs.push((Cow::Owned(" ".repeat(*indent_cols as usize)), base_style));
             }
-            if *left_inset > 0 {
-                segs.push((Cow::Owned(" ".repeat(*left_inset as usize)), effective));
+            let blank = usize::from(*left_inset)
+                .saturating_sub(number.as_ref().map_or(0, |n| n.content.len()));
+            if blank > 0 {
+                segs.push((Cow::Owned(" ".repeat(blank)), effective));
+            }
+            if let Some(number) = number {
+                segs.push((
+                    Cow::Borrowed(number.content.as_ref()),
+                    effective.patch(number.style),
+                ));
             }
             for span in spans {
                 segs.push((
@@ -1862,6 +1871,7 @@ mod tests {
 
         let code_line = DocumentVisualLine {
             kind: VisualLineKind::CodeLine {
+                number: None,
                 spans: vec![crate::style::Span::new("hi")],
                 block_style,
                 indent_cols: 2,
@@ -1933,6 +1943,7 @@ mod tests {
         // Scrolled past "hi", only trailing fill remains and none of it is selected.
         let short = DocumentVisualLine {
             kind: VisualLineKind::CodeLine {
+                number: None,
                 spans: vec![crate::style::Span::new("hi")],
                 block_style,
                 indent_cols: 0,
@@ -1974,6 +1985,7 @@ mod tests {
         };
         let code = |source_line| DocumentVisualLine {
             kind: VisualLineKind::CodeLine {
+                number: None,
                 spans: vec![crate::style::Span::new("x")],
                 block_style: Style::default(),
                 indent_cols: 0,

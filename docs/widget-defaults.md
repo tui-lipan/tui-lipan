@@ -1092,6 +1092,8 @@ Source: `src/widgets/document_view/mod.rs` (`DocumentView`).
 | `code_block_padding` | `CodeBlockPadding::None` |
 | `code_block_header` | `CodeBlockHeader::None` |
 | `code_block_inset` | `1` |
+| `diff_block_mode` | `None` |
+| `diff_block_line_numbers` | `true` |
 | `style` | `Style::default()` |
 | `hover_style` | `StyleSlot::Inherit` |
 | `focus_style` | `StyleSlot::Inherit` |

@@ -68,7 +68,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | Widget | Feature | Description |
 |--------|---------|-------------|
 | `Text` | - | Styled text with fixed or content-sized live labels |
-| `DocumentView` | `markdown` *(optional formatter)* | Read-only documents with tables, code, optional image previews (`image`) and source line bars |
+| `DocumentView` | `markdown` *(optional formatter)* | Read-only documents with tables, code, optional [fenced patches](display.md#fenced-patches) (`diff-view`), image previews (`image`) and source line bars |
 | `AsciiCanvas` | - | ASCII art, cell grids and timed sprite playback |
 | `BigText` | `big-text` | FIGlet or pixel headings with optional narrow-width label |
 | `Image` | `image` | Protocol-aware image (Kitty, iTerm2, Sixel, halfblocks) |

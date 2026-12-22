@@ -105,7 +105,7 @@ fn cached_diff_data(before: &str, after: &str, config: DiffDataConfig) -> Arc<Di
     })
 }
 
-fn cached_patch_diff_data(patch: Arc<str>, config: DiffDataConfig) -> Arc<DiffData> {
+pub(crate) fn cached_patch_diff_data(patch: Arc<str>, config: DiffDataConfig) -> Arc<DiffData> {
     let ptr_key = PatchDiffDataPtrKey {
         patch: Arc::clone(&patch),
         config: config.clone(),

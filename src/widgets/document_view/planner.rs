@@ -38,6 +38,8 @@ fn flatten_visual_lines(
             code_block_padding: dv_node.code_block_padding,
             code_block_header: dv_node.code_block_header,
             code_block_inset: dv_node.code_block_inset,
+            #[cfg(all(feature = "markdown", feature = "diff-view"))]
+            diff_blocks: super::diff_blocks::Fences::new(dv_node),
             doc_styles: &dv_node.doc_styles,
             #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
             code_strategy: dv_node.code_syntax_strategy.as_deref(),
