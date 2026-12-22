@@ -23,14 +23,14 @@ impl OscTargets<'_> {
 
 /// The terminal's own reading of the OSC protocols it implements beside the engine.
 ///
-/// A bounded wire scanner is necessary because vte removes C0 bytes before OSC dispatch and
+/// A bounded wire scanner is necessary because the parser removes C0 bytes before OSC dispatch and
 /// dispatches on ESC before verifying ST. Limits apply to the original sequence, not that payload.
 #[derive(Debug, Default)]
 pub(super) struct OscTap {
     mode: WireMode,
     body: Vec<u8>,
     bytes: usize,
-    // VTE ignores C0 bytes in OSC 133; keep its prefix separate from the raw OSC 7501 body.
+    // The parser ignores C0 bytes in OSC 133; keep its prefix separate from the raw OSC 7501 body.
     prompt_prefix: [u8; 6],
     prompt_prefix_len: usize,
 }
@@ -170,7 +170,7 @@ impl OscTap {
 
     fn osc_byte(&mut self, byte: u8, to: &mut OscTargets<'_>) -> bool {
         self.bytes = self.bytes.saturating_add(1);
-        // VTE dispatches OSC 133 at any OSC ending, even before ESC is confirmed as ST.
+        // The parser dispatches OSC 133 at any OSC ending, even before ESC is confirmed as ST.
         if matches!(byte, 7 | 0x1b | 0x18 | 0x1a) {
             self.finish_prompt(to);
         }

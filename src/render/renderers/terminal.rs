@@ -28,7 +28,7 @@ use crate::style::{Rect, ScrollbarVariant, Span, Style, Theme, ThemeRole, resolv
 use crate::utils::GridSelection;
 use crate::utils::scrollbar::ScrollbarMetricsCache;
 use crate::utils::spans::restyle_columns;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 use crate::widgets::TerminalImageCrop;
 use crate::widgets::internal::terminal_content_layout;
 
@@ -76,7 +76,7 @@ fn clip_spans_no_ellipsis<'a>(
 /// pane, so the pixels are cropped to what is actually visible rather than squashed into it. That
 /// is what makes an image scroll: each row that leaves the content rect takes a strip of source
 /// pixels with it, and the rest keeps its scale.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 fn render_terminal_images(
     f: &mut crate::render::Frame<'_>,
     owner: NodeId,
@@ -141,7 +141,7 @@ fn render_terminal_images(
     }
 }
 
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 fn visible_terminal_image(
     placement: &crate::widgets::TerminalImagePlacement,
     content_rect: Rect,
@@ -177,7 +177,7 @@ fn visible_terminal_image(
 }
 
 /// Cropped placements with this key can share one upload of their whole source.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 fn crop_source_key(placement: &crate::widgets::TerminalImagePlacement) -> (u64, u32, i32) {
     (
         placement.image.stream_namespace(),
@@ -190,7 +190,7 @@ fn crop_source_key(placement: &crate::widgets::TerminalImagePlacement) -> (u64, 
 ///
 /// Several crops of one source share that upload. A lone crop shares it only when the source is
 /// not much larger than the crop; otherwise uploading the whole source is the larger cost.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 fn share_whole_source(
     crop: TerminalImageCrop,
     source: (u32, u32),
@@ -202,7 +202,7 @@ fn share_whole_source(
             <= MAX_LONE_CROP_OVERHEAD * u64::from(crop.width) * u64::from(crop.height)
 }
 
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 fn draw_composed_terminal_image(
     f: &mut crate::render::Frame<'_>,
     placement: &crate::widgets::TerminalImagePlacement,
@@ -340,7 +340,7 @@ fn draw_composed_terminal_image(
 }
 
 /// Stable identity of one terminal placement while its pixels change.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 fn placement_stream_hash(stream_namespace: u64, image_id: u32, crop: TerminalImageCrop) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
 
@@ -355,7 +355,7 @@ fn placement_stream_hash(stream_namespace: u64, image_id: u32, crop: TerminalIma
 ///
 /// It is distinct from the source's own whole-image stream, which can be on screen at the same
 /// time at a different size: one host image id cannot hold both encodes.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 fn shared_source_stream_hash(stream_namespace: u64, image_id: u32, z: i32) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
 
@@ -375,7 +375,7 @@ fn shared_source_stream_hash(stream_namespace: u64, image_id: u32, z: i32) -> u6
 /// hand two copies of the same picture a single id, and the host would draw one of them and drop
 /// the other - which looks exactly like images vanishing as new ones arrive. The namespace keeps
 /// child image ids separate across terminal screens.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 fn placement_source_hash(
     stream_namespace: u64,
     image_id: u32,
@@ -410,7 +410,7 @@ pub(crate) struct TerminalRenderCtx<'a> {
     pub scan: Option<FeedbackFrame>,
     /// The terminal's own node, which its links belong to.
     pub pane: NodeId,
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     pub images: &'a mut crate::render::renderers::image::ImagePaintState,
 }
 
@@ -832,7 +832,7 @@ pub(crate) fn render_terminal(
         flash_range,
         scan,
         pane,
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         images,
     } = ctx;
     let theme = node_theme;
@@ -933,9 +933,9 @@ pub(crate) fn render_terminal(
 
     let mut rendered_content = false;
     if content_rect.w > 0 && content_rect.h > 0 && effective.width > 0 && effective.height > 0 {
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         let presentation_visible = !images.area_fully_occluded(effective);
-        #[cfg(not(feature = "terminal-core-images"))]
+        #[cfg(not(feature = "terminal-images"))]
         let presentation_visible = true;
         if presentation_visible {
             crate::widgets::presentation::stage(node.presentation);
@@ -979,7 +979,7 @@ pub(crate) fn render_terminal(
         paint_terminal_rows(buf, &paint, first_row..last_row, effective, dx, clear);
         rendered_content = true;
 
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         render_terminal_images(f, pane, node, content_rect, effective, images);
     }
 
@@ -1309,7 +1309,7 @@ fn select_columns_by_grapheme(
     out
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn render_terminal_node(
     state: &mut RenderState<'_, '_, '_>,
     node: &crate::core::node::Node,
@@ -1352,7 +1352,7 @@ pub(crate) fn render_terminal_node(
         .ctx
         .copy_feedback
         .and_then(|feedback| feedback.active_range(node_id));
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     let image_occlusions_mark = if term.images.is_empty()
         && (state.images.host_cell().is_some() || state.images.capturing_images())
     {
@@ -1400,11 +1400,11 @@ pub(crate) fn render_terminal_node(
             flash_range,
             scan,
             pane: node_id,
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             images: &mut state.images,
         },
     );
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     {
         if let Some(mark) = image_occlusions_mark {
             state.images.truncate_occlusions(mark);
@@ -1415,7 +1415,7 @@ pub(crate) fn render_terminal_node(
 
 /// Paint only a live terminal's inner content grid plus any 1-row pixel-scroll overscan edge into
 /// a dedicated scroll surface buffer (leaving borders and scrollbar stationary on surface 0).
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_terminal_content_only(
     state: &mut RenderState<'_, '_, '_>,
@@ -1560,7 +1560,7 @@ pub(crate) fn render_terminal_content_only(
             }
         }
 
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         {
             let raw = screen.visible_images_overscan(
                 term.snapshot_scrollback_offset,
@@ -1603,7 +1603,7 @@ pub(crate) fn render_terminal_content_only(
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 fn paint_terminal_overscan_row(
     buf: &mut crate::render::buffer::Buffer,
     paint: &TerminalRowPaint<'_>,

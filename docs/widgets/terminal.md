@@ -1,4 +1,4 @@
-# Terminal Widgets *(`terminal` or `terminal-rust`)*
+# Terminal Widgets *(`terminal`)*
 
 Both `TerminalScreen` and `ManagedTerminal` use [lipan-vt](#native-engine).
 Enable the `terminal` feature to embed a terminal. For a local checkout use
@@ -747,6 +747,11 @@ ignored and produce no PTY response.
 | `wrapped_rows` | `Arc<[bool]>` | Whether each visible row soft-wraps into the next |
 | `hyperlinks` | `Arc<[TerminalHyperlink]>` | Visible row-local OSC 8 destination spans |
 | `underlines` | `Arc<[TerminalUnderline]>` | Visible row-local underlines with a shape or color of their own |
+
+If your application runs a different emulator, keep its parser, PTY, input handling
+and resize logic in the application. Build a `TerminalRenderSnapshot` from its
+visible rows and pass it to `Terminal::snapshot`. The widget displays the supplied
+state. `TerminalScreen` and `ManagedTerminal` always use lipan-vt.
 
 `TerminalRenderSnapshot::from_parts(...)` rebuilds a snapshot from owned parts. It is intended for
 applications that define their own versioned external snapshot transport. `TerminalRenderSnapshot`
@@ -1808,7 +1813,7 @@ export. The reader enforces traversal and restoration deadlines and bounds retai
 The Native parser and grid live in [lipan-vt](https://github.com/tui-lipan/lipan-vt).
 Use it directly when you already own the byte stream and need a headless
 emulator. A standalone application needs no tui-lipan, PTY backend, Zig
-or other emulator. Add `lipan-vt = "0.2.1"` to your Cargo dependencies.
+or other emulator. Add `lipan-vt = "0.3"` to your Cargo dependencies.
 
 ```rust
 use lipan_vt::Terminal;
@@ -1828,9 +1833,10 @@ graphics and session replay.
 The embedded Alacritty and Ghostty engines have been removed. Applications
 can still run inside either terminal emulator.
 
-- Replace `terminal-ghostty` with `terminal`. Keep `terminal-images` for Kitty
-  graphics and `terminal-serde` for serializable snapshot types. Existing
-  `terminal-rust`, `terminal-native` and `terminal-core*` features still work.
+- Replace `terminal-ghostty`, `terminal-native`, `terminal-rust` and
+  `terminal-core` with `terminal` in Cargo manifests, build commands and
+  feature checks. Replace `terminal-core-images` with `terminal-images`
+  and `terminal-core-serde` with `terminal-serde`. Both enable `terminal` automatically.
 - Replace `TerminalScreen::with_engine(kind, rows, cols, scrollback)` with
   `TerminalScreen::new(rows, cols, scrollback)`. Remove `TerminalEngineKind`
   imports, engine selection and checks of the active engine.

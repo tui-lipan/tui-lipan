@@ -14,7 +14,7 @@ use crate::core::event::{
 ///
 /// [Kitty keyboard protocol]: https://sw.kovidgoyal.net/kitty/keyboard-protocol/
 #[cfg_attr(
-    feature = "terminal-core-serde",
+    feature = "terminal-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,7 +72,7 @@ pub use lipan_vt::ModifyOtherKeys;
 /// [`MouseModeState`](crate::widgets::MouseModeState). Pass [`TerminalKeyModes::default()`] when no
 /// child has spoken yet.
 #[cfg_attr(
-    feature = "terminal-core-serde",
+    feature = "terminal-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

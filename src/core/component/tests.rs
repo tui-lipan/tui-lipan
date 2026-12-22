@@ -84,7 +84,7 @@ fn new_registry(runtime_id: RuntimeId) -> ComponentRegistry {
             devtools_metrics: Rc::new(crate::core::runtime_env::DevToolsMetrics::default()),
             pending_ui_snapshot: Rc::default(),
             paint_observers: Rc::default(),
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             terminal_presentation_observers: Rc::default(),
             copy_feedback_request: Rc::new(RefCell::new(Vec::new())),
             command_chord_pending_since: Rc::new(Cell::new(None)),
@@ -1206,7 +1206,7 @@ fn merged_commands_execute_in_order_without_being_dropped() {
     assert_eq!(*seen.borrow(), [1, 2, 3]);
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn commands_widen_terminal_damage_updates_to_paint_in_both_merge_orders() {
     for terminal in [Update::terminal_paint, Update::terminal_graphics] {

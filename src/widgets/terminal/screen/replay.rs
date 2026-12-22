@@ -64,7 +64,7 @@ impl ReplayTail {
                 (_, 0..=0x1f | 0x7f) => continue,
                 (Escape, b'[') => Csi,
                 (Escape, b']') => BellTerminated,
-                (Escape, b'_') if cfg!(feature = "terminal-core-images") => BellTerminated,
+                (Escape, b'_') if cfg!(feature = "terminal-images") => BellTerminated,
                 (Escape, b'P' | b'X' | b'^' | b'_') => String,
                 (Escape | Intermediate, 0x20..=0x2f) => Intermediate,
                 (Csi, 0x20..=0x3f) => Csi,

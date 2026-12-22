@@ -8,10 +8,10 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 /// A protocol state. `clear` is an operation, never a stored state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-core-serde",
+    feature = "terminal-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
-#[cfg_attr(feature = "terminal-core-serde", serde(rename_all = "lowercase"))]
+#[cfg_attr(feature = "terminal-serde", serde(rename_all = "lowercase"))]
 pub enum ProgramStatusState {
     /// At rest.
     Idle,
@@ -45,7 +45,7 @@ impl ProgramStatusState {
 /// One independent record. Empty `id` names the root. Text is untrusted plain UTF-8.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-core-serde",
+    feature = "terminal-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct ProgramStatusRecord {
@@ -70,7 +70,7 @@ pub struct ProgramStatusRecord {
 /// Immutable, bounded snapshot in stable ID order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "terminal-core-serde",
+    feature = "terminal-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct ProgramStatusSnapshot {
@@ -945,7 +945,7 @@ mod tests {
             report(&mut s, &format!("state=done:{key}={value}"));
             assert!(s.program_status_snapshot().records.is_empty(), "{key}");
         }
-        // The whole sequence cap includes ignored keys and raw C0 bytes removed by vte.
+        // The whole sequence cap includes ignored keys and raw C0 bytes removed by the parser.
         let prefix = "\x1b]7501;state=done:x=";
         let legal = format!("{prefix}{}\x07", "a".repeat(4096 - prefix.len() - 1));
         s.process_bytes(legal.as_bytes());

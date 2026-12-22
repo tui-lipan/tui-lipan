@@ -12,6 +12,6 @@ pub(crate) use overlay::{
 };
 #[cfg(test)]
 pub(crate) use tree::scrollbar_zones;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) use tree::{LivePaneDamage, LiveTerminalRefresh};
 pub(crate) use tree::{Node, NodeTree};

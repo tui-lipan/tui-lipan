@@ -1,19 +1,19 @@
 //! Terminal output view helpers.
 
 mod buffer;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 mod copy_mode;
 pub(crate) mod damage;
 mod drag_and_drop;
 mod events;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 mod graphics;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 mod graphics_media;
 mod keys;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 mod media_work;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub use media_work::{TerminalMediaWork, TerminalPreparedInput};
 mod history_read;
 pub use history_read::{
@@ -24,14 +24,14 @@ mod layout;
 mod mod_private;
 mod node;
 mod osc;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 mod output;
 mod pointer;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 mod relay_edit;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 mod zlib_bands;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub use output::{
     GraphicsDependency, TerminalImmutableFile, TerminalOutputClass, TerminalOutputMedia,
     TerminalOutputTransaction,
@@ -50,13 +50,13 @@ mod pty;
 mod read_gate;
 mod reconcile;
 mod screen;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 mod selection;
 
 pub use buffer::TerminalBuffer;
 pub use damage::{DamagedRow, GraphicsDamage, TerminalDamage, TerminalMutation};
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub use copy_mode::{CopyModeAction, CopyModeGrid, CopyModeViewport, TerminalCopyMode};
 pub(crate) use events::TerminalMouseCallback;
 pub use events::{
@@ -66,18 +66,18 @@ pub use events::{
     TerminalPasteShortcutBehavior, TerminalPathFilter, encode_mouse_event, encode_paste,
     focus_sequences, mouse_event_to_bytes, paste_sequences, terminal_selection_text,
 };
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub use graphics::{
     ImagePlacementIdentity, ImagePlacementKey, ImageSourceKey, ImageSourceRevision, TerminalImage,
     TerminalImageCrop, TerminalImagePlacement,
 };
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub(crate) use graphics::{
     PLACEHOLDER as KITTY_PLACEHOLDER, composite_terminal_images, crop_for_visible_cells,
     diacritic as kitty_diacritic, image_cell_has_pixels, image_cell_is_opaque, image_covers_cell,
     terminal_images_use_placements, unoccluded_terminal_images,
 };
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub use graphics_media::{GraphicsMediaPolicy, GraphicsRelayPolicy};
 pub use keys::{
     KittyKeyboardFlags, ModifyOtherKeys, TerminalKeyEncoder, TerminalKeyModes, key_event_to_bytes,
@@ -98,7 +98,7 @@ pub use screen::{
     TerminalHyperlink, TerminalLogicalLine, TerminalRenderSnapshot, TerminalScreen,
     TerminalScreenHandle, TerminalTextPosition, TerminalUnderline, TerminalViewport,
 };
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub use selection::{
     ScrollbackLineage, TerminalPos, TerminalSelection, TerminalSelectionEvent, absolute_line,
     from_viewport, rebase_selection, to_viewport, viewport_row,
@@ -109,10 +109,10 @@ pub(crate) use node::{TerminalLinkHover, TerminalNode, apply_terminal_selection_
 pub(crate) use reconcile::reconcile_terminal;
 pub(crate) use screen::TerminalOverscanRow;
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 /// The text a copy of `sel` puts on the clipboard: the selection without the blank lines at its
 /// start and end. See [`crate::utils::trim_blank_edge_lines`].
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn terminal_node_copy_text(node: &TerminalNode, sel: &TerminalSelection) -> String {
     let text =
         terminal_node_selection_text(node, sel, crate::utils::SelectionEnd::Exclusive, false);
@@ -173,7 +173,7 @@ impl Default for Terminal {
             total_scrollback_rows: 0,
             mouse_mode: MouseModeState::default(),
             key_modes: TerminalKeyModes::default(),
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             images: Arc::from([]),
             paste_shortcut_behavior: TerminalPasteShortcutBehavior::Forward,
             selection: None,
@@ -352,7 +352,7 @@ impl Terminal {
         self.total_scrollback_rows = snapshot.total_scrollback_rows;
         self.mouse_mode = snapshot.mouse_mode;
         self.key_modes = snapshot.key_modes;
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         {
             self.images = snapshot.images;
         }

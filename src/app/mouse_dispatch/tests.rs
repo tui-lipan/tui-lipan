@@ -28,7 +28,7 @@ use crate::widgets::{
     ScrollEvent, ScrollView, Spacer, StatusBar, Table, TableRow, TabsEvent, Text, TextArea,
     TextAreaEvent, TextAreaVimMode, VStack,
 };
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::{MouseEncoding, MouseMode, MouseModeState, Terminal, TerminalRenderSnapshot};
 use crate::{CellMask, TextEditor};
 
@@ -3926,7 +3926,7 @@ fn a_different_table_rectangle_made_after_the_copy_is_not_cleared() {
     assert_eq!(doc.table_rect_selection, Some(rectangle(2)));
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn scan_feedback_sweeps_a_copied_terminal_selection() {
     struct ScanTerminal;
@@ -4032,7 +4032,7 @@ fn scan_feedback_sweeps_a_copied_terminal_selection() {
 
 /// The scan crosses the terminal at one speed: a short selection near the left edge lights early in
 /// the sweep and has gone plain by the middle, instead of stretching the sweep over its own width.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn scan_feedback_crosses_a_short_selection_at_the_terminal_speed() {
     struct ShortScanTerminal;
@@ -4116,7 +4116,7 @@ fn scan_feedback_crosses_a_short_selection_at_the_terminal_speed() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn tracked_terminal_middle_click_is_forwarded_instead_of_locally_pasted() {
     struct TrackedTerminal {
@@ -4651,7 +4651,7 @@ fn failed_right_click_copy_only_does_not_paste() {
     assert_eq!(clipboard.borrow().clipboard_reads, 0);
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn right_click_pastes_into_the_terminal_under_the_pointer() {
     struct PairedTerminals {
@@ -4803,7 +4803,7 @@ fn clicking_hover_only_mouse_region_preserves_hover_state() {
     assert_eq!(&*hover_changes.borrow(), &[true, false]);
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn only_a_forwarding_sgr_pixels_terminal_wants_pixel_reports() {
     struct PixelTerminal {
@@ -5202,7 +5202,7 @@ fn context_menu_tab_border_and_padding_do_not_report_a_tab() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn context_menu_consumes_the_entire_terminal_right_button_gesture() {
     struct ContextTerminal {
@@ -5416,7 +5416,7 @@ fn fixed_tab_selects_without_arming_a_drag() {
     );
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn middle_click_consumes_the_entire_terminal_gesture() {
     struct ContextTerminal {
@@ -5586,7 +5586,7 @@ fn explicit_middle_click_region_takes_precedence_over_tab_close() {
     assert_eq!(&*events.borrow(), &["region"]);
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[test]
 fn tab_middle_close_owns_drag_and_release_after_terminal_replaces_bar() {
     struct ClosingTabs {

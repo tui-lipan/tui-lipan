@@ -24,7 +24,9 @@ edition = "2024"
 publish = false
 
 [features]
+# The reference revision uses the old feature name.
 terminal-core = []
+terminal = []
 
 [dependencies]
 base64 = "=0.23.1"

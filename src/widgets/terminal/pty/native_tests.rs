@@ -111,5 +111,5 @@ fn native_pty_roundtrip() {
     session.wait_for(None, std::io::sink());
 }
 
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 mod reconnect;

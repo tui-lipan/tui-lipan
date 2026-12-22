@@ -95,7 +95,7 @@ fn dcs_queries_are_split_invariant_and_drop_aborted_sequences() {
         assert!(replies(&mut screen, std::slice::from_ref(byte)).is_empty());
     }
 
-    // vte emits no intermediate dispatch for these aborted strings.
+    // The parser emits no intermediate dispatch for these aborted strings.
     for bytes in [
         &b"\x1bP$qm\x1b\x1b\\"[..],
         b"\x1bP$qm\x1b_foo\x1b\\",

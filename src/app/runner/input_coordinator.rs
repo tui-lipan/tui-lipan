@@ -186,7 +186,7 @@ impl UnixInputCoordinator {
         queue_color_refresh(&mut self.control.reader().query, previous);
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub(super) fn sync_pixel_mouse(&self) {
         let mut reader = self.control.reader();
         if !reader.stopped && !self.control.is_paused() {
@@ -779,7 +779,7 @@ mod tests {
     }
 
     /// The key as an app is told of it.
-    #[cfg(all(target_os = "linux", feature = "terminal-core"))]
+    #[cfg(all(target_os = "linux", feature = "terminal"))]
     fn key_name(key: KeyEvent) -> String {
         format!("{:?}", key.code)
     }
@@ -1360,7 +1360,7 @@ mod tests {
     /// for a terminal that draws UTF-8 as one cell per byte, with a key already kept, and the next
     /// start must not hand that key to its reader.
     #[test]
-    #[cfg(all(target_os = "linux", feature = "terminal-core"))]
+    #[cfg(all(target_os = "linux", feature = "terminal"))]
     fn input_kept_by_a_failed_start_is_not_the_next_runs() {
         use std::sync::atomic::AtomicBool;
 
@@ -1434,14 +1434,14 @@ mod tests {
         );
     }
 
-    #[cfg(all(target_os = "linux", feature = "terminal-core"))]
+    #[cfg(all(target_os = "linux", feature = "terminal"))]
     use crate::backend::host_input::pty_test::read_child_until;
 
     /// A run cannot know what the host was left in, by a teardown that failed or an app this one
     /// runs inside, nor inherit what an earlier run in the process learned. So entering turns pixel
     /// reporting off at the host and forgets the rest, and the first click is read as cells.
     #[test]
-    #[cfg(all(target_os = "linux", feature = "terminal-core"))]
+    #[cfg(all(target_os = "linux", feature = "terminal"))]
     fn entering_puts_the_host_back_to_reporting_cells() {
         use std::sync::atomic::AtomicBool;
 
@@ -1520,7 +1520,7 @@ mod tests {
     /// still reading lines. And the app asks for the host's colors before entering, as the docs
     /// suggest, so that query is the read that finds the input.
     #[test]
-    #[cfg(all(target_os = "linux", feature = "terminal-core"))]
+    #[cfg(all(target_os = "linux", feature = "terminal"))]
     fn input_made_during_startup_reaches_the_app() {
         use std::sync::atomic::AtomicBool;
 
@@ -1668,7 +1668,7 @@ mod tests {
     /// report already on its way still carries them. Played here by a real pty: the "host" sends
     /// one report the old way after the switch was written, then its answer, then one the new way.
     #[test]
-    #[cfg(all(target_os = "linux", feature = "terminal-core"))]
+    #[cfg(all(target_os = "linux", feature = "terminal"))]
     fn a_pixel_switch_takes_effect_where_the_host_confirms_it() {
         use crate::backend::host_input::pty_test::{child_report, run_on_pty};
         use crate::backend::terminal_handoff::input_handoff_slot;
@@ -1763,7 +1763,7 @@ mod tests {
     /// lands too far out, and the far corner of the screen never receives it. The reader asks the
     /// host again when its size changes, and the answer divides the reports after it.
     #[test]
-    #[cfg(all(target_os = "linux", feature = "terminal-core"))]
+    #[cfg(all(target_os = "linux", feature = "terminal"))]
     fn a_font_zoom_redivides_pixel_reports_from_the_hosts_answer() {
         use crate::backend::host_input::pty_test::{child_report, run_on_pty};
         use crate::backend::terminal_handoff::input_handoff_slot;

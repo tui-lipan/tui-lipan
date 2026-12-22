@@ -82,15 +82,15 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch
 
-      - name: Check standalone Native terminal
+      - name: Check the embedded terminal
         run: |
-          cargo check --lib --features terminal-rust
-          features=terminal-rust,terminal-core-images,terminal-core-serde
-          cargo tree -p tui-lipan --features terminal-images,terminal-serde --edges normal --prefix none > "$RUNNER_TEMP/terminal-rust.tree"
-          if grep -E '^(vte|alacritty_terminal|tui-lipan-ghostty-vt-sys) ' "$RUNNER_TEMP/terminal-rust.tree"; then
+          cargo check --lib --features terminal
+          features=terminal-images,terminal-serde
+          cargo tree -p tui-lipan --features "$features" --edges normal --prefix none > "$RUNNER_TEMP/terminal.tree"
+          if grep -E '^(vte|alacritty_terminal|tui-lipan-ghostty-vt-sys) ' "$RUNNER_TEMP/terminal.tree"; then
             exit 1
           fi
-          cargo check --features terminal-rust \
+          cargo check --features terminal \
             --example terminal_filetree_devtools --example terminal_search_highlight \
             --example terminal_hints --example animated_panes --example terminal_copy_mode \
             --bench terminal_ingest --bench terminal_lifecycle --bench terminal_snapshot

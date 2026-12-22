@@ -11,7 +11,7 @@ pub(crate) mod common;
 pub(crate) mod decorations;
 pub(crate) mod glyph_paint_cache;
 pub(crate) mod image_target;
-#[cfg(all(test, feature = "terminal-core"))]
+#[cfg(all(test, feature = "terminal"))]
 mod region_clip_tests;
 pub(crate) mod renderers;
 pub(crate) mod tree;

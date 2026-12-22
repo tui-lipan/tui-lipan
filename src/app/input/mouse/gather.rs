@@ -323,7 +323,7 @@ pub(crate) fn find_mouse_region_modifier_capture(
     find_ancestor_modifier_capture(tree, start, mouse.mods, Some((mouse.x, mouse.y)))
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn ancestor_mouse_region_captures_mods(
     tree: &NodeTree,
     start: NodeId,

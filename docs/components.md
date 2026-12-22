@@ -94,7 +94,7 @@ update requests no frame. `update.has_command()` reports whether it starts backg
 | Return | Use when |
 |--------|----------|
 | `Update::none()` | State changed only to mirror widget-owned runtime state, or nothing visual changed |
-| `Update::terminal_paint()` | Only live terminal rows or fixed-size `TextSource` labels changed (requires `terminal-core`) |
+| `Update::terminal_paint()` | Only live terminal rows or fixed-size `TextSource` labels changed (requires `terminal`) |
 | `Update::paint()` | Repaint the existing realized tree without rerunning component views or layout |
 | `Update::paint_with_command(cmd)` | Repaint the existing tree and start work without rebuilding view or layout |
 | `ctx.text_area_edit(key, &editor)` | Accept a [controlled editor change](text-editing.md#local-editor-updates) and allow a local repaint while it fits |

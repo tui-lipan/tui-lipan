@@ -1,6 +1,6 @@
 use crate::app::FocusPolicy;
 use crate::app::focus_service::{FocusStackEntry, NotifiedFocus};
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::app::input::drag::TerminalDrag;
 use crate::app::input::drag::{
     ClickState, DocumentViewDrag, DragDropDrag, DraggableTabBarDrag, HexAreaDrag, InputDrag,
@@ -29,7 +29,7 @@ pub(crate) enum DirtyLevel {
     #[default]
     None,
     /// Reconcile native terminal graphics without painting cells when the cached plan is valid.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     TerminalGraphicsOnly,
     /// Only animated `Image` widgets moved to their next frames, for a host that draws images
     /// itself. Any other change in the same frame makes this [`PaintOnly`](Self::PaintOnly).
@@ -42,7 +42,7 @@ pub(crate) enum DirtyLevel {
     /// Draw-only update whose sole change is live terminal content, so terminal damage may be
     /// used to repaint just the rows that moved. Any other source in the same frame promotes this
     /// to [`PaintOnly`](Self::PaintOnly).
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     TerminalPaintOnly,
     /// Only runtime-owned damage and live content changed: spinner frames, and render-resolved
     /// animations whose painted areas are known. They share the retained-frame damage path; any
@@ -100,9 +100,9 @@ impl DirtyLevel {
             #[cfg(feature = "image")]
             Self::ImageFramesOnly => 1,
             Self::SurfaceMotionOnly => 1,
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             Self::TerminalGraphicsOnly => 1,
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             Self::TerminalPaintOnly => 2,
             Self::DamagePaintOnly => 3,
             Self::PaintOnly => 4,
@@ -111,13 +111,13 @@ impl DirtyLevel {
         }
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub fn set_terminal_graphics(&mut self) {
         self.merge(Self::TerminalGraphicsOnly);
     }
 
     /// Mark a frame whose only change is live terminal content.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     #[inline]
     pub fn set_terminal_paint(&mut self) {
         self.merge(DirtyLevel::TerminalPaintOnly);
@@ -225,14 +225,14 @@ impl DirtyTracker {
         self.level.merge(DirtyLevel::SurfaceMotionOnly);
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub fn mark_terminal_graphics(&mut self) {
         self.note_app_work();
         self.level.set_terminal_graphics();
     }
 
     /// See [`DirtyLevel::set_terminal_paint`].
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     #[inline]
     pub fn mark_terminal_paint(&mut self) {
         self.note_app_work();
@@ -366,7 +366,7 @@ pub(crate) enum ActiveDrag {
     /// HexArea byte selection drag.
     HexArea(HexAreaDrag),
     /// Terminal text selection drag.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     Terminal(TerminalDrag),
     /// DocumentView text selection drag.
     DocumentView(DocumentViewDrag),
@@ -656,7 +656,7 @@ pub(crate) struct MouseTrackingState {
     /// A left press consumed by an overlay owns the remainder of the gesture.
     pub overlay_left_press_consumed: bool,
     /// The terminal that received the right-button press, if any.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub terminal_right_press:
         Option<crate::app::mouse_dispatch::terminal_right::TerminalRightPress>,
     /// A middle-click handler owns drag/release even after its subtree disappears.
@@ -668,14 +668,14 @@ pub(crate) struct MouseTrackingState {
     /// Drag and release belong to the same gesture, so they must be consumed too; otherwise the
     /// child receives a release without the press that began it. A fresh press clears stale state
     /// left by a release the host never delivered.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub terminal_focus_press_consumed: bool,
     /// Terminal currently painting one modifier-hovered link, with its hover callback.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub terminal_link_hover: Option<TerminalLinkHoverState>,
     /// Modifiers last seen on a pointer report or modifier-key refresh, used to revalidate
     /// terminal link hover under a stationary pointer after layout or content changes.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub last_pointer_mods: crate::core::event::KeyMods,
     /// Pending drag source candidate captured on left button down.
     pub pending_drag_source: Option<crate::app::input::mouse::DragSourceGrab>,
@@ -718,7 +718,7 @@ pub(crate) struct MouseRegionHoverState {
     pub affects_paint: bool,
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[derive(Clone)]
 pub(crate) struct TerminalLinkHoverState {
     pub node_id: NodeId,
@@ -730,7 +730,7 @@ pub(crate) struct TerminalLinkHoverState {
 pub(crate) struct TerminalLinkPress {
     pub node_id: NodeId,
     pub uri: std::sync::Arc<str>,
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub kind: crate::widgets::TerminalLinkKind,
 }
 
@@ -829,7 +829,7 @@ pub(crate) struct DiffLineRangeDragState {
 }
 
 /// A keyed terminal node can be rebound to another live child without moving focus.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[derive(Clone, PartialEq)]
 pub(crate) struct TerminalFocusRecipient {
     pub node_id: NodeId,
@@ -846,7 +846,7 @@ pub(crate) struct FocusState {
     pub deferred_outside_focus: Option<Key>,
     pub last_notified: Option<NotifiedFocus>,
     pub window_focused: bool,
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub last_emitted_terminal_focus: Option<TerminalFocusRecipient>,
 }
 
@@ -880,7 +880,7 @@ impl Default for FocusState {
             deferred_outside_focus: None,
             last_notified: None,
             window_focused: true,
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             last_emitted_terminal_focus: None,
         }
     }
@@ -900,9 +900,9 @@ mod tests {
 
     const ALL_LEVELS: &[DirtyLevel] = &[
         DirtyLevel::None,
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         DirtyLevel::TerminalGraphicsOnly,
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         DirtyLevel::TerminalPaintOnly,
         #[cfg(feature = "image")]
         DirtyLevel::ImageFramesOnly,
@@ -966,7 +966,7 @@ mod tests {
             assert_eq!(merged(DirtyLevel::DamagePaintOnly, broader), broader);
             assert_eq!(merged(broader, DirtyLevel::DamagePaintOnly), broader);
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         for narrower in [
             DirtyLevel::TerminalPaintOnly,
             DirtyLevel::TerminalGraphicsOnly,
@@ -1003,9 +1003,9 @@ mod tests {
                 DirtyLevel::None => 0,
                 // Strictly narrower than a generic paint: it promises more, so it must lose to
                 // one whichever order they merge in.
-                #[cfg(feature = "terminal-core")]
+                #[cfg(feature = "terminal")]
                 DirtyLevel::TerminalGraphicsOnly => 1,
-                #[cfg(feature = "terminal-core")]
+                #[cfg(feature = "terminal")]
                 DirtyLevel::TerminalPaintOnly => 2,
                 // Promises the least: only image frames moved.
                 #[cfg(feature = "image")]
@@ -1124,7 +1124,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "terminal-core"))]
+#[cfg(all(test, feature = "terminal"))]
 mod terminal_paint_tests {
     use super::{DirtyLevel, DirtyTracker};
 

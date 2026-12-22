@@ -4,7 +4,7 @@ use crate::callback::{Callback, ScopeId};
 use crate::style::{Rect, Theme};
 #[cfg(feature = "big-text")]
 use crate::widgets::internal::BigTextNode;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::internal::TerminalNode;
 
 #[cfg(feature = "image")]
@@ -209,7 +209,7 @@ macro_rules! node_kind_delegate_match {
             Self::ErDiagram(n) => n.$method($($arg),*),
             Self::GanttDiagram(n) => n.$method($($arg),*),
             Self::StatusBarLayout(n) => n.$method($($arg),*),
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             Self::Terminal(n) => n.$method($($arg),*),
             Self::VStack(n) => n.$method($($arg),*),
             Self::HStack(n) => n.$method($($arg),*),
@@ -266,7 +266,7 @@ pub(crate) enum NodeKind {
     HexArea(HexAreaNode),
 
     /// Terminal viewport node.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     Terminal(Box<TerminalNode>),
 
     /// Popover node.
@@ -723,7 +723,7 @@ impl NodeKind {
     boxed_setter!(set_table, Table, TableNode);
     boxed_setter!(set_draggable_tab_bar, DraggableTabBar, DraggableTabBarNode);
     boxed_setter!(set_scroll_view, ScrollView, ScrollViewNode);
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     boxed_setter!(set_terminal, Terminal, TerminalNode);
 
     pub(crate) fn root_portal_content(&self) -> Option<crate::core::node::NodeId> {

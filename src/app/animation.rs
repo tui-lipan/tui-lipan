@@ -39,7 +39,7 @@ pub(crate) fn tick_animated_widgets(
     let mut surface_motion_only = false;
     let mut needs_paint = false;
     let mut needs_layout = false;
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     let mut completed_motion_nodes = Vec::new();
 
     for id in animated_ids {
@@ -54,7 +54,7 @@ pub(crate) fn tick_animated_widgets(
                     needs_paint |= result.paint_dirty;
                 }
                 needs_layout |= result.layout_dirty;
-                #[cfg(feature = "terminal-core")]
+                #[cfg(feature = "terminal")]
                 if result.motion_completed {
                     completed_motion_nodes.push(id);
                 }
@@ -101,7 +101,7 @@ pub(crate) fn tick_animated_widgets(
         }
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     if !needs_layout
         && completed_motion_nodes
             .into_iter()

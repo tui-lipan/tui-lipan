@@ -21,13 +21,13 @@ pub(super) enum EncodedProtocol {
         escape: Arc<String>,
     },
     // Without terminal panes there is no native scene or shared-memory transport.
-    #[cfg(any(test, not(feature = "terminal-core-images")))]
+    #[cfg(any(test, not(feature = "terminal-images")))]
     DirectKitty {
         size: Size,
         id: u32,
         upload: Arc<String>,
     },
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     CompressedKitty(super::CompressedKitty),
 }
 
@@ -115,7 +115,7 @@ impl EncodedProtocol {
         })
     }
 
-    #[cfg(any(test, not(feature = "terminal-core-images")))]
+    #[cfg(any(test, not(feature = "terminal-images")))]
     pub(super) fn direct_kitty(
         image: &DynamicImage,
         size: Size,
@@ -160,7 +160,7 @@ impl EncodedProtocol {
                 }
             }
             Self::Raster { size, escape } => paint_raster(frame.buffer_mut(), area, *size, escape),
-            #[cfg(any(test, not(feature = "terminal-core-images")))]
+            #[cfg(any(test, not(feature = "terminal-images")))]
             Self::DirectKitty { size, id, upload } => {
                 use image_support::kitty::{PLACEHOLDER, diacritic};
                 let buffer = frame.buffer_mut();
@@ -190,7 +190,7 @@ impl EncodedProtocol {
                     }
                 }
             }
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             Self::CompressedKitty(protocol) => protocol.render(frame, area, paint),
         }
     }
@@ -203,7 +203,7 @@ impl EncodedProtocol {
         clip: crate::style::Rect,
         paint: &mut ImagePaintState,
     ) -> bool {
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         if let Self::CompressedKitty(protocol) = self {
             protocol.render_clipped(
                 frame,
@@ -219,16 +219,16 @@ impl EncodedProtocol {
 
     pub(super) fn transmission_pending(&self) -> bool {
         match self {
-            #[cfg(any(test, not(feature = "terminal-core-images")))]
+            #[cfg(any(test, not(feature = "terminal-images")))]
             Self::DirectKitty { .. } => false,
-            #[cfg(feature = "terminal-core-images")]
+            #[cfg(feature = "terminal-images")]
             Self::CompressedKitty(protocol) => protocol.transmission_pending(),
             Self::Blocks { .. } | Self::Raster { .. } => false,
         }
     }
 
     pub(super) fn retained_estimated_bytes(&self, encoded_estimate: usize) -> usize {
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         if let Self::CompressedKitty(protocol) = self
             && !protocol.transmission_pending()
         {
@@ -273,7 +273,7 @@ fn paint_raster(buffer: &mut Buffer, area: Rect, size: Size, escape: &Arc<String
 mod tests {
     use super::*;
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     #[test]
     fn sixel_clears_the_loading_border_inside_the_image_only() {
         let mut pixels = image::RgbaImage::new(8, 12);

@@ -90,7 +90,7 @@ impl ClipboardHandle {
         self.config.borrow().paste_max_image_bytes
     }
 
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub(crate) fn read_content_at_once(
         &self,
     ) -> Option<Result<Option<crate::ClipboardContent>, super::error::ClipboardError>> {
@@ -115,7 +115,7 @@ impl ClipboardHandle {
 
     /// Read text, an image, or a file list, preferring rich formats over text fallbacks.
     /// Returns `None` when the clipboard has no supported content.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub fn read_content(
         &self,
     ) -> Result<Option<crate::ClipboardContent>, super::error::ClipboardError> {

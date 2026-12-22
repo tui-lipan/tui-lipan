@@ -157,7 +157,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Tabs` | Lightweight navigation with index or ID selection and disabled items |
 | `DraggableTabBar` | Editor tabs with keyboard and drag reorder, close, actions, stable IDs and overflow |
 
-## Terminal → [terminal.md](terminal.md) *(`terminal` or `terminal-rust`)*
+## Terminal → [terminal.md](terminal.md) *(`terminal`)*
 
 | Widget | Description |
 |--------|-------------|

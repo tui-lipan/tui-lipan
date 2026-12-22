@@ -378,7 +378,7 @@ const MAX_BODY: usize = MAX_PAYLOAD + 512;
 impl OscScanner {
     /// Only Ground can skip bytes up to the next ESC. A partial prefix
     /// or a string belonging to another protocol still needs framing.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     pub(crate) fn at_ground(&self) -> bool {
         self.state == ScanState::Ground
     }

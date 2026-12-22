@@ -308,11 +308,6 @@ paints the same cell grid for terminals, desktop hosts, the browser and headless
 | `terminal` | Embedded PTY widgets powered by lipan-vt |
 | `terminal-images` | Kitty graphics protocol in terminal panes: the program running in a pane can draw images, whatever the host terminal supports (includes `terminal` and `image`) |
 | `terminal-serde` | Serde derives for terminal snapshot leaf style/mouse types used by external, versioned snapshot transports; includes `terminal` |
-| `terminal-core-images` | Kitty graphics for terminal panes. Includes `terminal-core` and `image` |
-| `terminal-core-serde` | Serde support for terminal snapshot types. Includes `terminal-core` |
-| `terminal-core` | Shared support for the Native engine, terminal widgets and PTYs |
-| `terminal-rust` | Compatibility alias for `terminal-core` |
-| `terminal-native` | Compatibility alias for `terminal` |
 | `theme-reload` | Live reload of TOML theme files without restarting the app - see [`docs/styling.md`](docs/styling.md) |
 | `web` | Browser/WASM backend - see [`docs/web-backend.md`](docs/web-backend.md) |
 

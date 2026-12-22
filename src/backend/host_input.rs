@@ -301,7 +301,7 @@ pub(crate) mod pty_test {
     const CHILD_ENV: &str = "TUI_LIPAN_PTY_CHILD_REPORT";
 
     /// Read what a pty child writes until `wanted` appears in it.
-    #[cfg(any(feature = "terminal-core", feature = "image"))]
+    #[cfg(any(feature = "terminal", feature = "image"))]
     pub(crate) fn read_child_until(
         terminal: &mut std::fs::File,
         output: &mut Vec<u8>,

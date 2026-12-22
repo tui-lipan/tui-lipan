@@ -1773,7 +1773,7 @@ mod tests {
                 devtools_metrics: Rc::new(crate::core::runtime_env::DevToolsMetrics::default()),
                 pending_ui_snapshot: Rc::default(),
                 paint_observers: Rc::default(),
-                #[cfg(feature = "terminal-core")]
+                #[cfg(feature = "terminal")]
                 terminal_presentation_observers: Rc::default(),
                 copy_feedback_request: Rc::new(RefCell::new(Vec::new())),
                 command_chord_pending_since: Rc::new(Cell::new(None)),
@@ -2103,7 +2103,7 @@ mod tests {
                 devtools_metrics: Rc::new(crate::core::runtime_env::DevToolsMetrics::default()),
                 pending_ui_snapshot: Rc::default(),
                 paint_observers: Rc::default(),
-                #[cfg(feature = "terminal-core")]
+                #[cfg(feature = "terminal")]
                 terminal_presentation_observers: Rc::default(),
                 copy_feedback_request: Rc::new(RefCell::new(Vec::new())),
                 command_chord_pending_since: Rc::new(Cell::new(None)),
@@ -2344,7 +2344,7 @@ mod tests {
                 devtools_metrics: Rc::new(crate::core::runtime_env::DevToolsMetrics::default()),
                 pending_ui_snapshot: Rc::default(),
                 paint_observers: Rc::default(),
-                #[cfg(feature = "terminal-core")]
+                #[cfg(feature = "terminal")]
                 terminal_presentation_observers: Rc::default(),
                 copy_feedback_request: Rc::new(RefCell::new(Vec::new())),
                 command_chord_pending_since: Rc::new(Cell::new(None)),

@@ -12,7 +12,7 @@ use crate::overlay::Portal;
 use crate::style::{LayoutConstraints, Length, ShrinkPriority, Theme};
 #[cfg(feature = "image")]
 use crate::widgets::Image;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::widgets::Terminal;
 #[cfg(feature = "big-text")]
 use crate::widgets::internal::BigTextElement;
@@ -499,7 +499,7 @@ pub(crate) enum ElementKind {
     /// Hex/ASCII binary data viewer.
     HexArea(Box<HexArea>),
     /// Terminal viewport.
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     Terminal(Box<Terminal>),
     /// Popover overlay.
     Popover(crate::widgets::Popover),

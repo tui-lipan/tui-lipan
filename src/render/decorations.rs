@@ -1,6 +1,6 @@
 //! Decoration policy for composition and embedded terminal cells.
 use crate::capture::UnderlineStyle;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::render::buffer::Buffer;
 use crate::render::buffer::Cell;
 use crate::render::style::{Color, Modifier};
@@ -41,7 +41,7 @@ pub(crate) fn detach(cell: &mut Cell) {
     cell.link = None;
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn underline(
     buffer: &mut Buffer,
     row: u16,
@@ -64,7 +64,7 @@ pub(crate) fn underline(
     }
 }
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub(crate) fn link(
     buffer: &mut Buffer,
     row: u16,
@@ -79,7 +79,7 @@ pub(crate) fn link(
     }
 }
 
-#[cfg(all(test, feature = "terminal-core"))]
+#[cfg(all(test, feature = "terminal"))]
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;

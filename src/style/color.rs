@@ -2,7 +2,7 @@ use core::fmt;
 
 /// Terminal colors with support for ANSI 16, 256, and true color.
 #[cfg_attr(
-    feature = "terminal-core-serde",
+    feature = "terminal-serde",
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -71,7 +71,7 @@ pub enum Color {
 /// resolves to: its handle names state in one running app's animation registry, which a receiving
 /// app must never resolve against its own.
 #[cfg_attr(
-    feature = "terminal-core-serde",
+    feature = "terminal-serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(into = "PaintWire", from = "PaintWire")
 )]
@@ -665,7 +665,7 @@ impl From<Color> for Paint {
 ///
 /// `Animated` is accepted when reading so an older payload that carried one still loads; any
 /// handle it holds is ignored and the paint becomes its fallback.
-#[cfg(feature = "terminal-core-serde")]
+#[cfg(feature = "terminal-serde")]
 #[derive(serde::Serialize, serde::Deserialize)]
 enum PaintWire {
     Solid(Color),
@@ -679,7 +679,7 @@ enum PaintWire {
     },
 }
 
-#[cfg(feature = "terminal-core-serde")]
+#[cfg(feature = "terminal-serde")]
 impl From<Paint> for PaintWire {
     fn from(paint: Paint) -> Self {
         match paint.resolved() {
@@ -690,7 +690,7 @@ impl From<Paint> for PaintWire {
     }
 }
 
-#[cfg(feature = "terminal-core-serde")]
+#[cfg(feature = "terminal-serde")]
 impl From<PaintWire> for Paint {
     fn from(wire: PaintWire) -> Self {
         match wire {
@@ -700,7 +700,7 @@ impl From<PaintWire> for Paint {
     }
 }
 
-#[cfg(all(test, feature = "terminal-core-serde"))]
+#[cfg(all(test, feature = "terminal-serde"))]
 mod terminal_serde_tests {
     use super::*;
 

@@ -23,8 +23,6 @@ fn alternate_shrink_keeps_the_bottom_cursor_and_partial_input() {
 
 #[test]
 fn native_compact_text_matches_cell_export_after_eviction_and_resize() {
-    use super::TerminalEngine;
-
     let mut screen = TerminalScreen::new(3, 10, 25);
     for _ in 0..3 {
         for line in [

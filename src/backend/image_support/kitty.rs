@@ -319,7 +319,7 @@ pub(crate) fn diacritic(index: u16) -> char {
 }
 
 /// The position a row/column diacritic encodes, or `None` if the character is not one.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub(crate) fn diacritic_value(mark: char) -> Option<u16> {
     ROWCOLUMN_DIACRITICS
         .binary_search(&mark)

@@ -1071,7 +1071,7 @@ pub(crate) use imp::SharedFrame;
 /// `1`/`true`/`on`/`yes` asks a host that would not have been asked - a terminal that implements
 /// the protocol under a `TERM` nothing here recognizes. The opposites never ask, which is the
 /// escape hatch for a host that mangles the question but is not reached over a network.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 const ASK_ENV: &str = "TUI_LIPAN_GRAPHICS_SHM";
 
 /// Whether it is worth asking the host whether it reads shared memory, judged from the environment
@@ -1092,14 +1092,14 @@ const ASK_ENV: &str = "TUI_LIPAN_GRAPHICS_SHM";
 /// the protocol. A host that is capable but unrecognized loses the shared-memory path and keeps the
 /// inline one - the same fallback every unsupported host already takes - and [`ASK_ENV`] settles it
 /// either way for a host judged wrongly.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub(crate) fn worth_asking_about_shared_memory() -> bool {
     worth_asking(|name| std::env::var(name).ok())
 }
 
 /// The decision behind [`worth_asking_about_shared_memory`], taken over a lookup rather than the
 /// real environment so it can be tested without a process-wide `set_var`.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 fn worth_asking(var: impl Fn(&str) -> Option<String>) -> bool {
     let set = |name: &str| var(name).is_some_and(|value| !value.trim().is_empty());
 
@@ -1141,7 +1141,7 @@ fn worth_asking(var: impl Fn(&str) -> Option<String>) -> bool {
 
 /// A boolean spelled the way an environment variable usually spells one. Anything else is not an
 /// answer, and leaves the judgement to make itself.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 fn parse_override(value: &str) -> Option<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "on" | "yes" => Some(true),
@@ -1159,7 +1159,7 @@ fn parse_override(value: &str) -> Option<bool> {
 ///
 /// This only builds the question. Whether it is worth putting to this host is
 /// [`worth_asking_about_shared_memory`], which the caller decides first.
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 pub(crate) fn kitty_frame_probe(id: u32, medium: Medium) -> Option<(SharedFrame, String)> {
     use base64::Engine as _;
 
@@ -1170,7 +1170,7 @@ pub(crate) fn kitty_frame_probe(id: u32, medium: Medium) -> Option<(SharedFrame,
     Some((frame, query))
 }
 
-#[cfg(all(test, feature = "terminal-core-images"))]
+#[cfg(all(test, feature = "terminal-images"))]
 mod worth_asking_tests {
     use super::worth_asking;
 

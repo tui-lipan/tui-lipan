@@ -148,7 +148,7 @@ pub use crate::widgets::QrCode;
 #[cfg(feature = "syntax-syntect")]
 pub use crate::widgets::SyntectStrategy;
 
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 pub use crate::widgets::{
     ManagedTerminal, ManagedTerminalStatus, Terminal, TerminalContextMenuPolicy,
     TerminalInputEvent, TerminalLinkEvent, TerminalPty, TerminalPtyConfig, TerminalPtyEvent,

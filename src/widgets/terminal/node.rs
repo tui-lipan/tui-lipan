@@ -16,7 +16,7 @@ use super::damage::TerminalDamage;
 use super::events::{
     MouseModeState, TerminalInputEvent, TerminalLinkEvent, TerminalPasteShortcutBehavior,
 };
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 use super::graphics::TerminalImagePlacement;
 use super::keys::TerminalKeyModes;
 use super::layout::terminal_content_layout;
@@ -54,7 +54,7 @@ pub(crate) struct TerminalNode {
     pub mouse_mode: MouseModeState,
     pub key_modes: TerminalKeyModes,
     /// Images to paint over the content rect, back to front.
-    #[cfg(feature = "terminal-core-images")]
+    #[cfg(feature = "terminal-images")]
     pub images: Arc<[TerminalImagePlacement]>,
     /// Present when the app handed over a live screen rather than a snapshot. The runtime refreshes
     /// the fields above from it before every draw, which is what lets terminal output be a repaint.
@@ -343,7 +343,7 @@ impl TerminalNode {
             .unwrap_or(snapshot.cursor_blinking);
         self.mouse_mode = snapshot.mouse_mode;
         self.key_modes = snapshot.key_modes;
-        #[cfg(feature = "terminal-core-images")]
+        #[cfg(feature = "terminal-images")]
         {
             self.images = snapshot.images.clone();
         }

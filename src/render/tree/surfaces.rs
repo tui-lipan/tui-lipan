@@ -30,7 +30,7 @@ use crate::render::renderers::document_view::{DocumentViewContentOverride, Docum
 #[cfg(feature = "image")]
 use crate::render::renderers::image::ImagePaintState;
 use crate::render::renderers::list::render_list_content_only;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 use crate::render::renderers::terminal::render_terminal_content_only;
 use crate::render::renderers::text_area::{TextAreaContentOverride, render_text_area_content_only};
 use crate::style::resolve::resolve_base_style;
@@ -146,7 +146,7 @@ pub(crate) fn render_host_surfaces(
     painted_rev.reverse();
 
     // Promote animating base-tree panes when no merged overlay sits above surface 0.
-    #[cfg_attr(not(feature = "terminal-core"), allow(unused_mut))]
+    #[cfg_attr(not(feature = "terminal"), allow(unused_mut))]
     let mut promoted_pane_ids: Vec<NodeId> = Vec::new();
     let mut painted_panes: Vec<LocalOverlayResult> = Vec::new();
     if split_start == 0 && !pane_candidates.is_empty() {
@@ -1070,10 +1070,10 @@ fn subtree_contains_node(tree: &NodeTree, root: NodeId, needle: NodeId) -> bool 
 }
 
 fn subtree_contains_terminal(
-    #[cfg_attr(not(feature = "terminal-core"), allow(unused_variables))] tree: &NodeTree,
-    #[cfg_attr(not(feature = "terminal-core"), allow(unused_variables))] root: NodeId,
+    #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] tree: &NodeTree,
+    #[cfg_attr(not(feature = "terminal"), allow(unused_variables))] root: NodeId,
 ) -> bool {
-    #[cfg(feature = "terminal-core")]
+    #[cfg(feature = "terminal")]
     {
         let mut stack = vec![root];
         while let Some(id) = stack.pop() {
@@ -1556,7 +1556,7 @@ fn inherited_surface_bg(tree: &NodeTree, node_id: NodeId, terminal_bg: Option<RC
             NodeKind::List(l) => Some(l.style),
             NodeKind::DocumentView(dv) => Some(dv.style),
             NodeKind::TextArea(ta) => Some(ta.style),
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             NodeKind::Terminal(term) => Some(term.style),
             NodeKind::Frame(fr) => Some(fr.style),
             NodeKind::VStack(st) | NodeKind::HStack(st) => Some(st.props.style),
@@ -1775,7 +1775,7 @@ fn plan_scroll_viewport(
             }
             inner
         }
-        #[cfg(feature = "terminal-core")]
+        #[cfg(feature = "terminal")]
         NodeKind::Terminal(term) => {
             extra_left = 0;
             extra_right = 0;
@@ -2067,7 +2067,7 @@ fn paint_scroll_surface(
                     },
                 );
             }
-            #[cfg(feature = "terminal-core")]
+            #[cfg(feature = "terminal")]
             NodeKind::Terminal(term) => {
                 render_terminal_content_only(
                     &mut state,

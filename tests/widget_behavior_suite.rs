@@ -210,10 +210,10 @@ mod responsive_layout;
 mod rich_content;
 #[path = "suites/widget_behavior/tab_selection.rs"]
 mod tab_selection;
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[path = "suites/widget_behavior/terminal_corpus.rs"]
 mod terminal_corpus;
-#[cfg(feature = "terminal-core-images")]
+#[cfg(feature = "terminal-images")]
 #[path = "suites/widget_behavior/terminal_graphics_blockers.rs"]
 mod terminal_graphics_blockers;
 #[path = "suites/widget_behavior/widget_first_chords.rs"]

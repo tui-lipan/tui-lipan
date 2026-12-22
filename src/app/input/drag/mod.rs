@@ -437,7 +437,7 @@ pub(crate) struct DocumentViewSharedLinearItem {
 }
 
 /// Tracks active mouse drag selection for Terminal.
-#[cfg(feature = "terminal-core")]
+#[cfg(feature = "terminal")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TerminalDrag {
     /// The node being dragged.
