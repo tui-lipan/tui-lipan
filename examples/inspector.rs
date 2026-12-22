@@ -98,7 +98,8 @@ impl Component for Members {
                             on_select.emit(event.index)
                         }))
                         .height(Length::Px(40))
-                        .key("members"),
+                        .key("members")
+                        .automation_id("members"),
                 ),
             )
             .into()
@@ -172,12 +173,14 @@ impl Component for Profile {
             .child(
                 Button::new("Save")
                     .on_click(link.callback(|_| ProfileMsg::Save))
-                    .key("save"),
+                    .key("save")
+                    .automation_id("save"),
             )
             .child(
                 Button::new("Remove")
                     .on_click(Callback::new(move |_| on_remove.emit(())))
-                    .key("remove"),
+                    .key("remove")
+                    .automation_id("remove"),
             );
         Frame::new()
             .title("Profile")
@@ -284,7 +287,8 @@ impl Component for Directory {
                             .child(
                                 Button::new("Keep")
                                     .on_click(link.callback(|_| Msg::Confirm(false)))
-                                    .key("keep"),
+                                    .key("keep")
+                                    .automation_id("keep"),
                             ),
                     )
                     .key("confirm"),

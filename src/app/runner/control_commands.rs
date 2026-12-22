@@ -3,6 +3,9 @@
 use super::headless::{HeadlessActionHost, automation_error_code};
 use super::*;
 
+/// Whether this build answers `inspect` and `trace`.
+const CAN_INSPECT: bool = cfg!(all(feature = "devtools", feature = "ui-snapshot-json"));
+
 impl<C: Component> AppRunner<C> {
     /// Answer every queued control request. Returns whether the UI changed.
     #[cfg(unix)]
@@ -61,9 +64,12 @@ impl<C: Component> AppRunner<C> {
                      \"semantic_json\":{},\"png\":{},\"semantic_value_redaction\":true,\
                      \"pixel_redaction\":false,\
                      \"semantic_selectors\":true,\"persistent_operations\":true,\
+                     \"inspect\":{},\"trace\":{},\
                      \"controlled_clock\":{}}}",
                     cfg!(feature = "ui-snapshot-json"),
                     cfg!(feature = "ui-snapshot-png"),
+                    CAN_INSPECT,
+                    CAN_INSPECT,
                     self.core.ctx.env().clock.mode() == crate::automation::ClockMode::Controlled
                 )
                 .into_bytes(),
@@ -74,6 +80,31 @@ impl<C: Component> AppRunner<C> {
                 self.core.ctx.request_quit();
                 ControlReply::Ok(Vec::new())
             }
+            #[cfg(all(feature = "devtools", feature = "ui-snapshot-json"))]
+            ControlCommand::Inspect(target) => match self.control_inspect(&target) {
+                Ok(payload) => ControlReply::Ok(payload),
+                Err(message) => ControlReply::Err {
+                    code: "TARGET_ERROR",
+                    message,
+                },
+            },
+            #[cfg(all(feature = "devtools", feature = "ui-snapshot-json"))]
+            ControlCommand::Trace(script) => {
+                // Even a script that fails may have changed something first.
+                dirty = true;
+                match self.control_trace(&script, request.deadline, &request.cancelled) {
+                    Ok(payload) => ControlReply::Ok(payload),
+                    Err(err) => ControlReply::Err {
+                        code: automation_error_code(&err),
+                        message: err.to_string(),
+                    },
+                }
+            }
+            #[cfg(not(all(feature = "devtools", feature = "ui-snapshot-json")))]
+            ControlCommand::Inspect(_) | ControlCommand::Trace(_) => ControlReply::Err {
+                code: "UNSUPPORTED",
+                message: "inspect and trace need `--features devtools,ui-snapshot-json`".into(),
+            },
             ControlCommand::Highlight(target) => match self.control_highlight(target.as_ref()) {
                 Ok(message) => {
                     dirty = true;
@@ -185,17 +216,17 @@ impl<C: Component> AppRunner<C> {
         crate::session::execute_operation(&mut host, &action.kind)
     }
 
-    /// Outline a widget by automation ID, or clear the outline.
+    /// Tint a widget, or clear the tint.
     pub(super) fn control_highlight(
         &mut self,
-        target: Option<&control::HighlightTarget>,
+        target: Option<&control::WidgetTarget>,
     ) -> Result<String> {
         let Some(target) = target else {
             self.highlight = None;
             return Ok(String::new());
         };
         let rect = match target {
-            control::HighlightTarget::AutomationId(id) => {
+            control::WidgetTarget::AutomationId(id) => {
                 let id = crate::automation::AutomationId::try_new(id.clone()).map_err(|error| {
                     std::io::Error::other(format!("invalid automation ID: {error}"))
                 })?;
@@ -206,7 +237,7 @@ impl<C: Component> AppRunner<C> {
                     ))
                 })?
             }
-            control::HighlightTarget::Cell(x, y) => self
+            control::WidgetTarget::Cell(x, y) => self
                 .smallest_rect_at(*x, *y)
                 .ok_or_else(|| std::io::Error::other(format!("no widget covers cell {x},{y}")))?,
         };

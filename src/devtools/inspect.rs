@@ -55,6 +55,8 @@ pub(crate) struct Inspector {
     /// From the root component to the focused widget.
     pub(crate) focus: Vec<String>,
     pub(crate) trace: Option<InputTrace>,
+    /// A control client follows input with the tab closed.
+    pub(crate) followed_by_client: bool,
     /// The button press that chose the cell: its drag and release are not the app's either.
     pub(crate) holds_pointer: bool,
     /// The key press that ended picking, until it is released.

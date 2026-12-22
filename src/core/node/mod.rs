@@ -10,6 +10,8 @@ pub(crate) use overlay::{
     OverlayAnimationSource, OverlayRoot, ScrollbarAxis, ScrollbarTarget, ScrollbarZone,
     ScrollbarZonesParams, compute_scrollbar_zones,
 };
+#[cfg(feature = "devtools")]
+pub(crate) use tree::CellOwner;
 #[cfg(test)]
 pub(crate) use tree::scrollbar_zones;
 #[cfg(feature = "terminal")]

@@ -283,9 +283,14 @@ clock, or omit it to drive a terminal session.
 | `keys` | Rendered automation IDs |
 | `snapshot` / `snapshot json` / `snapshot png` | Snapshot bytes |
 | `act <script>` | Runs an action script |
+| `inspect <automation-id>` / `inspect <col>,<row>` | JSON: path, size, what clips or covers the widget. Start here when a click does nothing |
+| `trace <script>` | JSON: where the script's last input went and the time each step took |
 | `highlight <automation-id>` / `highlight <col>,<row>` / `highlight clear` | Tint a widget for whoever is watching |
 | `cancel <request-id>` | Cancel an active request |
 | `quit` | Ask the app to exit |
+
+`inspect` and `trace` need the `devtools` and `ui-snapshot-json` features. See
+[Control protocol](../../../../docs/automation.md#control-protocol).
 
 Wire requests are `tui-lipan/1 <id> <deadline-ms> <command>`. Replies preserve
 the ID and include status, structured error code, and byte length. Client:

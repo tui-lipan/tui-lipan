@@ -24,11 +24,13 @@ mod on {
     use crate::app::input::keymap::Action;
     use crate::app::runner::AppRunner;
     use crate::app::runner::key_dispatch::KeyHandler;
+    #[cfg(all(feature = "ui-snapshot-json", any(unix, test)))]
+    use crate::app::runner::{DirtyTracker, control::WidgetTarget};
     use crate::callback::ScopeId;
     use crate::core::component::Component;
     use crate::core::element::Key;
     use crate::core::event::{KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseKind};
-    use crate::core::node::{NodeId, NodeKind, OverlayRoot};
+    use crate::core::node::{CellOwner, NodeId, NodeKind, OverlayRoot};
     use crate::devtools::inspect::{Inspection, OverlayLayer, key_label};
     use crate::devtools::state::PointerHold;
     use crate::devtools::trace::{InputTrace, MessageOrigin, TraceScope};
@@ -65,6 +67,11 @@ mod on {
         fn inspecting(&self) -> bool {
             let state = self.devtools_state.borrow();
             state.visible && state.is_inspect_tab_active()
+        }
+
+        /// Whether the app's input is followed, by the open tab or for a control client.
+        fn following(&self) -> bool {
+            self.inspecting() || self.devtools_state.borrow().inspector.followed_by_client
         }
 
         /// Whether input chooses a widget instead of reaching the app.
@@ -117,12 +124,7 @@ mod on {
                 (inspector.cell, inspector.parent.clone())
             };
             let found = cell.and_then(|cell| self.inspect(cell, parent.as_deref()));
-            let focus = self
-                .focus
-                .focused
-                .filter(|id| self.core.tree.is_valid(*id))
-                .map(|id| self.path_labels(&self.nodes_to(id)))
-                .unwrap_or_default();
+            let focus = self.focus_path();
             let mut state = self.devtools_state.borrow_mut();
             let inspector = &mut state.inspector;
             if inspector.found != found || inspector.focus != focus {
@@ -168,26 +170,173 @@ mod on {
             let depth = parent
                 .filter(|parent| parent.len() > 1 && path.starts_with(parent))
                 .map_or(nodes.len(), |parent| parent.len() - 1);
-            // The path starts with the root component, which has no node.
+            Some(self.describe(&nodes, path, depth, self.overlay_layer(&owner)))
+        }
+
+        /// The widget `depth` steps down `path`, which starts with the root component and goes on
+        /// with `nodes`.
+        fn describe(
+            &self,
+            nodes: &[NodeId],
+            path: Vec<String>,
+            depth: usize,
+            overlay: Option<OverlayLayer>,
+        ) -> Inspection {
+            // The root component has no node.
             let id = nodes[depth - 1];
+            let node = self.core.tree.node(id);
             let (visible, clipped_by) = self.visible_part(id);
-            Some(Inspection {
+            Inspection {
                 path,
                 depth,
-                automation_id: tree
-                    .node(id)
-                    .automation_id
-                    .as_ref()
-                    .map(|id| id.to_string()),
-                bounds: tree.node(id).rect,
+                automation_id: node.automation_id.as_ref().map(|id| id.to_string()),
+                bounds: node.rect,
                 visible,
                 clipped_by,
-                overlay: owner.overlay.map(|overlay| OverlayLayer {
-                    blocks_pointer: owner.blocks_pointer,
-                    name: self.widget_label(overlay),
-                    beneath: owner.beneath.map(|id| self.widget_label(id)),
-                }),
+                overlay,
+            }
+        }
+
+        fn overlay_layer(&self, owner: &CellOwner) -> Option<OverlayLayer> {
+            owner.overlay.map(|overlay| OverlayLayer {
+                blocks_pointer: owner.blocks_pointer,
+                name: self.widget_label(overlay),
+                beneath: owner.beneath.map(|id| self.widget_label(id)),
             })
+        }
+
+        /// Describe the widget a control client points at, without opening the panel.
+        #[cfg(all(feature = "ui-snapshot-json", any(unix, test)))]
+        pub(crate) fn control_inspect(&self, target: &WidgetTarget) -> Result<Vec<u8>, String> {
+            let tree = &self.core.tree;
+            let (found, covered_by) = match target {
+                WidgetTarget::Cell(x, y) => {
+                    let found = self.inspect((*x, *y), None);
+                    (found.ok_or(format!("no widget owns cell {x},{y}"))?, None)
+                }
+                WidgetTarget::AutomationId(name) => {
+                    let id = tree
+                        .iter()
+                        .find(|node| {
+                            let id = node.automation_id.as_ref();
+                            id.is_some_and(|id| id.as_ref() == name.as_str())
+                        })
+                        .map(|node| node.id)
+                        .ok_or(format!("no widget with automation ID `{name}` is rendered"))?;
+                    let nodes = self.nodes_to(id);
+                    let path = self.path_labels(&nodes);
+                    let visible = self.visible_part(id).0;
+                    let middle = |start: i16, size: u16| {
+                        u16::try_from(i32::from(start) + i32::from(size / 2)).ok()
+                    };
+                    let owner = middle(visible.x, visible.w)
+                        .zip(middle(visible.y, visible.h))
+                        .filter(|_| !visible.is_empty())
+                        .map(|(x, y)| tree.inspect_at(self.app_content_root_node(), x, y))
+                        .unwrap_or_default();
+                    let on_top = owner
+                        .node
+                        .is_none_or(|owner| self.nodes_to(owner).contains(&id));
+                    let overlay = self.overlay_layer(&owner).filter(|_| on_top);
+                    let covered_by = owner
+                        .overlay
+                        .or(owner.node)
+                        .filter(|_| !on_top)
+                        .map(|id| self.widget_label(id));
+                    let depth = nodes.len();
+                    (self.describe(&nodes, path, depth, overlay), covered_by)
+                }
+            };
+            Ok(crate::devtools::wire::inspection(
+                &found,
+                covered_by.as_deref(),
+                &self.focus_path(),
+            ))
+        }
+
+        /// Run `script` and describe where its last input went and what that took, once the
+        /// commands it started have answered or the request is about to expire.
+        #[cfg(all(feature = "ui-snapshot-json", any(unix, test)))]
+        pub(crate) fn control_trace(
+            &mut self,
+            script: &str,
+            deadline: std::time::Instant,
+            cancelled: &std::sync::atomic::AtomicBool,
+        ) -> Result<Vec<u8>, crate::automation::AutomationError> {
+            /// Left of the request's time to send the answer in.
+            const REPLY_TIME: Duration = Duration::from_millis(100);
+            let refused = |message: &str| std::io::Error::other(message.to_string()).into();
+            if self.picking() {
+                return Err(refused("a widget is being picked in DevTools"));
+            }
+            let shown = {
+                let inspector = &mut self.devtools_state.borrow_mut().inspector;
+                inspector.followed_by_client = true;
+                inspector.trace.take()
+            };
+            let ran = self.control_act(script, deadline, cancelled).and_then(|_| {
+                let until = deadline.checked_sub(REPLY_TIME).unwrap_or(deadline);
+                self.finish_commands(until, cancelled)
+            });
+            let inspecting = self.inspecting();
+            let inspector = &mut self.devtools_state.borrow_mut().inspector;
+            inspector.followed_by_client = false;
+            let trace = if inspecting {
+                if inspector.trace.is_none() {
+                    inspector.trace = shown;
+                    None
+                } else {
+                    inspector.trace.clone()
+                }
+            } else {
+                inspector.trace.take()
+            };
+            let finished = ran?;
+            let trace = trace.ok_or_else(|| refused("the script sent the app no input"))?;
+            Ok(crate::devtools::wire::trace(&trace, finished))
+        }
+
+        /// Keep the app going until no command runs. Returns whether that was before `until`.
+        #[cfg(all(feature = "ui-snapshot-json", any(unix, test)))]
+        fn finish_commands(
+            &mut self,
+            until: std::time::Instant,
+            cancelled: &std::sync::atomic::AtomicBool,
+        ) -> Result<bool, crate::automation::AutomationError> {
+            let bounds = self.core.viewport();
+            loop {
+                let mut dirty = DirtyTracker::default();
+                self.drain_messages_and_commands(&mut dirty)?;
+                if dirty.is_dirty() {
+                    self.lay_out(bounds);
+                }
+                if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err(crate::automation::AutomationError::Cancelled);
+                }
+                let running = self.core.ctx.env().activity.tracked_commands() > 0
+                    || !self.core.queue.borrow().is_empty();
+                if !running && !dirty.is_dirty() {
+                    return Ok(true);
+                }
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Ok(false);
+                }
+                if !dirty.is_dirty() {
+                    let _ = self
+                        .core
+                        .wait_for_command(left.min(Duration::from_millis(20)));
+                }
+            }
+        }
+
+        /// From the root component to the focused widget.
+        fn focus_path(&self) -> Vec<String> {
+            self.focus
+                .focused
+                .filter(|id| self.core.tree.is_valid(*id))
+                .map(|id| self.path_labels(&self.nodes_to(id)))
+                .unwrap_or_default()
         }
 
         /// What the ancestors of `id` and the screen leave of it, and the closest one that cuts it.
@@ -420,7 +569,7 @@ mod on {
 
         /// Start following `input` if the Inspect tab is open and the input is the app's.
         pub(crate) fn trace_input(&mut self, input: AppInput<'_>) -> Option<PendingTrace> {
-            if !self.inspecting() || self.picking() || TraceScope::is_active() {
+            if !self.following() || self.picking() || TraceScope::is_active() {
                 return None;
             }
             let to_panel = match input {
@@ -591,7 +740,7 @@ mod on {
         fn finish_trace(&mut self, pending: PendingTrace, handler: Option<String>, dirty: bool) {
             let sent = self.messages_queued_through() > pending.messages_before;
             // The input itself may have closed the tab.
-            if (pending.continues && !sent) || !self.inspecting() {
+            if (pending.continues && !sent) || !self.following() {
                 return;
             }
             let mut trace = pending.trace;
@@ -786,12 +935,14 @@ mod tests {
                 .rows((0..20).map(|row| TableRow::new([format!("user {row}")])))
                 .on_select(ctx.link().callback(|_| Msg::Picked))
                 .height(Length::Px(20))
-                .key("users");
+                .key("users")
+                .automation_id("users");
             let page = VStack::new()
                 .child(
                     Button::new("Save")
                         .on_click(ctx.link().callback(|_| Msg::Save))
-                        .key("save"),
+                        .key("save")
+                        .automation_id("save"),
                 )
                 .child(ScrollView::new().height(Length::Flex(1)).child(table))
                 .child(
@@ -1070,5 +1221,73 @@ mod tests {
         click(&mut backend, 30, border - 6);
         backend.render();
         assert_eq!(height(&backend), fitted);
+    }
+
+    #[cfg(feature = "ui-snapshot-json")]
+    fn ask(backend: &mut TestBackend<Users>, command: &str, time: Duration) -> serde_json::Value {
+        use crate::app::runner::control::{ControlReply, ControlRequest};
+        let (reply, answer) = std::sync::mpsc::channel();
+        backend.runner.handle_control(ControlRequest {
+            id: "test".into(),
+            command: command.into(),
+            deadline: std::time::Instant::now() + time,
+            cancelled: Default::default(),
+            reply,
+        });
+        match answer.recv().unwrap() {
+            ControlReply::Ok(payload) => serde_json::from_slice(&payload).unwrap(),
+            ControlReply::Err { code, message } => serde_json::json!({ code: message }),
+        }
+    }
+
+    #[cfg(feature = "ui-snapshot-json")]
+    #[test]
+    fn a_client_inspects_and_traces_with_the_panel_closed() {
+        let (mut backend, heard) = users();
+        backend.set_viewport(screen(24));
+        backend.render();
+        let time = Duration::from_secs(5);
+
+        let table = ask(&mut backend, "inspect #users", time);
+        assert_eq!(table["widget"], "Table \"users\"");
+        assert_eq!(table["covered_by"], "Modal \"confirm\"");
+        let cell = ask(&mut backend, "inspect 30,11", time);
+        assert_eq!(cell["overlay"]["beneath"], "Table \"users\"");
+        let missing = ask(&mut backend, "inspect #nobody", time);
+        assert!(missing["TARGET_ERROR"].is_string(), "{missing}");
+
+        backend.dispatch(Msg::Close).unwrap();
+        backend.advance(Duration::from_secs(1));
+        let table = ask(&mut backend, "inspect #users", time);
+        assert!(table["covered_by"].is_null(), "{table}");
+
+        let saved = Arc::clone(&backend.runner.core.component.saved);
+        let answer = {
+            let saved = Arc::clone(&saved);
+            std::thread::spawn(move || saved.wait())
+        };
+        let trace = ask(&mut backend, "trace click:#save", time);
+        answer.join().unwrap();
+        assert_eq!(heard.borrow().as_slice(), ["Close", "Save", "Saved"]);
+        assert_eq!(trace["handler"], "Button \"save\"");
+        assert_eq!(trace["finished"], true);
+        let steps: Vec<_> = trace["steps"].as_array().unwrap().iter().collect();
+        let steps: Vec<_> = steps.iter().map(|step| step["step"].as_str()).collect();
+        let expected = [
+            "dispatch", "update", "layout", "command", "update", "layout",
+        ];
+        assert_eq!(steps, expected.map(Some));
+
+        // A command that takes longer than the request is reported as it stands.
+        let slow = ask(
+            &mut backend,
+            "trace click:#save",
+            Duration::from_millis(150),
+        );
+        assert_eq!(slow["finished"], false);
+        saved.wait();
+
+        assert!(!backend.runner.devtools_state.borrow().visible);
+        assert_eq!(backend.runner.devtools_state.borrow().inspector.trace, None);
     }
 }

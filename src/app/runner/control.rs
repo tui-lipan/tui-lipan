@@ -23,7 +23,7 @@
 //! ```
 //!
 //! `hello` negotiates capabilities. Commands include `keys`, `snapshot`,
-//! `snapshot json`, `snapshot png`, `act <script>`, `highlight`, `cancel
+//! `snapshot json`, `snapshot png`, `act <script>`, `inspect`, `trace <script>`, `highlight`, `cancel
 //! <request-id>`, and `quit`. PNG bytes are returned to the client; the server
 //! never accepts an output path.
 //!
@@ -463,19 +463,24 @@ pub(crate) enum ControlCommand {
     Snapshot(SnapshotFormat),
     /// Run an action script.
     Act(String),
-    /// Outline a widget, or clear the outline.
-    Highlight(Option<HighlightTarget>),
+    /// Describe a widget: where it sits, what clips it and what covers it.
+    Inspect(WidgetTarget),
+    /// Run an action script and describe what its last input led to.
+    Trace(String),
+    /// Tint a widget, or clear the tint.
+    Highlight(Option<WidgetTarget>),
     /// Ask the app to quit.
     Quit,
 }
 
-/// What a `highlight` command points at.
+/// The widget a command points at.
 #[derive(Debug, PartialEq, Eq)]
 #[cfg(any(unix, test))]
-pub(crate) enum HighlightTarget {
+pub(crate) enum WidgetTarget {
     /// The widget carrying this automation ID.
     AutomationId(String),
-    /// The smallest widget covering this cell, the way an inspector picks.
+    /// The widget at this cell: the smallest for `highlight`, the one that gets a click for
+    /// `inspect`.
     Cell(u16, u16),
 }
 
@@ -489,6 +494,22 @@ pub(crate) enum SnapshotFormat {
     Json,
     /// PNG bytes returned in the reply.
     Png,
+}
+
+/// An automation ID, or `col,row` for whatever is at a cell, so that widgets without an ID can be
+/// pointed at too.
+#[cfg(any(unix, test))]
+fn parse_target(target: &str) -> Result<WidgetTarget, String> {
+    let Some((x, y)) = target.split_once(',') else {
+        let id = target.trim_start_matches('#').to_owned();
+        return Ok(WidgetTarget::AutomationId(id));
+    };
+    let cell = |text: &str, axis: &str| {
+        text.trim()
+            .parse()
+            .map_err(|_| format!("invalid {axis} in `{target}`"))
+    };
+    Ok(WidgetTarget::Cell(cell(x, "column")?, cell(y, "row")?))
 }
 
 /// Parse one command line.
@@ -507,24 +528,15 @@ pub(crate) fn parse_command(line: &str) -> Result<ControlCommand, String> {
         "quit" => Ok(ControlCommand::Quit),
         "highlight" => match rest {
             "" | "clear" | "off" | "none" => Ok(ControlCommand::Highlight(None)),
-            target => match target.split_once(',') {
-                // `col,row` picks whatever is under the cell, so unkeyed widgets
-                // are still inspectable.
-                Some((x, y)) => {
-                    let x = x
-                        .trim()
-                        .parse()
-                        .map_err(|_| format!("invalid highlight column in `{target}`"))?;
-                    let y = y
-                        .trim()
-                        .parse()
-                        .map_err(|_| format!("invalid highlight row in `{target}`"))?;
-                    Ok(ControlCommand::Highlight(Some(HighlightTarget::Cell(x, y))))
-                }
-                None => Ok(ControlCommand::Highlight(Some(
-                    HighlightTarget::AutomationId(target.trim_start_matches('#').to_owned()),
-                ))),
-            },
+            target => Ok(ControlCommand::Highlight(Some(parse_target(target)?))),
+        },
+        "inspect" => match rest {
+            "" => Err("inspect needs an automation ID or a cell, e.g. `inspect 12,4`".into()),
+            target => Ok(ControlCommand::Inspect(parse_target(target)?)),
+        },
+        "trace" => match rest {
+            "" => Err("trace needs a script, e.g. `trace click:#submit`".into()),
+            script => Ok(ControlCommand::Trace(script.to_owned())),
         },
         "act" => {
             if rest.is_empty() {
@@ -545,8 +557,8 @@ pub(crate) fn parse_command(line: &str) -> Result<ControlCommand, String> {
         // the verb exists at all.
         "cancel" => Err("cancel needs a request ID, e.g. `cancel req-7`".into()),
         other => Err(format!(
-            "unknown command `{other}`; expected hello, ping, keys, snapshot, act, highlight, \
-             cancel, or quit"
+            "unknown command `{other}`; expected hello, ping, keys, snapshot, act, inspect, \
+             trace, highlight, cancel, or quit"
         )),
     }
 }
@@ -648,23 +660,21 @@ mod tests {
     fn highlight_takes_an_automation_id_or_clears() {
         assert_eq!(
             parse_command("highlight add"),
-            Ok(ControlCommand::Highlight(Some(
-                HighlightTarget::AutomationId("add".into())
-            )))
+            Ok(ControlCommand::Highlight(Some(WidgetTarget::AutomationId(
+                "add".into()
+            ))))
         );
         // A leading `#` is accepted for symmetry with action-script targets.
         assert_eq!(
             parse_command("highlight #add"),
-            Ok(ControlCommand::Highlight(Some(
-                HighlightTarget::AutomationId("add".into())
-            )))
+            Ok(ControlCommand::Highlight(Some(WidgetTarget::AutomationId(
+                "add".into()
+            ))))
         );
         // Widgets without IDs are still inspectable by cell.
         assert_eq!(
             parse_command("highlight 61,2"),
-            Ok(ControlCommand::Highlight(Some(HighlightTarget::Cell(
-                61, 2
-            ))))
+            Ok(ControlCommand::Highlight(Some(WidgetTarget::Cell(61, 2))))
         );
         assert!(parse_command("highlight x,2").is_err());
         for clearing in ["highlight", "highlight clear", "highlight off"] {
