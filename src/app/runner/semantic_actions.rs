@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::input_queue::{EventSource, InputQueue};
 use super::{AppRunner, DirtyTracker};
 use crate::Result;
-use crate::automation::{SemanticAction, SemanticNode, SemanticRole, click_point};
+use crate::automation::{SemanticAction, SemanticNode, SemanticRole, SemanticTree, click_point};
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton};
 use crate::core::node::{NodeId, NodeKind};
@@ -16,7 +16,8 @@ use crate::host::{
 use crate::text::editor::TextEditor;
 use crate::text::input::TextInput;
 use crate::widgets::{
-    InputEvent, ProgressEvent, TextAreaEvent, TextAreaStateChangeEvent, TextAreaStateChangeReason,
+    DraggableTabActionEvent, InputEvent, ListEvent, ProgressEvent, TabsEvent, TextAreaEvent,
+    TextAreaStateChangeEvent, TextAreaStateChangeReason,
 };
 
 impl<C: Component> AppRunner<C> {
@@ -44,16 +45,16 @@ impl<C: Component> AppRunner<C> {
                 }
             }
             HostSemanticActionKind::Activate => {
-                self.activate_semantic_node(node, input, dirty)?;
+                self.activate_semantic_node(&tree, node, input, dirty)?;
             }
             HostSemanticActionKind::Expand => {
                 if node.expanded != Some(true) {
-                    self.activate_semantic_node(node, input, dirty)?;
+                    self.activate_semantic_node(&tree, node, input, dirty)?;
                 }
             }
             HostSemanticActionKind::Collapse => {
                 if node.expanded != Some(false) {
-                    self.activate_semantic_node(node, input, dirty)?;
+                    self.activate_semantic_node(&tree, node, input, dirty)?;
                 }
             }
             HostSemanticActionKind::SetTextValue(value) => {
@@ -120,6 +121,7 @@ impl<C: Component> AppRunner<C> {
 
     fn activate_semantic_node<S: EventSource>(
         &mut self,
+        tree: &SemanticTree,
         node: &SemanticNode,
         input: &mut InputQueue<S>,
         dirty: &mut DirtyTracker,
@@ -142,6 +144,11 @@ impl<C: Component> AppRunner<C> {
             )?;
             return Ok(());
         }
+        if node.id.is_item() {
+            // Enter would activate the item the keyboard is on, which is another one.
+            self.click_hidden_item(tree, node, dirty);
+            return Ok(());
+        }
         if let Some(runtime_id) = node.runtime_node
             && self.core.tree.is_valid(runtime_id)
             && self.core.tree.node(runtime_id).is_focusable()
@@ -155,6 +162,86 @@ impl<C: Component> AppRunner<C> {
             self.press_key(KeyEvent::new(code, KeyMods::NONE), dirty);
         }
         Ok(())
+    }
+
+    /// Do what a click on a row, header or tab does when it is scrolled out of view.
+    fn click_hidden_item(
+        &mut self,
+        tree: &SemanticTree,
+        item: &SemanticNode,
+        dirty: &mut DirtyTracker,
+    ) {
+        let Some(id) = item.runtime_node.filter(|&id| self.core.tree.is_valid(id)) else {
+            return;
+        };
+        let overlay = self.core.tree.top_capturing_overlay().map(|root| root.id);
+        if overlay.is_some_and(|root| !self.core.tree.is_descendant(root, id)) {
+            return;
+        }
+        let Some(place) = tree.sibling_index(item.id) else {
+            return;
+        };
+        match &mut self.core.tree.node_mut(id).kind {
+            NodeKind::List(list) => {
+                // Rows above the first visible one are not in the tree.
+                let index = list.offset + place;
+                if !crate::widgets::List::is_selectable_index(&list.items, index) {
+                    return;
+                }
+                list.scroll_override = None;
+                let activate = list.on_activate.as_ref().filter(|_| list.activate_on_click);
+                for callback in [
+                    list.on_item_click.as_ref(),
+                    list.on_select.as_ref(),
+                    activate,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    callback.emit(ListEvent::click(index, KeyMods::NONE, 1));
+                }
+            }
+            NodeKind::Table(table) => {
+                let Some(position) = &item.table else {
+                    return;
+                };
+                match (position.row, position.column) {
+                    (None, Some(column)) if item.role == SemanticRole::ColumnHeader => {
+                        table.grid.header(column);
+                    }
+                    (Some(row), column) if table.row_enabled(row) => {
+                        table.awaiting = None;
+                        table.scroll_override = None;
+                        table.emit_row(row, false);
+                        if let Some(column) = column {
+                            table.emit_cell(row, column, item.clipped_bounds, false);
+                        }
+                    }
+                    _ => return,
+                }
+            }
+            NodeKind::Tabs(tabs) => {
+                if tabs.selected != Some(place)
+                    && let Some(callback) = &tabs.on_select
+                {
+                    callback.emit(TabsEvent { index: place });
+                }
+            }
+            NodeKind::DraggableTabBar(tabs) => {
+                if item.role == SemanticRole::Button {
+                    if let Some(callback) = &tabs.on_action {
+                        callback.emit(DraggableTabActionEvent { index: place });
+                    }
+                } else if tabs.selected != Some(place)
+                    && let Some(callback) = &tabs.on_select
+                {
+                    callback.emit(TabsEvent { index: place });
+                }
+            }
+            _ => return,
+        }
+        self.focus_for_node(id);
+        dirty.mark_layout();
     }
 
     fn scroll_semantic_node<S: EventSource>(

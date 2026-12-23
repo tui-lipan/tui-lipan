@@ -99,14 +99,10 @@ fn select(ctx: &mut Context<TreeComponent>, index: usize) -> Update {
     Update::full()
 }
 
-/// A composed row's item: the node's, keyed by its path unless the node has a key of its own, so
-/// a row keeps its widgets' state as rows above it expand and collapse.
-fn item(row: &TreeRow<'_>) -> ListItem {
-    let entry = &row.entry;
-    let mut item = entry.node.item.clone();
-    if item.key.is_none() {
-        item.key = Some(format!("tree-path-{:?}", row.path.segments()).into());
-    }
+/// A composed row's item. Its identity also keeps its widgets' state as rows above it expand and
+/// collapse.
+fn item(entry: &TreeEntry<'_>) -> ListItem {
+    let item = entry.item();
     let name = item.plain_content();
     item.with_semantic(crate::widgets::list::ListItemSemantic {
         role: Some(crate::automation::SemanticRole::TreeItem),
@@ -134,7 +130,7 @@ pub(super) fn view(ctx: &Context<TreeComponent>, rows: &Rc<VisibleRows>) -> Elem
             parts.push(None);
             hoverable.push(false);
         }
-        items.push(item(&row));
+        items.push(item(&row.entry));
         parts.push(Some(Rc::new(RowParts::new(
             ctx,
             &row.entry,

@@ -345,7 +345,8 @@ fn list_item(source: &Source, row: &Row, props: &LogViewProps, style: &Presentat
             style.highlight,
         ));
     }
-    ListItem::from_spans(spans)
+    let stream = source.first.map(|first| first.generation);
+    ListItem::from_spans(spans).identified_by((stream, row.number))
 }
 
 /// Optimized highlight spans using two-pointer approach.
@@ -470,6 +471,7 @@ mod tests {
         replace(&mut b, props(&buffer));
         settle(&mut b);
         assert_eq!(b.state().examined, 5);
+        let mut identities = std::collections::HashMap::new();
         for (i, text) in ["other", "hit four", "hit five", "other", "hit six"]
             .iter()
             .enumerate()
@@ -505,7 +507,17 @@ mod tests {
             assert_eq!(messages, expected);
             let event = b.state().displayed.event(0).unwrap();
             assert_eq!(event.entry_id, buffer.entry_id(event.source_index));
+            // An entry stays the same item while eviction moves it up.
+            for item in b.state().cache.borrow().items.iter() {
+                let identity = item.identity().unwrap();
+                let message = identities
+                    .entry(identity)
+                    .or_insert_with(|| item.plain_content());
+                assert_eq!(*message, item.plain_content());
+            }
         }
+        // "hit one" was gone before the first look.
+        assert_eq!(identities.len(), 5);
         let before = buffer.entry_id(0).unwrap();
         buffer.clear();
         buffer.push(LogEntry::info("hit reset"));

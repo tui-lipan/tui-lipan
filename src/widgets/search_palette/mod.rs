@@ -1,4 +1,5 @@
 pub(crate) mod component;
+mod identity;
 mod matching;
 mod render;
 
@@ -1149,6 +1150,10 @@ impl<T: Clone + PartialEq> SearchPalette<T> {
 
     /// Identify items across source updates when their values contain changing indices.
     /// Keys must be stable across refreshes and unique within the source list.
+    ///
+    /// Without a key, items with equal values are the same item. Assistive technology also goes
+    /// by this: it announces the selected row when it becomes another item, not when the label of
+    /// the same item changes.
     pub fn item_key(mut self, key: SearchItemKey<T>) -> Self {
         self.props.item_key = Some(key);
         self

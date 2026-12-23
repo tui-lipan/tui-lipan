@@ -242,8 +242,10 @@ these, and the run loop sees nothing else of it.
   editor asks to save first and quits later, or not at all.
 - `SemanticAction` routes an assistive technology's request (activate, focus, edit or select text,
   adjust a range, expand/collapse, scroll) targeting a `SemanticNodeId` from
-  `HostedApp::semantics()` back into the app as real input. Only call `HostedApp::semantics()`
-  when accessibility is active.
+  `HostedApp::semantics()` back into the app as real input. The ID
+  [follows the item](automation.md#items-that-move), so a request for a row that is gone does nothing
+  and one for a row out of view reaches that row. Only call `HostedApp::semantics()` when
+  accessibility is active.
 
 ## Frames
 

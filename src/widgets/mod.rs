@@ -77,7 +77,7 @@ mod marquee;
 mod number_input;
 pub use label::LabelPresentation;
 pub use marquee::{Marquee, MarqueeDirection, MarqueeRepeat, MarqueeTrigger};
-mod item_ids;
+pub(crate) mod item_ids;
 mod modal;
 mod mouse_region;
 mod multi_select;

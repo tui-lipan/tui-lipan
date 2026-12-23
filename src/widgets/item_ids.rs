@@ -1,8 +1,26 @@
 //! Collection-local lookup. A duplicate never resolves to an arbitrary first match.
 
 use crate::ItemId;
+use rustc_hash::{FxHashSet, FxHasher};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+
+/// Condense what tells an item from its siblings. The result follows from the identity alone, so
+/// it stays internal: a semantic ID mixes it with a secret first.
+pub(crate) fn identity_hash(identity: impl Hash) -> u64 {
+    let mut hasher = FxHasher::default();
+    identity.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Identities that more than one item has. They name none of them.
+pub(crate) fn repeated_identities(identities: impl Iterator<Item = u64>) -> FxHashSet<u64> {
+    let mut seen = FxHashSet::default();
+    identities
+        .filter(|&identity| !seen.insert(identity))
+        .collect()
+}
 
 #[derive(Clone, Default)]
 pub(super) struct ItemIds(Rc<[Option<ItemId>]>);

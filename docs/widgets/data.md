@@ -24,7 +24,7 @@ State-style setters use [StyleSlot semantics](../styling.md#state-style-slots):
 |------|------|-------------|
 | `items` | `impl IntoIterator<Item = ListItem>` | List items |
 | `items_rc` | `Rc<[ListItem]>` | Reuse an existing slice of rows |
-| `ListItem::id` | `impl Into<ItemId>` | Stable row identity for text or composed rows |
+| `ListItem::id` | `impl Into<ItemId>` | Stable row identity for text or composed rows. Set it when rows are filtered, sorted or inserted, so [screen readers follow the item](../automation.md#items-that-move) |
 | `selected_id` | `impl Into<Option<ItemId>>` | Select a unique row by ID, including a disabled row. Give every selectable row an ID in this mode |
 | `on_select_id` / `on_activate_id` | `Callback<ChoiceEvent>` | Current ID and index alongside the corresponding ListEvent callback |
 | `selected` | `Option<usize>` | Selected index; pass `None` for no current row (no selection highlight). Bare integers still work (`list.selected(0)`) |
@@ -263,7 +263,8 @@ text renderer, including shared symbol, gutter and numbered-prefix widths,
 padding, spinners, descriptions, per-line highlights and hover. Each row effect
 runs once on the composed row. A content row supplies its own decoration and
 receives the whole-row style. Use `content_height(n)` to reserve its height
-(or `0` to collapse it) and `key(id)` to keep its widgets mounted across reorders.
+(or `0` to collapse it). Its widgets stay mounted across reorders when the row has an
+`id`. `key(id)` overrides that identity.
 
 For example, the following list mixes two text rows and a button. The working
 `rich_document` example connects the button and row callbacks.

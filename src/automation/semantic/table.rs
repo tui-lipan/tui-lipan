@@ -32,16 +32,6 @@ impl SemanticTable {
     }
 }
 
-fn identity(index: usize, id: Option<&ItemId>) -> usize {
-    use std::hash::{Hash, Hasher};
-    let Some(id) = id else {
-        return index;
-    };
-    let mut hash = rustc_hash::FxHasher::default();
-    id.hash(&mut hash);
-    hash.finish() as usize
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn project(
     node: &Node,
@@ -59,7 +49,10 @@ pub(super) fn project(
     let mut output = Vec::new();
     // A collection that loads on demand can be too large to describe in full.
     let windowed = windowed || table.rows.is_paged();
-    let mut append = |index: Option<usize>, row: &crate::TableRow, bounds: Rect| {
+    let mut append = |index: Option<usize>,
+                      row: &crate::TableRow,
+                      row_key: ItemKey,
+                      bounds: Rect| {
         let header = index.is_none();
         let row_clip = clip.intersection(if header { &layout.header } else { &layout.body });
         let active = index.is_some() && index == table.selected;
@@ -71,7 +64,6 @@ pub(super) fn project(
             row_id: row.id.clone(),
             ..SemanticTable::for_table(table)
         };
-        let row_key = identity(index.unwrap_or_default(), row.id.as_ref());
         let enabled = enabled && index.is_none_or(|index| table.row_enabled(index));
         let mut cells = Vec::new();
         for (i, cell) in row.cells.iter().enumerate() {
@@ -86,7 +78,10 @@ pub(super) fn project(
             }
             let col = table.grid.columns.get(i);
             let col_id = col.map(|c| c.id.clone());
-            let col_key = identity(i, col_id.as_ref());
+            let col_identity = col_id
+                .as_ref()
+                .filter(|id| table.grid.column_index(id) == Some(i));
+            let col_key = ItemKey::new(i, col_identity.map(identity_hash));
             let (tag, role) = if header {
                 (SYNTHETIC_TABLE_HEADER_CELL, SemanticRole::ColumnHeader)
             } else {
@@ -167,7 +162,7 @@ pub(super) fn project(
         } else {
             SYNTHETIC_TABLE_ROW
         };
-        let row_id = synthetic_semantic_id(node.id, row_tag, row_key, 0, used);
+        let row_id = synthetic_semantic_id(node.id, row_tag, row_key, ItemKey::At(0), used);
         let mut projected = synthetic_node(
             row_id,
             SemanticRole::Row,
@@ -191,24 +186,27 @@ pub(super) fn project(
         output.push(projected);
     };
     if let Some(header) = &table.header {
-        append(None, header, layout.header);
+        append(None, header, ItemKey::At(0), layout.header);
     }
-    if windowed {
-        let mut emitted = false;
-        for (i, row, bounds) in layout.visible_rows(table) {
-            emitted |= table.selected == Some(i);
-            append(Some(i), row, bounds);
-        }
-        if !emitted
-            && let Some(i) = table.selected
+    let rows: Vec<_> = if windowed {
+        let mut rows: Vec<_> = layout.visible_rows(table).collect();
+        if let Some(i) = table.selected
             && i < table.rows.len()
+            && !rows.iter().any(|(row, ..)| *row == i)
         {
-            append(Some(i), table.rows.at(i), Rect::default());
+            rows.push((i, table.rows.at(i), Rect::default()));
         }
+        rows
     } else {
-        for (i, row, bounds) in layout.rows(table) {
-            append(Some(i), row, bounds);
-        }
+        layout.rows(table).collect()
+    };
+    // A row that is still loading shows a placeholder and has no ID yet.
+    let identities = sibling_identities(
+        rows.iter()
+            .map(|(i, ..)| table.rows.get(*i).and_then(|row| row.id.as_ref())),
+    );
+    for ((i, row, bounds), identity) in rows.into_iter().zip(identities) {
+        append(Some(i), row, ItemKey::new(i, identity), bounds);
     }
     output
 }

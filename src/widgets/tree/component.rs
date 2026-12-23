@@ -503,8 +503,21 @@ pub(super) struct TreeEntry<'a> {
     pub node: &'a TreeNode,
     pub expanded: bool,
     pub branch: TreeBranch,
+    /// The node's own identity, or its place under the nearest ancestor that has one.
+    pub identity: u64,
     /// Some node in the tree has an icon, so every row keeps the column icons share.
     pub icon_column: bool,
+}
+
+impl TreeEntry<'_> {
+    /// The node's item, told apart from other rows even if the application gave it no identity.
+    fn item(&self) -> ListItem {
+        let item = self.node.item.clone();
+        match item.identity() {
+            Some(_) => item,
+            None => item.identified_by(self.identity),
+        }
+    }
 }
 
 /// A row with the address events report.
@@ -717,7 +730,7 @@ fn build_item(entry: &TreeEntry<'_>, props: &TreeProps, max_depth: usize) -> Lis
     // status, and prefix stay columns in front of the indentation, and extra lines move right with
     // the label so they keep reading as part of it.
     let tree_width = spans_width(&spans);
-    let mut item = entry.node.item.clone();
+    let mut item = entry.item();
     spans.extend(item.spans);
     item.spans = spans.into();
     item.label_prefix_width = tree_width;
@@ -873,6 +886,7 @@ mod tests {
         let entry = TreeEntry {
             node: &leaf,
             expanded: false,
+            identity: 0,
             branch: TreeBranch::root().child(true),
             icon_column: false,
         };
@@ -909,6 +923,7 @@ mod tests {
         let entry = TreeEntry {
             node: &root,
             expanded: false,
+            identity: 0,
             branch: TreeBranch {
                 depth: 0,
                 last_child: true,
@@ -1097,6 +1112,7 @@ mod tests {
                 let entry = TreeEntry {
                     node: &child,
                     expanded: false,
+                    identity: 0,
                     branch: branch.clone(),
                     icon_column: false,
                 };

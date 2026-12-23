@@ -35,9 +35,24 @@ cells of its placeholder.
 
 In either projection, `SemanticNode::table` exposes logical row and column
 counts, zero-based indices, application IDs when supplied and the sort
-direction on a sorted header. A unique `ItemId` preserves the corresponding
-synthetic node identity across reordering within a mounted table. Business
-IDs are scoped to this table and are separate from automation IDs.
+direction on a sorted header. Application IDs are scoped to this table and are
+separate from automation IDs.
+
+### Items that move
+
+A `SemanticNodeId` belongs to an item, not to its place. When filtering, sorting
+or inserting moves a row or tab, it keeps its ID, and another item in the same place
+has another ID. A screen reader can then tell that the selected item changed, and
+an action for an item that is gone does nothing.
+
+Set `id` on `ListItem`, `TreeNode`, `TableRow`, `Tab`, `DraggableTab` or `Choice` for this.
+SearchPalette, CommandPalette, ComboBox filtering, FileTree, LogView and context menus
+identify their items themselves. Items without an ID go by their position, and tree nodes by
+their path. So do items that share an ID, so keep IDs unique. A new label never makes
+a row another item.
+
+Semantic IDs reveal nothing about an item, not even its application ID. They differ in each
+process, so do not store them. Use automation IDs in scripts.
 
 ## Identity
 

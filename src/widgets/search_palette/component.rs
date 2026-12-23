@@ -15,6 +15,7 @@ use crate::text::input::TextInput;
 use crate::utils::matcher::{MatchMode, Matcher};
 use crate::widgets::{Divider, HStack, Input, InputEvent, List, ListEvent, ListItem, VStack};
 
+use super::identity::ItemSources;
 use super::matching::{Search, SearchResult, Snapshot, all_item_results};
 use super::render::{
     ListItemsOutput, RenderStyles, ScoreRender, SearchListItemsCtx, build_list_items,
@@ -50,6 +51,7 @@ pub(crate) struct SearchState {
     results: Vec<SearchResult>,
     results_query: Arc<str>,
     cache: SearchCache,
+    sources: ItemSources,
     /// Index into `results`, or `NO_SELECTION` before explicit navigation.
     selected: usize,
     query_id: u64,
@@ -193,6 +195,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
             results,
             results_query,
             cache,
+            sources: ItemSources::default(),
             selected,
             query_id: 0,
             pending_selection_reset: None,
@@ -272,6 +275,11 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
         if items_changed || old_props.match_mode != ctx.props.match_mode {
             ctx.state.cache = SearchCache::default();
             should_refresh = true;
+        }
+        if items_changed {
+            ctx.state
+                .sources
+                .replace(&old_props.items, &ctx.props.items, ctx.props.item_key);
         }
         if old_props.case_matching != ctx.props.case_matching
             || old_props.normalization != ctx.props.normalization
@@ -423,6 +431,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
                 },
                 selected_result_index: (ctx.state.selected != NO_SELECTION)
                     .then_some(ctx.state.selected),
+                sources: &ctx.state.sources,
                 header_style: ctx.props.header_style,
             },
         );
@@ -2644,6 +2653,7 @@ mod tests {
             results: initial_results(&palette.props, ""),
             results_query: Arc::from(""),
             cache: super::SearchCache::default(),
+            sources: super::ItemSources::default(),
             selected: 0,
             query_id: 0,
             pending_selection_reset: None,
@@ -2677,6 +2687,7 @@ mod tests {
             results: initial_results(&palette.props, ""),
             results_query: Arc::from(""),
             cache: super::SearchCache::default(),
+            sources: super::ItemSources::default(),
             selected: resolve_initial_result_index(
                 palette.props.initial_selected_item_index,
                 &initial_results(&palette.props, ""),
