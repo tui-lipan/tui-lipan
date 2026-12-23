@@ -2159,9 +2159,13 @@ impl TerminalScreen {
         alt_screen: bool,
     ) -> Vec<TerminalImagePlacement> {
         let history_size = self.engine.history_size();
-        let mut images = self
-            .graphics
-            .visible(history_size, display_offset, self.rows, alt_screen);
+        let mut images = self.graphics.visible(
+            history_size,
+            display_offset,
+            self.rows,
+            self.cols,
+            alt_screen,
+        );
         images.extend(self.graphics.placeholder_placements(
             &self.placeholder_cells(display_offset),
             self.cell_size,
@@ -3167,9 +3171,9 @@ impl TerminalScreen {
             .rows
             .saturating_add(extra_top)
             .saturating_add(extra_bottom);
-        let mut images = self
-            .graphics
-            .visible(history_size, top_offset, total_rows, alt_screen);
+        let mut images =
+            self.graphics
+                .visible(history_size, top_offset, total_rows, self.cols, alt_screen);
         let mut placeholders = self.graphics.placeholder_placements(
             &self.placeholder_cells(display_offset),
             self.cell_size,
@@ -8381,6 +8385,8 @@ mod tests {
                 // one, which holds the anchor, has nowhere to go.
                 screen.resize(2, 20);
                 assert_eq!(drawn_rows(&screen), left);
+                // An image without any row left must not stay behind unseen.
+                assert_eq!(screen.graphics.placement_anchors().len(), left.len());
             }
         }
 
@@ -8623,7 +8629,7 @@ mod tests {
                 assert_eq!(image_cells(&mut screen), [(0, 50)]);
 
                 screen.resize(6, 10);
-                assert_eq!(image_cells(&mut screen), [(0, 10)]);
+                assert!(image_cells(&mut screen).is_empty());
 
                 // The replay cannot place it there, and must not put it on the text instead.
                 let mut restored = self::screen(6, 10, 10);
