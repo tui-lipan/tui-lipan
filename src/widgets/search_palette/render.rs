@@ -276,10 +276,11 @@ fn render_result<T>(
 
 /// The full text of a row. What it paints joins the label and details and cuts them to fit.
 fn row_semantic<T>(item: &SearchItem<T>) -> ListItemSemantic {
+    let filled = |part: &Option<Arc<str>>| part.clone().filter(|part| !part.trim().is_empty());
     let details = item.description.as_ref();
-    let description = match details.map(|d| (&d.left, &d.right)) {
+    let description = match details.map(|d| (filled(&d.left), filled(&d.right))) {
         Some((Some(left), Some(right))) => Some(format!("{left}, {right}").into()),
-        Some((left, right)) => left.as_ref().or(right.as_ref()).cloned(),
+        Some((left, right)) => left.or(right),
         None => None,
     };
     ListItemSemantic {

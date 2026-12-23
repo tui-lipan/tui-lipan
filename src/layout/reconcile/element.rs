@@ -64,6 +64,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         ctx.overlay_state.wrapper_constraints = prev_wrapper;
         ctx.tree.inherit_pointer_shape(id, el.pointer_shape);
         ctx.tree.inherit_host_drag(id, el.host_drag.clone());
+        ctx.tree.inherit_semantics(id, el);
         return id;
     }
     if let ElementKind::ContextProvider(cp) = &el.kind {
@@ -86,6 +87,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         ctx.overlay_state.wrapper_constraints = prev_wrapper;
         ctx.tree.inherit_pointer_shape(id, el.pointer_shape);
         ctx.tree.inherit_host_drag(id, el.host_drag.clone());
+        ctx.tree.inherit_semantics(id, el);
         return id;
     }
     if let ElementKind::Memo(_) = &el.kind {
