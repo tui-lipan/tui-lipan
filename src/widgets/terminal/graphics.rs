@@ -1934,14 +1934,15 @@ impl Placement {
         self.line.max(0) as usize
     }
 
-    /// Move the first remaining row to `line`. The lost rows stay lost: below line 0 there is
-    /// nowhere for them to hide, so there they are cut off the picture.
-    fn move_first_line(&mut self, line: usize, images: &HashMap<u32, (u32, u32)>) {
+    /// Move the first remaining row to `line`, which is negative if history dropped that row too.
+    /// The lost rows stay lost: below line 0 there is nowhere for them to hide, so there they are
+    /// cut off the picture.
+    fn move_first_line(&mut self, line: i64, images: &HashMap<u32, (u32, u32)>) {
         if line > 0 && self.lost_rows() > 0 {
             let image = images.get(&self.image_id).copied().unwrap_or_default();
             *self = self.without_lost_rows(image);
         }
-        self.line = line as i64 - i64::from(self.lost_rows());
+        self.line = line.saturating_sub(i64::from(self.lost_rows()));
     }
 
     /// The same picture as a placement of its remaining rows, for when the lost ones can no
@@ -2352,10 +2353,10 @@ impl TerminalGraphics {
             .collect()
     }
 
-    /// Move each placement to where its anchor cell went in a rewrap, by placement order, and
-    /// drop the ones whose anchor did not survive it. Only the primary screen is rewrapped, so
-    /// placements on the alternate one stay where they are.
-    pub(super) fn relocate_placements(&mut self, anchors: &[Option<(usize, u16)>]) {
+    /// Move each placement to where its anchor cell went in a rewrap, by placement order. Drop the
+    /// ones whose anchor went off the bottom, or so far off the top that no row is left. Only the
+    /// primary screen is rewrapped, so placements on the alternate one stay where they are.
+    pub(super) fn relocate_placements(&mut self, anchors: &[Option<(i64, u16)>]) {
         if self.placements.is_empty() {
             return;
         }
@@ -2372,7 +2373,7 @@ impl TerminalGraphics {
             };
             placement.move_first_line(line, &self.image_dimensions);
             placement.col = col;
-            true
+            placement.end_line() > 0
         });
         self.clear_composed_tiles();
     }
@@ -2442,6 +2443,7 @@ impl TerminalGraphics {
         for placement in self.placements.iter_mut() {
             if !placement.alt_screen {
                 let line = placement.first_line().saturating_add(prepended);
+                let line = i64::try_from(line).unwrap_or(i64::MAX);
                 placement.move_first_line(line, &self.image_dimensions);
                 shifted = true;
             }
@@ -2467,7 +2469,7 @@ impl TerminalGraphics {
         }
     }
 
-    /// Placements overlapping a viewport of `rows` rows, back to front.
+    /// Placements overlapping a viewport of `rows` rows and `cols` columns, back to front.
     ///
     /// `history_lines` is the number of lines above the live viewport (the grid's history size),
     /// and `display_offset` is how far the view is scrolled into it. Only placements belonging to
@@ -2478,12 +2480,13 @@ impl TerminalGraphics {
         history_lines: usize,
         display_offset: usize,
         rows: u16,
+        cols: u16,
         alt_screen: bool,
     ) -> Vec<TerminalImagePlacement> {
         let mut visible: Vec<_> = self
             .placements
             .iter()
-            .filter(|placement| placement.alt_screen == alt_screen)
+            .filter(|placement| placement.alt_screen == alt_screen && placement.col < cols)
             .filter_map(|placement| {
                 let row = placement.line - history_lines as i64 + display_offset as i64;
                 if row + i64::from(placement.rows) <= 0 || row >= i64::from(rows) {
@@ -3553,10 +3556,25 @@ impl TerminalGraphics {
         Ok(())
     }
 
-    pub(super) fn has_replay_placements(&self, line: usize, alt_screen: bool) -> bool {
-        self.placements
-            .iter()
-            .any(|placement| placement.first_line() == line && placement.alt_screen == alt_screen)
+    pub(super) fn has_replay_placements(&self, line: usize, cols: u16, alt_screen: bool) -> bool {
+        self.replay_placements(line, cols, alt_screen)
+            .next()
+            .is_some()
+    }
+
+    /// The placements whose first line is `line`. One past the right edge is left out: the cursor
+    /// cannot go there, so the replay would draw it over the last column.
+    fn replay_placements(
+        &self,
+        line: usize,
+        cols: u16,
+        alt_screen: bool,
+    ) -> impl Iterator<Item = &Placement> {
+        self.placements.iter().filter(move |placement| {
+            placement.first_line() == line
+                && placement.col < cols
+                && placement.alt_screen == alt_screen
+        })
     }
 
     /// Recreate direct placements as the first line they cover is repainted into the replay stream.
@@ -3564,11 +3582,10 @@ impl TerminalGraphics {
         &self,
         writer: &mut W,
         line: usize,
+        cols: u16,
         alt_screen: bool,
     ) -> io::Result<()> {
-        for placement in self.placements.iter().filter(|placement| {
-            placement.first_line() == line && placement.alt_screen == alt_screen
-        }) {
+        for placement in self.replay_placements(line, cols, alt_screen) {
             let image = self.image_dimensions.get(&placement.image_id).copied();
             let placement = placement.without_lost_rows(image.unwrap_or_default());
             write!(
@@ -4334,7 +4351,7 @@ mod tests {
             restored.images[&7].image.pixels().unwrap().as_bytes(),
             &[1, 2, 3, 255].repeat(200)
         );
-        let visible = graphics.visible(0, 0, 24, false);
+        let visible = graphics.visible(0, 0, 24, 80, false);
         let composed = composite::composite_terminal_images(&visible, 80, 24);
         assert!(composed[0].image.file_pixels().is_some());
         assert!(decoded.get().is_none(), "aligned frames bypass composition");
@@ -4769,7 +4786,7 @@ mod tests {
         let outcome = graphics.apply(commands[0].clone(), context());
         assert_eq!(outcome.advance, Some((2, 3)));
 
-        let visible = graphics.visible(0, 0, 24, false);
+        let visible = graphics.visible(0, 0, 24, 80, false);
         assert_eq!(visible.len(), 1);
         assert_eq!((visible[0].row, visible[0].col), (0, 0));
         assert_eq!((visible[0].rows, visible[0].cols), (2, 3));
@@ -4964,7 +4981,7 @@ mod tests {
 
         let outcome = graphics.apply(commands[0].clone(), context());
         assert_eq!(outcome.advance, None);
-        assert_eq!(graphics.visible(0, 0, 24, false).len(), 1);
+        assert_eq!(graphics.visible(0, 0, 24, 80, false).len(), 1);
     }
 
     #[test]
@@ -4978,7 +4995,7 @@ mod tests {
             outcome.response.as_deref(),
             Some(b"\x1b_Gi=31;OK\x1b\\".as_ref())
         );
-        assert!(graphics.visible(0, 0, 24, false).is_empty());
+        assert!(graphics.visible(0, 0, 24, 80, false).is_empty());
     }
 
     /// Write a frame where a child would leave one, and return the `t=f` command naming it.
@@ -5002,7 +5019,7 @@ mod tests {
         let response = String::from_utf8(outcome.response.expect("a report")).unwrap();
         assert!(response.contains("OK"), "unexpected report: {response}");
 
-        let placed = graphics.visible(0, 0, 24, false);
+        let placed = graphics.visible(0, 0, 24, 80, false);
         assert_eq!(placed.len(), 1);
         assert_eq!((placed[0].image.width(), placed[0].image.height()), (4, 3));
         assert!(path.exists(), "t=f leaves the frame for the next reader");
@@ -5384,7 +5401,7 @@ mod tests {
         );
         let outcome = graphics.apply(commands[1].clone(), context());
         assert_eq!(outcome.advance, Some((2, 3)));
-        assert_eq!(graphics.visible(0, 0, 24, false).len(), 1);
+        assert_eq!(graphics.visible(0, 0, 24, 80, false).len(), 1);
     }
 
     #[test]
@@ -5473,7 +5490,7 @@ mod tests {
 
         let (_, deletes) = scan_all(&mut scanner, b"\x1b_Ga=d,d=i,i=4;\x1b\\");
         graphics.apply(deletes[0].clone(), context());
-        assert!(graphics.visible(0, 0, 24, false).is_empty());
+        assert!(graphics.visible(0, 0, 24, 80, false).is_empty());
     }
 
     #[test]
@@ -5486,16 +5503,16 @@ mod tests {
         graphics.apply(commands[0].clone(), ctx);
 
         graphics.drop_evicted(3);
-        assert_eq!(graphics.visible(0, 0, 24, false)[0].row, 2);
+        assert_eq!(graphics.visible(0, 0, 24, 80, false)[0].row, 2);
 
         // Two rows tall: evicting the top row leaves the bottom one, still on screen.
         graphics.drop_evicted(3);
-        let placement = &graphics.visible(0, 0, 24, false)[0];
+        let placement = &graphics.visible(0, 0, 24, 80, false)[0];
         assert_eq!((placement.row, placement.rows), (-1, 2));
 
         // The placement only disappears once its last row is gone too.
         graphics.drop_evicted(4);
-        assert!(graphics.visible(0, 0, 24, false).is_empty());
+        assert!(graphics.visible(0, 0, 24, 80, false).is_empty());
     }
 
     #[test]
@@ -5510,12 +5527,12 @@ mod tests {
         alt_ctx.alt_screen = true;
         graphics.apply(alt[0].clone(), alt_ctx);
 
-        assert_eq!(graphics.visible(0, 0, 24, true).len(), 1);
-        assert_eq!(graphics.visible(0, 0, 24, false).len(), 1);
+        assert_eq!(graphics.visible(0, 0, 24, 80, true).len(), 1);
+        assert_eq!(graphics.visible(0, 0, 24, 80, false).len(), 1);
 
         graphics.clear_alt_screen();
-        assert!(graphics.visible(0, 0, 24, true).is_empty());
-        assert_eq!(graphics.visible(0, 0, 24, false).len(), 1);
+        assert!(graphics.visible(0, 0, 24, 80, true).is_empty());
+        assert_eq!(graphics.visible(0, 0, 24, 80, false).len(), 1);
     }
 
     #[test]
@@ -5530,7 +5547,7 @@ mod tests {
         let (_, second) = scan_all(&mut scanner, &rgb_command("a=T,i=2", 31, 40));
         graphics.apply(second[0].clone(), context());
 
-        let visible = graphics.visible(0, 0, 24, false);
+        let visible = graphics.visible(0, 0, 24, 80, false);
         assert_eq!(visible.len(), 1, "the older image must have been evicted");
         assert_eq!(visible[0].image.width(), 31);
     }
@@ -5802,7 +5819,7 @@ mod tests {
         let (_, commands) = scan_all(&mut scanner, &rgb_command("a=T,x=5,y=6,w=10,h=12", 30, 40));
         graphics.apply(commands[0].clone(), context());
 
-        let visible = graphics.visible(0, 0, 24, false);
+        let visible = graphics.visible(0, 0, 24, 80, false);
         assert_eq!(
             visible[0].source_crop,
             Some(TerminalImageCrop {
@@ -5866,6 +5883,6 @@ mod tests {
             response.starts_with("\x1b_Gi=7;EINVAL"),
             "unexpected report: {response}"
         );
-        assert!(graphics.visible(0, 0, 24, false).is_empty());
+        assert!(graphics.visible(0, 0, 24, 80, false).is_empty());
     }
 }

@@ -2159,9 +2159,13 @@ impl TerminalScreen {
         alt_screen: bool,
     ) -> Vec<TerminalImagePlacement> {
         let history_size = self.engine.history_size();
-        let mut images = self
-            .graphics
-            .visible(history_size, display_offset, self.rows, alt_screen);
+        let mut images = self.graphics.visible(
+            history_size,
+            display_offset,
+            self.rows,
+            self.cols,
+            alt_screen,
+        );
         images.extend(self.graphics.placeholder_placements(
             &self.placeholder_cells(display_offset),
             self.cell_size,
@@ -3167,9 +3171,9 @@ impl TerminalScreen {
             .rows
             .saturating_add(extra_top)
             .saturating_add(extra_bottom);
-        let mut images = self
-            .graphics
-            .visible(history_size, top_offset, total_rows, alt_screen);
+        let mut images =
+            self.graphics
+                .visible(history_size, top_offset, total_rows, self.cols, alt_screen);
         let mut placeholders = self.graphics.placeholder_placements(
             &self.placeholder_cells(display_offset),
             self.cell_size,
@@ -3901,12 +3905,12 @@ impl ReplayContext<'_> {
             if pending_wrap
                 && self
                     .graphics
-                    .has_replay_placements(absolute_line, alt_screen)
+                    .has_replay_placements(absolute_line, self.cols, alt_screen)
             {
                 writer.write_all(b" \x08\x1b[X")?;
             }
             self.graphics
-                .write_replay_placements(writer, absolute_line, alt_screen)
+                .write_replay_placements(writer, absolute_line, self.cols, alt_screen)
         };
         #[cfg(not(feature = "terminal-images"))]
         let before_line = {
@@ -8367,19 +8371,23 @@ mod tests {
             assert_eq!(image_cells(&mut screen), vec![(row, 2)]);
         }
 
-        /// Text pushed out of scrollback by the rewrap takes its image with it.
+        /// Text pushed out of scrollback by the rewrap takes the image rows beside it along.
         #[test]
-        fn a_rewrap_that_evicts_the_anchor_drops_its_placement() {
-            let mut screen = screen(2, 40, 0);
-            screen.process_bytes(&place(20, 40, "i=1,C=1"));
-            screen.process_bytes("x".repeat(35).as_bytes());
-            screen.process_bytes(b"\r\nab");
-            assert_eq!(image_cells(&mut screen), vec![(0, 0)]);
+        fn a_rewrap_that_evicts_the_anchor_drops_only_the_rows_above() {
+            for (height, left) in [(20, vec![]), (40, vec![(0, 0, 20)])] {
+                let mut screen = screen(2, 40, 0);
+                screen.process_bytes(&place_shaded(20, height, "i=1,C=1"));
+                screen.process_bytes("x".repeat(35).as_bytes());
+                screen.process_bytes(b"\r\nab");
+                assert_eq!(image_cells(&mut screen), vec![(0, 0)]);
 
-            // The long line needs two rows at this width, and with no scrollback the row holding
-            // the anchor has nowhere to go.
-            screen.resize(2, 20);
-            assert!(image_cells(&mut screen).is_empty());
+                // The long line needs two rows at this width, and with no scrollback the first
+                // one, which holds the anchor, has nowhere to go.
+                screen.resize(2, 20);
+                assert_eq!(drawn_rows(&screen), left);
+                // An image without any row left must not stay behind unseen.
+                assert_eq!(screen.graphics.placement_anchors().len(), left.len());
+            }
         }
 
         /// Resizing a pane must not cost it every picture in it. In a tiling multiplexer a width
@@ -8549,6 +8557,88 @@ mod tests {
                 let screens = [screen(3, 20, 0), screen(3, 20, 0)];
                 let image = place(10, 20, "i=1,C=1");
                 assert_image_keeps_text(screens, &text, &image, "\x1b[1;1H", (3, 6));
+            }
+        }
+
+        /// A rewrap that also evicts rows must leave an image exactly where it would be had the
+        /// history been long enough to keep them all, and it must keep leaving row by row.
+        #[test]
+        fn a_rewrap_that_evicts_rows_takes_them_off_the_image() {
+            let long = "x".repeat(35);
+            let wide = "\u{6f22}".repeat(17);
+            let image = String::from_utf8(place_shaded(30, 100, "i=1,C=1")).unwrap();
+            let lines = |text: &str| format!("\r\n{text}").repeat(5);
+            let blank = "\r\n".repeat(5);
+            let four = long.repeat(4);
+            let cases = [
+                // Beside blank rows, then on text that wraps and on wide characters.
+                format!("{long}\r\n{long}\r\n{image}{blank}end"),
+                format!("{image}{long}{}\r\nend", lines(&long)),
+                format!("{long}\r\n{image}{wide}{}\r\nend", lines(&wide)),
+                // At a column that moves to another row itself.
+                format!("{long}\r\n\x1b[31G{image}\r{long}{}\r\nend", lines(&long)),
+                // On a line that has already wrapped, from its start and from its middle.
+                format!("{image}{four}\r\n{long}\r\nend"),
+                format!("{four}\x1b[2;4H{image}\x1b[6;1H\r\n{long}\r\nend"),
+                // With no line below that outlasts the one the image is on.
+                format!("{image}\r\n{four}{long}{long}"),
+                // With text below the cursor, and with a prompt that is erased before the rewrap.
+                format!("{image}{long}{}\x1b[2;1H", lines(&long)),
+                format!("{image}{long}{}\r\n\x1b]133;A\x1b\\$ {long}", lines(&long)),
+            ];
+            let mut partial = 0;
+            for (case, stream) in cases.iter().enumerate() {
+                // An odd width also resizes the primary screen while the alternate one hides it.
+                for cols in 5..=90 {
+                    let mut short = screen(8, 40, 0);
+                    let mut ample = screen(8, 40, 500);
+                    for screen in [&mut short, &mut ample] {
+                        screen.process_bytes(stream.as_bytes());
+                        if cols % 2 == 1 {
+                            screen.process_bytes(b"\x1b[?1049h");
+                        }
+                        screen.resize(8, cols);
+                        screen.process_bytes(b"\x1b[?1049l");
+                    }
+                    for step in 0..8 {
+                        let context = format!("case {case} at {cols} columns, {step} lines later");
+                        assert_eq!(short.snapshot(), ample.snapshot(), "{context}");
+                        assert_eq!(drawn_rows(&short), drawn_rows(&ample), "{context}");
+                        partial += usize::from(
+                            drawn_rows(&short)
+                                .first()
+                                .is_some_and(|&(.., shade)| shade > 0),
+                        );
+                        for screen in [&mut short, &mut ample] {
+                            screen.process_bytes(b"\x1b[8;1H\r\n");
+                        }
+                    }
+                }
+            }
+            assert!(partial > 100, "too few resizes cut the image: {partial}");
+        }
+
+        /// An image right after text that reaches the new right edge has no cell to be on. It must
+        /// wait off screen instead of covering the last character, and come back with the room.
+        #[test]
+        fn an_image_past_the_right_edge_returns_when_the_pane_widens() {
+            for text in ["x".repeat(50), "\u{6f22}".repeat(25)] {
+                let mut screen = screen(6, 60, 10);
+                screen.process_bytes(text.as_bytes());
+                screen.process_bytes(&place(10, 20, "i=1,C=1"));
+                assert_eq!(image_cells(&mut screen), [(0, 50)]);
+
+                screen.resize(6, 10);
+                assert!(image_cells(&mut screen).is_empty());
+
+                // The replay cannot place it there, and must not put it on the text instead.
+                let mut restored = self::screen(6, 10, 10);
+                restored.process_bytes(&screen.export_replay_bytes());
+                assert_eq!(restored.snapshot(), screen.snapshot());
+                assert!(image_cells(&mut restored).is_empty());
+
+                screen.resize(6, 60);
+                assert_eq!(image_cells(&mut screen), [(0, 50)]);
             }
         }
 
