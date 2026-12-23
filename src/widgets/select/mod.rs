@@ -11,6 +11,7 @@ use crate::core::event::{KeyCode, KeyEvent, MouseEvent};
 use crate::style::{Align, BorderStyle, Length, Padding, Paint, ScrollbarConfig, Style, StyleSlot};
 use crate::widgets::button::ButtonVariant;
 use crate::widgets::choice::{Choice, IdControl, IdIndex};
+use crate::widgets::popover::TriggerSemantics;
 use crate::widgets::scroll::{
     ScrollAction, ScrollKeymap, has_command_modifier, scroll_action_from_key,
 };
@@ -158,7 +159,8 @@ impl Select {
         self
     }
 
-    /// Set placeholder text.
+    /// Set the text shown while nothing is chosen. It also names the control for assistive tools,
+    /// unless a field label or [`Element::semantic_name`] does.
     pub fn placeholder(mut self, placeholder: impl Into<Arc<str>>) -> Self {
         self.placeholder = placeholder.into();
         self
@@ -552,16 +554,9 @@ impl From<Select> for Element {
             .selected
             .and_then(|index| select.options.get(index))
             .map(|option| (option.label.clone(), option.disabled));
-        let label = if let Some(idx) = select.selected {
-            select
-                .options
-                .get(idx)
-                .map(|option| option.label.clone())
-                .unwrap_or(select.placeholder.clone())
-        } else {
-            select.placeholder.clone()
-        };
-        let semantic_name = label.clone();
+        let label = committed
+            .as_ref()
+            .map_or_else(|| select.placeholder.clone(), |(label, _)| label.clone());
         let semantic_selected = committed.is_some();
         let semantic_expanded = select.expanded && !select.disabled;
 
@@ -739,6 +734,7 @@ impl From<Select> for Element {
             .animation(select.animation.clone())
             .trigger(button)
             .content(overlay)
+            .trigger_semantics(TriggerSemantics::Picker)
             .open(select.expanded && !select.disabled)
             .fit_trigger_width(select.match_button_width && select.list_width.is_none())
             .placement(PopoverPlacement::BelowStart);
@@ -750,7 +746,7 @@ impl From<Select> for Element {
         popover.committed = committed;
         Element::from(popover)
             .semantic_role(crate::automation::SemanticRole::ComboBox)
-            .semantic_default_name(semantic_name)
+            .semantic_default_name(select.placeholder)
             .semantic_selected(semantic_selected)
             .semantic_expanded(semantic_expanded)
     }

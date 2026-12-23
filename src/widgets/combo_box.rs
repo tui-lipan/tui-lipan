@@ -11,6 +11,7 @@ use crate::core::element::Element;
 use crate::core::event::{KeyCode, KeyEvent};
 use crate::style::{BorderStyle, Length, Padding, Paint, ScrollbarConfig, Style, StyleSlot};
 use crate::widgets::choice::{Choice, IdControl, IdIndex};
+use crate::widgets::popover::TriggerSemantics;
 use crate::widgets::{
     Input, InputEvent, ListConfig, ListEvent, Popover, PopoverOffset, PopoverPlacement,
 };
@@ -170,7 +171,8 @@ impl ComboBox {
         self
     }
 
-    /// Set placeholder text.
+    /// Set the text shown while the query is empty. It also names the control for assistive tools,
+    /// unless a field label or [`Element::semantic_name`] does.
     pub fn placeholder(mut self, placeholder: impl Into<Arc<str>>) -> Self {
         self.placeholder = Some(placeholder.into());
         self
@@ -927,6 +929,7 @@ impl From<ComboBox> for Element {
             .trigger(input)
             .capture_focus(false)
             .content(list)
+            .trigger_semantics(TriggerSemantics::Picker)
             .open(open)
             .placement(combo.placement)
             .offset(combo.offset)

@@ -106,6 +106,7 @@ impl Component for PaginationDemo {
                                 Select::new()
                                     .options(PAGE_SIZES.iter().map(|size| size.to_string()))
                                     .selected(ctx.state.page_size_index)
+                                    .placeholder("Per page")
                                     .expanded(ctx.state.page_size_open)
                                     .on_toggle(ctx.link().callback(Msg::PageSizeToggle))
                                     .on_select(

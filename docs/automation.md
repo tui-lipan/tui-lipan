@@ -169,10 +169,16 @@ Each semantic node reports:
 - supported semantic actions and child nodes.
 
 For MultiSelect rows, `checked` reports membership and `selected` identifies
-the keyboard cursor. A ComboBox root reports `expanded` and the committed
-`value`. Its TextBox child holds the query and the selected ListItem in the
-popup is the active suggestion. A disabled option has `enabled = false` even
-if it remains checked or selected.
+the keyboard cursor. A disabled option has `enabled = false` even if it remains
+checked or selected.
+
+`Select` and `ComboBox` are `ComboBox` nodes that report `expanded` and the
+committed `value`. Their name is the placeholder, a field label or your
+`semantic_name`, never the choice, so `@combo-box=Town` keeps matching after a
+pick. The open popup's `List` has the same name unless `list_title` sets one. A
+`Select` is a single node that takes focus and clicks. A `ComboBox` has a TextBox
+child of the same name with the query, and the selected ListItem in its popup is
+the active suggestion.
 
 Internal `NodeId` values are absent from public snapshots and wire protocols.
 `exists` means a matching node is present in the semantic tree. It is a query
