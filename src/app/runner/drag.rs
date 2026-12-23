@@ -1195,6 +1195,9 @@ impl<C: Component> AppRunner<C> {
                 node.anchor = anchor_opt;
                 node.uncontrolled
                     .update_reconciled_cursor(node.value.as_ref(), cursor, anchor_opt);
+                if node.is_view_only() {
+                    node.hold_scroll();
+                }
             }
 
             self.sync_textarea_vim_external_selection(
@@ -1209,11 +1212,6 @@ impl<C: Component> AppRunner<C> {
                 },
             );
 
-            if on_change.is_none() && read_only {
-                self.widgets
-                    .read_only_selection
-                    .insert(id, (cursor, anchor_opt));
-            }
             self.animation.reset_blink();
             return true;
         }
@@ -1254,6 +1252,8 @@ impl<C: Component> AppRunner<C> {
                     vim_mode: None,
                 });
             }
+        } else if anchor.is_some() {
+            node.emit_view_caret();
         }
     }
 

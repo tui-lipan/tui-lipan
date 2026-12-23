@@ -416,7 +416,11 @@ Under the default `KeyDispatchPolicy::WidgetFirst`, non-terminal dispatch is:
    here, so a leader such as `Ctrl+X` works while an editor has focus as long as the editor does
    not use the key itself.
 6. Framework actions such as overlay dismissal and focus traversal.
-7. A single opted-in ambient `ScrollView` for PageUp/PageDown.
+7. The caret of a focused [read-only `TextArea`](widgets/input.md#read-only-text).
+8. A single opted-in ambient `ScrollView` for PageUp/PageDown.
+
+The caret moves at step 3 instead for a key that a `ScrollView` or `PanView` around the text
+would take there.
 
 `KeyDispatchPolicy::AppCommandsFirst` moves command and framework actions before widget and
 bubbling dispatch. Embedded terminals use `TerminalKeyPolicy`; see

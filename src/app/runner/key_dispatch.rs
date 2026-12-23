@@ -863,6 +863,10 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
         self.forward_terminal_key(key)
     }
 
+    fn dispatch_view_caret(&mut self, key: KeyEvent) -> bool {
+        keyboard::dispatch_view_caret(&mut self.core.tree, *self.focused, key, self.key_ctx)
+    }
+
     fn dispatch_ambient_scroll(&mut self, key: KeyEvent) -> bool {
         keyboard::dispatch_ambient_page_scroll(&mut self.core.tree, key)
     }

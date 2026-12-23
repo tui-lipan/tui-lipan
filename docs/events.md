@@ -1422,6 +1422,8 @@ single primary reason (`Edit`, `SelectionChange`, `CursorMove`,
 `VimModeChange`, or `Scroll`). The payload carries the canonical byte cursor and
 anchor, the current value, an optional `TextEditEvent` when the existing edit
 path produced one, and an optional Vim mode when a mode transition occurred.
+It also reports the caret and selection of
+[read-only text](widgets/input.md#read-only-text), which needs no `on_change`.
 ## Focus Events
 
 Most widgets with focus-event props expose `on_focus(Callback<()>)` and

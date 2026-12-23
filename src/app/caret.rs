@@ -28,7 +28,7 @@ pub(crate) fn focused_caret(
     let node = tree.node(id);
     let theme = node.active_theme();
     match &node.kind {
-        NodeKind::TextArea(node) if !node.read_only => {
+        NodeKind::TextArea(node) if node.draws_caret() => {
             let shape = node.caret_shape.unwrap_or(theme.caret.shape);
             let shape = if node.vim_motions && shape == CaretShape::Block {
                 match vim_mode.unwrap_or_default() {
@@ -162,7 +162,7 @@ fn is_editable_text_without_selection(tree: &NodeTree, id: NodeId) -> bool {
     match &tree.node(id).kind {
         NodeKind::TextArea(node) => {
             !node.disabled
-                && !node.read_only
+                && node.draws_caret()
                 && node.anchor.is_none_or(|anchor| anchor == node.cursor)
         }
         NodeKind::Input(node) => {

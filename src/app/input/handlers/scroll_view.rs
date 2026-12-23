@@ -5,6 +5,7 @@ use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::widgets::internal::{
     ScrollAction, apply_scroll_action, has_command_modifier, scroll_action_from_key,
 };
+use crate::widgets::scroll::smart_list_offset;
 use crate::widgets::{
     ScrollEvent, ScrollMetrics, ScrollWheelBehavior, calc_scroll_view_window,
     normalize_input_offset,
@@ -118,6 +119,123 @@ pub(crate) fn handle_key(tree: &mut NodeTree, node_id: NodeId, key: &KeyEvent) -
     scroll_by_key(tree, node_id, key)
 }
 
+/// Whether [`handle_key`] would take `key`. It takes a scroll key even at the edge.
+pub(crate) fn takes_key(tree: &NodeTree, node_id: NodeId, key: &KeyEvent) -> bool {
+    let NodeKind::ScrollView(sv) = &tree.node(node_id).kind else {
+        return false;
+    };
+    if sv.scroll_keys == crate::widgets::ScrollKeymap::NONE || has_command_modifier(key) {
+        return false;
+    }
+    match scroll_action_from_key(key, sv.scroll_keys) {
+        Some(action) if is_horizontal_action(action) => {
+            sv.axis.horizontal_enabled() && sv.h_max_offset > 0
+        }
+        Some(_) => sv.axis.vertical_enabled(),
+        None => {
+            sv.axis.vertical_enabled() && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown)
+        }
+    }
+}
+
+/// How far the view has scrolled since its children were last laid out.
+pub(crate) fn rows_since_layout(sv: &crate::widgets::internal::ScrollViewNode) -> i32 {
+    i32::from((sv.offset as u16).wrapping_sub(sv.scroll_offset) as i16)
+}
+
+/// Scroll by `page` rows, then as little as it takes to bring `item`, a caret in the screen cells
+/// of the last layout, into view. Returns the rows `item` moves up by.
+pub(crate) fn reveal(tree: &mut NodeTree, node_id: NodeId, item: crate::Rect, page: isize) -> i32 {
+    let node = tree.node(node_id);
+    let NodeKind::ScrollView(sv) = &node.kind else {
+        return 0;
+    };
+    let inner = node.rect.inner(sv.props.border, sv.props.padding);
+
+    if sv.axis.vertical_enabled() && sv.viewport_height > 0 {
+        let top = i32::from(inner.y) + i32::from(sv.show_scroll_indicators && sv.top_indicator);
+        let row = (sv.offset as i64 + i64::from(i32::from(item.y) - top - rows_since_layout(sv)))
+            .max(0) as usize;
+        let (total, viewport_h) = (sv.content_height as usize, sv.viewport_height as usize);
+        let window =
+            calc_scroll_view_window(sv.offset, total, viewport_h, sv.show_scroll_indicators);
+        let next = smart_list_offset(
+            sv.offset.saturating_add_signed(page).min(sv.max_offset),
+            row,
+            total,
+            window.visible_rows as u16,
+        );
+        let next = normalize_input_offset(
+            sv.offset,
+            next.min(sv.max_offset),
+            total,
+            viewport_h,
+            sv.show_scroll_indicators,
+        );
+        if next != sv.offset {
+            commit_offset(
+                tree,
+                node_id,
+                next,
+                ScrollMetrics {
+                    len: total,
+                    visible: window.visible_rows,
+                    max_offset: sv.max_offset,
+                },
+            );
+        }
+    }
+
+    let NodeKind::ScrollView(sv) = &mut tree.node_mut(node_id).kind else {
+        return 0;
+    };
+    if sv.axis.horizontal_enabled() && sv.h_max_offset > 0 && sv.viewport_width > 0 {
+        // `h_scroll_offset` keeps the offset of the last layout, which `item` was measured in.
+        let col = (i64::from(sv.h_scroll_offset) + i64::from(item.x) - i64::from(inner.x)).max(0)
+            as usize;
+        let next = sv
+            .h_offset
+            .clamp(col.saturating_sub(sv.viewport_width as usize - 1), col)
+            .min(sv.h_max_offset);
+        if next != sv.h_offset {
+            sv.h_offset = next;
+            sv.h_scroll_override = Some(next);
+            sv.h_scroll_handler_dirty = true;
+        }
+    }
+    rows_since_layout(sv)
+}
+
+/// Move the view to `next` as the user's own scroll, ending any scroll in progress.
+fn commit_offset(tree: &mut NodeTree, node_id: NodeId, next: usize, metrics: ScrollMetrics) {
+    let node = tree.node_mut(node_id);
+    let key = node.key.clone();
+    let NodeKind::ScrollView(sv) = &mut node.kind else {
+        return;
+    };
+    // Update node directly so layout-only re-reconcile picks up the change.
+    sv.smooth_scroll.cancel_at(next);
+    sv.cancelled_scroll_target = sv.scroll_target.clone();
+    sv.cancelled_reveal_target = sv.reveal_target;
+    sv.offset = next;
+    sv.scroll_override = Some(next);
+    sv.scroll_handler_dirty = true;
+    let (on_scroll, on_scroll_to) = (sv.on_scroll.clone(), sv.on_scroll_to.clone());
+    if let Some(key) = key {
+        tree.scroll_input_offset_by_key.insert(key, next);
+    }
+
+    if let Some(cb) = on_scroll_to {
+        cb.emit(next);
+    } else if let Some(cb) = on_scroll {
+        cb.emit(ScrollEvent {
+            offset: next,
+            metrics,
+            source_line: None,
+        });
+    }
+}
+
 /// Scroll for `key`, whatever the view's own key map: the ambient page fallback is its own opt-in.
 pub(crate) fn scroll_by_key(tree: &mut NodeTree, node_id: NodeId, key: &KeyEvent) -> bool {
     // Every key this handler consumes scrolls; command-modifier chords belong to the app.
@@ -137,16 +255,7 @@ pub(crate) fn scroll_by_key(tree: &mut NodeTree, node_id: NodeId, key: &KeyEvent
     }
 
     // ── Read phase (immutable borrow) ────────────────────────────────────
-    let (
-        next,
-        offset,
-        metrics,
-        on_scroll,
-        on_scroll_to,
-        scroll_keys,
-        has_cancel_target,
-        vertical_enabled,
-    ) = {
+    let (next, offset, metrics, scroll_keys, has_cancel_target, vertical_enabled) = {
         let node = tree.node(node_id);
         let NodeKind::ScrollView(sv) = &node.kind else {
             return false;
@@ -196,8 +305,6 @@ pub(crate) fn scroll_by_key(tree: &mut NodeTree, node_id: NodeId, key: &KeyEvent
                 next,
                 sv.offset,
                 metrics,
-                sv.on_scroll.clone(),
-                sv.on_scroll_to.clone(),
                 sv.scroll_keys,
                 sv.smooth_scroll.is_animating() || sv.scroll_target.is_some(),
                 sv.axis.vertical_enabled(),
@@ -220,8 +327,6 @@ pub(crate) fn scroll_by_key(tree: &mut NodeTree, node_id: NodeId, key: &KeyEvent
                 next,
                 sv.offset,
                 metrics,
-                sv.on_scroll.clone(),
-                sv.on_scroll_to.clone(),
                 sv.scroll_keys,
                 sv.smooth_scroll.is_animating() || sv.scroll_target.is_some(),
                 sv.axis.vertical_enabled(),
@@ -232,32 +337,7 @@ pub(crate) fn scroll_by_key(tree: &mut NodeTree, node_id: NodeId, key: &KeyEvent
 
     // ── Write phase (mutable borrow) ─────────────────────────────────────
     if next != offset {
-        // Update node directly so layout-only re-reconcile picks up the change.
-        let key = tree.node(node_id).key.clone();
-        {
-            let NodeKind::ScrollView(sv) = &mut tree.node_mut(node_id).kind else {
-                unreachable!();
-            };
-            sv.smooth_scroll.cancel_at(next);
-            sv.cancelled_scroll_target = sv.scroll_target.clone();
-            sv.cancelled_reveal_target = sv.reveal_target;
-            sv.offset = next;
-            sv.scroll_override = Some(next);
-            sv.scroll_handler_dirty = true;
-        }
-        if let Some(key) = key {
-            tree.scroll_input_offset_by_key.insert(key, next);
-        }
-
-        if let Some(cb) = on_scroll_to.as_ref() {
-            cb.emit(next);
-        } else if let Some(cb) = on_scroll.as_ref() {
-            cb.emit(ScrollEvent {
-                offset: next,
-                metrics,
-                source_line: None,
-            });
-        }
+        commit_offset(tree, node_id, next, metrics);
     } else if has_cancel_target {
         let NodeKind::ScrollView(sv) = &mut tree.node_mut(node_id).kind else {
             unreachable!();

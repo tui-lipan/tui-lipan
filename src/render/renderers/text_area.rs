@@ -90,7 +90,10 @@ fn visual_line_contains_cursor(lines: &[VisualLine<'_>], idx: usize, cursor: usi
         return true;
     }
     let next_starts_at_boundary = lines.get(idx + 1).is_some_and(|next| {
-        next.line_num == line.line_num && next.continuation && next.start == cursor
+        next.line_num == line.line_num
+            && next.continuation
+            && next.start == cursor
+            && !cache_shape_for_visual_line(next).is_wrap_padding()
     });
     cursor == line.end && !next_starts_at_boundary
 }
@@ -879,6 +882,7 @@ pub(crate) struct TextAreaInteractionRenderCtx<'a> {
     pub blink_visible: bool,
     pub disabled: bool,
     pub read_only: bool,
+    pub draws_caret: bool,
     pub caret: CursorPlacement<'a>,
 }
 
@@ -1005,6 +1009,7 @@ pub(crate) fn render_text_area(
         blink_visible,
         disabled,
         read_only,
+        draws_caret,
         caret,
     } = interaction;
     let TextAreaLayoutRenderCtx {
@@ -1812,7 +1817,7 @@ pub(crate) fn render_text_area(
     }
 
     // 4. Render Cursor
-    if (is_focused || show_static_caret) && !disabled && !read_only {
+    if (is_focused || show_static_caret) && !disabled && draws_caret {
         if is_focused && let (Some(feedback), Some(y)) = (pending_search_feedback, search_bar_y) {
             let prompt_width = inner.w;
             if prompt_width > 0 {
@@ -1884,6 +1889,11 @@ pub(crate) fn render_text_area(
                         } else {
                             full_cursor_x
                         };
+                        cursor_x = crate::widgets::text_area_caret_col(
+                            cursor_x as usize,
+                            content_rect_width as usize,
+                            read_only,
+                        ) as u16;
                         cursor_visual_line_idx = idx;
                         found = true;
                     }
@@ -1903,7 +1913,7 @@ pub(crate) fn render_text_area(
                 // Vim-style modal selections where the caret remains visible.
                 let has_selection = selection_range.map(|(s, e)| s != e).unwrap_or(false);
 
-                if (show_cursor_with_selection || blink_visible && !has_selection)
+                if (show_cursor_with_selection && !read_only || blink_visible && !has_selection)
                     && cx >= rrect.x as i16
                     && cx < (rrect.x as i32 + rrect.width as i32) as i16
                     && cy >= rrect.y as i16
@@ -2298,17 +2308,6 @@ fn render_text_area_node_inner(
         style_backdrop(vim_current_line_style),
         contrast_policy,
     );
-    let (effective_cursor, effective_anchor) = if ta.read_only && ta.on_change.is_none() {
-        state
-            .ctx
-            .read_only_selection
-            .and_then(|m| m.get(&node.id))
-            .map(|(c, a)| (*c, *a))
-            .unwrap_or((ta.cursor, ta.anchor))
-    } else {
-        (ta.cursor, ta.anchor)
-    };
-
     let parent_tracks = if !ta.border
         && ((ta.scrollbar && matches!(ta.scrollbar_variant, ScrollbarVariant::Integrated))
             || (ta.h_scrollbar && matches!(ta.h_scrollbar_variant, ScrollbarVariant::Integrated)))
@@ -2359,8 +2358,8 @@ fn render_text_area_node_inner(
         f,
         TextAreaContentRenderCtx {
             value: &ta.value,
-            cursor: effective_cursor,
-            anchor: effective_anchor,
+            cursor: ta.cursor,
+            anchor: ta.anchor,
             show_cursor_with_selection: ta.vim_motions,
             placeholder: ta.placeholder.as_deref(),
         },
@@ -2444,6 +2443,7 @@ fn render_text_area_node_inner(
                     ),
                 disabled: ta.disabled,
                 read_only: ta.read_only,
+                draws_caret: ta.draws_caret(),
                 caret: CursorPlacement::tracked(state.ctx.cursor_position, state.ctx.tree, node.id),
             },
             layout: TextAreaLayoutRenderCtx {
@@ -2784,6 +2784,11 @@ pub(crate) fn text_area_cursor_position(
                 } else {
                     full_cursor_x
                 };
+                cursor_x = crate::widgets::text_area_caret_col(
+                    cursor_x as usize,
+                    content_rect_width,
+                    read_only,
+                ) as u16;
                 cursor_visual_line_idx = idx;
                 found = true;
             }

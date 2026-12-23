@@ -65,6 +65,14 @@ fn commit_pan(tree: &mut NodeTree, node_id: NodeId, action: PanAction) -> bool {
     true
 }
 
+/// Whether [`handle_key`] would take `key`.
+pub(crate) fn takes_key(tree: &NodeTree, node_id: NodeId, key: &KeyEvent) -> bool {
+    let NodeKind::PanView(pan) = &tree.node(node_id).kind else {
+        return false;
+    };
+    pan_action_from_key(key, pan.keymap, pan.key_step).is_some()
+}
+
 pub(super) fn nearest(tree: &NodeTree, id: NodeId) -> Option<(NodeId, &PanViewNode)> {
     let mut parent = tree.node(id).parent;
     while let Some(ancestor) = parent {

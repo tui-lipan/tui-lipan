@@ -798,6 +798,9 @@ impl<C: Component> AppRunner<C> {
                         new_anchor,
                     );
                 }
+                if node.is_view_only() {
+                    node.hold_scroll();
+                }
             }
 
             self.sync_textarea_vim_external_selection(
@@ -833,10 +836,8 @@ impl<C: Component> AppRunner<C> {
                         vim_mode: None,
                     });
                 }
-            } else if change.read_only {
-                self.widgets
-                    .read_only_selection
-                    .insert(change.node_id, (new_cursor, new_anchor));
+            } else if let NodeKind::TextArea(node) = &self.core.tree.node(change.node_id).kind {
+                node.emit_view_caret();
             }
 
             self.animation.reset_blink();

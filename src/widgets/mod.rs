@@ -131,8 +131,8 @@ pub(crate) use terminal::{
     unoccluded_terminal_images,
 };
 pub(crate) use text_area::TextAreaGeometry;
-pub(crate) use text_area::text_area_cursor_reserve;
 pub(crate) use text_area::text_area_visual_line_for_cursor;
+pub(crate) use text_area::{text_area_caret_col, text_area_cursor_reserve};
 
 // Public re-exports.
 pub use crate::utils::matcher::{CaseMatching, Normalization};

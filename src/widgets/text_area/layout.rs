@@ -122,15 +122,26 @@ impl TextAreaVisualCache {
         self.entries.iter().find(|entry| entry.key == *key)
     }
 
+    /// The entry that drawing and mouse input use for `key`.
+    ///
+    /// A split diff pane is laid out in passes, and only the last one has the blank rows that
+    /// keep it level with its peer. `key` cannot name that pass once layout is over.
+    fn laid_out(&self, key: &TextAreaVisualKey) -> Option<&TextAreaVisualCacheEntry> {
+        self.entries
+            .last()
+            .filter(|entry| entry.key.matches_without_split_wrap(key))
+            .or_else(|| self.entry(key))
+    }
+
     pub(crate) fn get_lines(&self, key: &TextAreaVisualKey) -> Option<&[TextAreaVisualLine]> {
-        self.entry(key).map(|entry| entry.lines.as_ref())
+        self.laid_out(key).map(|entry| entry.lines.as_ref())
     }
 
     pub(crate) fn get_lines_cloned(
         &self,
         key: &TextAreaVisualKey,
     ) -> Option<Arc<[TextAreaVisualLine]>> {
-        self.entry(key).map(|entry| entry.lines.clone())
+        self.laid_out(key).map(|entry| entry.lines.clone())
     }
 
     fn get_caret_adjusted_entry(
@@ -337,6 +348,18 @@ impl TextAreaVisualKey {
         other.caret = None;
         key == other
     }
+
+    #[cfg_attr(not(feature = "diff-view"), allow(unused_mut))]
+    fn matches_without_split_wrap(&self, other: &Self) -> bool {
+        let mut other = other.clone();
+        #[cfg(feature = "diff-view")]
+        {
+            other.split_wrap_pane_widths = self.split_wrap_pane_widths;
+            other.split_wrap_scrollbar_cols = self.split_wrap_scrollbar_cols;
+            other.split_wrap_layout_pass = self.split_wrap_layout_pass;
+        }
+        *self == other
+    }
 }
 
 pub(crate) fn hash_text(value: &str) -> u64 {
@@ -363,6 +386,16 @@ pub(crate) fn logical_line_count(value: &str) -> usize {
         1
     } else {
         value.as_bytes().iter().filter(|&&b| b == b'\n').count() + 1
+    }
+}
+
+/// The column to draw the caret in. Read-only text reserves no cell past its longest line, so the
+/// caret after a full row sits on that row's last cell.
+pub(crate) fn text_area_caret_col(col: usize, content_width: usize, read_only: bool) -> usize {
+    if read_only {
+        col.min(content_width.saturating_sub(1))
+    } else {
+        col
     }
 }
 
@@ -503,7 +536,10 @@ pub(crate) fn text_area_visual_line_for_cursor(
     if cursor == line.end
         && !(cursor == line.start && line.continuation)
         && lines.get(idx + 1).is_some_and(|next| {
-            next.line_num == line.line_num && next.continuation && next.start == cursor
+            next.line_num == line.line_num
+                && next.continuation
+                && next.start == cursor
+                && !next.is_wrap_padding()
         })
     {
         return idx + 1;
@@ -529,6 +565,14 @@ pub(crate) struct TextAreaVisualLine {
     pub starts_with_virtual_text: bool,
     /// Whether inline virtual text anchored at `end` belongs to this row.
     pub ends_with_virtual_text: bool,
+}
+
+impl TextAreaVisualLine {
+    /// Whether this blank row only keeps a split diff pane level with its peer. The caret never
+    /// rests on one. An editable caret row past a full line starts at that line's width instead.
+    pub(crate) fn is_wrap_padding(&self) -> bool {
+        self.continuation && self.start == self.end && self.visual_start_col == 0
+    }
 }
 
 fn max_logical_line_width(prepared: &PreparedText) -> usize {

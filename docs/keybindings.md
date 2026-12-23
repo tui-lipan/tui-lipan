@@ -99,6 +99,9 @@ backward deletes (`backspace`, `delete_word_left`, `delete_to_line_start`) undo 
 In a Vim-enabled `TextArea` these actions apply in Insert mode. Normal and Visual modes keep their
 own commands.
 
+The movement and selection actions also move the caret of a focused
+[read-only `TextArea`](widgets/input.md#read-only-text), after `on_key` and app commands.
+
 A chord can run any movement, selection, editing, or history action on the focused `Input` or
 `TextArea`, for example `delete_to_line_start = ctrl-x u`. The key that completes the chord is never
 typed and never reaches `key_interceptor` or `on_key`. Besides these, chords also run `quit` and

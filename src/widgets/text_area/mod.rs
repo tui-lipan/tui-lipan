@@ -25,8 +25,8 @@ pub(crate) use decorations::{
 pub(crate) use layout::{
     TextAreaGeometry, TextAreaVisualCache, TextAreaVisualKeyArgs, TextAreaVisualLine,
     VirtualTextLayoutCtx, hash_peer_source_lines, layout_line_with_inline_virtual_text,
-    make_text_area_visual_key, text_area_auto_height_for_width, text_area_cursor_reserve,
-    text_area_pending_vim_search_row, text_area_total_gutter_width,
+    make_text_area_visual_key, text_area_auto_height_for_width, text_area_caret_col,
+    text_area_cursor_reserve, text_area_pending_vim_search_row, text_area_total_gutter_width,
     text_area_visual_line_for_cursor,
 };
 pub use layout::{measure_text_area, measure_text_area_constrained};
@@ -922,6 +922,9 @@ impl TextArea {
     /// This handler runs after clipboard shortcuts but before newline insertion,
     /// tab expansion, or regular text editing. If it returns `true`, the key is
     /// consumed and neither the editor nor `on_key` will fire.
+    ///
+    /// In read-only text it runs only for keys that would move the caret, after `on_key` and
+    /// app commands.
     pub fn key_interceptor(mut self, handler: KeyHandler) -> Self {
         self.key_interceptor = Some(handler);
         self
@@ -1042,7 +1045,9 @@ impl TextArea {
         self
     }
 
-    /// Set read-only mode. Allows mouse selection but blocks keyboard input.
+    /// Set read-only mode. The caret moves, selects and copies, but nothing changes the text.
+    ///
+    /// Component `on_key` handlers and app commands see navigation keys before the caret does.
     pub fn read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
         self
