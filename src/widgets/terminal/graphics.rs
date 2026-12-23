@@ -1934,14 +1934,15 @@ impl Placement {
         self.line.max(0) as usize
     }
 
-    /// Move the first remaining row to `line`. The lost rows stay lost: below line 0 there is
-    /// nowhere for them to hide, so there they are cut off the picture.
-    fn move_first_line(&mut self, line: usize, images: &HashMap<u32, (u32, u32)>) {
+    /// Move the first remaining row to `line`, which is negative if history dropped that row too.
+    /// The lost rows stay lost: below line 0 there is nowhere for them to hide, so there they are
+    /// cut off the picture.
+    fn move_first_line(&mut self, line: i64, images: &HashMap<u32, (u32, u32)>) {
         if line > 0 && self.lost_rows() > 0 {
             let image = images.get(&self.image_id).copied().unwrap_or_default();
             *self = self.without_lost_rows(image);
         }
-        self.line = line as i64 - i64::from(self.lost_rows());
+        self.line = line.saturating_sub(i64::from(self.lost_rows()));
     }
 
     /// The same picture as a placement of its remaining rows, for when the lost ones can no
@@ -2352,10 +2353,10 @@ impl TerminalGraphics {
             .collect()
     }
 
-    /// Move each placement to where its anchor cell went in a rewrap, by placement order, and
-    /// drop the ones whose anchor did not survive it. Only the primary screen is rewrapped, so
-    /// placements on the alternate one stay where they are.
-    pub(super) fn relocate_placements(&mut self, anchors: &[Option<(usize, u16)>]) {
+    /// Move each placement to where its anchor cell went in a rewrap, by placement order. Drop the
+    /// ones whose anchor went off the bottom, or so far off the top that no row is left. Only the
+    /// primary screen is rewrapped, so placements on the alternate one stay where they are.
+    pub(super) fn relocate_placements(&mut self, anchors: &[Option<(i64, u16)>]) {
         if self.placements.is_empty() {
             return;
         }
@@ -2372,7 +2373,7 @@ impl TerminalGraphics {
             };
             placement.move_first_line(line, &self.image_dimensions);
             placement.col = col;
-            true
+            placement.end_line() > 0
         });
         self.clear_composed_tiles();
     }
@@ -2442,7 +2443,7 @@ impl TerminalGraphics {
         for placement in self.placements.iter_mut() {
             if !placement.alt_screen {
                 let line = placement.first_line().saturating_add(prepended);
-                placement.move_first_line(line, &self.image_dimensions);
+                placement.move_first_line(line as i64, &self.image_dimensions);
                 shifted = true;
             }
         }
@@ -3553,10 +3554,25 @@ impl TerminalGraphics {
         Ok(())
     }
 
-    pub(super) fn has_replay_placements(&self, line: usize, alt_screen: bool) -> bool {
-        self.placements
-            .iter()
-            .any(|placement| placement.first_line() == line && placement.alt_screen == alt_screen)
+    pub(super) fn has_replay_placements(&self, line: usize, cols: u16, alt_screen: bool) -> bool {
+        self.replay_placements(line, cols, alt_screen)
+            .next()
+            .is_some()
+    }
+
+    /// The placements whose first line is `line`. One past the right edge is left out: the cursor
+    /// cannot go there, so the replay would draw it over the last column.
+    fn replay_placements(
+        &self,
+        line: usize,
+        cols: u16,
+        alt_screen: bool,
+    ) -> impl Iterator<Item = &Placement> {
+        self.placements.iter().filter(move |placement| {
+            placement.first_line() == line
+                && placement.col < cols
+                && placement.alt_screen == alt_screen
+        })
     }
 
     /// Recreate direct placements as the first line they cover is repainted into the replay stream.
@@ -3564,11 +3580,10 @@ impl TerminalGraphics {
         &self,
         writer: &mut W,
         line: usize,
+        cols: u16,
         alt_screen: bool,
     ) -> io::Result<()> {
-        for placement in self.placements.iter().filter(|placement| {
-            placement.first_line() == line && placement.alt_screen == alt_screen
-        }) {
+        for placement in self.replay_placements(line, cols, alt_screen) {
             let image = self.image_dimensions.get(&placement.image_id).copied();
             let placement = placement.without_lost_rows(image.unwrap_or_default());
             write!(
