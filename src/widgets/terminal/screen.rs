@@ -8541,6 +8541,17 @@ mod tests {
             assert_image_keeps_text(screens, &before, &image, "", (4, 20));
         }
 
+        /// Text that fills its rows exactly leaves no cell for an image right after it. Making one
+        /// would cost the oldest row.
+        #[test]
+        fn an_image_right_after_the_text_does_not_evict_it() {
+            for text in ["x".repeat(18), "\u{6f22}".repeat(9)] {
+                let screens = [screen(3, 20, 0), screen(3, 20, 0)];
+                let image = place(10, 20, "i=1,C=1");
+                assert_image_keeps_text(screens, &text, &image, "\x1b[1;1H", (3, 6));
+            }
+        }
+
         /// A prompt can start on the empty rest of a wrapped line. Erasing it for the shell to
         /// redraw must not leave a row behind because an image covers it.
         #[test]
