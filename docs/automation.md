@@ -92,6 +92,15 @@ keyboard pickup the source reports “Picked up” and the selected target repor
 an explicit semantic name. Drag payloads stay private. Actionable toast alerts
 expose Click for the lifetime of the action.
 
+Sliders, progress bars and number inputs report a `SemanticRange`. Its `value` is
+`None` while the control is empty, and `min` or `max` is `None` without that limit.
+A [number input](widgets/input.md#numberinput) is a `SpinButton`, `@spin-button` in
+scripts. Its `value` and `text` follow the draft, while `range.value` is the committed
+number. `Increment` and `Decrement` act like Up and Down: they stop at a limit and
+replace a draft that is not a number. They are offered while the control can be
+focused and edited. A sensitive or masked control has no range, and a masked
+number input stays a `TextBox`.
+
 A [field](widgets/input.md#field) names its control and passes on its error as
 `invalid` with a description. Both reach a single control inside a wrapper, such as
 a memo, theme provider or component. Date and time pickers are groups whose value is

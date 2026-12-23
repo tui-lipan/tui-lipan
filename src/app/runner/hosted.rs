@@ -2289,7 +2289,7 @@ mod tests {
             app.semantics()
                 .node(slider_id)
                 .and_then(|n| n.range)
-                .map(|r| r.value),
+                .and_then(|r| r.value),
             Some(30.0)
         );
         app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
@@ -2301,7 +2301,7 @@ mod tests {
             app.semantics()
                 .node(slider_id)
                 .and_then(|n| n.range)
-                .map(|r| r.value),
+                .and_then(|r| r.value),
             Some(75.0)
         );
 

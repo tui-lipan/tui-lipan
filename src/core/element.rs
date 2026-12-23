@@ -91,6 +91,7 @@ pub(crate) struct SemanticDetail {
     pub(crate) value: Option<Arc<str>>,
     pub(crate) description: Option<Arc<str>>,
     pub(crate) invalid: bool,
+    pub(crate) range: Option<crate::automation::SemanticRange>,
 }
 
 impl SemanticDetail {
@@ -102,6 +103,7 @@ impl SemanticDetail {
             value: pick(&self.value, &inner.value),
             description: pick(&self.description, &inner.description),
             invalid: self.invalid || inner.invalid,
+            range: self.range.or(inner.range),
         }
     }
 }
@@ -256,6 +258,11 @@ impl Element {
 
     pub(crate) fn semantic_description(self, description: impl Into<Arc<str>>) -> Self {
         self.with_semantic_detail(|detail| detail.description = Some(description.into()))
+    }
+
+    /// Mark a text field as numeric.
+    pub(crate) fn semantic_range(self, range: crate::automation::SemanticRange) -> Self {
+        self.with_semantic_detail(|detail| detail.range = Some(range))
     }
 
     /// Report a rejected value and describe why.

@@ -198,6 +198,11 @@ impl Node {
             && self.kind.is_focusable()
     }
 
+    /// Committed value, limits and step of a text field that edits a number.
+    pub(crate) fn numeric_range(&self) -> Option<crate::automation::SemanticRange> {
+        self.semantic_detail.as_ref()?.range
+    }
+
     /// Returns true if this node participates in Tab traversal.
     ///
     /// Disabled and inert widgets are excluded for the same reasons as [`Self::is_focusable`].

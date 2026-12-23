@@ -83,7 +83,7 @@ pub enum HostSemanticActionKind {
     SetTextValue(String),
     /// Replace the currently selected text in an editable input or text area.
     ReplaceSelectedText(String),
-    /// Set the numeric value of a slider or interactive progress indicator.
+    /// Set the numeric value of a slider, number input or interactive progress indicator.
     SetNumericValue(f64),
     /// Increment a numeric control by one step.
     Increment,

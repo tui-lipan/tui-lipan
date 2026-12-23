@@ -1959,6 +1959,9 @@ value. Up/Down adjust by one step and PageUp/PageDown by ten. Stepping starts
 from a finite draft, falling back to the accepted value or zero, and clamps
 to bounds before validation. An explicit commit outside the bounds fails.
 
+Screen readers get a spin button with the committed value, limits and step. See
+[Semantic tree](../automation.md#semantic-tree).
+
 | Prop | Type | Purpose |
 |------|------|---------|
 | `value` | `impl Into<Option<f64>>` | Constructor accepts a number or `None` for a blank initial draft |

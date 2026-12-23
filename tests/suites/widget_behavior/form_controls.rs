@@ -1,8 +1,15 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use tui_lipan::host::{
+    HostEvent, HostProfile, HostSemanticAction, HostSemanticActionKind, HostedApp, PixelSize,
+    PresentOutcome, Wait,
+};
 use tui_lipan::prelude::*;
 use tui_lipan::{
     AutomationOptions, AutomationSession, AutomationStep, CalendarLocale, DateRangeEvent,
-    FormState, Key, NumberInputEvent, NumberInputState, Selector, SemanticRole, StringValidator,
-    TestBackend, TimeOfDay, ValidationError, Validator, Weekday,
+    FormState, Key, NumberInputEvent, NumberInputState, Selector, SemanticAction, SemanticNode,
+    SemanticRole, StringValidator, TestBackend, TimeOfDay, ValidationError, Validator, Weekday,
 };
 
 fn failure(message: &'static str) -> ValidationError {
@@ -517,7 +524,7 @@ fn field_label_and_error_reach_every_control_beside_its_value() {
             NumberInput::new(4.0)
                 .on_change(Callback::new(|_| {}))
                 .into(),
-            SemanticRole::TextBox,
+            SemanticRole::SpinButton,
             "4",
         ),
         (
@@ -664,7 +671,7 @@ fn a_rejected_number_is_announced_as_invalid_until_cancelled() {
         let tree = &app.snapshot().semantics;
         let node = tree
             .nodes()
-            .find(|n| n.role == SemanticRole::TextBox && n.name.as_deref() == Some("Rate"))
+            .find(|n| n.role == SemanticRole::SpinButton && n.name.as_deref() == Some("Rate"))
             .unwrap();
         (node.invalid, node.description.clone())
     };
@@ -675,4 +682,191 @@ fn a_rejected_number_is_announced_as_invalid_until_cancelled() {
         (true, Some("Enter a number in range".into()))
     );
     assert_eq!(rate("key:esc"), (false, None));
+}
+
+fn number_node(control: impl Into<Element>) -> SemanticNode {
+    let control = control.into();
+    let app = AutomationSession::new(
+        tui_lipan::Mockup::new(move || Field::new("Rate").child(control.clone()).into()),
+        AutomationOptions::default().viewport(30, 4),
+    )
+    .unwrap();
+    let tree = &app.snapshot().semantics;
+    tree.nodes().find(|n| n.value.is_some()).unwrap().clone()
+}
+
+#[test]
+fn a_number_input_reports_its_committed_value_limits_and_step() {
+    let number = |value: Option<f64>| {
+        NumberInput::new(value)
+            .step(0.5)
+            .on_change(Callback::new(|_| {}))
+    };
+    let cases = [
+        (
+            number(Some(4.0)).min(0.0).max(10.0).draft("99"),
+            [Some(4.0), Some(0.0), Some(10.0), Some(0.5)],
+        ),
+        (
+            number(Some(4.0)).min(0.0),
+            [Some(4.0), Some(0.0), None, Some(0.5)],
+        ),
+        (
+            number(Some(4.0)).max(10.0),
+            [Some(4.0), None, Some(10.0), Some(0.5)],
+        ),
+        (number(Some(4.0)), [Some(4.0), None, None, Some(0.5)]),
+        (
+            number(None).min(0.0).max(10.0),
+            [None, Some(0.0), Some(10.0), Some(0.5)],
+        ),
+        // No value satisfies these limits, so there is nothing to step between.
+        (
+            number(Some(4.0)).min(10.0).max(0.0),
+            [Some(4.0), None, None, None],
+        ),
+    ];
+    for (input, expected) in cases {
+        let node = number_node(input);
+        assert_eq!(node.role, SemanticRole::SpinButton);
+        let range = node.range.unwrap();
+        assert_eq!([range.value, range.min, range.max, range.step], expected);
+        for step in [SemanticAction::Increment, SemanticAction::Decrement] {
+            assert_eq!(node.actions.contains(&step), expected[3].is_some());
+        }
+    }
+
+    let bounded = || number(Some(4.0)).min(0.0).max(10.0);
+    let sensitive = number_node(Element::from(bounded()).sensitive_value(true));
+    let masked = number_node(bounded().input(Input::new("").mask(Some('*'))));
+    for (node, role) in [
+        (&sensitive, SemanticRole::SpinButton),
+        (&masked, SemanticRole::TextBox),
+    ] {
+        assert_eq!((node.role, node.range), (role, None));
+        assert_eq!(node.value.as_ref().unwrap().text, None);
+    }
+
+    for inert in [
+        NumberInput::new(4.0),
+        bounded().input(Input::new("").read_only(true)),
+        bounded().disabled(true),
+        bounded().focusable(false),
+    ] {
+        let node = number_node(inert);
+        assert!(node.range.is_some());
+        assert!(!node.actions.contains(&SemanticAction::Increment));
+        assert!(!node.actions.contains(&SemanticAction::Decrement));
+    }
+}
+
+struct Stepper {
+    draft: &'static str,
+    log: Rc<RefCell<Vec<String>>>,
+}
+
+impl Component for Stepper {
+    type Message = NumberInputEvent;
+    type Properties = ();
+    type State = NumberInputState;
+
+    fn create_state(&self, _: &()) -> NumberInputState {
+        NumberInputState::new(4.0)
+    }
+    fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+        ctx.request_focus("number");
+        Update::none()
+    }
+    fn update(&mut self, event: NumberInputEvent, ctx: &mut Context<Self>) -> Update {
+        self.log.borrow_mut().push(format!("{event:?}"));
+        ctx.state.apply(&event);
+        Update::render()
+    }
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let mut number = NumberInput::bound(&ctx.state);
+        if self.log.borrow().is_empty() {
+            number = number.draft(self.draft);
+        }
+        number
+            .max(5.0)
+            .on_change(ctx.link().callback(|event| event))
+            .key("number")
+    }
+}
+
+/// The events one host request produces, and the control afterwards.
+fn number_events(
+    draft: &'static str,
+    request: impl FnOnce(&SemanticNode) -> HostEvent,
+) -> (Vec<String>, SemanticNode) {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let cell = PixelSize {
+        width: 10,
+        height: 20,
+    };
+    let stepper = Stepper {
+        draft,
+        log: log.clone(),
+    };
+    let mut app =
+        HostedApp::new(App::new(), stepper, (), HostProfile::new(20, 3, cell), ()).unwrap();
+    let pump = |app: &mut HostedApp<Stepper>| {
+        while app.advance().unwrap() == Wait::Now {
+            if let Some(frame) = app.frame().unwrap() {
+                let generation = frame.generation;
+                app.presented(generation, PresentOutcome::Presented);
+            }
+        }
+    };
+    let control = |app: &HostedApp<Stepper>| {
+        let tree = app.semantics();
+        tree.nodes()
+            .find(|n| n.role == SemanticRole::SpinButton)
+            .unwrap()
+            .clone()
+    };
+    pump(&mut app);
+    let node = control(&app);
+    app.dispatch(request(&node));
+    pump(&mut app);
+    let node = control(&app);
+    let events = log.borrow().clone();
+    (events, node)
+}
+
+#[test]
+fn stepping_a_number_through_its_semantics_matches_the_arrow_keys() {
+    // Inside the limits, at one, past one, and with text that is not a number.
+    for draft in ["3", "5", "9", "abc"] {
+        for (key, action) in [
+            (KeyCode::Up, HostSemanticActionKind::Increment),
+            (KeyCode::Down, HostSemanticActionKind::Decrement),
+        ] {
+            let pressed =
+                number_events(draft, |_| HostEvent::Key(KeyEvent::new(key, KeyMods::NONE)));
+            let stepped = number_events(draft, |node| {
+                HostEvent::SemanticAction(HostSemanticAction::new(node.id, action))
+            });
+            assert_eq!(pressed.0.len(), 1, "{draft} {key:?}");
+            assert_eq!(pressed.0, stepped.0);
+        }
+    }
+}
+
+#[test]
+fn a_number_input_accepts_text_and_numbers_from_assistive_technology() {
+    let after = |action| {
+        let (events, node) = number_events("4", |node| {
+            HostEvent::SemanticAction(HostSemanticAction::new(node.id, action))
+        });
+        assert_eq!(events.len(), 1);
+        let text = node.value.unwrap().text.unwrap();
+        (text, node.range.unwrap().value, node.invalid)
+    };
+    // Text stays a draft, as when typing. A number is committed, as with Enter.
+    let text = HostSemanticActionKind::SetTextValue("2".into());
+    assert_eq!(after(text), ("2".into(), Some(4.0), false));
+    let number = HostSemanticActionKind::SetNumericValue;
+    assert_eq!(after(number(2.5)), ("2.5".into(), Some(2.5), false));
+    assert_eq!(after(number(9.0)), ("9".into(), Some(4.0), true));
 }

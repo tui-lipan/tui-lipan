@@ -12,10 +12,10 @@ Quick reference for all public enums and types used in widget props and API call
 |------|--------------------|
 | `McpDecision` | `Allow`, `Deny` (default), `RequireApproval` for one [MCP action](automation.md#live-mcp) on Unix with `mcp` |
 | `ClockMode` | `Realtime`, `Controlled` (default) |
-| `SemanticRole` | Stable roles such as `Button`, `TextBox`, `Dialog`, `List`, `Tree`, and `Terminal` |
+| `SemanticRole` | Stable roles such as `Button`, `TextBox`, `SpinButton`, `Dialog`, `List`, `Tree`, and `Terminal` |
 | `SemanticChecked` | `False`, `True`, `Mixed` |
 | `UiWidgetKind::CustomWidget` | Snapshot kind of a [custom leaf](widgets/custom.md) |
-| `SemanticAction` | `Click`, `Focus`, `SetValue`, `Toggle`, `Scroll`, `Drag`, `Expand`, `Collapse` |
+| `SemanticAction` | `Click`, `Focus`, `SetValue`, `Toggle`, `Scroll`, `Drag`, `Expand`, `Collapse`, `Increment`, `Decrement`, `SetTextSelection` |
 | `ValueSensitivity` | `Public`, `Sensitive`, `Masked` |
 | `Selector` | Explicit `Id`, `Role`, `TextContains`, or unstable `Point` strategy |
 | `WaitCondition` | `Exists`, `Missing`, `InView`, `Focused`, `Enabled`, `Selected`, `ValueEquals`, `TextContains`, `Count` |
