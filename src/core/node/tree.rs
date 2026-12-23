@@ -1619,6 +1619,30 @@ impl NodeTree {
         }
     }
 
+    /// Apply what was declared on a wrapper that has no node of its own to its child's node.
+    pub(crate) fn inherit_semantics(&mut self, id: NodeId, el: &crate::core::element::Element) {
+        let node = self.node_mut(id);
+        if el.automation_id.is_some() {
+            node.automation_id = el.automation_id.clone();
+        }
+        if el.semantic_name.is_some() {
+            node.semantic_name = el.semantic_name.clone();
+        }
+        if let Some(outer) = &el.semantic_detail {
+            node.semantic_detail = Some(match &node.semantic_detail {
+                Some(inner) => std::rc::Rc::new(outer.or(inner)),
+                None => outer.clone(),
+            });
+        }
+        node.semantic_role = el.semantic_role.or(node.semantic_role);
+        node.semantic_selected = el.semantic_selected.or(node.semantic_selected);
+        node.semantic_expanded = el.semantic_expanded.or(node.semantic_expanded);
+        node.semantic_level = el.semantic_level.or(node.semantic_level);
+        node.semantic_live = el.semantic_live.or(node.semantic_live);
+        node.semantic_hidden |= el.semantic_hidden;
+        node.semantic_value_sensitive |= el.semantic_value_sensitive;
+    }
+
     pub(crate) fn inherit_pointer_shape(
         &mut self,
         id: NodeId,

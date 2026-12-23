@@ -81,7 +81,8 @@ an explicit semantic name. Drag payloads stay private. Actionable toast alerts
 expose Click for the lifetime of the action.
 
 A [field](widgets/input.md#field) names its control and passes on its error as
-`invalid` with a description. Date and time pickers are groups whose value is
+`invalid` with a description. Both reach a single control inside a wrapper, such as
+a memo, theme provider or component. Date and time pickers are groups whose value is
 the current date, range or time. Radio options, like list rows, keep the option
 label as the name and its details as the description.
 

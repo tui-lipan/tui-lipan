@@ -254,9 +254,8 @@ impl From<Field> for Element {
             if let Some(key) = field.key {
                 control = control.key(key);
             }
-            if control.semantic_name.is_none() {
-                control = control.semantic_name(name.clone());
-            }
+            // A name the app sets wins, even inside a wrapper such as a memo.
+            control = control.semantic_default_name(name.clone());
             if let Some(message) = &field.error {
                 control = control.semantic_error(message.clone());
             }

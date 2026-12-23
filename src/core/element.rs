@@ -95,7 +95,7 @@ pub(crate) struct SemanticDetail {
 
 impl SemanticDetail {
     /// Fill the gaps in what a component declared with what its root supplies.
-    fn or(&self, inner: &Self) -> Self {
+    pub(crate) fn or(&self, inner: &Self) -> Self {
         let pick = |a: &Option<Arc<str>>, b: &Option<Arc<str>>| a.as_ref().or(b.as_ref()).cloned();
         Self {
             name: pick(&self.name, &inner.name),

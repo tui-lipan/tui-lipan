@@ -812,7 +812,7 @@ fn project_node(
     let in_view = clipped_bounds.w > 0 && clipped_bounds.h > 0;
     let actionable = enabled && in_view && !actions.is_empty();
 
-    Some(SemanticNode {
+    let mut projected = SemanticNode {
         table: match &node.kind {
             NodeKind::Table(t) => Some(Box::new(SemanticTable::for_table(t))),
             _ => None,
@@ -845,7 +845,9 @@ fn project_node(
         children,
         overlay_order,
         runtime_node,
-    })
+    };
+    label_wrapped_control(tree, node, &mut projected);
+    Some(projected)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -879,6 +881,83 @@ fn project_children(
             )
         })
         .collect()
+}
+
+/// Move a label and error declared on a wrapper to the one control inside it, which is what takes
+/// focus and gets announced. A wrapper around several controls keeps them as a group.
+fn label_wrapped_control(tree: &NodeTree, wrapper: &Node, node: &mut SemanticNode) {
+    let Some(detail) = wrapper.semantic_detail.as_deref() else {
+        return;
+    };
+    if detail.value.is_some()
+        || wrapper.semantic_role.is_some()
+        || node.role != SemanticRole::Group
+        || !holds_one_child(tree, wrapper, node)
+        || takes_input(wrapper)
+    {
+        return;
+    }
+    let mut control = &mut node.children[0];
+    while wraps_one_control(tree, control) {
+        control = &mut control.children[0];
+    }
+    let Some(owner) = control.runtime_node.filter(|id| tree.is_valid(*id)) else {
+        return;
+    };
+    let owner = tree.node(owner);
+    if control.enabled && !owner.is_focusable() && control.role != SemanticRole::ComboBox {
+        return;
+    }
+    if wrapper.semantic_name.is_none()
+        && let Some(name) = &detail.name
+    {
+        node.name = None;
+        if owner.semantic_name.is_none() {
+            control.name = Some(name.to_string());
+        }
+    }
+    if let Some(text) = &detail.description {
+        node.description = None;
+        control.description = Some(join_descriptions(text, control.description.as_deref()));
+    }
+    control.invalid |= detail.invalid;
+    node.invalid = false;
+}
+
+fn join_descriptions(first: &str, second: Option<&str>) -> String {
+    match second {
+        Some(second) if first.ends_with(['.', '!', '?']) => format!("{first} {second}"),
+        Some(second) => format!("{first}. {second}"),
+        None => first.to_owned(),
+    }
+}
+
+fn takes_input(node: &Node) -> bool {
+    node.is_focusable() || supports_semantic_click(node)
+}
+
+/// Whether the first child is the only one a node lays out. The other child of a popover is the
+/// overlay it opens.
+fn holds_one_child(tree: &NodeTree, runtime: &Node, node: &SemanticNode) -> bool {
+    match &runtime.kind {
+        NodeKind::Popover(popup) => {
+            !node.children.is_empty() && !tree.node(*popup.trigger).semantic_hidden
+        }
+        _ => node.children.len() == 1,
+    }
+}
+
+/// Whether a node only lays out one child: no name, input or state of its own.
+fn wraps_one_control(tree: &NodeTree, node: &SemanticNode) -> bool {
+    let Some(id) = node.runtime_node.filter(|id| tree.is_valid(*id)) else {
+        return false;
+    };
+    let runtime = tree.node(id);
+    holds_one_child(tree, runtime, node)
+        && matches!(node.role, SemanticRole::Group | SemanticRole::Generic)
+        && node.name.is_none()
+        && node.expanded.is_none()
+        && !takes_input(runtime)
 }
 
 fn resolve_semantic_actions(
