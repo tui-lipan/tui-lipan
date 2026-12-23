@@ -16,7 +16,7 @@ The framework now offers fitting single spans to
 The renderer checks the complete string and the available columns before
 consuming a pending row. It accepts printable ASCII and selected independent
 two-column CJK letters. Combining marks and emoji sequences have a
-[separate path](#emoji-and-accents). Controls, overlays and wrapping still have
+[separate path](#emoji-and-accents). Controls and wrapping still have
 the general layout path.
 
 For each eligible row the grid retains one string and a column count.
@@ -127,7 +127,7 @@ python3 docs/rendering/data/mixed-width/aggregate.py
 ```
 
 Alternate which binary runs first across four process pairs. Each row
-process rotates the 34 cases nine times. Each batch warms up 32 frames
+process rotates the 36 cases nine times. Each batch warms up 32 frames
 then measures 512 from clock advance and key dispatch through hosted
 acknowledgement. Verification checks text, widths, style and damage
 separately. Set `RENDER_ROWS_CASE=mixed,mixed_static` for a short run.
