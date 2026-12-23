@@ -1,0 +1,22 @@
+# lipan-cli
+
+Start, check and explore [tui-lipan](https://github.com/tui-lipan/tui-lipan) apps
+from the terminal. The package installs a command named `lipan`.
+
+```sh
+cargo install lipan-cli
+lipan new my-counter
+cd my-counter
+lipan run
+```
+
+| Command | Effect |
+| --- | --- |
+| `lipan new <directory>` | Create a counter app that depends on the current tui-lipan series. An existing directory is left alone. |
+| `lipan playground` | Try six live widget examples and see their builder code. Press `/` to search the bundled widget reference offline. |
+| `lipan doctor` | Report the Rust tools, terminal streams and color settings. |
+| `lipan check`, `lipan run` | Invoke Cargo in the current directory. Use them only in projects you trust. |
+
+`lipan-cli` needs Rust 1.96 or newer and shares its version with tui-lipan. The
+[quick start](https://docs.tui-lipan.dev/quick-start) continues from the
+generated app.

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+#
+# Publish workspace crates to crates.io in the given order:
+#
+#     scripts/publish-crates VERSION CRATE...
+#
+# Waits for each version to reach the index before starting the next crate, since
+# later crates depend on earlier ones. Versions that are already published are
+# skipped, so a release that stopped halfway can be run again.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+version=$1
+shift
+
+agent="tui-lipan-release-workflow (https://github.com/tui-lipan/tui-lipan)"
+fetch=(curl --silent --show-error --retry 3 --connect-timeout 10 --max-time 30 --user-agent "$agent")
+
+wait_for_index() {
+    local crate=$1 attempt
+    for attempt in {1..30}; do
+        if "${fetch[@]}" --fail "https://index.crates.io/${crate:0:2}/${crate:2:2}/$crate" \
+            | grep --fixed-strings "\"vers\":\"$version\"" >/dev/null; then
+            return 0
+        fi
+        echo "Waiting for $crate $version (attempt $attempt/30)"
+        sleep 10
+    done
+    echo "$crate $version did not appear in the crates.io index" >&2
+    return 1
+}
+
+for crate in "$@"; do
+    status=$("${fetch[@]}" --output /dev/null --write-out '%{http_code}' \
+        "https://crates.io/api/v1/crates/$crate/$version")
+    case "$status" in
+        200) echo "$crate $version is already published" ;;
+        404) cargo publish -p "$crate" ;;
+        *)
+            echo "crates.io returned HTTP $status for $crate $version" >&2
+            exit 1
+            ;;
+    esac
+    wait_for_index "$crate"
+done

@@ -15,11 +15,10 @@ cargo add tui-lipan
 
 ## Try the CLI
 
-From the repository root, run `cargo run -p lipan-cli -- playground` or
-install the command locally.
+Install the `lipan` command to explore widgets and start projects.
 
 ```bash
-cargo install --path crates/lipan-cli
+cargo install lipan-cli
 lipan doctor
 lipan playground
 lipan new my-counter

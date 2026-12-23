@@ -3,17 +3,24 @@
 use crate::playground::{Message, Playground};
 use tui_lipan::prelude::*;
 
+/// `build.rs` sets the directory: the packaged copy, or `docs/widgets` in a checkout.
+macro_rules! widget_guide {
+    ($file:literal) => {
+        include_str!(concat!(env!("LIPAN_WIDGET_GUIDES"), "/", $file))
+    };
+}
+
 const GUIDES: &[&str] = &[
-    include_str!("../../../docs/widgets/index.md"),
-    include_str!("../../../docs/widgets/layout.md"),
-    include_str!("../../../docs/widgets/data.md"),
-    include_str!("../../../docs/widgets/display.md"),
-    include_str!("../../../docs/widgets/input.md"),
-    include_str!("../../../docs/widgets/feedback.md"),
-    include_str!("../../../docs/widgets/tabs.md"),
-    include_str!("../../../docs/widgets/overlays.md"),
-    include_str!("../../../docs/widgets/diagrams.md"),
-    include_str!("../../../docs/widgets/terminal.md"),
+    widget_guide!("index.md"),
+    widget_guide!("layout.md"),
+    widget_guide!("data.md"),
+    widget_guide!("display.md"),
+    widget_guide!("input.md"),
+    widget_guide!("feedback.md"),
+    widget_guide!("tabs.md"),
+    widget_guide!("overlays.md"),
+    widget_guide!("diagrams.md"),
+    widget_guide!("terminal.md"),
 ];
 
 #[derive(Default)]
@@ -29,7 +36,7 @@ fn topics() -> impl Iterator<Item = SearchItem<&'static str>> {
         .iter()
         .flat_map(|guide| guide.split("\n## ").skip(1))
         .chain(std::iter::once(
-            include_str!("../../../docs/widgets/custom.md").trim_start_matches("# "),
+            widget_guide!("custom.md").trim_start_matches("# "),
         ))
         .filter_map(|section| {
             let (title, _) = section.split_once('\n')?;

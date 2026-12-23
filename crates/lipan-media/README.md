@@ -6,7 +6,7 @@ API. Adding a normal dependency on `tui-lipan` alone leaves media disabled.
 
 ## Try it
 
-Run from the framework checkout. The gradient example needs no external programs.
+Run from a [framework](https://github.com/tui-lipan/tui-lipan) checkout. The gradient example needs no external programs.
 
 ```sh
 cargo run -p lipan-media --example frame
@@ -28,13 +28,12 @@ file the example gives the primary soundtrack 60% and the second 40%.
 
 ## Use in a component
 
-Add the following to the dependencies of an app in this workspace, adjusting
-paths for its location.
-
-```toml
-tui-lipan = { path = "../.." }
-lipan-media = { path = "../lipan-media" }
+```sh
+cargo add tui-lipan lipan-media
 ```
+
+`lipan-media` shares its version with tui-lipan. Keep both on the same release
+series, since the views convert into that series' `Element`.
 
 ```rust
 use lipan_media::{VideoFrame, VideoView};

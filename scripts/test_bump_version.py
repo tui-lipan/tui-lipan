@@ -1,4 +1,5 @@
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from scripts.bump_version import (
     bump_companion_manifest,
     bump_macro_manifest,
     bump_root_manifest,
+    companion_manifests,
+    package_version,
     parse_version,
     path_dependencies,
 )
@@ -76,20 +79,33 @@ class ManifestRewriteTests(unittest.TestCase):
 
 
 class CompanionTests(unittest.TestCase):
-    def test_requirements_follow_the_release_at_their_precision(self):
+    def test_companions_share_the_framework_version(self):
         text = (
-            'tui-lipan = { path = "../..", version = "0.55", default-features = false }\n'
+            '[package]\nname = "lipan-media"\nversion = "0.55.0"\n'
+            '[dependencies]\n'
+            'tui-lipan = { path = "../..", version = "0.55.0", default-features = false }\n'
+            'png = { version = "0.55.0" }\n'
+            '[target.\'cfg(unix)\'.dependencies]\n'
             'tui-lipan = { path = "../..", version = "0.55.0", features = ["image"] }\n'
-            'tui-lipan-macro = { path = "../tui-lipan-macro", version = "0.55" }\n'
-            'tui-lipan = { path = "../.." }\n'
         )
         self.assertEqual(
-            bump_companion_manifest(text, "0.56.0"),
-            'tui-lipan = { path = "../..", version = "0.56", default-features = false }\n'
-            'tui-lipan = { path = "../..", version = "0.56.0", features = ["image"] }\n'
-            'tui-lipan-macro = { path = "../tui-lipan-macro", version = "0.55" }\n'
-            'tui-lipan = { path = "../.." }\n',
+            bump_companion_manifest(text, "0.56.1"),
+            text.replace("0.55.0", "0.56.1").replace('png = { version = "0.56.1"', 'png = { version = "0.55.0"'),
         )
+
+    def test_publishable_crates_are_the_companions(self):
+        # A companion without a framework version would be skipped by the bump, and Cargo
+        # refuses to publish it.
+        publishable = {
+            manifest
+            for manifest in (ROOT_MANIFEST.parent / "crates").glob("*/Cargo.toml")
+            if manifest != MACRO_MANIFEST
+            and tomllib.loads(manifest.read_text("utf-8"))["package"].get("publish", True)
+        }
+        self.assertEqual(set(companion_manifests()), publishable)
+        for manifest in publishable:
+            with self.subTest(manifest=manifest):
+                self.assertEqual(package_version(manifest), package_version(ROOT_MANIFEST))
 
     def test_path_dependencies_name_published_crates_by_package(self):
         with tempfile.TemporaryDirectory() as tmp:

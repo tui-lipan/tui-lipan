@@ -6,13 +6,14 @@
     python3 scripts/bump_version.py 0.12.2 --dry-run  # show what would change
 
 Rewrites the `tui-lipan` and `tui-lipan-macro` package versions, the root
-`tui-lipan-macro` dependency and any `tui-lipan` version requirement in the
-companion crates under `crates/`, then runs `check-install-snippets.py --fix` so a
+`tui-lipan-macro` dependency, and the version and `tui-lipan` requirement of each
+published companion crate under `crates/`, then runs `check-install-snippets.py --fix` so a
 series bump (0.12 -> 0.13) also updates the documented install snippets, and
 finishes with `cargo check --workspace`. Before it writes anything, it asks
 crates.io whether every path dependency tui-lipan publishes with is already
-there. The release workflow publishes only tui-lipan-macro
-and tui-lipan, so a missing one would stop the release halfway.
+there, and whether each companion's name is registered. The release workflow
+publishes neither a path dependency nor a new name, so a missing one would stop
+the release halfway.
 
     python3 scripts/bump_version.py --check-published   # that check alone
 
@@ -48,9 +49,10 @@ MACRO_DEPENDENCY_RE = re.compile(
     r'^(tui-lipan-macro\s*=\s*\{[^}\n]*\bversion\s*=\s*)"[^"]*"', re.MULTILINE
 )
 
-# A companion crate's path dependency on the framework, when it names a version.
+# A companion crate's path dependency on the framework. Published companions name a
+# version, which Cargo requires. lipan-bridge is unpublished and leaves it out.
 FRAMEWORK_DEPENDENCY_RE = re.compile(
-    r'^(tui-lipan\s*=\s*\{[^}\n]*\bversion\s*=\s*)"([^"]*)"', re.MULTILINE
+    r'^(tui-lipan\s*=\s*\{[^}\n]*\bversion\s*=\s*)"[^"]*"', re.MULTILINE
 )
 
 
@@ -92,18 +94,12 @@ def bump_macro_manifest(text: str, version: str) -> str:
 
 
 def bump_companion_manifest(text: str, version: str) -> str:
-    """Point `tui-lipan` requirements at the new release, keeping their precision.
+    """Move a companion to the new release along with its `tui-lipan` requirement.
 
-    Before 1.0 a caret requirement such as "0.55" stops at the next minor
-    version, so every series bump has to move it or the workspace stops
-    resolving.
+    Companions expose framework types, so they share the framework's version.
     """
-
-    def requirement(match: re.Match[str]) -> str:
-        parts = len(match.group(2).split("."))
-        return f'{match.group(1)}"{".".join(version.split(".")[:parts])}"'
-
-    return FRAMEWORK_DEPENDENCY_RE.sub(requirement, text)
+    text = replace_once(PACKAGE_VERSION_RE, text, version, "companion package version")
+    return FRAMEWORK_DEPENDENCY_RE.sub(rf'\g<1>"{version}"', text)
 
 
 def companion_manifests() -> list[Path]:
@@ -137,18 +133,20 @@ def path_dependencies(manifest: Path) -> list[tuple[str, str]]:
     return sorted(found.items())
 
 
-def published(name: str, version: str) -> bool:
+def published(name: str, version: str | None = None) -> bool:
+    """Whether crates.io has this version, or any version when none is given."""
+    path = f"{name}/{version}" if version else name
     request = urllib.request.Request(
-        f"https://crates.io/api/v1/crates/{name}/{version}",
+        f"https://crates.io/api/v1/crates/{path}",
         headers={"User-Agent": "tui-lipan-release-check (https://github.com/tui-lipan/tui-lipan)"},
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return json.load(response).get("version", {}).get("num") == version
+            return not version or json.load(response).get("version", {}).get("num") == version
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return False
-        raise BumpError(f"crates.io returned HTTP {error.code} for {name} {version}") from error
+        raise BumpError(f"crates.io returned HTTP {error.code} for {path}") from error
     except urllib.error.URLError as error:
         raise BumpError(f"could not reach crates.io: {error.reason}") from error
 
@@ -163,6 +161,16 @@ def check_published() -> None:
         raise BumpError(
             "publish these to crates.io before releasing, or tui-lipan cannot publish: "
             + ", ".join(missing)
+        )
+    unregistered = [
+        manifest.parent.name
+        for manifest in companion_manifests()
+        if not published(manifest.parent.name)
+    ]
+    if unregistered:
+        raise BumpError(
+            "publish these once by hand and set up Trusted Publishing for them, "
+            "or the release cannot publish them: " + ", ".join(unregistered)
         )
 
 
@@ -196,7 +204,7 @@ def main() -> int:
     parser.add_argument(
         "--check-published",
         action="store_true",
-        help="only check that tui-lipan's path dependencies are on crates.io",
+        help="only check that crates.io has the path dependencies and companion names",
     )
     parser.add_argument(
         "--commit",
@@ -213,7 +221,7 @@ def main() -> int:
     try:
         if args.check_published:
             check_published()
-            print("every path dependency of tui-lipan is on crates.io")
+            print("crates.io has every path dependency and companion name")
             return 0
         new = parse_version(args.version)
         current_version = package_version(ROOT_MANIFEST)
@@ -238,7 +246,7 @@ def main() -> int:
 
         print(f"{current_version} -> {args.version}", flush=True)
         for manifest in companions:
-            print(f"{manifest.relative_to(ROOT)}: tui-lipan requirement", flush=True)
+            print(f"{manifest.relative_to(ROOT)}: version and tui-lipan requirement", flush=True)
         check_published()
         if args.dry_run:
             return 0

@@ -201,6 +201,28 @@ jobs:
       - name: Run example tests
         run: cargo test --examples --all-features
 
+  # Builds each published crate from its package, outside the workspace. Catches files and
+  # dependency versions that only a checkout has, before a release tag does.
+  package:
+    needs: changes
+    if: *run_rust
+    name: Package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build the packages
+        run: cargo package --workspace --exclude lipan-bridge
+
   test-macos-media:
     needs: changes
     if: *run_rust

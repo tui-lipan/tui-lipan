@@ -249,7 +249,7 @@ More: [`docs/testing.md`](docs/testing.md) · [`docs/automation.md`](docs/automa
 
 ## Tools and extensions
 
-Run `cargo run -p lipan-cli -- playground` from the repository to try six live
+Run `cargo install lipan-cli`, then `lipan playground` to try six live
 examples. Change a value to see the builder code update, or press `/` to
 search the bundled guides. The [CLI](docs/quick-start.md) also scaffolds,
 checks and runs apps.
@@ -258,8 +258,8 @@ checks and runs apps.
   [named slots](docs/components.md#plugin-slots).
 - Connect an agent to [approved live actions](docs/automation.md#live-mcp)
   or serve an app through [OpenSSH](docs/hosting.md#openssh-forced-command).
-- Play [local video and audio](crates/lipan-media/README.md) or explore
-  sprites and maps in [Night Ferry](crates/lipan-game/README.md).
+- Add [lipan-media](crates/lipan-media/README.md) to play local video and audio,
+  or [lipan-game](crates/lipan-game/README.md) for sprites, tile maps and collision.
 
 ## Widgets
 
