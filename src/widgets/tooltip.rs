@@ -11,6 +11,7 @@ use crate::core::component::{Component, Context, Update};
 use crate::core::element::{Element, IntoElement, Key};
 use crate::style::{BorderStyle, Length, Padding, Style};
 use crate::widgets::hover_reveal::{HoverDelay, HoverReveal, RevealStep};
+use crate::widgets::popover::TriggerSemantics;
 use crate::widgets::{Frame, MouseRegion, Popover, PopoverOffset, PopoverPlacement, Text};
 
 static TOOLTIP_ID: AtomicUsize = AtomicUsize::new(1);
@@ -256,6 +257,7 @@ impl TooltipConfig {
             .capture_focus(false)
             .capture_pointer(false)
             .auto_focus(false)
+            .trigger_semantics(TriggerSemantics::Unrelated)
             .min_trigger_width(false)
             .placement(self.placement)
             .offset(self.offset)
@@ -845,7 +847,16 @@ impl Component for TooltipComponent {
         if !open && ctx.state.fade_cut.get() {
             config.animation = None;
         }
-        config.popover(trigger, &ctx.props.content, open).into()
+        // Help text describes the control whether or not it is showing.
+        let semantics = if ctx.props.auto || ctx.props.open.is_some() {
+            TriggerSemantics::Describes
+        } else {
+            TriggerSemantics::Unrelated
+        };
+        config
+            .popover(trigger, &ctx.props.content, open)
+            .trigger_semantics(semantics)
+            .into()
     }
 }
 

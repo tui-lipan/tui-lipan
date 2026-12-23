@@ -119,7 +119,7 @@ impl Projection<'_> {
     }
 }
 
-fn visible_series_slice(
+pub(super) fn visible_series_slice(
     series: &ChartSeries,
     viewport_start: usize,
     viewport_len: Option<usize>,

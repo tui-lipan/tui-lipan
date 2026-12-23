@@ -1,5 +1,6 @@
 use std::any::{Any, TypeId};
 use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -82,6 +83,32 @@ impl std::fmt::Display for Key {
     }
 }
 
+/// Accessibility facts a widget supplies about itself. An app-authored
+/// [`Element::semantic_name`] takes precedence over `name`.
+#[derive(Clone, Default)]
+pub(crate) struct SemanticDetail {
+    pub(crate) name: Option<Arc<str>>,
+    pub(crate) value: Option<Arc<str>>,
+    pub(crate) description: Option<Arc<str>>,
+    pub(crate) invalid: bool,
+}
+
+impl SemanticDetail {
+    /// Fill the gaps in what a component declared with what its root supplies.
+    pub(crate) fn or(&self, inner: &Self) -> Self {
+        let pick = |a: &Option<Arc<str>>, b: &Option<Arc<str>>| a.as_ref().or(b.as_ref()).cloned();
+        Self {
+            name: pick(&self.name, &inner.name),
+            value: pick(&self.value, &inner.value),
+            description: pick(&self.description, &inner.description),
+            invalid: self.invalid || inner.invalid,
+        }
+    }
+}
+
+/// Bytes of overlay text a description keeps.
+const MAX_DESCRIPTION: usize = 2000;
+
 /// A declarative UI node (the Virtual DOM).
 #[derive(Clone)]
 pub struct Element {
@@ -93,6 +120,8 @@ pub struct Element {
     pub(crate) semantic_role: Option<crate::automation::SemanticRole>,
     /// Optional accessible name override.
     pub(crate) semantic_name: Option<Arc<str>>,
+    /// Defaults and validation state supplied by the widget or a surrounding field.
+    pub(crate) semantic_detail: Option<Rc<SemanticDetail>>,
     /// Selection-state override used by composites.
     pub(crate) semantic_selected: Option<bool>,
     /// Expansion-state override used by composites.
@@ -134,6 +163,7 @@ impl Element {
             automation_id: None,
             semantic_role: None,
             semantic_name: None,
+            semantic_detail: None,
             semantic_selected: None,
             semantic_expanded: None,
             semantic_level: None,
@@ -190,7 +220,8 @@ impl Element {
     ///
     /// Sensitive values are redacted from semantic snapshots and semantic
     /// checkpoint or control-protocol formats. Pixel captures still contain
-    /// whatever the widget renders.
+    /// whatever the widget renders. Marking a container covers the values of the
+    /// widgets inside it, but not their names.
     pub fn sensitive_value(mut self, sensitive: bool) -> Self {
         self.semantic_value_sensitive = sensitive;
         self
@@ -212,6 +243,95 @@ impl Element {
     pub fn semantic_name(mut self, name: impl Into<Arc<str>>) -> Self {
         self.semantic_name = Some(name.into());
         self
+    }
+
+    /// Name the control unless the app or a surrounding field does.
+    pub(crate) fn semantic_default_name(self, name: impl Into<Arc<str>>) -> Self {
+        self.with_semantic_detail(|detail| detail.name = Some(name.into()))
+    }
+
+    pub(crate) fn semantic_value(self, value: impl Into<Arc<str>>) -> Self {
+        self.with_semantic_detail(|detail| detail.value = Some(value.into()))
+    }
+
+    pub(crate) fn semantic_description(self, description: impl Into<Arc<str>>) -> Self {
+        self.with_semantic_detail(|detail| detail.description = Some(description.into()))
+    }
+
+    /// Report a rejected value and describe why.
+    pub(crate) fn semantic_error(self, message: impl Into<Arc<str>>) -> Self {
+        self.with_semantic_detail(|detail| {
+            detail.description = Some(message.into());
+            detail.invalid = true;
+        })
+    }
+
+    /// Text a reader would get from this subtree, on one line and cut when very long, or `None`
+    /// when it has none or hides it. Works on content that is not mounted, such as a closed tooltip.
+    pub(crate) fn descriptive_text(&self) -> Option<Arc<str>> {
+        let mut words = String::new();
+        self.collect_text(&mut words)?;
+        (!words.is_empty()).then(|| words.into())
+    }
+
+    /// Returns `None` once a sensitive element rules out the whole text.
+    fn collect_text(&self, out: &mut String) -> Option<()> {
+        let mut push = |text: &str| {
+            for word in text.split_whitespace() {
+                let space = (!out.is_empty()).then_some(' ');
+                for ch in space.into_iter().chain(word.chars()) {
+                    if out.len() >= MAX_DESCRIPTION {
+                        if !out.ends_with('…') {
+                            out.push('…');
+                        }
+                        return;
+                    }
+                    out.push(ch);
+                }
+            }
+        };
+        if self.semantic_hidden {
+            return Some(());
+        }
+        if self.semantic_value_sensitive {
+            return None;
+        }
+        let default = || self.semantic_detail.as_ref()?.name.as_ref();
+        if let Some(name) = self.semantic_name.as_ref().or_else(default) {
+            push(name);
+            return Some(());
+        }
+        match &self.kind {
+            ElementKind::Text(text) if text.spans.len() == 1 => push(&text.spans[0].content),
+            ElementKind::Text(text) => {
+                let text: String = text.spans.iter().map(|s| s.content.as_ref()).collect();
+                push(&text);
+            }
+            #[cfg(feature = "big-text")]
+            ElementKind::BigText(big) => push(&big.widget.text.plain_content()),
+            #[cfg(feature = "image")]
+            ElementKind::Image(image) => push(image.alt.as_deref().unwrap_or_default()),
+            ElementKind::Popover(popover) => popover.trigger.collect_text(out)?,
+            kind => {
+                for child in kind.children() {
+                    child.collect_text(out)?;
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn with_semantic_detail(mut self, edit: impl FnOnce(&mut SemanticDetail)) -> Self {
+        edit(Rc::make_mut(self.semantic_detail.get_or_insert_default()));
+        self
+    }
+
+    /// Apply facts declared on a component to the root it rendered.
+    pub(crate) fn overlay_semantic_detail(&mut self, outer: Option<Rc<SemanticDetail>>) {
+        self.semantic_detail = match (outer, self.semantic_detail.take()) {
+            (Some(outer), Some(inner)) => Some(Rc::new(outer.or(&inner))),
+            (outer, inner) => outer.or(inner),
+        };
     }
 
     pub(crate) fn semantic_selected(mut self, selected: bool) -> Self {

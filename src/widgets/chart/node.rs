@@ -75,4 +75,11 @@ impl From<Chart> for ChartNode {
     }
 }
 
+impl ChartNode {
+    /// The samples of `series` inside the viewport window.
+    pub(crate) fn visible_samples<'a>(&self, series: &'a ChartSeries) -> &'a [f64] {
+        super::reconcile::visible_series_slice(series, self.viewport_start, self.viewport_len)
+    }
+}
+
 impl WidgetNode for ChartNode {}

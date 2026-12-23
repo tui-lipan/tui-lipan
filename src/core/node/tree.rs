@@ -117,6 +117,8 @@ pub(crate) struct Node {
     pub(crate) semantic_role: Option<crate::automation::SemanticRole>,
     /// Accessible-name override carried by a composite widget.
     pub(crate) semantic_name: Option<std::sync::Arc<str>>,
+    /// Defaults and validation state supplied by the widget or a surrounding field.
+    pub(crate) semantic_detail: Option<std::rc::Rc<crate::core::element::SemanticDetail>>,
     /// Selection-state override carried by a composite widget.
     pub(crate) semantic_selected: Option<bool>,
     /// Expansion-state override carried by a composite widget.
@@ -279,6 +281,7 @@ impl Node {
             automation_id: None,
             semantic_role: None,
             semantic_name: None,
+            semantic_detail: None,
             semantic_selected: None,
             semantic_expanded: None,
             semantic_level: None,
@@ -305,6 +308,7 @@ impl Node {
         self.automation_id = None;
         self.semantic_role = None;
         self.semantic_name = None;
+        self.semantic_detail = None;
         self.semantic_selected = None;
         self.semantic_expanded = None;
         self.semantic_level = None;
@@ -1613,6 +1617,30 @@ impl NodeTree {
         if node.host_drag.is_none() {
             node.host_drag = source;
         }
+    }
+
+    /// Apply what was declared on a wrapper that has no node of its own to its child's node.
+    pub(crate) fn inherit_semantics(&mut self, id: NodeId, el: &crate::core::element::Element) {
+        let node = self.node_mut(id);
+        if el.automation_id.is_some() {
+            node.automation_id = el.automation_id.clone();
+        }
+        if el.semantic_name.is_some() {
+            node.semantic_name = el.semantic_name.clone();
+        }
+        if let Some(outer) = &el.semantic_detail {
+            node.semantic_detail = Some(match &node.semantic_detail {
+                Some(inner) => std::rc::Rc::new(outer.or(inner)),
+                None => outer.clone(),
+            });
+        }
+        node.semantic_role = el.semantic_role.or(node.semantic_role);
+        node.semantic_selected = el.semantic_selected.or(node.semantic_selected);
+        node.semantic_expanded = el.semantic_expanded.or(node.semantic_expanded);
+        node.semantic_level = el.semantic_level.or(node.semantic_level);
+        node.semantic_live = el.semantic_live.or(node.semantic_live);
+        node.semantic_hidden |= el.semantic_hidden;
+        node.semantic_value_sensitive |= el.semantic_value_sensitive;
     }
 
     pub(crate) fn inherit_pointer_shape(

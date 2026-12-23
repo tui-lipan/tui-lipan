@@ -734,6 +734,7 @@ Source: `src/widgets/popover/mod.rs` (`Popover`).
 | `animation` | `None` |
 | `chrome` | `None` |
 | `committed` | `None` |
+| `trigger_semantics` | `TriggerSemantics::default()` |
 | `scope` | `OverlayScope::RootPortal` |
 | `placement` | `PopoverPlacement::default()` |
 | `offset` | `PopoverOffset::ZERO` |

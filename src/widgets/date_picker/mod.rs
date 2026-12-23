@@ -523,13 +523,8 @@ impl DatePicker {
         } else {
             button.into()
         };
-        cell.semantic_name(format!(
-            "{} {} {}",
-            date.day,
-            self.locale.months[(date.month - 1) as usize],
-            date.year
-        ))
-        .semantic_selected(is_selected)
+        cell.semantic_name(self.locale.day_label(date))
+            .semantic_selected(is_selected)
     }
 }
 
@@ -640,6 +635,7 @@ impl From<DatePicker> for Element {
         }
         Element::from(frame)
             .semantic_role(SemanticRole::Group)
-            .semantic_name(name)
+            .semantic_default_name(name)
+            .semantic_value(picker.locale.day_label(selected))
     }
 }

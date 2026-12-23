@@ -130,6 +130,12 @@ impl From<Heatmap> for HeatmapNode {
     }
 }
 
+impl HeatmapNode {
+    pub(crate) fn matrix(&self) -> &[Vec<f64>] {
+        self.inputs.as_ref().map_or(&[], |inputs| &inputs.data.0)
+    }
+}
+
 impl WidgetNode for HeatmapNode {}
 
 pub(super) fn build_render_output(heatmap: &SpanInputs) -> HeatmapRenderOutput {

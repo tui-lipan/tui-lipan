@@ -14,6 +14,8 @@ mod cursor_occlusion;
 mod custom_widget;
 #[path = "suites/widget_behavior/data_overflow_indicator_clicks.rs"]
 mod data_overflow_indicator_clicks;
+#[path = "suites/widget_behavior/data_semantics.rs"]
+mod data_semantics;
 #[path = "suites/widget_behavior/diagrams.rs"]
 mod diagrams;
 #[path = "suites/widget_behavior/disabled_focus.rs"]
@@ -98,6 +100,8 @@ mod mouse_region_document_measure;
 mod mouse_region_drag_threshold;
 #[path = "suites/widget_behavior/mouse_region_local_click.rs"]
 mod mouse_region_local_click;
+#[path = "suites/widget_behavior/overlay_semantics.rs"]
+mod overlay_semantics;
 #[path = "suites/widget_behavior/progress_empty_track_surface.rs"]
 mod progress_empty_track_surface;
 #[path = "suites/widget_behavior/retained_scroll_popover.rs"]

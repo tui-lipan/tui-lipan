@@ -4,6 +4,7 @@ use std::cell::Cell;
 #[cfg(feature = "devtools")]
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::callback::{CommandTx, Dispatcher, ScopeId};
@@ -477,6 +478,7 @@ struct ElementMetadata {
     automation_id: Option<crate::automation::AutomationId>,
     semantic_role: Option<crate::automation::SemanticRole>,
     semantic_name: Option<Arc<str>>,
+    semantic_detail: Option<Rc<crate::core::element::SemanticDetail>>,
     semantic_selected: Option<bool>,
     semantic_expanded: Option<bool>,
     semantic_level: Option<usize>,
@@ -500,6 +502,7 @@ impl ElementMetadata {
             automation_id: self.automation_id,
             semantic_role: self.semantic_role,
             semantic_name: self.semantic_name,
+            semantic_detail: self.semantic_detail,
             semantic_selected: self.semantic_selected,
             semantic_expanded: self.semantic_expanded,
             semantic_level: self.semantic_level,
@@ -529,6 +532,7 @@ impl ElementMetadata {
         if self.semantic_name.is_some() {
             element.semantic_name = self.semantic_name;
         }
+        element.overlay_semantic_detail(self.semantic_detail);
         if self.semantic_selected.is_some() {
             element.semantic_selected = self.semantic_selected;
         }
@@ -1387,6 +1391,7 @@ impl ComponentRegistry {
                 automation_id,
                 semantic_role,
                 semantic_name,
+                semantic_detail,
                 semantic_selected,
                 semantic_expanded,
                 semantic_level,
@@ -1404,6 +1409,7 @@ impl ComponentRegistry {
                 automation_id,
                 semantic_role,
                 semantic_name,
+                semantic_detail,
                 semantic_selected,
                 semantic_expanded,
                 semantic_level,
@@ -1542,6 +1548,7 @@ impl ComponentRegistry {
             automation_id,
             semantic_role,
             semantic_name,
+            semantic_detail,
             semantic_selected,
             semantic_expanded,
             semantic_level,
@@ -1559,6 +1566,7 @@ impl ComponentRegistry {
             automation_id,
             semantic_role,
             semantic_name,
+            semantic_detail,
             semantic_selected,
             semantic_expanded,
             semantic_level,

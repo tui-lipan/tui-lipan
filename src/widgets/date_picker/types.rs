@@ -21,6 +21,16 @@ impl DateEvent {
             .then_some(Self { year, month, day })
     }
 
+    /// The nearest date that exists, for fields set out of range.
+    pub(super) fn clamped(self) -> Self {
+        let month = self.month.clamp(1, 12);
+        Self {
+            month,
+            day: self.day.clamp(1, super::days_in_month(self.year, month)),
+            ..self
+        }
+    }
+
     /// The weekday of the selected date.
     pub fn weekday(self) -> Weekday {
         Weekday::ALL[super::weekday(self.year, self.month.clamp(1, 12), self.day) as usize]
@@ -106,6 +116,12 @@ impl CalendarLocale {
             previous: "Previous month".into(),
             next: "Next month".into(),
         }
+    }
+
+    /// The accessible label of a day.
+    pub(super) fn day_label(&self, date: DateEvent) -> String {
+        let month = &self.months[(date.month.clamp(1, 12) - 1) as usize];
+        format!("{} {month} {}", date.day, date.year)
     }
 
     /// Set the first column of the week.
