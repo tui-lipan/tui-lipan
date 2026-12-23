@@ -158,10 +158,17 @@ fn odd_numbers_and_control_characters_keep_the_format_intact() {
     let (markdown, root) = checkpoint(
         VStack::new()
             .child(ProgressBar::new(f64::NAN))
+            .child(
+                NumberInput::new(7.0)
+                    .min(0.0)
+                    .on_change(Callback::new(|_| ())),
+            )
             .child(TextArea::new("a\r- `Button`\u{1b}[2J")),
     );
     let range = &by(&root, "role", "progress_bar")["range"];
     assert_eq!((&range["value"], &range["max"]), (&Value::Null, &json!(1)));
+    let range = &by(&root, "role", "spin_button")["range"];
+    assert_eq!((&range["value"], &range["max"]), (&json!(7), &Value::Null));
     assert!(line(&markdown, "ProgressBar").contains(" range=`min=0 max=1`"));
     assert!(
         markdown.contains(r#" value="a\r- \`Button\`\u{1b}[2J""#),
