@@ -548,6 +548,20 @@ mod diff {
         assert!(right.contains("row 20"), "{right:?}");
         assert!(app.state().offset > 0);
     }
+
+    #[test]
+    fn the_caret_steps_over_the_blank_rows_that_level_wrapped_panes() {
+        let mut app = open_split(|ctx| split(ctx, true));
+        keys(&mut app, KeyCode::Down, 3);
+        press(&mut app, KeyCode::End, KeyMods::NONE);
+        assert!(halves(&app).0.contains("row 3"), "{:?}", screen(&app));
+        press(&mut app, KeyCode::Down, KeyMods::NONE);
+        let (left, right) = halves(&app);
+        assert!(left.contains("row 4"), "{left:?}");
+        assert!(right.contains("row 4"), "{:?}", screen(&app));
+        press(&mut app, KeyCode::Up, KeyMods::NONE);
+        assert!(halves(&app).0.contains("row 3"), "{:?}", screen(&app));
+    }
 }
 
 #[test]

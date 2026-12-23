@@ -122,15 +122,26 @@ impl TextAreaVisualCache {
         self.entries.iter().find(|entry| entry.key == *key)
     }
 
+    /// The entry that drawing and mouse input use for `key`.
+    ///
+    /// A split diff pane is laid out in passes, and only the last one has the blank rows that
+    /// keep it level with its peer. `key` cannot name that pass once layout is over.
+    fn laid_out(&self, key: &TextAreaVisualKey) -> Option<&TextAreaVisualCacheEntry> {
+        self.entries
+            .last()
+            .filter(|entry| entry.key.matches_without_split_wrap(key))
+            .or_else(|| self.entry(key))
+    }
+
     pub(crate) fn get_lines(&self, key: &TextAreaVisualKey) -> Option<&[TextAreaVisualLine]> {
-        self.entry(key).map(|entry| entry.lines.as_ref())
+        self.laid_out(key).map(|entry| entry.lines.as_ref())
     }
 
     pub(crate) fn get_lines_cloned(
         &self,
         key: &TextAreaVisualKey,
     ) -> Option<Arc<[TextAreaVisualLine]>> {
-        self.entry(key).map(|entry| entry.lines.clone())
+        self.laid_out(key).map(|entry| entry.lines.clone())
     }
 
     fn get_caret_adjusted_entry(
@@ -336,6 +347,18 @@ impl TextAreaVisualKey {
         let mut other = other.clone();
         other.caret = None;
         key == other
+    }
+
+    #[cfg_attr(not(feature = "diff-view"), allow(unused_mut))]
+    fn matches_without_split_wrap(&self, other: &Self) -> bool {
+        let mut other = other.clone();
+        #[cfg(feature = "diff-view")]
+        {
+            other.split_wrap_pane_widths = self.split_wrap_pane_widths;
+            other.split_wrap_scrollbar_cols = self.split_wrap_scrollbar_cols;
+            other.split_wrap_layout_pass = self.split_wrap_layout_pass;
+        }
+        *self == other
     }
 }
 
