@@ -212,18 +212,26 @@ Keep migration steps and completed work in [GitHub Releases](https://github.com/
 [lipan-vt](https://github.com/tui-lipan/lipan-vt) release independently.
 Pin the exact published version in Cargo.toml. Use a local Cargo patch in
 a scratch workspace when testing a candidate before publication.
-The framework release workflow only publishes the macro and framework.
+
+The release workflow publishes the macro, the framework and the companions
+`lipan-media`, `lipan-game` and `lipan-cli`. Companions expose framework types,
+so all five share one version. `lipan-bridge` sets `publish = false`.
+
+Trusted Publishing cannot create a crate. Before the first release with a new
+companion, publish it by hand with `cargo publish -p <crate>` and an API token,
+then add this repository's `release.yml` workflow and `release` environment as
+its trusted publisher on crates.io. `--check-published` fails until the name exists.
 
 1. Keep `OPENAI_API_KEY` configured in the protected `release`
    environment. Rosie uses `openai/gpt-6-luna`; OpenCode receives no
    GitHub or crates.io publication token.
 2. From a clean, up-to-date `main`, run
-   `python3 scripts/bump_version.py X.Y.Z --commit`. It bumps the framework and
-   macro crate versions, the root `tui-lipan-macro` dependency and any
-   companion crate's `tui-lipan` requirement, rewrites the documented install
+   `python3 scripts/bump_version.py X.Y.Z --commit`. It bumps the framework,
+   macro and companion crate versions, the root `tui-lipan-macro` dependency
+   and each companion's `tui-lipan` requirement, rewrites the documented install
    snippets when the release series changes, runs `cargo check --workspace`,
    and creates the signed-off `release: vX.Y.Z` commit and `vX.Y.Z` tag. It
-   stops first if a path dependency is not on crates.io;
+   stops first if a path dependency or companion name is not on crates.io;
    `--check-published` runs that check alone, and the release workflow repeats
    it before publishing. Use `--dry-run` to preview, or omit `--commit` to
    review the diff before committing by hand.
@@ -239,8 +247,9 @@ The framework release workflow only publishes the macro and framework.
    Note generation is a hard gate: a missing key, model failure, permission
    failure, or invalid output stops publication.
 7. After verification and note generation succeed, Trusted Publishing
-   publishes `tui-lipan-macro` and then `tui-lipan`. The workflow creates the
-   GitHub Release from the same frozen notes.
+   publishes `tui-lipan-macro`, `tui-lipan` and then the companions, waiting
+   for each to reach the crates.io index. Rerun a failed job to continue where
+   it stopped. The workflow creates the GitHub Release from the same frozen notes.
 8. Once the release workflow succeeds, `.github/workflows/website.yml` moves
    the `website` branch to the new tag, and Cloudflare Pages redeploys
    docs.tui-lipan.dev from it. The docs site therefore describes the latest

@@ -128,13 +128,21 @@ jobs:
             || { echo "crates/tui-lipan-macro/Cargo.toml version does not match tag $GITHUB_REF_NAME"; exit 1; }
           grep -Fq "version = \"$VERSION\"" <(grep 'tui-lipan-macro = ' Cargo.toml) \
             || { echo "tui-lipan-macro dependency version in Cargo.toml does not match tag"; exit 1; }
+          for crate in lipan-media lipan-game lipan-cli; do
+            grep -Fqx "version = \"$VERSION\"" <(grep '^version = ' "crates/$crate/Cargo.toml") \
+              || { echo "crates/$crate/Cargo.toml version does not match tag $GITHUB_REF_NAME"; exit 1; }
+          done
 
-      # Check path dependencies before publishing tui-lipan-macro.
-      - name: Check that tui-lipan's path dependencies are on crates.io
+      # Check path dependencies and companion names before publishing tui-lipan-macro.
+      - name: Check that crates.io is ready for the release
         run: python3 scripts/bump_version.py --check-published
 
       - name: Test release-note range and format policy
         run: python3 -m unittest scripts.test_release_notes scripts.test_bump_version
+
+      # Builds each packaged crate outside the workspace, against the packaged framework.
+      - name: Build the packages
+        run: cargo package --workspace --exclude lipan-bridge
 
       - name: Run cargo tests
         run: cargo test --workspace --all-features
@@ -142,8 +150,8 @@ jobs:
   publish:
     name: Publish to crates.io
     runs-on: ubuntu-latest
-    # Two publishes plus a crates.io index wait of up to 30 polls.
-    timeout-minutes: 45
+    # Five publishes, each with a crates.io index wait of up to 30 polls.
+    timeout-minutes: 60
     needs: [verify, release-notes]
     environment: release
     permissions:
@@ -162,52 +170,11 @@ jobs:
         uses: rust-lang/crates-io-auth-action@v1
         id: auth
 
-      - name: Publish tui-lipan-macro
-        shell: bash
+      # The companions build against tui-lipan, so they go last.
+      - name: Publish the macro, the framework and its companions
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          STATUS=$(curl --silent --show-error --retry 3 --connect-timeout 10 --max-time 30 \
-            --user-agent "tui-lipan-release-workflow (https://github.com/tui-lipan/tui-lipan)" \
-            --output /dev/null --write-out '%{http_code}' \
-            "https://crates.io/api/v1/crates/tui-lipan-macro/$VERSION")
-          case "$STATUS" in
-            200) echo "tui-lipan-macro $VERSION is already published" ;;
-            404) cargo publish -p tui-lipan-macro ;;
-            *) echo "crates.io returned HTTP $STATUS for tui-lipan-macro $VERSION"; exit 1 ;;
-          esac
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-
-      - name: Wait for tui-lipan-macro in the crates.io index
-        shell: bash
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          for attempt in {1..30}; do
-            if curl --fail --silent --show-error --retry 3 --connect-timeout 10 --max-time 30 \
-              --user-agent "tui-lipan-release-workflow (https://github.com/tui-lipan/tui-lipan)" \
-              "https://index.crates.io/tu/i-/tui-lipan-macro" \
-              | grep --fixed-strings "\"vers\":\"$VERSION\"" >/dev/null; then
-              exit 0
-            fi
-            echo "Waiting for tui-lipan-macro $VERSION (attempt $attempt/30)"
-            sleep 10
-          done
-          echo "tui-lipan-macro $VERSION did not appear in the crates.io index"
-          exit 1
-
-      - name: Publish tui-lipan
-        shell: bash
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          STATUS=$(curl --silent --show-error --retry 3 --connect-timeout 10 --max-time 30 \
-            --user-agent "tui-lipan-release-workflow (https://github.com/tui-lipan/tui-lipan)" \
-            --output /dev/null --write-out '%{http_code}' \
-            "https://crates.io/api/v1/crates/tui-lipan/$VERSION")
-          case "$STATUS" in
-            200) echo "tui-lipan $VERSION is already published" ;;
-            404) cargo publish -p tui-lipan ;;
-            *) echo "crates.io returned HTTP $STATUS for tui-lipan $VERSION"; exit 1 ;;
-          esac
+          scripts/publish-crates "${GITHUB_REF_NAME#v}" \
+            tui-lipan-macro tui-lipan lipan-media lipan-game lipan-cli
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 

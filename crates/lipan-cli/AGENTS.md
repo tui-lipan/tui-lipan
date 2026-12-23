@@ -5,7 +5,8 @@
   existing destinations on failure.
 - Keep the snippet in the [playground](src/playground.rs) in sync with the
   preview. The [guide](src/guide.rs) embeds [widget docs](../../docs/widgets/)
-  at compile time and splits topics at level-two headings. Keep matching
+  at compile time through the `widgets` symlink, which `cargo package` turns into
+  files. [build.rs](build.rs) covers checkouts without symlinks. The guide splits topics at level-two headings. Keep matching
   synchronous so pressing Enter immediately after typing opens the right topic.
 
 Run `cargo test -p lipan-cli` for destination safety, playground interactions

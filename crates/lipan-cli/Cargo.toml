@@ -1,18 +1,25 @@
 [package]
 name = "lipan-cli"
-version = "0.1.0"
+version = "0.59.0"
 license = "MPL-2.0"
 edition = "2024"
 rust-version = "1.96"
-publish = false
 description = "Project starter, diagnostics and interactive widget playground for tui-lipan"
+repository = "https://github.com/tui-lipan/tui-lipan"
+homepage = "https://tui-lipan.dev"
+documentation = "https://docs.tui-lipan.dev"
+readme = "README.md"
+keywords = ["tui", "terminal", "cli", "scaffold", "playground"]
+categories = ["command-line-utilities", "development-tools"]
+authors = ["Adam Mikołajczyk <adam@tui-lipan.dev>"]
+exclude = ["AGENTS.md"]
 
 [[bin]]
 name = "lipan"
 path = "src/main.rs"
 
 [dependencies]
-tui-lipan = { path = "../..", default-features = false, features = ["markdown"] }
+tui-lipan = { path = "../..", version = "0.59.0", default-features = false, features = ["markdown"] }
 
 [dev-dependencies]
 tempfile = "3.27"

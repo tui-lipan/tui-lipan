@@ -800,8 +800,8 @@ still use the separate layout stabilization pause above when their geometry chan
 ## VideoView
 
 The optional `lipan-media` companion crate exports `VideoView`, `VideoFrame`
-and, on native targets, `MediaPlayer`, `PlaybackState` and `AudioMix`. Add a
-path dependency on `crates/lipan-media` in a framework checkout. The widget
+and, on native targets, `MediaPlayer`, `PlaybackState` and `AudioMix`. Add
+it with `cargo add lipan-media`, on the same release series as `tui-lipan`. The widget
 composes `Image`, `AsciiCanvas` or `Text` and has no focus or input handlers.
 
 | Builder | Type | Behavior |
@@ -822,7 +822,7 @@ fn camera(frame: Option<&VideoFrame>) -> Element {
 
 Use `VideoFrame::from_rgb` for host-supplied pixels. Native file playback
 requires FFmpeg and ffprobe on PATH. Sound is opt-in and requires ffplay.
-From the checkout run `cargo run -p lipan-media --example player -- movie.mkv`.
+From a framework checkout run `cargo run -p lipan-media --example player -- movie.mkv`.
 Press Space to pause, arrows to seek, L to loop and M to toggle audio.
 See `crates/lipan-media/README.md` for the worker loop, mixing and limits.
 

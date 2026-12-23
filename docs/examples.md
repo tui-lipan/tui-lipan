@@ -6,7 +6,7 @@ Run framework examples in `examples/` from the repository root.
 cargo run --example <name>
 ```
 
-The optional `lipan-game` package includes **Night Ferry**, a sailing game
+The optional [`lipan-game`](https://crates.io/crates/lipan-game) companion includes **Night Ferry**, a sailing game
 in `crates/lipan-game/examples/night_ferry/`. Run
 `cargo run -p lipan-game --example night_ferry`. Use the arrows or WASD
 to gather three lights and dock at the tower. Press M for untimed play,

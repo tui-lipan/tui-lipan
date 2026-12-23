@@ -1,14 +1,15 @@
 # lipan-game
 
-An optional companion for making cell-based games with tui-lipan. It depends
-on the local framework with default features disabled. Adding it to an app
-leaves the choice of framework features with the app.
+An optional companion for making cell-based games with
+[tui-lipan](https://github.com/tui-lipan/tui-lipan). It depends on the
+framework with default features disabled. Adding it to an app leaves the
+choice of framework features with the app.
 
 ## Play Night Ferry
 
-![Night Ferry with a boat, islands and navigation lights](../../assets/showcase/night-ferry.png)
+![Night Ferry with a boat, islands and navigation lights](https://raw.githubusercontent.com/tui-lipan/tui-lipan/main/assets/showcase/night-ferry.png)
 
-From the repository root, run `cargo run -p lipan-game --example night_ferry`.
+From the root of a framework checkout, run `cargo run -p lipan-game --example night_ferry`.
 Use a terminal at least 32 columns wide and 10 rows tall. The chart scrolls
 with your boat. Collect three floating lights (`*`), then reach the striped
 tower before fog covers the bay. The 90-second clock starts on your first move.
@@ -29,8 +30,8 @@ name with the boat's position and remaining light count.
 
 ## Draw a scene
 
-Use a path dependency on `crates/lipan-game` alongside the same local
-`tui-lipan` checkout. The library exports its types at the crate root.
+Run `cargo add tui-lipan lipan-game`. The two share a version, so keep them on
+the same release series. The library exports its types at the crate root.
 Positions count cells from the top left. Positive x points right and
 positive y points down.
 
