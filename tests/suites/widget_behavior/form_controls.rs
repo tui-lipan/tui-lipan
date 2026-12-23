@@ -609,6 +609,167 @@ fn field_label_and_error_reach_a_control_inside_a_wrapper() {
     );
 }
 
+/// A town picker with a choice and an open popup.
+fn town_pickers(open: bool) -> [Element; 2] {
+    let towns = [Choice::new("a", "Paris"), Choice::new("b", "Rome")];
+    [
+        Select::new()
+            .choices(towns.clone())
+            .selected(Some(0))
+            .placeholder("Town")
+            .expanded(open)
+            .on_toggle(Callback::new(|_| {}))
+            .into(),
+        ComboBox::new()
+            .choices(towns)
+            .selected_id(tui_lipan::ItemId::from("a"))
+            .placeholder("Town")
+            .open(open)
+            .into(),
+    ]
+}
+
+/// Role and name of every named node, without the options.
+fn names(view: Element) -> Vec<(SemanticRole, String)> {
+    let app = AutomationSession::new(
+        tui_lipan::Mockup::new(move || view.clone()),
+        AutomationOptions::default().viewport(40, 16),
+    )
+    .unwrap();
+    let nodes = app.snapshot().semantics.nodes();
+    nodes
+        .filter(|n| n.role != SemanticRole::ListItem)
+        .filter_map(|n| Some((n.role, n.name.clone()?)))
+        .collect()
+}
+
+struct TownForm;
+
+#[derive(Default)]
+struct Towns {
+    pick: Option<usize>,
+    open: bool,
+}
+
+enum TownMsg {
+    Pick(usize),
+    Open(bool),
+}
+
+impl Component for TownForm {
+    type Message = TownMsg;
+    type Properties = ();
+    type State = Towns;
+
+    fn create_state(&self, _: &()) -> Towns {
+        Towns::default()
+    }
+
+    fn update(&mut self, msg: TownMsg, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            TownMsg::Pick(index) => ctx.state.pick = Some(index),
+            TownMsg::Open(open) => ctx.state.open = open,
+        }
+        Update::render()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        Select::new()
+            .options(["Paris", "Rome"])
+            .selected(ctx.state.pick)
+            .placeholder("Town")
+            .expanded(ctx.state.open)
+            .on_select(ctx.link().callback(|e: SelectEvent| TownMsg::Pick(e.index)))
+            .on_toggle(ctx.link().callback(TownMsg::Open))
+            .into()
+    }
+}
+
+#[test]
+fn a_select_is_one_control_whose_name_outlives_the_choice() {
+    let mut app =
+        AutomationSession::new(TownForm, AutomationOptions::default().viewport(30, 12)).unwrap();
+    let town = || Selector::role(SemanticRole::ComboBox).name("Town");
+    let check = |app: &AutomationSession<TownForm>, value: Option<&str>, open: bool| {
+        let tree = &app.snapshot().semantics;
+        let select = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::ComboBox)
+            .unwrap();
+        assert_eq!(select.name.as_deref(), Some("Town"));
+        let chosen = select.value.as_ref().and_then(|v| v.text.as_deref());
+        assert_eq!(chosen, value);
+        assert_eq!(select.expanded, Some(open));
+        // No trigger button repeats the name or the choice.
+        assert!(tree.nodes().all(|n| n.role != SemanticRole::Button));
+    };
+    check(&app, None, false);
+    app.execute(AutomationStep::focus(town())).unwrap();
+    assert!(app.discover(&town())[0].actionable);
+    app.execute_script("key:down").unwrap();
+    check(&app, Some("Paris"), false);
+    let focused = app.snapshot().semantics.nodes().filter(|n| n.focused);
+    assert_eq!(
+        focused.map(|n| n.role).collect::<Vec<_>>(),
+        [SemanticRole::ComboBox]
+    );
+
+    app.execute(AutomationStep::click(town())).unwrap();
+    check(&app, Some("Paris"), true);
+    let list = Selector::role(SemanticRole::List).name("Town");
+    assert_eq!(app.discover(&list).len(), 1);
+    app.execute(AutomationStep::click(town())).unwrap();
+    check(&app, Some("Paris"), false);
+}
+
+#[test]
+fn an_open_list_takes_the_name_its_control_ends_up_with() {
+    let field = |child: Element| -> Element { Field::new("Label").child(child).into() };
+    let framed = |child: Element| -> Element { Frame::new().child(child).into() };
+    // The popup is held back while its control is out of view, and stays below the control.
+    let below = |child: Element| -> Element {
+        let gap = Spacer::new().height(Length::Px(20));
+        VStack::new().child(gap).child(child).into()
+    };
+    for picker in town_pickers(true) {
+        let own = || picker.clone().semantic_name("Home town");
+        for (view, name) in [
+            (picker.clone(), "Town"),
+            (own(), "Home town"),
+            (field(picker.clone()), "Label"),
+            (field(framed(picker.clone())), "Label"),
+            (field(framed(own())), "Home town"),
+            (below(field(picker.clone())), "Label"),
+            (Modal::new().child(field(picker.clone())).into(), "Label"),
+        ] {
+            let mut named = names(view);
+            named.retain(|(role, _)| !matches!(role, SemanticRole::Text | SemanticRole::Group));
+            let both = [SemanticRole::ComboBox, SemanticRole::List];
+            assert_eq!(named, both.map(|role| (role, name.to_owned())));
+        }
+    }
+    let titled = Select::new()
+        .options(["Paris"])
+        .list_title("Towns")
+        .expanded(true);
+    let list = names(field(titled.into())).pop();
+    assert_eq!(list, Some((SemanticRole::List, "Towns".to_owned())));
+}
+
+#[test]
+fn a_sensitive_picker_withholds_its_choice() {
+    for picker in town_pickers(false) {
+        let tip = Tooltip::new("Paris, since May").child(picker.sensitive_value(true));
+        let app = AutomationSession::new(
+            tui_lipan::Mockup::new(move || tip.clone().into()),
+            AutomationOptions::default().viewport(40, 6),
+        )
+        .unwrap();
+        let tree = format!("{:?}", app.snapshot().semantics);
+        assert!(tree.contains("Town") && !tree.contains("Paris"), "{tree}");
+    }
+}
+
 #[test]
 fn options_keep_their_name_apart_from_details_and_report_the_choice() {
     let rooms = || {

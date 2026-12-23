@@ -1387,7 +1387,7 @@ to match an existing text foreground.
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup entry/exit effects and timing, forwarded to Popover |
 | `options` | `Vec<String>` | Available options |
 | `selected` | `impl Into<Option<usize>>` | Selected index (`None` shows `placeholder` and leaves popup unhighlighted) |
-| `placeholder` | `String` | Placeholder when nothing selected |
+| `placeholder` | `String` | Placeholder when nothing selected, and the accessible name |
 | `expanded` | `bool` | Controlled expanded state |
 | `width` | `Length` | Width |
 | `disabled` | `bool` | Disable interaction |
@@ -1412,7 +1412,7 @@ to match an existing text foreground.
 | `button_open_suffix` | `String` | Trigger suffix while expanded |
 | `button_closed_suffix` | `String` | Trigger suffix while collapsed |
 | `button_suffix_style` | `Style` | Trigger suffix style |
-| `list_title` | `String` | Dropdown title (bordered list) |
+| `list_title` | `String` | Dropdown title (bordered list) and its accessible name, which is otherwise the control's |
 | `list_title_style` | `Style` | Dropdown title style |
 | `list_config` | `ListConfig` | Replace the inner list configuration |
 | `list_border` | `bool` | Show the dropdown border (default `true`) |
@@ -1443,6 +1443,9 @@ Keyboard behavior:
 - **Closed trigger (focused, enabled):** `Up`/`Down` (and `k`/`j`), `Home`/`End`, and `PageUp`/`PageDown` step through options without opening the popup and emit `on_select` once per actual change (no emission at the ends or with zero options). `Enter` and `Space` open/toggle the popup.
 - **Open popup:** arrow/page/home/end keys move the popup highlight without emitting `on_select`; `Enter` or mouse click commits the pick (emitting `on_select` once) and closes the popup; `Esc` dismisses without emitting `on_select`.
 
+Say what the choice is for with a placeholder such as "Town", a [Field](#field)
+label or `semantic_name`. Screen readers get it as the name and the choice as the value.
+
 Select forwards shared dropdown-list chrome through `ListConfig`, including
 `symbol_column`, `gutter_gap`, and `gutter_for_non_selectable` for row-local
 leading adornment alignment.
@@ -1466,7 +1469,7 @@ The input filters a controlled list of options. The popup follows the
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup entry/exit effects and timing, forwarded to Popover |
 | `items` | `Vec<Arc<str>>` | Source options |
 | `query` | `Arc<str>` | Controlled input value |
-| `placeholder` | `String` | Input placeholder |
+| `placeholder` | `String` | Input placeholder and the accessible name |
 | `open` | `bool` | Controlled dropdown state |
 | `highlighted` | `impl Into<Option<usize>>` | Highlighted source index in the dropdown |
 | `selected` | `impl Into<Option<usize>>` | Selected source index (`None` clears selection) |

@@ -469,11 +469,11 @@ fn alloc_unique_id(mut candidate: u64, used: &mut HashSet<u64>) -> SemanticNodeI
     SemanticNodeId(candidate)
 }
 
-fn realized_semantic_id(id: NodeId, used: &mut HashSet<u64>) -> SemanticNodeId {
-    let raw = (((u64::from(id.generation) & 0x3FFF_FFFF) << 30)
-        | u64::from(id.index & 0x3FFF_FFFF))
-    .saturating_add(1);
-    alloc_unique_id(raw, used)
+fn realized_semantic_id(id: NodeId) -> SemanticNodeId {
+    SemanticNodeId(
+        (((u64::from(id.generation) & 0x3FFF_FFFF) << 30) | u64::from(id.index & 0x3FFF_FFFF))
+            .saturating_add(1),
+    )
 }
 
 fn synthetic_semantic_id(
@@ -600,6 +600,7 @@ pub(crate) fn project_table_semantics(
             children.push(node);
         }
     }
+    name_popup_lists(tree, &mut children);
     if let Some((message, live)) = announcement {
         let id = synthetic_semantic_id(tree.root, SYNTHETIC_ANNOUNCEMENT, 0, 0, &mut used_ids);
         let role = match live {
@@ -737,7 +738,7 @@ fn project_node(
     }
     // Whether this node or anything around it is marked sensitive.
     let sensitive = sensitive || node.semantic_value_sensitive;
-    let semantic_id = realized_semantic_id(id, used_ids);
+    let semantic_id = alloc_unique_id(realized_semantic_id(id).raw(), used_ids);
     let clipped_bounds = node
         .rect
         .intersection(&ancestor_clip)
@@ -836,6 +837,12 @@ fn project_node(
     if click_reaches_only_child(tree, id, &actions, clipped_bounds, &children) {
         actions.push(SemanticAction::Click);
     }
+    if role == SemanticRole::ComboBox
+        && let NodeKind::Popover(popup) = &node.kind
+        && popup.trigger_semantics == TriggerSemantics::Picker
+    {
+        speak_for_trigger(popup, &mut children, &mut actions);
+    }
     actions.sort_by_key(|action| *action as u8);
     actions.dedup();
     let in_view = clipped_bounds.w > 0 && clipped_bounds.h > 0;
@@ -933,10 +940,10 @@ fn describe_trigger(
 ) {
     let mut control = trigger;
     while wraps_one_control(tree, control) {
-        sensitive |= is_sensitive(tree, control);
+        sensitive |= is_sensitive(control);
         control = &mut control.children[0];
     }
-    sensitive |= is_sensitive(tree, control);
+    sensitive |= is_sensitive(control);
     let Some(owner) = control.runtime_node.filter(|id| tree.is_valid(*id)) else {
         return;
     };
@@ -971,13 +978,76 @@ fn describe_trigger(
                 None => text.to_owned(),
             });
         }
-        TriggerSemantics::Unrelated => {}
+        TriggerSemantics::Picker | TriggerSemantics::Unrelated => {}
     }
 }
 
-fn is_sensitive(tree: &NodeTree, node: &SemanticNode) -> bool {
-    node.runtime_node
-        .is_some_and(|id| tree.is_valid(id) && tree.node(id).semantic_value_sensitive)
+/// Keep the trigger of a picker from repeating the picker's name and value. A button says nothing
+/// else, so the picker takes its actions and leaves it out. A text field stays for the query,
+/// without the placeholder as its name.
+fn speak_for_trigger(
+    popup: &crate::widgets::internal::PopoverNode,
+    children: &mut Vec<SemanticNode>,
+    actions: &mut Vec<SemanticAction>,
+) {
+    let Some(trigger) = children
+        .first_mut()
+        .filter(|child| child.runtime_node == Some(*popup.trigger))
+    else {
+        return;
+    };
+    if trigger.role == SemanticRole::Button {
+        actions.append(&mut trigger.actions);
+        children.remove(0);
+    } else {
+        trigger.name = None;
+    }
+}
+
+/// Name the popup list of each picker after the picker, unless the list has a title. A field label
+/// only reaches the picker once everything around it is projected, and the list is usually in an
+/// overlay root, so this runs over the finished tree.
+fn name_popup_lists(tree: &NodeTree, nodes: &mut [SemanticNode]) {
+    for runtime in tree.iter_with_overlays() {
+        let NodeKind::Popover(popup) = &runtime.kind else {
+            continue;
+        };
+        if popup.trigger_semantics != TriggerSemantics::Picker || !tree.is_valid(*popup.content) {
+            continue;
+        }
+        let picker = realized_semantic_id(runtime.id);
+        let content = realized_semantic_id(*popup.content);
+        let Some(name) = find_node(nodes, &|node| node.id == picker).and_then(|n| n.name.clone())
+        else {
+            continue;
+        };
+        if let Some(content) = find_node(nodes, &|node| node.id == content)
+            && let Some(list) = find_node(std::slice::from_mut(content), &|node| {
+                node.role == SemanticRole::List
+            })
+        {
+            list.name.get_or_insert(name);
+        }
+    }
+}
+
+fn find_node<'a>(
+    nodes: &'a mut [SemanticNode],
+    matches: &impl Fn(&SemanticNode) -> bool,
+) -> Option<&'a mut SemanticNode> {
+    nodes.iter_mut().find_map(|node| {
+        if matches(node) {
+            return Some(node);
+        }
+        find_node(&mut node.children, matches)
+    })
+}
+
+/// Whether a node is marked sensitive, which always leaves a redacted value on it.
+fn is_sensitive(node: &SemanticNode) -> bool {
+    node.value
+        .as_ref()
+        .is_some_and(|value| value.sensitivity == ValueSensitivity::Sensitive)
 }
 
 /// Move a label and error declared on a wrapper to the one control inside it, which is what takes
@@ -1009,7 +1079,13 @@ fn label_wrapped_control(tree: &NodeTree, wrapper: &Node, node: &mut SemanticNod
         && let Some(name) = &detail.name
     {
         node.name = None;
-        if owner.semantic_name.is_none() {
+        // A combo box is run by its trigger, but the app names the combo box.
+        let picker = owner
+            .parent
+            .filter(|id| tree.is_valid(*id))
+            .map(|id| tree.node(id))
+            .filter(|parent| parent.semantic_role == Some(SemanticRole::ComboBox));
+        if picker.unwrap_or(owner).semantic_name.is_none() {
             control.name = Some(name.to_string());
         }
     }

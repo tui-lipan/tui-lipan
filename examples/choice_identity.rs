@@ -116,6 +116,7 @@ impl Component for Trip {
                             .button_variant(ButtonVariant::Bracket)
                             .choices(choices())
                             .selected_id(pick.clone())
+                            .placeholder("Choose a stop")
                             .expanded(state.expanded)
                             .list_width(Length::Px(24))
                             .on_toggle(link.callback(Msg::Expand))

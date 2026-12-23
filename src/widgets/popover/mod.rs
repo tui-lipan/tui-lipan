@@ -72,6 +72,9 @@ pub(crate) enum TriggerSemantics {
     Expands,
     /// The text of the content describes the trigger, open or closed.
     Describes,
+    /// The popover is one control, such as a select. It speaks for the trigger and names the list
+    /// it opens.
+    Picker,
     /// The content belongs to a part of the trigger, such as a word or a row.
     Unrelated,
 }
