@@ -111,5 +111,37 @@ fn native_pty_roundtrip() {
     session.wait_for(None, std::io::sink());
 }
 
+#[cfg(unix)]
+#[test]
+fn line_input_follows_the_program_on_the_terminal() {
+    let (sender, receiver) = mpsc::channel();
+    let pty = TerminalPty::spawn(
+        TerminalPtyConfig::new("/bin/sh")
+            .arg("-c")
+            .arg("printf A; read _; stty -icanon; printf B; sleep 5"),
+        move |event| {
+            if let TerminalPtyEvent::Output(bytes) = event {
+                let _ = sender.send(bytes);
+            }
+        },
+    )
+    .expect("spawn");
+    let wait_for = |marker: u8| {
+        while !receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("output")
+            .contains(&marker)
+        {}
+    };
+
+    wait_for(b'A');
+    assert_eq!(pty.line_input(), Some(true));
+    pty.write(b"\n").expect("write");
+    wait_for(b'B');
+    assert_eq!(pty.line_input(), Some(false));
+    pty.kill().expect("kill");
+    assert_eq!(pty.line_input(), None);
+}
+
 #[cfg(feature = "terminal-images")]
 mod reconnect;

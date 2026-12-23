@@ -4000,6 +4000,8 @@ struct SemanticAnchor {
     xtversion_response: Option<Vec<u8>>,
     /// The command phase changed: record marks for the semantic events before this count.
     marks_until: Option<usize>,
+    /// An `OSC 9;4` report.
+    progress: Option<TerminalProgress>,
 }
 
 impl EngineAnchor for SemanticAnchor {
@@ -4126,6 +4128,7 @@ impl EngineObserver for FeedObserver<'_> {
             pointer_response: self.semantic.pointer.response.take(),
             xtversion_response: xtversion.then(|| xtversion_response(self.identity)),
             marks_until,
+            progress: self.semantic.take_reported_progress(),
         })
     }
 
@@ -4144,6 +4147,9 @@ impl EngineObserver for FeedObserver<'_> {
         }
         self.responses.extend(anchor.pointer_response);
         self.responses.extend(anchor.xtversion_response);
+        if let Some(progress) = anchor.progress {
+            self.semantic.set_progress(progress);
+        }
         if let (Some(until), Some(cursor)) = (anchor.marks_until, cursor) {
             self.record_semantic_marks_until(until, cursor);
         }

@@ -162,6 +162,9 @@ pub(super) struct SemanticObserver {
     /// Belongs to the running program rather than to the shell, so it stays out of `state`, which
     /// outlives both.
     progress: Option<TerminalProgress>,
+    /// A report the screen has yet to apply. A `RIS` before it in the same write reaches the
+    /// screen only when the engine flushes, and must not clear it.
+    reported_progress: Option<TerminalProgress>,
     events: Vec<TerminalSemanticEvent>,
     xtversion_query: bool,
     pub(super) pointer: super::pointer::PointerState,
@@ -190,6 +193,14 @@ impl SemanticObserver {
     /// `RIS`, `TerminalScreen::reset` or the program exiting.
     pub(super) fn clear_progress(&mut self) {
         self.progress = None;
+    }
+
+    pub(super) fn take_reported_progress(&mut self) -> Option<TerminalProgress> {
+        self.reported_progress.take()
+    }
+
+    pub(super) fn set_progress(&mut self, progress: TerminalProgress) {
+        self.progress = Some(progress);
     }
 
     pub(super) fn drain_events(&mut self) -> Vec<TerminalSemanticEvent> {
@@ -221,9 +232,10 @@ impl SemanticObserver {
         self.phase_changed || self.boundary.is_some()
     }
 
-    /// Whether the last sequence queued something that must keep its place among replies.
+    /// Whether the last sequence queued something that must keep its place among replies and
+    /// resets.
     pub(super) fn wants_order(&self) -> bool {
-        self.xtversion_query || self.pointer.response.is_some()
+        self.xtversion_query || self.pointer.response.is_some() || self.reported_progress.is_some()
     }
 
     /// `OSC 7`, `OSC 9;4`, `OSC 9;9`, `OSC 22` or `OSC 133`, split on `;`.
@@ -298,10 +310,7 @@ impl SemanticObserver {
     /// `OSC 9 ; 4 ; state ; percent`. An unknown state changes nothing.
     fn handle_osc9_4(&mut self, rest: &[&[u8]]) {
         use TerminalProgressState::{Error, Indeterminate, Normal, Paused};
-        let percent = rest
-            .get(1)
-            .and_then(|value| parse_ascii_i32(value))
-            .map(|value| value.clamp(0, 100) as u8);
+        let percent = rest.get(1).and_then(|value| parse_percent(value));
         let (state, percent) = match rest.first() {
             Some(&b"0") => {
                 self.progress = None;
@@ -313,7 +322,7 @@ impl SemanticObserver {
             Some(&b"4") => (Paused, percent),
             _ => return,
         };
-        self.progress = Some(TerminalProgress { state, percent });
+        self.reported_progress = Some(TerminalProgress { state, percent });
     }
 
     fn handle_osc9_9(&mut self, rest: &[&[u8]]) {
@@ -505,6 +514,21 @@ fn hex_digit(byte: u8) -> Option<u8> {
 
 fn parse_ascii_i32(bytes: &[u8]) -> Option<i32> {
     std::str::from_utf8(bytes).ok()?.trim().parse().ok()
+}
+
+/// ASCII digits, capped at 100 however many there are.
+fn parse_percent(digits: &[u8]) -> Option<u8> {
+    if digits.is_empty() {
+        return None;
+    }
+    digits.iter().try_fold(0u8, |percent, digit| {
+        digit.is_ascii_digit().then(|| {
+            percent
+                .saturating_mul(10)
+                .saturating_add(digit - b'0')
+                .min(100)
+        })
+    })
 }
 
 /// Whether an OSC 133 parameter is a namespaced private executable marker.
@@ -743,10 +767,65 @@ mod tests {
         assert_eq!(after(b"\x1b]9;4;8;1\x07"), Some((Paused, Some(9))));
         assert_eq!(after(b"\x1b]9;4 tests left\x07"), Some((Paused, Some(9))));
         assert_eq!(after(b"\x1b]9;4;0;\x07"), None);
+        // A percentage past any integer is still past the end; one that is no number is not sent.
+        assert_eq!(
+            after(b"\x1b]9;4;1;9999999999\x07"),
+            Some((Normal, Some(100)))
+        );
+        assert_eq!(after(b"\x1b]9;4;2;-5\x07"), Some((Error, None)));
         // A command killed mid-run never clears its own bar.
-        for end in [&b"\x1b]133;D;130\x07"[..], b"\x1b]133;A\x07", b"\x1bc"] {
+        for end in [
+            &b"\x1b]133;D;130\x07"[..],
+            b"\x1b]133;A\x07",
+            b"\x1b]133;C\x07",
+            b"\x1bc",
+        ] {
             assert!(after(b"\x1b]9;4;1;40\x07").is_some());
             assert_eq!(after(end), None);
+        }
+
+        let report = b"\x1b]9;4;1;40\x07";
+        screen.process_bytes(report);
+        screen.program_status_process_exited();
+        assert_eq!(screen.progress(), None);
+        screen.process_bytes(report);
+        screen.reset();
+        assert_eq!(screen.progress(), None);
+    }
+
+    #[test]
+    fn osc9_4_and_a_reset_in_one_write_apply_in_order() {
+        let percent = |bytes: &[u8]| {
+            let mut screen = TerminalScreen::new(24, 80, 100);
+            screen.process_bytes(bytes);
+            screen.progress().and_then(|p| p.percent)
+        };
+        assert_eq!(percent(b"\x1bc\x1b]9;4;1;40\x07"), Some(40));
+        assert_eq!(percent(b"\x1b]9;4;1;40\x07\x1bc"), None);
+        // A later sequence that needs its place in the stream does not bring the reset back.
+        assert_eq!(
+            percent(b"\x1bc\x1b]9;4;1;40\x07\x1b]133;B\x07text"),
+            Some(40)
+        );
+        assert_eq!(
+            percent(b"\x1b[?2026h\x1bc\x1b]9;4;1;40\x07\x1b[?2026l"),
+            Some(40)
+        );
+    }
+
+    #[test]
+    fn only_a_change_in_progress_is_a_semantic_change() {
+        let mut screen = TerminalScreen::new(24, 80, 100);
+        for (report, changed) in [
+            (&b"\x1b]9;4;1;40\x07"[..], true),
+            (b"\x1b]9;4;1;40\x07", false),
+            (b"\x1b]9;4;1;41\x07", true),
+            (b"\x1b]9;4;8;50\x07", false),
+            (b"\x1b]9;4;0\x07", true),
+            (b"\x1b]9;4;0\x07", false),
+        ] {
+            let mutation = screen.process_bytes(report);
+            assert_eq!(mutation.semantic_changed, changed, "{report:?}");
         }
     }
 
