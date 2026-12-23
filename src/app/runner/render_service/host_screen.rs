@@ -14,7 +14,7 @@ use crate::Result;
 use crate::app::AppRunner;
 use crate::app::cursor_trail::CursorTrailFrame;
 use crate::app::interaction_state::ActiveDrag;
-use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay};
+use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay, lay_glass};
 use crate::app::runner::pass::Redraw;
 use crate::core::component::Component;
 #[cfg(feature = "terminal")]
@@ -479,6 +479,7 @@ fn paint_cursor_trail_surface(
         shadow: None,
         shadow_clip: None,
         chrome_box: None,
+        glass: None,
         scroll_meta: None,
         local_cursor: None,
         cells: trail_buf,
@@ -488,7 +489,7 @@ fn paint_cursor_trail_surface(
 
 /// What the screen shows under a cursor trail: the base cells with every split overlay's cells
 /// over them, and each overlay's backdrop applied to what lies beneath it, as the host
-/// composites it. The trail blends into these, so it matches a dimmed screen behind a dialog.
+/// composites it, glass included. The trail blends into these, so it matches a dimmed screen behind a dialog.
 fn seed_under_trail(
     base: &Buffer,
     overlays: &[PaintedOverlay],
@@ -545,7 +546,11 @@ fn seed_under_trail(
                     overlay.cells.cell((col, row)),
                     seeded.cell_mut((dx as u16, dy as u16)),
                 ) {
-                    *dst = src.clone();
+                    let mut cell = src.clone();
+                    if let Some(glass) = overlay.glass {
+                        lay_glass(&mut cell, glass, dst, host.map(|host| host.bg));
+                    }
+                    *dst = cell;
                 }
             }
         }
@@ -619,8 +624,11 @@ mod trail_seed_tests {
 
     use super::seed_under_trail;
     use crate::app::presentation::{OverlaySurfaceKey, PaintedOverlay};
-    use crate::host::{BackdropChannels, BackdropTransform, PixelPoint, PixelRect, PixelSize};
+    use crate::host::{
+        BackdropChannels, BackdropTransform, PixelPoint, PixelRect, PixelSize, SurfaceGlass,
+    };
     use crate::render::image_target::ImageTarget;
+    use crate::style::Color;
 
     #[test]
     fn a_trail_blends_into_the_screen_a_dialog_backdrop_dims() {
@@ -634,7 +642,7 @@ mod trail_seed_tests {
         }
         let mut dialog_cells = Buffer::empty(BufferRect::new(0, 0, 1, 1));
         dialog_cells[(0, 0)].set_bg(RColor::Rgb(10, 20, 30));
-        let dialog = PaintedOverlay {
+        let mut dialog = PaintedOverlay {
             key: OverlaySurfaceKey::CursorTrail,
             origin: PixelPoint { x: 30, y: 0 },
             clip: PixelRect {
@@ -650,13 +658,14 @@ mod trail_seed_tests {
             shadow: None,
             shadow_clip: None,
             chrome_box: None,
+            glass: None,
             scroll_meta: None,
             local_cursor: None,
             cells: dialog_cells,
             images: ImageTarget::host(cell),
         };
 
-        let seeded = seed_under_trail(&base, &[dialog], None, cell);
+        let seeded = seed_under_trail(&base, std::slice::from_ref(&dialog), None, cell);
         assert_eq!(
             seeded[(0, 0)].bg,
             RColor::Rgb(100, 50, 20),
@@ -666,6 +675,18 @@ mod trail_seed_tests {
             seeded[(3, 0)].bg,
             RColor::Rgb(10, 20, 30),
             "the dialog itself is not"
+        );
+
+        dialog.glass = Some(SurfaceGlass {
+            cells: Color::Rgb(10, 20, 30),
+            color: Color::Rgb(0, 0, 0),
+            alpha: 0.5,
+        });
+        let seeded = seed_under_trail(&base, &[dialog], None, cell);
+        assert_eq!(
+            seeded[(3, 0)].bg,
+            RColor::Rgb(50, 25, 10),
+            "a glass one mixes with the dimmed screen"
         );
     }
 }

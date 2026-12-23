@@ -296,7 +296,13 @@ fn draw(frame: &PresentationFrame<'_>) {
   was written by the program: show it, but let the app open it.
 - `is_transparent()` is true for a cell of a surface above the first that nothing painted: draw
   nothing there, so what is below shows. A painted cell whose background is `Reset` is opaque and
-  takes the frame's background, on any surface. Cells of the first surface are never transparent.
+  takes the frame's background, on any surface, unless `Surface::glass` names it. Cells of the
+  first surface are never transparent.
+- `Surface::glass` names the background of the cells that are see-through: an overlay with a
+  translucent background, or with none, which takes the one below. Draw the backgrounds of the
+  surfaces below under those cells, without their text, images or shadows, then `glass.color` at
+  `glass.alpha` (mixed in encoded sRGB to match a terminal), then the cells' text. A host that skips
+  this shows them in their own opaque background.
 - Damage is relative to the last frame reported as presented. Drawing it over that frame gives the
   new one, and it never splits a wide glyph.
 - On multi-surface hosts (`max_surfaces > 1`), an `Animated` subtree wrapping a `Terminal` pane
@@ -315,7 +321,7 @@ fn draw(frame: &PresentationFrame<'_>) {
 - Overlays (`Modal`, `CommandPalette`, `Popover`, `Toast`) and `Theme::overlay_chrome` can opt in
   to host-drawn rounded corners and soft drop shadows via `OverlayChrome` (off by default);
   resolved pixel values are exposed on `Surface::corner_radius` and `Surface::shadow`, and ignored
-  by terminal frontends. A modal with a spotlight can keep its own surface and chrome. The
+  by terminal frontends. An overlay with a transparent root has no panel, so it gets neither. A modal with a spotlight can keep its own surface and chrome. The
   framework paints its backdrop on the base surface with the highlighted regions excluded,
   so the host sees no extra backdrop transform for that modal.
 

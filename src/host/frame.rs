@@ -77,6 +77,36 @@ pub struct SurfaceShadow {
     pub opacity: f32,
 }
 
+/// The see-through panel of a [`Surface`]: the background an overlay mixes with what it covers.
+///
+/// Cells of the surface whose [`CellRef::bg`] equals [`Self::cells`] are glass. Below each, draw
+/// the *backgrounds* of the surfaces underneath, without their text, images or shadows, then
+/// [`Self::color`] at [`Self::alpha`] over them, then the cell's own text. A terminal mixes the two
+/// in encoded sRGB. A host that does not draw glass can paint the cells in their own background,
+/// which is already mixed with the frame's.
+///
+/// The surface is damaged in full when its glass changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SurfaceGlass {
+    /// The background that marks a cell as glass. [`Color::Reset`] for an overlay that sets no
+    /// background of its own and takes the one below.
+    pub cells: Color,
+    /// The panel's own color, unmixed. Means nothing when [`Self::alpha`] is `0.0`.
+    pub color: Color,
+    /// How opaque the panel is, from `0.0`, showing the backgrounds below unchanged, to `1.0`.
+    pub alpha: f32,
+}
+
+impl SurfaceGlass {
+    /// Cells without a background of their own, which show the backgrounds below unchanged.
+    pub(crate) const INHERITED: Self = Self {
+        cells: Color::Reset,
+        color: Color::Reset,
+        alpha: 0.0,
+    };
+}
+
 /// One layer of a frame.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -104,6 +134,8 @@ pub struct Surface<'a> {
     /// `None` for the surface's own cells at [`Self::origin`]. A widget split across several
     /// surfaces gives each the widget's whole box, so the pieces round and cast as one shape.
     pub chrome_box: Option<PixelRect>,
+    /// Which cells are see-through, if any are.
+    pub glass: Option<SurfaceGlass>,
     /// The surface's cells. Those an image covers hold what is under it.
     pub cells: CellGrid<'a>,
     /// The surface's images, over its cells.
@@ -141,6 +173,7 @@ impl<'a> Surface<'a> {
             shadow: None,
             shadow_clip: None,
             chrome_box: None,
+            glass: None,
             cells,
             images,
             damage,
@@ -378,7 +411,8 @@ impl<'a> CellRef<'a> {
     ///
     /// Distinct from [`Color::Reset`]: a painted cell with `bg() == Color::Reset` (such as an
     /// opaque modal using the default frame background) reports `false`, so the host paints the
-    /// frame background rather than letting surfaces below show through. Always `false` on the
+    /// frame background rather than letting surfaces below show through, unless
+    /// [`Surface::glass`] names it. Always `false` on the
     /// base surface.
     #[inline]
     pub fn is_transparent(&self) -> bool {
