@@ -248,6 +248,62 @@ fn build_diff_gutter(render: &DiffRender, style: DiffPalette) -> (DiffGutterSpan
     )
 }
 
+/// Ranges of changed lines spelled out before the rest are only counted.
+const LISTED_RANGES: usize = 8;
+
+/// Say where a pane changes, using the line numbers of the file each change is in.
+fn describe_changes(lines: &[DiffRenderLine]) -> Arc<str> {
+    let mut parts = Vec::new();
+    for (kind, verb) in [
+        (DiffLineKind::Removed, "Removed"),
+        (DiffLineKind::Added, "Added"),
+    ] {
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        let mut total = 0usize;
+        for line in lines.iter().filter(|line| line.kind == kind) {
+            total += 1;
+            let number = match kind {
+                DiffLineKind::Removed => line.old_line,
+                _ => line.new_line,
+            };
+            match (number, ranges.last_mut()) {
+                (Some(n), Some((_, end))) if *end + 1 == n => *end = n,
+                (Some(n), _) => ranges.push((n, n)),
+                (None, _) => {}
+            }
+        }
+        if total == 0 {
+            continue;
+        }
+        let plural = if total == 1 { "" } else { "s" };
+        if ranges.is_empty() {
+            parts.push(format!("{verb} {total} line{plural}"));
+            continue;
+        }
+        let listed = &ranges[..ranges.len().min(LISTED_RANGES)];
+        let shown: usize = listed.iter().map(|(start, end)| end - start + 1).sum();
+        let mut text = listed
+            .iter()
+            .map(|(start, end)| {
+                if start == end {
+                    start.to_string()
+                } else {
+                    format!("{start} to {end}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        if shown < total {
+            text.push_str(&format!(" and {} more", total - shown));
+        }
+        parts.push(format!("{verb} line{plural} {text}"));
+    }
+    if parts.is_empty() {
+        return "No changes".into();
+    }
+    parts.join(". ").into()
+}
+
 /// Get or compute cached per-pane derived data.
 pub(crate) fn get_pane_data(
     cache: &RefCell<Vec<PaneCacheEntry>>,
@@ -313,6 +369,7 @@ pub(crate) fn get_pane_data(
         gutter_col_width,
         excluded_source_lines,
         excluded_bytes,
+        changes: describe_changes(&render.lines),
     };
 
     store_pane_cache_entry(cache, entry.clone());

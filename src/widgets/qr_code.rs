@@ -305,11 +305,15 @@ impl From<QrCode> for Element {
 
         let content = paint(modules, &dark, qr.quiet_zone, qr.render);
 
-        Text::new(content)
+        // Name the symbol instead of reading out its glyphs. The payload can be a credential,
+        // so an app that wants it announced says so with `semantic_name`.
+        let symbol = Text::new(content)
             .style(Style::new().fg(qr.dark).bg(qr.light))
             // Wrapping would shear the symbol into unscannable fragments.
-            .overflow(Overflow::Clip)
-            .into()
+            .overflow(Overflow::Clip);
+        Element::from(symbol)
+            .semantic_role(crate::automation::SemanticRole::Image)
+            .semantic_default_name("QR code")
     }
 }
 

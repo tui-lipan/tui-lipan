@@ -73,6 +73,18 @@ names, roles and live settings take precedence. `.sensitive_value(true)` redacts
 the value and suppresses the generated description. To navigate, focus the
 diagram's automation ID, then send [diagram keys](widgets/diagrams.md#keyboard-navigation).
 
+Charts, sparklines and heatmaps are images whose value is a short text summary,
+built only when a snapshot is taken. A chart lists its axes, visible window,
+thresholds and each series' latest value, range and missing samples. It spells
+out eight series and counts the rest. A sparkline reports the samples it was
+given and a heatmap locates its extremes. Set `semantic_name` to say what the
+data is. A QR code is an image named “QR code”. Its payload stays out of the
+tree because it can be a credential, so name it if the user should hear it.
+
+Diff panes are named “Original” and “Modified”, or “Changes” when unified, and
+described by the source lines they add and remove. Each `SemanticText` line also
+carries the gutter text painted beside it as `marker`, such as `12 +`.
+
 A focusable splitter exposes a separator with increment and decrement actions.
 Its focused value announces the active handle and adjacent pane sizes. During
 keyboard pickup the source reports “Picked up” and the selected target reports
@@ -153,6 +165,8 @@ condition, not a stored visibility flag.
 Values carry sensitivity metadata. Masked values and values explicitly marked
 sensitive are always redacted in semantic snapshots and the Markdown or JSON
 derived from them, including those formats returned over the control protocol.
+Marking a container covers the values and text content of the widgets inside it,
+but not their names, such as the words of a `Text`.
 Pixel artifacts are different: PNGs, recordings, and visual baselines capture
 what the user can see. They can contain sensitive text when the rendered widget
 does not mask it, so treat those artifacts as sensitive data.

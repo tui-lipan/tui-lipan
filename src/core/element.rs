@@ -217,7 +217,8 @@ impl Element {
     ///
     /// Sensitive values are redacted from semantic snapshots and semantic
     /// checkpoint or control-protocol formats. Pixel captures still contain
-    /// whatever the widget renders.
+    /// whatever the widget renders. Marking a container covers the values of the
+    /// widgets inside it, but not their names.
     pub fn sensitive_value(mut self, sensitive: bool) -> Self {
         self.semantic_value_sensitive = sensitive;
         self
@@ -286,7 +287,8 @@ impl Element {
         if self.semantic_value_sensitive {
             return None;
         }
-        if let Some(name) = &self.semantic_name {
+        let default = || self.semantic_detail.as_ref()?.name.as_ref();
+        if let Some(name) = self.semantic_name.as_ref().or_else(default) {
             push(name);
             return Some(());
         }
