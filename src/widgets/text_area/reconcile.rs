@@ -11,6 +11,7 @@ use super::layout::{
     TextAreaGeometry, TextAreaVisualCache, calculate_text_area_visual_metrics, measure_text_area,
     text_area_auto_height_for_width, text_area_cursor_reserve, text_area_pending_vim_search_row,
 };
+use super::node::{TextAreaNode, ViewCaret};
 
 /// Commit a controlled edit when the same single visual row still fits. The
 /// owner has accepted the event and will refresh its view on the next layout.
@@ -98,18 +99,28 @@ pub fn reconcile_text_area(
     rect: Rect,
     constraints: &LayoutConstraints,
 ) -> NodeId {
-    let prev_cursor_state = match &tree.node(id).kind {
-        NodeKind::TextArea(existing) => Some(&existing.uncontrolled),
+    let previous = match &tree.node(id).kind {
+        NodeKind::TextArea(existing) => Some(existing.as_ref()),
         _ => None,
     };
-    let (normalized_cursor, normalized_anchor) =
-        crate::utils::text::resolve_uncontrolled_cursor_and_anchor(
+    let view_caret = ViewCaret {
+        requested: text_area
+            .cursor_controlled
+            .then_some((text_area.cursor, text_area.anchor)),
+        shown: previous.is_some_and(|node| node.view_caret.shown),
+    };
+    let kept_caret = previous.and_then(|node| keep_view_caret(text_area, node, view_caret));
+    let keep_scroll = kept_caret.as_ref().is_some_and(|kept| kept.keep_scroll);
+    let (normalized_cursor, normalized_anchor) = match kept_caret {
+        Some(kept) => (kept.cursor, kept.anchor),
+        None => crate::utils::text::resolve_uncontrolled_cursor_and_anchor(
             &text_area.value,
             text_area.cursor,
             text_area.anchor,
             text_area.cursor_controlled,
-            prev_cursor_state,
-        );
+            previous.map(|node| &node.uncontrolled),
+        ),
+    };
     let normalized_text_area;
     let text_area =
         if normalized_cursor != text_area.cursor || normalized_anchor != text_area.anchor {
@@ -219,7 +230,10 @@ pub fn reconcile_text_area(
         let mut current_h_override = old_h_override;
         let mut smooth_scroll = old_smooth_scroll;
 
-        if text_area.cursor != old_cursor || text_area.value != old_value {
+        if keep_scroll {
+            current_override = Some(old_offset);
+            current_h_override = Some(old_h_scroll_offset);
+        } else if text_area.cursor != old_cursor || text_area.value != old_value {
             current_override = None;
             current_h_override = None;
             smooth_scroll.cancel_at(old_offset);
@@ -458,6 +472,7 @@ pub fn reconcile_text_area(
                 parent_border_x,
                 parent_border_y,
             });
+            node.view_caret = view_caret;
             node.scroll_offset = new_offset;
             node.scroll_to_line = text_area.scroll_to_line;
             node.cancelled_scroll_to_line = next_cancelled_scroll_to_line;
@@ -505,6 +520,117 @@ pub fn reconcile_text_area(
     tree.register_scrollbar_zone(id);
 
     id
+}
+
+struct KeptCaret {
+    cursor: usize,
+    anchor: Option<usize>,
+    /// The text changed around the caret: keep the rows on screen rather than scroll to it.
+    keep_scroll: bool,
+}
+
+/// The caret the user left in text they cannot edit, or `None` when the app's own caret applies.
+fn keep_view_caret(
+    text_area: &TextArea,
+    previous: &TextAreaNode,
+    view_caret: ViewCaret,
+) -> Option<KeptCaret> {
+    let view_only = text_area.read_only || text_area.on_change.is_none();
+    let app_moved_it =
+        view_caret.requested.is_some() && view_caret.requested != previous.view_caret.requested;
+    if !view_only || !previous.is_view_only() || app_moved_it {
+        return None;
+    }
+    let (cursor, anchor) = (previous.cursor, previous.anchor);
+    if text_area.value == previous.value {
+        return Some(KeptCaret {
+            cursor,
+            anchor,
+            keep_scroll: false,
+        });
+    }
+
+    let selected = anchor.is_some_and(|anchor| anchor != cursor);
+    if !view_caret.shown && !selected {
+        return None;
+    }
+    // A caret left at the end keeps following text that arrives there.
+    if !selected && cursor == previous.value.len() {
+        let scrolled_away = previous.scroll_override.is_some_and(|offset| {
+            offset.saturating_add(previous.geometry.viewport_height as usize)
+                < previous.visual_lines_count
+        });
+        return Some(KeptCaret {
+            cursor: text_area.value.len(),
+            anchor: None,
+            keep_scroll: scrolled_away,
+        });
+    }
+    let carry = CarriedOffsets::between(&previous.value, &text_area.value);
+    Some(KeptCaret {
+        cursor: carry.offset(&text_area.value, cursor),
+        anchor: anchor.map(|anchor| carry.offset(&text_area.value, anchor)),
+        keep_scroll: true,
+    })
+}
+
+/// Follows byte offsets from one text to the next, past what was added or removed between their
+/// common start and end.
+struct CarriedOffsets {
+    prefix: usize,
+    old_len: usize,
+    suffix: usize,
+}
+
+impl CarriedOffsets {
+    fn between(old: &str, new: &str) -> Self {
+        let common = |a: &mut dyn Iterator<Item = u8>, b: &mut dyn Iterator<Item = u8>| {
+            a.zip(b).take_while(|(a, b)| a == b).count()
+        };
+        let prefix = common(&mut old.bytes(), &mut new.bytes());
+        let suffix = common(&mut old.bytes().rev(), &mut new.bytes().rev())
+            .min(old.len().min(new.len()) - prefix);
+        Self {
+            prefix,
+            old_len: old.len(),
+            suffix,
+        }
+    }
+
+    fn offset(&self, new: &str, offset: usize) -> usize {
+        let from_end = self.old_len.saturating_sub(offset);
+        let moved = if offset <= self.prefix {
+            offset
+        } else if from_end <= self.suffix {
+            new.len() - from_end
+        } else {
+            offset.min(new.len() - self.suffix)
+        };
+        crate::utils::text::clamp_cursor(new, moved)
+    }
+}
+
+impl TextAreaNode {
+    /// The horizontal offset that shows the caret of unwrapped text.
+    pub(crate) fn h_offset_for_caret(&self) -> usize {
+        let sentinel = crate::widgets::sentinel_info_for(
+            self.image_mode,
+            self.images.len(),
+            &self.image_placeholder,
+            &self.sentinels,
+        );
+        let content_width = self.geometry.content_width;
+        smart_text_area_h_scroll_offset(
+            &self.value,
+            self.cursor,
+            content_width,
+            self.h_scroll_offset,
+            sentinel.as_ref(),
+            self.tab_display_width as usize,
+            &self.virtual_texts,
+        )
+        .min(self.max_line_width.saturating_sub(content_width))
+    }
 }
 
 fn smart_text_area_h_scroll_offset(

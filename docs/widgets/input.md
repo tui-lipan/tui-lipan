@@ -520,7 +520,7 @@ use zero-based coordinates.
 | `border_style` | `BorderStyle` | Border appearance when `border` is `true` |
 | `placeholder_style` | `Style` | Placeholder style |
 | `focus_placeholder_style` | `Style` | Placeholder when focused |
-| `read_only` | `bool` | Allow selection but block keyboard input |
+| `read_only` | `bool` | Move, select and copy, but never change the text. See [read-only text](#read-only-text) |
 | `triple_click_mode` | `TripleClickSelectionMode` | Triple-click selects a line or paragraph |
 | `newline_binding` | `TextAreaNewlineBinding` | Enter key behavior |
 | `clear_bindings` | `KeyBindings` | Per-widget clear shortcuts; clear is an internal undoable replace edit |
@@ -538,7 +538,7 @@ use zero-based coordinates.
 | `decoration` / `decorations` | `TextAreaDecoration` / `impl IntoIterator<Item = TextAreaDecoration>` | Byte-range overlays for ranges, whole lines, and underline markers |
 | `virtual_text` / `virtual_texts` | `TextAreaVirtualText` / `impl IntoIterator<Item = TextAreaVirtualText>` | Non-editable inline inlay hints and EOL diagnostics |
 | `gutter` | `TextAreaGutter` | Compose line numbers, signs, and custom gutter columns |
-| `key_interceptor` | `KeyHandler` | Runs before text editing |
+| `key_interceptor` | `KeyHandler` | Runs before text editing, and before navigation keys in read-only text |
 | `on_scroll` | `Callback<ScrollEvent>` | Scroll event with metrics |
 | `on_scroll_to` | `Callback<usize>` | Target scroll offset |
 | `color_strategy` | `impl TextAreaColorStrategy` | Syntax highlighting strategy, including `LipanSyntax` or `SyntectStrategy` |
@@ -592,6 +592,29 @@ TextArea::new(ctx.state.content.clone())
     .h_scrollbar(true)
     .on_change(ctx.link().callback(|ev: TextAreaEvent| Msg::TextChanged(ev.value.to_string())))
 ```
+
+### Read-only text
+
+A focused `TextArea` with `read_only(true)`, or without `on_change`, has a caret that moves
+with the [movement and selection actions](../keybindings.md#keymapconf-text-input--app-actions) of an editable area.
+`PageUp`, `PageDown`, `j` and `k` work too, as in `DocumentView`. Shift extends the selection
+and Copy takes it. No key, paste or semantic action can change the text, and Vim motions
+stay off.
+
+- The caret is drawn after the first of these keys, while the area has focus. Focus, clicks
+  and scrolling alone do not show it.
+- The area and any `ScrollView` or `PanView` around it scroll to keep the caret in view. The
+  wheel leaves the caret behind. The next movement starts from the rows on screen, and
+  extending a selection starts from the caret.
+- `on_key`, component `on_key`, app commands and framework shortcuts see each key first. A
+  key that only an enclosing `ScrollView` or `PanView` would take moves the caret until it
+  reaches the end of the text, then scrolls that view.
+- `on_editor_state_change` reports the caret and selection. `on_change`, if set, reports them
+  too, with the text unchanged. A `cursor` you set applies again only when you change it.
+  When the text changes, the caret stays with the text around it.
+
+To leave the keys alone, return `true` from `key_interceptor` or `on_key` for the ones you
+handle, or use `focusable(false)`. Mouse selection and Copy still work.
 
 ### TextArea editor primitives
 
@@ -931,6 +954,9 @@ Choose a backend and configure its panes.
   `TextArea::on_change` for editing. Its byte offsets refer to the rendered pane,
   which can include prefixes and padding. For edits to the original source,
   bind a separate editor and [update a DiffDocument](#live-diffs-in-an-editor).
+- A focused `TextArea` pane has a [caret in read-only text](#read-only-text). Split panes
+  move together when you feed `on_scroll` back through `scroll_offset`. For diffs that only
+  scroll, use the `DocumentView` backend or `.focusable(false)`.
 - Pane borders are rendered by internal `Frame` wrappers, not by inner `TextArea`/`DocumentView` borders.
 
 `DiffData` compares text with the same algorithm on native and web hosts. It skips

@@ -46,6 +46,7 @@ mod newline;
 mod scroll;
 #[cfg(test)]
 mod tests;
+mod view_caret;
 mod vim;
 mod visual_nav;
 
@@ -62,8 +63,9 @@ pub(crate) use newline::{
     test_effective_text_area_newline_binding, test_text_area_should_block_enter,
     test_text_area_should_insert_newline,
 };
-use scroll::cancel_text_area_smooth_scroll;
 pub(crate) use scroll::{can_scroll, handle_scroll};
+use scroll::{cancel_text_area_smooth_scroll, emit_scroll};
+pub(crate) use view_caret::{Follow, handle_view_caret_key, place_view_caret};
 use vim::{
     VimClipboardCtx, VimKeyOutcome, VimLayoutCtx, clear_text_area_vim_render_feedback,
     dispatch_text_area_vim_key, exit_text_area_visual_mode_if_needed,
@@ -193,15 +195,7 @@ pub(crate) fn handle_key(
 
     if !disabled && !clear_binding_matches {
         if read_only || !has_on_change {
-            let (eff_cursor, eff_anchor) = if !has_on_change {
-                ctx.read_only_selection
-                    .and_then(|m| m.get(&id))
-                    .map(|(c, a)| (*c, *a))
-                    .unwrap_or((cursor, anchor))
-            } else {
-                (cursor, anchor)
-            };
-            let selection = selection_range(eff_cursor, eff_anchor, value.len());
+            let selection = selection_range(cursor, anchor, value.len());
             let sentinel =
                 sentinel_info_for(image_mode, images.len(), &image_placeholder, &sentinels);
             let excluded: &[(usize, usize)] = copy_excluded_bytes
@@ -291,7 +285,13 @@ pub(crate) fn handle_key(
     }
 
     // ── Phase 2: read-only / no on_change fast path ─────────────────────
+    // The caret of view-only text moves only for a key nothing else takes, so `on_key`, the
+    // components above it and the app's commands keep every key they had. A chord is already
+    // resolved to its action.
     if read_only || !has_on_change {
+        if from_chord {
+            return handle_view_caret_key(tree, id, key, ctx);
+        }
         return on_key.as_ref().map(handle_on_key).unwrap_or(false);
     }
 

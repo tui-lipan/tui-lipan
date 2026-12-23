@@ -366,6 +366,16 @@ pub(crate) fn logical_line_count(value: &str) -> usize {
     }
 }
 
+/// The column to draw the caret in. Read-only text reserves no cell past its longest line, so the
+/// caret after a full row sits on that row's last cell.
+pub(crate) fn text_area_caret_col(col: usize, content_width: usize, read_only: bool) -> usize {
+    if read_only {
+        col.min(content_width.saturating_sub(1))
+    } else {
+        col
+    }
+}
+
 pub(crate) fn text_area_cursor_reserve(wrap: bool, read_only: bool) -> u16 {
     u16::from(!wrap && !read_only)
 }
@@ -503,7 +513,10 @@ pub(crate) fn text_area_visual_line_for_cursor(
     if cursor == line.end
         && !(cursor == line.start && line.continuation)
         && lines.get(idx + 1).is_some_and(|next| {
-            next.line_num == line.line_num && next.continuation && next.start == cursor
+            next.line_num == line.line_num
+                && next.continuation
+                && next.start == cursor
+                && !next.is_wrap_padding()
         })
     {
         return idx + 1;
@@ -529,6 +542,14 @@ pub(crate) struct TextAreaVisualLine {
     pub starts_with_virtual_text: bool,
     /// Whether inline virtual text anchored at `end` belongs to this row.
     pub ends_with_virtual_text: bool,
+}
+
+impl TextAreaVisualLine {
+    /// Whether this blank row only keeps a split diff pane level with its peer. The caret never
+    /// rests on one. An editable caret row past a full line starts at that line's width instead.
+    pub(crate) fn is_wrap_padding(&self) -> bool {
+        self.continuation && self.start == self.end && self.visual_start_col == 0
+    }
 }
 
 fn max_logical_line_width(prepared: &PreparedText) -> usize {

@@ -130,6 +130,8 @@ pub(crate) trait DispatchOps {
     fn dispatch_framework_fallback(&mut self, key: KeyEvent) -> FrameworkDispatch;
     fn dispatch_terminal_preflight(&mut self, key: KeyEvent) -> TerminalPreflightDispatch;
     fn dispatch_terminal(&mut self, key: KeyEvent) -> bool;
+    /// Move the caret of focused view-only text. It comes after everything an app can bind.
+    fn dispatch_view_caret(&mut self, key: KeyEvent) -> bool;
     fn dispatch_ambient_scroll(&mut self, key: KeyEvent) -> bool;
 }
 
@@ -290,6 +292,7 @@ fn dispatch_framework_ambient(key: KeyEvent, ops: &mut impl DispatchOps) -> Disp
     match ops.dispatch_framework(key) {
         FrameworkDispatch::Handled => DispatchOutcome::Framework,
         FrameworkDispatch::Quit => DispatchOutcome::FrameworkQuit,
+        FrameworkDispatch::None if ops.dispatch_view_caret(key) => DispatchOutcome::Widget,
         FrameworkDispatch::None if ops.dispatch_ambient_scroll(key) => {
             DispatchOutcome::AmbientScroll
         }
@@ -372,6 +375,7 @@ mod tests {
         framework_quit: bool,
         framework_handles: bool,
         framework_fallback_quit: bool,
+        view_caret_handles: bool,
         ambient_handles: bool,
         calls: Vec<&'static str>,
     }
@@ -391,6 +395,7 @@ mod tests {
                 framework_quit: case.framework_quit,
                 framework_handles: case.framework_handles,
                 framework_fallback_quit: false,
+                view_caret_handles: false,
                 ambient_handles: case.ambient_handles,
                 calls: Vec::new(),
             }
@@ -464,6 +469,11 @@ mod tests {
         fn dispatch_terminal(&mut self, _key: KeyEvent) -> bool {
             self.calls.push("terminal");
             self.terminal_handles
+        }
+
+        fn dispatch_view_caret(&mut self, _key: KeyEvent) -> bool {
+            self.calls.push("view-caret");
+            self.view_caret_handles
         }
 
         fn dispatch_ambient_scroll(&mut self, _key: KeyEvent) -> bool {
@@ -609,6 +619,7 @@ mod tests {
                     "bubble",
                     "command",
                     "framework",
+                    "view-caret",
                     "ambient",
                 ],
                 expected: DispatchOutcome::AmbientScroll,
@@ -889,6 +900,23 @@ mod tests {
     }
 
     #[test]
+    fn view_caret_takes_only_what_apps_and_shortcuts_leave() {
+        for policy in [
+            KeyDispatchPolicy::WidgetFirst,
+            KeyDispatchPolicy::AppCommandsFirst,
+        ] {
+            let mut ops = FakeOps {
+                view_caret_handles: true,
+                ambient_handles: true,
+                ..FakeOps::default()
+            };
+            let request = DispatchRequest::new(ctrl('a'), FocusKind::Widget).key_policy(policy);
+            assert_eq!(dispatch_key(request, &mut ops), DispatchOutcome::Widget);
+            assert_eq!(ops.calls[4..], ["framework", "view-caret"], "{policy:?}");
+        }
+    }
+
+    #[test]
     fn framework_fallback_runs_only_after_normal_dispatch_declines() {
         // Widget focus: fallback quit runs after widget, bubble, command, framework, and ambient.
         let mut ops = FakeOps {
@@ -905,6 +933,7 @@ mod tests {
                 "bubble",
                 "command",
                 "framework",
+                "view-caret",
                 "ambient",
                 "framework-fallback",
             ]

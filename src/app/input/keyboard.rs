@@ -408,9 +408,7 @@ fn dispatch_selection_clipboard_request(
                 }
             }
             NodeKind::TextArea(node) => {
-                let (cursor, anchor) = read_only_selection
-                    .and_then(|selections| selections.get(&id).copied())
-                    .unwrap_or((node.cursor, node.anchor));
+                let (cursor, anchor) = (node.cursor, node.anchor);
                 let disabled = node.disabled;
                 let read_only = node.read_only;
                 let bound_history = node.bound_history.clone();
@@ -749,6 +747,15 @@ pub(crate) fn dispatch_key(
         return true;
     }
 
+    // A view around view-only text takes its scroll keys even when it cannot scroll, so nothing
+    // after it would see them. Offer those to the caret first, and to the view at the text's edge.
+    if tag == handlers::InteractiveTag::TextArea
+        && ancestor_takes_key(tree, id, &key)
+        && handlers::text_area::handle_view_caret_key(tree, id, key, ctx)
+    {
+        return true;
+    }
+
     // Bubble unhandled keys to ancestor ScrollView nodes.
     let mut cur = tree.node(id).parent;
     while let Some(pid) = cur {
@@ -764,6 +771,31 @@ pub(crate) fn dispatch_key(
     }
 
     false
+}
+
+fn ancestor_takes_key(tree: &NodeTree, id: NodeId, key: &KeyEvent) -> bool {
+    let mut cur = tree.node(id).parent;
+    while let Some(pid) = cur.filter(|pid| tree.is_valid(*pid)) {
+        if handlers::pan_view::takes_key(tree, pid, key)
+            || handlers::scroll_view::takes_key(tree, pid, key)
+        {
+            return true;
+        }
+        cur = tree.node(pid).parent;
+    }
+    false
+}
+
+/// Move the caret of focused view-only text, for a key that nothing else took.
+pub(crate) fn dispatch_view_caret(
+    tree: &mut NodeTree,
+    focused: Option<NodeId>,
+    key: KeyEvent,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    focused.is_some_and(|id| {
+        tree.is_valid(id) && handlers::text_area::handle_view_caret_key(tree, id, key, ctx)
+    })
 }
 
 /// Run a chord's action on the focused `Input` or `TextArea`, if one is focused.

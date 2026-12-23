@@ -5,6 +5,7 @@ use std::sync::Arc;
 use super::input_queue::{EventSource, InputQueue};
 use super::{AppRunner, DirtyTracker};
 use crate::Result;
+use crate::app::input::handlers::text_area::{Follow, place_view_caret};
 use crate::automation::{SemanticAction, SemanticNode, SemanticRole, SemanticTree, click_point};
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton};
@@ -644,14 +645,14 @@ impl<C: Component> AppRunner<C> {
                         });
                     }
                 } else {
-                    self.widgets
-                        .read_only_selection
-                        .insert(runtime_id, (focus_byte, anchor_opt));
-                    if let NodeKind::TextArea(node) = &mut self.core.tree.node_mut(runtime_id).kind
-                    {
-                        node.cursor = focus_byte;
-                        node.anchor = anchor_opt;
-                    }
+                    place_view_caret(
+                        &mut self.core.tree,
+                        runtime_id,
+                        focus_byte,
+                        anchor_opt,
+                        Follow::Caret { page: 0 },
+                    );
+                    dirty.mark_layout();
                 }
                 dirty.mark_paint();
             }

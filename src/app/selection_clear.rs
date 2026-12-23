@@ -79,6 +79,11 @@ pub(crate) fn clear_node_selection(tree: &mut NodeTree, id: NodeId) -> bool {
     }
 
     if let Some((on_change, value, cursor)) = clear_text_area {
+        if let NodeKind::TextArea(node) = &mut tree.node_mut(id).kind
+            && node.is_view_only()
+        {
+            node.set_view_caret(cursor, None);
+        }
         if let Some(cb) = on_change {
             if let NodeKind::TextArea(node) = &mut tree.node_mut(id).kind {
                 node.uncontrolled

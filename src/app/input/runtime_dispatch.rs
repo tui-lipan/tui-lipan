@@ -538,6 +538,10 @@ impl DispatchOps for RuntimeDispatchOps<'_, '_> {
         self.forward_terminal_key(key)
     }
 
+    fn dispatch_view_caret(&mut self, key: KeyEvent) -> bool {
+        keyboard::dispatch_view_caret(self.env.tree, *self.env.focused, key, self.env.key_ctx)
+    }
+
     fn dispatch_ambient_scroll(&mut self, key: KeyEvent) -> bool {
         keyboard::dispatch_ambient_page_scroll(self.env.tree, key)
     }

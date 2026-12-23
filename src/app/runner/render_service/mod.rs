@@ -510,7 +510,7 @@ impl<C: Component> AppRunner<C> {
                 )
             }
             NodeKind::TextArea(text_area) => {
-                if text_area.disabled || text_area.read_only {
+                if text_area.disabled || !text_area.draws_caret() {
                     return None;
                 }
                 text_area_cursor_position(
@@ -518,7 +518,7 @@ impl<C: Component> AppRunner<C> {
                     crate::render::renderers::text_area::TextAreaCursorInput {
                         cursor: text_area.cursor,
                         anchor: text_area.anchor,
-                        allow_selection_cursor: text_area.vim_motions,
+                        allow_selection_cursor: text_area.vim_motions && !text_area.read_only,
                     },
                     crate::render::renderers::text_area::TextAreaCursorVimCtx {
                         search_feedback: text_area.vim_search_feedback.as_ref(),
@@ -1584,7 +1584,7 @@ impl<C: Component> AppRunner<C> {
         {
             let has_anchor = match &self.core.tree.node(id).kind {
                 NodeKind::Input(node) => !node.disabled && !node.read_only,
-                NodeKind::TextArea(node) => !node.disabled && !node.read_only,
+                NodeKind::TextArea(node) => !node.disabled && node.draws_caret(),
                 #[cfg(feature = "terminal")]
                 NodeKind::Terminal(node) => node.shows_caret(),
                 _ => false,
@@ -1622,7 +1622,7 @@ impl<C: Component> AppRunner<C> {
                 }
                 NodeKind::TextArea(node) => {
                     !node.disabled
-                        && !node.read_only
+                        && node.draws_caret()
                         && node
                             .anchor
                             .map(|anchor| anchor == node.cursor)

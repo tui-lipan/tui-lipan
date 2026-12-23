@@ -26,6 +26,16 @@ use crate::widgets::text_area::{
 
 use super::layout::{TextAreaGeometry, TextAreaVisualCache, logical_line_count};
 
+/// The caret in text the user can read but not edit.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ViewCaret {
+    /// The cursor and anchor the app last asked for. They apply again only when they change, so
+    /// an app that sets a caret and ignores its events does not hold it in place.
+    pub(super) requested: Option<(usize, Option<usize>)>,
+    /// The user has moved the caret with the keyboard, so read-only text draws it.
+    pub(crate) shown: bool,
+}
+
 #[derive(Clone)]
 pub struct TextAreaNode {
     pub value: Arc<str>,
@@ -33,6 +43,7 @@ pub struct TextAreaNode {
     pub anchor: Option<usize>,
     pub(crate) bound_history: Option<crate::text::buffer::SharedHistoryHandle>,
     pub(crate) uncontrolled: crate::utils::text::UncontrolledTextState,
+    pub(crate) view_caret: ViewCaret,
     /// The builder controls the caret and provides a width independent of the text.
     pub(super) local_edit: bool,
     pub placeholder: Option<Arc<str>>,
@@ -257,6 +268,61 @@ impl TextAreaNode {
         }
     }
 
+    /// Whether the user can read and select this text but not change it.
+    pub(crate) fn is_view_only(&self) -> bool {
+        self.read_only || self.on_change.is_none()
+    }
+
+    /// Whether a focused text area shows its caret.
+    pub(crate) fn draws_caret(&self) -> bool {
+        !self.read_only || self.view_caret.shown
+    }
+
+    /// Put the caret of view-only text where the user asked, and keep it across renders.
+    pub(crate) fn set_view_caret(&mut self, cursor: usize, anchor: Option<usize>) {
+        self.cursor = cursor;
+        self.anchor = anchor;
+        if self.on_change.is_some() {
+            self.uncontrolled
+                .record_reported(self.value.clone(), cursor, anchor);
+        } else {
+            self.uncontrolled
+                .update_reconciled_cursor(&self.value, cursor, anchor);
+        }
+    }
+
+    /// Hold the view where it is. A caret the pointer places is already on screen, and following
+    /// it would scroll the text away under the pointer.
+    pub(crate) fn hold_scroll(&mut self) {
+        self.scroll_override = Some(self.scroll_offset);
+        self.h_scroll_override = Some(self.h_scroll_offset);
+    }
+
+    /// Report a caret or selection the user placed in view-only text. The text did not change.
+    pub(crate) fn emit_view_caret(&self) {
+        if let Some(cb) = self.on_change.as_ref() {
+            cb.emit(TextAreaEvent {
+                value: self.value.clone(),
+                cursor: self.cursor,
+                anchor: self.anchor,
+            });
+        }
+        if let Some(cb) = self.on_editor_state_change.as_ref() {
+            cb.emit(TextAreaStateChangeEvent {
+                reason: if self.anchor.is_some() {
+                    super::TextAreaStateChangeReason::SelectionChange
+                } else {
+                    super::TextAreaStateChangeReason::CursorMove
+                },
+                value: self.value.clone(),
+                cursor: self.cursor,
+                anchor: self.anchor,
+                edit: None,
+                vim_mode: None,
+            });
+        }
+    }
+
     /// Whether a mouse press can place a caret, select, or activate a sentinel in this text area.
     pub(crate) fn accepts_pointer_text(&self) -> bool {
         !self.disabled
@@ -360,6 +426,7 @@ impl TextAreaNode {
             let next_starts_at_boundary = lines.get(idx + 1).is_some_and(|next| {
                 next.line_num == line.line_num
                     && next.continuation
+                    && !next.is_wrap_padding()
                     && crate::utils::text::clamp_cursor(&self.value, next.start) == byte
             });
             let contains_cursor = (byte == line_start && line.continuation)
@@ -409,6 +476,11 @@ impl TextAreaNode {
                     } else {
                         full_col - self.h_scroll_offset
                     };
+                    let col = super::layout::text_area_caret_col(
+                        col,
+                        content_rect.w as usize,
+                        self.read_only,
+                    );
                     rect.x = content_rect.x.saturating_add(col as i16);
                     visible = rect.x >= content_rect.x
                         && rect.x < content_rect.x.saturating_add(content_rect.w as i16);
@@ -575,6 +647,7 @@ impl TextAreaNode {
             anchor: value.anchor,
             bound_history: value.bound_history,
             uncontrolled,
+            view_caret: ViewCaret::default(),
             local_edit: value.cursor_controlled
                 && matches!(
                     value.width,

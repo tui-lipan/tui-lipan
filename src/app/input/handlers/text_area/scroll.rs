@@ -132,16 +132,8 @@ pub(crate) fn handle_scroll(
             ta.smooth_scroll.cancel_at(next);
             ta.cancelled_scroll_to_line = ta.scroll_to_line;
 
-            if offset_changed && let Some(cb) = ta.on_scroll_to.as_ref() {
-                cb.emit(next);
-            } else if offset_changed && let Some(cb) = ta.on_scroll.as_ref() {
-                cb.emit(ScrollEvent {
-                    offset: next,
-                    metrics,
-                    source_line: ta.visual_cache.source_line_at(next),
-                });
-            }
             if offset_changed {
+                emit_scroll(ta, metrics);
                 emit_scroll_editor_state_change(ta);
             }
             true
@@ -159,6 +151,19 @@ pub(crate) fn handle_scroll(
             ta.cancelled_scroll_to_line = ta.scroll_to_line;
             true
         }
+    }
+}
+
+/// Tell the app which row is now at the top.
+pub(super) fn emit_scroll(ta: &crate::widgets::internal::TextAreaNode, metrics: ScrollMetrics) {
+    if let Some(cb) = ta.on_scroll_to.as_ref() {
+        cb.emit(ta.scroll_offset);
+    } else if let Some(cb) = ta.on_scroll.as_ref() {
+        cb.emit(ScrollEvent {
+            offset: ta.scroll_offset,
+            metrics,
+            source_line: ta.visual_cache.source_line_at(ta.scroll_offset),
+        });
     }
 }
 
