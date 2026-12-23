@@ -1,3 +1,4 @@
+mod charts;
 mod diagrams;
 
 use std::collections::HashSet;
@@ -219,6 +220,9 @@ pub struct SemanticTextPosition {
 pub struct SemanticTextLine {
     /// Line text without a trailing newline.
     pub text: String,
+    /// Text painted beside the line in a custom gutter, such as the source line number and
+    /// change sign of a diff. Set on the first visual row of a line.
+    pub marker: Option<String>,
     /// Whether this line soft-wraps into the following line without a hard line break.
     pub soft_wrapped: bool,
     /// Bounding rectangle of this line in cell coordinates, when known.
@@ -778,7 +782,7 @@ fn project_node(
     {
         describe_trigger(tree, node, popup, trigger, sensitive);
     }
-    children.extend(synthetic_semantic_children(
+    let mut items = synthetic_semantic_children(
         tree,
         windowed,
         node,
@@ -787,7 +791,11 @@ fn project_node(
         enabled,
         overlay_order,
         used_ids,
-    ));
+    );
+    if sensitive {
+        items.iter_mut().for_each(redact_values);
+    }
+    children.extend(items);
     let role = node.semantic_role.unwrap_or_else(|| role_for_node(node));
     let detail = node.semantic_detail.as_deref();
     let name = node
@@ -799,10 +807,18 @@ fn project_node(
     let description = detail
         .and_then(|detail| detail.description.as_deref())
         .map(str::to_owned)
-        .or_else(|| description_for_node(node));
-    let value = value_for_node(node);
-    let range = range_for_node(node);
-    let text = text_for_node(node);
+        .or_else(|| description_for_node(node, sensitive));
+    let (value, text, range) = if sensitive {
+        let value =
+            value_for_node(node).map(|_| SemanticValue::redacted(ValueSensitivity::Sensitive));
+        (value, None, None)
+    } else {
+        (
+            value_for_node(node),
+            text_for_node(node),
+            range_for_node(node),
+        )
+    };
     let live = node.semantic_live.unwrap_or_else(|| match &node.kind {
         NodeKind::Splitter(_) if focused == Some(id) => SemanticLive::Polite,
         NodeKind::DropTarget(target) if target.keyboard_insertion.is_some() => SemanticLive::Polite,
@@ -896,6 +912,15 @@ fn project_children(
             )
         })
         .collect()
+}
+
+/// Withhold the content of the rows and cells of a sensitive widget.
+fn redact_values(node: &mut SemanticNode) {
+    if let Some(value) = &mut node.value {
+        *value = SemanticValue::redacted(ValueSensitivity::Sensitive);
+    }
+    node.text = None;
+    node.children.iter_mut().for_each(redact_values);
 }
 
 /// Put what an overlay says about its trigger on the control inside it.
@@ -1450,7 +1475,10 @@ fn role_for_node(node: &Node) -> SemanticRole {
         | NodeKind::StateDiagram(_)
         | NodeKind::ClassDiagram(_)
         | NodeKind::ErDiagram(_)
-        | NodeKind::GanttDiagram(_) => SemanticRole::Image,
+        | NodeKind::GanttDiagram(_)
+        | NodeKind::Chart(_)
+        | NodeKind::Sparkline(_)
+        | NodeKind::Heatmap(_) => SemanticRole::Image,
         NodeKind::Text(_) => SemanticRole::Text,
         #[cfg(feature = "big-text")]
         NodeKind::BigText(_) => SemanticRole::Heading,
@@ -1505,6 +1533,9 @@ fn name_for_node(node: &Node) -> Option<String> {
         NodeKind::ClassDiagram(_) => Some("Class diagram".into()),
         NodeKind::ErDiagram(_) => Some("Entity relationship diagram".into()),
         NodeKind::GanttDiagram(_) => Some("Gantt chart".into()),
+        NodeKind::Chart(_) => Some("Chart".into()),
+        NodeKind::Sparkline(_) => Some("Sparkline".into()),
+        NodeKind::Heatmap(_) => Some("Heatmap".into()),
         NodeKind::Text(text) => Some(
             text.spans
                 .iter()
@@ -1549,7 +1580,7 @@ fn name_for_node(node: &Node) -> Option<String> {
     }
 }
 
-fn description_for_node(node: &Node) -> Option<String> {
+fn description_for_node(node: &Node, sensitive: bool) -> Option<String> {
     match &node.kind {
         NodeKind::CustomWidget(custom) => custom.widget.description.as_deref().map(str::to_owned),
         NodeKind::Splitter(split) if node.is_focusable() => {
@@ -1561,7 +1592,7 @@ fn description_for_node(node: &Node) -> Option<String> {
         }
         NodeKind::DragSource(_) if node.is_focusable() => Some("Space picks up or drops. Arrows select a target. Home and End choose before or after. Escape cancels.".into()),
         NodeKind::Input(input) => input.error.as_ref().map(ToString::to_string),
-        kind if !node.semantic_value_sensitive
+        kind if !sensitive
             && node.is_focusable()
             && diagrams::interactive(kind) =>
         {
@@ -1672,7 +1703,9 @@ fn value_for_node(node: &Node) -> Option<SemanticValue> {
         NodeKind::ProgressBar(progress) => {
             Some(SemanticValue::public(progress.progress.to_string()))
         }
-        kind => diagrams::summary(kind, node.is_focusable()).map(SemanticValue::public),
+        kind => diagrams::summary(kind, node.is_focusable())
+            .or_else(|| charts::summary(kind))
+            .map(SemanticValue::public),
     }
 }
 
@@ -1729,6 +1762,7 @@ fn text_for_node(node: &Node) -> Option<SemanticText> {
             Some(SemanticText {
                 lines: vec![SemanticTextLine {
                     text,
+                    marker: None,
                     soft_wrapped: false,
                     bounds: Some(bounds),
                 }],
@@ -1759,6 +1793,7 @@ fn text_for_node(node: &Node) -> Option<SemanticText> {
                         });
                     SemanticTextLine {
                         text: line.to_owned(),
+                        marker: gutter_marker(text_area.gutter_lines.as_deref(), idx),
                         soft_wrapped: false,
                         bounds,
                     }
@@ -1817,6 +1852,17 @@ fn document_view_offset_to_position(
     }
 }
 
+/// The words of one custom gutter row, or `None` when it is blank.
+fn gutter_marker(gutter: Option<&Vec<Vec<crate::style::Span>>>, line: usize) -> Option<String> {
+    let painted: String = gutter?
+        .get(line)?
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    let words: Vec<_> = painted.split_whitespace().collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
 fn document_view_semantic_text(
     rect: Rect,
     dv: &crate::widgets::document_view::node::DocumentViewNode,
@@ -1845,8 +1891,15 @@ fn document_view_semantic_text(
                         h: 1,
                     });
                 let soft_wrapped = idx + 1 < count && cache.newline_after(idx).is_none();
+                // Later rows of a wrapped line sit beside a blank gutter.
+                let source = cache.source_line_map.get(idx);
+                let starts = idx == 0 || cache.source_line_map.get(idx - 1) != source;
+                let marker = source
+                    .filter(|_| starts)
+                    .and_then(|&source| gutter_marker(dv.gutter_lines.as_deref(), source));
                 SemanticTextLine {
                     text: line.to_string(),
+                    marker,
                     soft_wrapped,
                     bounds,
                 }
@@ -1870,6 +1923,7 @@ fn document_view_semantic_text(
                     });
                 SemanticTextLine {
                     text: line.to_owned(),
+                    marker: gutter_marker(dv.gutter_lines.as_deref(), idx),
                     soft_wrapped: false,
                     bounds,
                 }
@@ -2019,6 +2073,7 @@ fn terminal_semantic_text(
         });
         lines.push(SemanticTextLine {
             text,
+            marker: None,
             soft_wrapped,
             bounds,
         });

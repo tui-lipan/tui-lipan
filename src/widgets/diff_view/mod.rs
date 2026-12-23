@@ -163,6 +163,8 @@ pub(crate) struct PaneCacheEntry {
     gutter_col_width: u16,
     excluded_source_lines: Arc<Vec<usize>>,
     excluded_bytes: Arc<Vec<(usize, usize)>>,
+    /// Which source lines the pane adds or removes, in words.
+    changes: Arc<str>,
 }
 
 #[derive(Clone, Copy)]
@@ -953,6 +955,16 @@ impl Default for DiffView {
     }
 }
 
+fn describe_pane(content: Element, pane: DiffPane, changes: Arc<str>) -> Element {
+    content
+        .semantic_default_name(match pane {
+            DiffPane::Left => "Original",
+            DiffPane::Right => "Modified",
+            DiffPane::Unified => "Changes",
+        })
+        .semantic_description(changes)
+}
+
 fn separator_click_config(
     render: &DiffRender,
     pane: DiffPane,
@@ -1414,6 +1426,7 @@ impl DiffView {
             let gutter_col_width = pane_data.gutter_col_width.max(min_gutter);
             let excluded_source_lines = pane_data.excluded_source_lines;
             let excluded_bytes = pane_data.excluded_bytes;
+            let changes = pane_data.changes;
             let diff_strategy = DiffColorStrategy::new(
                 render.clone(),
                 base_strategy.clone(),
@@ -1529,7 +1542,7 @@ impl DiffView {
                 }));
             }
 
-            area.into()
+            describe_pane(area.into(), pane, changes)
         };
 
         let build_document_view = |render: &DiffRender,
@@ -1558,6 +1571,7 @@ impl DiffView {
             );
             let gutter_col_width = pane_data.gutter_col_width.max(min_gutter);
             let excluded_source_lines = pane_data.excluded_source_lines;
+            let changes = pane_data.changes;
             let formatter = DiffDocumentFormatter::new(
                 render.clone(),
                 base_strategy.clone(),
@@ -1680,7 +1694,7 @@ impl DiffView {
                 }));
             }
 
-            doc.into()
+            describe_pane(doc.into(), pane, changes)
         };
 
         let build_pane = |render: &DiffRender,

@@ -265,6 +265,35 @@ pub struct Sparkline {
     pub height: Length,
     /// Overflow behavior.
     pub overflow: Overflow,
+    /// The samples before a floating-point constructor scaled them, with the data they became.
+    samples: Option<(Arc<[u64]>, SparklineSamples)>,
+}
+
+/// What the scaled integers of a floating-point sparkline no longer tell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SparklineSamples {
+    pub count: usize,
+    /// `None` when the last sample was not finite.
+    pub latest: Option<f64>,
+    pub low: f64,
+    pub high: f64,
+    pub missing: usize,
+}
+
+impl SparklineSamples {
+    fn push(samples: &mut Option<Self>, value: f64) {
+        let samples = samples.get_or_insert(Self {
+            count: 0,
+            latest: None,
+            low: value,
+            high: value,
+            missing: 0,
+        });
+        samples.count += 1;
+        samples.latest = Some(value);
+        samples.low = samples.low.min(value);
+        samples.high = samples.high.max(value);
+    }
 }
 
 impl Sparkline {
@@ -294,6 +323,7 @@ impl Sparkline {
             width: Length::Auto,
             height: Length::Auto,
             overflow: Overflow::Auto,
+            samples: None,
         }
     }
 
@@ -301,9 +331,10 @@ impl Sparkline {
     /// full extent before downsampling. Use [Self::from_f64_range] when
     /// successive windows need a common scale.
     pub fn from_f64(data: impl IntoIterator<Item = f64>) -> Self {
-        let data: Vec<_> = data.into_iter().filter(|v| v.is_finite()).collect();
-        let min = data.iter().copied().reduce(f64::min).unwrap_or(0.0);
-        let max = data.iter().copied().reduce(f64::max).unwrap_or(1.0);
+        let data: Vec<_> = data.into_iter().collect();
+        let finite = || data.iter().copied().filter(|v| v.is_finite());
+        let min = finite().reduce(f64::min).unwrap_or(0.0);
+        let max = finite().reduce(f64::max).unwrap_or(1.0);
         Self::from_f64_range(data, min, max)
     }
 
@@ -317,22 +348,43 @@ impl Sparkline {
             return Self::from_f64(data);
         }
         let (lo, hi) = (min.min(max), min.max(max));
-        let scaled = data.into_iter().filter(|v| v.is_finite()).map(|value| {
+        let (mut samples, mut missing) = (None::<SparklineSamples>, 0);
+        let mut scaled = Vec::new();
+        for value in data {
+            if !value.is_finite() {
+                missing += 1;
+                if let Some(samples) = &mut samples {
+                    samples.latest = None;
+                }
+                continue;
+            }
+            SparklineSamples::push(&mut samples, value);
             let t = crate::widgets::common::number::normalize(value, lo, hi);
-            (t * SCALE as f64).round() as u64
-        });
-        Self::new(scaled).min(0).max(SCALE)
+            scaled.push((t * SCALE as f64).round() as u64);
+        }
+        let mut spark = Self::new(scaled).min(0).max(SCALE);
+        spark.samples =
+            samples.map(|samples| (spark.data.clone(), SparklineSamples { missing, ..samples }));
+        spark
+    }
+
+    /// The samples behind the data, unless an app has replaced the public data since.
+    pub(crate) fn original_samples(&self) -> Option<SparklineSamples> {
+        let (data, samples) = self.samples.as_ref()?;
+        Arc::ptr_eq(data, &self.data).then_some(*samples)
     }
 
     /// Replace data points.
     pub fn data(mut self, data: impl IntoIterator<Item = u64>) -> Self {
         self.data = data.into_iter().collect::<Vec<_>>().into();
+        self.samples = None;
         self
     }
 
     /// Set data points from a shared slice.
     pub fn data_arc(mut self, data: Arc<[u64]>) -> Self {
         self.data = data;
+        self.samples = None;
         self
     }
 

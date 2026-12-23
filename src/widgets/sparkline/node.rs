@@ -109,6 +109,7 @@ pub struct SparklineNode {
     pub width: Length,
     pub height: Length,
     pub overflow: Overflow,
+    pub(crate) samples: Option<super::SparklineSamples>,
 
     /// Cached rendered output (rows of spans).
     pub(crate) output: Arc<SparklineRenderOutput>,
@@ -147,6 +148,7 @@ impl Default for SparklineNode {
             width: Length::Auto,
             height: Length::Auto,
             overflow: Overflow::Auto,
+            samples: None,
             output: Arc::new(SparklineRenderOutput { rows: Vec::new() }),
             cache_key: SparklineCacheKey {
                 hash: 0,
