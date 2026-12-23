@@ -1,7 +1,8 @@
 //! Splitting eligible overlay roots into separate presentation surfaces for multi-surface hosts.
 //!
 //! Follows the merge-first rule: an overlay becomes its own surface only when nothing painted
-//! above it reads its cells and nothing in its own paint reads cells beneath it. Overlays that
+//! above it reads its cells and nothing in its own paint reads cells beneath it, except for what
+//! the host can compose itself: unpainted cells and glass (see [`split_from_below`]). Overlays that
 //! must merge — along with everything below them so Z-order is preserved — paint into surface 0.
 
 use crate::render::Frame;
@@ -16,13 +17,14 @@ use crate::app::presentation::{
 use crate::app::runner::scroll_input::{ActivePixelScroll, scroll_bounds_for_node};
 use crate::core::node::{NodeId, NodeKind, NodeTree, OverlayAnimationSource, OverlayRoot};
 use crate::host::{
-    BackdropChannels, BackdropTransform, Cursor, PixelPoint, PixelRect, PixelSize, SurfaceShadow,
+    BackdropChannels, BackdropTransform, Cursor, PixelPoint, PixelRect, PixelSize, SurfaceGlass,
+    SurfaceShadow,
 };
 use crate::overlay::{OverlayId, OverlayLayer};
 use crate::render::common::{
     apply_effect_style_clipped, apply_visual_effects_over_backdrop,
     current_render_screen_background, from_cell_color, has_render_highlight, paint_to_cell_bg,
-    push_render_terminal_bg, push_surface_caret_origin,
+    push_render_terminal_bg, push_surface_caret_origin, to_cell_color,
 };
 use crate::render::glyph_paint_cache::ActiveMemoGuard;
 use crate::render::image_target::ImageTarget;
@@ -34,12 +36,12 @@ use crate::render::renderers::list::render_list_content_only;
 use crate::render::renderers::terminal::render_terminal_content_only;
 use crate::render::renderers::text_area::{TextAreaContentOverride, render_text_area_content_only};
 use crate::style::resolve::resolve_base_style;
-use crate::style::{Color, ColorTransform, Rect, ScrollbarVariant, Style};
+use crate::style::{Color, ColorTransform, Paint, Rect, ScrollbarVariant, Style};
 
 use super::offset::RenderOffset;
 use super::overlay::{
-    OverlayClearRestoreMode, overlay_clear_restore_mode, overlay_surface_alpha,
-    overlay_surface_node, scale_transform_for_opacity,
+    OverlayClearRestoreMode, is_clear_equivalent, overlay_clear_restore_mode,
+    overlay_surface_alpha, overlay_surface_node, scale_transform_for_opacity,
 };
 use super::{
     RenderContext, RenderState, apply_overlay_ancestor_effect_scopes, build_focus_chain,
@@ -252,6 +254,7 @@ pub(crate) fn render_host_surfaces(
         && overlays_out.len() < max_extra
         && let Some((raw_insert_at, owner_root)) =
             scroll_surface_insert_pos(tree, overlays, can_promote_base, &overlay_indices, ps.node)
+        && (raw_insert_at == 0 || !shows_below(&overlays_out[pane_count + raw_insert_at - 1]))
         && let Some(scroll_result) =
             paint_scroll_surface(ps, owner_root, ctx, &focus_chain, content_rect, cell_size)
     {
@@ -468,14 +471,7 @@ fn overlay_pre_eligible(tree: &NodeTree, overlay: &OverlayRoot, content_rect: Re
         return false;
     }
 
-    let surface_node = overlay_surface_node(tree, overlay.id);
-    if overlay_surface_alpha(surface_node).is_some() {
-        return false;
-    }
-    let restore_mode = overlay_clear_restore_mode(surface_node);
-    if restore_mode == OverlayClearRestoreMode::PreserveForeground {
-        return false;
-    }
+    let restore_mode = overlay_clear_restore_mode(overlay_surface_node(tree, overlay.id));
     if ancestor_effect_scope_blocks_split(tree, overlay.id, restore_mode) {
         return false;
     }
@@ -560,6 +556,108 @@ struct LocalOverlayResult {
     caret_settles_at: Option<Position>,
 }
 
+/// What an overlay's local paint leaves for the host to compose with the surfaces below.
+struct ReadsBelow {
+    glass: Option<SurfaceGlass>,
+    unpainted: bool,
+}
+
+impl ReadsBelow {
+    fn any(&self) -> bool {
+        self.glass.is_some() || self.unpainted
+    }
+}
+
+/// Hand the cells of a freshly painted overlay that depend on what it covers over to the host.
+///
+/// The one-surface renderer reads the cells below in three cases, which a surface describes instead
+/// of baking them in: a translucent panel blends with the backgrounds below, a cell without a
+/// background takes the one below, and an overlay with a transparent root shows whole cells below
+/// where it painted none. The first two become [`SurfaceGlass`], the last transparent cells.
+///
+/// `None` when a cell needs something else from below, so the overlay has to merge.
+fn split_from_below(
+    cells: &mut Buffer,
+    restore_mode: OverlayClearRestoreMode,
+    surface_alpha: Option<Paint>,
+    terminal_bg: Option<RColor>,
+) -> Option<ReadsBelow> {
+    if restore_mode == OverlayClearRestoreMode::Opaque {
+        return Some(ReadsBelow {
+            glass: None,
+            unpainted: false,
+        });
+    }
+    let mut unpainted = false;
+    let mut inherits = false;
+    let see_through = restore_mode == OverlayClearRestoreMode::PreserveForeground;
+    for cell in cells.as_mut_slice() {
+        if see_through && is_clear_equivalent(cell) {
+            cell.transparent = true;
+            unpainted = true;
+            continue;
+        }
+        // Text without a color of its own would take that of the text it replaces.
+        if see_through && cell.fg == RColor::Reset && !cell.symbol().trim().is_empty() {
+            return None;
+        }
+        inherits |= cell.bg == RColor::Reset;
+    }
+    let panel = match surface_alpha {
+        Some(paint) => {
+            let color = paint.color();
+            // Without a concrete color, how the panel mixes is up to the terminal.
+            color.to_rgb()?;
+            let flattened = paint_to_cell_bg(paint, terminal_bg.map(from_cell_color))?;
+            (cells.as_slice().iter())
+                .any(|cell| cell.bg == flattened)
+                .then(|| SurfaceGlass {
+                    cells: from_cell_color(flattened),
+                    color,
+                    alpha: paint.alpha(),
+                })
+        }
+        None => None,
+    };
+    let glass = match (panel, inherits) {
+        (panel, false) => panel,
+        (None, true) => Some(SurfaceGlass::INHERITED),
+        // A surface has one kind of glass.
+        (Some(_), true) => return None,
+    };
+    Some(ReadsBelow { glass, unpainted })
+}
+
+/// `glass` after `style` was applied to every cell of its surface, or `None` when the style
+/// painted a solid background over it.
+fn styled_glass(
+    glass: SurfaceGlass,
+    style: Style,
+    terminal_bg: Option<RColor>,
+) -> Option<SurfaceGlass> {
+    if style.bg.is_some() {
+        return None;
+    }
+    let styled = |color: Color| {
+        let mut probe = Buffer::empty(BufferRect::new(0, 0, 1, 1));
+        probe[(0, 0)].set_bg(to_cell_color(color));
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+        };
+        let mut frame = Frame::new(&mut probe);
+        apply_effect_style_clipped(&mut frame, bounds, style, None, terminal_bg);
+        from_cell_color(probe[(0, 0)].bg)
+    };
+    Some(SurfaceGlass {
+        cells: styled(glass.cells),
+        color: styled(glass.color),
+        alpha: glass.alpha,
+    })
+}
+
 fn paint_overlay_surface(
     overlay: &OverlayRoot,
     ctx: &RenderContext<'_>,
@@ -572,6 +670,8 @@ fn paint_overlay_surface(
     let custom_effect = animation.and_then(|(recipe, context)| recipe.effect_at(context));
     let surface_node = overlay_surface_node(tree, overlay.id);
     let restore_mode = overlay_clear_restore_mode(surface_node);
+    let surface_alpha = overlay_surface_alpha(surface_node);
+    let mut glass;
 
     let paint_offset = overlay_paint_offset(tree, overlay);
     let base_rect = tree.node(overlay.id).rect;
@@ -669,14 +769,27 @@ fn paint_overlay_surface(
             ));
         render_subtree(&mut state, overlay.id, Some(pre_clip), local_offset);
         apply_overlay_ancestor_effect_scopes(&mut state, overlay.id, local_bounds, local_bounds);
+        let reads_below = split_from_below(
+            state.f.buffer_mut(),
+            restore_mode,
+            surface_alpha,
+            local_ctx.terminal_bg,
+        )?;
+        // An effect may turn glass, or a cell it should leave alone, into any color.
+        if reads_below.any() && custom_effect.is_some() {
+            return None;
+        }
+        glass = reads_below.glass;
         if overlay.copy_feedback_active {
+            let style = local_ctx.copy_feedback_style;
             apply_effect_style_clipped(
                 state.f,
                 local_bounds,
-                local_ctx.copy_feedback_style,
+                style,
                 Some(local_bounds),
                 local_ctx.terminal_bg,
             );
+            glass = glass.and_then(|glass| styled_glass(glass, style, local_ctx.terminal_bg));
         }
         if let Some(effect) = custom_effect {
             apply_visual_effects_over_backdrop(
@@ -692,14 +805,6 @@ fn paint_overlay_surface(
         #[cfg(feature = "image")]
         state.images.finish(&local_ctx.images, state.f.buffer_mut());
         state.f.buffer_mut().normalize(local_area);
-    }
-
-    // Under PreserveBackgroundOnly, any cell with bg == Reset would inherit the cell beneath it
-    // in one-surface mode; reject so this overlay merges cleanly into surface 0.
-    if restore_mode == OverlayClearRestoreMode::PreserveBackgroundOnly
-        && cells.as_slice().iter().any(|cell| cell.bg == RColor::Reset)
-    {
-        return None;
     }
 
     let geom = compute_overlay_geometry(tree, overlay, content_rect, cell_size)?;
@@ -736,6 +841,7 @@ fn paint_overlay_surface(
             shadow: geom.shadow,
             shadow_clip: geom.shadow_clip,
             chrome_box: geom.chrome_box,
+            glass,
             scroll_meta: None,
             local_cursor: raw_local_cursor,
             cells,
@@ -852,6 +958,11 @@ fn resolve_overlay_chrome(
     overlay: &OverlayRoot,
     cell_size: PixelSize,
 ) -> (f32, Option<SurfaceShadow>) {
+    // A transparent root has no panel to round. Its shadow would darken what shows through it.
+    let restore_mode = overlay_clear_restore_mode(overlay_surface_node(tree, overlay.id));
+    if restore_mode == OverlayClearRestoreMode::PreserveForeground {
+        return (0.0, None);
+    }
     let chrome = overlay.chrome.or_else(|| {
         let theme = tree.node(overlay.id).active_theme();
         match overlay.layer {
@@ -861,6 +972,12 @@ fn resolve_overlay_chrome(
         }
     });
     scale_overlay_chrome(chrome, cell_size)
+}
+
+/// Whether the surfaces below show through cells of `painted`. A viewport scrolling on a surface of
+/// its own over it would be opaque.
+fn shows_below(painted: &PaintedOverlay) -> bool {
+    painted.glass.is_some() || painted.cells.as_slice().iter().any(|cell| cell.transparent)
 }
 
 /// Decide where an active pixel-scroll surface sits in `overlays_out` (and which root owns it),
@@ -1359,6 +1476,7 @@ fn paint_pane_surface(
             shadow: geom.shadow,
             shadow_clip: geom.shadow_clip,
             chrome_box: geom.chrome_box,
+            glass: None,
             scroll_meta: None,
             local_cursor: raw_local_cursor,
             cells,
@@ -2116,6 +2234,7 @@ fn paint_scroll_surface(
             shadow: geom.shadow,
             shadow_clip: geom.shadow_clip,
             chrome_box: geom.chrome_box,
+            glass: None,
             scroll_meta: Some(plan),
             local_cursor: raw_local_cursor,
             cells,

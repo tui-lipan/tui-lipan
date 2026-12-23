@@ -184,6 +184,7 @@ impl Chrome {
             shadow: None,
             shadow_clip: None,
             chrome_box: geometry.chrome_box,
+            glass: None,
             scroll_meta: None,
             local_cursor: None,
             cells,

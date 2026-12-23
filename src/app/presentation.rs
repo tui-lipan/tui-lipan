@@ -16,11 +16,12 @@ use crate::core::node::NodeId;
 use crate::host::{
     BackdropChannels, BackdropTransform, CellGrid, Cursor, Damage, ImageScene, PixelPoint,
     PixelRect, PixelSize, PresentOutcome, PresentationFrame, RowDamage, SceneData, Surface,
-    SurfaceId, SurfaceShadow,
+    SurfaceGlass, SurfaceId, SurfaceShadow,
 };
 use crate::overlay::OverlayId;
+use crate::render::common::{blend_paint_over_cell, to_cell_color};
 use crate::render::image_target::ImageTarget;
-use crate::style::{Color, Rect};
+use crate::style::{Color, Paint, Rect};
 #[cfg(feature = "terminal")]
 use crate::widgets::PresentedTerminal;
 
@@ -290,6 +291,30 @@ pub(crate) struct RetainedOverlayInfo {
     pub(crate) local_cursor: Option<Position>,
 }
 
+/// Give `cell` of a surface with `glass` the background it shows over `below`, as a host does.
+/// `default_bg` is the color of a `below` without one, when known.
+pub(crate) fn lay_glass(
+    cell: &mut Cell,
+    glass: SurfaceGlass,
+    below: &Cell,
+    default_bg: Option<Color>,
+) {
+    if cell.bg != to_cell_color(glass.cells) {
+        return;
+    }
+    if glass.alpha == 0.0 {
+        cell.bg = below.bg;
+    } else {
+        let under = match default_bg {
+            Some(color) if below.bg == to_cell_color(Color::Reset) => to_cell_color(color),
+            _ => below.bg,
+        };
+        let paint = Paint::from_color_alpha(glass.color, glass.alpha);
+        cell.bg = blend_paint_over_cell(paint, under).unwrap_or(cell.bg);
+    }
+    cell.solid_background |= below.solid_background;
+}
+
 /// One painted overlay surface handed from the renderer to [`Presentation`].
 pub(crate) struct PaintedOverlay {
     pub(crate) key: OverlaySurfaceKey,
@@ -302,6 +327,7 @@ pub(crate) struct PaintedOverlay {
     pub(crate) shadow: Option<SurfaceShadow>,
     pub(crate) shadow_clip: Option<PixelRect>,
     pub(crate) chrome_box: Option<PixelRect>,
+    pub(crate) glass: Option<SurfaceGlass>,
     pub(crate) scroll_meta: Option<ScrollSurfaceMeta>,
     pub(crate) local_cursor: Option<Position>,
     pub(crate) cells: Buffer,
@@ -321,6 +347,7 @@ struct RetainedOverlay {
     shadow: Option<SurfaceShadow>,
     shadow_clip: Option<PixelRect>,
     chrome_box: Option<PixelRect>,
+    glass: Option<SurfaceGlass>,
     scroll_meta: Option<ScrollSurfaceMeta>,
     local_cursor: Option<Position>,
     frame: RetainedFrame,
@@ -611,6 +638,7 @@ impl Presentation {
 
         for mut item in painted {
             if let Some(mut existing) = previous.remove(&item.key) {
+                let glass_changed = existing.glass != item.glass;
                 if existing.origin != item.origin
                     || existing.clip != item.clip
                     || existing.opacity.to_bits() != item.opacity.to_bits()
@@ -620,6 +648,7 @@ impl Presentation {
                     || !same_shadow(existing.shadow, item.shadow)
                     || existing.shadow_clip != item.shadow_clip
                     || existing.chrome_box != item.chrome_box
+                    || glass_changed
                 {
                     existing.origin = item.origin;
                     existing.clip = item.clip;
@@ -630,11 +659,16 @@ impl Presentation {
                     existing.shadow = item.shadow;
                     existing.shadow_clip = item.shadow_clip;
                     existing.chrome_box = item.chrome_box;
+                    existing.glass = item.glass;
                     structure_changed = true;
                 }
                 existing.scroll_meta = item.scroll_meta;
                 existing.local_cursor = item.local_cursor;
                 existing.frame.exchange(&mut item.cells);
+                if glass_changed {
+                    // The same cells now stand for other colors.
+                    existing.frame.damage = DamageLog::Full;
+                }
                 #[cfg(feature = "image")]
                 update_overlay_images(
                     &mut existing.images,
@@ -662,6 +696,7 @@ impl Presentation {
                     shadow: item.shadow,
                     shadow_clip: item.shadow_clip,
                     chrome_box: item.chrome_box,
+                    glass: item.glass,
                     scroll_meta: item.scroll_meta,
                     local_cursor: item.local_cursor,
                     frame: RetainedFrame::new(item.cells),
@@ -889,6 +924,7 @@ impl Presentation {
                 shadow: overlay.shadow,
                 shadow_clip: overlay.shadow_clip,
                 chrome_box: overlay.chrome_box,
+                glass: overlay.glass,
                 cells: overlay.frame.cell_grid(),
                 images: ImageScene::new(&overlay.scene),
                 damage,
@@ -943,7 +979,7 @@ impl Presentation {
         cell_size: PixelSize,
         terminal_bg: Option<Color>,
     ) -> Option<RetainedFrame> {
-        use crate::render::common::{apply_color_transforms_to_cell, to_cell_color};
+        use crate::render::common::apply_color_transforms_to_cell;
         use crate::style::ColorTransform;
 
         let base = self.frame.as_ref()?;
@@ -996,8 +1032,12 @@ impl Presentation {
                         continue;
                     }
                     let dst = (sx as u16, sy as u16);
-                    Rc::make_mut(&mut flat.cells)[dst] =
-                        overlay.frame.cells[(o_area.x + lx, o_area.y + ly)].clone();
+                    let mut cell = overlay.frame.cells[(o_area.x + lx, o_area.y + ly)].clone();
+                    let below = &mut Rc::make_mut(&mut flat.cells)[dst];
+                    if let Some(glass) = overlay.glass {
+                        lay_glass(&mut cell, glass, below, None);
+                    }
+                    *below = cell;
                 }
             }
         }

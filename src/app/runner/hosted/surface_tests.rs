@@ -115,11 +115,22 @@ fn flatten_frame(frame: &PresentationFrame<'_>) -> FlatFrame {
                 }
                 let idx = usize::try_from(sy).unwrap() * usize::from(width)
                     + usize::try_from(sx).unwrap();
+                let below = cells[idx].bg;
+                let bg = match surface.glass {
+                    Some(glass) if glass.cells == cell.bg() => {
+                        if glass.alpha == 0.0 {
+                            below
+                        } else {
+                            Paint::from_color_alpha(glass.color, glass.alpha).flatten_over(below)
+                        }
+                    }
+                    _ => cell.bg(),
+                };
                 cells[idx] = FlatCell {
                     symbol: cell.symbol().to_owned(),
                     width: cell.width(),
                     fg: cell.fg(),
-                    bg: cell.bg(),
+                    bg,
                     underline_color: cell.underline_color(),
                     modifiers: cell.modifiers(),
                     hyperlink: cell.hyperlink().cloned(),
@@ -575,7 +586,7 @@ fn restacking_solid_toasts_move_origin_without_damaging_cells() {
 }
 
 #[test]
-fn default_toast_without_solid_bg_merges_and_flattens_identically() {
+fn default_toast_takes_the_background_below_on_its_own_surface() {
     let mut single = make_host(ToastApp, 80, 24, 1);
     let mut multi = make_host(ToastApp, 80, 24, 16);
     assert_eq!(drive_to_rest(&mut single), drive_to_rest(&mut multi));
@@ -587,9 +598,11 @@ fn default_toast_without_solid_bg_merges_and_flattens_identically() {
     let frame = multi.frame().unwrap().expect("default toast frame");
     assert_eq!(
         frame.surfaces.len(),
-        1,
-        "PreserveBackgroundOnly toast with Reset bg reads underlying bg and must merge"
+        2,
+        "a toast without a background still needs its own surface for chrome"
     );
+    let glass = frame.surfaces[1].glass.expect("the toast is see-through");
+    assert_eq!((glass.cells, glass.alpha), (Color::Reset, 0.0));
     let multi_flat = flatten_frame(&frame);
     let generation = frame.generation;
     drop(frame);
@@ -621,6 +634,8 @@ enum StackScenario {
     FullDimBackdropModal,
     CustomBackdropEffectModal,
     TranslucentAlphaModal,
+    TransparentRootModal,
+    UncoloredTextOnTransparentRootModal,
     DimAllModalUnderTwoSolidToasts,
     OpaqueModalUnderDimAllModal,
     OpaqueModalUnderDimBgModal,
@@ -773,6 +788,23 @@ impl Component for ScenarioApp {
                         .child(Text::new("Translucent surface")),
                 );
             }
+            StackScenario::TransparentRootModal
+            | StackScenario::UncoloredTextOnTransparentRootModal => {
+                let text = Style::new().bg(Color::Rgb(30, 40, 60));
+                let text = match self.scenario {
+                    StackScenario::TransparentRootModal => text.fg(Color::White),
+                    _ => text.fg(Color::Reset),
+                };
+                root = root.child(
+                    Modal::new()
+                        .width(Length::Percent(100))
+                        .height(Length::Percent(100))
+                        .border(false)
+                        .frame_style(Style::new().bg(Color::Transparent))
+                        .chrome(crate::style::OverlayChrome::soft())
+                        .child(Text::new("Card").style(text)),
+                );
+            }
             StackScenario::DimAllModalUnderTwoSolidToasts => {
                 root = root.child(
                     Modal::new()
@@ -851,7 +883,10 @@ fn merge_first_and_surface_limits_flatten_to_single_surface() {
         (StackScenario::TintBackdropModal, 16, 2),
         (StackScenario::FullDimBackdropModal, 16, 2),
         (StackScenario::CustomBackdropEffectModal, 16, 1),
-        (StackScenario::TranslucentAlphaModal, 16, 1),
+        (StackScenario::TranslucentAlphaModal, 16, 2),
+        (StackScenario::TransparentRootModal, 16, 2),
+        // Its text takes the color of the text it covers, which a surface cannot say.
+        (StackScenario::UncoloredTextOnTransparentRootModal, 16, 1),
         (StackScenario::DimAllModalUnderTwoSolidToasts, 16, 4),
         (StackScenario::DimAllModalUnderTwoSolidToasts, 2, 2),
         (StackScenario::OpaqueModalUnderDimAllModal, 16, 3),
@@ -876,6 +911,11 @@ fn merge_first_and_surface_limits_flatten_to_single_surface() {
             assert!(modal.corner_radius > 0.0);
             assert!(modal.shadow.is_some());
             assert!(modal.backdrop.is_none(), "the base already carries the dim");
+        }
+        if matches!(scenario, StackScenario::TransparentRootModal) {
+            let modal = &frame.surfaces[1];
+            assert_eq!(modal.corner_radius, 0.0);
+            assert!(modal.shadow.is_none(), "it would darken what shows through");
         }
         let multi_flat = flatten_frame(&frame);
         let generation = frame.generation;
@@ -1582,6 +1622,56 @@ fn pixel_scroll_moves_surface_origin_with_zero_cell_damage_and_settles_on_all_sc
             settled_flat, expected_flat,
             "settled pixel scroll must match single-surface 1-row scroll cell for cell"
         );
+    }
+}
+
+struct GlassScrollModalApp {
+    glass: bool,
+}
+
+impl Component for GlassScrollModalApp {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+
+    fn create_state(&self, (): &()) {}
+
+    fn update(&mut self, (): (), _ctx: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, _ctx: &Context<Self>) -> Element {
+        let panel = Color::Rgb(30, 40, 60);
+        let panel = Paint::from_color_alpha(panel, if self.glass { 0.7 } else { 1.0 });
+        let list = ScrollView::new()
+            .children((0..40).map(|i| Text::new(format!("Modal line {i:02}")).into()));
+        ZStack::new()
+            .child(Text::new("base"))
+            .child(
+                Modal::new()
+                    .width(Length::Px(30))
+                    .height(Length::Px(10))
+                    .frame_style(Style::new().bg(panel))
+                    .child(list),
+            )
+            .into()
+    }
+}
+
+#[test]
+fn pixel_scroll_stays_in_a_glass_dialog() {
+    // A viewport on its own surface would hide what the glass lets through.
+    for (glass, surfaces) in [(false, 3), (true, 2)] {
+        let mut hosted = make_host(GlassScrollModalApp { glass }, 50, 14, 16);
+        drive_to_rest(&mut hosted);
+        hosted.dispatch(pixel_scroll_event(25, 7, 0.0, -6.0));
+        let _ = hosted.advance().unwrap();
+        let split = match hosted.frame().unwrap() {
+            Some(frame) => frame.surfaces.len(),
+            // Nothing moved: the dialog waits for a whole row.
+            None => 2,
+        };
+        assert_eq!(split, surfaces, "glass: {glass}");
     }
 }
 
