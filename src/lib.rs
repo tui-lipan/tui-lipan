@@ -408,14 +408,14 @@ pub use crate::widgets::{
     TerminalInputEvent, TerminalInputKind, TerminalKeyEncoder, TerminalKeyModes, TerminalLinkEvent,
     TerminalLinkKind, TerminalLinkPattern, TerminalLogicalLine, TerminalMutation,
     TerminalPasteEvent, TerminalPasteShortcutBehavior, TerminalPathFilter, TerminalPos,
-    TerminalPresentationSubscription, TerminalPty, TerminalPtyConfig, TerminalPtyError,
-    TerminalPtyEvent, TerminalReadGate, TerminalReadGateStats, TerminalRenderSnapshot,
-    TerminalScreen, TerminalScreenHandle, TerminalSelection, TerminalSelectionEvent,
-    TerminalSemanticEvent, TerminalSemanticState, TerminalTextPosition, TerminalUnderline,
-    TerminalViewport, TerminalWorkingDirectory, TerminalWorkingDirectorySource, absolute_line,
-    encode_mouse_event, encode_paste, focus_sequences, from_viewport, key_event_to_bytes,
-    mouse_event_to_bytes, paste_sequences, rebase_selection, terminal_selection_text, to_viewport,
-    viewport_row,
+    TerminalPresentationSubscription, TerminalProgress, TerminalProgressState, TerminalPty,
+    TerminalPtyConfig, TerminalPtyError, TerminalPtyEvent, TerminalReadGate, TerminalReadGateStats,
+    TerminalRenderSnapshot, TerminalScreen, TerminalScreenHandle, TerminalSelection,
+    TerminalSelectionEvent, TerminalSemanticEvent, TerminalSemanticState, TerminalTextPosition,
+    TerminalUnderline, TerminalViewport, TerminalWorkingDirectory, TerminalWorkingDirectorySource,
+    absolute_line, encode_mouse_event, encode_paste, focus_sequences, from_viewport,
+    key_event_to_bytes, mouse_event_to_bytes, paste_sequences, rebase_selection,
+    terminal_selection_text, to_viewport, viewport_row,
 };
 #[cfg(feature = "big-text")]
 pub use crate::widgets::{BigFont, BigText, GlyphLayout, Shadow};

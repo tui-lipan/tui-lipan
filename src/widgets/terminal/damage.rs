@@ -101,7 +101,7 @@ pub struct TerminalMutation {
     pub title_changed: bool,
     /// Terminal modes changed.
     pub modes_changed: bool,
-    /// Semantic metadata or program status changed.
+    /// Semantic metadata, progress or program status changed.
     pub semantic_changed: bool,
     /// Clipboard requests were produced.
     pub clipboard_events: bool,

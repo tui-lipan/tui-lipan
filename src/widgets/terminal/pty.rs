@@ -788,6 +788,29 @@ impl TerminalPty {
         backend.foreground_process_group_id().ok().flatten()
     }
 
+    #[cfg(unix)]
+    /// Whether the foreground program reads whole lines, the mode a shell gives every command it
+    /// starts (`ICANON` in `tcgetattr(3)`).
+    ///
+    /// `Some(false)` means a program took over the keyboard: an editor, a pager, a shell or REPL
+    /// editing its own line, or `ssh`. A build, a test run or a server normally leaves lines on,
+    /// so this tells work running in the terminal from a program someone is using. Returns `None`
+    /// once the PTY has been killed or handed off, or if the call fails.
+    pub fn line_input(&self) -> Option<bool> {
+        if !self.inner.active.load(Ordering::Acquire) {
+            return None;
+        }
+        let backend = self.inner.backend.lock().ok()?;
+        // SAFETY: zero is a valid initial value for the termios out-parameter.
+        let mut mode = unsafe { std::mem::zeroed::<libc::termios>() };
+        // SAFETY: the backend lock keeps the master descriptor open for the call, and `mode` is
+        // valid writable storage. The master reports the mode of the terminal it controls.
+        if unsafe { libc::tcgetattr(backend.as_raw_fd(), &mut mode) } != 0 {
+            return None;
+        }
+        Some(mode.c_lflag & libc::ICANON != 0)
+    }
+
     /// Send raw bytes to child stdin.
     pub fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
         if !self.inner.active.load(Ordering::Acquire) {
