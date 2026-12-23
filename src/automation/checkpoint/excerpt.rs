@@ -152,15 +152,14 @@ pub(super) fn cut(text: &str) -> &str {
     &text[..text.floor_char_boundary(MAX_BYTES)]
 }
 
-/// The numbers of a range by key. JSON cannot express a non-finite one, so it counts as unknown.
+/// The numbers of a range by key.
 pub(super) fn range_fields(range: &SemanticRange) -> [(&'static str, Option<f64>); 4] {
     [
-        ("value", Some(range.value)),
-        ("min", Some(range.min)),
-        ("max", Some(range.max)),
+        ("value", range.value),
+        ("min", range.min),
+        ("max", range.max),
         ("step", range.step),
     ]
-    .map(|(key, number)| (key, number.filter(|number| number.is_finite())))
 }
 
 /// `TextBox` as `text_box`.
