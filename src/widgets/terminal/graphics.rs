@@ -2262,7 +2262,8 @@ impl TerminalGraphics {
     }
 
     /// Move each placement to where its anchor cell went in a rewrap, by placement order, and
-    /// drop the ones whose anchor did not survive it.
+    /// drop the ones whose anchor did not survive it. Only the primary screen is rewrapped, so
+    /// placements on the alternate one stay where they are.
     pub(super) fn relocate_placements(&mut self, anchors: &[Option<(usize, u16)>]) {
         if self.placements.is_empty() {
             return;
@@ -2272,6 +2273,9 @@ impl TerminalGraphics {
         self.placements.retain_mut(|placement| {
             let anchor = anchors.get(index).copied().flatten();
             index += 1;
+            if placement.alt_screen {
+                return true;
+            }
             let Some((line, col)) = anchor else {
                 return false;
             };
@@ -2304,16 +2308,27 @@ impl TerminalGraphics {
     /// Mirrors the semantic-mark bookkeeping: eviction is only observable as it happens, so a
     /// placement not corrected here silently slides onto unrelated text.
     pub(super) fn drop_evicted(&mut self, evicted: usize) -> bool {
+        self.drop_evicted_from(evicted, |_| true)
+    }
+
+    /// Like [`Self::drop_evicted`] for the lines a resize pushed out. They always come from the
+    /// primary screen, even while it is hidden behind the alternate one.
+    pub(super) fn drop_evicted_by_resize(&mut self, evicted: usize) {
+        self.drop_evicted_from(evicted, |placement| !placement.alt_screen);
+    }
+
+    fn drop_evicted_from(&mut self, evicted: usize, moved: impl Fn(&Placement) -> bool) -> bool {
         if evicted == 0 || self.placements.is_empty() {
             return false;
         }
         self.damage.merge(super::damage::GraphicsDamage::Placements);
         // An image scrolling off the top keeps its remaining rows, so it fades out row by row
         // instead of vanishing whole.
-        self.placements
-            .retain(|placement| placement.line + usize::from(placement.rows) > evicted);
+        self.placements.retain(|placement| {
+            !moved(placement) || placement.line + usize::from(placement.rows) > evicted
+        });
         self.clear_composed_tiles();
-        for placement in self.placements.iter_mut() {
+        for placement in self.placements.iter_mut().filter(|p| moved(p)) {
             placement.line = placement.line.saturating_sub(evicted);
         }
         true

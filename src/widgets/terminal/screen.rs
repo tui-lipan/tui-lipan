@@ -2916,15 +2916,14 @@ impl TerminalScreen {
             // A column change rewraps history, so line indices no longer refer to the
             // text they were recorded against and cannot be corrected by a shift.
             self.semantic_marks.clear();
-            // Images follow the text instead: the engine tracked each anchor cell through the
-            // rewrap, and the placement moves to wherever that cell landed. Only when the rewrap
-            // actually happened - with nothing moved, the lines they are anchored to still hold.
-            #[cfg(feature = "terminal-images")]
-            if let Some(relocated) = outcome.relocated {
-                self.graphics.relocate_placements(&relocated);
-            }
-        } else {
-            self.settle_graphics(evicted);
+        }
+        // Images follow the text instead: the engine tracked each anchor cell through the rewrap,
+        // and the placement moves to wherever that cell landed. A width change that rewraps nothing
+        // reports no anchors, and then only the evicted lines shift the placements.
+        #[cfg(feature = "terminal-images")]
+        match outcome.relocated {
+            Some(relocated) => self.graphics.relocate_placements(&relocated),
+            None => self.graphics.drop_evicted_by_resize(evicted),
         }
         let alt_screen = self.is_alternate_screen();
         if self.alt_screen != alt_screen {
@@ -8390,6 +8389,41 @@ mod tests {
                 1,
                 "no text moved, so nothing anchored to it should have"
             );
+        }
+
+        /// A resize can change the width without rewrapping and still push rows out of history.
+        #[test]
+        fn a_width_change_that_rewraps_nothing_follows_evicted_rows() {
+            for (rows, cols) in [(4, 40), (4, 60), (4, 30)] {
+                let mut screen = screen(6, 40, 1);
+                screen.process_bytes(b"1\r\n2\r\n3\r\n4\r\nab");
+                screen.process_bytes(&place(20, 40, "i=1,C=1"));
+                screen.process_bytes(b"\r\n6\r\n7");
+                let row = row_of(&mut screen, "ab");
+                assert_eq!(image_cells(&mut screen), vec![(row, 2)]);
+
+                screen.resize(rows, cols);
+                let row = row_of(&mut screen, "ab");
+                assert_eq!(image_cells(&mut screen), vec![(row, 2)], "{rows}x{cols}");
+            }
+        }
+
+        /// Only the hidden primary screen has history to lose or lines to rewrap, so neither may
+        /// move or drop a picture on the alternate screen.
+        #[test]
+        fn a_resize_of_the_hidden_primary_keeps_alternate_screen_images() {
+            for (rows, cols) in [(4, 40), (4, 60), (4, 20), (8, 20)] {
+                let mut screen = screen(8, 40, 1);
+                screen.process_bytes(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n");
+                screen.process_bytes("x".repeat(35).as_bytes());
+                screen.process_bytes(b"\x1b[?1049h\x1b[H\r\nalt");
+                screen.process_bytes(&place(20, 40, "i=2,C=1"));
+                assert_eq!(image_cells(&mut screen), vec![(1, 3)]);
+
+                screen.resize(rows, cols);
+                assert_eq!(row_of(&mut screen, "alt"), 1);
+                assert_eq!(image_cells(&mut screen), vec![(1, 3)], "{rows}x{cols}");
+            }
         }
 
         /// Two placements holding identical pixels must stay distinguishable to the renderer: a
