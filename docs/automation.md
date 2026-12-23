@@ -46,10 +46,13 @@ has another ID. A screen reader can then tell that the selected item changed, an
 an action for an item that is gone does nothing.
 
 Set `id` on `ListItem`, `TreeNode`, `TableRow`, `Tab`, `DraggableTab` or `Choice` for this.
-SearchPalette, CommandPalette, ComboBox filtering, FileTree, LogView and context menus
-identify their items themselves. Items without an ID go by their position, and tree nodes by
-their path. So do items that share an ID, so keep IDs unique. A new label never makes
-a row another item.
+SearchPalette, CommandPalette, ComboBox filtering, FileTree, LogView, DatePicker and
+context menus identify their items themselves. Items without an ID go by their position,
+and tree nodes by their path. So do items that share an ID, so keep IDs unique. A new
+label never makes a row another item.
+
+`Radio` and `DatePicker` keep one `focus_key` for the active option or day. Its semantic ID
+is that of the option or day, so the focused ID changes when an arrow key selects another.
 
 Semantic IDs reveal nothing about an item, not even its application ID. They differ in each
 process, so do not store them. Use automation IDs in scripts.

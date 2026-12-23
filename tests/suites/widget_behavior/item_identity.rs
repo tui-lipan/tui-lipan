@@ -196,7 +196,7 @@ fn moved_items_keep_their_ids_in_every_collection() {
         &[("Gone", 1), ("Kept", 2), ("Other", 3)],
         &[("Kept", 2), ("Other", 3), ("New", 4)],
     ];
-    let cases: [(&str, View); 10] = [
+    let cases: [(&str, View); 11] = [
         ("List", |step, _| {
             let items = ITEMS[step].iter();
             List::new()
@@ -269,6 +269,12 @@ fn moved_items_keep_their_ids_in_every_collection() {
                 .choices(items.map(|&(name, id)| Choice::new(id, name)))
                 .selected(Some(0))
                 .expanded(true)
+                .into()
+        }),
+        ("Radio", |step, _| {
+            let items = ITEMS[step].iter();
+            Radio::choices(items.map(|&(name, id)| Choice::new(id, name)))
+                .selected(Some(0))
                 .into()
         }),
     ];
@@ -365,5 +371,94 @@ fn activating_an_item_out_of_view_acts_on_that_item() {
         let item = shown.item("Item 30");
         assert!(!item.in_view, "{widget}");
         assert_eq!(shown.activate(item.id), ["30"], "{widget}");
+    }
+}
+
+/// Options and days that pass one focus key among them, the way roving focus does.
+#[test]
+fn roving_focus_moves_to_another_id_and_back() {
+    let cases: [(&str, View, [&str; 2], &str); 3] = [
+        (
+            "Radio",
+            |step, report| {
+                let choices = [("a", "Paris"), ("b", "Rome"), ("c", "Oslo")];
+                Radio::choices(choices.map(|(id, name)| Choice::new(id, name)))
+                    .selected([0, 1, 0][step])
+                    .focus_key("roving")
+                    .on_select(Callback::new(move |event: RadioEvent| {
+                        report.emit(event.label.to_string())
+                    }))
+                    .into()
+            },
+            ["Paris", "Rome"],
+            "Rome",
+        ),
+        (
+            "Radio without IDs",
+            |step, report| {
+                Radio::new(["Paris", "Rome", "Oslo"])
+                    .selected([0, 1, 0][step])
+                    .focus_key("roving")
+                    .on_select(Callback::new(move |event: RadioEvent| {
+                        report.emit(event.label.to_string())
+                    }))
+                    .into()
+            },
+            ["Paris", "Rome"],
+            "Rome",
+        ),
+        (
+            "DatePicker",
+            |step, report| {
+                // Both days are in the fifth row, in different months.
+                let (month, day) = [(1, 31), (2, 29), (1, 31)][step];
+                DatePicker::new()
+                    .year(2024)
+                    .month(month)
+                    .day(day)
+                    .focus_key("roving")
+                    .on_select(Callback::new(move |event: DateEvent| {
+                        report.emit(format!("{}-{}", event.month, event.day))
+                    }))
+                    .into()
+            },
+            ["31 January", "29 February"],
+            "2-29",
+        ),
+    ];
+    for (widget, view, [first, second], proposal) in cases {
+        let mut shown = Shown::new(view);
+        let focused = |shown: &Shown, name: &str| {
+            let tree = shown.tree();
+            let mut nodes = tree.nodes().filter(|node| node.focused);
+            let node = nodes.next().unwrap_or_else(|| panic!("{widget}: no focus"));
+            assert!(nodes.next().is_none(), "{widget}");
+            assert!(
+                node.name.as_deref().unwrap().contains(name),
+                "{widget}: {node:?}"
+            );
+            node.id
+        };
+        let before = focused(&shown, first);
+
+        // The app ignores this proposal, so nothing moves.
+        let key = if widget == "DatePicker" {
+            KeyCode::PageDown
+        } else {
+            KeyCode::Down
+        };
+        shown.press(key);
+        assert_eq!(*shown.log.borrow(), [proposal], "{widget}");
+        assert_eq!(focused(&shown, first), before, "{widget}");
+
+        shown.step();
+        let after = focused(&shown, second);
+        assert_ne!(after, before, "{widget}");
+        if widget != "DatePicker" {
+            assert_eq!(shown.item(first).id, before, "{widget}");
+            assert_eq!(shown.activate(before), [first], "{widget}");
+        }
+        shown.step();
+        assert_eq!(focused(&shown, first), before, "{widget}");
     }
 }

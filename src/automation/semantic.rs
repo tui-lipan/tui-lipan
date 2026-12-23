@@ -161,6 +161,8 @@ impl SemanticNodeId {
 
     /// Set for an item without a node of its own, such as a list row, and for no other node.
     const ITEM: u64 = 1 << 63;
+    /// Set for a node whose ID follows the item it draws. Node IDs do not reach this bit.
+    const NODE_ITEM: u64 = 1 << 62;
 
     pub(crate) const fn is_item(self) -> bool {
         self.0 & Self::ITEM != 0
@@ -549,17 +551,34 @@ fn synthetic_semantic_id(
     secondary: ItemKey,
     used: &mut HashSet<u64>,
 ) -> SemanticNodeId {
+    let hash = item_hash(parent, tag, primary, secondary);
+    alloc_unique_id(hash | SemanticNodeId::ITEM, used)
+}
+
+fn item_hash(parent: NodeId, tag: u8, primary: ItemKey, secondary: ItemKey) -> u64 {
     // An item's identity can be private, such as an account number. The secret of this process
     // keeps anyone who sees the ID from confirming a guess.
     static SECRET: OnceLock<RandomState> = OnceLock::new();
-    let hash = SECRET.get_or_init(RandomState::new).hash_one((
+    SECRET.get_or_init(RandomState::new).hash_one((
         parent.index,
         parent.generation,
         tag,
         primary,
         secondary,
-    ));
-    alloc_unique_id(hash | SemanticNodeId::ITEM, used)
+    ))
+}
+
+/// The ID of a node that says which item it draws, or else of the node itself.
+fn node_semantic_id(node: &Node, used: &mut HashSet<u64>) -> SemanticNodeId {
+    let item = node.semantic_detail.as_deref().and_then(|d| d.item);
+    let id = match (item, node.parent) {
+        (Some(item), Some(parent)) => {
+            let hash = item_hash(parent, NODE_ITEM, ItemKey::Is(item), ItemKey::At(0));
+            (hash >> 2) | SemanticNodeId::NODE_ITEM
+        }
+        _ => realized_semantic_id(node.id).raw(),
+    };
+    alloc_unique_id(id, used)
 }
 
 pub(crate) fn project_semantic_tree(
@@ -805,7 +824,7 @@ fn project_node(
     }
     // Whether this node or anything around it is marked sensitive.
     let sensitive = sensitive || node.semantic_value_sensitive;
-    let semantic_id = alloc_unique_id(realized_semantic_id(id).raw(), used_ids);
+    let semantic_id = node_semantic_id(node, used_ids);
     let clipped_bounds = node
         .rect
         .intersection(&ancestor_clip)
@@ -1452,6 +1471,7 @@ const SYNTHETIC_TABLE_RESIZE: u8 = 8;
 const SYNTHETIC_TAB: u8 = 6;
 const SYNTHETIC_ANNOUNCEMENT: u8 = 7;
 const SYNTHETIC_INPUT_ERROR: u8 = 9;
+const NODE_ITEM: u8 = 10;
 
 #[allow(clippy::too_many_arguments)]
 fn synthetic_semantic_children(

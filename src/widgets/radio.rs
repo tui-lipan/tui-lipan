@@ -328,6 +328,7 @@ impl From<Radio> for Element {
                 let on_select = radio.on_select.clone();
                 let name = option.label.clone();
                 let detail = option.description.clone();
+                let unique_id = option.id.clone().filter(|id| ids.get(id) == Some(i));
 
                 let mut checkbox = Checkbox::new(is_selected)
                     .label(match &option.description {
@@ -403,6 +404,11 @@ impl From<Radio> for Element {
                     checkbox.key(focus_key.clone())
                 } else {
                     checkbox.into()
+                };
+                // The active option takes the focus key, and the node with it, from the last one.
+                let element = match unique_id {
+                    Some(id) => element.semantic_item(id),
+                    None => element.semantic_item(i),
                 };
                 let element = element
                     .semantic_role(crate::automation::SemanticRole::Radio)
