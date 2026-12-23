@@ -156,8 +156,12 @@ Each semantic node reports:
 
 - an optional automation ID;
 - a stable `SemanticRole`;
-- accessible name and a safe value;
-- focused, enabled, selected, expanded, and checked state when applicable;
+- accessible name, a description such as a validation error, and a safe value;
+- the numeric range of a slider or progress bar;
+- the text lines, caret and selection of an input, document or terminal;
+- table size and position;
+- focused, enabled, read-only, invalid, busy, modal, selected, expanded and
+  checked state, hierarchy level and live politeness when applicable;
 - layout bounds and effective bounds after ancestor and viewport clipping;
 - `in_view`, which means the clipped bounds have positive area;
 - `actionable`, which means the node is enabled and supports at least one
@@ -179,7 +183,8 @@ sensitive are always redacted in semantic snapshots and the Markdown or JSON
 derived from them, including those formats returned over the control protocol.
 Marking a container covers the values, ranges and text content of the widgets
 inside it, including open overlays, but not their names, such as the words of a
-`Text`.
+`Text`. The tree keeps descriptions and mask characters for screen readers.
+[Snapshots](#snapshot-formats) leave those out too.
 Pixel artifacts are different: PNGs, recordings, and visual baselines capture
 what the user can see. They can contain sensitive text when the rendered widget
 does not mask it, so treat those artifacts as sensitive data.
@@ -319,9 +324,9 @@ Session options configure a closed set of sinks:
 - recording marker or frame;
 - baseline comparison.
 
-Semantic JSON and Markdown preserve sensitivity metadata and omit sensitive
-values. Pixel-based sinks do not perform redaction; they faithfully capture the
-rendered frame.
+Semantic JSON and Markdown follow the rules [below](#snapshot-formats).
+Pixel-based sinks do not perform redaction; they faithfully capture the rendered
+frame.
 
 The engine encodes an artifact in memory before writing it. File sinks write a
 same-directory temporary file and atomically rename it into place. A checkpoint
@@ -335,6 +340,46 @@ before creating a file. The runtime never writes Markdown under a `.png` or
 `resize` preserves the mounted application and changes its current layout.
 Fresh-state viewport matrices require a component or session factory and replay
 the scenario independently for each viewport.
+
+### Snapshot formats
+
+Checkpoints and the control channel's `snapshot` command write the semantic tree
+in the same two formats. JSON has the schema `tui-lipan.semantic/2`. Every node
+has every key, with `null` for what does not apply:
+
+| Key | Content |
+|---|---|
+| `automation_id`, `role`, `name`, `description` | Text. Roles and other enums are in `snake_case` |
+| `value` | `text` and `sensitivity`: `public`, `sensitive` or `masked` |
+| `range` | `value`, `min`, `max` and `step`. A number that is not finite is `null` |
+| `text` | `line_count`, `first_line`, `lines`, `caret`, `selection_anchor`, `read_only` and `multiline`. A line has `text`, `marker`, `soft_wrapped` and `bounds`, a position has `line` and `character` |
+| `table` | `row_count`, `column_count`, `row`, `column`, `row_id`, `column_id` and `sort` |
+| `live` | `off`, `polite` or `assertive` |
+| `focused`, `enabled`, `read_only`, `invalid`, `busy`, `modal` | Boolean |
+| `selected`, `expanded`, `checked`, `level` | `checked` is `true`, `false` or `mixed` as a string |
+| `bounds`, `clipped_bounds`, `in_view`, `actionable`, `actions`, `overlay_order` | Layout and interaction |
+| `truncated` | Which of `name`, `description`, `value` and `text` were cut |
+| `children` | Child nodes |
+
+Markdown has one list item per node with the same facts as `key=value`. It skips
+states at their default. Text lines follow as `text[12]="…" marker="12 +"`, without
+blank ones, unless the value already shows them all. Line, character, row and
+column numbers count from zero in both formats.
+
+A name, description or value keeps its first 16 KiB. The text of one node keeps up
+to 200 lines and 16 KiB, starting at the first visible line. Room left at the end
+goes to the lines above. `first_line` and `line_count` place the lines in the
+whole document. The limits apply per node, not to the number of nodes.
+
+A sensitive or masked control, and everything inside a sensitive container, is
+written without its value, range, text, description or table IDs. An error can
+quote the secret and mask characters give away its length. `invalid` and the other
+states stay. Text of documents and terminals is written unless it is marked, so
+use `sensitive_value(true)` on a pane that can show secrets.
+
+New keys can appear without a new schema number, so ignore unknown ones. The number
+changes when an existing key goes away or changes its meaning. Version 2 added the
+keys above that version 1 lacked, and the limits, which can cut `name` and `value`.
 
 ## Lifecycle
 
