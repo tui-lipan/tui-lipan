@@ -377,7 +377,8 @@ impl std::fmt::Debug for TerminalImage {
 ///
 /// A placement scrolled entirely out of view is absent from a snapshot; one that is partly visible
 /// still reports its whole rect (with `row`/`col` allowed to go negative), so the renderer can
-/// crop the pixels instead of squashing them into what is left.
+/// crop the pixels instead of squashing them into what is left. That includes one whose top rows
+/// are gone from history.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerminalImagePlacement {
     /// The image id the child assigned, which is what distinguishes two placements that happen to
@@ -1868,8 +1869,9 @@ struct Placement {
     serial: u64,
     image_id: u32,
     placement_id: u32,
-    /// Absolute line of the placement's top row.
-    line: usize,
+    /// Absolute line of the placement's top row, negative once history dropped that row. The rows
+    /// above line 0 are gone for good, and no view reaches them.
+    line: i64,
     col: u16,
     rows: u16,
     cols: u16,
@@ -1913,7 +1915,96 @@ impl Placement {
     }
 
     fn covers_line(&self, line: usize) -> bool {
-        line >= self.line && line < self.line.saturating_add(usize::from(self.rows))
+        let line = line as i64;
+        line >= self.line && line < self.end_line()
+    }
+
+    /// The absolute line below the placement's last row.
+    fn end_line(&self) -> i64 {
+        self.line.saturating_add(i64::from(self.rows))
+    }
+
+    /// How many rows history dropped from the top.
+    fn lost_rows(&self) -> u16 {
+        self.line.min(0).unsigned_abs() as u16
+    }
+
+    /// The first line the placement still covers.
+    fn first_line(&self) -> usize {
+        self.line.max(0) as usize
+    }
+
+    /// Move the first remaining row to `line`. The lost rows stay lost: below line 0 there is
+    /// nowhere for them to hide, so there they are cut off the picture.
+    fn move_first_line(&mut self, line: usize, images: &HashMap<u32, (u32, u32)>) {
+        if line > 0 && self.lost_rows() > 0 {
+            let image = images.get(&self.image_id).copied().unwrap_or_default();
+            *self = self.without_lost_rows(image);
+        }
+        self.line = line as i64 - i64::from(self.lost_rows());
+    }
+
+    /// The same picture as a placement of its remaining rows, for when the lost ones can no
+    /// longer hang above line 0. `image` is the size of the stored image.
+    ///
+    /// The crop is in whole source pixels, so a scaled image can shift by a fraction of one.
+    fn without_lost_rows(&self, image: (u32, u32)) -> Self {
+        let lost = self.lost_rows();
+        let mut placement = self.clone();
+        if lost == 0 {
+            return placement;
+        }
+        let ImageGeometry {
+            offset,
+            size,
+            cell,
+            requested_cells,
+        } = self.geometry;
+        let source = self.crop.unwrap_or(TerminalImageCrop {
+            x: 0,
+            y: 0,
+            width: image.0,
+            height: image.1,
+        });
+        let scale = |length: u32, by: u32, of: u32| {
+            let scaled = u64::from(length) * u64::from(by) / u64::from(of.max(1));
+            u32::try_from(scaled).unwrap_or(u32::MAX)
+        };
+        let rows = self.rows - lost;
+        let cut = (u32::from(lost) * u32::from(cell.1)).saturating_sub(offset.1);
+        let source_cut = scale(cut, source.height, size.1).min(source.height.saturating_sub(1));
+        let crop = TerminalImageCrop {
+            y: source.y + source_cut,
+            height: source.height - source_cut,
+            ..source
+        };
+        let mut requested = (requested_cells.0, requested_cells.1.min(u32::from(rows)));
+        // One explicit axis sizes the other from the source, which a rounded crop can throw off by
+        // a whole cell. State both then.
+        if requested.0 != 0 && requested_cells.1 == 0 {
+            let height = scale(size.0, crop.height, crop.width);
+            if height.div_ceil(u32::from(cell.1)) != u32::from(rows) {
+                requested.1 = u32::from(rows);
+            }
+        } else if requested.1 != 0 && requested_cells.0 == 0 {
+            let cells = |width: u32| width.saturating_add(offset.0).div_ceil(u32::from(cell.0));
+            let width = scale(u32::from(rows) * u32::from(cell.1), crop.width, crop.height);
+            // A picture wider than the pane has no column count that keeps its width.
+            let fits = cells(size.0) == u32::from(self.cols);
+            if fits && cells(width) != cells(size.0) {
+                requested.0 = u32::from(self.cols);
+            }
+        }
+        placement.line = 0;
+        placement.rows = rows;
+        placement.crop = Some(crop);
+        placement.geometry = ImageGeometry {
+            offset: (offset.0, 0),
+            size: (size.0, size.1 - cut),
+            cell,
+            requested_cells: requested,
+        };
+        placement
     }
 
     fn covers_column(&self, col: u16) -> bool {
@@ -2252,12 +2343,12 @@ impl TerminalGraphics {
         self.composition = Arc::default();
     }
 
-    /// The top-left cell of every placement, as an absolute line and a column, in placement
+    /// The first remaining cell of every placement, as an absolute line and a column, in placement
     /// order. A reflow tracks these through the rewrap; see [`Self::relocate_placements`].
     pub(super) fn placement_anchors(&self) -> Vec<(usize, u16, bool)> {
         self.placements
             .iter()
-            .map(|placement| (placement.line, placement.col, placement.alt_screen))
+            .map(|placement| (placement.first_line(), placement.col, placement.alt_screen))
             .collect()
     }
 
@@ -2279,7 +2370,7 @@ impl TerminalGraphics {
             let Some((line, col)) = anchor else {
                 return false;
             };
-            placement.line = line;
+            placement.move_first_line(line, &self.image_dimensions);
             placement.col = col;
             true
         });
@@ -2317,6 +2408,12 @@ impl TerminalGraphics {
         self.drop_evicted_from(evicted, |placement| !placement.alt_screen);
     }
 
+    /// Move the alternate screen's placements up by the `rows` it scrolled to keep its cursor on a
+    /// shorter screen. It has no history, so rows past its top are gone.
+    pub(super) fn scroll_alt_screen(&mut self, rows: usize) {
+        self.drop_evicted_from(rows, |placement| placement.alt_screen);
+    }
+
     fn drop_evicted_from(&mut self, evicted: usize, moved: impl Fn(&Placement) -> bool) -> bool {
         if evicted == 0 || self.placements.is_empty() {
             return false;
@@ -2324,13 +2421,14 @@ impl TerminalGraphics {
         self.damage.merge(super::damage::GraphicsDamage::Placements);
         // An image scrolling off the top keeps its remaining rows, so it fades out row by row
         // instead of vanishing whole.
-        self.placements.retain(|placement| {
-            !moved(placement) || placement.line + usize::from(placement.rows) > evicted
+        self.placements.retain_mut(|placement| {
+            if !moved(placement) {
+                return true;
+            }
+            placement.line = placement.line.saturating_sub_unsigned(evicted as u64);
+            placement.end_line() > 0
         });
         self.clear_composed_tiles();
-        for placement in self.placements.iter_mut().filter(|p| moved(p)) {
-            placement.line = placement.line.saturating_sub(evicted);
-        }
         true
     }
 
@@ -2343,7 +2441,8 @@ impl TerminalGraphics {
         let mut shifted = false;
         for placement in self.placements.iter_mut() {
             if !placement.alt_screen {
-                placement.line = placement.line.saturating_add(prepended);
+                let line = placement.first_line().saturating_add(prepended);
+                placement.move_first_line(line, &self.image_dimensions);
                 shifted = true;
             }
         }
@@ -2386,7 +2485,7 @@ impl TerminalGraphics {
             .iter()
             .filter(|placement| placement.alt_screen == alt_screen)
             .filter_map(|placement| {
-                let row = placement.line as i64 - history_lines as i64 + display_offset as i64;
+                let row = placement.line - history_lines as i64 + display_offset as i64;
                 if row + i64::from(placement.rows) <= 0 || row >= i64::from(rows) {
                     return None;
                 }
@@ -3139,7 +3238,7 @@ impl TerminalGraphics {
                 serial,
                 image_id: id,
                 placement_id: command.placement,
-                line: ctx.cursor_line,
+                line: ctx.cursor_line as i64,
                 col: ctx.cursor_col,
                 rows,
                 cols,
@@ -3168,9 +3267,8 @@ impl TerminalGraphics {
                 .position(|placement| placement.alt_screen != ctx.alt_screen)
                 .or_else(|| {
                     self.placements.iter().position(|placement| {
-                        placement.line.saturating_add(usize::from(placement.rows))
-                            <= ctx.viewport_top_line
-                            || placement.line
+                        placement.end_line() <= ctx.viewport_top_line as i64
+                            || placement.first_line()
                                 >= ctx.viewport_top_line.saturating_add(usize::from(ctx.rows))
                             || placement.col >= ctx.cols
                     })
@@ -3458,21 +3556,21 @@ impl TerminalGraphics {
     pub(super) fn has_replay_placements(&self, line: usize, alt_screen: bool) -> bool {
         self.placements
             .iter()
-            .any(|placement| placement.line == line && placement.alt_screen == alt_screen)
+            .any(|placement| placement.first_line() == line && placement.alt_screen == alt_screen)
     }
 
-    /// Recreate direct placements as their anchor line is repainted into the replay stream.
+    /// Recreate direct placements as the first line they cover is repainted into the replay stream.
     pub(super) fn write_replay_placements<W: io::Write>(
         &self,
         writer: &mut W,
         line: usize,
         alt_screen: bool,
     ) -> io::Result<()> {
-        for placement in self
-            .placements
-            .iter()
-            .filter(|placement| placement.line == line && placement.alt_screen == alt_screen)
-        {
+        for placement in self.placements.iter().filter(|placement| {
+            placement.first_line() == line && placement.alt_screen == alt_screen
+        }) {
+            let image = self.image_dimensions.get(&placement.image_id).copied();
+            let placement = placement.without_lost_rows(image.unwrap_or_default());
             write!(
                 writer,
                 "\x1b[{}G\x1b_Ga=p,i={}",
@@ -5392,7 +5490,8 @@ mod tests {
 
         // Two rows tall: evicting the top row leaves the bottom one, still on screen.
         graphics.drop_evicted(3);
-        assert_eq!(graphics.visible(0, 0, 24, false)[0].row, 0);
+        let placement = &graphics.visible(0, 0, 24, false)[0];
+        assert_eq!((placement.row, placement.rows), (-1, 2));
 
         // The placement only disappears once its last row is gone too.
         graphics.drop_evicted(4);

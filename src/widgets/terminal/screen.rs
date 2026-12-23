@@ -2895,6 +2895,8 @@ impl TerminalScreen {
         );
         #[cfg(not(feature = "terminal-images"))]
         let track: Option<Vec<TrackedPoint>> = None;
+        #[cfg(feature = "terminal-images")]
+        let cursor_line = self.engine.cursor().line;
         let outcome = self.engine.resize(ResizeRequest {
             rows,
             cols,
@@ -2926,6 +2928,14 @@ impl TerminalScreen {
             None => self.graphics.drop_evicted_by_resize(evicted),
         }
         let alt_screen = self.is_alternate_screen();
+        // The alternate screen is never rewrapped. A shorter one only scrolls up as far as it must
+        // to keep the cursor, which the engine does not report, so the cursor tells by how much.
+        #[cfg(feature = "terminal-images")]
+        if alt_screen {
+            let scrolled = cursor_line - self.engine.cursor().line;
+            self.graphics
+                .scroll_alt_screen(usize::try_from(scrolled).unwrap_or(0));
+        }
         if self.alt_screen != alt_screen {
             self.history_epoch = self.history_epoch.saturating_add(1);
             self.alt_screen = alt_screen;
@@ -8424,6 +8434,307 @@ mod tests {
                 assert_eq!(row_of(&mut screen, "alt"), 1);
                 assert_eq!(image_cells(&mut screen), vec![(1, 3)], "{rows}x{cols}");
             }
+        }
+
+        /// Place an image whose pixel rows are shaded by their distance from its top, so what is
+        /// on screen tells which part of the picture it is.
+        fn place_shaded(width: u32, height: u32, keys: &str) -> Vec<u8> {
+            let pixels: Vec<u8> = (0..height)
+                .flat_map(|y| vec![y as u8; (width * 3) as usize])
+                .collect();
+            let payload = BASE64.encode(pixels);
+            format!("\x1b_Ga=T,f=24,s={width},v={height},t=d,{keys};{payload}\x1b\\").into_bytes()
+        }
+
+        /// Every cell row on which an image is drawn, with its first column and the shade at its
+        /// top. At the native size a shade of 20 is the top of the image's second row.
+        fn drawn_rows(screen: &TerminalScreen) -> Vec<(i16, i16, u8)> {
+            let mut rows = Vec::new();
+            for image in screen.capture_frame().images {
+                for row in 0..u32::from(image.area.h) {
+                    let y = row * image.height / u32::from(image.area.h);
+                    let shade = image.rgba[(y * image.width * 4) as usize];
+                    rows.push((image.area.y + row as i16, image.area.x, shade));
+                }
+            }
+            rows
+        }
+
+        /// A 6x40 screen without scrollback: a three-row image on the second row and the cursor
+        /// on the last one.
+        fn image_about_to_leave() -> TerminalScreen {
+            let mut screen = screen(6, 40, 0);
+            screen.process_bytes(b"top\r\n");
+            screen.process_bytes(&place_shaded(30, 60, "i=1,C=1"));
+            screen.process_bytes(b"\x1b[6;1Hend");
+            screen
+        }
+
+        #[test]
+        fn an_image_loses_its_rows_one_by_one_as_history_drops_them() {
+            type Evict = fn(&mut TerminalScreen);
+            let output: Evict = |screen| {
+                screen.process_bytes(b"\r\nend");
+            };
+            let shorter: Evict = |screen| screen.resize(screen.rows - 1, screen.cols);
+            let shorter_and_wider: Evict = |screen| screen.resize(screen.rows - 1, screen.cols + 1);
+            for evict in [output, shorter, shorter_and_wider] {
+                let mut screen = image_about_to_leave();
+                assert_eq!(drawn_rows(&screen), [(1, 0, 0), (2, 0, 20), (3, 0, 40)]);
+                evict(&mut screen);
+                assert_eq!(drawn_rows(&screen), [(0, 0, 0), (1, 0, 20), (2, 0, 40)]);
+                evict(&mut screen);
+                assert_eq!(drawn_rows(&screen), [(0, 0, 20), (1, 0, 40)]);
+                evict(&mut screen);
+                assert_eq!(drawn_rows(&screen), [(0, 0, 40)]);
+                evict(&mut screen);
+                assert_eq!(drawn_rows(&screen), []);
+                assert!(screen.render_snapshot().images.is_empty());
+            }
+        }
+
+        /// Deleting by screen position must not reach an image through rows it has lost.
+        #[test]
+        fn a_delete_by_row_misses_the_rows_an_image_has_lost() {
+            let mut screen = image_about_to_leave();
+            screen.process_bytes(b"\r\n\r\n\r\n");
+            assert_eq!(drawn_rows(&screen), [(0, 0, 40)]);
+
+            screen.process_bytes(b"\x1b_Ga=d,d=y,y=2\x1b\\");
+            assert_eq!(drawn_rows(&screen), [(0, 0, 40)]);
+            screen.process_bytes(b"\x1b_Ga=d,d=y,y=1\x1b\\");
+            assert_eq!(drawn_rows(&screen), []);
+        }
+
+        /// Resize a screen with an image and the same one without, and compare what is left.
+        fn assert_image_keeps_text(
+            screens: [TerminalScreen; 2],
+            before: &str,
+            image: &[u8],
+            after: &str,
+            (rows, cols): (u16, u16),
+        ) {
+            let [mut plain, mut pictured] = screens;
+            for screen in [&mut plain, &mut pictured] {
+                screen.process_bytes(before.as_bytes());
+            }
+            pictured.process_bytes(image);
+            for screen in [&mut plain, &mut pictured] {
+                screen.process_bytes(after.as_bytes());
+                screen.resize(rows, cols);
+            }
+            let (plain_text, pictured_text) = (plain.render_snapshot(), pictured.render_snapshot());
+            assert_eq!(pictured_text.text, plain_text.text);
+            assert_eq!(pictured_text.wrapped_rows, plain_text.wrapped_rows);
+            assert_eq!(pictured_text.cursor_row, plain_text.cursor_row);
+            assert_eq!(pictured_text.cursor_col, plain_text.cursor_col);
+            assert_eq!(pictured.total_text_lines(), plain.total_text_lines());
+        }
+
+        /// Rows that a shorter screen cuts off at the bottom leave room for the text above to wrap,
+        /// also when an image reached down to them.
+        #[test]
+        fn an_image_over_rows_a_resize_cuts_off_does_not_evict_text() {
+            let screens = [screen(8, 40, 0), screen(8, 40, 0)];
+            let before = format!("{}\x1b[6;1Hbelow\x1b[1;1H", "x".repeat(35));
+            let image = place(20, 120, "i=1,C=1");
+            assert_image_keeps_text(screens, &before, &image, "", (4, 20));
+        }
+
+        /// A prompt can start on the empty rest of a wrapped line. Erasing it for the shell to
+        /// redraw must not leave a row behind because an image covers it.
+        #[test]
+        fn an_image_over_an_erased_prompt_does_not_evict_text() {
+            for scrollback in [0, 10] {
+                let screens = [screen(3, 20, scrollback), screen(3, 20, scrollback)];
+                let image = place(20, 60, "i=1,C=1");
+                let text = "0123456789abcdefghijX\x08\x1b[K\x1b]133;A\x1b\\$ hi";
+                assert_image_keeps_text(screens, "", &image, text, (3, 10));
+            }
+        }
+
+        /// A shorter screen can cut off the row an image starts on. The next width change must cope
+        /// with an image below the last row.
+        #[test]
+        fn a_width_change_survives_an_image_below_the_screen() {
+            let mut screen = screen(8, 40, 0);
+            screen.process_bytes(b"\x1b[6;1H");
+            screen.process_bytes(&place(20, 40, "i=1,C=1"));
+            screen.process_bytes(b"\x1b[1;1H");
+            screen.resize(4, 40);
+            screen.resize(4, 20);
+            assert!(screen.render_snapshot().images.is_empty());
+        }
+
+        /// The first row an image has left can wrap to a lower line. The image follows it there,
+        /// without the rows it has lost.
+        #[test]
+        fn an_image_with_lost_rows_follows_its_text_down() {
+            let mut screen = screen(4, 40, 2);
+            screen.process_bytes(b"\x1b[1;31H");
+            screen.process_bytes(&place_shaded(30, 60, "i=1,C=1"));
+            screen.process_bytes(format!("\r\n{}SECOND\r\n", "b".repeat(30)).as_bytes());
+            screen.process_bytes(b"3\r\n4\r\n5\r\n6\r\n7");
+            // One row of the image is gone, and the rest is back on a taller screen.
+            screen.resize(10, 40);
+            assert_eq!(drawn_rows(&screen), [(0, 30, 20), (1, 30, 40)]);
+
+            screen.resize(10, 10);
+            let row = row_of(&mut screen, "SECOND") as i16;
+            assert_eq!(drawn_rows(&screen), [(row, 0, 20), (row + 1, 0, 40)]);
+            screen.set_scrollback(10);
+            let row = row_of(&mut screen, "SECOND") as i16;
+            assert!(row > 0, "the line has to wrap above the image");
+            assert_eq!(drawn_rows(&screen), [(row, 0, 20), (row + 1, 0, 40)]);
+        }
+
+        /// An image sized by its rows alone can be wider than the pane. Replaying what is left of it
+        /// must not squeeze it into the pane.
+        #[test]
+        fn replay_keeps_the_width_of_an_image_wider_than_the_pane() {
+            let pixels: Vec<u8> = (0..30)
+                .flat_map(|_| (0..300u32).flat_map(|x| [(x / 2) as u8; 3]))
+                .collect();
+            let payload = BASE64.encode(pixels);
+            let mut source = screen(4, 40, 0);
+            source.process_bytes(
+                format!("\x1b_Ga=T,f=24,s=300,v=30,i=1,r=3,C=1;{payload}\x1b\\").as_bytes(),
+            );
+            source.process_bytes(b"\x1b[4;1H\r\n");
+
+            let mut restored = screen(4, 40, 0);
+            restored.process_bytes(&source.export_replay_bytes());
+            let pixels = |screen: &TerminalScreen| -> Vec<_> {
+                let images = screen.capture_frame().images;
+                images
+                    .into_iter()
+                    .map(|image| (image.area, image.rgba))
+                    .collect()
+            };
+            assert!(!pixels(&source).is_empty());
+            assert!(pixels(&restored) == pixels(&source));
+        }
+
+        /// Reattaching to a session must show the same part of an image that is leaving history.
+        #[test]
+        fn replay_restores_what_is_left_of_an_image() {
+            // Native size, scaled by both axes or by one of them, an offset and a crop.
+            for keys in [
+                "i=1",
+                "i=1,c=6,r=3",
+                "i=1,c=4",
+                "i=1,r=4",
+                "i=1,Y=5",
+                "i=1,x=10,y=10,w=20,h=50",
+            ] {
+                for alternate in [false, true] {
+                    let mut source = screen(6, 40, 0);
+                    if alternate {
+                        source.process_bytes(b"\x1b[?1049h");
+                    }
+                    source.process_bytes(b"top\r\n");
+                    source.process_bytes(&place_shaded(30, 60, &format!("{keys},C=1")));
+                    source.process_bytes(b"\x1b[6;1Hend");
+                    source.resize(4, 40);
+                    let drawn = drawn_rows(&source);
+                    assert!(
+                        drawn
+                            .first()
+                            .is_some_and(|&(row, _, shade)| row == 0 && shade > 0),
+                        "{keys}: {drawn:?}"
+                    );
+
+                    let mut restored = screen(4, 40, 0);
+                    restored.process_bytes(&source.export_replay_bytes());
+                    assert_eq!(drawn_rows(&restored), drawn, "{keys}");
+
+                    for screen in [&mut source, &mut restored] {
+                        screen.resize(3, 40);
+                    }
+                    assert_eq!(drawn_rows(&restored), drawn_rows(&source), "{keys}");
+                }
+            }
+        }
+
+        /// Older history loaded above an image has no picture on it, so the rows the image has
+        /// already lost must not come back there.
+        #[test]
+        fn prepended_history_does_not_bring_back_lost_image_rows() {
+            let mut older = screen(2, 40, 20);
+            older.process_bytes(b"old\r\n".repeat(12).as_slice());
+            let mut bytes = Vec::new();
+            assert!(older.write_history_snapshot(&mut bytes).unwrap());
+            let mut history = TerminalHistorySnapshot::decode(&bytes).unwrap();
+
+            let mut screen = screen(4, 40, 2);
+            screen.process_bytes(&place_shaded(30, 60, "i=1,C=1"));
+            screen.process_bytes(b"\x1b[4;1H\r\n\r\n\r\nend");
+            // Rows return from history to the taller screen, which makes room for older ones.
+            screen.resize(6, 40);
+            assert_eq!(drawn_rows(&screen), [(0, 0, 20), (1, 0, 40)]);
+
+            let added = screen.prepend_history_snapshot(&mut history, None).unwrap();
+            assert_eq!(added, 2);
+            screen.set_scrollback(added);
+            assert_eq!(drawn_rows(&screen), [(2, 0, 20), (3, 0, 40)]);
+        }
+
+        /// A shorter alternate screen scrolls up to keep its cursor on screen, and the pictures on
+        /// it have to scroll along.
+        #[test]
+        fn a_shorter_alternate_screen_scrolls_its_images() {
+            for cols in [40, 60, 20] {
+                // At the start of the last row, and waiting to wrap in its last column.
+                for last_row in ["end".to_owned(), "e".repeat(40)] {
+                    let mut screen = screen(8, 40, 10);
+                    screen.process_bytes(b"\x1b[?1049h\x1b[2;1Hone\x1b[6;1Hfive");
+                    screen.process_bytes(b"\x1b[1;11H");
+                    screen.process_bytes(&place_shaded(20, 40, "i=1,C=1"));
+                    screen.process_bytes(b"\x1b[6;11H");
+                    screen.process_bytes(&place_shaded(20, 40, "i=2,C=1"));
+                    screen.process_bytes(format!("\x1b[8;1H{last_row}").as_bytes());
+
+                    screen.resize(7, cols);
+                    assert_eq!(row_of(&mut screen, "one"), 0);
+                    assert_eq!(row_of(&mut screen, "five"), 4);
+                    assert_eq!(
+                        drawn_rows(&screen),
+                        [(0, 10, 20), (4, 10, 0), (5, 10, 20)],
+                        "{cols} columns"
+                    );
+
+                    screen.resize(4, cols);
+                    assert_eq!(row_of(&mut screen, "five"), 1);
+                    assert_eq!(drawn_rows(&screen), [(1, 10, 0), (2, 10, 20)]);
+
+                    // Growing adds blank rows below and scrolls nothing back.
+                    screen.resize(8, 40);
+                    assert_eq!(row_of(&mut screen, "five"), 1);
+                    assert_eq!(drawn_rows(&screen), [(1, 10, 0), (2, 10, 20)]);
+                }
+            }
+        }
+
+        /// A cursor that still fits keeps the alternate screen where it is. Once it scrolls, the
+        /// images on the primary screen behind it stay on their text.
+        #[test]
+        fn a_scrolled_alternate_screen_moves_only_its_own_images() {
+            let mut screen = screen(8, 40, 10);
+            screen.process_bytes(b"\x1b[3;1Hprimary");
+            screen.process_bytes(&place_shaded(20, 40, "i=1,C=1"));
+            screen.process_bytes(b"\x1b[?1049h\x1b[2;1Halt");
+            screen.process_bytes(&place_shaded(20, 40, "i=2,C=1"));
+
+            screen.resize(4, 40);
+            assert_eq!(drawn_rows(&screen), [(1, 3, 0), (2, 3, 20)]);
+
+            screen.process_bytes(b"\x1b[4;1H");
+            screen.resize(3, 40);
+            assert_eq!(drawn_rows(&screen), [(0, 3, 0), (1, 3, 20)]);
+
+            screen.process_bytes(b"\x1b[?1049l");
+            let row = row_of(&mut screen, "primary");
+            assert_eq!(image_cells(&mut screen), vec![(row, 7)]);
         }
 
         /// Two placements holding identical pixels must stay distinguishable to the renderer: a
