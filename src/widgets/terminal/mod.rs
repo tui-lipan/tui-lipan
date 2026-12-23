@@ -84,8 +84,8 @@ pub use keys::{
 };
 pub use mod_private::Terminal;
 pub use osc::{
-    TerminalCommandPhase, TerminalSemanticEvent, TerminalSemanticState, TerminalWorkingDirectory,
-    TerminalWorkingDirectorySource,
+    TerminalCommandPhase, TerminalProgress, TerminalProgressState, TerminalSemanticEvent,
+    TerminalSemanticState, TerminalWorkingDirectory, TerminalWorkingDirectorySource,
 };
 pub(crate) use pty::EXIT_DRAIN_GRACE;
 #[cfg(unix)]

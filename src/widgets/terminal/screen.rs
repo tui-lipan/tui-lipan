@@ -27,8 +27,8 @@ use super::graphics::{
 };
 use super::keys::{KittyKeyboardFlags, TerminalKeyModes};
 use super::osc::{
-    PromptBoundary, SemanticObserver, TerminalCommandPhase, TerminalSemanticEvent,
-    TerminalSemanticState,
+    PromptBoundary, SemanticObserver, TerminalCommandPhase, TerminalProgress,
+    TerminalSemanticEvent, TerminalSemanticState,
 };
 use super::selection::{ScrollbackLineage, TerminalSelection};
 use crate::capture::{
@@ -340,6 +340,7 @@ struct MutationBaseline {
     mode_fingerprint: u64,
     title: Option<String>,
     semantic: TerminalSemanticState,
+    progress: Option<TerminalProgress>,
     status_revision: u64,
     clipboard_count: usize,
     response_count: usize,
@@ -359,6 +360,7 @@ impl MutationBaseline {
             title_changed: self.title != screen.title(),
             modes_changed: mode_changed || self.pointer_shape != screen.pointer_shape(),
             semantic_changed: self.semantic != screen.semantic_state()
+                || self.progress != screen.progress()
                 || self.status_revision != screen.program_status.revision,
             clipboard_events: self.clipboard_count != screen.engine.clipboard_event_count(),
             responses: self.response_count != screen.responses.len(),
@@ -1349,9 +1351,10 @@ impl TerminalScreen {
         self.program_resume.drain()
     }
 
-    /// Drop active records when the attached process exits, before a replacement PTY starts.
+    /// Drop active records and progress when the attached process exits, before a replacement PTY starts.
     pub fn program_status_process_exited(&mut self) {
         self.program_status.clear_active();
+        self.semantic.clear_progress();
     }
 
     /// Speak the drag-and-drop protocol (OSC 72) with the program. Off by default.
@@ -1479,6 +1482,7 @@ impl TerminalScreen {
             semantic: self.semantic_state(),
             // Every effective change, including a repeated report, advances
             // this revision. Avoid cloning the records twice per read.
+            progress: self.progress(),
             status_revision: self.program_status.revision,
             clipboard_count: self.engine.clipboard_event_count(),
             response_count: self.responses.len(),
@@ -2514,6 +2518,16 @@ impl TerminalScreen {
     /// [`TerminalRenderSnapshot`] and does not participate in `dirty`/cache invalidation.
     pub fn semantic_state(&self) -> TerminalSemanticState {
         self.semantic.state()
+    }
+
+    /// Progress the running program reports with `OSC 9;4`, until it clears the report, its
+    /// command ends (`OSC 133`), the terminal resets or
+    /// [`program_status_process_exited`](Self::program_status_process_exited) says it exited.
+    ///
+    /// Like [`semantic_state`](Self::semantic_state) this is runtime metadata, not render state.
+    /// It describes a live process, so `restore_semantic_state` never brings it back.
+    pub fn progress(&self) -> Option<TerminalProgress> {
+        self.semantic.progress()
     }
 
     /// Drain semantic-state changes observed since the last call.
@@ -3745,6 +3759,7 @@ impl TerminalScreen {
         // (RIS) does not imply the shell's last-known working directory or command lifecycle
         // became invalid.
         self.semantic.pointer = Default::default();
+        self.semantic.clear_progress();
         self.program_status.reset();
         self.osc_tap = Default::default();
         self.replay_tail = Default::default();
@@ -4070,7 +4085,9 @@ impl EngineObserver for FeedObserver<'_> {
             // anchored to their lines, as [`TerminalScreen::reset`] does. Accumulated semantic
             // state - the working directory, the command phase - is kept, for the same reason
             // `reset` keeps it.
+            // Progress is the program's own display, so it goes with the screen.
             self.marks.clear();
+            self.semantic.clear_progress();
             *self.active_prompt_mark = None;
             *self.history_epoch = self.history_epoch.saturating_add(1);
         }

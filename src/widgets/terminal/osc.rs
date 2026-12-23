@@ -84,6 +84,33 @@ pub enum TerminalCommandPhase {
     },
 }
 
+/// Progress the running program reports with `OSC 9 ; 4 ; state ; percent`, the ConEmu sequence
+/// that Windows Terminal, Ghostty and iTerm2 draw as a progress bar.
+///
+/// Returned by [`TerminalScreen::progress`](crate::widgets::terminal::TerminalScreen::progress).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerminalProgress {
+    /// How the work is going.
+    pub state: TerminalProgressState,
+    /// Percentage from 0 to 100. Always set for [`TerminalProgressState::Normal`], never for
+    /// [`TerminalProgressState::Indeterminate`], and otherwise only when the program sent one.
+    pub percent: Option<u8>,
+}
+
+/// The state of a [`TerminalProgress`] report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TerminalProgressState {
+    /// `1`: advancing.
+    Normal,
+    /// `2`: something failed, though the program may still be running.
+    Error,
+    /// `3`: working, with no known end.
+    Indeterminate,
+    /// `4`: paused, or worth a warning.
+    Paused,
+}
+
 /// A semantic change extracted from PTY output by
 /// [`TerminalScreen::drain_semantic_events`](crate::widgets::terminal::TerminalScreen::drain_semantic_events).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +159,9 @@ pub(super) enum PromptBoundary {
 #[derive(Debug, Default)]
 pub(super) struct SemanticObserver {
     state: TerminalSemanticState,
+    /// Belongs to the running program rather than to the shell, so it stays out of `state`, which
+    /// outlives both.
+    progress: Option<TerminalProgress>,
     events: Vec<TerminalSemanticEvent>,
     xtversion_query: bool,
     pub(super) pointer: super::pointer::PointerState,
@@ -151,6 +181,15 @@ impl SemanticObserver {
 
     pub(super) fn restore_state(&mut self, state: TerminalSemanticState) {
         self.state = state;
+    }
+
+    pub(super) fn progress(&self) -> Option<TerminalProgress> {
+        self.progress
+    }
+
+    /// `RIS`, `TerminalScreen::reset` or the program exiting.
+    pub(super) fn clear_progress(&mut self) {
+        self.progress = None;
     }
 
     pub(super) fn drain_events(&mut self) -> Vec<TerminalSemanticEvent> {
@@ -187,7 +226,7 @@ impl SemanticObserver {
         self.xtversion_query || self.pointer.response.is_some()
     }
 
-    /// `OSC 7`, `OSC 9;9`, `OSC 22` or `OSC 133`, split on `;`.
+    /// `OSC 7`, `OSC 9;4`, `OSC 9;9`, `OSC 22` or `OSC 133`, split on `;`.
     pub(super) fn osc(&mut self, params: &[&[u8]]) {
         let Some(&code) = params.first() else {
             return;
@@ -195,6 +234,7 @@ impl SemanticObserver {
         match code {
             b"22" if params.len() == 2 => self.pointer.dispatch(params[1]),
             b"7" => self.handle_osc7(&params[1..]),
+            b"9" if params.get(1).copied() == Some(&b"4"[..]) => self.handle_osc9_4(&params[2..]),
             b"9" if params.get(1).copied() == Some(&b"9"[..]) => self.handle_osc9_9(&params[2..]),
             b"133" => self.handle_osc133(&params[1..]),
             _ => {}
@@ -253,6 +293,27 @@ impl SemanticObserver {
             path: path.into(),
             source: TerminalWorkingDirectorySource::Osc7,
         });
+    }
+
+    /// `OSC 9 ; 4 ; state ; percent`. An unknown state changes nothing.
+    fn handle_osc9_4(&mut self, rest: &[&[u8]]) {
+        use TerminalProgressState::{Error, Indeterminate, Normal, Paused};
+        let percent = rest
+            .get(1)
+            .and_then(|value| parse_ascii_i32(value))
+            .map(|value| value.clamp(0, 100) as u8);
+        let (state, percent) = match rest.first() {
+            Some(&b"0") => {
+                self.progress = None;
+                return;
+            }
+            Some(&b"1") => (Normal, Some(percent.unwrap_or(0))),
+            Some(&b"2") => (Error, percent),
+            Some(&b"3") => (Indeterminate, None),
+            Some(&b"4") => (Paused, percent),
+            _ => return,
+        };
+        self.progress = Some(TerminalProgress { state, percent });
     }
 
     fn handle_osc9_9(&mut self, rest: &[&[u8]]) {
@@ -317,6 +378,10 @@ impl SemanticObserver {
             b'C' => Some(PromptBoundary::CommandStart),
             _ => None,
         };
+        // Progress ends with the command that reported it, even one killed before it could say so.
+        if matches!(letter, b'A' | b'C' | b'D') {
+            self.progress = None;
+        }
         match letter {
             b'A' => {
                 self.set_phase(TerminalCommandPhase::Prompt);
@@ -658,6 +723,31 @@ mod tests {
 
         screen.process_bytes(b"\x1b]133;A\x07");
         assert_eq!(screen.semantic_state().executable, None);
+    }
+
+    #[test]
+    fn osc9_4_tracks_progress_until_the_program_or_its_command_ends() {
+        use TerminalProgressState::{Error, Indeterminate, Normal, Paused};
+        let mut screen = TerminalScreen::new(24, 80, 100);
+        let mut after = |bytes: &[u8]| {
+            screen.process_bytes(bytes);
+            screen.progress().map(|p| (p.state, p.percent))
+        };
+        assert_eq!(after(b"\x1b]9;4;1;40\x1b\\"), Some((Normal, Some(40))));
+        // The last percentage a program sends is often past the end.
+        assert_eq!(after(b"\x1b]9;4;1;250\x07"), Some((Normal, Some(100))));
+        assert_eq!(after(b"\x1b]9;4;2\x07"), Some((Error, None)));
+        assert_eq!(after(b"\x1b]9;4;3;7\x07"), Some((Indeterminate, None)));
+        assert_eq!(after(b"\x1b]9;4;4;9\x07"), Some((Paused, Some(9))));
+        // Neither an unknown state nor a plain OSC 9 notification is a report.
+        assert_eq!(after(b"\x1b]9;4;8;1\x07"), Some((Paused, Some(9))));
+        assert_eq!(after(b"\x1b]9;4 tests left\x07"), Some((Paused, Some(9))));
+        assert_eq!(after(b"\x1b]9;4;0;\x07"), None);
+        // A command killed mid-run never clears its own bar.
+        for end in [&b"\x1b]133;D;130\x07"[..], b"\x1b]133;A\x07", b"\x1bc"] {
+            assert!(after(b"\x1b]9;4;1;40\x07").is_some());
+            assert_eq!(after(end), None);
+        }
     }
 
     #[test]

@@ -788,6 +788,29 @@ impl TerminalPty {
         backend.foreground_process_group_id().ok().flatten()
     }
 
+    #[cfg(unix)]
+    /// Whether the foreground program reads whole lines, the mode a shell gives every command it
+    /// starts (`ICANON` in `tcgetattr(3)`).
+    ///
+    /// `Some(false)` means a program took over the keyboard: an editor, a pager, a shell or REPL
+    /// editing its own line, or `ssh`. A build, a test run or a server normally leaves lines on,
+    /// so this tells work running in the terminal from a program someone is using. Returns `None`
+    /// once the PTY has been killed or handed off, or if the call fails.
+    pub fn line_input(&self) -> Option<bool> {
+        if !self.inner.active.load(Ordering::Acquire) {
+            return None;
+        }
+        let backend = self.inner.backend.lock().ok()?;
+        // SAFETY: zero is a valid initial value for the termios out-parameter.
+        let mut mode = unsafe { std::mem::zeroed::<libc::termios>() };
+        // SAFETY: the backend lock keeps the master descriptor open for the call, and `mode` is
+        // valid writable storage. The master reports the mode of the terminal it controls.
+        if unsafe { libc::tcgetattr(backend.as_raw_fd(), &mut mode) } != 0 {
+            return None;
+        }
+        Some(mode.c_lflag & libc::ICANON != 0)
+    }
+
     /// Send raw bytes to child stdin.
     pub fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
         if !self.inner.active.load(Ordering::Acquire) {
@@ -1579,6 +1602,37 @@ mod tests {
         )
         .expect("spawn");
         assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(143));
+    }
+
+    #[test]
+    fn line_input_follows_the_program_on_the_terminal() {
+        let (sender, receiver) = mpsc::channel();
+        let pty = TerminalPty::spawn(
+            TerminalPtyConfig::new("/bin/sh")
+                .arg("-c")
+                .arg("printf A; read _; stty -icanon; printf B; sleep 5"),
+            move |event| {
+                if let TerminalPtyEvent::Output(bytes) = event {
+                    let _ = sender.send(bytes);
+                }
+            },
+        )
+        .expect("spawn");
+        let wait_for = |marker: u8| {
+            while !receiver
+                .recv_timeout(Duration::from_secs(5))
+                .expect("output")
+                .contains(&marker)
+            {}
+        };
+
+        wait_for(b'A');
+        assert_eq!(pty.line_input(), Some(true));
+        pty.write(b"\n").expect("write");
+        wait_for(b'B');
+        assert_eq!(pty.line_input(), Some(false));
+        pty.kill().expect("kill");
+        assert_eq!(pty.line_input(), None);
     }
 
     #[test]

@@ -593,6 +593,10 @@ buffer at that moment is discarded and the exit is reported as soon as the child
 id (`tcgetpgrp(3)`) without exposing the underlying master file descriptor - a building block for a
 native foreground-process fallback when no shell integration/OSC 133 metadata is available.
 
+`TerminalPty::line_input()` (Unix-only) says whether the foreground program reads whole lines. It is
+`Some(true)` for a command a shell has just started, such as a build or a server, and `Some(false)`
+once a program reads single keys: an editor, a pager, a REPL, `ssh`, or the shell at its own prompt.
+
 ### Shutdown
 
 `TerminalPty` clones share a child. Dropping the last handle requests
@@ -1007,6 +1011,15 @@ Recognized sequences:
   as a normalized basename: a namespaced private `<vendor>_exe=<percent-encoded name>` parameter,
   and Fish/Kitty's `cmdline_url=<percent-encoded command line>` (only the first token's basename is
   kept). The private form requires a non-empty namespace and rejects control characters.
+
+**`OSC 9 ; 4 ; state ; percent`** reports the running program's progress, as Cargo and other tools
+do for Windows Terminal and Ghostty. Read it from `screen.progress()`, which returns a
+`TerminalProgress` with a `state` (`Normal`, `Error`, `Indeterminate` or `Paused`) and an optional
+`percent` from 0 to 100. It is not part of `semantic_state()`: it describes a live program, so it
+ends when the program clears it, when `OSC 133` marks the end of the command or the next prompt,
+when the terminal resets, and on `program_status_process_exited()`. A change sets
+`semantic_changed` on the `TerminalMutation`. Cargo sends progress only to terminals it recognizes,
+or when the environment has a `TERM_FEATURES` value containing `P`.
 
 While a prompt marked by `A` is active (through `B`, until `C`), resizing clears that prompt region
 before reflow. This gives the shell's `SIGWINCH` redraw a clean grid instead of duplicating wrapped
