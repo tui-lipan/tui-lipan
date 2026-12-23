@@ -86,6 +86,16 @@ a memo, theme provider or component. Date and time pickers are groups whose valu
 the current date, range or time. Radio options, like list rows, keep the option
 label as the name and its details as the description.
 
+A [tooltip](widgets/overlays.md#tooltip) describes the control it covers, open or
+closed, after any validation error. Rich content contributes its text and image
+alt text, up to about 2,000 bytes. Set `semantic_name` on the content to supply
+a shorter description. There is none when the content, the control or anything
+around it is marked sensitive. A button, link or clickable area that opens a
+[popover](widgets/overlays.md#popover) or menu reports `expanded`. Lists, tables
+and text fields do not, because the popup is not what they open. Palette rows are named
+by their full label, with the details as the description. The selected row of the
+`Results` list is the active result while the query keeps focus.
+
 For a [custom leaf](widgets/custom.md) set a semantic name and role explicitly.
 The semantic tree includes supplied state and derives focus and click actions
 from the enabled control. Mark private values with `sensitive_value(true)`.

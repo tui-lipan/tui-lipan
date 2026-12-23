@@ -648,6 +648,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
         if let Some(header) = &ctx.props.results_header {
             stack = stack.child(header.as_ref().clone());
         }
+        let list = Element::from(list).semantic_default_name("Results");
         let mut element: Element = stack.child(list).into();
         if let Some(max_width) = ctx.props.max_width {
             element = element.max_width(max_width);

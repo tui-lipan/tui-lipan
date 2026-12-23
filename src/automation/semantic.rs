@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree, WidgetNode};
 use crate::style::Rect;
+use crate::widgets::internal::TriggerSemantics;
 
 use super::AutomationId;
 mod table;
@@ -540,6 +541,7 @@ pub(crate) fn project_table_semantics(
             &mut used_ids,
             windowed,
             None,
+            false,
         )
     {
         children.push(root);
@@ -568,6 +570,7 @@ pub(crate) fn project_table_semantics(
             &mut used_ids,
             windowed,
             Some(overlay.order),
+            sensitive,
         ) {
             if let Some(placeholder) = hoisted_portal_placeholder(tree, overlay.id) {
                 inherit_portal_semantics(&mut node, tree.node(overlay.id), tree.node(placeholder));
@@ -719,6 +722,7 @@ fn project_node(
     used_ids: &mut HashSet<u64>,
     windowed: bool,
     overlay_order: Option<u64>,
+    sensitive: bool,
 ) -> Option<SemanticNode> {
     if !tree.is_valid(id) || !seen.insert(id) {
         return None;
@@ -727,6 +731,8 @@ fn project_node(
     if node.semantic_hidden {
         return None;
     }
+    // Whether this node or anything around it is marked sensitive.
+    let sensitive = sensitive || node.semantic_value_sensitive;
     let semantic_id = realized_semantic_id(id, used_ids);
     let clipped_bounds = node
         .rect
@@ -764,7 +770,14 @@ fn project_node(
         used_ids,
         windowed,
         overlay_order,
+        sensitive,
     );
+    if let NodeKind::Popover(popup) = &node.kind
+        && !tree.node(*popup.trigger).semantic_hidden
+        && let Some(trigger) = children.first_mut()
+    {
+        describe_trigger(tree, node, popup, trigger, sensitive);
+    }
     children.extend(synthetic_semantic_children(
         tree,
         windowed,
@@ -862,6 +875,7 @@ fn project_children(
     used_ids: &mut HashSet<u64>,
     windowed: bool,
     overlay_order: Option<u64>,
+    sensitive: bool,
 ) -> Vec<SemanticNode> {
     node.children
         .iter()
@@ -878,9 +892,67 @@ fn project_children(
                 used_ids,
                 windowed,
                 overlay_order,
+                sensitive,
             )
         })
         .collect()
+}
+
+/// Put what an overlay says about its trigger on the control inside it.
+fn describe_trigger(
+    tree: &NodeTree,
+    node: &Node,
+    popup: &crate::widgets::internal::PopoverNode,
+    trigger: &mut SemanticNode,
+    mut sensitive: bool,
+) {
+    let mut control = trigger;
+    while wraps_one_control(tree, control) {
+        sensitive |= is_sensitive(tree, control);
+        control = &mut control.children[0];
+    }
+    sensitive |= is_sensitive(tree, control);
+    let Some(owner) = control.runtime_node.filter(|id| tree.is_valid(*id)) else {
+        return;
+    };
+    let clickable = supports_semantic_click(tree.node(owner));
+    match popup.trigger_semantics {
+        TriggerSemantics::Expands => {
+            // A list, table or text field has its own use, so a popup beside it, such as a
+            // context menu or cell editor, is not what the control opens.
+            let opens = match control.role {
+                SemanticRole::Button | SemanticRole::Link => true,
+                SemanticRole::Group | SemanticRole::Generic | SemanticRole::Text => clickable,
+                _ => false,
+            };
+            if opens && node.semantic_expanded.is_none() && control.expanded.is_none() {
+                control.expanded = Some(popup.open);
+            }
+        }
+        TriggerSemantics::Describes => {
+            let Some(text) = popup.description.as_deref() else {
+                return;
+            };
+            let empty = control.children.is_empty()
+                && control.role == SemanticRole::Group
+                && control.name.is_none()
+                && !takes_input(tree.node(owner));
+            if sensitive || empty || control.name.as_deref() == Some(text) {
+                return;
+            }
+            // An error or the tooltip of a nested control comes first.
+            control.description = Some(match control.description.take() {
+                Some(own) => join_descriptions(&own, Some(text)),
+                None => text.to_owned(),
+            });
+        }
+        TriggerSemantics::Unrelated => {}
+    }
+}
+
+fn is_sensitive(tree: &NodeTree, node: &SemanticNode) -> bool {
+    node.runtime_node
+        .is_some_and(|id| tree.is_valid(id) && tree.node(id).semantic_value_sensitive)
 }
 
 /// Move a label and error declared on a wrapper to the one control inside it, which is what takes

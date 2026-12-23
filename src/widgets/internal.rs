@@ -117,7 +117,7 @@ pub(crate) use super::text::{
     TextNode, measure_text_constrained, reconcile_text, split_spans_on_newlines,
 };
 
-pub(crate) use super::popover::{PopoverNode, reconcile_popover};
+pub(crate) use super::popover::{PopoverNode, TriggerSemantics, reconcile_popover};
 pub(crate) use super::text_area::{
     TextAreaNode, measure_text_area, measure_text_area_constrained, reconcile_text_area,
 };

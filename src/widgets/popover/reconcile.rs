@@ -3,6 +3,7 @@ use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::layout::reconcile::{ElementReconcile, OverlayState, ReconcileCtx, reconcile_element};
 use crate::overlay::OverlayScope;
 use crate::style::Rect;
+use crate::widgets::popover::TriggerSemantics;
 use crate::widgets::popover::layout::resolve_popover_rect;
 use crate::widgets::popover::node::PopoverNode;
 
@@ -31,6 +32,10 @@ pub(crate) fn reconcile_popover(
             animation,
             chrome: popover.chrome,
             committed: popover.committed.clone(),
+            trigger_semantics: popover.trigger_semantics,
+            description: (popover.trigger_semantics == TriggerSemantics::Describes)
+                .then(|| popover.content.descriptive_text())
+                .flatten(),
             scope: popover.scope,
             capture_focus: popover.capture_focus,
             capture_pointer: popover.capture_pointer,

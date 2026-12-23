@@ -106,6 +106,9 @@ impl SemanticDetail {
     }
 }
 
+/// Bytes of overlay text a description keeps.
+const MAX_DESCRIPTION: usize = 2000;
+
 /// A declarative UI node (the Virtual DOM).
 #[derive(Clone)]
 pub struct Element {
@@ -260,6 +263,60 @@ impl Element {
             detail.description = Some(message.into());
             detail.invalid = true;
         })
+    }
+
+    /// Text a reader would get from this subtree, on one line and cut when very long, or `None`
+    /// when it has none or hides it. Works on content that is not mounted, such as a closed tooltip.
+    pub(crate) fn descriptive_text(&self) -> Option<Arc<str>> {
+        let mut words = String::new();
+        self.collect_text(&mut words)?;
+        (!words.is_empty()).then(|| words.into())
+    }
+
+    /// Returns `None` once a sensitive element rules out the whole text.
+    fn collect_text(&self, out: &mut String) -> Option<()> {
+        let mut push = |text: &str| {
+            for word in text.split_whitespace() {
+                let space = (!out.is_empty()).then_some(' ');
+                for ch in space.into_iter().chain(word.chars()) {
+                    if out.len() >= MAX_DESCRIPTION {
+                        if !out.ends_with('…') {
+                            out.push('…');
+                        }
+                        return;
+                    }
+                    out.push(ch);
+                }
+            }
+        };
+        if self.semantic_hidden {
+            return Some(());
+        }
+        if self.semantic_value_sensitive {
+            return None;
+        }
+        if let Some(name) = &self.semantic_name {
+            push(name);
+            return Some(());
+        }
+        match &self.kind {
+            ElementKind::Text(text) if text.spans.len() == 1 => push(&text.spans[0].content),
+            ElementKind::Text(text) => {
+                let text: String = text.spans.iter().map(|s| s.content.as_ref()).collect();
+                push(&text);
+            }
+            #[cfg(feature = "big-text")]
+            ElementKind::BigText(big) => push(&big.widget.text.plain_content()),
+            #[cfg(feature = "image")]
+            ElementKind::Image(image) => push(image.alt.as_deref().unwrap_or_default()),
+            ElementKind::Popover(popover) => popover.trigger.collect_text(out)?,
+            kind => {
+                for child in kind.children() {
+                    child.collect_text(out)?;
+                }
+            }
+        }
+        Some(())
     }
 
     fn with_semantic_detail(mut self, edit: impl FnOnce(&mut SemanticDetail)) -> Self {
