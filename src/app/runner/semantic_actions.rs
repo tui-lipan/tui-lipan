@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::input_queue::{EventSource, InputQueue};
 use super::{AppRunner, DirtyTracker};
 use crate::Result;
-use crate::automation::{SemanticNode, SemanticRole, click_point};
+use crate::automation::{SemanticAction, SemanticNode, SemanticRole, click_point};
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton};
 use crate::core::node::{NodeId, NodeKind};
@@ -79,12 +79,16 @@ impl<C: Component> AppRunner<C> {
                 }
             }
             HostSemanticActionKind::Increment => {
-                if let Some(runtime_id) = node.runtime_node {
+                if node.actions.contains(&SemanticAction::Increment)
+                    && let Some(runtime_id) = node.runtime_node
+                {
                     self.step_semantic_control(runtime_id, KeyCode::Right, dirty);
                 }
             }
             HostSemanticActionKind::Decrement => {
-                if let Some(runtime_id) = node.runtime_node {
+                if node.actions.contains(&SemanticAction::Decrement)
+                    && let Some(runtime_id) = node.runtime_node
+                {
                     self.step_semantic_control(runtime_id, KeyCode::Left, dirty);
                 }
             }
@@ -188,14 +192,22 @@ impl<C: Component> AppRunner<C> {
         }
         if self.core.tree.node(runtime_id).is_focusable() {
             self.focus_semantic_node(runtime_id, dirty);
+            let forward = key_code == KeyCode::Right;
             let key_code = match &self.core.tree.node(runtime_id).kind {
                 NodeKind::Splitter(split)
                     if split.orientation == crate::Orientation::Horizontal =>
                 {
-                    if key_code == KeyCode::Right {
+                    if forward {
                         KeyCode::Down
                     } else {
                         KeyCode::Up
+                    }
+                }
+                NodeKind::Input(_) => {
+                    if forward {
+                        KeyCode::Up
+                    } else {
+                        KeyCode::Down
                     }
                 }
                 _ => key_code,
@@ -232,7 +244,22 @@ impl<C: Component> AppRunner<C> {
         if !self.core.tree.is_valid(runtime_id) {
             return;
         }
-        match &self.core.tree.node(runtime_id).kind {
+        let node = self.core.tree.node(runtime_id);
+        match &node.kind {
+            // Typing the number and pressing Enter, so limits and validation apply.
+            NodeKind::Input(input)
+                if node.numeric_range().is_some() && !input.disabled && !input.read_only =>
+            {
+                if let Some(cb) = input.on_submit.clone() {
+                    let text = value.to_string();
+                    cb.emit(InputEvent {
+                        cursor: text.len(),
+                        value: text.into(),
+                        anchor: None,
+                    });
+                    dirty.mark_layout();
+                }
+            }
             NodeKind::Slider(slider) if !slider.disabled => {
                 let next = value.clamp(slider.min, slider.max);
                 if (next - slider.value).abs() >= f64::EPSILON

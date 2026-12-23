@@ -249,6 +249,7 @@ fn parse_role(role: &str, step: &str) -> std::result::Result<SemanticRole, Autom
         "alert" => SemanticRole::Alert,
         "progress-bar" => SemanticRole::ProgressBar,
         "slider" => SemanticRole::Slider,
+        "spin-button" => SemanticRole::SpinButton,
         "scroll-view" => SemanticRole::ScrollView,
         "separator" => SemanticRole::Separator,
         "status" => SemanticRole::Status,

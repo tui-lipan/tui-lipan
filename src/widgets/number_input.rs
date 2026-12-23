@@ -1,7 +1,7 @@
 //! Numeric drafts, acceptance and cancellation on top of the single-line editor.
 use crate::{
-    Callback, Element, Input, InputEvent, KeyCode, KeyEvent, KeyHandler, Length, Style, TextInput,
-    ValidationError, Validator,
+    Callback, Element, Input, InputEvent, KeyCode, KeyEvent, KeyHandler, Length, SemanticRange,
+    Style, TextInput, ValidationError, Validator,
 };
 use std::sync::Arc;
 
@@ -103,23 +103,21 @@ impl Rules {
         Ok(value)
     }
 
+    /// What assistive technology reads. It has a step exactly when stepping can work.
+    fn range(&self, value: Option<f64>) -> SemanticRange {
+        SemanticRange::new(value, self.min, self.max, Some(self.step))
+    }
+
     fn step(&self, value: f64, direction: f64) -> Option<f64> {
-        if self.min > self.max
-            || self.min.is_nan()
-            || self.max.is_nan()
-            || !self.step.is_finite()
-            || self.step <= 0.0
-        {
-            return None;
-        }
+        let step = self.range(None).step?;
         // Avoid exposing 0.30000000000000004 when stepping from 0.2 by 0.1.
         let decimals = |v: f64| {
             v.to_string()
                 .split_once('.')
                 .map_or(0, |(_, frac)| frac.len())
         };
-        let places = decimals(self.step).max(decimals(value));
-        let next = value + direction * self.step;
+        let places = decimals(step).max(decimals(value));
+        let next = value + direction * step;
         let next = if places <= 15 {
             let scale = 10_f64.powi(places as i32);
             if (next * scale).abs() < (1_u64 << 53) as f64 {
@@ -362,6 +360,7 @@ impl Editor {
 impl From<NumberInput> for Element {
     fn from(number: NumberInput) -> Self {
         let state = number.state;
+        let range = number.rules.range(state.value);
         let mut input = number
             .input
             .bind(&state.draft)
@@ -369,7 +368,7 @@ impl From<NumberInput> for Element {
         input.on_change = None;
         input.on_submit = None;
         let Some(callback) = number.on_change else {
-            return input.read_only(true).into();
+            return Element::from(input.read_only(true)).semantic_range(range);
         };
         let editor = Editor {
             rules: number.rules,
@@ -401,11 +400,10 @@ impl From<NumberInput> for Element {
             }));
         }
         let before = input.key_interceptor.take();
-        input
-            .key_interceptor(KeyHandler::new(move |key| {
-                before.as_ref().is_some_and(|cb| cb.handle(key)) || editor.handle(key)
-            }))
-            .into()
+        Element::from(input.key_interceptor(KeyHandler::new(move |key| {
+            before.as_ref().is_some_and(|cb| cb.handle(key)) || editor.handle(key)
+        })))
+        .semantic_range(range)
     }
 }
 

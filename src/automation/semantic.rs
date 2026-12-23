@@ -67,6 +67,8 @@ pub enum SemanticRole {
     ProgressBar,
     /// Adjustable numeric value.
     Slider,
+    /// Text field for a number that can also be stepped.
+    SpinButton,
     /// Scrollable region.
     ScrollView,
     /// Separator.
@@ -170,36 +172,53 @@ pub enum SemanticLive {
     Assertive,
 }
 
-/// Numeric range state for adjustable or progress controls.
+/// Numeric state of an adjustable or progress control. Every number is finite.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct SemanticRange {
-    /// Current numeric value.
-    pub value: f64,
-    /// Minimum allowed value.
-    pub min: f64,
-    /// Maximum allowed value.
-    pub max: f64,
-    /// Step increment, when discrete.
+    /// Committed value, or `None` when the control is empty.
+    pub value: Option<f64>,
+    /// Lowest allowed value, or `None` without a lower limit.
+    pub min: Option<f64>,
+    /// Highest allowed value, or `None` without an upper limit.
+    pub max: Option<f64>,
+    /// Positive step increment, when discrete.
     pub step: Option<f64>,
 }
 
 impl SemanticRange {
-    fn canonical_bits(value: f64) -> u64 {
-        if value == 0.0 {
-            0.0_f64.to_bits()
+    /// Infinite limits mean no limit. Limits that no value satisfies leave nothing to report or
+    /// step between, so only the value remains.
+    pub(crate) fn new(value: Option<f64>, min: f64, max: f64, step: Option<f64>) -> Self {
+        let finite = |number: f64| number.is_finite().then_some(number);
+        let value = value.and_then(finite);
+        if min <= max {
+            Self {
+                value,
+                min: finite(min),
+                max: finite(max),
+                step: step.and_then(finite).filter(|step| *step > 0.0),
+            }
         } else {
-            value.to_bits()
+            Self {
+                value,
+                min: None,
+                max: None,
+                step: None,
+            }
         }
+    }
+
+    /// Bits that compare equal for both zeros.
+    fn canonical_bits(&self) -> [Option<u64>; 4] {
+        [self.value, self.min, self.max, self.step]
+            .map(|number| number.map(|number| (number + 0.0).to_bits()))
     }
 }
 
 impl PartialEq for SemanticRange {
     fn eq(&self, other: &Self) -> bool {
-        Self::canonical_bits(self.value) == Self::canonical_bits(other.value)
-            && Self::canonical_bits(self.min) == Self::canonical_bits(other.min)
-            && Self::canonical_bits(self.max) == Self::canonical_bits(other.max)
-            && self.step.map(Self::canonical_bits) == other.step.map(Self::canonical_bits)
+        self.canonical_bits() == other.canonical_bits()
     }
 }
 
@@ -337,7 +356,7 @@ pub struct SemanticNode {
     pub description: Option<String>,
     /// Redaction-safe value.
     pub value: Option<SemanticValue>,
-    /// Numeric range state for sliders and progress indicators.
+    /// Value, limits and step of a slider, number input or progress indicator.
     pub range: Option<SemanticRange>,
     /// Text content, caret, and selection for inputs, text areas, and terminal panes.
     pub text: Option<SemanticText>,
@@ -1483,6 +1502,7 @@ fn role_for_node(node: &Node) -> SemanticRole {
         #[cfg(feature = "big-text")]
         NodeKind::BigText(_) => SemanticRole::Heading,
         NodeKind::Button(_) => SemanticRole::Button,
+        NodeKind::Input(_) if range_for_node(node).is_some() => SemanticRole::SpinButton,
         NodeKind::Input(_) => SemanticRole::TextBox,
         NodeKind::TextArea(_) => SemanticRole::TextArea,
         NodeKind::HexArea(_) => SemanticRole::HexArea,
@@ -1627,18 +1647,19 @@ fn is_invalid_node(node: &Node) -> bool {
 
 fn range_for_node(node: &Node) -> Option<SemanticRange> {
     match &node.kind {
-        NodeKind::Slider(slider) => Some(SemanticRange {
-            value: slider.value,
-            min: slider.min,
-            max: slider.max,
-            step: Some(slider.key_step),
-        }),
-        NodeKind::ProgressBar(progress) => Some(SemanticRange {
-            value: progress.progress,
-            min: 0.0,
-            max: 1.0,
-            step: progress.step,
-        }),
+        NodeKind::Slider(slider) => Some(SemanticRange::new(
+            Some(slider.value),
+            slider.min,
+            slider.max,
+            Some(slider.key_step),
+        )),
+        NodeKind::ProgressBar(progress) => Some(SemanticRange::new(
+            Some(progress.progress),
+            0.0,
+            1.0,
+            progress.step,
+        )),
+        NodeKind::Input(input) if input.mask.is_none() => node.numeric_range(),
         _ => None,
     }
 }
@@ -2144,6 +2165,15 @@ fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
         NodeKind::Input(input) => {
             if !input.read_only {
                 actions.push(SemanticAction::SetValue);
+                // The arrow keys that step a number input need focus.
+                if node.is_focusable()
+                    && node
+                        .numeric_range()
+                        .is_some_and(|range| range.step.is_some())
+                {
+                    actions.push(SemanticAction::Increment);
+                    actions.push(SemanticAction::Decrement);
+                }
             }
             actions.push(SemanticAction::SetTextSelection);
         }
@@ -2555,12 +2585,7 @@ mod tests {
             .expect("slider");
         assert_eq!(
             slider.range,
-            Some(SemanticRange {
-                value: 25.0,
-                min: 0.0,
-                max: 100.0,
-                step: Some(5.0),
-            })
+            Some(SemanticRange::new(Some(25.0), 0.0, 100.0, Some(5.0)))
         );
         assert!(slider.actions.contains(&SemanticAction::Increment));
         assert!(slider.actions.contains(&SemanticAction::Decrement));
@@ -2570,7 +2595,7 @@ mod tests {
             .find(|n| n.role == SemanticRole::ProgressBar)
             .expect("progress");
         assert_eq!(progress.name.as_deref(), Some("Sync"));
-        assert_eq!(progress.range.map(|r| r.value), Some(0.4));
+        assert_eq!(progress.range.and_then(|r| r.value), Some(0.4));
 
         let spinner = first
             .nodes()
