@@ -1934,6 +1934,16 @@ impl Placement {
         self.line.max(0) as usize
     }
 
+    /// Move the first remaining row to `line`. The lost rows stay lost: below line 0 there is
+    /// nowhere for them to hide, so there they are cut off the picture.
+    fn move_first_line(&mut self, line: usize, images: &HashMap<u32, (u32, u32)>) {
+        if line > 0 && self.lost_rows() > 0 {
+            let image = images.get(&self.image_id).copied().unwrap_or_default();
+            *self = self.without_lost_rows(image);
+        }
+        self.line = line as i64 - i64::from(self.lost_rows());
+    }
+
     /// The same picture as a placement of its remaining rows, for when the lost ones can no
     /// longer hang above line 0. `image` is the size of the stored image.
     ///
@@ -1977,8 +1987,11 @@ impl Placement {
                 requested.1 = u32::from(rows);
             }
         } else if requested.1 != 0 && requested_cells.0 == 0 {
+            let cells = |width: u32| width.saturating_add(offset.0).div_ceil(u32::from(cell.0));
             let width = scale(u32::from(rows) * u32::from(cell.1), crop.width, crop.height);
-            if width.saturating_add(offset.0).div_ceil(u32::from(cell.0)) != u32::from(self.cols) {
+            // A picture wider than the pane has no column count that keeps its width.
+            let fits = cells(size.0) == u32::from(self.cols);
+            if fits && cells(width) != cells(size.0) {
                 requested.0 = u32::from(self.cols);
             }
         }
@@ -1997,17 +2010,6 @@ impl Placement {
     fn covers_column(&self, col: u16) -> bool {
         col >= self.col && col < self.col.saturating_add(self.cols)
     }
-}
-
-/// Where a placement sits on the grid, for following it through a rewrap.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PlacementSpan {
-    /// Absolute line of the first remaining row.
-    pub(super) line: usize,
-    pub(super) col: u16,
-    /// How many rows remain.
-    pub(super) rows: u16,
-    pub(super) alt_screen: bool,
 }
 
 /// Live placements in insertion order, which is also their stacking order within a z plane.
@@ -2341,25 +2343,19 @@ impl TerminalGraphics {
         self.composition = Arc::default();
     }
 
-    /// The cells every placement still covers, in placement order. A reflow tracks the top-left
-    /// one of each through the rewrap; see [`Self::relocate_placements`].
-    pub(super) fn placement_spans(&self) -> Vec<PlacementSpan> {
+    /// The first remaining cell of every placement, as an absolute line and a column, in placement
+    /// order. A reflow tracks these through the rewrap; see [`Self::relocate_placements`].
+    pub(super) fn placement_anchors(&self) -> Vec<(usize, u16, bool)> {
         self.placements
             .iter()
-            .map(|placement| PlacementSpan {
-                line: placement.first_line(),
-                col: placement.col,
-                rows: placement.rows - placement.lost_rows(),
-                alt_screen: placement.alt_screen,
-            })
+            .map(|placement| (placement.first_line(), placement.col, placement.alt_screen))
             .collect()
     }
 
-    /// Move each placement to where the first cell of its [`Self::placement_spans`] went in a
-    /// rewrap, by placement order, and drop the ones with nowhere left to be. A negative line
-    /// takes that many rows off the top. Only the primary screen is rewrapped, so placements on
-    /// the alternate one stay where they are.
-    pub(super) fn relocate_placements(&mut self, anchors: &[Option<(i64, u16)>]) {
+    /// Move each placement to where its anchor cell went in a rewrap, by placement order, and
+    /// drop the ones whose anchor did not survive it. Only the primary screen is rewrapped, so
+    /// placements on the alternate one stay where they are.
+    pub(super) fn relocate_placements(&mut self, anchors: &[Option<(usize, u16)>]) {
         if self.placements.is_empty() {
             return;
         }
@@ -2374,11 +2370,9 @@ impl TerminalGraphics {
             let Some((line, col)) = anchor else {
                 return false;
             };
-            let lost = i64::from(placement.lost_rows());
-            // Lost rows stay lost, even if the first remaining one lands below the top.
-            placement.line = if lost == 0 { line } else { line.min(0) - lost };
+            placement.move_first_line(line, &self.image_dimensions);
             placement.col = col;
-            placement.end_line() > 0
+            true
         });
         self.clear_composed_tiles();
     }
@@ -2447,13 +2441,8 @@ impl TerminalGraphics {
         let mut shifted = false;
         for placement in self.placements.iter_mut() {
             if !placement.alt_screen {
-                // The older lines have no room for the rows this placement already lost.
-                if placement.lost_rows() > 0
-                    && let Some(&image) = self.image_dimensions.get(&placement.image_id)
-                {
-                    *placement = placement.without_lost_rows(image);
-                }
-                placement.line = placement.line.saturating_add_unsigned(prepended as u64);
+                let line = placement.first_line().saturating_add(prepended);
+                placement.move_first_line(line, &self.image_dimensions);
                 shifted = true;
             }
         }

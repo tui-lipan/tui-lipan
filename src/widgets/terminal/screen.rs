@@ -11,8 +11,6 @@ use super::damage::{DamageAccumulator, TerminalDamage, TerminalMutation};
 mod cells;
 mod engine;
 mod replay;
-#[cfg(feature = "terminal-images")]
-mod rewrap;
 
 use engine::{
     AnchorKind, CellAttrs, CellColor, CellRead, CursorAnchor, EngineAnchor, EngineConfig,
@@ -38,8 +36,6 @@ use crate::capture::{
 };
 use crate::style::{CaretShape, Color as UiColor, HostTerminalColors, Rect, Span, Style, Theme};
 use crate::utils::{GridPos, GridSelection, SelectionEnd};
-#[cfg(feature = "terminal-images")]
-use rewrap::ImageRewrap;
 
 /// Kind of semantic mark anchored to an absolute text line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2884,20 +2880,19 @@ impl TerminalScreen {
         let reflowed = cols != self.cols;
         self.rows = rows;
         self.cols = cols;
-        let prompt = self
-            .active_prompt_mark
-            .take()
-            .filter(|_| self.prompt_redraw_on_resize);
         // Placements follow the text through a rewrap: each anchor cell is tracked by the engine.
         #[cfg(feature = "terminal-images")]
-        let images = ImageRewrap::new(
-            &mut self.engine,
-            self.graphics.placement_spans(),
-            usize::from(cols),
-            prompt.map(|mark| mark.absolute_line),
+        let track: Option<Vec<TrackedPoint>> = Some(
+            self.graphics
+                .placement_anchors()
+                .into_iter()
+                .map(|(absolute_line, column, alt_screen)| TrackedPoint {
+                    absolute_line,
+                    column,
+                    alt_screen,
+                })
+                .collect(),
         );
-        #[cfg(feature = "terminal-images")]
-        let track: Option<Vec<TrackedPoint>> = Some(images.points());
         #[cfg(not(feature = "terminal-images"))]
         let track: Option<Vec<TrackedPoint>> = None;
         #[cfg(feature = "terminal-images")]
@@ -2905,7 +2900,10 @@ impl TerminalScreen {
         let outcome = self.engine.resize(ResizeRequest {
             rows,
             cols,
-            prompt,
+            prompt: self
+                .active_prompt_mark
+                .take()
+                .filter(|_| self.prompt_redraw_on_resize),
             track: track.as_deref(),
         });
         self.active_prompt_mark = outcome.prompt;
@@ -2922,14 +2920,11 @@ impl TerminalScreen {
             self.semantic_marks.clear();
         }
         // Images follow the text instead: the engine tracked each anchor cell through the rewrap,
-        // and the placement moves to wherever that cell landed, even past the top. A width change
-        // that rewraps nothing reports no anchors, and then only the evicted lines shift the
-        // placements.
+        // and the placement moves to wherever that cell landed. A width change that rewraps nothing
+        // reports no anchors, and then only the evicted lines shift the placements.
         #[cfg(feature = "terminal-images")]
         match outcome.relocated {
-            Some(relocated) => self
-                .graphics
-                .relocate_placements(&images.landings(&relocated)),
+            Some(relocated) => self.graphics.relocate_placements(&relocated),
             None => self.graphics.drop_evicted_by_resize(evicted),
         }
         let alt_screen = self.is_alternate_screen();
@@ -8374,16 +8369,16 @@ mod tests {
 
         /// Text pushed out of scrollback by the rewrap takes its image with it.
         #[test]
-        fn a_rewrap_that_evicts_every_image_row_drops_its_placement() {
+        fn a_rewrap_that_evicts_the_anchor_drops_its_placement() {
             let mut screen = screen(2, 40, 0);
             screen.process_bytes(&place(20, 40, "i=1,C=1"));
             screen.process_bytes("x".repeat(35).as_bytes());
             screen.process_bytes(b"\r\nab");
             assert_eq!(image_cells(&mut screen), vec![(0, 0)]);
 
-            // The long line needs three rows at this width. With no scrollback the first two have
-            // nowhere to go, and those are the rows the image covers.
-            screen.resize(2, 12);
+            // The long line needs two rows at this width, and with no scrollback the row holding
+            // the anchor has nowhere to go.
+            screen.resize(2, 20);
             assert!(image_cells(&mut screen).is_empty());
         }
 
@@ -8511,86 +8506,113 @@ mod tests {
             assert_eq!(drawn_rows(&screen), []);
         }
 
-        /// A rewrap that also evicts rows must leave an image exactly where it would be had the
-        /// history been long enough to keep them all, and it must keep leaving row by row.
-        #[test]
-        fn a_rewrap_that_evicts_rows_takes_them_off_the_image() {
-            let long = "x".repeat(35);
-            let wide = "\u{6f22}".repeat(17);
-            let image = String::from_utf8(place_shaded(30, 100, "i=1,C=1")).unwrap();
-            let lines = |text: &str| format!("\r\n{text}").repeat(5);
-            let blank = "\r\n".repeat(5);
-            let four = long.repeat(4);
-            let cases = [
-                // Beside blank rows, then on text that wraps and on wide characters.
-                format!("{long}\r\n{long}\r\n{image}{blank}end"),
-                format!("{image}{long}{}\r\nend", lines(&long)),
-                format!("{long}\r\n{image}{wide}{}\r\nend", lines(&wide)),
-                // At a column that moves to another row itself.
-                format!("{long}\r\n\x1b[31G{image}\r{long}{}\r\nend", lines(&long)),
-                // On a line that has already wrapped, from its start and from its middle.
-                format!("{image}{four}\r\n{long}\r\nend"),
-                format!("{four}\x1b[2;4H{image}\x1b[6;1H\r\n{long}\r\nend"),
-                // With no line below that outlasts the one the image is on.
-                format!("{image}\r\n{four}{long}{long}"),
-                // With text below the cursor, and with a prompt that is erased before the rewrap.
-                format!("{image}{long}{}\x1b[2;1H", lines(&long)),
-                format!("{image}{long}{}\r\n\x1b]133;A\x1b\\$ {long}", lines(&long)),
-            ];
-            let mut partial = 0;
-            for (case, stream) in cases.iter().enumerate() {
-                // An odd width also resizes the primary screen while the alternate one hides it.
-                for cols in 5..=90 {
-                    let mut short = screen(8, 40, 0);
-                    let mut ample = screen(8, 40, 500);
-                    for screen in [&mut short, &mut ample] {
-                        screen.process_bytes(stream.as_bytes());
-                        if cols % 2 == 1 {
-                            screen.process_bytes(b"\x1b[?1049h");
-                        }
-                        screen.resize(8, cols);
-                        screen.process_bytes(b"\x1b[?1049l");
-                    }
-                    for step in 0..8 {
-                        let context = format!("case {case} at {cols} columns, {step} lines later");
-                        assert_eq!(short.snapshot(), ample.snapshot(), "{context}");
-                        assert_eq!(drawn_rows(&short), drawn_rows(&ample), "{context}");
-                        partial += usize::from(
-                            drawn_rows(&short)
-                                .first()
-                                .is_some_and(|&(.., shade)| shade > 0),
-                        );
-                        for screen in [&mut short, &mut ample] {
-                            screen.process_bytes(b"\x1b[8;1H\r\n");
-                        }
-                    }
-                }
+        /// Resize a screen with an image and the same one without, and compare what is left.
+        fn assert_image_keeps_text(
+            screens: [TerminalScreen; 2],
+            before: &str,
+            image: &[u8],
+            after: &str,
+            (rows, cols): (u16, u16),
+        ) {
+            let [mut plain, mut pictured] = screens;
+            for screen in [&mut plain, &mut pictured] {
+                screen.process_bytes(before.as_bytes());
             }
-            assert!(partial > 100, "too few resizes cut the image: {partial}");
+            pictured.process_bytes(image);
+            for screen in [&mut plain, &mut pictured] {
+                screen.process_bytes(after.as_bytes());
+                screen.resize(rows, cols);
+            }
+            let (plain_text, pictured_text) = (plain.render_snapshot(), pictured.render_snapshot());
+            assert_eq!(pictured_text.text, plain_text.text);
+            assert_eq!(pictured_text.wrapped_rows, plain_text.wrapped_rows);
+            assert_eq!(pictured_text.cursor_row, plain_text.cursor_row);
+            assert_eq!(pictured_text.cursor_col, plain_text.cursor_col);
+            assert_eq!(pictured.total_text_lines(), plain.total_text_lines());
         }
 
-        /// Following an image's lower rows must not change how the text itself is laid out.
+        /// Rows that a shorter screen cuts off at the bottom leave room for the text above to wrap,
+        /// also when an image reached down to them.
         #[test]
-        fn an_image_does_not_change_how_text_rewraps() {
-            let long = "x".repeat(35);
-            for (rows, cols) in [(8, 20), (8, 12), (6, 20), (6, 60), (10, 20)] {
-                let mut plain = screen(8, 40, 3);
-                let mut pictured = screen(8, 40, 3);
-                for screen in [&mut plain, &mut pictured] {
-                    screen.process_bytes(format!("{long}\r\n{long}\r\nab").as_bytes());
-                }
-                // Most of the image lies on blank rows below the cursor.
-                pictured.process_bytes(&place_shaded(30, 100, "i=1,C=1"));
-                for screen in [&mut plain, &mut pictured] {
-                    screen.resize(rows, cols);
-                }
-                assert_eq!(pictured.snapshot(), plain.snapshot(), "{rows}x{cols}");
-                assert_eq!(
-                    pictured.total_text_lines(),
-                    plain.total_text_lines(),
-                    "{rows}x{cols}"
-                );
+        fn an_image_over_rows_a_resize_cuts_off_does_not_evict_text() {
+            let screens = [screen(8, 40, 0), screen(8, 40, 0)];
+            let before = format!("{}\x1b[6;1Hbelow\x1b[1;1H", "x".repeat(35));
+            let image = place(20, 120, "i=1,C=1");
+            assert_image_keeps_text(screens, &before, &image, "", (4, 20));
+        }
+
+        /// A prompt can start on the empty rest of a wrapped line. Erasing it for the shell to
+        /// redraw must not leave a row behind because an image covers it.
+        #[test]
+        fn an_image_over_an_erased_prompt_does_not_evict_text() {
+            for scrollback in [0, 10] {
+                let screens = [screen(3, 20, scrollback), screen(3, 20, scrollback)];
+                let image = place(20, 60, "i=1,C=1");
+                let text = "0123456789abcdefghijX\x08\x1b[K\x1b]133;A\x1b\\$ hi";
+                assert_image_keeps_text(screens, "", &image, text, (3, 10));
             }
+        }
+
+        /// A shorter screen can cut off the row an image starts on. The next width change must cope
+        /// with an image below the last row.
+        #[test]
+        fn a_width_change_survives_an_image_below_the_screen() {
+            let mut screen = screen(8, 40, 0);
+            screen.process_bytes(b"\x1b[6;1H");
+            screen.process_bytes(&place(20, 40, "i=1,C=1"));
+            screen.process_bytes(b"\x1b[1;1H");
+            screen.resize(4, 40);
+            screen.resize(4, 20);
+            assert!(screen.render_snapshot().images.is_empty());
+        }
+
+        /// The first row an image has left can wrap to a lower line. The image follows it there,
+        /// without the rows it has lost.
+        #[test]
+        fn an_image_with_lost_rows_follows_its_text_down() {
+            let mut screen = screen(4, 40, 2);
+            screen.process_bytes(b"\x1b[1;31H");
+            screen.process_bytes(&place_shaded(30, 60, "i=1,C=1"));
+            screen.process_bytes(format!("\r\n{}SECOND\r\n", "b".repeat(30)).as_bytes());
+            screen.process_bytes(b"3\r\n4\r\n5\r\n6\r\n7");
+            // One row of the image is gone, and the rest is back on a taller screen.
+            screen.resize(10, 40);
+            assert_eq!(drawn_rows(&screen), [(0, 30, 20), (1, 30, 40)]);
+
+            screen.resize(10, 10);
+            let row = row_of(&mut screen, "SECOND") as i16;
+            assert_eq!(drawn_rows(&screen), [(row, 0, 20), (row + 1, 0, 40)]);
+            screen.set_scrollback(10);
+            let row = row_of(&mut screen, "SECOND") as i16;
+            assert!(row > 0, "the line has to wrap above the image");
+            assert_eq!(drawn_rows(&screen), [(row, 0, 20), (row + 1, 0, 40)]);
+        }
+
+        /// An image sized by its rows alone can be wider than the pane. Replaying what is left of it
+        /// must not squeeze it into the pane.
+        #[test]
+        fn replay_keeps_the_width_of_an_image_wider_than_the_pane() {
+            let pixels: Vec<u8> = (0..30)
+                .flat_map(|_| (0..300u32).flat_map(|x| [(x / 2) as u8; 3]))
+                .collect();
+            let payload = BASE64.encode(pixels);
+            let mut source = screen(4, 40, 0);
+            source.process_bytes(
+                format!("\x1b_Ga=T,f=24,s=300,v=30,i=1,r=3,C=1;{payload}\x1b\\").as_bytes(),
+            );
+            source.process_bytes(b"\x1b[4;1H\r\n");
+
+            let mut restored = screen(4, 40, 0);
+            restored.process_bytes(&source.export_replay_bytes());
+            let pixels = |screen: &TerminalScreen| -> Vec<_> {
+                let images = screen.capture_frame().images;
+                images
+                    .into_iter()
+                    .map(|image| (image.area, image.rgba))
+                    .collect()
+            };
+            assert!(!pixels(&source).is_empty());
+            assert!(pixels(&restored) == pixels(&source));
         }
 
         /// Reattaching to a session must show the same part of an image that is leaving history.
