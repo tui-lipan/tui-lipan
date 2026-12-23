@@ -750,7 +750,7 @@ impl From<Select> for Element {
         popover.committed = committed;
         Element::from(popover)
             .semantic_role(crate::automation::SemanticRole::ComboBox)
-            .semantic_name(semantic_name)
+            .semantic_default_name(semantic_name)
             .semantic_selected(semantic_selected)
             .semantic_expanded(semantic_expanded)
     }

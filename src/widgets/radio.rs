@@ -326,6 +326,8 @@ impl From<Radio> for Element {
                 let is_selected = radio.selected == Some(i);
                 let is_active = active == Some(i);
                 let on_select = radio.on_select.clone();
+                let name = option.label.clone();
+                let detail = option.description.clone();
 
                 let mut checkbox = Checkbox::new(is_selected)
                     .label(match &option.description {
@@ -402,9 +404,14 @@ impl From<Radio> for Element {
                 } else {
                     checkbox.into()
                 };
-                element
+                let element = element
                     .semantic_role(crate::automation::SemanticRole::Radio)
-                    .semantic_selected(is_selected)
+                    .semantic_default_name(name)
+                    .semantic_selected(is_selected);
+                match detail {
+                    Some(detail) => element.semantic_description(detail),
+                    None => element,
+                }
             })
             .collect();
 

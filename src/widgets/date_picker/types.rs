@@ -108,6 +108,12 @@ impl CalendarLocale {
         }
     }
 
+    /// The accessible label of a day.
+    pub(super) fn day_label(&self, date: DateEvent) -> String {
+        let month = &self.months[(date.month.clamp(1, 12) - 1) as usize];
+        format!("{} {month} {}", date.day, date.year)
+    }
+
     /// Set the first column of the week.
     pub fn week_start(mut self, start: Weekday) -> Self {
         self.start = start;

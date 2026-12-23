@@ -450,3 +450,172 @@ fn wide_labels_keep_days_aligned_and_visible_with_an_explicit_width() {
         "February 2024 starts in the fourth column with a Monday week start"
     );
 }
+
+/// Everything a screen reader reads from the control inside one field.
+fn labelled(control: impl Into<Element>, role: SemanticRole) -> (String, String, String) {
+    let control = control.into();
+    let app = AutomationSession::new(
+        tui_lipan::Mockup::new(move || {
+            Field::new("Label")
+                .error(Some("Try again"))
+                .child(control.clone().automation_id("control"))
+                .into()
+        }),
+        AutomationOptions::default().viewport(60, 30),
+    )
+    .unwrap();
+    let tree = &app.snapshot().semantics;
+    let node = tree
+        .nodes()
+        .find(|n| {
+            n.automation_id
+                .as_ref()
+                .is_some_and(|id| id.as_ref() == "control")
+        })
+        .unwrap();
+    assert_eq!(node.role, role);
+    assert!(node.invalid, "{role:?} should be invalid");
+    (
+        node.name.clone().unwrap_or_default(),
+        node.description.clone().unwrap_or_default(),
+        node.value
+            .as_ref()
+            .and_then(|v| v.text.clone())
+            .unwrap_or_default(),
+    )
+}
+
+#[test]
+fn field_label_and_error_reach_every_control_beside_its_value() {
+    let towns = || [Choice::new("a", "Paris"), Choice::new("b", "Rome")];
+    let picker = || {
+        calendar()
+            .date(date(2, 27))
+            .on_select(Callback::new(|_| {}))
+    };
+    let cases: [(Element, SemanticRole, &str); 8] = [
+        (
+            Select::new().choices(towns()).selected(Some(1)).into(),
+            SemanticRole::ComboBox,
+            "Rome",
+        ),
+        (
+            ComboBox::new()
+                .choices(towns())
+                .placeholder("Town")
+                .selected_id(tui_lipan::ItemId::from("a"))
+                .into(),
+            SemanticRole::ComboBox,
+            "Paris",
+        ),
+        (
+            Radio::choices(towns()).selected(Some(0)).into(),
+            SemanticRole::RadioGroup,
+            "",
+        ),
+        (
+            NumberInput::new(4.0)
+                .on_change(Callback::new(|_| {}))
+                .into(),
+            SemanticRole::TextBox,
+            "4",
+        ),
+        (
+            TimePicker::new().value(time(9, 30)).into(),
+            SemanticRole::Group,
+            "09:30",
+        ),
+        (picker().into(), SemanticRole::Group, "27 Februar 2024"),
+        (
+            DateRangePicker::new()
+                .calendar(calendar())
+                .start(date(2, 27))
+                .end(date(3, 1))
+                .into(),
+            SemanticRole::Group,
+            "27 Februar 2024 – 1 März 2024",
+        ),
+        (
+            tui_lipan::child(|| tui_lipan::Mockup::new(|| TimePicker::new().into()), ()),
+            // The component is a labelled group. Its content reports the value.
+            SemanticRole::Group,
+            "",
+        ),
+    ];
+    for (control, role, value) in cases {
+        assert_eq!(
+            labelled(control, role),
+            ("Label".into(), "Try again".into(), value.into())
+        );
+    }
+    let named = Element::from(TimePicker::new()).semantic_name("Doors open");
+    assert_eq!(labelled(named, SemanticRole::Group).0, "Doors open");
+}
+
+#[test]
+fn options_keep_their_name_apart_from_details_and_report_the_choice() {
+    let rooms = || {
+        [
+            Choice::new("a", "Atrium"),
+            Choice::new("b", "Attic").description("Stairs only"),
+        ]
+    };
+    let app = AutomationSession::new(
+        tui_lipan::Mockup::new(move || {
+            Form::new()
+                .name("Booking")
+                .child(Radio::choices(rooms()).selected(Some(1)))
+                .child(
+                    Select::new()
+                        .choices(rooms())
+                        .selected(Some(1))
+                        .expanded(true),
+                )
+                .into()
+        }),
+        AutomationOptions::default().viewport(40, 16),
+    )
+    .unwrap();
+    let tree = &app.snapshot().semantics;
+    for role in [SemanticRole::Radio, SemanticRole::ListItem] {
+        let options: Vec<_> = tree
+            .nodes()
+            .filter(|n| n.role == role)
+            .map(|n| (n.name.as_deref(), n.description.as_deref(), n.selected))
+            .collect();
+        assert_eq!(
+            options,
+            [
+                (Some("Atrium"), None, Some(false)),
+                (Some("Attic"), Some("Stairs only"), Some(true)),
+            ],
+            "{role:?}"
+        );
+    }
+    assert!(
+        tree.nodes()
+            .any(|n| n.role == SemanticRole::Group && n.name.as_deref() == Some("Booking"))
+    );
+}
+
+#[test]
+fn a_rejected_number_is_announced_as_invalid_until_cancelled() {
+    let mut app =
+        AutomationSession::new(Editor, AutomationOptions::default().viewport(36, 18)).unwrap();
+    let mut rate = |script: &str| {
+        app.execute_script(script).unwrap();
+        let tree = &app.snapshot().semantics;
+        let node = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::TextBox && n.name.as_deref() == Some("Rate"))
+            .unwrap();
+        (node.invalid, node.description.clone())
+    };
+    assert_eq!(rate("key:tab"), (false, None));
+    assert_eq!(rate("type:9"), (false, None));
+    assert_eq!(
+        rate("key:enter"),
+        (true, Some("Enter a number in range".into()))
+    );
+    assert_eq!(rate("key:esc"), (false, None));
+}

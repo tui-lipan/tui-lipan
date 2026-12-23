@@ -776,12 +776,17 @@ fn project_node(
         used_ids,
     ));
     let role = node.semantic_role.unwrap_or_else(|| role_for_node(node));
+    let detail = node.semantic_detail.as_deref();
     let name = node
         .semantic_name
         .as_ref()
+        .or_else(|| detail?.name.as_ref())
         .map(ToString::to_string)
         .or_else(|| name_for_node(node));
-    let description = description_for_node(node);
+    let description = detail
+        .and_then(|detail| detail.description.as_deref())
+        .map(str::to_owned)
+        .or_else(|| description_for_node(node));
     let value = value_for_node(node);
     let range = range_for_node(node);
     let text = text_for_node(node);
@@ -792,7 +797,7 @@ fn project_node(
         _ => default_live_for_role(role),
     });
     let read_only = is_read_only_node(node);
-    let invalid = is_invalid_node(node);
+    let invalid = detail.is_some_and(|detail| detail.invalid) || is_invalid_node(node);
     let busy = matches!(node.kind, NodeKind::Spinner(_));
     let modal = role == SemanticRole::Dialog;
     let (derived_selected, derived_expanded, checked) = states_for_node(node);
@@ -1459,6 +1464,13 @@ fn range_for_node(node: &Node) -> Option<SemanticRange> {
 fn value_for_node(node: &Node) -> Option<SemanticValue> {
     if node.semantic_value_sensitive {
         return Some(SemanticValue::redacted(ValueSensitivity::Sensitive));
+    }
+    if let Some(value) = node
+        .semantic_detail
+        .as_ref()
+        .and_then(|detail| detail.value.as_deref())
+    {
+        return Some(SemanticValue::public(value));
     }
     match &node.kind {
         NodeKind::Popover(popup) => popup

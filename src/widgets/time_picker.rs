@@ -287,11 +287,12 @@ impl From<TimePicker> for Element {
             .map_or_else(|| picker.value.to_string(), |format| format(picker.value));
         let name = format!("{} {}", picker.value_label, display);
         let mut button = picker.button.clone();
-        button.label = display.into();
+        let value: Arc<str> = display.into();
+        button.label = value.clone();
         button.disabled |= picker.on_change.is_none();
         let keys = picker.clone();
         button = button.on_key(KeyHandler::new(move |key| keys.navigate(key)));
-        let value = match picker.key.clone() {
+        let button = match picker.key.clone() {
             Some(key) => button.key(key),
             None => button.into(),
         };
@@ -300,10 +301,11 @@ impl From<TimePicker> for Element {
             .width(Length::Auto)
             .height(Length::Auto)
             .child(picker.nav(false))
-            .child(value.semantic_name(name))
+            .child(button.semantic_name(name))
             .child(picker.nav(true));
         Element::from(row)
             .semantic_role(SemanticRole::Group)
-            .semantic_name(picker.value_label)
+            .semantic_default_name(picker.value_label)
+            .semantic_value(value)
     }
 }

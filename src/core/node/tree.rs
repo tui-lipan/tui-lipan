@@ -117,6 +117,8 @@ pub(crate) struct Node {
     pub(crate) semantic_role: Option<crate::automation::SemanticRole>,
     /// Accessible-name override carried by a composite widget.
     pub(crate) semantic_name: Option<std::sync::Arc<str>>,
+    /// Defaults and validation state supplied by the widget or a surrounding field.
+    pub(crate) semantic_detail: Option<std::rc::Rc<crate::core::element::SemanticDetail>>,
     /// Selection-state override carried by a composite widget.
     pub(crate) semantic_selected: Option<bool>,
     /// Expansion-state override carried by a composite widget.
@@ -279,6 +281,7 @@ impl Node {
             automation_id: None,
             semantic_role: None,
             semantic_name: None,
+            semantic_detail: None,
             semantic_selected: None,
             semantic_expanded: None,
             semantic_level: None,
@@ -305,6 +308,7 @@ impl Node {
         self.automation_id = None;
         self.semantic_role = None;
         self.semantic_name = None;
+        self.semantic_detail = None;
         self.semantic_selected = None;
         self.semantic_expanded = None;
         self.semantic_level = None;

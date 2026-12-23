@@ -145,6 +145,12 @@ impl DateRangePicker {
 
 impl From<DateRangePicker> for Element {
     fn from(range: DateRangePicker) -> Self {
+        let locale = &range.template.locale;
+        let value = format!(
+            "{} – {}",
+            locale.day_label(range.start),
+            locale.day_label(range.end)
+        );
         let start = range.endpoint(true);
         let end = range.endpoint(false);
         let group: Element = if range.stacked {
@@ -166,6 +172,7 @@ impl From<DateRangePicker> for Element {
         };
         group
             .semantic_role(SemanticRole::Group)
-            .semantic_name(format!("{} – {}", range.start_label, range.end_label))
+            .semantic_default_name(format!("{} – {}", range.start_label, range.end_label))
+            .semantic_value(value)
     }
 }
