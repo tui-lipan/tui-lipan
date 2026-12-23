@@ -1,7 +1,7 @@
 use tui_lipan::prelude::*;
 use tui_lipan::{
-    AutomationOptions, AutomationSession, AutomationStep, ItemDescription, Selector, SemanticNode,
-    SemanticRole,
+    AutomationOptions, AutomationSession, AutomationStep, ItemDescription, OverlayScope, Selector,
+    SemanticNode, SemanticRole,
 };
 
 struct Toolbar;
@@ -144,6 +144,73 @@ fn a_popover_trigger_reports_whether_its_content_is_open() {
     assert!(node(&app, "filters").focused);
 }
 
+/// The first node with a role in a view that never changes.
+fn only(role: SemanticRole, view: impl Into<Element>) -> SemanticNode {
+    let view = view.into();
+    let app = session(tui_lipan::Mockup::new(move || view.clone()));
+    let mut nodes = app.snapshot().semantics.nodes();
+    nodes.find(|n| n.role == role).unwrap().clone()
+}
+
+#[test]
+fn a_tooltip_says_nothing_when_anything_around_it_is_sensitive() {
+    let button = || Element::from(Button::new("Show"));
+    let tip = |child: Element| Element::from(Tooltip::new("sk-123").child(child));
+    let framed = Element::from(Frame::new().child(button()));
+    for view in [
+        tip(button()).sensitive_value(true),
+        tip(framed.sensitive_value(true)),
+        Element::from(VStack::new().child(tip(button()))).sensitive_value(true),
+    ] {
+        assert_eq!(only(SemanticRole::Button, view).description, None);
+    }
+    let hidden = tip(button().semantic_hidden());
+    let app = session(tui_lipan::Mockup::new(move || hidden.clone()));
+    let mut nodes = app.snapshot().semantics.nodes();
+    assert!(nodes.all(|n| n.description.is_none()));
+}
+
+#[test]
+fn a_tooltip_combines_with_a_field_and_an_open_popover() {
+    let field = Field::new("Email")
+        .error(Some("Required"))
+        .child(Tooltip::new("We never spam").child(Input::new("a")));
+    let input = only(SemanticRole::TextBox, field);
+    assert_eq!(input.name.as_deref(), Some("Email"));
+    assert_eq!(
+        input.description.as_deref(),
+        Some("Required. We never spam")
+    );
+    assert!(input.invalid);
+
+    for open in [false, true] {
+        let popover = Popover::new()
+            .scope(OverlayScope::Local)
+            .trigger(Button::new("Filters").on_click(Callback::new(|_| {})))
+            .content(Text::new("Reset"))
+            .open(open);
+        let tip = Tooltip::new("Filter items").child(popover);
+        let button = only(SemanticRole::Button, tip);
+        assert_eq!(button.description.as_deref(), Some("Filter items"));
+        assert_eq!(button.expanded, Some(open));
+    }
+
+    let long = Tooltip::new("语".repeat(5000)).child(Button::new("Help"));
+    let text = only(SemanticRole::Button, long).description.unwrap();
+    assert!(text.len() < 2010 && text.ends_with('…'));
+}
+
+#[test]
+fn only_a_control_that_opens_the_popup_reports_expanded() {
+    let menu = |trigger: Element| ContextMenu::new(trigger).items([ListItem::new("Cut")]);
+    let editor = menu(TextArea::new("hello").into());
+    assert_eq!(only(SemanticRole::TextArea, editor).expanded, None);
+    let list = menu(List::new().items([ListItem::new("a")]).into());
+    assert_eq!(only(SemanticRole::List, list).expanded, None);
+    let button = menu(Button::new("Options").disabled(true).into());
+    assert_eq!(only(SemanticRole::Button, button).expanded, Some(false));
+}
+
 struct Palettes {
     commands: bool,
 }
@@ -180,7 +247,8 @@ impl Component for Palettes {
             .right("Ctrl+K");
         SearchPalette::new()
             .items(vec![
-                SearchItem::new("Open recent", 0),
+                SearchItem::new("Open recent", 0)
+                    .description(ItemDescription::new().left(" ").right("Ctrl+O")),
                 SearchItem::new("Wrap long lines", 1).description(details),
             ])
             .max_width(Length::Px(30))
@@ -217,7 +285,10 @@ fn palettes_name_the_active_result_in_full_while_the_query_keeps_focus() {
             // The modal around the command palette focuses its query itself.
             app.execute_script("key:tab").unwrap();
         }
-        let first = active(&app).1;
+        let (_, first, first_details) = active(&app);
+        if !commands {
+            assert_eq!(first_details, "Ctrl+O");
+        }
         app.execute_script("key:down").unwrap();
         assert_ne!(active(&app).1, first);
         app.execute_script("type:lines").unwrap();

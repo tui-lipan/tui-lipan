@@ -18,7 +18,7 @@ pub fn reconcile_sparkline(
     allocated_width: Option<u16>,
 ) -> bool {
     // Different samples can scale to the same integers, so keep these outside the render key.
-    node.samples = spark.samples;
+    node.samples = spark.original_samples();
     let plan = plan_data_preparation(spark, allocated_width);
     let cache_key = SparklineCacheKey::new_with_plan(spark, plan, node);
     let widget_key = SparklineWidgetKey::new(spark, cache_key);

@@ -146,11 +146,8 @@ impl DateRangePicker {
 impl From<DateRangePicker> for Element {
     fn from(range: DateRangePicker) -> Self {
         let locale = &range.template.locale;
-        let value = format!(
-            "{} – {}",
-            locale.day_label(range.start),
-            locale.day_label(range.end)
-        );
+        let label = |date: DateEvent| locale.day_label(date.clamped());
+        let value = format!("{} – {}", label(range.start), label(range.end));
         let start = range.endpoint(true);
         let end = range.endpoint(false);
         let group: Element = if range.stacked {

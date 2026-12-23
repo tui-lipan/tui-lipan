@@ -265,15 +265,16 @@ pub struct Sparkline {
     pub height: Length,
     /// Overflow behavior.
     pub overflow: Overflow,
-    /// The samples before a floating-point constructor scaled them.
-    pub(crate) samples: Option<SparklineSamples>,
+    /// The samples before a floating-point constructor scaled them, with the data they became.
+    samples: Option<(Arc<[u64]>, SparklineSamples)>,
 }
 
 /// What the scaled integers of a floating-point sparkline no longer tell.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SparklineSamples {
     pub count: usize,
-    pub latest: f64,
+    /// `None` when the last sample was not finite.
+    pub latest: Option<f64>,
     pub low: f64,
     pub high: f64,
     pub missing: usize,
@@ -283,13 +284,13 @@ impl SparklineSamples {
     fn push(samples: &mut Option<Self>, value: f64) {
         let samples = samples.get_or_insert(Self {
             count: 0,
-            latest: value,
+            latest: None,
             low: value,
             high: value,
             missing: 0,
         });
         samples.count += 1;
-        samples.latest = value;
+        samples.latest = Some(value);
         samples.low = samples.low.min(value);
         samples.high = samples.high.max(value);
     }
@@ -347,11 +348,14 @@ impl Sparkline {
             return Self::from_f64(data);
         }
         let (lo, hi) = (min.min(max), min.max(max));
-        let (mut samples, mut missing) = (None, 0);
+        let (mut samples, mut missing) = (None::<SparklineSamples>, 0);
         let mut scaled = Vec::new();
         for value in data {
             if !value.is_finite() {
                 missing += 1;
+                if let Some(samples) = &mut samples {
+                    samples.latest = None;
+                }
                 continue;
             }
             SparklineSamples::push(&mut samples, value);
@@ -359,8 +363,15 @@ impl Sparkline {
             scaled.push((t * SCALE as f64).round() as u64);
         }
         let mut spark = Self::new(scaled).min(0).max(SCALE);
-        spark.samples = samples.map(|samples| SparklineSamples { missing, ..samples });
+        spark.samples =
+            samples.map(|samples| (spark.data.clone(), SparklineSamples { missing, ..samples }));
         spark
+    }
+
+    /// The samples behind the data, unless an app has replaced the public data since.
+    pub(crate) fn original_samples(&self) -> Option<SparklineSamples> {
+        let (data, samples) = self.samples.as_ref()?;
+        Arc::ptr_eq(data, &self.data).then_some(*samples)
     }
 
     /// Replace data points.

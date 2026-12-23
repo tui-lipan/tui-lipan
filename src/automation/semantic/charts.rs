@@ -19,7 +19,9 @@ pub(super) fn summary(kind: &NodeKind) -> Option<String> {
 /// A readable number: the widget's own precision, or six significant digits.
 fn number(value: f64, precision: Option<u8>) -> String {
     let magnitude = value.abs();
-    if value != 0.0 && !(1e-6..1e15).contains(&magnitude) {
+    // Fixed digits round a tiny value to zero, as the widget paints it.
+    let tiny = value != 0.0 && magnitude < 1e-6 && precision.is_none();
+    if tiny || magnitude >= 1e15 {
         return format!("{value:.3e}");
     }
     let digits = precision.map_or_else(
@@ -31,10 +33,9 @@ fn number(value: f64, precision: Option<u8>) -> String {
         None if text.contains('.') => text.trim_end_matches('0').trim_end_matches('.'),
         _ => &text,
     };
-    if text == "-0" {
-        "0".into()
-    } else {
-        text.into()
+    match text.strip_prefix('-') {
+        Some(zero) if zero.chars().all(|c| matches!(c, '0' | '.')) => zero.into(),
+        _ => text.into(),
     }
 }
 
@@ -78,12 +79,16 @@ fn chart_summary(chart: &ChartNode) -> String {
         if !axis.show {
             continue;
         }
-        let ends = match (axis.tick_labels.first(), axis.tick_labels.last()) {
-            (Some(first), Some(last)) => Some(format!("{first} to {last}")),
-            _ => axis.min.zip(axis.max).map(|(min, max)| {
-                let text = |value| number(value, axis.precision);
-                format!("{} to {}", text(min), text(max))
-            }),
+        let ends = match &axis.tick_labels[..] {
+            [only] => Some(only.to_string()),
+            [first, .., last] => Some(format!("{first} to {last}")),
+            [] => {
+                let bound = |end: Option<f64>| end.filter(|value| value.is_finite());
+                bound(axis.min).zip(bound(axis.max)).map(|(min, max)| {
+                    let text = |value| number(value, axis.precision);
+                    format!("{} to {}", text(min), text(max))
+                })
+            }
         };
         match (&axis.label, ends) {
             (Some(label), Some(ends)) => parts.push(format!("{name} axis {label}, {ends}")),
@@ -125,14 +130,15 @@ fn chart_summary(chart: &ChartNode) -> String {
     if chart.series.is_empty() {
         parts.push("No data".into());
     }
-    for threshold in chart.thresholds.iter().take(LISTED) {
+    let drawn = || chart.thresholds.iter().filter(|t| t.value.is_finite());
+    for threshold in drawn().take(LISTED) {
         let value = text(threshold.value);
         parts.push(match &threshold.label {
             Some(label) => format!("Threshold {label} at {value}"),
             None => format!("Threshold at {value}"),
         });
     }
-    push_rest(&mut parts, chart.thresholds.len(), "thresholds");
+    push_rest(&mut parts, drawn().count(), "thresholds");
     parts.join(". ")
 }
 
@@ -141,7 +147,7 @@ fn sparkline_summary(spark: &SparklineNode) -> String {
         let text = |value| number(value, None);
         (
             samples.count,
-            text(samples.latest),
+            samples.latest.map_or_else(|| "missing".into(), text),
             text(samples.low),
             text(samples.high),
             samples.missing,
@@ -202,7 +208,10 @@ fn heatmap_summary(heatmap: &HeatmapNode) -> String {
         format!("Lowest {}", cell(lowest)),
     ];
     // Short rows leave the same blank cells as non-finite values.
-    let missing = rows.len() * columns - cells().count();
+    let missing = rows
+        .len()
+        .saturating_mul(columns)
+        .saturating_sub(cells().count());
     if missing > 0 {
         parts.push(format!("{missing} missing"));
     }
@@ -221,6 +230,9 @@ mod tests {
             (120.0, None, "120"),
             (-0.0, None, "0"),
             (2.0, Some(2), "2.00"),
+            (-0.0001, Some(2), "0.00"),
+            (1e-7, Some(2), "0.00"),
+            (-0.5, Some(0), "0"),
             (1e300, None, "1.000e300"),
             (0.000_012_5, None, "0.0000125"),
         ] {

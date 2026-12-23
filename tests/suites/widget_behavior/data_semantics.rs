@@ -138,11 +138,72 @@ fn a_heatmap_summary_locates_the_extremes_and_counts_missing_cells() {
 fn sensitive_displays_withhold_their_summary() {
     let app = session(|_| Element::from(Sparkline::new([41, 42])).sensitive_value(true));
     assert_eq!(image(&app).value.as_ref().unwrap().text, None);
-    // A container covers what it holds.
+    // A container covers what it holds, including overlays drawn outside it.
+    let secrets = || {
+        VStack::new()
+            .child(Sparkline::new([41, 42]))
+            .child(Slider::new(41.0))
+            .child(Input::new("41"))
+            .child(
+                Graph::new()
+                    .root(GraphNode::new("41").child(GraphNode::new("42")))
+                    .focusable(true),
+            )
+    };
+    let hold = |content: Element| Element::from(VStack::new().child(content)).sensitive_value(true);
+    for view in [
+        hold(secrets().into()),
+        hold(Modal::new().child(secrets()).into()),
+        hold(
+            Popover::new()
+                .trigger(Button::new("Open"))
+                .content(secrets())
+                .open(true)
+                .into(),
+        ),
+    ] {
+        let app = AutomationSession::new(
+            tui_lipan::Mockup::new(move || view.clone()),
+            AutomationOptions::default().viewport(60, 24),
+        )
+        .unwrap();
+        let mut values = 0;
+        for node in app.snapshot().semantics.nodes() {
+            values += usize::from(node.value.is_some());
+            let text = node.value.as_ref().and_then(|value| value.text.as_ref());
+            assert!(text.is_none() && node.text.is_none(), "{node:?}");
+            assert!(node.range.is_none(), "{node:?}");
+            assert_eq!(node.description, None);
+        }
+        assert!(values >= 3, "the widgets are in the tree");
+    }
+}
+
+#[test]
+fn summaries_skip_what_a_display_cannot_draw() {
     let app = session(|_| {
-        Element::from(VStack::new().child(Sparkline::new([41, 42]))).sensitive_value(true)
+        Chart::new()
+            .x_axis(ChartAxis::new().tick_labels(["Mon"]))
+            .y_axis(ChartAxis::new().range(f64::NAN, f64::INFINITY))
+            .thresholds([
+                ChartThreshold::new(f64::NAN).label("Bad"),
+                ChartThreshold::new(2.0),
+            ])
+            .into()
     });
-    assert_eq!(image(&app).value.as_ref().unwrap().text, None);
+    assert_eq!(value(&app), "X axis Mon. No data. Threshold at 2");
+
+    let app = session(|_| Sparkline::from_f64([1.0, 2.0, f64::NAN]).into());
+    assert_eq!(
+        value(&app),
+        "2 samples, latest missing, range 1 to 2, 1 missing"
+    );
+    let app = session(|_| {
+        let mut spark = Sparkline::from_f64([-5.0, 5.0]);
+        spark.data = [10, 20, 30].into();
+        spark.into()
+    });
+    assert_eq!(value(&app), "3 samples, latest 30, range 10 to 30");
 }
 
 #[test]

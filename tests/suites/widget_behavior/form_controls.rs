@@ -548,8 +548,65 @@ fn field_label_and_error_reach_every_control_beside_its_value() {
             ("Label".into(), "Try again".into(), value.into())
         );
     }
+    let day = |day| {
+        let mut date = date(2, 1);
+        date.day = day;
+        date
+    };
+    let past_the_end = DateRangePicker::new()
+        .calendar(calendar())
+        .start(day(0))
+        .end(day(31));
+    assert_eq!(
+        labelled(past_the_end, SemanticRole::Group).2,
+        "1 Februar 2024 – 29 Februar 2024"
+    );
     let named = Element::from(TimePicker::new()).semantic_name("Doors open");
     assert_eq!(labelled(named, SemanticRole::Group).0, "Doors open");
+}
+
+#[test]
+fn field_label_and_error_reach_a_control_inside_a_wrapper() {
+    let towns = || {
+        Select::new()
+            .choices([Choice::new("a", "Paris")])
+            .selected(Some(0))
+    };
+    let read = |control: Element| {
+        let app = AutomationSession::new(
+            tui_lipan::Mockup::new(move || {
+                Field::new("Label")
+                    .error(Some("Try again"))
+                    .child(control.clone())
+                    .into()
+            }),
+            AutomationOptions::default().viewport(60, 30),
+        )
+        .unwrap();
+        let tree = &app.snapshot().semantics;
+        let invalid: Vec<_> = tree.nodes().filter(|n| n.invalid).collect();
+        assert_eq!(invalid.len(), 1, "{invalid:?}");
+        let node = invalid[0];
+        assert_eq!(node.description.as_deref(), Some("Try again"));
+        (node.role, node.name.clone().unwrap_or_default())
+    };
+    let named = |name: &'static str| (SemanticRole::ComboBox, name.to_owned());
+    assert_eq!(
+        read(ThemeProvider::new(Theme::default()).child(towns()).into()),
+        named("Label")
+    );
+    assert_eq!(read(Memo::new(1).build(towns)), named("Label"));
+    assert_eq!(
+        read(Memo::new(1).build(move || Element::from(towns()).semantic_name("Town"))),
+        named("Town")
+    );
+    assert_eq!(
+        read(tui_lipan::child(
+            || tui_lipan::Mockup::new(|| Input::new("a").into()),
+            ()
+        )),
+        (SemanticRole::TextBox, "Label".to_owned())
+    );
 }
 
 #[test]

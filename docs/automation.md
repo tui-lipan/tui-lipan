@@ -93,15 +93,18 @@ an explicit semantic name. Drag payloads stay private. Actionable toast alerts
 expose Click for the lifetime of the action.
 
 A [field](widgets/input.md#field) names its control and passes on its error as
-`invalid` with a description. Date and time pickers are groups whose value is
+`invalid` with a description. Both reach a single control inside a wrapper, such as
+a memo, theme provider or component. Date and time pickers are groups whose value is
 the current date, range or time. Radio options, like list rows, keep the option
 label as the name and its details as the description.
 
 A [tooltip](widgets/overlays.md#tooltip) describes the control it covers, open or
 closed, after any validation error. Rich content contributes its text and image
-alt text. Set `semantic_name` on the content to supply a shorter description. A
-control or content marked sensitive gets none. The control that opens a
-[popover](widgets/overlays.md#popover) reports `expanded`. Palette rows are named
+alt text, up to about 2,000 bytes. Set `semantic_name` on the content to supply
+a shorter description. There is none when the content, the control or anything
+around it is marked sensitive. A button, link or clickable area that opens a
+[popover](widgets/overlays.md#popover) or menu reports `expanded`. Lists, tables
+and text fields do not, because the popup is not what they open. Palette rows are named
 by their full label, with the details as the description. The selected row of the
 `Results` list is the active result while the query keeps focus.
 
@@ -165,8 +168,9 @@ condition, not a stored visibility flag.
 Values carry sensitivity metadata. Masked values and values explicitly marked
 sensitive are always redacted in semantic snapshots and the Markdown or JSON
 derived from them, including those formats returned over the control protocol.
-Marking a container covers the values and text content of the widgets inside it,
-but not their names, such as the words of a `Text`.
+Marking a container covers the values, ranges and text content of the widgets
+inside it, including open overlays, but not their names, such as the words of a
+`Text`.
 Pixel artifacts are different: PNGs, recordings, and visual baselines capture
 what the user can see. They can contain sensitive text when the rendered widget
 does not mask it, so treat those artifacts as sensitive data.

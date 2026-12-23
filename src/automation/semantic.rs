@@ -545,6 +545,7 @@ pub(crate) fn project_table_semantics(
             &mut used_ids,
             windowed,
             None,
+            false,
         )
     {
         children.push(root);
@@ -573,6 +574,7 @@ pub(crate) fn project_table_semantics(
             &mut used_ids,
             windowed,
             Some(overlay.order),
+            sensitive,
         ) {
             if let Some(placeholder) = hoisted_portal_placeholder(tree, overlay.id) {
                 inherit_portal_semantics(&mut node, tree.node(overlay.id), tree.node(placeholder));
@@ -724,6 +726,7 @@ fn project_node(
     used_ids: &mut HashSet<u64>,
     windowed: bool,
     overlay_order: Option<u64>,
+    sensitive: bool,
 ) -> Option<SemanticNode> {
     if !tree.is_valid(id) || !seen.insert(id) {
         return None;
@@ -732,6 +735,8 @@ fn project_node(
     if node.semantic_hidden {
         return None;
     }
+    // Whether this node or anything around it is marked sensitive.
+    let sensitive = sensitive || node.semantic_value_sensitive;
     let semantic_id = realized_semantic_id(id, used_ids);
     let clipped_bounds = node
         .rect
@@ -769,14 +774,15 @@ fn project_node(
         used_ids,
         windowed,
         overlay_order,
+        sensitive,
     );
     if let NodeKind::Popover(popup) = &node.kind
         && !tree.node(*popup.trigger).semantic_hidden
         && let Some(trigger) = children.first_mut()
     {
-        describe_trigger(tree, node, popup, trigger);
+        describe_trigger(tree, node, popup, trigger, sensitive);
     }
-    children.extend(synthetic_semantic_children(
+    let mut items = synthetic_semantic_children(
         tree,
         windowed,
         node,
@@ -785,10 +791,11 @@ fn project_node(
         enabled,
         overlay_order,
         used_ids,
-    ));
-    if node.semantic_value_sensitive {
-        children.iter_mut().for_each(redact_values);
+    );
+    if sensitive {
+        items.iter_mut().for_each(redact_values);
     }
+    children.extend(items);
     let role = node.semantic_role.unwrap_or_else(|| role_for_node(node));
     let detail = node.semantic_detail.as_deref();
     let name = node
@@ -800,10 +807,18 @@ fn project_node(
     let description = detail
         .and_then(|detail| detail.description.as_deref())
         .map(str::to_owned)
-        .or_else(|| description_for_node(node));
-    let value = value_for_node(node);
-    let range = range_for_node(node);
-    let text = text_for_node(node);
+        .or_else(|| description_for_node(node, sensitive));
+    let (value, text, range) = if sensitive {
+        let value =
+            value_for_node(node).map(|_| SemanticValue::redacted(ValueSensitivity::Sensitive));
+        (value, None, None)
+    } else {
+        (
+            value_for_node(node),
+            text_for_node(node),
+            range_for_node(node),
+        )
+    };
     let live = node.semantic_live.unwrap_or_else(|| match &node.kind {
         NodeKind::Splitter(_) if focused == Some(id) => SemanticLive::Polite,
         NodeKind::DropTarget(target) if target.keyboard_insertion.is_some() => SemanticLive::Polite,
@@ -826,7 +841,7 @@ fn project_node(
     let in_view = clipped_bounds.w > 0 && clipped_bounds.h > 0;
     let actionable = enabled && in_view && !actions.is_empty();
 
-    Some(SemanticNode {
+    let mut projected = SemanticNode {
         table: match &node.kind {
             NodeKind::Table(t) => Some(Box::new(SemanticTable::for_table(t))),
             _ => None,
@@ -859,7 +874,9 @@ fn project_node(
         children,
         overlay_order,
         runtime_node,
-    })
+    };
+    label_wrapped_control(tree, node, &mut projected);
+    Some(projected)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -874,6 +891,7 @@ fn project_children(
     used_ids: &mut HashSet<u64>,
     windowed: bool,
     overlay_order: Option<u64>,
+    sensitive: bool,
 ) -> Vec<SemanticNode> {
     node.children
         .iter()
@@ -890,12 +908,13 @@ fn project_children(
                 used_ids,
                 windowed,
                 overlay_order,
+                sensitive,
             )
         })
         .collect()
 }
 
-/// Withhold the content of a composite marked sensitive, which its inner widgets hold.
+/// Withhold the content of the rows and cells of a sensitive widget.
 fn redact_values(node: &mut SemanticNode) {
     if let Some(value) = &mut node.value {
         *value = SemanticValue::redacted(ValueSensitivity::Sensitive);
@@ -910,19 +929,28 @@ fn describe_trigger(
     node: &Node,
     popup: &crate::widgets::internal::PopoverNode,
     trigger: &mut SemanticNode,
+    mut sensitive: bool,
 ) {
     let mut control = trigger;
-    while is_plain_wrapper(tree, control) {
+    while wraps_one_control(tree, control) {
+        sensitive |= is_sensitive(tree, control);
         control = &mut control.children[0];
     }
+    sensitive |= is_sensitive(tree, control);
     let Some(owner) = control.runtime_node.filter(|id| tree.is_valid(*id)) else {
         return;
     };
-    let owner = tree.node(owner);
+    let clickable = supports_semantic_click(tree.node(owner));
     match popup.trigger_semantics {
         TriggerSemantics::Expands => {
-            let interactive = owner.is_focusable() || supports_semantic_click(owner);
-            if interactive && node.semantic_expanded.is_none() && control.expanded.is_none() {
+            // A list, table or text field has its own use, so a popup beside it, such as a
+            // context menu or cell editor, is not what the control opens.
+            let opens = match control.role {
+                SemanticRole::Button | SemanticRole::Link => true,
+                SemanticRole::Group | SemanticRole::Generic | SemanticRole::Text => clickable,
+                _ => false,
+            };
+            if opens && node.semantic_expanded.is_none() && control.expanded.is_none() {
                 control.expanded = Some(popup.open);
             }
         }
@@ -930,16 +958,16 @@ fn describe_trigger(
             let Some(text) = popup.description.as_deref() else {
                 return;
             };
-            if node.semantic_value_sensitive
-                || owner.semantic_value_sensitive
-                || control.name.as_deref() == Some(text)
-            {
+            let empty = control.children.is_empty()
+                && control.role == SemanticRole::Group
+                && control.name.is_none()
+                && !takes_input(tree.node(owner));
+            if sensitive || empty || control.name.as_deref() == Some(text) {
                 return;
             }
             // An error or the tooltip of a nested control comes first.
             control.description = Some(match control.description.take() {
-                Some(own) if own.ends_with(['.', '!', '?']) => format!("{own} {text}"),
-                Some(own) => format!("{own}. {text}"),
+                Some(own) => join_descriptions(&own, Some(text)),
                 None => text.to_owned(),
             });
         }
@@ -947,17 +975,86 @@ fn describe_trigger(
     }
 }
 
-/// Whether a node only lays out its single child: no name, input or state of its own.
-fn is_plain_wrapper(tree: &NodeTree, node: &SemanticNode) -> bool {
-    node.children.len() == 1
+fn is_sensitive(tree: &NodeTree, node: &SemanticNode) -> bool {
+    node.runtime_node
+        .is_some_and(|id| tree.is_valid(id) && tree.node(id).semantic_value_sensitive)
+}
+
+/// Move a label and error declared on a wrapper to the one control inside it, which is what takes
+/// focus and gets announced. A wrapper around several controls keeps them as a group.
+fn label_wrapped_control(tree: &NodeTree, wrapper: &Node, node: &mut SemanticNode) {
+    let Some(detail) = wrapper.semantic_detail.as_deref() else {
+        return;
+    };
+    if detail.value.is_some()
+        || wrapper.semantic_role.is_some()
+        || node.role != SemanticRole::Group
+        || !holds_one_child(tree, wrapper, node)
+        || takes_input(wrapper)
+    {
+        return;
+    }
+    let mut control = &mut node.children[0];
+    while wraps_one_control(tree, control) {
+        control = &mut control.children[0];
+    }
+    let Some(owner) = control.runtime_node.filter(|id| tree.is_valid(*id)) else {
+        return;
+    };
+    let owner = tree.node(owner);
+    if control.enabled && !owner.is_focusable() && control.role != SemanticRole::ComboBox {
+        return;
+    }
+    if wrapper.semantic_name.is_none()
+        && let Some(name) = &detail.name
+    {
+        node.name = None;
+        if owner.semantic_name.is_none() {
+            control.name = Some(name.to_string());
+        }
+    }
+    if let Some(text) = &detail.description {
+        node.description = None;
+        control.description = Some(join_descriptions(text, control.description.as_deref()));
+    }
+    control.invalid |= detail.invalid;
+    node.invalid = false;
+}
+
+fn join_descriptions(first: &str, second: Option<&str>) -> String {
+    match second {
+        Some(second) if first.ends_with(['.', '!', '?']) => format!("{first} {second}"),
+        Some(second) => format!("{first}. {second}"),
+        None => first.to_owned(),
+    }
+}
+
+fn takes_input(node: &Node) -> bool {
+    node.is_focusable() || supports_semantic_click(node)
+}
+
+/// Whether the first child is the only one a node lays out. The other child of a popover is the
+/// overlay it opens.
+fn holds_one_child(tree: &NodeTree, runtime: &Node, node: &SemanticNode) -> bool {
+    match &runtime.kind {
+        NodeKind::Popover(popup) => {
+            !node.children.is_empty() && !tree.node(*popup.trigger).semantic_hidden
+        }
+        _ => node.children.len() == 1,
+    }
+}
+
+/// Whether a node only lays out one child: no name, input or state of its own.
+fn wraps_one_control(tree: &NodeTree, node: &SemanticNode) -> bool {
+    let Some(id) = node.runtime_node.filter(|id| tree.is_valid(*id)) else {
+        return false;
+    };
+    let runtime = tree.node(id);
+    holds_one_child(tree, runtime, node)
         && matches!(node.role, SemanticRole::Group | SemanticRole::Generic)
         && node.name.is_none()
         && node.expanded.is_none()
-        && node
-            .runtime_node
-            .filter(|id| tree.is_valid(*id))
-            .map(|id| tree.node(id))
-            .is_some_and(|node| !node.is_focusable() && !supports_semantic_click(node))
+        && !takes_input(runtime)
 }
 
 fn resolve_semantic_actions(
@@ -1483,7 +1580,7 @@ fn name_for_node(node: &Node) -> Option<String> {
     }
 }
 
-fn description_for_node(node: &Node) -> Option<String> {
+fn description_for_node(node: &Node, sensitive: bool) -> Option<String> {
     match &node.kind {
         NodeKind::CustomWidget(custom) => custom.widget.description.as_deref().map(str::to_owned),
         NodeKind::Splitter(split) if node.is_focusable() => {
@@ -1495,7 +1592,7 @@ fn description_for_node(node: &Node) -> Option<String> {
         }
         NodeKind::DragSource(_) if node.is_focusable() => Some("Space picks up or drops. Arrows select a target. Home and End choose before or after. Escape cancels.".into()),
         NodeKind::Input(input) => input.error.as_ref().map(ToString::to_string),
-        kind if !node.semantic_value_sensitive
+        kind if !sensitive
             && node.is_focusable()
             && diagrams::interactive(kind) =>
         {

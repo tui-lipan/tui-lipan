@@ -95,7 +95,7 @@ pub(crate) struct SemanticDetail {
 
 impl SemanticDetail {
     /// Fill the gaps in what a component declared with what its root supplies.
-    fn or(&self, inner: &Self) -> Self {
+    pub(crate) fn or(&self, inner: &Self) -> Self {
         let pick = |a: &Option<Arc<str>>, b: &Option<Arc<str>>| a.as_ref().or(b.as_ref()).cloned();
         Self {
             name: pick(&self.name, &inner.name),
@@ -105,6 +105,9 @@ impl SemanticDetail {
         }
     }
 }
+
+/// Bytes of overlay text a description keeps.
+const MAX_DESCRIPTION: usize = 2000;
 
 /// A declarative UI node (the Virtual DOM).
 #[derive(Clone)]
@@ -263,8 +266,8 @@ impl Element {
         })
     }
 
-    /// Text a reader would get from this subtree, on one line, or `None` when it has none or
-    /// hides it. Works on content that is not mounted, such as a closed tooltip.
+    /// Text a reader would get from this subtree, on one line and cut when very long, or `None`
+    /// when it has none or hides it. Works on content that is not mounted, such as a closed tooltip.
     pub(crate) fn descriptive_text(&self) -> Option<Arc<str>> {
         let mut words = String::new();
         self.collect_text(&mut words)?;
@@ -275,10 +278,16 @@ impl Element {
     fn collect_text(&self, out: &mut String) -> Option<()> {
         let mut push = |text: &str| {
             for word in text.split_whitespace() {
-                if !out.is_empty() {
-                    out.push(' ');
+                let space = (!out.is_empty()).then_some(' ');
+                for ch in space.into_iter().chain(word.chars()) {
+                    if out.len() >= MAX_DESCRIPTION {
+                        if !out.ends_with('…') {
+                            out.push('…');
+                        }
+                        return;
+                    }
+                    out.push(ch);
                 }
-                out.push_str(word);
             }
         };
         if self.semantic_hidden {
@@ -293,6 +302,7 @@ impl Element {
             return Some(());
         }
         match &self.kind {
+            ElementKind::Text(text) if text.spans.len() == 1 => push(&text.spans[0].content),
             ElementKind::Text(text) => {
                 let text: String = text.spans.iter().map(|s| s.content.as_ref()).collect();
                 push(&text);
