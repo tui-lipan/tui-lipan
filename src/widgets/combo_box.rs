@@ -942,7 +942,7 @@ impl From<ComboBox> for Element {
             .semantic_expanded(open)
             .semantic_selected(selected);
         if let Some(name) = combo.placeholder {
-            element = element.semantic_name(name);
+            element = element.semantic_default_name(name);
         }
         element
     }

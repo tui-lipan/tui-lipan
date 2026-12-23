@@ -64,6 +64,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         ctx.overlay_state.wrapper_constraints = prev_wrapper;
         ctx.tree.inherit_pointer_shape(id, el.pointer_shape);
         ctx.tree.inherit_host_drag(id, el.host_drag.clone());
+        ctx.tree.inherit_semantics(id, el);
         return id;
     }
     if let ElementKind::ContextProvider(cp) = &el.kind {
@@ -86,6 +87,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         ctx.overlay_state.wrapper_constraints = prev_wrapper;
         ctx.tree.inherit_pointer_shape(id, el.pointer_shape);
         ctx.tree.inherit_host_drag(id, el.host_drag.clone());
+        ctx.tree.inherit_semantics(id, el);
         return id;
     }
     if let ElementKind::Memo(_) = &el.kind {
@@ -105,6 +107,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         node.automation_id = el.automation_id.clone();
         node.semantic_role = el.semantic_role;
         node.semantic_name = el.semantic_name.clone();
+        node.semantic_detail = el.semantic_detail.clone();
         node.semantic_selected = el.semantic_selected;
         node.semantic_expanded = el.semantic_expanded;
         node.semantic_level = el.semantic_level;
@@ -139,6 +142,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         node.automation_id = el.automation_id.clone();
         node.semantic_role = el.semantic_role;
         node.semantic_name = el.semantic_name.clone();
+        node.semantic_detail = el.semantic_detail.clone();
         node.semantic_selected = el.semantic_selected;
         node.semantic_expanded = el.semantic_expanded;
         node.semantic_level = el.semantic_level;

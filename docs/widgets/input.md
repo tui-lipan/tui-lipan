@@ -1922,9 +1922,10 @@ Cancelling the worker itself remains the command owner's responsibility.
 
 ## Field
 
-Wrap one control in `Field::new(label)`. The label becomes its accessible
-name unless the control already has one. A direct `Input` or `NumberInput`
-uses the input's native error row and invalid semantics. Other controls get a
+Wrap one control in `Field::new(label)`. The label becomes its accessible name
+unless you set `semantic_name` on the control. An error marks the control
+invalid and becomes its accessible description. A direct `Input` or
+`NumberInput` shows it in the input's own error row. Other controls get a
 separate live error row. Masked inputs retain their masked semantic value.
 Keep secrets out of the label, hint, validation messages and pending content.
 

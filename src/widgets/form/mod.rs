@@ -130,7 +130,8 @@ impl Field {
         }
     }
 
-    /// Set the control. App-authored semantic names and automation IDs are preserved.
+    /// Set the control. The label names it and the error describes it for screen readers
+    /// and automation. App-authored semantic names and automation IDs are preserved.
     pub fn child(mut self, child: impl Into<Element>) -> Self {
         self.control = Some(child.into());
         self
@@ -253,8 +254,10 @@ impl From<Field> for Element {
             if let Some(key) = field.key {
                 control = control.key(key);
             }
-            if control.semantic_name.is_none() {
-                control = control.semantic_name(name.clone());
+            // A name the app sets wins, even inside a wrapper such as a memo.
+            control = control.semantic_default_name(name.clone());
+            if let Some(message) = &field.error {
+                control = control.semantic_error(message.clone());
             }
             if let ElementKind::Input(input) = &mut control.kind {
                 native_error = true;

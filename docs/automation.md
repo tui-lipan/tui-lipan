@@ -80,6 +80,12 @@ keyboard pickup the source reports “Picked up” and the selected target repor
 an explicit semantic name. Drag payloads stay private. Actionable toast alerts
 expose Click for the lifetime of the action.
 
+A [field](widgets/input.md#field) names its control and passes on its error as
+`invalid` with a description. Both reach a single control inside a wrapper, such as
+a memo, theme provider or component. Date and time pickers are groups whose value is
+the current date, range or time. Radio options, like list rows, keep the option
+label as the name and its details as the description.
+
 For a [custom leaf](widgets/custom.md) set a semantic name and role explicitly.
 The semantic tree includes supplied state and derives focus and click actions
 from the enabled control. Mark private values with `sensitive_value(true)`.

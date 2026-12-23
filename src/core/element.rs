@@ -1,5 +1,6 @@
 use std::any::{Any, TypeId};
 use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -82,6 +83,29 @@ impl std::fmt::Display for Key {
     }
 }
 
+/// Accessibility facts a widget supplies about itself. An app-authored
+/// [`Element::semantic_name`] takes precedence over `name`.
+#[derive(Clone, Default)]
+pub(crate) struct SemanticDetail {
+    pub(crate) name: Option<Arc<str>>,
+    pub(crate) value: Option<Arc<str>>,
+    pub(crate) description: Option<Arc<str>>,
+    pub(crate) invalid: bool,
+}
+
+impl SemanticDetail {
+    /// Fill the gaps in what a component declared with what its root supplies.
+    pub(crate) fn or(&self, inner: &Self) -> Self {
+        let pick = |a: &Option<Arc<str>>, b: &Option<Arc<str>>| a.as_ref().or(b.as_ref()).cloned();
+        Self {
+            name: pick(&self.name, &inner.name),
+            value: pick(&self.value, &inner.value),
+            description: pick(&self.description, &inner.description),
+            invalid: self.invalid || inner.invalid,
+        }
+    }
+}
+
 /// A declarative UI node (the Virtual DOM).
 #[derive(Clone)]
 pub struct Element {
@@ -93,6 +117,8 @@ pub struct Element {
     pub(crate) semantic_role: Option<crate::automation::SemanticRole>,
     /// Optional accessible name override.
     pub(crate) semantic_name: Option<Arc<str>>,
+    /// Defaults and validation state supplied by the widget or a surrounding field.
+    pub(crate) semantic_detail: Option<Rc<SemanticDetail>>,
     /// Selection-state override used by composites.
     pub(crate) semantic_selected: Option<bool>,
     /// Expansion-state override used by composites.
@@ -134,6 +160,7 @@ impl Element {
             automation_id: None,
             semantic_role: None,
             semantic_name: None,
+            semantic_detail: None,
             semantic_selected: None,
             semantic_expanded: None,
             semantic_level: None,
@@ -212,6 +239,40 @@ impl Element {
     pub fn semantic_name(mut self, name: impl Into<Arc<str>>) -> Self {
         self.semantic_name = Some(name.into());
         self
+    }
+
+    /// Name the control unless the app or a surrounding field does.
+    pub(crate) fn semantic_default_name(self, name: impl Into<Arc<str>>) -> Self {
+        self.with_semantic_detail(|detail| detail.name = Some(name.into()))
+    }
+
+    pub(crate) fn semantic_value(self, value: impl Into<Arc<str>>) -> Self {
+        self.with_semantic_detail(|detail| detail.value = Some(value.into()))
+    }
+
+    pub(crate) fn semantic_description(self, description: impl Into<Arc<str>>) -> Self {
+        self.with_semantic_detail(|detail| detail.description = Some(description.into()))
+    }
+
+    /// Report a rejected value and describe why.
+    pub(crate) fn semantic_error(self, message: impl Into<Arc<str>>) -> Self {
+        self.with_semantic_detail(|detail| {
+            detail.description = Some(message.into());
+            detail.invalid = true;
+        })
+    }
+
+    fn with_semantic_detail(mut self, edit: impl FnOnce(&mut SemanticDetail)) -> Self {
+        edit(Rc::make_mut(self.semantic_detail.get_or_insert_default()));
+        self
+    }
+
+    /// Apply facts declared on a component to the root it rendered.
+    pub(crate) fn overlay_semantic_detail(&mut self, outer: Option<Rc<SemanticDetail>>) {
+        self.semantic_detail = match (outer, self.semantic_detail.take()) {
+            (Some(outer), Some(inner)) => Some(Rc::new(outer.or(&inner))),
+            (outer, inner) => outer.or(inner),
+        };
     }
 
     pub(crate) fn semantic_selected(mut self, selected: bool) -> Self {
