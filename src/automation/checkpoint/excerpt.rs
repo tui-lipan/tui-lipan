@@ -43,8 +43,8 @@ impl<'a> Excerpt<'a> {
     pub(super) fn new(node: &'a SemanticNode, sensitive: bool) -> Self {
         let sensitivity = node.value.as_ref().map(|value| value.sensitivity);
         let sensitive = sensitive || sensitivity == Some(ValueSensitivity::Sensitive);
-        // The tree keeps an error or mask characters for screen readers. In a file the error
-        // could quote the secret and the mask gives away its length.
+        // The tree keeps mask characters for screen readers. In a file they give away the length
+        // of the secret.
         let private = sensitive
             || sensitivity == Some(ValueSensitivity::Masked)
             || node.text.as_ref().is_some_and(|text| text.masked);
@@ -61,7 +61,7 @@ impl<'a> Excerpt<'a> {
         let name = limit("name", node.name.as_deref());
         let description = limit(
             "description",
-            node.description.as_deref().filter(|_| !private),
+            node.description.as_deref().filter(|_| !sensitive),
         );
         let value = node.value.as_ref().and_then(|value| value.text.as_deref());
         let value = limit("value", value);

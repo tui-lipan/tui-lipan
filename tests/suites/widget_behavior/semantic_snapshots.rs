@@ -99,7 +99,7 @@ fn a_checkpoint_withholds_what_is_sensitive_or_masked() {
     let sensitive = Element::from(controls()).sensitive_value(true);
     let masked = Input::new("hunter2")
         .mask(Some('*'))
-        .error(Some("hunter2 is taken"));
+        .error(Some("Wrong password"));
     for (view, private) in [
         (
             sensitive,
@@ -117,6 +117,10 @@ fn a_checkpoint_withholds_what_is_sensitive_or_masked() {
         assert_eq!(by(&root, "role", "text_box")["invalid"], true);
         assert!(line(&markdown, "TextBox").contains(" value=<redacted:"));
         assert!(line(&markdown, "TextBox").contains(" invalid=true "));
+        // The error of a masked field is on screen as plain text.
+        let error = by(&root, "role", "text_box")["description"].as_str();
+        let shown = private.contains(&"***").then_some("Wrong password");
+        assert_eq!(error, shown);
     }
 }
 

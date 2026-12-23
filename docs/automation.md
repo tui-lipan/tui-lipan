@@ -183,8 +183,8 @@ sensitive are always redacted in semantic snapshots and the Markdown or JSON
 derived from them, including those formats returned over the control protocol.
 Marking a container covers the values, ranges and text content of the widgets
 inside it, including open overlays, but not their names, such as the words of a
-`Text`. The tree keeps descriptions and mask characters for screen readers.
-[Snapshots](#snapshot-formats) leave those out too.
+`Text`. The tree keeps error messages and mask characters for screen readers.
+[Snapshots](#snapshot-formats) withhold more.
 Pixel artifacts are different: PNGs, recordings, and visual baselines capture
 what the user can see. They can contain sensitive text when the rendered widget
 does not mask it, so treat those artifacts as sensitive data.
@@ -371,10 +371,10 @@ to 200 lines and 16 KiB, starting at the first visible line. Room left at the en
 goes to the lines above. `first_line` and `line_count` place the lines in the
 whole document. The limits apply per node, not to the number of nodes.
 
-A sensitive or masked control, and everything inside a sensitive container, is
-written without its value, range, text, description or table IDs. An error can
-quote the secret and mask characters give away its length. `invalid` and the other
-states stay. Text of documents and terminals is written unless it is marked, so
+A sensitive control, and everything inside a sensitive container, is written
+without its value, range, text, description or table IDs. A masked control keeps
+only its description, such as “Wrong password”, because mask characters give away
+the length of the secret. `invalid` and the other states stay. Text of documents and terminals is written unless it is marked, so
 use `sensitive_value(true)` on a pane that can show secrets.
 
 New keys can appear without a new schema number, so ignore unknown ones. The number
