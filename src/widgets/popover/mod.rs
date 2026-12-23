@@ -64,6 +64,18 @@ impl From<(i16, i16)> for PopoverOffset {
     }
 }
 
+/// What an overlay tells assistive tools about the control that opens it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TriggerSemantics {
+    /// The trigger reports whether the content is open.
+    #[default]
+    Expands,
+    /// The text of the content describes the trigger, open or closed.
+    Describes,
+    /// The content belongs to a part of the trigger, such as a word or a row.
+    Unrelated,
+}
+
 /// A popover widget.
 #[derive(Clone)]
 pub struct Popover {
@@ -75,6 +87,7 @@ pub struct Popover {
     pub(crate) chrome: Option<OverlayChrome>,
     /// Controlled value and availability, independent of the popup cursor.
     pub(crate) committed: Option<(std::sync::Arc<str>, bool)>,
+    pub(crate) trigger_semantics: TriggerSemantics,
     pub(crate) scope: OverlayScope,
     pub(crate) placement: PopoverPlacement,
     pub(crate) offset: PopoverOffset,
@@ -129,6 +142,7 @@ impl Popover {
             animation: None,
             chrome: None,
             committed: None,
+            trigger_semantics: TriggerSemantics::default(),
             scope: OverlayScope::RootPortal,
             placement: PopoverPlacement::default(),
             offset: PopoverOffset::ZERO,
@@ -274,6 +288,11 @@ impl Popover {
     /// Use [`Self::fit_trigger_width`] to size an editor to the visible cell.
     pub fn anchor_table_cursor(mut self, enabled: bool) -> Self {
         self.anchor_table_cursor = enabled;
+        self
+    }
+
+    pub(crate) fn trigger_semantics(mut self, semantics: TriggerSemantics) -> Self {
+        self.trigger_semantics = semantics;
         self
     }
 

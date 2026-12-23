@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use crate::style::{Length, RowStylePolicy, Span, Style};
 use crate::utils::gradient::{ColorGradient, GradientRange};
-use crate::widgets::list::{ListItemGutterKind, ListItemSpinnerSlot, ListItemStatusKind};
+use crate::widgets::list::{
+    ListItemGutterKind, ListItemSemantic, ListItemSpinnerSlot, ListItemStatusKind,
+};
 use crate::widgets::{
     ListItem, ListItemGutter, ListItemLine, ListItemStatus, ListSymbolPosition, Spinner,
 };
@@ -250,6 +252,7 @@ fn render_result<T>(
             score,
             selected_result_index,
         )
+        .with_semantic(row_semantic(item))
     };
 
     if let Some(status_renderer) = status_renderer
@@ -269,6 +272,21 @@ fn render_result<T>(
         mute_item(&mut rendered, styles.disabled);
     }
     Some(rendered)
+}
+
+/// The full text of a row. What it paints joins the label and details and cuts them to fit.
+fn row_semantic<T>(item: &SearchItem<T>) -> ListItemSemantic {
+    let details = item.description.as_ref();
+    let description = match details.map(|d| (&d.left, &d.right)) {
+        Some((Some(left), Some(right))) => Some(format!("{left}, {right}").into()),
+        Some((left, right)) => left.as_ref().or(right.as_ref()).cloned(),
+        None => None,
+    };
+    ListItemSemantic {
+        name: Some(item.label.clone()),
+        description,
+        ..Default::default()
+    }
 }
 
 fn mute_spans(spans: &mut [Span], style: Style) {

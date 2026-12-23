@@ -16,6 +16,9 @@ pub struct PopoverNode {
     pub(crate) chrome: Option<OverlayChrome>,
     /// Controlled value and availability, independent of the popup cursor.
     pub(crate) committed: Option<(std::sync::Arc<str>, bool)>,
+    pub(crate) trigger_semantics: super::TriggerSemantics,
+    /// Text of the content, when it describes the trigger.
+    pub(crate) description: Option<std::sync::Arc<str>>,
     /// Whether content is rendered inline or via root overlay pipeline.
     pub scope: OverlayScope,
     /// Whether the root overlay captures and traps focus.

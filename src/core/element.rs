@@ -262,6 +262,53 @@ impl Element {
         })
     }
 
+    /// Text a reader would get from this subtree, on one line, or `None` when it has none or
+    /// hides it. Works on content that is not mounted, such as a closed tooltip.
+    pub(crate) fn descriptive_text(&self) -> Option<Arc<str>> {
+        let mut words = String::new();
+        self.collect_text(&mut words)?;
+        (!words.is_empty()).then(|| words.into())
+    }
+
+    /// Returns `None` once a sensitive element rules out the whole text.
+    fn collect_text(&self, out: &mut String) -> Option<()> {
+        let mut push = |text: &str| {
+            for word in text.split_whitespace() {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(word);
+            }
+        };
+        if self.semantic_hidden {
+            return Some(());
+        }
+        if self.semantic_value_sensitive {
+            return None;
+        }
+        if let Some(name) = &self.semantic_name {
+            push(name);
+            return Some(());
+        }
+        match &self.kind {
+            ElementKind::Text(text) => {
+                let text: String = text.spans.iter().map(|s| s.content.as_ref()).collect();
+                push(&text);
+            }
+            #[cfg(feature = "big-text")]
+            ElementKind::BigText(big) => push(&big.widget.text.plain_content()),
+            #[cfg(feature = "image")]
+            ElementKind::Image(image) => push(image.alt.as_deref().unwrap_or_default()),
+            ElementKind::Popover(popover) => popover.trigger.collect_text(out)?,
+            kind => {
+                for child in kind.children() {
+                    child.collect_text(out)?;
+                }
+            }
+        }
+        Some(())
+    }
+
     fn with_semantic_detail(mut self, edit: impl FnOnce(&mut SemanticDetail)) -> Self {
         edit(Rc::make_mut(self.semantic_detail.get_or_insert_default()));
         self

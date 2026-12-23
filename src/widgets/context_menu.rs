@@ -1599,6 +1599,7 @@ fn render_menu_level(
         .trigger(list_el)
         .content(child_el)
         .open(submenu_open)
+        .trigger_semantics(crate::widgets::popover::TriggerSemantics::Unrelated)
         .anchor_list_item(anchor_idx)
         .on_anchor_hidden(
             ctx.link()

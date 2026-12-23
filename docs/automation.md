@@ -85,6 +85,14 @@ A [field](widgets/input.md#field) names its control and passes on its error as
 the current date, range or time. Radio options, like list rows, keep the option
 label as the name and its details as the description.
 
+A [tooltip](widgets/overlays.md#tooltip) describes the control it covers, open or
+closed, after any validation error. Rich content contributes its text and image
+alt text. Set `semantic_name` on the content to supply a shorter description. A
+control or content marked sensitive gets none. The control that opens a
+[popover](widgets/overlays.md#popover) reports `expanded`. Palette rows are named
+by their full label, with the details as the description. The selected row of the
+`Results` list is the active result while the query keeps focus.
+
 For a [custom leaf](widgets/custom.md) set a semantic name and role explicitly.
 The semantic tree includes supplied state and derives focus and click actions
 from the enabled control. Mark private values with `sensitive_value(true)`.

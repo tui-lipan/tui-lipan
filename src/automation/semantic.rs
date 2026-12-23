@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree, WidgetNode};
 use crate::style::Rect;
+use crate::widgets::internal::TriggerSemantics;
 
 use super::AutomationId;
 mod table;
@@ -765,6 +766,12 @@ fn project_node(
         windowed,
         overlay_order,
     );
+    if let NodeKind::Popover(popup) = &node.kind
+        && !tree.node(*popup.trigger).semantic_hidden
+        && let Some(trigger) = children.first_mut()
+    {
+        describe_trigger(tree, node, popup, trigger);
+    }
     children.extend(synthetic_semantic_children(
         tree,
         windowed,
@@ -879,6 +886,62 @@ fn project_children(
             )
         })
         .collect()
+}
+
+/// Put what an overlay says about its trigger on the control inside it.
+fn describe_trigger(
+    tree: &NodeTree,
+    node: &Node,
+    popup: &crate::widgets::internal::PopoverNode,
+    trigger: &mut SemanticNode,
+) {
+    let mut control = trigger;
+    while is_plain_wrapper(tree, control) {
+        control = &mut control.children[0];
+    }
+    let Some(owner) = control.runtime_node.filter(|id| tree.is_valid(*id)) else {
+        return;
+    };
+    let owner = tree.node(owner);
+    match popup.trigger_semantics {
+        TriggerSemantics::Expands => {
+            let interactive = owner.is_focusable() || supports_semantic_click(owner);
+            if interactive && node.semantic_expanded.is_none() && control.expanded.is_none() {
+                control.expanded = Some(popup.open);
+            }
+        }
+        TriggerSemantics::Describes => {
+            let Some(text) = popup.description.as_deref() else {
+                return;
+            };
+            if node.semantic_value_sensitive
+                || owner.semantic_value_sensitive
+                || control.name.as_deref() == Some(text)
+            {
+                return;
+            }
+            // An error or the tooltip of a nested control comes first.
+            control.description = Some(match control.description.take() {
+                Some(own) if own.ends_with(['.', '!', '?']) => format!("{own} {text}"),
+                Some(own) => format!("{own}. {text}"),
+                None => text.to_owned(),
+            });
+        }
+        TriggerSemantics::Unrelated => {}
+    }
+}
+
+/// Whether a node only lays out its single child: no name, input or state of its own.
+fn is_plain_wrapper(tree: &NodeTree, node: &SemanticNode) -> bool {
+    node.children.len() == 1
+        && matches!(node.role, SemanticRole::Group | SemanticRole::Generic)
+        && node.name.is_none()
+        && node.expanded.is_none()
+        && node
+            .runtime_node
+            .filter(|id| tree.is_valid(*id))
+            .map(|id| tree.node(id))
+            .is_some_and(|node| !node.is_focusable() && !supports_semantic_click(node))
 }
 
 fn resolve_semantic_actions(

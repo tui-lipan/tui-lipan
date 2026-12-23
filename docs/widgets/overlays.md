@@ -421,7 +421,8 @@ a tooltip over its trigger, the trigger remains hoverable and clickable.
 Help text or a rich card on hover or focus. `Tooltip::new` takes a string or any element: rich
 content (styled rows, icons, a summary card) gets the same delay, warm-up, and passive behavior as
 plain text, and shares warm state with every other tooltip. Content must stay non-interactive; the
-popup never takes focus or pointer input.
+popup never takes focus or pointer input. Its text also
+[describes the control](../automation.md#semantic-tree) to screen readers while closed.
 
 `Tooltip::new` takes `impl Into<TooltipContent>`. Every standard string type converts, but a helper
 generic over `impl Into<Arc<str>>` must convert first: `let text: Arc<str> = text.into();` then
