@@ -26,6 +26,27 @@ struct LipanLineRenderCtx<'a> {
     alignment: Option<Alignment>,
 }
 
+/// Whether one line of `text` fits in `columns` even if every character takes
+/// its widest form. Measuring clusters costs more than reusing them saves, so
+/// a nearly full line of joined emoji can fit and still get `false`.
+fn surely_fits(text: &str, columns: u16) -> bool {
+    let mut left = columns;
+    for ch in text.chars() {
+        let widest = match ch {
+            '\u{300}'..='\u{36f}' => 0,
+            _ if ch.is_control() => return false,
+            ..'\u{800}' => 1,
+            '\u{2e3b}' => 3,
+            _ => 2,
+        };
+        let Some(rest) = left.checked_sub(widest) else {
+            return false;
+        };
+        left = rest;
+    }
+    true
+}
+
 pub(crate) fn render_text(
     f: &mut crate::render::Frame<'_>,
     spans: &[crate::style::Span],
@@ -135,6 +156,28 @@ pub(crate) fn render_text(
             to_cell_style_with_terminal_bg(ink, ctx.terminal_bg),
         )
     {
+        return;
+    }
+
+    // Emoji, accents and other clusters fail the check above. The grid can
+    // still keep their measured glyphs across paints. It would clip labels
+    // that do not fit, so leave those to the layout below.
+    if let Some((span, ink)) = single
+        && matches!(
+            overflow,
+            Overflow::Ellipsis | Overflow::Clip | Overflow::Wrap
+        )
+        && effective_rrect.x == f.area().x
+        && i32::from(effective_rrect.x) == i32::from(ctx.rect.x)
+        && i32::from(effective_rrect.y) == i32::from(ctx.rect.y)
+        && effective_rrect.width == ctx.rect.w
+        && surely_fits(&span.content, ctx.rect.w)
+    {
+        f.write_label_clipped(
+            effective_rrect,
+            &span.content,
+            to_cell_style_with_terminal_bg(ink, ctx.terminal_bg),
+        );
         return;
     }
 
@@ -756,6 +799,39 @@ mod tests {
         assert_eq!(buffer[(0, 0)].symbol(), "a");
         assert_eq!(buffer[(1, 0)].symbol(), "b");
         assert_eq!(buffer[(2, 0)].symbol(), " ");
+    }
+
+    #[test]
+    fn labels_that_do_not_fit_keep_their_layout() {
+        // The letters of the ligature take a column each. A wide glyph has no
+        // place in a one-column area, so what follows it is painted instead.
+        for (text, overflow, expected) in [
+            ("\u{644}\u{627}", Overflow::Wrap, ["\u{644}", "\u{627}"]),
+            ("🚀é", Overflow::Clip, ["é", " "]),
+            ("éa", Overflow::Ellipsis, ["…", " "]),
+        ] {
+            let rect = Rect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 2,
+            };
+            let mut terminal = Terminal::new(TestBackend::new(rect.w, rect.h)).unwrap();
+            // The second paint can reuse the rows of the first.
+            for _ in 0..2 {
+                let ctx = TextRenderCtx {
+                    rect,
+                    rrect: to_buffer_rect(rect),
+                    clip_rect: None,
+                    terminal_bg: None,
+                };
+                terminal
+                    .draw(|f| render_text(f, &[Span::from(text)], Style::default(), overflow, ctx))
+                    .unwrap();
+                let buffer = terminal.backend().buffer();
+                assert_eq!([0, 1].map(|y| buffer[(0, y)].symbol()), expected, "{text}");
+            }
+        }
     }
 
     #[test]

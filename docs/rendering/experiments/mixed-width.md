@@ -15,8 +15,9 @@ The framework now offers fitting single spans to
 [`Frame::try_write_label`](https://docs.rs/lipan-render/0.1.2/lipan_render/struct.Frame.html#method.try_write_label).
 The renderer checks the complete string and the available columns before
 consuming a pending row. It accepts printable ASCII and selected independent
-two-column CJK letters. Controls, combining marks, emoji sequences, overlays
-and wrapping still have the general layout path.
+two-column CJK letters. Combining marks and emoji sequences have a
+[separate path](#emoji-and-accents). Controls, overlays and wrapping still have
+the general layout path.
 
 For each eligible row the grid retains one string and a column count.
 A 160-column row holds at most 240 bytes of label text, plus allocation
@@ -54,6 +55,29 @@ is the median of paired percentage changes. Negative values mean less time.
 | CJK only | 48.19 | 38.89 | −18.9% |
 | Combining accents | 159.10 | 154.64 | −2.7% |
 | Joined emoji | 260.78 | 257.05 | −1.3% |
+
+## Emoji and accents
+
+Since lipan-render 0.1.3 other single spans go to
+[`Frame::write_label_clipped`](https://docs.rs/lipan-render/0.1.3/lipan_render/struct.Frame.html#method.write_label_clipped),
+which keeps the measured glyphs of a row across paints. It clips, so the
+framework only uses it for text that surely fits. Median µs per update on
+23 December 2026, same CPU, four alternating process pairs. Other builds were
+running on the machine.
+
+| 160 × 50 workload | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Combining accents, one live row | 178.24 | 34.80 | −80.5% |
+| Combining accents, all rows | 159.55 | 143.31 | −10.2% |
+| `🚀 café build 1`, one live row | 42.77 | 22.67 | −47.0% |
+| `🚀 café build 1`, all rows | 44.17 | 39.06 | −11.6% |
+| Full rows of joined emoji, one live row | 274.33 | 276.83 | +0.9% |
+| Full rows of joined emoji, all rows | 257.69 | 260.45 | +1.1% |
+
+The check adds up the widest form of every character instead of measuring
+clusters. Full rows of joined emoji exceed that sum and keep the general path.
+Measuring them exactly made one live row 37% faster, but slowed all changing
+rows by 44% and text too long for its row by 75–78%.
 
 ## Four terminal panes
 

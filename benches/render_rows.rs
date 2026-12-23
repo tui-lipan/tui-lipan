@@ -62,6 +62,9 @@ impl Rows {
             "emoji" => ["a👩‍💻b", "c👩‍💻d", "e👩‍💻f"]
                 .map(|s| Span::new(s.repeat(w / 4)))
                 .into(),
+            "status" => ["🚀 café build 1", "🚀 café build 2", "🚀 café build 3"]
+                .map(Span::new)
+                .into(),
             "short_ab" => letters("ab", 64),
             "short_abc" => letters("abc", 64),
             "padded_ab" => letters("ab", w / 2),
@@ -215,6 +218,7 @@ fn main() {
         "wide",
         "combining",
         "emoji",
+        "status",
         "short_ab",
         "short_abc",
         "padded_ab",
