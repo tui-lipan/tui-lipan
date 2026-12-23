@@ -731,7 +731,15 @@ fn an_open_list_takes_the_name_its_control_ends_up_with() {
         let gap = Spacer::new().height(Length::Px(20));
         VStack::new().child(gap).child(child).into()
     };
-    for picker in town_pickers(true) {
+    let [select, combo] = town_pickers(true);
+    let list = [SemanticRole::ComboBox, SemanticRole::List];
+    // Focus goes to the text field of a combo box, so it is named too.
+    let query = [
+        SemanticRole::ComboBox,
+        SemanticRole::TextBox,
+        SemanticRole::List,
+    ];
+    for (picker, parts) in [(select, &list[..]), (combo, &query)] {
         let own = || picker.clone().semantic_name("Home town");
         for (view, name) in [
             (picker.clone(), "Town"),
@@ -744,8 +752,8 @@ fn an_open_list_takes_the_name_its_control_ends_up_with() {
         ] {
             let mut named = names(view);
             named.retain(|(role, _)| !matches!(role, SemanticRole::Text | SemanticRole::Group));
-            let both = [SemanticRole::ComboBox, SemanticRole::List];
-            assert_eq!(named, both.map(|role| (role, name.to_owned())));
+            let expected: Vec<_> = parts.iter().map(|role| (*role, name.to_owned())).collect();
+            assert_eq!(named, expected);
         }
     }
     let titled = Select::new()

@@ -163,9 +163,9 @@ checked or selected.
 committed `value`. Their name is the placeholder, a field label or your
 `semantic_name`, never the choice, so `@combo-box=Town` keeps matching after a
 pick. The open popup's `List` has the same name unless `list_title` sets one. A
-`Select` is a single node that takes focus and clicks. A `ComboBox` has an unnamed
-TextBox child with the query, and the selected ListItem in its popup is the
-active suggestion.
+`Select` is a single node that takes focus and clicks. A `ComboBox` has a TextBox
+child of the same name with the query, and the selected ListItem in its popup is
+the active suggestion.
 
 Internal `NodeId` values are absent from public snapshots and wire protocols.
 `exists` means a matching node is present in the semantic tree. It is a query

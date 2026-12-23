@@ -600,7 +600,7 @@ pub(crate) fn project_table_semantics(
             children.push(node);
         }
     }
-    name_popup_lists(tree, &mut children);
+    name_picker_parts(tree, &mut children);
     if let Some((message, live)) = announcement {
         let id = synthetic_semantic_id(tree.root, SYNTHETIC_ANNOUNCEMENT, 0, 0, &mut used_ids);
         let role = match live {
@@ -983,8 +983,8 @@ fn describe_trigger(
 }
 
 /// Keep the trigger of a picker from repeating the picker's name and value. A button says nothing
-/// else, so the picker takes its actions and leaves it out. A text field stays for the query,
-/// without the placeholder as its name.
+/// else, so the picker takes its actions and leaves it out. A text field stays for the query and
+/// drops its placeholder or committed label, so that [`name_picker_parts`] can name it.
 fn speak_for_trigger(
     popup: &crate::widgets::internal::PopoverNode,
     children: &mut Vec<SemanticNode>,
@@ -1004,10 +1004,11 @@ fn speak_for_trigger(
     }
 }
 
-/// Name the popup list of each picker after the picker, unless the list has a title. A field label
-/// only reaches the picker once everything around it is projected, and the list is usually in an
-/// overlay root, so this runs over the finished tree.
-fn name_popup_lists(tree: &NodeTree, nodes: &mut [SemanticNode]) {
+/// Name the query field and popup list of each picker after the picker, unless the list has a
+/// title. The field takes focus, so it needs a name of its own. A field label only reaches the
+/// picker once everything around it is projected, and the list is usually in an overlay root, so
+/// this runs over the finished tree.
+fn name_picker_parts(tree: &NodeTree, nodes: &mut [SemanticNode]) {
     for runtime in tree.iter_with_overlays() {
         let NodeKind::Popover(popup) = &runtime.kind else {
             continue;
@@ -1017,10 +1018,17 @@ fn name_popup_lists(tree: &NodeTree, nodes: &mut [SemanticNode]) {
         }
         let picker = realized_semantic_id(runtime.id);
         let content = realized_semantic_id(*popup.content);
-        let Some(name) = find_node(nodes, &|node| node.id == picker).and_then(|n| n.name.clone())
-        else {
+        let Some(picker) = find_node(nodes, &|node| node.id == picker) else {
             continue;
         };
+        let Some(name) = picker.name.clone() else {
+            continue;
+        };
+        if let Some(query) = picker.children.first_mut()
+            && query.role == SemanticRole::TextBox
+        {
+            query.name.get_or_insert_with(|| name.clone());
+        }
         if let Some(content) = find_node(nodes, &|node| node.id == content)
             && let Some(list) = find_node(std::slice::from_mut(content), &|node| {
                 node.role == SemanticRole::List
