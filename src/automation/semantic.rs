@@ -2,11 +2,14 @@ mod charts;
 mod diagrams;
 
 use std::collections::HashSet;
+use std::hash::{BuildHasher, RandomState};
+use std::sync::OnceLock;
 
 use crate::core::element::FieldParts;
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree, WidgetNode};
 use crate::style::Rect;
 use crate::widgets::internal::TriggerSemantics;
+use crate::widgets::item_ids::{identity_hash, repeated_identities};
 
 use super::AutomationId;
 mod table;
@@ -144,14 +147,26 @@ pub enum SemanticChecked {
 
 /// Stable identifier for a node in a [`SemanticTree`].
 ///
-/// IDs stay stable across frames for the same widget or synthetic item so accessibility bridges
-/// can publish incremental tree updates and route actions back to the target node.
+/// IDs stay stable across frames for the same widget or item so accessibility bridges can publish
+/// incremental tree updates and route actions back to the target node. A row, tab or cell keeps
+/// its ID when it moves within its widget, and another item in its place has another ID. This
+/// needs an [`ItemId`](crate::ItemId) from the application or an identity the widget knows. Other
+/// items go by their position. IDs reveal nothing about the item and differ in each process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SemanticNodeId(u64);
 
 impl SemanticNodeId {
     /// Synthetic application root ID.
     pub const ROOT: Self = Self(0);
+
+    /// Set for an item without a node of its own, such as a list row, and for no other node.
+    const ITEM: u64 = 1 << 63;
+    /// Set for a node whose ID follows the item it draws. Node IDs do not reach this bit.
+    const NODE_ITEM: u64 = 1 << 62;
+
+    pub(crate) const fn is_item(self) -> bool {
+        self.0 & Self::ITEM != 0
+    }
 
     /// Opaque raw identifier value.
     #[inline]
@@ -467,6 +482,12 @@ impl SemanticTree {
             .collect()
     }
 
+    /// The place of `item` among its siblings.
+    pub(crate) fn sibling_index(&self, item: SemanticNodeId) -> Option<usize> {
+        self.nodes()
+            .find_map(|node| node.children.iter().position(|child| child.id == item))
+    }
+
     /// Find the node with stable [`SemanticNodeId`] `id`, including the synthetic root.
     pub fn node(&self, id: SemanticNodeId) -> Option<&SemanticNode> {
         if id == self.root.id {
@@ -496,29 +517,68 @@ fn realized_semantic_id(id: NodeId) -> SemanticNodeId {
     )
 }
 
+/// What a synthetic node stands for among its siblings: an item that has an identity, or else
+/// whatever is at an index.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ItemKey {
+    At(usize),
+    Is(u64),
+}
+
+impl ItemKey {
+    fn new(index: usize, identity: Option<u64>) -> Self {
+        identity.map_or(Self::At(index), Self::Is)
+    }
+}
+
+/// Identities of sibling items by their application IDs. An ID that repeats names none of them.
+fn sibling_identities<'a>(
+    ids: impl Iterator<Item = Option<&'a crate::ItemId>>,
+) -> Vec<Option<u64>> {
+    let mut identities: Vec<_> = ids.map(|id| id.map(identity_hash)).collect();
+    let repeated = repeated_identities(identities.iter().copied().flatten());
+    for identity in &mut identities {
+        *identity = identity.filter(|id| !repeated.contains(id));
+    }
+    identities
+}
+
+/// An ID for an item that has no node of its own, stable while the item stays in `parent`.
 fn synthetic_semantic_id(
     parent: NodeId,
     tag: u8,
-    primary: usize,
-    secondary: usize,
+    primary: ItemKey,
+    secondary: ItemKey,
     used: &mut HashSet<u64>,
 ) -> SemanticNodeId {
-    // FNV-1a 64-bit hash in the upper half of u64 (bit 63 set) so synthetic items never collide
-    // with realized node IDs and remain stable across frames for the same item index.
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for bytes in [
-        parent.index.to_le_bytes().as_slice(),
-        parent.generation.to_le_bytes().as_slice(),
-        &[tag],
-        &(primary as u64).to_le_bytes(),
-        &(secondary as u64).to_le_bytes(),
-    ] {
-        for &byte in bytes {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
+    let hash = item_hash(parent, tag, primary, secondary);
+    alloc_unique_id(hash | SemanticNodeId::ITEM, used)
+}
+
+fn item_hash(parent: NodeId, tag: u8, primary: ItemKey, secondary: ItemKey) -> u64 {
+    // An item's identity can be private, such as an account number. The secret of this process
+    // keeps anyone who sees the ID from confirming a guess.
+    static SECRET: OnceLock<RandomState> = OnceLock::new();
+    SECRET.get_or_init(RandomState::new).hash_one((
+        parent.index,
+        parent.generation,
+        tag,
+        primary,
+        secondary,
+    ))
+}
+
+/// The ID of a node that says which item it draws, or else of the node itself.
+fn node_semantic_id(node: &Node, used: &mut HashSet<u64>) -> SemanticNodeId {
+    let item = node.semantic_detail.as_deref().and_then(|d| d.item);
+    let id = match (item, node.parent) {
+        (Some(item), Some(parent)) => {
+            let hash = item_hash(parent, NODE_ITEM, ItemKey::Is(item), ItemKey::At(0));
+            (hash >> 2) | SemanticNodeId::NODE_ITEM
         }
-    }
-    alloc_unique_id(hash | (1_u64 << 63), used)
+        _ => realized_semantic_id(node.id).raw(),
+    };
+    alloc_unique_id(id, used)
 }
 
 pub(crate) fn project_semantic_tree(
@@ -622,7 +682,13 @@ pub(crate) fn project_table_semantics(
     }
     name_picker_parts(tree, &mut children);
     if let Some((message, live)) = announcement {
-        let id = synthetic_semantic_id(tree.root, SYNTHETIC_ANNOUNCEMENT, 0, 0, &mut used_ids);
+        let id = synthetic_semantic_id(
+            tree.root,
+            SYNTHETIC_ANNOUNCEMENT,
+            ItemKey::At(0),
+            ItemKey::At(0),
+            &mut used_ids,
+        );
         let role = match live {
             SemanticLive::Assertive => SemanticRole::Alert,
             _ => SemanticRole::Status,
@@ -758,7 +824,7 @@ fn project_node(
     }
     // Whether this node or anything around it is marked sensitive.
     let sensitive = sensitive || node.semantic_value_sensitive;
-    let semantic_id = alloc_unique_id(realized_semantic_id(id).raw(), used_ids);
+    let semantic_id = node_semantic_id(node, used_ids);
     let clipped_bounds = node
         .rect
         .intersection(&ancestor_clip)
@@ -933,7 +999,13 @@ fn input_error(
     let message = input.error.as_deref().filter(|text| !text.is_empty())?;
     let row = input.geometry(node.rect).error_row;
     let mut text = synthetic_node(
-        synthetic_semantic_id(node.id, SYNTHETIC_INPUT_ERROR, 0, 0, used_ids),
+        synthetic_semantic_id(
+            node.id,
+            SYNTHETIC_INPUT_ERROR,
+            ItemKey::At(0),
+            ItemKey::At(0),
+            used_ids,
+        ),
         SemanticRole::Text,
         Some(message.to_owned()),
         None,
@@ -1399,6 +1471,7 @@ const SYNTHETIC_TABLE_RESIZE: u8 = 8;
 const SYNTHETIC_TAB: u8 = 6;
 const SYNTHETIC_ANNOUNCEMENT: u8 = 7;
 const SYNTHETIC_INPUT_ERROR: u8 = 9;
+const NODE_ITEM: u8 = 10;
 
 #[allow(clippy::too_many_arguments)]
 fn synthetic_semantic_children(
@@ -1457,8 +1530,13 @@ fn synthetic_semantic_children(
                     } else {
                         Vec::new()
                     };
-                    let id =
-                        synthetic_semantic_id(node.id, SYNTHETIC_LIST_ITEM, index, 0, used_ids);
+                    let id = synthetic_semantic_id(
+                        node.id,
+                        SYNTHETIC_LIST_ITEM,
+                        ItemKey::new(index, list.items.identity(item)),
+                        ItemKey::At(0),
+                        used_ids,
+                    );
                     let mut synth = synthetic_node(
                         id,
                         role,
@@ -1509,6 +1587,7 @@ fn synthetic_semantic_children(
                 tabs.overflow,
                 usize::from(content.w),
             );
+            let identities = sibling_identities(tabs.tabs.iter().map(|tab| tab.id.as_ref()));
             tabs.tabs
                 .iter()
                 .enumerate()
@@ -1517,7 +1596,13 @@ fn synthetic_semantic_children(
                         .iter()
                         .find(|(span_index, _, _)| *span_index == index)
                         .map_or((content.w, 0), |(_, x, w)| (*x, *w));
-                    let id = synthetic_semantic_id(node.id, SYNTHETIC_TAB, index, 0, used_ids);
+                    let id = synthetic_semantic_id(
+                        node.id,
+                        SYNTHETIC_TAB,
+                        ItemKey::new(index, identities[index]),
+                        ItemKey::At(0),
+                        used_ids,
+                    );
                     synthetic_node(
                         id,
                         SemanticRole::Tab,
@@ -1554,6 +1639,7 @@ fn synthetic_semantic_children(
                 &tabs.display_options(),
                 &tabs.viewport_options(usize::from(content.w)),
             );
+            let identities = sibling_identities(displayed.iter().map(|tab| tab.id.as_ref()));
             displayed
                 .iter()
                 .enumerate()
@@ -1569,7 +1655,13 @@ fn synthetic_semantic_children(
                                 u16::try_from(width).unwrap_or(u16::MAX),
                             )
                         });
-                    let id = synthetic_semantic_id(node.id, SYNTHETIC_TAB, index, 0, used_ids);
+                    let id = synthetic_semantic_id(
+                        node.id,
+                        SYNTHETIC_TAB,
+                        ItemKey::new(index, identities[index]),
+                        ItemKey::At(0),
+                        used_ids,
+                    );
                     let action = tab.kind == crate::widgets::DraggableTabKind::Action;
                     let enabled = enabled && !tab.disabled;
                     let mut actions = Vec::new();

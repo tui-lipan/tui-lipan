@@ -3187,10 +3187,12 @@ fn build_projected_tree_node(
         path_style.and_then(|style| style.suffix),
     );
 
-    let mut item = ListItem::from_spans(spans).primary_truncate_description_first(matches!(
-        ctx.props.change_suffix_priority,
-        FileTreeSuffixPriority::Label
-    ));
+    let mut item = ListItem::from_spans(spans)
+        .identified_by(&node.path)
+        .primary_truncate_description_first(matches!(
+            ctx.props.change_suffix_priority,
+            FileTreeSuffixPriority::Label
+        ));
     if let Some(style) = path_style.and_then(|style| style.row) {
         item = item.style(style);
     }

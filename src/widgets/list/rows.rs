@@ -4,7 +4,10 @@ use std::cell::OnceCell;
 use std::ops::Index;
 use std::rc::Rc;
 
+use rustc_hash::FxHashSet;
+
 use super::ListItem;
+use crate::widgets::item_ids::repeated_identities;
 
 /// Rows per chunk for producers that build them. Small enough to rebuild on every change and
 /// large enough to keep the chunk list short.
@@ -138,6 +141,8 @@ impl Segment {
 pub(crate) struct ListItems {
     segments: Rc<[Segment]>,
     len: usize,
+    /// Identities of more than one row, found when first asked for and shared by clones.
+    repeated: Rc<OnceCell<FxHashSet<u64>>>,
 }
 
 impl Default for ListItems {
@@ -180,7 +185,18 @@ impl ListItems {
         Self {
             segments: segments.into(),
             len,
+            repeated: Rc::default(),
         }
+    }
+
+    /// What makes `item`, a row of this list, the same item when the list changes. `None` if it
+    /// shares its identity with another row or has none, so only its position tells it apart.
+    pub fn identity(&self, item: &ListItem) -> Option<u64> {
+        let identity = item.identity()?;
+        let repeated = self
+            .repeated
+            .get_or_init(|| repeated_identities(self.iter().filter_map(ListItem::identity)));
+        (!repeated.contains(&identity)).then_some(identity)
     }
 
     pub fn len(&self) -> usize {
@@ -228,6 +244,7 @@ impl ListItems {
     /// Edit a row, copying only its chunk if it is shared.
     pub fn get_mut(&mut self, index: usize) -> &mut ListItem {
         assert!(index < self.len, "row {index} of {}", self.len);
+        self.repeated = Rc::default();
         let at = self.segment_at(index);
         let segment = &mut Rc::make_mut(&mut self.segments)[at];
         if Rc::get_mut(&mut segment.chunk).is_none() {

@@ -10,6 +10,7 @@ use crate::widgets::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use super::identity::ItemSources;
 use super::matching::SearchResult;
 use super::{DescriptionOverflow, DescriptionPlacement, SearchEntry, SearchHighlight, SearchItem};
 
@@ -68,6 +69,8 @@ pub(super) struct SearchListItemsCtx<'a, T> {
     pub styles: &'a RenderStyles,
     pub score: ScoreRender,
     pub selected_result_index: Option<usize>,
+    /// Which item each one is across source updates.
+    pub sources: &'a ItemSources,
     /// Style applied to section header rows.
     pub header_style: Style,
 }
@@ -85,6 +88,7 @@ pub(super) fn build_list_items<T>(
         styles,
         score,
         selected_result_index,
+        sources,
         header_style,
     } = ctx;
     let score = ScoreRender {
@@ -114,6 +118,7 @@ pub(super) fn build_list_items<T>(
                         styles,
                         score,
                         selected_result_index,
+                        sources,
                     },
                 )
             })
@@ -147,13 +152,13 @@ pub(super) fn build_list_items<T>(
     let mut result_to_row: Vec<usize> = vec![0; results.len()];
 
     let mut item_idx: usize = 0; // tracks position within `items`
-    let mut pending_header: Option<Arc<str>> = None;
+    let mut pending_header: Option<(usize, Arc<str>)> = None;
     let mut pending_spacer: bool = false;
 
-    for entry in entries {
+    for (entry_idx, entry) in entries.iter().enumerate() {
         match entry {
             SearchEntry::Header(label) => {
-                pending_header = Some(label.clone());
+                pending_header = Some((entry_idx, label.clone()));
             }
             SearchEntry::Spacer => {
                 // Only queue a spacer if there is already content above it.
@@ -171,8 +176,12 @@ pub(super) fn build_list_items<T>(
                         row_to_result.push(None);
                         pending_spacer = false;
                     }
-                    if let Some(label) = pending_header.take() {
-                        list_items.push(ListItem::header(label).style(header_style));
+                    if let Some((entry_idx, label)) = pending_header.take() {
+                        list_items.push(
+                            ListItem::header(label)
+                                .identified_by(("header", entry_idx))
+                                .style(header_style),
+                        );
                         row_to_result.push(None);
                     }
                     if let Some(&result_idx) = result_idx_by_item.get(&item_idx) {
@@ -189,6 +198,7 @@ pub(super) fn build_list_items<T>(
                                 styles,
                                 score,
                                 selected_result_index,
+                                sources,
                             },
                         ) {
                             list_items.push(li);
@@ -215,6 +225,7 @@ pub(super) struct SearchResultRenderCtx<'a, T> {
     pub styles: &'a RenderStyles,
     pub score: ScoreRender,
     pub selected_result_index: Option<usize>,
+    pub sources: &'a ItemSources,
 }
 
 fn render_result<T>(
@@ -230,6 +241,7 @@ fn render_result<T>(
         styles,
         score,
         selected_result_index,
+        sources,
     } = ctx;
     let item = items.get(result.item_index)?;
     let highlight = SearchHighlight {
@@ -253,7 +265,8 @@ fn render_result<T>(
             selected_result_index,
         )
         .with_semantic(row_semantic(item))
-    };
+    }
+    .identified_by(("item", sources.get(result.item_index)));
 
     if let Some(status_renderer) = status_renderer
         && let Some(status) = status_renderer(item, &highlight)
@@ -962,6 +975,7 @@ fn disable_row_style_for_spans(spans: Vec<Span>) -> Vec<Span> {
 #[cfg(test)]
 mod tests {
     use super::super::matching::all_item_results;
+    use super::ItemSources;
     use super::{
         RenderStyles, ScoreRender, SearchListItemsCtx, build_list_items, default_render,
         highlight_spans,
@@ -1072,6 +1086,7 @@ mod tests {
                     range: None,
                 },
                 selected_result_index: Some(0),
+                sources: &ItemSources::default(),
                 header_style,
             },
         );

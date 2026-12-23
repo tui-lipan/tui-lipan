@@ -882,7 +882,7 @@ impl From<ComboBox> for Element {
             .items(
                 filtered_indices
                     .iter()
-                    .map(|&index| items[index].list_item()),
+                    .map(|&index| items[index].list_item().identified_by(index)),
             )
             .selected(list_selected)
             .width(combo.list_width.unwrap_or(combo.width))

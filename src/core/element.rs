@@ -93,6 +93,8 @@ pub(crate) struct SemanticDetail {
     pub(crate) invalid: bool,
     pub(crate) range: Option<crate::automation::SemanticRange>,
     pub(crate) field: Option<FieldParts>,
+    /// Which of its siblings this is, wherever the node that draws it goes.
+    pub(crate) item: Option<u64>,
 }
 
 /// Child positions of a form field that the semantic tree relates to each other.
@@ -114,6 +116,7 @@ impl SemanticDetail {
             invalid: self.invalid || inner.invalid,
             range: self.range.or(inner.range),
             field: self.field.or(inner.field),
+            item: self.item.or(inner.item),
         }
     }
 }
@@ -353,6 +356,14 @@ impl Element {
             (Some(outer), Some(inner)) => Some(Rc::new(outer.or(&inner))),
             (outer, inner) => outer.or(inner),
         };
+    }
+
+    /// Give this element a semantic ID of its own within its parent. An option that takes its key,
+    /// and so its node, from a sibling needs it, or a screen reader sees one option renamed
+    /// instead of focus on another. Never use label text.
+    pub(crate) fn semantic_item(self, item: impl std::hash::Hash) -> Self {
+        let item = crate::widgets::item_ids::identity_hash(item);
+        self.with_semantic_detail(|detail| detail.item = Some(item))
     }
 
     pub(crate) fn semantic_selected(mut self, selected: bool) -> Self {

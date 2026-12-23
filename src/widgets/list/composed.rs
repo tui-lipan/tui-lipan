@@ -348,9 +348,12 @@ pub(crate) fn row_style(
     style
 }
 
-fn row_key(index: usize, item: &ListItem) -> String {
-    match &item.key {
-        Some(key) => format!("row-key-{key}"),
+fn row_key(items: &ListItems, index: usize, item: &ListItem) -> String {
+    if let Some(key) = &item.key {
+        return format!("row-key-{key}");
+    }
+    match items.identity(item) {
+        Some(identity) => format!("row-id-{identity:x}"),
         None => format!("row-at-{index}"),
     }
 }
@@ -422,7 +425,7 @@ fn view(ctx: &Context<ComposedList>) -> Element {
     {
         // Follow the cursor the way a text list does: scroll only when it nears an edge.
         view = view
-            .reveal_key(row_key(index, &list.items[index]))
+            .reveal_key(row_key(&list.items, index, &list.items[index]))
             .reveal_margin(2);
     }
     let columns = ListColumns::new(list);
@@ -625,7 +628,7 @@ fn row(
     {
         element = element.host_drag(crate::dnd::HostDragSource::new(move |_| drag.offer(index)));
     }
-    element.key(row_key(index, item))
+    element.key(row_key(&list.items, index, item))
 }
 
 #[cfg(test)]

@@ -73,6 +73,9 @@ mod host_drag_and_drop;
 mod host_drag_out;
 #[path = "suites/widget_behavior/input_submit.rs"]
 mod input_submit;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "suites/widget_behavior/item_identity.rs"]
+mod item_identity;
 #[path = "suites/widget_behavior/item_visual_effects.rs"]
 mod item_visual_effects;
 #[path = "suites/widget_behavior/linked_scrollbar.rs"]

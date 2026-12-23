@@ -734,7 +734,8 @@ For async or server-backed filtering, use `.match_mode(SearchMatchMode::External
 and `.on_query_change(...)` to start the caller's search. Replace `.items(...)`
 or `.entries(...)` when results arrive. The palette retains its input and
 navigation and preserves the selected item across result updates using
-`item_key`, or value equality when no key is supplied. External mode displays
+`item_key`, or value equality when no key is supplied. Screen readers follow items the same
+way: they announce another selected item, not a new label on the same one. External mode displays
 all supplied items in source order, regardless of query, priority,
 `preserve_item_order`, or `sync_match_limit`, and does not run a background matcher.
 Scores are zero and match highlights are empty. Group chrome follows the usual

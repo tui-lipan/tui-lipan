@@ -1317,7 +1317,8 @@ Use the same `Choice` values with `ComboBox::new().choices(...)`,
 string constructors still work. `Choice::new(id, label)` accepts
 `impl Into<ItemId>` and `impl Into<Arc<str>>`. Both `description(impl Into<Arc<str>>)`
 and `disabled(bool)` are optional. Disabled options keep an existing selection
-or check. Navigation and activation skip them. Supply a unique ID for every
+or check. Navigation and activation skip them. ComboBox knows its options while it
+filters, but give them IDs when the options themselves change. Supply a unique ID for every
 option under [ID control](index.md#selection-highlight-contract).
 
 ## Radio

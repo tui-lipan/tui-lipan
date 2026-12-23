@@ -7,6 +7,7 @@ use std::rc::Rc;
 use super::guides::TreeBranch;
 use super::types::{TreeBranchNodes, TreeExpansionMode, TreeNode, TreePath};
 use super::{TreeEntry, TreeRow};
+use crate::widgets::item_ids::identity_hash;
 use crate::widgets::list::{CHUNK_ROWS, ListChunk, ListItems};
 
 /// Which nodes are open, by index path. Clones share every branch that stays the same.
@@ -137,6 +138,8 @@ struct Level {
     open: Open,
     /// `None` for the top level.
     parent: Option<TreeBranch>,
+    /// Identity of the parent node. A child without its own goes by its place under it.
+    key: u64,
     gap: u16,
     runs: Vec<Run>,
     rows: usize,
@@ -170,11 +173,12 @@ impl Level {
         nodes: &TreeBranchNodes,
         open: Open,
         parent: Option<TreeBranch>,
+        key: u64,
         gap: u16,
         shape: Shape<'_>,
         old: Option<&Rc<Self>>,
     ) -> Rc<Self> {
-        let old = old.filter(|old| old.parent == parent && old.gap == gap);
+        let old = old.filter(|old| old.parent == parent && old.key == key && old.gap == gap);
         if let Some(old) = old
             && old.nodes.ptr_eq(nodes)
             && old.open.same(&open)
@@ -185,6 +189,7 @@ impl Level {
             nodes: nodes.clone(),
             open,
             parent,
+            key,
             gap,
             runs: Vec::new(),
             rows: 0,
@@ -230,7 +235,8 @@ impl Level {
         let below = (open.opens(node) && !node.children.is_empty()).then(|| {
             let gap = (shape.child_gap)(node, &branch);
             let old = old.and_then(|old| old.below(index));
-            Self::new(&node.children, open, Some(branch), gap, shape, old)
+            let key = self.identity(index);
+            Self::new(&node.children, open, Some(branch), key, gap, shape, old)
         });
         self.rows += 1;
         self.positions += 1;
@@ -293,8 +299,14 @@ impl Level {
             node,
             expanded: self.open.child(index).opens(node),
             branch: self.branch(index),
+            identity: self.identity(index),
             icon_column,
         }
+    }
+
+    fn identity(&self, index: usize) -> u64 {
+        let own = self.nodes[index].item.identity();
+        own.unwrap_or_else(|| identity_hash((self.key, index)))
     }
 }
 
@@ -321,7 +333,7 @@ impl VisibleRows {
         let old = old.map(|old| &old.top);
         let top = if forest {
             let open = expansion.map_or(Open::Authored, |e| Open::Kept(Some(e.clone())));
-            Level::new(&root.children, open, None, 0, shape, old)
+            Level::new(&root.children, open, None, 0, 0, shape, old)
         } else {
             let open = expansion.map_or(Open::Authored, |root| {
                 Open::Kept(Some(Rc::new(Expansion {
@@ -330,7 +342,7 @@ impl VisibleRows {
                 })))
             });
             let nodes = [root.clone()].into_iter().collect();
-            Level::new(&nodes, open, None, 0, shape, old)
+            Level::new(&nodes, open, None, 0, 0, shape, old)
         };
         Self {
             top,

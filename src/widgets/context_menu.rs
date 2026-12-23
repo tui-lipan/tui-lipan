@@ -1778,7 +1778,7 @@ fn entry_to_list_item(
             } else {
                 Span::new(item.label.clone()).style(base_label_style)
             };
-            let mut list_item = ListItem::from_spans([label_span]);
+            let mut list_item = ListItem::from_spans([label_span]).identified_by(&item.id);
             if item.disabled {
                 list_item = list_item.disabled(true);
             }
@@ -1878,6 +1878,7 @@ fn entry_to_list_item(
             );
             let mut list_item =
                 ListItem::from_spans([Span::new(sub.label.clone()).style(label_style)])
+                    .identified_by(&sub.id)
                     .description_spans(description)
                     .primary_description_gap(cfg.detail_gap);
             if cfg.check_placement == CheckPlacement::Trailing {

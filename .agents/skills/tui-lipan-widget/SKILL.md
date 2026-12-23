@@ -21,6 +21,9 @@ checklist. Start with the smallest existing widget that exercises the same behav
 - For both, describe the user-facing role, name, state, actions and sensitive
   values in the semantic tree. See `src/automation/semantic.rs` and
   `docs/automation.md`. Preserve app-authored automation IDs.
+- When a composite filters or reorders rows of an internal `List`, call
+  `ListItem::identified_by` with what identifies the source item. When siblings pass one
+  focus key among them, call `Element::semantic_item` on each. Never use label text.
 
 ## Trace a primitive through the code
 

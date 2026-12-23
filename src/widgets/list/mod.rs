@@ -706,6 +706,8 @@ pub(crate) struct ListItemSemantic {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListItem {
     pub(crate) id: Option<crate::ItemId>,
+    /// Which item of its own source a widget draws here. See [`ListItem::identified_by`].
+    pub(crate) source: Option<u64>,
     pub(crate) pointer_shape: Option<crate::PointerShape>,
     pub(crate) spans: smallvec::SmallVec<[Span; 1]>,
     /// Width of tree chrome prepended to the label, before its spinner.
@@ -1042,7 +1044,7 @@ impl ListItem {
     }
 
     /// Stable identity for a composed row, so its widgets keep their state when rows reorder.
-    /// Rows without a key are matched by position.
+    /// A row without a key goes by its [`id`](Self::id), or by its position without either.
     pub fn key(mut self, key: impl Into<Arc<str>>) -> Self {
         self.key = Some(key.into());
         self
@@ -1101,6 +1103,7 @@ impl ListItem {
             disabled: false,
             active: false,
             id: None,
+            source: None,
             primary_selection_label: true,
             primary_selection_description: true,
             primary_hover_label: true,
@@ -1429,10 +1432,41 @@ impl ListItem {
         self
     }
 
-    /// Stable application identity, independent of the composed row key.
+    /// Stable application identity within the list.
+    ///
+    /// Give rows an ID when the list filters, sorts or inserts them. Events report it, and
+    /// assistive technology and automation follow the item instead of its position, so a screen
+    /// reader notices when another item takes the selected place. Changing the label of a row
+    /// does not make it another item.
+    ///
+    /// ```
+    /// use tui_lipan::prelude::*;
+    ///
+    /// let mail = [(7, "Lunch?"), (4, "Invoice")];
+    /// let list = List::new().items(mail.map(|(id, subject)| ListItem::new(subject).id(id as u64)));
+    /// # let _ = list;
+    /// ```
     pub fn id(mut self, id: impl Into<crate::ItemId>) -> Self {
         self.id = Some(id.into());
         self
+    }
+
+    /// Tell this row from the others by what the widget that builds it knows, such as the
+    /// position of an option before filtering. An ID or key from the application comes first.
+    pub(crate) fn identified_by(mut self, source: impl std::hash::Hash) -> Self {
+        self.source = Some(super::item_ids::identity_hash(source));
+        self
+    }
+
+    /// What makes this the same item wherever it is, or `None` if only its position does.
+    pub(crate) fn identity(&self) -> Option<u64> {
+        use super::item_ids::identity_hash;
+        match (&self.id, &self.key, self.source) {
+            (Some(id), _, _) => Some(identity_hash((0u8, id))),
+            (_, Some(key), _) => Some(identity_hash((1u8, key))),
+            (_, _, Some(source)) => Some(identity_hash((2u8, source))),
+            _ => None,
+        }
     }
 
     pub(crate) fn shows_symbol(&self, selected: bool) -> bool {

@@ -523,7 +523,9 @@ impl DatePicker {
         } else {
             button.into()
         };
-        cell.semantic_name(self.locale.day_label(date))
+        // The active day takes the focus key, and the node with it, from the last one.
+        cell.semantic_item((date.year, date.month, date.day))
+            .semantic_name(self.locale.day_label(date))
             .semantic_selected(is_selected)
     }
 }
