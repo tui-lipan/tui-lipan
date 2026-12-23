@@ -806,7 +806,7 @@ tui-lipan/1 <request-id> <deadline-ms> <command>\n
 | `hello` | Protocol limits and build capabilities |
 | `ping` | `pong` |
 | `keys` | Newline-separated automation IDs currently rendered |
-| `snapshot` | Semantic Markdown snapshot |
+| `snapshot` | Semantic Markdown [snapshot](automation.md#snapshot-formats) |
 | `snapshot json` | Semantic JSON snapshot (needs `ui-snapshot-json`) |
 | `snapshot png` | Returns PNG bytes (needs `ui-snapshot-png`) |
 | `act <script>` | Runs typed operations; returns checkpoint paths when requested |
