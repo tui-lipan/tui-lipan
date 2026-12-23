@@ -1929,8 +1929,11 @@ Wrap one control in `Field::new(label)`. The label becomes its accessible name
 unless you set `semantic_name` on the control. An error marks the control
 invalid and becomes its accessible description. A direct `Input` or
 `NumberInput` shows it in the input's own error row. Other controls get a
-separate live error row. Masked inputs retain their masked semantic value.
-Keep secrets out of the label, hint, validation messages and pending content.
+separate error row. Screen readers announce the error when it appears or changes,
+wherever the focus is, unless the control is marked with `sensitive_value(true)`.
+See [Semantic tree](../automation.md#semantic-tree). Masked inputs retain their
+masked semantic value. Keep secrets out of the label, hint, validation messages
+and pending content.
 
 | Prop | Type | Purpose |
 |------|------|---------|

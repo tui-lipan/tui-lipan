@@ -3,6 +3,7 @@ mod diagrams;
 
 use std::collections::HashSet;
 
+use crate::core::element::FieldParts;
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree, WidgetNode};
 use crate::style::Rect;
 use crate::widgets::internal::TriggerSemantics;
@@ -816,6 +817,18 @@ fn project_node(
         items.iter_mut().for_each(redact_values);
     }
     children.extend(items);
+    if let NodeKind::Input(input) = &node.kind
+        && !sensitive
+    {
+        children.extend(input_error(
+            node,
+            input,
+            clipped_bounds,
+            viewport,
+            overlay_order,
+            used_ids,
+        ));
+    }
     let role = node.semantic_role.unwrap_or_else(|| role_for_node(node));
     let detail = node.semantic_detail.as_deref();
     let name = node
@@ -902,7 +915,86 @@ fn project_node(
         runtime_node,
     };
     label_wrapped_control(tree, node, &mut projected);
+    if let Some(parts) = detail.and_then(|detail| detail.field) {
+        relate_field_parts(tree, node, parts, &mut projected, sensitive);
+    }
     Some(projected)
+}
+
+/// The error an input paints in its own row, as a live text.
+fn input_error(
+    node: &Node,
+    input: &crate::widgets::internal::InputNode,
+    clip: Rect,
+    viewport: Rect,
+    overlay_order: Option<u64>,
+    used_ids: &mut HashSet<u64>,
+) -> Option<SemanticNode> {
+    let message = input.error.as_deref().filter(|text| !text.is_empty())?;
+    let row = input.geometry(node.rect).error_row;
+    let mut text = synthetic_node(
+        synthetic_semantic_id(node.id, SYNTHETIC_INPUT_ERROR, 0, 0, used_ids),
+        SemanticRole::Text,
+        Some(message.to_owned()),
+        None,
+        // Without room for the row nothing is painted.
+        row.unwrap_or(Rect { h: 0, ..node.rect }),
+        clip,
+        viewport,
+        true,
+        Vec::new(),
+        node.id,
+        overlay_order,
+        Vec::new(),
+    );
+    text.live = SemanticLive::Polite;
+    Some(text)
+}
+
+/// Settle what a form field says once its control is projected, since the control can sit inside a
+/// memo, theme or component that the field cannot look into.
+fn relate_field_parts(
+    tree: &NodeTree,
+    field: &Node,
+    parts: FieldParts,
+    node: &mut SemanticNode,
+    sensitive: bool,
+) {
+    let position = |node: &SemanticNode, part: usize| {
+        let id = realized_semantic_id(*field.children.get(part)?);
+        node.children.iter().position(|child| child.id == id)
+    };
+    let control = position(node, parts.control);
+    let Some(error) = parts.error.and_then(|part| position(node, part)) else {
+        return;
+    };
+    let runtime = field.children.get(parts.control);
+    if sensitive || runtime.is_some_and(|id| holds_sensitive(tree, *id)) {
+        // The error can quote the value. It stays in the control's description, which snapshots
+        // withhold.
+        node.children.remove(error);
+    } else if let Some(control) = control {
+        // An input inside the control may announce the same text itself.
+        let message = node.children[error].name.clone();
+        let announced = node.children[control]
+            .descendants()
+            .any(|part| part.live != SemanticLive::Off && part.name == message);
+        if announced {
+            node.children[error].live = SemanticLive::Off;
+        }
+    }
+}
+
+/// Whether a node or anything inside it is marked sensitive, shown to readers or not.
+fn holds_sensitive(tree: &NodeTree, id: NodeId) -> bool {
+    tree.is_valid(id) && {
+        let node = tree.node(id);
+        node.semantic_value_sensitive
+            || node
+                .children
+                .iter()
+                .any(|child| holds_sensitive(tree, *child))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1071,7 +1163,7 @@ fn find_node<'a>(
 }
 
 /// Whether a node is marked sensitive, which always leaves a redacted value on it.
-fn is_sensitive(node: &SemanticNode) -> bool {
+pub(super) fn is_sensitive(node: &SemanticNode) -> bool {
     node.value
         .as_ref()
         .is_some_and(|value| value.sensitivity == ValueSensitivity::Sensitive)
@@ -1118,7 +1210,9 @@ fn label_wrapped_control(tree: &NodeTree, wrapper: &Node, node: &mut SemanticNod
     }
     if let Some(text) = &detail.description {
         node.description = None;
-        control.description = Some(join_descriptions(text, control.description.as_deref()));
+        let own = control.description.as_deref();
+        let own = own.filter(|own| *own != text.as_ref());
+        control.description = Some(join_descriptions(text, own));
     }
     control.invalid |= detail.invalid;
     node.invalid = false;
@@ -1281,6 +1375,7 @@ const SYNTHETIC_TABLE_CELL: u8 = 5;
 const SYNTHETIC_TABLE_RESIZE: u8 = 8;
 const SYNTHETIC_TAB: u8 = 6;
 const SYNTHETIC_ANNOUNCEMENT: u8 = 7;
+const SYNTHETIC_INPUT_ERROR: u8 = 9;
 
 #[allow(clippy::too_many_arguments)]
 fn synthetic_semantic_children(

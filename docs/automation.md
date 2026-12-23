@@ -107,6 +107,16 @@ a memo, theme provider or component. Date and time pickers are groups whose valu
 the current date, range or time. Radio options, like list rows, keep the option
 label as the name and its details as the description.
 
+The visible error is a `Text` node with polite live updates, so a screen reader
+says it when it appears or changes and stays silent when it clears. For an `Input`
+with an `error` that node is a child of the text box. There is no such text when
+the control, anything inside it or anything around it is marked sensitive. The
+error of a masked control is announced.
+
+A host gets the same message twice: as the live text and as the description of
+the control. `live` does not depend on focus. If the screen reader itself speaks
+a changed description of what has focus, the host should drop one of the two.
+
 A [tooltip](widgets/overlays.md#tooltip) describes the control it covers, open or
 closed, after any validation error. Rich content contributes its text and image
 alt text, up to about 2,000 bytes. Set `semantic_name` on the content to supply
@@ -378,10 +388,12 @@ goes to the lines above. `first_line` and `line_count` place the lines in the
 whole document. The limits apply per node, not to the number of nodes.
 
 A sensitive control, and everything inside a sensitive container, is written
-without its value, range, text, description or table IDs. A masked control keeps
+without its value, range, text, description or table IDs. An error that describes
+a group with a sensitive control inside is left out too. A masked control keeps
 only its description, such as “Wrong password”, because mask characters give away
-the length of the secret. `invalid` and the other states stay. Text of documents and terminals is written unless it is marked, so
-use `sensitive_value(true)` on a pane that can show secrets.
+the length of the secret. `invalid` and the other states stay. Text of documents
+and terminals is written unless it is marked, so use `sensitive_value(true)` on a
+pane that can show secrets.
 
 New keys can appear without a new schema number, so ignore unknown ones. The number
 changes when an existing key goes away or changes its meaning. Version 2 added the

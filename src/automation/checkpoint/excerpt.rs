@@ -2,6 +2,7 @@
 //! neither can leak or outgrow the other.
 
 use crate::ItemId;
+use crate::automation::semantic::is_sensitive;
 use crate::automation::{
     SemanticNode, SemanticRange, SemanticTable, SemanticText, SemanticTextLine, ValueSensitivity,
 };
@@ -42,7 +43,7 @@ impl<'a> Excerpt<'a> {
     /// `sensitive` tells whether an ancestor is marked sensitive.
     pub(super) fn new(node: &'a SemanticNode, sensitive: bool) -> Self {
         let sensitivity = node.value.as_ref().map(|value| value.sensitivity);
-        let sensitive = sensitive || sensitivity == Some(ValueSensitivity::Sensitive);
+        let sensitive = sensitive || is_sensitive(node);
         // The tree keeps mask characters for screen readers. In a file they give away the length
         // of the secret.
         let private = sensitive
@@ -59,10 +60,13 @@ impl<'a> Excerpt<'a> {
             Some(kept)
         };
         let name = limit("name", node.name.as_deref());
-        let description = limit(
-            "description",
-            node.description.as_deref().filter(|_| !sensitive),
-        );
+        // An error around several controls can quote the sensitive one.
+        let quotes = || node.invalid && node.descendants().any(is_sensitive);
+        let description = node
+            .description
+            .as_deref()
+            .filter(|_| !sensitive && !quotes());
+        let description = limit("description", description);
         let value = node.value.as_ref().and_then(|value| value.text.as_deref());
         let value = limit("value", value);
         let text = node.text.as_ref().filter(|_| !private).map(|text| {
