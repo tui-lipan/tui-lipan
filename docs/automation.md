@@ -103,9 +103,12 @@ number input stays a `TextBox`.
 
 A [field](widgets/input.md#field) names its control and passes on its error as
 `invalid` with a description. Both reach a single control inside a wrapper, such as
-a memo, theme provider or component. Date and time pickers are groups whose value is
-the current date, range or time. Radio options, like list rows, keep the option
-label as the name and its details as the description.
+a memo, theme provider or component. The `Group` around the label, control and
+error then has no name, so a reader says the label once. The group keeps the
+label when the control has another name or holds several controls. Date and time
+pickers are groups whose value is the current date, range or time. Radio options,
+like list rows, keep the option label as the name and its details as the
+description.
 
 The visible error is a `Text` node with polite live updates, so a screen reader
 says it when it appears or changes and stays silent when it clears. For an `Input`

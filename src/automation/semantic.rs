@@ -965,6 +965,12 @@ fn relate_field_parts(
         node.children.iter().position(|child| child.id == id)
     };
     let control = position(node, parts.control);
+    if field.semantic_name.is_none()
+        && let Some(control) = control
+        && one_control_named(tree, &node.children[control], node.name.as_deref())
+    {
+        node.name = None;
+    }
     let Some(error) = parts.error.and_then(|part| position(node, part)) else {
         return;
     };
@@ -983,6 +989,23 @@ fn relate_field_parts(
             node.children[error].live = SemanticLive::Off;
         }
     }
+}
+
+/// Whether a node is, or only lays out, one control with this name. A group of several controls,
+/// such as a date picker, is not one.
+fn one_control_named(tree: &NodeTree, mut node: &SemanticNode, name: Option<&str>) -> bool {
+    while wraps_one_control(tree, node) {
+        node = &node.children[0];
+    }
+    let groups = matches!(
+        node.role,
+        SemanticRole::Group | SemanticRole::RadioGroup | SemanticRole::Generic
+    );
+    // A group can stand in for a control inside it, which does not make it one.
+    let own = |id: &NodeId| tree.is_valid(*id) && realized_semantic_id(*id) == node.id;
+    let runtime = node.runtime_node.filter(own);
+    let interactive = runtime.is_some_and(|id| takes_input(tree.node(id)));
+    node.name.as_deref() == name && (!groups || interactive)
 }
 
 /// Whether a node or anything inside it is marked sensitive, shown to readers or not.

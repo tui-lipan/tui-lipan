@@ -296,7 +296,7 @@ impl From<Field> for Element {
         }
         let group = Element::from(stack)
             .semantic_role(SemanticRole::Group)
-            .semantic_name(name);
+            .semantic_default_name(name);
         if !has_control {
             return group;
         }

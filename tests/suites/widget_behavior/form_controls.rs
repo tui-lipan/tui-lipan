@@ -617,6 +617,57 @@ fn field_label_and_error_reach_a_control_inside_a_wrapper() {
     );
 }
 
+#[test]
+fn a_field_group_has_the_label_unless_one_control_takes_it() {
+    let town = || Select::new().options(["Paris"]).selected(Some(0));
+    let card = HStack::new().child(Input::new("a")).child(Input::new("b"));
+    let component =
+        |view: fn() -> Element| tui_lipan::child(move || tui_lipan::Mockup::new(view), ());
+    let field = |control: Element| Element::from(Field::new("Label").child(control));
+    let named = Element::from(town()).semantic_name("Town");
+    let combo = ComboBox::new().choices([Choice::new("a", "Paris")]);
+    for (field, name) in [
+        (field(Input::new("a").into()), None),
+        (field(town().into()), None),
+        (field(combo.into()), None),
+        (field(Frame::new().child(town()).into()), None),
+        (
+            field(ThemeProvider::new(Theme::default()).child(town()).into()),
+            None,
+        ),
+        (field(Memo::new(1).build(town)), None),
+        (field(component(|| Input::new("a").into())), None),
+        (field(town().into()).semantic_name("Trip"), Some("Trip")),
+        // The control goes by another name.
+        (field(named.clone()), Some("Label")),
+        (
+            field(Memo::new(1).build(move || named.clone())),
+            Some("Label"),
+        ),
+        // Several controls share the label.
+        (field(card.into()), Some("Label")),
+        (
+            field(Radio::choices([Choice::new("a", "Paris"), Choice::new("b", "Rome")]).into()),
+            Some("Label"),
+        ),
+        (field(TimePicker::new().into()), Some("Label")),
+        (field(component(|| TimePicker::new().into())), Some("Label")),
+    ] {
+        let view = field.automation_id("field");
+        let app = AutomationSession::new(
+            tui_lipan::Mockup::new(move || view.clone()),
+            AutomationOptions::default().viewport(40, 16),
+        )
+        .unwrap();
+        let group = app.discover(&Selector::id("field"));
+        assert_eq!(group[0].role, SemanticRole::Group);
+        assert_eq!(group[0].name.as_deref(), name, "{group:?}");
+        // The label is never lost.
+        let label = Selector::text_contains("Label");
+        assert!(name == Some("Trip") || app.discover(&label).len() > 1);
+    }
+}
+
 /// What an update announces: live texts that are new, renamed or were not live before.
 fn announced(old: &SemanticTree, new: &SemanticTree) -> Vec<String> {
     let known = |node: &SemanticNode| {
