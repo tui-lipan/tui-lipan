@@ -8,8 +8,9 @@ use tui_lipan::host::{
 use tui_lipan::prelude::*;
 use tui_lipan::{
     AutomationOptions, AutomationSession, AutomationStep, CalendarLocale, DateRangeEvent,
-    FormState, Key, NumberInputEvent, NumberInputState, Selector, SemanticAction, SemanticNode,
-    SemanticRole, StringValidator, TestBackend, TimeOfDay, ValidationError, Validator, Weekday,
+    FormState, Key, NumberInputEvent, NumberInputState, Selector, SemanticAction, SemanticLive,
+    SemanticNode, SemanticRole, SemanticTree, StringValidator, TestBackend, TimeOfDay,
+    ValidationError, Validator, Weekday,
 };
 
 fn failure(message: &'static str) -> ValidationError {
@@ -614,6 +615,165 @@ fn field_label_and_error_reach_a_control_inside_a_wrapper() {
         )),
         (SemanticRole::TextBox, "Label".to_owned())
     );
+}
+
+#[test]
+fn a_field_group_has_the_label_unless_one_control_takes_it() {
+    let town = || Select::new().options(["Paris"]).selected(Some(0));
+    let card = HStack::new().child(Input::new("a")).child(Input::new("b"));
+    let component =
+        |view: fn() -> Element| tui_lipan::child(move || tui_lipan::Mockup::new(view), ());
+    let field = |control: Element| Element::from(Field::new("Label").child(control));
+    let named = Element::from(town()).semantic_name("Town");
+    let combo = ComboBox::new().choices([Choice::new("a", "Paris")]);
+    for (field, name) in [
+        (field(Input::new("a").into()), None),
+        (field(town().into()), None),
+        (field(combo.into()), None),
+        (field(Frame::new().child(town()).into()), None),
+        (
+            field(ThemeProvider::new(Theme::default()).child(town()).into()),
+            None,
+        ),
+        (field(Memo::new(1).build(town)), None),
+        (field(component(|| Input::new("a").into())), None),
+        (field(town().into()).semantic_name("Trip"), Some("Trip")),
+        // The control goes by another name.
+        (field(named.clone()), Some("Label")),
+        (
+            field(Memo::new(1).build(move || named.clone())),
+            Some("Label"),
+        ),
+        // Several controls share the label.
+        (field(card.into()), Some("Label")),
+        (
+            field(Radio::choices([Choice::new("a", "Paris"), Choice::new("b", "Rome")]).into()),
+            Some("Label"),
+        ),
+        (field(TimePicker::new().into()), Some("Label")),
+        (field(component(|| TimePicker::new().into())), Some("Label")),
+    ] {
+        let view = field.automation_id("field");
+        let app = AutomationSession::new(
+            tui_lipan::Mockup::new(move || view.clone()),
+            AutomationOptions::default().viewport(40, 16),
+        )
+        .unwrap();
+        let group = app.discover(&Selector::id("field"));
+        assert_eq!(group[0].role, SemanticRole::Group);
+        assert_eq!(group[0].name.as_deref(), name, "{group:?}");
+        // The label is never lost.
+        let label = Selector::text_contains("Label");
+        assert!(name == Some("Trip") || app.discover(&label).len() > 1);
+    }
+}
+
+/// What an update announces: live texts that are new, renamed or were not live before.
+fn announced(old: &SemanticTree, new: &SemanticTree) -> Vec<String> {
+    let known = |node: &SemanticNode| {
+        let old = old.node(node.id);
+        old.is_some_and(|old| old.name == node.name && old.live == node.live)
+    };
+    let live = new.nodes().filter(|node| node.live != SemanticLive::Off);
+    live.filter(|node| !known(node))
+        .filter_map(|node| node.name.clone())
+        .collect()
+}
+
+/// Rebuilds its view around the current error. F1 clears it and other function keys set one.
+struct Rejecting(fn(Option<&'static str>) -> Element);
+
+impl Component for Rejecting {
+    type Message = ();
+    type Properties = ();
+    type State = Option<&'static str>;
+
+    fn create_state(&self, _: &()) -> Self::State {
+        None
+    }
+    fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+        ctx.state = match key.code {
+            KeyCode::F(1) => None,
+            KeyCode::F(2) => Some("Required"),
+            KeyCode::F(3) => Some("Too short"),
+            _ => return KeyUpdate::unhandled(Update::none()),
+        };
+        KeyUpdate::handled(Update::render())
+    }
+    fn update(&mut self, (): (), _: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let save = Button::new("Save").on_click(Callback::new(|_| {}));
+        VStack::new()
+            .child((self.0)(ctx.state))
+            .child(save.automation_id("save"))
+            .into()
+    }
+}
+
+#[test]
+fn an_error_is_announced_once_when_it_appears_or_changes() {
+    fn input() -> Input {
+        Input::new("a").on_change(Callback::new(|_| {}))
+    }
+    fn field(error: Option<&'static str>, control: impl Into<Element>) -> Element {
+        Field::new("Label").error(error).child(control).into()
+    }
+    let views: [fn(Option<&'static str>) -> Element; 6] = [
+        |error| input().error(error).into(),
+        |error| field(error, input()),
+        |error| {
+            let field = Field::new("Label").error(error).reserve_error_row(true);
+            field.child(input()).help(Text::new("Help")).into()
+        },
+        // The field and the input inside the frame both show the error.
+        |error| field(error, Frame::new().child(input().error(error))),
+        |error| field(error, Select::new().options(["Paris"]).selected(Some(0))),
+        // The buttons inside take the focus.
+        |error| field(error, TimePicker::new().on_change(Callback::new(|_| {}))),
+    ];
+    for (index, view) in views.into_iter().enumerate() {
+        let options = AutomationOptions::default().viewport(40, 12);
+        let mut app = AutomationSession::new(Rejecting(view), options).unwrap();
+        let mut run = |script: &str| {
+            let before = app.snapshot().semantics.clone();
+            app.execute_script(script).unwrap();
+            let after = &app.snapshot().semantics;
+            let described = after.nodes().filter_map(|node| node.description.clone());
+            let on_save = after.nodes().any(|node| {
+                node.focused
+                    && node
+                        .automation_id
+                        .as_ref()
+                        .is_some_and(|id| id.as_ref() == "save")
+            });
+            let described = described.collect::<Vec<_>>();
+            (announced(&before, after), described, on_save)
+        };
+        for in_control in [false, true] {
+            assert!(run("focus:#save").2);
+            if in_control {
+                assert!(!run("key:shift+tab").2);
+            }
+            for (step, says, error) in [
+                ("key:f2", Some("Required"), Some("Required")),
+                ("key:f2", None, Some("Required")),
+                ("key:f3", Some("Too short"), Some("Too short")),
+                ("key:f1", None, None),
+                ("key:f2", Some("Required"), Some("Required")),
+                // Moving the focus does not repeat it.
+                ("focus:#save", None, Some("Required")),
+                ("key:shift+tab", None, Some("Required")),
+                ("key:f1", None, None),
+            ] {
+                let expected = [says, error].map(|text| text.into_iter().collect::<Vec<_>>());
+                let (said, described, _) = run(step);
+                let context = format!("view {index}, focus inside: {in_control}, {step}");
+                assert_eq!([said, described], expected, "{context}");
+            }
+        }
+    }
 }
 
 /// A town picker with a choice and an open popup.

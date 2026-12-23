@@ -121,6 +121,30 @@ fn a_checkpoint_withholds_what_is_sensitive_or_masked() {
         let error = by(&root, "role", "text_box")["description"].as_str();
         let shown = private.contains(&"***").then_some("Wrong password");
         assert_eq!(error, shown);
+        // It is announced from there, too.
+        let live = find(&root, &|node| node["live"] == "polite");
+        assert_eq!(live.and_then(|node| node["name"].as_str()), shown);
+    }
+}
+
+#[test]
+fn a_checkpoint_withholds_an_error_about_a_sensitive_control() {
+    let secret = || Element::from(Input::new("a")).sensitive_value(true);
+    let town = Select::new().options(["Paris"]).selected(Some(0));
+    for control in [
+        secret(),
+        Element::from(town).sensitive_value(true),
+        Frame::new().child(secret()).into(),
+        HStack::new()
+            .child(secret())
+            .child(Button::new("Show"))
+            .into(),
+    ] {
+        let field = Field::new("Code").error(Some("hunter2 is taken"));
+        let (markdown, root) = checkpoint(field.child(control));
+        assert!(!markdown.contains("hunter2"), "{markdown}");
+        assert!(!root.to_string().contains("hunter2"), "{root}");
+        assert!(find(&root, &|node| node["invalid"] == true).is_some());
     }
 }
 

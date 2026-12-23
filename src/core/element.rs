@@ -92,6 +92,15 @@ pub(crate) struct SemanticDetail {
     pub(crate) description: Option<Arc<str>>,
     pub(crate) invalid: bool,
     pub(crate) range: Option<crate::automation::SemanticRange>,
+    pub(crate) field: Option<FieldParts>,
+}
+
+/// Child positions of a form field that the semantic tree relates to each other.
+#[derive(Clone, Copy)]
+pub(crate) struct FieldParts {
+    pub(crate) control: usize,
+    /// The error text, unless the control paints the error itself.
+    pub(crate) error: Option<usize>,
 }
 
 impl SemanticDetail {
@@ -104,6 +113,7 @@ impl SemanticDetail {
             description: pick(&self.description, &inner.description),
             invalid: self.invalid || inner.invalid,
             range: self.range.or(inner.range),
+            field: self.field.or(inner.field),
         }
     }
 }
@@ -263,6 +273,10 @@ impl Element {
     /// Mark a text field as numeric.
     pub(crate) fn semantic_range(self, range: crate::automation::SemanticRange) -> Self {
         self.with_semantic_detail(|detail| detail.range = Some(range))
+    }
+
+    pub(crate) fn semantic_field(self, parts: FieldParts) -> Self {
+        self.with_semantic_detail(|detail| detail.field = Some(parts))
     }
 
     /// Report a rejected value and describe why.

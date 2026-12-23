@@ -2,7 +2,7 @@
 mod state;
 pub use state::{FormState, ValidationTicket};
 
-use crate::core::element::ElementKind;
+use crate::core::element::{ElementKind, FieldParts};
 use crate::{Element, Key, Length, Padding, SemanticLive, SemanticRole, Span, Style, Text, VStack};
 use std::sync::Arc;
 
@@ -249,6 +249,7 @@ impl From<Field> for Element {
             text.into()
         });
         let mut stack = field.stack.child(label);
+        let has_control = field.control.is_some();
         let mut native_error = false;
         if let Some(mut control) = field.control {
             if let Some(key) = field.key {
@@ -272,11 +273,17 @@ impl From<Field> for Element {
             }
             stack = stack.child(control);
         }
+        let error_text = !native_error && field.error.as_ref().is_some_and(|e| !e.is_empty());
         if !native_error && (field.reserve || field.error.is_some()) {
             let message = Text::new(field.error.unwrap_or_default())
                 .height(Length::Px(1))
                 .style(field.error_style.unwrap_or_else(|| Style::new().bold()));
-            stack = stack.child(Element::from(message).semantic_live(SemanticLive::Polite));
+            let mut message = Element::from(message).semantic_live(SemanticLive::Polite);
+            if !error_text {
+                // An empty row only holds the space.
+                message = message.semantic_hidden();
+            }
+            stack = stack.child(message);
         }
         if let Some(help) = field.help {
             stack = stack.child(help);
@@ -287,8 +294,15 @@ impl From<Field> for Element {
                 .unwrap_or_else(|| Text::new("Checking…").into());
             stack = stack.child(indicator.semantic_live(SemanticLive::Polite));
         }
-        Element::from(stack)
+        let group = Element::from(stack)
             .semantic_role(SemanticRole::Group)
-            .semantic_name(name)
+            .semantic_default_name(name);
+        if !has_control {
+            return group;
+        }
+        group.semantic_field(FieldParts {
+            control: 1,
+            error: error_text.then_some(2),
+        })
     }
 }
