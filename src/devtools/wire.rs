@@ -20,7 +20,7 @@ pub(crate) fn inspection(
     covered_by: Option<&str>,
     focus: &[String],
 ) -> Vec<u8> {
-    json!({
+    let mut reply = json!({
         "widget": found.widget(),
         "path": found.path[..=found.depth],
         "automation_id": found.automation_id,
@@ -34,9 +34,18 @@ pub(crate) fn inspection(
             "beneath": overlay.beneath,
         })),
         "focus": focus,
-    })
-    .to_string()
-    .into_bytes()
+    });
+    if let Some(source) = &found.source {
+        reply["source"] = json!({
+            "file": source.file,
+            "line": source.line,
+            "column": source.column,
+        });
+        if let Some(component) = &source.component {
+            reply["source"]["component"] = json!(component);
+        }
+    }
+    reply.to_string().into_bytes()
 }
 
 /// `finished` says whether every command had answered.

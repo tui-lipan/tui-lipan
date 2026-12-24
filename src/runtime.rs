@@ -1084,6 +1084,9 @@ where
             self.ctx.begin_memo_dependency_capture();
             let root_element = {
                 crate::probe_bucket!(crate::alloc_probe::VIEW);
+                #[cfg(feature = "devtools")]
+                let _owner =
+                    crate::devtools::source::ViewOwner::enter(Some(self.root_component_name()));
                 self.component.view(&self.ctx)
             };
             self.root_memo_deps = self.ctx.finish_memo_dependency_capture();
@@ -1309,6 +1312,9 @@ where
             self.ctx.begin_memo_dependency_capture();
             let element = {
                 crate::probe_bucket!(crate::alloc_probe::VIEW);
+                #[cfg(feature = "devtools")]
+                let _owner =
+                    crate::devtools::source::ViewOwner::enter(Some(self.root_component_name()));
                 self.component.view(&self.ctx)
             };
             self.root_memo_deps = self.ctx.finish_memo_dependency_capture();

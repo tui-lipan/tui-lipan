@@ -173,6 +173,8 @@ impl<C: Component> ErasedComponent for Mounted<C> {
     fn view(&self) -> Element {
         // Animation GC keeps a scope's entries unless its view ran and stopped asking for them.
         self.ctx.note_view_for_animations();
+        #[cfg(feature = "devtools")]
+        let _owner = crate::devtools::source::ViewOwner::enter(Some(std::any::type_name::<C>()));
         self.component.view(&self.ctx)
     }
 

@@ -1,5 +1,5 @@
 use proc_macro2::{Span, TokenStream as TokenStream2};
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Expr, Ident, Result};
 
@@ -140,7 +140,9 @@ fn finish_node(
 
     let mut chain = quote! { ::core::convert::Into::<#lipan::Element>::into(#node) };
     for (name, expr) in constraints {
-        chain = quote! { #chain.#name(#expr) };
+        // The call is where the property is written, not where the macro is.
+        let call = quote_spanned! { name.span()=> .#name(#expr) };
+        chain = quote! { #chain #call };
     }
 
     if let Some((ident, expr)) = key {

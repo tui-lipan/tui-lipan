@@ -4,8 +4,11 @@ use std::sync::Arc;
 ///
 /// Unlike [`crate::Key`], an automation ID is global to one realized semantic
 /// tree. The session rejects duplicate IDs in every build.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct AutomationId(Arc<str>);
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AutomationId(
+    Arc<str>,
+    #[cfg(feature = "devtools")] crate::devtools::source::CallSite,
+);
 
 impl AutomationId {
     /// Maximum encoded ID length accepted by scripts and transports.
@@ -25,7 +28,25 @@ impl AutomationId {
     pub fn try_new(value: impl Into<Arc<str>>) -> Result<Self, AutomationIdError> {
         let value = value.into();
         validate(value.as_ref())?;
-        Ok(Self(value))
+        Ok(Self(
+            value,
+            #[cfg(feature = "devtools")]
+            Default::default(),
+        ))
+    }
+
+    /// Remember who called the public builder that gave this ID to an element.
+    #[cfg(feature = "devtools")]
+    #[track_caller]
+    pub(crate) fn assigned_here(mut self) -> Self {
+        self.1 = crate::devtools::source::CallSite::here();
+        self
+    }
+
+    /// Where the app gave this ID to an element.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn source(&self) -> Option<crate::devtools::source::Source> {
+        self.1.resolve()
     }
 }
 
@@ -93,6 +114,13 @@ impl From<Arc<str>> for AutomationId {
 impl AsRef<str> for AutomationId {
     fn as_ref(&self) -> &str {
         &self.0
+    }
+}
+
+// Only an explicit `inspect` tells where an ID was assigned.
+impl std::fmt::Debug for AutomationId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("AutomationId").field(&self.0).finish()
     }
 }
 

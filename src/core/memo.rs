@@ -62,10 +62,18 @@ impl Memo {
         F: Fn() -> E + 'static,
         E: Into<Element>,
     {
+        // The builder runs after the view that made it.
+        #[cfg(feature = "devtools")]
+        let owner = crate::devtools::source::ViewOwner::current();
+        let build = move || {
+            #[cfg(feature = "devtools")]
+            let _owner = crate::devtools::source::ViewOwner::enter(owner);
+            builder().into()
+        };
         Element::new(ElementKind::Memo(MemoElement {
             deps_hash: self.deps_hash,
             call_site: self.call_site,
-            builder: Arc::new(move || builder().into()),
+            builder: Arc::new(build),
         }))
     }
 }

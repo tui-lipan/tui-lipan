@@ -679,6 +679,11 @@ text never appears: a plain character shows as `Character key`. The panel grows
 for a longer trace and keeps that height until you pick again or click its top
 border. With the tab closed nothing is recorded.
 
+With `devtools` compiled in, an automation ID also remembers the call that
+assigned it, which [`lipan debug`](debugger.md#find-the-code-of-a-control) reads.
+Each assignment stores a few pointers and formats nothing until the widget is
+inspected. Without the feature, none of this is compiled.
+
 For runtime spans and timing events, enable instrumentation and install a
 subscriber in the app binary:
 

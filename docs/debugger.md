@@ -67,7 +67,8 @@ A selector is `#id`, `@role`, `@role=Name`, `text~words` or `focused`.
 - `~` marks a changed control, `+` a new one and `-` one that is gone. Changes
   that the app made on its own since the previous step are listed separately.
 - `trace` needs `--features tui-lipan/devtools`. With it, `inspect` on a
-  control with an ID also names what covers or clips it.
+  control with an ID also names what covers or clips it, and
+  [where the code is](#find-the-code-of-a-control).
 - `png` needs `--features tui-lipan/ui-snapshot-png`.
 - `--viewport 120x40` sets the size. Otherwise the first size in the scenario
   applies, or 80×24. `lipan debug --help` lists the other options.
@@ -75,6 +76,27 @@ A selector is `#id`, `@role`, `@role=Name`, `text~words` or `focused`.
   `restart` runs the built executable again. After editing the code, start
   `lipan debug` again. Do not build the same target with other features
   meanwhile, because Cargo replaces the executable.
+
+## Find the code of a control
+
+Build the app with DevTools and `inspect` a control that has an automation ID.
+
+```text
+$ lipan debug --example todo --features tui-lipan/devtools
+lipan> inspect #draft
+  …
+    source  examples/todo.rs:185:33 in TodoApp
+```
+
+The place is the `.automation_id(…)` call, or the `automation_id:` property in
+`rsx!`. The component is the one whose `view` made that call, even if another
+component shows the control. For an ID set inside a helper function, the place
+is in the helper. Put `#[track_caller]` on the helper to get its caller instead.
+
+There is no `source` line when the call was not in a package of your Cargo
+workspace, and no component when it was not made while your component's `view`
+ran, such as in a callback that draws rows later. A control without an ID has
+no source either. Files are relative to the workspace.
 
 ## Save a reproduction
 
@@ -113,7 +135,7 @@ The first has the command `start` and the format `version` (1). The last is
 | `step`, `continue`, `act`, `trace`, `expect` | `steps`, those that just ran. For the file also `next` and `scenario_steps` |
 | `history` | `history`, the same steps with `dropped` |
 | `tree` | `viewport` and `nodes` in the [snapshot format](automation.md#snapshot-formats) |
-| `inspect` | `node`, its `parents` and `devtools` |
+| `inspect` | `node`, its `parents` and `devtools`, with an optional `source` of `file`, `line`, `column` and an optional `component` |
 | `save` | `path`, `saved_steps` and the step numbers in the file that are `failing`, `redacted`, `traced` or `screenshots` |
 
 A step has its number in `step`, its number in the file in `scenario_step`, and
