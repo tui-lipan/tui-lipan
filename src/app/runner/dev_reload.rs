@@ -78,6 +78,7 @@ impl Session {
             app.core.ctx.toast().push(crate::Toast::new(
                 "lipan dev build failed. Check the build log.",
             ));
+            app.core.ctx.request_full_repaint();
         }
         if !self.dir.join("reload").is_file() {
             return false;
@@ -95,6 +96,7 @@ impl Session {
                     .ctx
                     .toast()
                     .push(crate::Toast::new(format!("Reload skipped. {err}")));
+                app.core.ctx.request_full_repaint();
                 false
             }
         }

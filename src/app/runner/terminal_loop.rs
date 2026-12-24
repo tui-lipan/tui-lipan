@@ -507,11 +507,6 @@ impl<C: Component> AppRunner<C> {
             // Initial render.
             self.render(&mut terminal)?;
 
-            #[cfg(feature = "dev-reload")]
-            if let Some(session) = &reload {
-                session.ready()?;
-            }
-
             // Held only for its Drop, which unlinks the socket when run() ends.
             #[cfg(unix)]
             let mut _control_guard = None;
@@ -542,6 +537,11 @@ impl<C: Component> AppRunner<C> {
                         );
                     }
                 }
+            }
+
+            #[cfg(feature = "dev-reload")]
+            if let Some(session) = &reload {
+                session.ready()?;
             }
 
             #[cfg(feature = "terminal")]
