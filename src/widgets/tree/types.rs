@@ -145,37 +145,6 @@ pub(crate) fn tree_action_from_key(key: &KeyEvent, keymap: TreeKeymap) -> Option
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn key(code: KeyCode, mods: KeyMods) -> KeyEvent {
-        KeyEvent::new(code, mods)
-    }
-
-    #[test]
-    fn tree_navigation_ignores_modified_keys() {
-        let keymap = TreeKeymap::DEFAULT;
-        assert_eq!(
-            tree_action_from_key(&key(KeyCode::Left, KeyMods::NONE), keymap),
-            Some(TreeAction::Collapse)
-        );
-        assert_eq!(
-            tree_action_from_key(
-                &key(
-                    KeyCode::Left,
-                    KeyMods {
-                        ctrl: true,
-                        ..KeyMods::NONE
-                    }
-                ),
-                keymap
-            ),
-            None
-        );
-    }
-}
-
 /// Pointer entering or leaving a tree row, including non-selectable rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -600,4 +569,35 @@ pub(crate) struct TreeProps {
     pub unselected_symbol: Option<Arc<str>>,
     pub key_interceptor: Option<KeyHandler>,
     pub indent_guide_start_depth: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: KeyCode, mods: KeyMods) -> KeyEvent {
+        KeyEvent::new(code, mods)
+    }
+
+    #[test]
+    fn tree_navigation_ignores_modified_keys() {
+        let keymap = TreeKeymap::DEFAULT;
+        assert_eq!(
+            tree_action_from_key(&key(KeyCode::Left, KeyMods::NONE), keymap),
+            Some(TreeAction::Collapse)
+        );
+        assert_eq!(
+            tree_action_from_key(
+                &key(
+                    KeyCode::Left,
+                    KeyMods {
+                        ctrl: true,
+                        ..KeyMods::NONE
+                    }
+                ),
+                keymap
+            ),
+            None
+        );
+    }
 }
