@@ -10,6 +10,10 @@ description: >-
 
 ## Start with the target version
 
+For a new project, use `lipan new --agent <directory>` when available.
+Read the generated `AGENTS.md` and check the starter before replacing it.
+For an existing app, keep its setup.
+
 Check the workspace's `Cargo.toml`, resolved version, enabled features and nearest
 screen. Reuse its theme, wrappers, imports and validation workflow. Prefer the
 workspace's source and matching docs when they differ from this skill.

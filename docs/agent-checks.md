@@ -23,10 +23,13 @@ to compare widths. In an app repo use your own Cargo command.
 
 ## Check the counter on Unix
 
-Check that `lipan --help` lists `verify`. In the starter's `view`, append `.automation_id("count")` to the count text
-and `.automation_id("add")` to the button after `.on_click(...)`. Give each
-target a unique [automation ID](automation.md#identity). Keep `.key(...)`
-for reconciliation and focus.
+Check that `lipan --help` lists `verify`. With `lipan new --agent`, the IDs
+and scenario are ready. Skip to [Run the check](#run-the-check).
+
+For a plain starter, check the [automation IDs](automation.md#identity) in
+`view`. Older starters may need `.automation_id("count")` on the count text
+and `.automation_id("add")` on the button after `.on_click(...)`.
+Keep `.key(...)` for reconciliation and focus.
 
 Create `scenarios/` in the app and save this as `scenarios/add.yaml`.
 
@@ -38,6 +41,8 @@ steps:
   - act: 'focus:#add; key:Enter'
   - expect: { id: count, text_contains: "Count 1" }
 ```
+
+## Run the check
 
 Run `lipan verify --scenario scenarios/add.yaml --json`. A passing check exits
 zero and reports `ok: true` for both viewports. On failure, read the

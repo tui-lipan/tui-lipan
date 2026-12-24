@@ -10,13 +10,16 @@ with the CLI. Run these commands in a directory you own.
 
 ```sh
 cargo install lipan-cli
-lipan new counter
+lipan new --agent counter
 cd counter
 lipan check
 ```
 
-Follow [Check the starter app](agent-checks.md) to see the first frame and
-test that button headlessly. No MCP setup or framework checkout is needed.
+The agent starter includes project instructions, automation IDs and a
+two-size scenario. Run `cargo test` or, on Unix,
+`lipan verify --scenario scenarios/add.yaml --json`.
+[Check the starter app](agent-checks.md) also covers a plain `lipan new`
+project and older CLIs without `--agent`.
 
 For existing apps, check `cargo tree -p tui-lipan --depth 0`, enabled
 features and `lipan --help`. Match the nearest screen and the version in

@@ -12,7 +12,8 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::{env, fs};
 
-const HELP: &str = "lipan new <directory>    Create a counter app in a new directory
+const HELP: &str =
+    "lipan new [--agent] DIR  Create a counter, optionally with agent guidance and a scenario
 lipan dev [options]      Rebuild on save, keeping compatible app state
 lipan verify [options]   Check a YAML or JSON scenario headlessly (Unix)
 lipan record [options]   Record a native interaction scenario
@@ -29,7 +30,7 @@ fn main() -> ExitCode {
             return verify::run(cmd == "record", rest);
         }
         [cmd, rest @ ..] if cmd == "dev" => dev::run(rest.to_vec()),
-        [cmd, dir] if cmd == "new" => scaffold(Path::new(dir)),
+        [cmd, rest @ ..] if cmd == "new" => new_app(rest),
         [cmd] if cmd == "playground" => playground::run().map_err(io::Error::other),
         [cmd] if cmd == "doctor" => doctor(),
         [cmd] if cmd == "check" || cmd == "run" => {
@@ -67,7 +68,25 @@ const DEPENDENCY: &str = r#"
 tui-lipan = "0.60"
 "#;
 
-fn scaffold(dir: &Path) -> io::Result<()> {
+fn new_app(args: &[std::ffi::OsString]) -> io::Result<()> {
+    const USAGE: &str = "lipan new [--agent] <directory>\n\nCreate a counter in a new directory. Add --agent for AGENTS.md and scenarios/add.yaml.";
+    let (dir, agent) = match args {
+        [flag] if flag == "-h" || flag == "--help" => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        [dir] => (dir, false),
+        [flag, dir] if flag == "--agent" => (dir, true),
+        [dir, flag] if flag == "--agent" => (dir, true),
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE)),
+    };
+    if dir.is_empty() || dir.as_encoded_bytes().starts_with(b"-") {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE));
+    }
+    scaffold(Path::new(dir), agent)
+}
+
+fn scaffold(dir: &Path, agent: bool) -> io::Result<()> {
     // Let Cargo validate the package name and escape the manifest. Never
     // replace an existing tree. The template is compiled as a test module.
     let result = Command::new("cargo")
@@ -82,10 +101,23 @@ fn scaffold(dir: &Path) -> io::Result<()> {
     contents.push_str(DEPENDENCY.trim_start());
     fs::write(manifest, contents)?;
     fs::write(dir.join("src/main.rs"), include_str!("starter.rs"))?;
-    println!(
-        "Created {}. Run lipan run in the new directory.",
-        dir.display()
-    );
+    if agent {
+        fs::create_dir(dir.join("scenarios"))?;
+        fs::write(
+            dir.join("scenarios/add.yaml"),
+            include_str!("../templates/add.yaml"),
+        )?;
+        fs::write(dir.join("AGENTS.md"), include_str!("../templates/agent.md"))?;
+        println!(
+            "Created {} with AGENTS.md and scenarios/add.yaml. Run cargo test in the new directory.",
+            dir.display()
+        );
+    } else {
+        println!(
+            "Created {}. Run lipan run in the new directory.",
+            dir.display()
+        );
+    }
     Ok(())
 }
 
@@ -124,7 +156,9 @@ mod tests {
     fn new_app_preserves_existing_work() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("hello");
-        scaffold(&dir).unwrap();
+        new_app(&[dir.clone().into_os_string()]).unwrap();
+        assert!(!dir.join("AGENTS.md").exists());
+        assert!(!dir.join("scenarios").exists());
         assert!(
             fs::read_to_string(dir.join("Cargo.toml"))
                 .unwrap()
@@ -132,7 +166,30 @@ mod tests {
         );
         let main = dir.join("src/main.rs");
         fs::write(&main, "personal edits").unwrap();
-        assert!(scaffold(&dir).is_err());
+        assert!(scaffold(&dir, true).is_err());
         assert_eq!(fs::read_to_string(main).unwrap(), "personal edits");
+    }
+
+    #[test]
+    fn agent_starter_has_a_readable_scenario_and_preserves_local_instructions() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("my-counter");
+        let path = dir.clone().into_os_string();
+        new_app(&["--agent".into(), path.clone()]).unwrap();
+        let scenario = verify::scenario::Scenario::read(&dir.join("scenarios/add.yaml")).unwrap();
+        assert_eq!(scenario.viewports, ["80x24", "120x40"]);
+        let guide = dir.join("AGENTS.md");
+        assert!(
+            fs::read_to_string(&guide)
+                .unwrap()
+                .contains("scenarios/add.yaml")
+        );
+        fs::write(&guide, "local rules").unwrap();
+        assert!(new_app(&[path, "--agent".into()]).is_err());
+        assert_eq!(fs::read_to_string(guide).unwrap(), "local rules");
+
+        let bad = temp.path().join("123-invalid");
+        assert!(new_app(&[bad.clone().into_os_string(), "--agent".into()]).is_err());
+        assert!(!bad.exists());
     }
 }

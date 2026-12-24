@@ -1,0 +1,6 @@
+version: 1
+viewports: [80x24, 120x40]
+steps:
+  - expect: { id: count, text_contains: "Count 0" }
+  - act: 'focus:#add; key:Enter'
+  - expect: { id: count, text_contains: "Count 1" }

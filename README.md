@@ -201,9 +201,10 @@ Built something with tui-lipan? Open a PR adding it here, or say hello in
 
 ## Agents can see the TUI
 
-Start with the [agent workflow guide](docs/agents.md) to choose between the
-playground, headless checks, live verification and MCP. The [starter walkthrough](docs/agent-checks.md)
-checks a button at two sizes without a terminal.
+Run `lipan new --agent counter` for a project with app-specific instructions
+and a [counter scenario](docs/agent-checks.md) that checks a button at two
+sizes without a terminal. The [agent guide](docs/agents.md) covers the
+playground, headless checks, live verification and MCP.
 
 From the framework checkout, capture a Todo frame without editing the app.
 
