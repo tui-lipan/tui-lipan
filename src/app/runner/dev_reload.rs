@@ -21,6 +21,42 @@ struct Checkpoint {
     interaction: Value,
 }
 
+pub(super) struct Restore {
+    checkpoint: &'static str,
+    interaction: Option<Value>,
+    report: Option<PathBuf>,
+}
+
+impl Restore {
+    pub(super) fn finish<C: Component>(self, app: &mut AppRunner<C>) {
+        let interaction = self
+            .interaction
+            .map(|state| app.restore_reload_interaction(state))
+            .unwrap_or_default();
+        let (Some(path), Some(reload)) = (self.report, &app.core.components.reload) else {
+            return;
+        };
+        // A missing report must never prevent an otherwise healthy app from
+        // reaching ready. Only serialize the two aggregate summaries.
+        #[derive(Serialize)]
+        struct Report<'a, T> {
+            checkpoint: &'static str,
+            #[serde(flatten)]
+            components: &'a T,
+            #[serde(flatten)]
+            interaction: super::reload_interaction::InteractionReport,
+        }
+        let report = Report {
+            checkpoint: self.checkpoint,
+            components: &reload.report,
+            interaction,
+        };
+        if let Ok(file) = File::create_new(path) {
+            let _ = serde_json::to_writer(file, &report);
+        }
+    }
+}
+
 pub(super) struct Session {
     dir: PathBuf,
     next: Instant,
@@ -63,17 +99,28 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn restore<C: Component>(&self, app: &mut AppRunner<C>) -> Option<Value> {
-        let Some(checkpoint) = File::open(self.dir.join("restore"))
-            .ok()
-            .and_then(|file| read_checkpoint(file, std::any::type_name::<C>()))
-        else {
-            // Track component identities from the first mount, including memoized children.
-            app.core.restore_reload_state(Value::Null);
-            return None;
+    pub(super) fn restore<C: Component>(&self, app: &mut AppRunner<C>) -> Restore {
+        let state = File::open(self.dir.join("restore"))
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => "fresh",
+                _ => "invalid",
+            })
+            .and_then(|file| read_checkpoint(file, std::any::type_name::<C>()));
+        let (checkpoint, components, interaction) = match state {
+            Ok(state) => ("compatible", state.components, Some(state.interaction)),
+            Err(reason) => (reason, Value::Null, None),
         };
-        app.core.restore_reload_state(checkpoint.components);
-        Some(checkpoint.interaction)
+        // Track component identities from the first mount, including memoized children.
+        app.core.restore_reload_state(components);
+        Restore {
+            checkpoint,
+            interaction,
+            report: self
+                .dir
+                .join("report")
+                .is_file()
+                .then(|| self.dir.join("restore.json")),
+        }
     }
 
     pub(super) fn next_poll(&self) -> Duration {
@@ -136,19 +183,100 @@ impl Session {
     }
 }
 
-fn read_checkpoint(file: File, root: &str) -> Option<Checkpoint> {
+fn read_checkpoint(file: File, root: &str) -> Result<Checkpoint, &'static str> {
     let mut bytes = Vec::new();
-    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    file.take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "invalid")?;
     if bytes.len() as u64 > LIMIT {
-        return None;
+        return Err("invalid");
     }
-    let state: Checkpoint = serde_json::from_slice(&bytes).ok()?;
-    (state.root == root).then_some(state)
+    let state: Checkpoint = serde_json::from_slice(&bytes).map_err(|_| "invalid")?;
+    if state.root != root {
+        return Err("incompatible_root");
+    }
+    Ok(state)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_only_contains_outcomes_and_requires_supervisor_opt_in() {
+        use crate::{App, Context, Element, Rect, Update};
+
+        struct Editor;
+        impl Component for Editor {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                Element::default()
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session {
+            dir: dir.path().into(),
+            next: Instant::now(),
+        };
+        let launch = || {
+            let mut app = App::new().mount(Editor);
+            let restore = session.restore(&mut app);
+            app.mount(Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 6,
+            });
+            restore.finish(&mut app);
+        };
+        let path = dir.path().join("restore.json");
+        launch();
+        assert!(!path.exists());
+        File::create_new(dir.path().join("report")).unwrap();
+        let mut checkpoint = Checkpoint {
+            root: std::any::type_name::<Editor>().into(),
+            components: serde_json::json!({
+                "root_type": std::any::type_name::<Editor>(),
+                "root": "c2VjcmV0",
+                "children": { "secret-child": "c2VjcmV0" }
+            }),
+            interaction: serde_json::json!({
+                "focus": { "key": "secret-button", "widget": "Button" },
+                "scroll": { "secret-list": { "View": { "x": 0, "y": 2 } } }
+            }),
+        };
+        let run = |state: &Checkpoint| {
+            fs::write(
+                dir.path().join("restore"),
+                serde_json::to_vec(state).unwrap(),
+            )
+            .unwrap();
+            launch();
+            let bytes = fs::read_to_string(&path).unwrap();
+            assert!(!bytes.contains("secret") && !bytes.contains("c2VjcmV0"));
+            fs::remove_file(&path).unwrap();
+            serde_json::from_str::<Value>(&bytes).unwrap()
+        };
+        let report = run(&checkpoint);
+        assert_eq!(report["checkpoint"], "compatible");
+        assert_eq!(report["rejected"], 1);
+        assert_eq!(report["unmatched"], 1);
+        assert_eq!(report["focus"], "missing");
+        assert_eq!(report["scroll_missing"], 1);
+
+        checkpoint.root = "Other".into();
+        let report = run(&checkpoint);
+        assert_eq!(report["checkpoint"], "incompatible_root");
+        assert_eq!(report["fresh"], 1);
+        assert_eq!(report["focus"], "none");
+    }
 
     #[test]
     fn only_a_complete_checkpoint_for_the_same_app_can_restore_interaction() {
@@ -166,9 +294,9 @@ mod tests {
                 interaction: Value::from("toolbar"),
             })
             .unwrap();
-        assert!(read("Other").is_none());
+        assert_eq!(read("Other").err(), Some("incompatible_root"));
         assert_eq!(read("Editor").unwrap().interaction, "toolbar");
         fs::write(&path, b"{").unwrap();
-        assert!(read("Editor").is_none());
+        assert_eq!(read("Editor").err(), Some("invalid"));
     }
 }

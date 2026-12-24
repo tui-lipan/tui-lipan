@@ -68,7 +68,9 @@ pub(crate) trait ErasedComponent {
         None
     }
     #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
-    fn restore_reload_state(&mut self, _bytes: &[u8]) {}
+    fn restore_reload_state(&mut self, _bytes: &[u8]) -> bool {
+        false
+    }
     fn init(&mut self) -> Update;
     fn on_event(&mut self, event: ComponentEvent<'_>) -> Update;
     fn view(&self) -> Element;
@@ -156,8 +158,8 @@ impl<C: Component> ErasedComponent for Mounted<C> {
     }
 
     #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
-    fn restore_reload_state(&mut self, bytes: &[u8]) {
-        super::reload::restore(&mut self.component, &mut self.ctx, bytes);
+    fn restore_reload_state(&mut self, bytes: &[u8]) -> bool {
+        super::reload::restore(&mut self.component, &mut self.ctx, bytes)
     }
 
     fn init(&mut self) -> Update {

@@ -139,6 +139,13 @@ fn reload_matches_keys_and_types_before_init_and_expires_unused_state() {
         render(&mut new),
         ["7", "82", "22", "12", "32", "1", "1", "1"]
     );
+    // The memoized leaf, reordered siblings, moved modal and root restored.
+    // The removed and retyped children left two unmatched saved payloads.
+    let report = &new.components.reload.as_ref().unwrap().report;
+    assert_eq!(report.restored, 5);
+    assert_eq!(report.unmatched, 2);
+    assert_eq!(report.rejected, 1);
+    assert_eq!(report.fresh, 2);
     new.component.edited = false;
     assert_eq!(
         render(&mut new).last().unwrap(),
