@@ -32,7 +32,7 @@ across terminals, web, embedded hosts and headless tests.
 
 These ideas are open for discussion and carry no commitment.
 
-- In-process hot reload beyond [native rebuild and restore](docs/quick-start.md#reload-a-running-app), and a debugger that can replay input.
+- [In-process view reload](docs/design/in-process-hot-reload.md) beyond [native rebuild and restore](docs/quick-start.md#reload-a-running-app), and a debugger that can replay input.
 - Language server integration, React and Solid adapters, and a widget registry.
 - Reconnectable SSH sessions and richer audio, video and game tooling.
 - **Native app panes in Rozi Desktop.** Embed a [`HostedApp`](docs/hosting.md#driving-an-app)
