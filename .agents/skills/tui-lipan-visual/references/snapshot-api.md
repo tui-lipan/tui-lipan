@@ -289,7 +289,7 @@ clock, or omit it to drive a terminal session.
 | `keys` | Rendered automation IDs |
 | `snapshot` / `snapshot json` / `snapshot png` / `snapshot png-bitmap` | Snapshot bytes |
 | `act <script>` | Runs an action script |
-| `inspect <automation-id>` / `inspect <col>,<row>` | JSON: path, size, what clips or covers the widget. Start here when a click does nothing |
+| `inspect <automation-id>` / `inspect <col>,<row>` | JSON: path, size, what clips or covers the widget, and the automation ID's source location when available. Start here when a click does nothing |
 | `trace <script>` | JSON: where the script's last input went and the time each step took |
 | `highlight <automation-id>` / `highlight <col>,<row>` / `highlight clear` | Tint a widget for whoever is watching |
 | `cancel <request-id>` | Cancel an active request |
