@@ -32,7 +32,7 @@ pub(crate) struct Baselines {
     artifacts: Option<PathBuf>,
 }
 
-pub(super) struct Update {
+pub(crate) struct Update {
     staged: tempfile::TempPath,
     path: PathBuf,
     create: bool,
@@ -48,13 +48,16 @@ impl Baselines {
     }
 
     pub(crate) fn live(file: &Path, artifacts: &Path) -> Self {
-        Self {
-            artifacts: Some(artifacts.to_owned()),
-            ..Self::new(file, None, false)
-        }
+        Self::new(file, None, false).keep_in(artifacts)
     }
 
-    pub(super) fn check(
+    /// Put the images of failed checks in a directory that the caller removes.
+    pub(crate) fn keep_in(mut self, artifacts: &Path) -> Self {
+        self.artifacts = Some(artifacts.to_owned());
+        self
+    }
+
+    pub(crate) fn check(
         &self,
         app: &mut Session,
         id: &str,

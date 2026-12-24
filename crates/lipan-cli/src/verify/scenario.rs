@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::io::Read;
 use std::path::Path;
 
@@ -6,18 +6,49 @@ const MAX_BYTES: u64 = 1024 * 1024;
 
 pub(crate) struct Scenario {
     pub viewports: Vec<String>,
-    pub(super) steps: Vec<Step>,
+    pub(crate) steps: Vec<Step>,
 }
 
-pub(super) struct Step {
+#[derive(Clone)]
+pub(crate) struct Step {
     pub name: String,
     pub operation: Operation,
 }
 
-pub(super) enum Operation {
+#[derive(Clone)]
+pub(crate) enum Operation {
     Act(String),
     Expect(Value),
     Screenshot(String),
+}
+
+impl Step {
+    pub(crate) fn to_json(&self) -> Value {
+        let (label, content) = match &self.operation {
+            Operation::Act(script) => ("act", json!(script)),
+            Operation::Expect(expect) => ("expect", expect.clone()),
+            Operation::Screenshot(id) => ("screenshot", json!(id)),
+        };
+        let mut step = json!({label: content});
+        if self.name != label {
+            step["name"] = self.name.as_str().into();
+        }
+        step
+    }
+}
+
+/// Write steps as a file that [`Scenario::read`] accepts.
+pub(crate) fn render(viewport: &str, steps: &[Value]) -> Result<String, String> {
+    if steps.is_empty() {
+        return Err("no steps to save".into());
+    }
+    let scenario = json!({"version": 1, "viewport": viewport, "steps": steps});
+    let mut text = serde_json::to_string_pretty(&scenario).map_err(|e| e.to_string())?;
+    text.push('\n');
+    if text.len() as u64 > MAX_BYTES {
+        return Err("scenario exceeds 1 MiB".into());
+    }
+    Ok(text)
 }
 
 fn read_input(path: &Path) -> Result<String, String> {
@@ -58,16 +89,8 @@ impl Scenario {
             .any(|s| matches!(s.operation, Operation::Screenshot(_)))
     }
 
-    fn parse(input: &str) -> Result<Self, String> {
-        // Use the same duplicate-key policy for YAML and JSON. Source snippets
-        // in parser errors could disclose recorded input.
-        let options = serde_saphyr::options! { alias_limits: serde_saphyr::alias_limits! { max_total_replayed_events: 0 } };
-        let doc: Value = serde_saphyr::from_str_with_options(input, options).map_err(|e| {
-            let at = e.location().map_or_else(String::new, |p| {
-                format!(" at line {}, column {}", p.line(), p.column())
-            });
-            format!("invalid YAML or JSON{at}")
-        })?;
+    pub(crate) fn parse(input: &str) -> Result<Self, String> {
+        let doc = parse_yaml(input)?;
         let root = doc.as_object().ok_or("expected a scenario object")?;
         if doc["truncated"] == true {
             return Err("incomplete recording. Record a shorter session or review the saved steps and remove the truncated flag to replay only that portion".into());
@@ -116,13 +139,25 @@ impl Scenario {
     }
 }
 
+pub(crate) fn parse_yaml(input: &str) -> Result<Value, String> {
+    // Use the same duplicate-key policy for YAML and JSON. Source snippets
+    // in parser errors could disclose recorded input.
+    let options = serde_saphyr::options! { alias_limits: serde_saphyr::alias_limits! { max_total_replayed_events: 0 } };
+    serde_saphyr::from_str_with_options(input, options).map_err(|e| {
+        let at = e.location().map_or_else(String::new, |p| {
+            format!(" at line {}, column {}", p.line(), p.column())
+        });
+        format!("invalid YAML or JSON{at}")
+    })
+}
+
 fn viewport(value: &Value) -> Result<String, String> {
     let size = value.as_str().ok_or("expected a viewport like 80x24")?;
     check_size(size)?;
     Ok(size.into())
 }
 
-fn check_size(size: &str) -> Result<(), String> {
+pub(crate) fn check_size(size: &str) -> Result<(), String> {
     let (width, height) = size.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
     let dimension = |s: &str| s.parse::<u16>().unwrap_or_default();
     if !(1..=1024).contains(&dimension(width)) || !(1..=512).contains(&dimension(height)) {
@@ -131,7 +166,7 @@ fn check_size(size: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn step(value: &Value) -> Result<Step, String> {
+pub(crate) fn step(value: &Value) -> Result<Step, String> {
     let fields = value.as_object().ok_or("expected a step object")?;
     if fields.contains_key("redacted") {
         return Err("recording contains private or unsupported input. Replace this step with a safe action before replay".into());

@@ -67,7 +67,7 @@ fn rect(value: &Value) -> Option<Rect> {
     })
 }
 
-pub(super) fn check(snapshot: &Value, assertion: &Value) -> Result<(), String> {
+pub(crate) fn check(snapshot: &Value, assertion: &Value) -> Result<(), String> {
     if snapshot["schema"] != "tui-lipan.semantic/2" {
         return Err("expected a tui-lipan.semantic/2 snapshot".into());
     }

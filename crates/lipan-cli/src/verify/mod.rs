@@ -1,10 +1,10 @@
 //! Native recording and headless verification share one scenario format.
 #[cfg(unix)]
-mod assertions;
+pub(crate) mod assertions;
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod scenario;
 #[cfg(unix)]
-mod session;
+pub(crate) mod session;
 #[cfg(unix)]
 pub(crate) mod visual;
 
@@ -16,6 +16,8 @@ use serde_json::json;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::Stdio;
 use std::process::{Command, ExitCode};
 #[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,6 +51,16 @@ struct Options {
     update_baselines: bool,
     cargo: Vec<OsString>,
     app: Vec<OsString>,
+}
+
+pub(crate) fn enable_semantic_json(cargo: &mut Vec<OsString>) {
+    if !cargo.iter().any(|arg| {
+        arg.to_string_lossy()
+            .split([',', ' ', '='])
+            .any(|f| f.ends_with("/ui-snapshot-json"))
+    }) {
+        cargo.extend(["--features".into(), "tui-lipan/ui-snapshot-json".into()]);
+    }
 }
 
 impl Options {
@@ -96,13 +108,7 @@ impl Options {
             }
         }
         let file = file.ok_or_else(|| format!("missing {flag} PATH"))?;
-        if !cargo.iter().any(|arg| {
-            arg.to_string_lossy()
-                .split([',', ' ', '='])
-                .any(|f| f.ends_with("/ui-snapshot-json"))
-        }) {
-            cargo.extend(["--features".into(), "tui-lipan/ui-snapshot-json".into()]);
-        }
+        enable_semantic_json(&mut cargo);
         Ok(Self {
             file,
             #[cfg(unix)]
@@ -267,28 +273,30 @@ pub(crate) fn run_scenario(
             steps.push(entry);
             result
         };
-        let result = session::Session::start(exe, args, viewport, cancel).and_then(|mut app| {
-            for step in &scenario.steps {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("verification cancelled".into());
+        let result = session::Session::start(exe, args, viewport, cancel, Stdio::null()).and_then(
+            |mut app| {
+                for step in &scenario.steps {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("verification cancelled".into());
+                    }
+                    let mut visual = None;
+                    let outcome = match &step.operation {
+                        scenario::Operation::Act(script) => app.act(script),
+                        scenario::Operation::Expect(expect) => {
+                            app.snapshot().and_then(|ui| assertions::check(&ui, expect))
+                        }
+                        scenario::Operation::Screenshot(id) => {
+                            let (result, details) =
+                                baselines.check(&mut app, id, viewport, &mut updates);
+                            visual = Some(details);
+                            result
+                        }
+                    };
+                    report(&step.name, outcome, visual)?;
                 }
-                let mut visual = None;
-                let outcome = match &step.operation {
-                    scenario::Operation::Act(script) => app.act(script),
-                    scenario::Operation::Expect(expect) => {
-                        app.snapshot().and_then(|ui| assertions::check(&ui, expect))
-                    }
-                    scenario::Operation::Screenshot(id) => {
-                        let (result, details) =
-                            baselines.check(&mut app, id, viewport, &mut updates);
-                        visual = Some(details);
-                        result
-                    }
-                };
-                report(&step.name, outcome, visual)?;
-            }
-            app.finish()
-        });
+                app.finish()
+            },
+        );
         let ms = started.elapsed().as_millis();
         if !quiet {
             match &result {

@@ -8,14 +8,47 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-pub(super) struct Session {
+pub(crate) struct Session<'a> {
     child: App,
-    socket: BufReader<UnixStream>,
+    socket: BufReader<Socket<'a>>,
     sequence: u64,
+    hello: Value,
+}
+
+const REPLY_TIMEOUT: Duration = Duration::from_secs(6);
+
+// Poll in short reads so that an interrupt ends a wait on a busy app promptly.
+struct Socket<'a> {
+    stream: UnixStream,
+    cancel: &'a AtomicBool,
+    deadline: Instant,
+}
+
+impl Read for Socket<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            match self.stream.read(buf) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    if self.cancel.load(Ordering::Relaxed) || Instant::now() >= self.deadline {
+                        return Err(e);
+                    }
+                }
+                result => {
+                    self.deadline = Instant::now() + REPLY_TIMEOUT;
+                    return result;
+                }
+            }
+        }
+    }
 }
 
 // Install the cleanup guard before connecting. A missing socket, rejected hello,
@@ -33,7 +66,12 @@ impl Drop for App {
 }
 
 impl App {
-    fn spawn(executable: &Path, args: &[OsString], viewport: &str) -> io::Result<Self> {
+    fn spawn(
+        executable: &Path,
+        args: &[OsString],
+        viewport: &str,
+        stderr: Stdio,
+    ) -> io::Result<Self> {
         let dir = tempfile::Builder::new()
             .permissions(Permissions::from_mode(0o700))
             .tempdir()?;
@@ -80,7 +118,7 @@ impl App {
             .env("TUI_LIPAN_AUTOMATION_VIEWPORT", viewport)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(stderr)
             .spawn()?;
         Ok(Self { process, dir })
     }
@@ -99,9 +137,8 @@ impl App {
             }
             match UnixStream::connect(&path) {
                 Ok(socket) => {
-                    let timeout = Some(Duration::from_secs(6));
-                    socket.set_read_timeout(timeout)?;
-                    socket.set_write_timeout(timeout)?;
+                    socket.set_read_timeout(Some(Duration::from_millis(100)))?;
+                    socket.set_write_timeout(Some(REPLY_TIMEOUT))?;
                     return Ok(socket);
                 }
                 Err(e)
@@ -119,43 +156,73 @@ impl App {
     }
 }
 
-impl Session {
-    pub(super) fn start(
+impl<'a> Session<'a> {
+    pub(crate) fn start(
         executable: &Path,
         args: &[OsString],
         viewport: &str,
-        cancel: &AtomicBool,
+        cancel: &'a AtomicBool,
+        stderr: Stdio,
     ) -> Result<Self, String> {
-        let mut child = App::spawn(executable, args, viewport)
+        let mut child = App::spawn(executable, args, viewport, stderr)
             .map_err(|e| format!("could not launch headless app ({e})"))?;
-        let socket = child
+        let stream = child
             .connect(cancel)
             .map_err(|e| format!("could not connect to headless app ({e})"))?;
         let mut session = Self {
             child,
-            socket: BufReader::new(socket),
+            socket: BufReader::new(Socket {
+                stream,
+                cancel,
+                deadline: Instant::now() + REPLY_TIMEOUT,
+            }),
             sequence: 0,
+            hello: Value::Null,
         };
-        check_hello(&session.exchange("hello")?)?;
+        session.hello = check_hello(&session.exchange("hello")?)?;
         Ok(session)
     }
 
-    pub(super) fn act(&mut self, script: &str) -> Result<(), String> {
+    /// Whether the app was built with a control capability such as `png`.
+    pub(crate) fn supports(&self, capability: &str) -> bool {
+        self.hello[capability] == true
+    }
+
+    /// The exit status if the app has ended or ends within a second.
+    pub(crate) fn exited(&mut self) -> Option<ExitStatus> {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            match self.child.process.try_wait() {
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                status => return status.ok().flatten(),
+            }
+        }
+    }
+
+    pub(crate) fn act(&mut self, script: &str) -> Result<(), String> {
         if script.contains(['\n', '\r']) {
             return Err("use semicolons to separate actions within one step".into());
         }
         self.exchange(&format!("act {script}")).map(|_| ())
     }
 
-    pub(super) fn snapshot(&mut self) -> Result<Value, String> {
+    pub(crate) fn snapshot(&mut self) -> Result<Value, String> {
         serde_json::from_slice(&self.exchange("snapshot json")?)
             .map_err(|_| "invalid semantic JSON snapshot".into())
     }
 
-    pub(super) fn screenshot(&mut self) -> Result<Vec<u8>, String> {
+    pub(crate) fn screenshot(&mut self) -> Result<Vec<u8>, String> {
         self.exchange("snapshot png-bitmap").map_err(|error| {
             format!("{error}. Screenshots require tui-lipan with ui-snapshot-png and snapshot png-bitmap support")
         })
+    }
+
+    /// Run a DevTools query, which answers in JSON.
+    pub(crate) fn query(&mut self, command: &str) -> Result<Value, String> {
+        serde_json::from_slice(&self.exchange(command)?)
+            .map_err(|_| "invalid diagnostic reply".into())
     }
 
     fn send(&mut self, command: &str) -> Result<String, String> {
@@ -165,8 +232,10 @@ impl Session {
         if frame.len() > 64 * 1024 {
             return Err("control request exceeds 64 KiB, split the step".into());
         }
-        self.socket
-            .get_mut()
+        let socket = self.socket.get_mut();
+        socket.deadline = Instant::now() + REPLY_TIMEOUT;
+        socket
+            .stream
             .write_all(frame.as_bytes())
             .map_err(disconnected)?;
         Ok(id)
@@ -177,7 +246,7 @@ impl Session {
         read_reply(&mut self.socket, &id)
     }
 
-    pub(super) fn finish(mut self) -> Result<(), String> {
+    pub(crate) fn finish(mut self) -> Result<(), String> {
         // The app may exit before its socket thread flushes the quit reply.
         // Its exit status is authoritative.
         let _ = self.send("quit");
@@ -198,7 +267,7 @@ impl Session {
     }
 }
 
-fn check_hello(bytes: &[u8]) -> Result<(), String> {
+fn check_hello(bytes: &[u8]) -> Result<Value, String> {
     let hello: Value = serde_json::from_slice(bytes).map_err(|_| "invalid control hello")?;
     if hello.get("mcp").is_some() {
         return Err("restricted MCP session requires the approved MCP tools".into());
@@ -209,7 +278,7 @@ fn check_hello(bytes: &[u8]) -> Result<(), String> {
     if hello["semantic_json"] != true {
         return Err("enable the ui-snapshot-json feature on tui-lipan".into());
     }
-    Ok(())
+    Ok(hello)
 }
 
 fn disconnected(e: io::Error) -> String {
@@ -278,6 +347,7 @@ mod tests {
             Path::new("/bin/sh"),
             &["-ec".into(), script.into()],
             "80x24",
+            Stdio::null(),
         )
         .unwrap();
         let root = child.dir.path().to_owned();
