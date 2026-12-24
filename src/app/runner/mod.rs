@@ -92,6 +92,8 @@ mod off_screen;
 mod overlay;
 mod pass;
 mod pointer_burst;
+#[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+mod reload_interaction;
 mod render_service;
 pub(crate) mod scroll_input;
 mod scroll_optimize;
