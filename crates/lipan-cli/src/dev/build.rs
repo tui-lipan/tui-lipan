@@ -7,13 +7,18 @@ use std::{env, fs};
 
 use serde_json::Value;
 
-pub(super) fn build(args: &[OsString], app: Option<&mut AppProcess<'_>>) -> io::Result<PathBuf> {
+pub(super) fn build(
+    args: &[OsString],
+    app: Option<&mut AppProcess<'_>>,
+    progress: &mut dyn FnMut(&str),
+) -> io::Result<PathBuf> {
     let cargo = env::var_os("CARGO").filter(|v| !v.is_empty());
     build_with(
         cargo.as_deref().unwrap_or(OsStr::new("cargo")),
         None,
         args,
         app,
+        progress,
     )
 }
 
@@ -22,6 +27,7 @@ fn build_with(
     cwd: Option<&Path>,
     args: &[OsString],
     app: Option<&mut AppProcess<'_>>,
+    progress: &mut dyn FnMut(&str),
 ) -> io::Result<PathBuf> {
     let has_fmt = args.iter().take_while(|a| *a != "--").any(|a| {
         let b = a.as_encoded_bytes();
@@ -39,7 +45,7 @@ fn build_with(
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    let out = super::compiler::run(&mut cmd, app)?;
+    let out = super::compiler::run(&mut cmd, app, progress)?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let msg = stderr.trim();
@@ -148,7 +154,7 @@ mod tests {
     fn validates_flags_artifacts_and_paths() {
         let bad_flag = |xs: &[&str]| {
             let os: Vec<_> = xs.iter().map(OsString::from).collect();
-            build_with(OsStr::new("cargo"), None, &os, None)
+            build_with(OsStr::new("cargo"), None, &os, None, &mut |_| {})
                 .unwrap_err()
                 .kind()
         };
@@ -201,7 +207,7 @@ mod tests {
         let run = |extra: &[&str]| {
             let mut args = vec![OsString::from("--target-dir"), target.clone().into()];
             args.extend(extra.iter().map(OsString::from));
-            build_with(&cargo, Some(&proj), &args, None)
+            build_with(&cargo, Some(&proj), &args, None, &mut |_| {})
         };
         assert!(run(&[]).unwrap_err().to_string().contains("--bin a"));
         let bin = run(&["--bin", "a"]).unwrap();

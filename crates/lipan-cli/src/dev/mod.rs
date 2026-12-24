@@ -1,11 +1,12 @@
 //! Supervise successive native builds. Only the child owns the terminal while it runs.
 mod build;
 mod compiler;
+mod status;
 mod watch;
 
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::sync::Arc;
@@ -20,6 +21,11 @@ const HELP: &str = "lipan dev [cargo build options] [-- app arguments]
 Watch a trusted Cargo project and reload its native TUI after successful builds.
 Choose one executable with --bin NAME or --example NAME. The app keeps running
 on compiler errors. Quit the app normally to stop watching.
+
+  lipan dev --example dev_reload
+  lipan dev -p my-app --bin editor -- --read-only
+
+Redirect stderr to record build times, diagnostics and replacement PIDs.
 
 Enables tui-lipan/dev-reload for this command. For a renamed dependency, pass
 --features alias/dev-reload. Implement Component::save_reload_state and
@@ -38,6 +44,27 @@ impl AppProcess<'_> {
         }
         self.child.try_wait()
     }
+}
+
+// Between processes no terminal guard owns the alternate screen. Release it
+// even on a failed rename, failed spawn or a replacement that never mounts.
+#[derive(Default)]
+struct HeldScreen(bool);
+
+impl Drop for HeldScreen {
+    fn drop(&mut self) {
+        if self.0 {
+            let mut out = io::stdout().lock();
+            let _ = out.write_all(b"\x1b[0m\x1b[?1049l\x1b[?25h");
+            let _ = out.flush();
+        }
+    }
+}
+
+#[derive(Default)]
+struct Stats {
+    reloads: usize,
+    rebuilding: Option<Instant>,
 }
 
 pub(super) fn run(mut args: Vec<OsString>) -> io::Result<()> {
@@ -59,9 +86,9 @@ pub(super) fn run(mut args: Vec<OsString>) -> io::Result<()> {
         args.push("--features".into());
         args.push("tui-lipan/dev-reload".into());
     }
+    status::heading(&args);
     let mut watcher = Watcher::new(&args)?;
-    eprintln!("lipan dev: building…");
-    let mut executable = build::build(&args, None)?;
+    let mut executable = status::initial_build(&args)?;
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -78,16 +105,21 @@ pub(super) fn run(mut args: Vec<OsString>) -> io::Result<()> {
     }
     let session = builder.prefix("lipan-dev-").tempdir()?;
     let log = session.path().join("build.log");
-    eprintln!(
-        "lipan dev: watching for changes. Build log at {}",
-        log.display()
-    );
-
     File::create(&log)?;
+    status::watching(watcher.root(), &log);
+    let started = Instant::now();
+    let mut stats = Stats::default();
+    let mut screen = HeldScreen::default();
     let mut previous: Option<TempDir> = None;
     loop {
         let launch = tempfile::tempdir_in(session.path())?;
         let dir = launch.path();
+        if cfg!(unix) && io::stdout().is_terminal() {
+            File::create_new(dir.join("hold"))?;
+        }
+        if screen.0 {
+            File::create_new(dir.join("resume"))?;
+        }
         if let Some(old) = previous.take() {
             fs::rename(old.path().join("saved"), dir.join("restore"))?;
         }
@@ -109,7 +141,7 @@ pub(super) fn run(mut args: Vec<OsString>) -> io::Result<()> {
             dir,
             stopping: &stopping,
         };
-        let outcome = supervise(&mut app_process, &log, &mut watcher, &args);
+        let outcome = supervise(&mut app_process, &log, &mut watcher, &args, &mut stats);
         if let Err(error) = &outcome {
             let _ = fs::write(&log, format!("Watching stopped. {error}"));
             let _ = File::create(dir.join("failed"));
@@ -124,19 +156,31 @@ pub(super) fn run(mut args: Vec<OsString>) -> io::Result<()> {
             }
             std::thread::sleep(Duration::from_millis(100));
         };
+        let missed_start = screen.0 && !dir.join("ready").is_file();
+        screen.0 = dir.join("held").is_file() || missed_start;
         if stopping.load(Ordering::Relaxed) {
-            return Ok(());
+            break;
         }
         let next = outcome?;
+        if missed_start && !status.success() && io::stderr().is_terminal() {
+            // Keep the app's original stderr/TTY semantics. Its startup output may
+            // disappear with the alternate screen, so give a recovery path on exit.
+            return Err(io::Error::other(format!(
+                "replacement exited before it was ready ({status}). Run the same command with 2>dev.log to keep startup diagnostics."
+            )));
+        }
         if !status.success() {
             return Err(io::Error::other(format!("app exited with {status}")));
         }
         let Some(next) = next.filter(|_| dir.join("saved").is_file()) else {
-            return Ok(());
+            break;
         };
         executable = next;
         previous = Some(launch);
     }
+    drop(screen);
+    status::finished(stats.reloads, started.elapsed());
+    Ok(())
 }
 
 fn supervise(
@@ -144,6 +188,7 @@ fn supervise(
     log: &Path,
     watcher: &mut Watcher,
     args: &[OsString],
+    stats: &mut Stats,
 ) -> io::Result<Option<PathBuf>> {
     let dir = child.dir;
     fs::write(dir.join("starting"), child.child.id().to_string())?;
@@ -160,8 +205,18 @@ fn supervise(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    let detail = if let Some(start) = stats.rebuilding.take() {
+        stats.reloads += 1;
+        format!(
+            " · reload #{} in {}",
+            stats.reloads,
+            status::elapsed(start.elapsed())
+        )
+    } else {
+        String::new()
+    };
     if !io::stderr().is_terminal() {
-        eprintln!("lipan dev: ready (pid {})", child.child.id());
+        eprintln!("lipan dev: ready (pid {}){detail}", child.child.id());
     }
     let _ = fs::remove_file(dir.join("restore"));
     let request = dir.join("reload");
@@ -170,15 +225,27 @@ fn supervise(
         // Keep the built executable stable until the child accepts or declines it.
         if !request.exists() && watcher.changed() {
             if !io::stderr().is_terminal() {
-                eprintln!("lipan dev: rebuilding…");
+                eprintln!(
+                    "lipan dev: change detected · rebuilding {}",
+                    status::target(args)
+                );
             }
-            match build::build(args, Some(child)) {
+            let start = Instant::now();
+            match build::build(args, Some(child), &mut |_| {}) {
                 Ok(path) => {
                     // A normal quit during compilation wins the race against reload.
                     if child.try_wait()?.is_some() {
                         break;
                     }
-                    fs::write(log, "Build succeeded\n")?;
+                    stats.rebuilding = Some(start);
+                    fs::write(
+                        log,
+                        format!(
+                            "Built {} in {}\n",
+                            path.display(),
+                            status::elapsed(start.elapsed())
+                        ),
+                    )?;
                     File::create_new(&request)?;
                     next = Some(path);
                 }
@@ -186,7 +253,10 @@ fn supervise(
                     if child.try_wait()?.is_some() {
                         break;
                     }
-                    let diagnostic = format!("lipan dev build failed\n{error}");
+                    let diagnostic = format!(
+                        "lipan dev build failed after {}\n{error}",
+                        status::elapsed(start.elapsed())
+                    );
                     fs::write(log, &diagnostic)?;
                     if !io::stderr().is_terminal() {
                         eprintln!("{diagnostic}");

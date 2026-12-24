@@ -25,5 +25,5 @@ notify = "9.0.1"
 tempfile = "3.27"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.7", features = ["process"] }
+rustix = { version = "1.1.7", features = ["process", "termios"] }
 signal-hook = { version = "0.4", default-features = false }

@@ -18,6 +18,10 @@ lipan run
 | `lipan doctor` | Report the Rust tools, terminal streams and color settings. |
 | `lipan check`, `lipan run` | Invoke Cargo in the current directory. Use them only in projects you trust. |
 
+`lipan dev` shows live Cargo activity and elapsed time during startup. Quit
+the app to see the reload count and session duration. Use `lipan dev 2>dev.log`
+for a plain log with diagnostics, process IDs and reload times.
+
 `lipan-cli` needs Rust 1.96 or newer and shares its version with tui-lipan. The
 [quick start](https://docs.tui-lipan.dev/quick-start) continues from the
 generated app.

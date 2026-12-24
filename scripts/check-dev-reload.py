@@ -237,7 +237,7 @@ def session_of(pid):
 
 
 class Dev:
-    def __init__(self, lipan, app, env, errors):
+    def __init__(self, lipan, app, env, errors, interactive=False):
         self.screen = Screen()
         self.output = bytearray()
         self.errors = errors
@@ -248,7 +248,7 @@ class Dev:
         with errors.open("wb") as stderr:
             self.process = subprocess.Popen(
                 [lipan, "dev"], cwd=app, env=env,
-                stdin=self.slave, stdout=self.slave, stderr=stderr,
+                stdin=self.slave, stdout=self.slave, stderr=self.slave if interactive else stderr,
                 start_new_session=True, preexec_fn=controlling_tty,
             )
 
@@ -398,20 +398,36 @@ def smoke(lipan, app, env, private):
         dev.wait("a stalled build", building.exists, BUILD_TIMEOUT)
         dev.press(b"q")
         dev.expect_exit(success=True)
-        print("ok: quitting during a build restored the terminal", flush=True)
+        logs = dev.errors.read_bytes()
+        assert b"\x1b" not in logs and b"\r" not in logs, "animated redirected output"
+        assert b"reload #2 in " in logs and b"2 reloads" in logs, logs[-1000:]
+        print("ok: quitting during a build restored the terminal and logged reloads", flush=True)
     finally:
         hold.unlink(missing_ok=True)
         dev.close()
 
     # A replacement that exits before mounting cannot restore the terminal itself.
-    dev = Dev(lipan, app, env, private / "stderr")
+    # Hold the initial build long enough to verify that progress advances even
+    # when Cargo stops emitting messages. Now both streams share the terminal.
+    building.unlink()
+    hold.touch()
+    main.write_text(main.read_text() + "\n// force a fresh build\n")
+    dev = Dev(lipan, app, env, private / "stderr", interactive=True)
     try:
+        dev.wait("the foreground build", building.exists, BUILD_TIMEOUT)
+        dev.wait("live Cargo progress", lambda: dev.log().count(f"Compiling {PACKAGE}") >= 2)
+        hold.unlink()
         dev.started("delta", 0, green)
+        assert f"Built {PACKAGE}" in dev.log(), "missing build result"
+        print("ok: foreground progress follows Cargo and ticks during a quiet build", flush=True)
         main.write_text('fn main() { eprintln!("early exit"); std::process::exit(42); }\n')
         dev.expect_exit(success=False, timeout=BUILD_TIMEOUT)
         assert "early exit" in dev.log(), "replacement did not start"
+        primary = dev.output.rsplit(b"\x1b[?1049l", 1)[-1]
+        assert b"replacement exited" in primary and b"2>dev.log" in primary, primary
         print("ok: early replacement failure restored the terminal", flush=True)
     finally:
+        hold.unlink(missing_ok=True)
         dev.close()
 
 

@@ -33,6 +33,10 @@ impl Watcher {
         Self::new_in(env::current_dir()?, args, env_t.map(PathBuf::from))
     }
 
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub(super) fn changed(&mut self) -> bool {
         let now = Instant::now();
         if self.native.is_some()

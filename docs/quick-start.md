@@ -57,14 +57,19 @@ and `.cargo/config.toml` in the workspace. It skips build output, hidden
 directories other than `.cargo`, and `node_modules`. Restart the command for
 changes to assets, dependencies outside the workspace or the target directory.
 
+The startup line tracks Cargo activity and elapsed time. The CLI then shows
+the workspace and private build log path. Set `NO_COLOR=1` for monochrome
+output. Redirect stderr for a plain log with build errors, process IDs and
+reload times measured from the start of each rebuild to the new app's
+readiness signal.
+
 An initial build error exits with diagnostics. After launch, a failed build
-leaves the current app running. Fullscreen apps show a notification. The CLI
-prints the private build log path at startup. Redirect stderr to collect
-build errors and fresh process IDs without drawing over the terminal. See
+leaves the current app running. Fullscreen apps show a notification. See
 [inspecting a development reload](automation.md#inspect-a-development-reload)
 for working from another pane.
 
-A successful edit starts a new process in the same terminal. Give controls
+A successful edit starts a new process in the same terminal. On Unix the
+last fullscreen frame stays visible until the replacement paints. Give controls
 [stable keys](focus.md#development-reload) for focus and scrolling. Implement
 [component reload hooks](components.md#development-reload) to keep data such
 as open panels, form drafts and selections. Components without hooks start
