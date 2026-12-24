@@ -28,6 +28,8 @@ pub(crate) fn enable_png(cargo: &mut Vec<OsString>) {
 
 pub(crate) struct Baselines {
     dir: PathBuf,
+    /// Whether the user chose `dir`.
+    custom: bool,
     update: bool,
     artifacts: Option<PathBuf>,
 }
@@ -41,6 +43,7 @@ pub(crate) struct Update {
 impl Baselines {
     pub(crate) fn new(file: &Path, dir: Option<PathBuf>, update: bool) -> Self {
         Self {
+            custom: dir.is_some(),
             dir: dir.unwrap_or_else(|| file.with_added_extension("baselines")),
             update,
             artifacts: None,
@@ -55,6 +58,11 @@ impl Baselines {
     pub(crate) fn keep_in(mut self, artifacts: &Path) -> Self {
         self.artifacts = Some(artifacts.to_owned());
         self
+    }
+
+    /// The directory to name on the command line, if it is not the default.
+    pub(super) fn custom_dir(&self) -> Option<&Path> {
+        self.custom.then_some(&self.dir)
     }
 
     pub(crate) fn check(

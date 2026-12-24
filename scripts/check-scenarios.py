@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise record, replay and verify on Unix with the actual Todo app.
+"""Exercise record, replay and verify on Unix with the actual Todo app, then
+the failure reports of a throwaway app that crashes and hangs.
 
 cargo build -p lipan-cli
 python3 -B scripts/check-scenarios.py target/debug/lipan
@@ -14,6 +15,82 @@ import sys
 import tempfile
 
 pty = importlib.import_module("check-dev-reload")
+login = importlib.import_module("check-debug")
+PACKAGE = "lipan-failure-smoke"
+
+
+def reproduce(lipan, failure, cwd, env):
+    """Run the printed command as a user would, with lipan on the PATH."""
+    path = f"{lipan.parent}{os.pathsep}{env['PATH']}"
+    result = subprocess.run(
+        ["sh", "-c", failure["reproduce"]["command"]], cwd=cwd, env=env | {"PATH": path},
+        capture_output=True, text=True, timeout=pty.BUILD_TIMEOUT,
+    )
+    assert result.returncode == 1, result
+    return result.stdout
+
+
+def failures(lipan, home):
+    app = home / "login app"
+    (app / "src").mkdir(parents=True)
+    (app / "Cargo.toml").write_text(pty.MANIFEST.replace(pty.PACKAGE, PACKAGE))
+    (app / "src/main.rs").write_text(login.MAIN_RS.replace(
+        'Msg::Crash => panic!("smoke crash"),',
+        """Msg::Crash if std::env::args().any(|arg| arg == "--hang") => {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+            Msg::Crash => panic!("smoke crash"),""",
+    ))
+    env = pty.private_env(home)
+    env["CARGO_TARGET_DIR"] = str(Path(os.getenv("CARGO_TARGET_DIR", pty.ROOT / "target")).resolve())
+    env.setdefault("CARGO_BUILD_JOBS", "4")
+
+    def fail(name, steps, *args, text=False):
+        case = home / f"{name}'s case.json"
+        case.write_text(json.dumps({"version": 1, "steps": steps}))
+        result = subprocess.run(
+            [lipan, "verify", *([] if text else ["--json"]), "--scenario", case,
+             "--features", "tui-lipan/devtools", "--bin", PACKAGE, *args],
+            cwd=app, env=env, capture_output=True, text=True, timeout=pty.BUILD_TIMEOUT,
+        )
+        assert result.returncode == 1 and "hunter" not in result.stdout, result
+        assert "--hang" not in result.stdout, result
+        return result.stdout if text else json.loads(result.stdout)["runs"][0]["failure"]
+
+    try:
+        password = [
+            {"act": "focus:#password; type:hunter2"},
+            {"expect": {"id": "password", "value": "hunter3"}},
+        ]
+        failure = fail("password", password)
+        node = failure["targets"][0]["nodes"][0]
+        assert node["sensitivity"] == "masked" and node["focused"], failure
+        assert failure["expect"]["value"] == "(hidden)", failure
+        shown = fail("password", password, text=True)
+        assert "#password is text-box" in shown and "Reproduce" in shown, shown
+
+        failure = fail("covered", [
+            {"act": "click:#help"}, {"act": "click:#user"},
+            {"expect": {"id": "user", "focused": True}},
+        ])
+        assert failure["step"] == 3 and "code" not in failure, failure
+        assert failure["targets"][0]["devtools"]["covered_by"] == "Modal", failure
+        failure = fail("missing", [{"act": "focus:#user; click:#hlep"}])
+        assert failure["code"] == "NO_MATCH", failure
+        assert failure["targets"][0]["selector"] == "#hlep", failure
+        assert failure["targets"][0]["ids"][0] == "#help", failure
+        assert failure["focused"]["automation_id"] == "user", failure
+        print("ok: reports name the target and what covers it, without typed text", flush=True)
+
+        failure = fail("crash", [{"act": "click:#crash"}])
+        assert failure["kind"] == "exited" and "exited" in failure["error"], failure
+        assert "smoke crash" in reproduce(lipan, failure, app, env)
+        failure = fail("hang", [{"act": "click:#crash"}], "--", "--hang")
+        assert failure["kind"] == "unresponsive", failure
+        assert failure["reproduce"]["omitted"] == ["app arguments"], failure
+        print("ok: a crash and a hang are told apart and the crash command shows the panic", flush=True)
+    finally:
+        subprocess.run(["cargo", "clean", "--quiet", "-p", PACKAGE], cwd=app, env=env)
 
 
 def smoke(lipan, home):
@@ -33,7 +110,7 @@ def smoke(lipan, home):
     sample = pty.ROOT / "crates/lipan-cli/scenarios/todo.yaml"
     report = run("verify", sample)
     assert [r["viewport"] for r in report["runs"]] == ["80x24", "120x40"]
-    assert all(len(r["steps"]) == 7 for r in report["runs"])
+    assert all(len(r["steps"]) == 7 and "failure" not in r for r in report["runs"])
     print("ok: keyboard flow at two viewport sizes", flush=True)
 
     recording = home / "input.json"
@@ -93,6 +170,14 @@ def smoke(lipan, home):
     narrow, wide = run("verify", check, False)["runs"]
     assert not narrow["ok"] and wide["ok"], (narrow, wide)
     assert all(s in narrow["error"] for s in ("draft", "40", "24")), narrow
+    failure = narrow["failure"]
+    assert failure["version"] == 1 and failure["kind"] == "assertion", failure
+    assert (failure["viewport"], failure["step"]) == ("80x24", 1), failure
+    assert failure["targets"][0]["nodes"][0]["bounds"]["w"] == 24, failure
+    assert failure["targets"][0]["nodes"][0]["neighbors"][0]["automation_id"] == "add", failure
+    assert "failure" not in wide
+    shown = reproduce(lipan, failure, pty.ROOT, env)
+    assert "min_width" in shown and "120x40" not in shown, shown
     check.write_text('{"version":1,"steps":[{"act":"type:private"},{"redacted":true}]}')
     failure = run("replay", check, False)
     assert not failure["runs"] and "type:private" not in json.dumps(failure), failure
@@ -159,4 +244,8 @@ def smoke(lipan, home):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
-        smoke(Path(sys.argv[1]).resolve(strict=True), Path(directory))
+        root = Path(directory).resolve()
+        for check in (smoke, failures):
+            home = root / check.__name__
+            home.mkdir(mode=0o700)
+            check(Path(sys.argv[1]).resolve(strict=True), home)

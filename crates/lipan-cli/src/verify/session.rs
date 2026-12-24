@@ -17,8 +17,37 @@ pub(crate) struct Session<'a> {
     socket: BufReader<Socket<'a>>,
     sequence: u64,
     hello: Value,
+    fault: Option<Fault>,
+    limit: Duration,
 }
 
+/// How the last request failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fault {
+    /// The app answered with this error and takes further requests.
+    Refused(&'static str),
+    /// The connection is gone, or its replies no longer line up.
+    Lost,
+}
+
+#[derive(Debug)]
+struct ReplyError {
+    fault: Fault,
+    message: String,
+}
+
+impl ReplyError {
+    fn lost(message: impl Into<String>) -> Self {
+        Self {
+            fault: Fault::Lost,
+            message: message.into(),
+        }
+    }
+}
+
+const REQUEST_LIMIT: Duration = Duration::from_secs(5);
+/// The app answers late requests itself. Allow for that answer to arrive.
+const REPLY_MARGIN: Duration = Duration::from_secs(1);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(6);
 
 // Poll in short reads so that an interrupt ends a wait on a busy app promptly.
@@ -178,6 +207,8 @@ impl<'a> Session<'a> {
             }),
             sequence: 0,
             hello: Value::Null,
+            fault: None,
+            limit: REQUEST_LIMIT,
         };
         session.hello = check_hello(&session.exchange("hello")?)?;
         Ok(session)
@@ -186,6 +217,17 @@ impl<'a> Session<'a> {
     /// Whether the app was built with a control capability such as `png`.
     pub(crate) fn supports(&self, capability: &str) -> bool {
         self.hello[capability] == true
+    }
+
+    /// Why the last request failed, if it did.
+    pub(super) fn fault(&self) -> Option<Fault> {
+        self.fault
+    }
+
+    /// Wait less for the remaining requests. A step already failed, and an app
+    /// that hangs should not hold up its report.
+    pub(super) fn hurry(&mut self) {
+        self.limit = Duration::from_secs(2);
     }
 
     /// The exit status if the app has ended or ends within a second.
@@ -225,15 +267,18 @@ impl<'a> Session<'a> {
             .map_err(|_| "invalid diagnostic reply".into())
     }
 
-    fn send(&mut self, command: &str) -> Result<String, String> {
+    fn send(&mut self, command: &str) -> Result<String, ReplyError> {
         self.sequence += 1;
         let id = format!("verify-{}", self.sequence);
-        let frame = format!("tui-lipan/1 {id} 5000 {command}\n");
+        let frame = format!("tui-lipan/1 {id} {} {command}\n", self.limit.as_millis());
         if frame.len() > 64 * 1024 {
-            return Err("control request exceeds 64 KiB, split the step".into());
+            return Err(ReplyError {
+                fault: Fault::Refused("REQUEST_TOO_LARGE"),
+                message: "control request exceeds 64 KiB, split the step".into(),
+            });
         }
         let socket = self.socket.get_mut();
-        socket.deadline = Instant::now() + REPLY_TIMEOUT;
+        socket.deadline = Instant::now() + self.limit + REPLY_MARGIN;
         socket
             .stream
             .write_all(frame.as_bytes())
@@ -242,8 +287,11 @@ impl<'a> Session<'a> {
     }
 
     fn exchange(&mut self, command: &str) -> Result<Vec<u8>, String> {
-        let id = self.send(command)?;
-        read_reply(&mut self.socket, &id)
+        let reply = self
+            .send(command)
+            .and_then(|id| read_reply(&mut self.socket, &id));
+        self.fault = reply.as_ref().err().map(|error| error.fault);
+        reply.map_err(|error| error.message)
     }
 
     pub(crate) fn finish(mut self) -> Result<(), String> {
@@ -281,11 +329,11 @@ fn check_hello(bytes: &[u8]) -> Result<Value, String> {
     Ok(hello)
 }
 
-fn disconnected(e: io::Error) -> String {
-    format!("lost headless app connection ({})", e.kind())
+fn disconnected(e: io::Error) -> ReplyError {
+    ReplyError::lost(format!("lost headless app connection ({})", e.kind()))
 }
 
-fn read_reply(mut socket: impl BufRead, id: &str) -> Result<Vec<u8>, String> {
+fn read_reply(mut socket: impl BufRead, id: &str) -> Result<Vec<u8>, ReplyError> {
     let mut line = String::new();
     socket
         .by_ref()
@@ -294,37 +342,45 @@ fn read_reply(mut socket: impl BufRead, id: &str) -> Result<Vec<u8>, String> {
         .map_err(disconnected)?;
     let fields = line.split_ascii_whitespace().collect::<Vec<_>>();
     let ["tui-lipan/1", reply_id, status, code, size] = fields.as_slice() else {
-        return Err("missing or malformed control reply".into());
+        return Err(ReplyError::lost("missing or malformed control reply"));
     };
     if !line.ends_with('\n') || *reply_id != id {
-        return Err("unexpected control reply".into());
+        return Err(ReplyError::lost("unexpected control reply"));
     }
     let size = size
         .parse::<usize>()
         .ok()
         .filter(|n| *n <= 16 * 1024 * 1024)
-        .ok_or("invalid control reply length")?;
+        .ok_or_else(|| ReplyError::lost("invalid control reply length"))?;
     let mut data = vec![0; size];
     socket.read_exact(&mut data).map_err(disconnected)?;
+    let code = match *status {
+        "ok" if *code == "-" => return Ok(data),
+        "err" => *code,
+        _ => return Err(ReplyError::lost("invalid control reply status")),
+    };
     // The error payload can include user input. Report only known protocol codes.
-    match (*status, *code) {
-        ("ok", "-") => Ok(data),
-        ("err", "NO_MATCH") => Err("no widget matches the selector".into()),
-        ("err", "AMBIGUOUS_MATCH") => Err("multiple widgets match the selector".into()),
-        ("err", "NOT_ACTIONABLE") => Err("target does not support this action".into()),
-        ("err", "NOT_IN_VIEW") => Err("target is outside the viewport".into()),
-        ("err", "DEADLINE_EXCEEDED") => Err("action or wait timed out".into()),
-        ("err", "DUPLICATE_AUTOMATION_ID") => Err("duplicate automation ID".into()),
-        ("err", "MALFORMED_OPERATION" | "MALFORMED_REQUEST") => {
-            Err("invalid control script".into())
+    let (code, message) = match code {
+        "NO_MATCH" => ("NO_MATCH", "no widget matches the selector"),
+        "AMBIGUOUS_MATCH" => ("AMBIGUOUS_MATCH", "multiple widgets match the selector"),
+        "NOT_ACTIONABLE" => ("NOT_ACTIONABLE", "target does not support this action"),
+        "NOT_IN_VIEW" => ("NOT_IN_VIEW", "target is outside the viewport"),
+        "DEADLINE_EXCEEDED" => ("DEADLINE_EXCEEDED", "action or wait timed out"),
+        "DUPLICATE_AUTOMATION_ID" => ("DUPLICATE_AUTOMATION_ID", "duplicate automation ID"),
+        "MALFORMED_OPERATION" | "MALFORMED_REQUEST" => {
+            ("MALFORMED_OPERATION", "invalid control script")
         }
-        ("err", "BITMAP_TOO_LARGE") => {
-            Err("resize to at most 65536 cells before taking a screenshot".into())
-        }
-        ("err", "RESPONSE_TOO_LARGE") => Err("control reply exceeds 16 MiB".into()),
-        ("err", _) => Err("headless app rejected the request".into()),
-        _ => Err("invalid control reply status".into()),
-    }
+        "BITMAP_TOO_LARGE" => (
+            "BITMAP_TOO_LARGE",
+            "resize to at most 65536 cells before taking a screenshot",
+        ),
+        "RESPONSE_TOO_LARGE" => ("RESPONSE_TOO_LARGE", "control reply exceeds 16 MiB"),
+        _ => ("REJECTED", "headless app rejected the request"),
+    };
+    Err(ReplyError {
+        fault: Fault::Refused(code),
+        message: message.into(),
+    })
 }
 
 #[cfg(test)]
@@ -367,7 +423,9 @@ mod tests {
     fn reply_boundaries_and_errors_do_not_expose_app_input() {
         let mut frames = &b"tui-lipan/1 a ok - 3\nx\nytui-lipan/1 b err NO_MATCH 6\nsecret"[..];
         assert_eq!(read_reply(&mut frames, "a").unwrap(), b"x\ny");
-        assert!(!read_reply(&mut frames, "b").unwrap_err().contains("secret"));
+        let refused = read_reply(&mut frames, "b").unwrap_err();
+        assert_eq!(refused.fault, Fault::Refused("NO_MATCH"));
+        assert!(!refused.message.contains("secret"));
 
         for reply in [
             "tui-lipan/1 other ok - 0\n",
