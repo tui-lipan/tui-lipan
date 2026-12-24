@@ -85,8 +85,8 @@ dependency versions.
 Shared layout, reconciliation, rendering, input, drag, selection-clipboard and
 semantic-action dispatchers called directly into `TextArea` measurement,
 wrapping, painting, Vim motion handling, `TextEditor` state and mouse
-selection helpers. Even an app that only mounted `Text` linked over 440 KiB of
-unreachable editor implementation.
+selection helpers. Even an app that only mounted `Text` kept about 430 KiB
+of unused editor code.
 
 `TextArea` and `TextAreaNode` now store a reference to a static
 `TextAreaDispatch` table bound at `TextArea` construction, following the same
@@ -96,12 +96,12 @@ reconciliation, rendering, key/paste/Vim/scroll/drag/clipboard handlers,
 semantic edit paths and `TextEditor`.
 
 The trade-off is one `&'static TextAreaDispatch` pointer (8 bytes on 64-bit
-targets) inside each already-boxed `TextArea` and `TextAreaNode` (no change to
-`Element` or `Node` enum size), plus 9,136 bytes (+0.2%) on the `TextArea`
-control binary for the static table and out-of-line helper entry points. Calls
-through the table happen once per widget or event, outside line and cell loops,
-with no extra heap allocation. These measurements cover binary size only; check
-editor frame times separately when tuning hot paths.
+targets) in each boxed `TextArea` and `TextAreaNode`, plus one pointer in
+the transient mouse change record. The sizes of `Element` and `Node` stay
+the same. The editor control grew by 9,136 bytes (+0.2%). Dispatch happens
+outside line and cell loops and needs no extra heap allocation. These
+measurements cover binary size only. Check editor frame times separately
+when tuning hot paths.
 
 ## Rozi case study
 
