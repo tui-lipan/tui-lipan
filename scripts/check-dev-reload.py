@@ -113,7 +113,7 @@ impl Component for Smoke {
 
     fn view(&self, ctx: &Context<Self>) -> Element {
         let pid = std::process::id();
-        Text::new(format!("{LABEL} count={} pid={pid}.", ctx.state))
+        Text::new(format!("{LABEL} count={} pid={pid}.\\nold footer", ctx.state))
             .style(Style::new().bg(COLOR))
             .into()
     }
@@ -140,6 +140,7 @@ class Screen:
         self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode
         self.pending = ""
         self.bg = None
+        self.transitions = []
         self.clear()
 
     def clear(self):
@@ -170,6 +171,7 @@ class Screen:
         if final == "m":
             self.style([int(value or 0) for value in re.split("[;:]", args)])
         elif args == "?1049" and final in "hl":
+            self.transitions.append("enter" if final == "h" else "leave")
             self.clear()
         elif not re.fullmatch(r"[\d;]*", args):
             return
@@ -292,20 +294,26 @@ class Dev:
         self.wait(f"a new process showing {label}", ready, BUILD_TIMEOUT)
         pid = self.screen.app()[2]
         self.expect(label, count, color, pid)
+        if self.screen.transitions != ["enter"]:
+            self.fail(f"alternate screen switched during reload: {self.screen.transitions}")
         return pid
 
     def press(self, key):
         os.write(self.master, key)
 
-    def quit(self):
-        self.press(b"q")
-        deadline = time.monotonic() + UI_TIMEOUT
+    def expect_exit(self, success, timeout=UI_TIMEOUT):
+        deadline = time.monotonic() + timeout
         while self.process.poll() is None:
             if time.monotonic() > deadline:
                 self.fail("lipan dev did not exit after the app quit")
             self.read()
-        if self.process.returncode != 0:
+        # A fast exit can leave the final terminal commands queued on the PTY.
+        while select.select([self.master], [], [], 0)[0]:
+            self.read()
+        if (self.process.returncode == 0) != success:
             self.fail(f"lipan dev exited with {self.process.returncode}")
+        if self.screen.transitions != ["enter", "leave"]:
+            self.fail(f"unexpected alternate screen transitions: {self.screen.transitions}")
         assert termios.tcgetattr(self.slave) == self.modes, "TTY modes were not restored"
         leaked = [pid for pid in self.pids if session_of(pid) == self.process.pid]
         assert not leaked, f"app processes outlived lipan dev: {leaked}"
@@ -347,12 +355,18 @@ def smoke(lipan, app, env, private):
 
         # Input during the build must reach the old app and the saved state.
         hold.touch()
-        edit(('"alpha"', '"beta"'), ("Rgb(10, 20, 30)", "Rgb(20, 90, 40)"))
+        edit(
+            ('"alpha"', '"beta"'),
+            ("Rgb(10, 20, 30)", "Rgb(20, 90, 40)"),
+            (r"\nold footer", ""),
+        )
         dev.wait("a background build", building.exists, BUILD_TIMEOUT)
         dev.press(b"a")
         dev.expect("alpha", 2, dark, first)
+        dev.wait("the original footer", lambda: "old footer" in dev.screen.text())
         hold.unlink()
         second = dev.started("beta", 2, green, replaces=first)
+        dev.wait("the old footer to clear", lambda: "old footer" not in dev.screen.text())
         print("ok: style and content reloaded in the background with state", flush=True)
 
         edit(("ctx.state += STEP;", "ctx.state += reload_smoke_missing;"))
@@ -382,10 +396,22 @@ def smoke(lipan, app, env, private):
         hold.touch()
         edit(('"gamma"', '"delta"'))
         dev.wait("a stalled build", building.exists, BUILD_TIMEOUT)
-        dev.quit()
+        dev.press(b"q")
+        dev.expect_exit(success=True)
         print("ok: quitting during a build restored the terminal", flush=True)
     finally:
         hold.unlink(missing_ok=True)
+        dev.close()
+
+    # A replacement that exits before mounting cannot restore the terminal itself.
+    dev = Dev(lipan, app, env, private / "stderr")
+    try:
+        dev.started("delta", 0, green)
+        main.write_text('fn main() { eprintln!("early exit"); std::process::exit(42); }\n')
+        dev.expect_exit(success=False, timeout=BUILD_TIMEOUT)
+        assert "early exit" in dev.log(), "replacement did not start"
+        print("ok: early replacement failure restored the terminal", flush=True)
+    finally:
         dev.close()
 
 
