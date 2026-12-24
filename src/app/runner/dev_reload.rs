@@ -87,6 +87,10 @@ impl Session {
         self.dir.join("resume").is_file()
     }
 
+    pub(super) fn adopted_screen(&self) {
+        let _ = File::create_new(self.dir.join("adopted"));
+    }
+
     pub(super) fn hold_screen(&self) -> bool {
         // Only a supervisor that can release the screen if spawning fails opts in.
         self.dir.join("hold").is_file()

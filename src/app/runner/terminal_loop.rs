@@ -452,6 +452,10 @@ impl<C: Component> AppRunner<C> {
                 panic_keyboard_enhancement.as_ref(),
                 resume_screen,
             )?;
+            #[cfg(feature = "dev-reload")]
+            if resume_screen && let Some(session) = &reload {
+                session.adopted_screen();
+            }
             self.core
                 .ctx
                 .env()
