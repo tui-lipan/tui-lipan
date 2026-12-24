@@ -80,6 +80,7 @@ mod text;
 pub mod text_motion;
 pub mod utils;
 pub mod validation;
+mod watched_file;
 mod widgets;
 
 /// The host terminal's cell size in pixels.
@@ -300,6 +301,7 @@ pub use crate::ui_snapshot::{
 pub use crate::utils::SelectionEnd;
 pub use crate::utils::gradient::{ColorGradient, GradientDirection, GradientRange};
 pub use crate::validation::{StringValidator, ValidationError, Validator};
+pub use crate::watched_file::{FileChange, LoadTiming, WatchedFile, WatchedFileError};
 #[cfg(feature = "syntax-lipan")]
 pub use crate::widgets::LipanSyntax;
 #[cfg(all(feature = "terminal", unix))]

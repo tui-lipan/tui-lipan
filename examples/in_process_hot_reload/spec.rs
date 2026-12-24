@@ -130,19 +130,11 @@ pub struct SpecError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpecErrorKind {
-    Io,
     Syntax,
     Validation,
 }
 
 impl SpecError {
-    pub fn io(message: impl Into<String>) -> Self {
-        Self {
-            kind: SpecErrorKind::Io,
-            message: message.into(),
-        }
-    }
-
     pub fn syntax(message: impl Into<String>) -> Self {
         Self {
             kind: SpecErrorKind::Syntax,
@@ -161,7 +153,6 @@ impl SpecError {
 impl fmt::Display for SpecError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let tag = match self.kind {
-            SpecErrorKind::Io => "io",
             SpecErrorKind::Syntax => "syntax",
             SpecErrorKind::Validation => "validation",
         };

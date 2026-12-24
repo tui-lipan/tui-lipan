@@ -39,6 +39,9 @@ If using a copied skill, check the installed CLI's help and the app's dependency
   Check the CLI's bundled metadata against the app's dependency version.
 - For a native app with `dev-reload`, use `lipan dev` alongside a person.
   Keep drafts with reload hooks. Check `--explain-restore` after a reload.
+- To tune labels, layout or theme values without a rebuild, move them to a
+  [`WatchedFile`](../../../docs/design/in-process-hot-reload.md) if the
+  dependency has it. Use `lipan dev` for Rust changes.
 - For repeated Unix checks, first prove one action and its expected result
   with `lipan verify --scenario scenarios/add.yaml --json` using the app's
   actual scenario path. If supported, run `lipan dev --verify scenarios/ --json`
