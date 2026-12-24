@@ -61,6 +61,9 @@ and logs for secrets before sharing.
 
 ## Diagnose a failure
 
+- **Failed check** — Read the [failure report](automation.md#read-a-failure)
+  for the first failed step in each viewport. Reproduce at the failing
+  size with `lipan debug --scenario PATH --viewport WxH` on Unix.
 - **Missing control** — Check state, startup messages and [semantic IDs](automation.md#identity).
   Trace the parent layout if bounds are empty.
 - **Stale frame** — Check the [update](perf.md#choose-the-smallest-update)

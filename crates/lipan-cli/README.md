@@ -21,7 +21,7 @@ lipan run
 | `lipan doctor` | Report the Rust tools, terminal streams and color settings. |
 | `lipan check`, `lipan run` | Invoke Cargo in the current directory. Use them only in projects you trust. |
 | `lipan record --output NEW.json` | Save ordinary input in a native fullscreen app. Use synthetic data. |
-| `lipan verify --scenario PATH [--json]` | Check actions, focus, values, geometry and PNG screenshots across terminal sizes on Unix. |
+| `lipan verify --scenario PATH [--json]` | Check actions, focus, values, geometry and PNG screenshots across terminal sizes on Unix. Inspect the first failure in each viewport. |
 | `lipan debug [--json]` | [Step through input](https://docs.tui-lipan.dev/debugger) and inspect focus, layout and history in a private Unix session. |
 | `lipan replay --scenario PATH [--json]` | Run a recorded scenario through the same verifier. |
 

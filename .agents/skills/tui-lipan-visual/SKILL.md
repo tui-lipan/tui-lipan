@@ -92,7 +92,8 @@ backend and sketches advance a smaller set of animations.
 Start with the [counter check](../../../docs/agent-checks.md) for a runnable
 example. Assert the visible outcome with `expect` before adding a screenshot.
 When supported, use `lipan verify --scenario PATH --json` and inspect the
-failed viewport and step. Open `visual.actual_path` and any `visual.diff_path`.
+failed viewport, step and any [failure context](../../../docs/automation.md#read-a-failure).
+For a screenshot mismatch open `visual.actual_path` and any `visual.diff_path`.
 Only use `--update-baselines` for reviewed changes, then check without it.
 In a live watcher, copy needed artifacts before the next report or exit.
 

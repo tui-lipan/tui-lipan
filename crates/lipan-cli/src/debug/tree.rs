@@ -4,12 +4,18 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
-use crate::verify::selector::{actions, waits_for};
-pub(super) use crate::verify::selector::{children, find, focused, is_selector, role, similar};
-
 /// Enough to follow one step without keeping whole documents in the history.
 const MAX_CHANGES: usize = 200;
 const MAX_TEXT: usize = 512;
+
+pub(super) fn children(node: &Value) -> &[Value] {
+    crate::verify::selector::children(node)
+}
+
+/// The spelling action scripts use after `@`.
+pub(super) fn role(node: &Value) -> String {
+    crate::verify::selector::role(node)
+}
 
 fn named(node: &Value) -> Option<&str> {
     node["name"].as_str().filter(|name| !name.is_empty())
@@ -23,6 +29,9 @@ pub(super) fn brief(node: &Value) -> Value {
         .collect::<Map<_, _>>()
         .into()
 }
+
+use crate::verify::selector::{actions, waits_for};
+pub(super) use crate::verify::selector::{find, focused, is_selector, similar};
 
 /// The widgets a script points at. Typed text is never a target.
 pub(super) fn targets(script: &str) -> Vec<&str> {
