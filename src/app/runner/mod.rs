@@ -81,6 +81,8 @@ mod input;
 #[cfg(unix)]
 pub(crate) mod input_coordinator;
 mod input_queue;
+#[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
+mod input_recording;
 mod inspector;
 mod key_dispatch;
 mod late_paste;

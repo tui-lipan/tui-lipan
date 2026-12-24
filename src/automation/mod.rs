@@ -30,7 +30,7 @@ pub use session::{AutomationOptions, AutomationSession, AutomationSnapshot};
 #[cfg(all(any(unix, test), feature = "ui-snapshot-json"))]
 pub(crate) use checkpoint::semantic_json;
 pub(crate) use checkpoint::{semantic_markdown, validate_checkpoint_name};
-pub(crate) use operation::AutomationStepKind;
+pub(crate) use operation::{AutomationStepKind, PointerTarget};
 pub(crate) use selector::resolve as resolve_selector;
 pub(crate) use semantic::{click_point, project_semantic_tree, project_table_semantics};
 pub(crate) use session::evaluate_wait_condition;

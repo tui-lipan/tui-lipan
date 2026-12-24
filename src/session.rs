@@ -1,5 +1,6 @@
 use std::ops::{Deref, DerefMut};
 
+use crate::automation::PointerTarget;
 use crate::core::component::Component;
 use crate::core::element::Key;
 use crate::core::node::NodeId;
@@ -152,7 +153,7 @@ fn execute_pointer(
 
 fn click(
     host: &mut impl OperationHost,
-    selector: &crate::automation::Selector,
+    selector: &PointerTarget,
     button: crate::core::event::MouseButton,
 ) -> Result<(), crate::automation::AutomationError> {
     use crate::automation::SemanticAction;
@@ -181,7 +182,7 @@ fn click(
 
 fn hover(
     host: &mut impl OperationHost,
-    selector: &crate::automation::Selector,
+    selector: &PointerTarget,
 ) -> Result<(), crate::automation::AutomationError> {
     let point = point_for(host, selector, &[])?;
     send_pointer_sequence(
@@ -192,7 +193,7 @@ fn hover(
 
 fn scroll(
     host: &mut impl OperationHost,
-    selector: Option<&crate::automation::Selector>,
+    selector: Option<&PointerTarget>,
     direction: crate::automation::AutomationScrollDirection,
 ) -> Result<(), crate::automation::AutomationError> {
     use crate::automation::{AutomationScrollDirection, SemanticAction};
@@ -216,8 +217,8 @@ fn scroll(
 
 fn drag(
     host: &mut impl OperationHost,
-    from: &crate::automation::Selector,
-    to: &crate::automation::Selector,
+    from: &PointerTarget,
+    to: &PointerTarget,
 ) -> Result<(), crate::automation::AutomationError> {
     use crate::automation::SemanticAction;
     use crate::core::event::{MouseButton, MouseKind};
@@ -436,10 +437,21 @@ fn one_match<'a>(
 
 fn point_for(
     host: &impl OperationHost,
-    selector: &crate::automation::Selector,
+    target: &PointerTarget,
     accepted_actions: &[crate::automation::SemanticAction],
 ) -> Result<(u16, u16), crate::automation::AutomationError> {
     let semantics = host.semantics();
+    let selector = match target {
+        PointerTarget::Semantic(selector) => selector,
+        PointerTarget::Cell(x, y) => {
+            if let (Ok(col), Ok(row)) = (i16::try_from(*x), i16::try_from(*y))
+                && semantics.viewport.contains(col, row)
+            {
+                return Ok((*x, *y));
+            }
+            return Err(crate::automation::AutomationError::NotInView);
+        }
+    };
     let node = one_match(&semantics, selector)?;
     if !node.in_view {
         return Err(crate::automation::AutomationError::NotInView);

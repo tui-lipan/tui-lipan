@@ -348,6 +348,11 @@ Marking a container covers the values, ranges and text content of the widgets
 inside it, including open overlays, but not their names, such as the words of a
 `Text`. The tree keeps error messages and mask characters for screen readers.
 [Snapshots](#snapshot-formats) withhold more.
+
+[Native input recordings](testing.md#record-native-input) retain ordinary
+keystrokes. Mark private fields or their containers with `.sensitive_value(true)`
+before recording, and only use test data.
+
 Pixel artifacts are different: PNGs, recordings, and visual baselines capture
 what the user can see. They can contain sensitive text when the rendered widget
 does not mask it, so treat those artifacts as sensitive data.
@@ -377,8 +382,14 @@ ID selectors carry the app-author stability guarantee. Role, accessible-name,
 and text selectors are intended for discovery and readable tests. Point
 selectors are explicitly tied to layout and viewport size.
 
-An action requires exactly one match. No match returns `NoMatch`; more than one
-returns `AmbiguousMatch`. Discovery APIs may return all matches.
+An action using a selector requires exactly one match. No match returns
+`NoMatch` and more than one returns `AmbiguousMatch`. Discovery APIs may
+return all matches.
+
+To reproduce a physical gesture, use exact cell targets in action scripts.
+For example, `drag:cell:2,3>cell:19,3` dispatches through normal pointer
+hit-testing even over empty space. Coordinates must be inside the viewport.
+A plain `2,3` still selects a semantic node.
 
 ## Operation sequencing
 
@@ -397,8 +408,8 @@ AutomationStep::checkpoint("editor")
 One UI thread performs every operation. A sequence stops at the first error and
 does not roll back successful earlier steps. Composite input preserves terminal
 event order. A click sends move, button down, and button up in that order.
-A click targets the centre of the node's clipped bounds. A node with no click
-behavior of its own, such as a `DragSource`, `DropTarget`, `PanView`, or
+A click using a selector targets the centre of the node's clipped bounds.
+A node with no click behavior of its own, such as a `DragSource`, `DropTarget`, `PanView`, or
 single-child `Frame`, still supports `Click` when its only child accepts clicks
 and pointer hit-testing routes that exact point into the child, because a real
 click there reaches the child. Overlays, per-cell hit areas such as

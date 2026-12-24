@@ -504,6 +504,12 @@ impl<C: Component> AppRunner<C> {
             }
 
             let size = terminal.size()?;
+            #[cfg(feature = "ui-snapshot-json")]
+            let recording = input_recording::Recording::from_env(
+                size.width,
+                size.height,
+                self.surface.is_inline(),
+            )?;
             self.core.note_layout_host_size(size.width, size.height);
             #[cfg(feature = "dev-reload")]
             let restore = reload.as_ref().map(|session| session.restore(&mut self));
@@ -569,6 +575,10 @@ impl<C: Component> AppRunner<C> {
                 input: &platform_input,
                 inline: self.surface.is_inline(),
             });
+            #[cfg(feature = "ui-snapshot-json")]
+            {
+                input.recording = recording;
+            }
             // Background commands wake the loop through its event channel; without this, their
             // messages would wait for the next unrelated event or idle timeout.
             let command_wake_pending = Arc::new(AtomicBool::new(false));
@@ -743,6 +753,10 @@ impl<C: Component> AppRunner<C> {
                             host_color_refresh_quiet_until =
                                 Some(deferred_host_color_refresh_deadline(Instant::now()));
                         }
+                        #[cfg(feature = "ui-snapshot-json")]
+                        if let Some(recording) = &mut input.recording {
+                            recording.observe(&event, &self)?;
+                        }
                         self.handle_event(event, &mut terminal, &mut input, &mut pass, &mut turn)?;
                     }
                     Some(RunnerEvent::Command) | None => {}
@@ -754,6 +768,13 @@ impl<C: Component> AppRunner<C> {
                     .pacer
                     .intake(self.messages_taken, handled_input && pass.dirty.is_dirty());
                 self.run_updates(&mut pass, intake)?;
+                #[cfg(feature = "ui-snapshot-json")]
+                if handled_input
+                    && self.core.ctx.should_quit()
+                    && let Some(recording) = &mut input.recording
+                {
+                    recording.omit_exit();
+                }
 
                 // A FocusIn refresh is commonly followed by resize events. Keep
                 // the request pending until queued events drain and focus/resize
@@ -848,6 +869,10 @@ impl<C: Component> AppRunner<C> {
             }
 
             self.core.shutdown();
+            #[cfg(feature = "ui-snapshot-json")]
+            if let Some(recording) = input.recording {
+                recording.finish()?;
+            }
             Ok(())
         })();
 

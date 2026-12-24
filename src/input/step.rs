@@ -221,6 +221,7 @@ fn parse_code(raw: &str) -> Option<KeyCode> {
         "hyphen" | "minus" => KeyCode::Char('-'),
         "plus" => KeyCode::Char('+'),
         "comma" => KeyCode::Char(','),
+        "semicolon" => KeyCode::Char(';'),
         "escape" => KeyCode::Esc,
         "return" => KeyCode::Enter,
         "del" => KeyCode::Delete,

@@ -3170,6 +3170,14 @@ mod tests {
             .remove(0);
         crate::ui_snapshot::execute(&mut backend, &action).expect("perform hover");
         assert_eq!(*backend.state(), 1);
+
+        // A recorded position can be outside the widget, even over blank cells.
+        let actions =
+            crate::ui_snapshot::parse_script("hover:cell:7,5; hover:cell:65535,0").unwrap();
+        crate::ui_snapshot::execute(&mut backend, &actions[0]).expect("move over empty space");
+        assert_eq!(backend.runner.core.ctx.last_mouse(), Some((7, 5)));
+        assert!(crate::ui_snapshot::execute(&mut backend, &actions[1]).is_err());
+        assert_eq!(backend.runner.core.ctx.last_mouse(), Some((7, 5)));
     }
 
     #[test]
