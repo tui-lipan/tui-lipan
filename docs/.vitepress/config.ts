@@ -163,6 +163,8 @@ export default defineConfig({
         items: [
           { text: "Components", link: "/components" },
           { text: "Testing", link: "/testing" },
+          { text: "Automation", link: "/automation" },
+          { text: "Interactive Debugger", link: "/debugger" },
           { text: "UI Macros", link: "/macros" },
           { text: "Events & Callbacks", link: "/events" },
           { text: "Focus System", link: "/focus" },

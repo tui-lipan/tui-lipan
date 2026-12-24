@@ -44,6 +44,20 @@ zero and reports `ok: true` for both viewports. On failure, read the
 [report](automation.md#running-in-ci) for the viewport and first failed step.
 For async results, use [wait conditions](automation.md#wait-conditions).
 
+## Step through the scenario
+
+On Unix, use the [debugger](debugger.md) to check which control has focus
+after pressing Enter. Pipe commands to get one JSON object per line.
+
+```sh
+printf '%s\n' 'step 2' 'inspect' 'inspect #count' 'continue' 'history' |
+  lipan debug --scenario scenarios/add.yaml --json
+```
+
+Look for focus on `add` and `Count 1` on `count`. When a step fails, inspect
+the tree and history before restarting. Omit the pipe and `--json` to try
+commands interactively.
+
 ## Check appearance
 
 If `lipan verify --help` lists `--update-baselines` and

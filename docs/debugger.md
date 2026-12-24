@@ -132,7 +132,8 @@ Only debug apps and scenarios you trust. As with
 directory with a fresh HOME, but it can still reach the network and other
 files. The debugger controls only the app it started. It has no option to
 attach to a socket and refuses a restricted [MCP session](automation.md#live-mcp).
-The app and its files are removed on exit. Only `save` and `png` leave files.
+The debugger removes its child process and temporary files on normal exit.
+Use `save` and `png` to keep a scenario or image.
 Copy the images of a failed screenshot step before you quit.
 
 - Values of masked and [sensitive](automation.md#semantic-tree) controls are
@@ -140,9 +141,11 @@ Copy the images of a failed screenshot step before you quit.
 - Text that may have reached such a control or a terminal is left out of
   replies, history and saved files. The saved step reads `{"redacted":true}`
   and must be replaced before replay.
-- Text counts as public only while a visible public control certainly has
-  focus. After `click` or Tab in the same script it does not. Use
-  `focus:#draft; type:tea`, or send the text as its own step.
+- A `type:` action after a click or Tab in the same script is hidden. To
+  record public text, use `focus:#draft; type:tea` or type in a separate step.
+- Use synthetic input. The debugger cannot identify controls hidden from the
+  semantic tree. Individual keystrokes may be recorded. Names and IDs are
+  visible, so keep private data out of them.
 - `log` and `png` are not redacted. They hold whatever the app prints or draws.
 
 To check the whole flow on Unix, run
