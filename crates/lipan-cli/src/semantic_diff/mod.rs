@@ -375,6 +375,39 @@ mod tests {
     }
 
     #[test]
+    fn list_transfers_and_replaced_records_are_not_renames() {
+        let boards = |done: bool| {
+            let item = semantic_node("list_item", None, Some("Buy milk"), vec![]);
+            let list = |id, contains: bool| semantic_node(
+                "list", Some(id), None, if contains { vec![item.clone()] } else { vec![] }
+            );
+            semantic_snapshot(1, vec![list("todo", !done), list("done", done)])
+        };
+        let row = |id: &str| {
+            let mut item = semantic_node("row", None, Some("Alice"), vec![]);
+            item["table"] = json!({"row_id": id});
+            semantic_snapshot(1, vec![semantic_node("table", Some("users"), None, vec![item])])
+        };
+        for (old, new) in [(boards(false), boards(true)), (row("a"), row("b"))] {
+            let changes = compare::compare(&old, &new);
+            assert_eq!(changes.list[0]["change"], "removed");
+            assert_eq!(changes.list[1]["change"], "added");
+        }
+    }
+
+    #[test]
+    fn losing_visible_cells_is_more_than_an_anonymous_move() {
+        let button = |visible: u16| {
+            let mut save = semantic_node("button", None, Some("Save changes"), vec![]);
+            save["clipped_bounds"]["w"] = json!(visible);
+            semantic_snapshot(1, vec![save])
+        };
+        let changes = compare::compare(&button(18), &button(4));
+        assert_eq!(changes.list[0]["fields"]["clipped_bounds"]["after"]["w"], 4);
+        assert_eq!(changes.moved, 0);
+    }
+
+    #[test]
     fn table_row_id_preserves_row_identity_when_reordered() {
         let mut r1 = semantic_node("row", None, Some("Alice"), vec![]);
         r1["table"] = json!({"row_count": 2, "column_count": 1, "row": 0, "column": null, "row_id": "u-1", "column_id": null, "sort": null});

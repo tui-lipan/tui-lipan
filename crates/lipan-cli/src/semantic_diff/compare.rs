@@ -49,6 +49,8 @@ struct NodeCtx<'t> {
     node: &'t Value,
     sensitive: bool,
     private: bool,
+    parent_id: Option<&'t str>,
+    in_item: bool,
 }
 
 fn children(node: &Value) -> &[Value] {
@@ -67,14 +69,33 @@ fn sensitivity(node: &Value) -> Option<&str> {
     node["value"].as_object()?.get("sensitivity")?.as_str()
 }
 
-fn child_ctx<'t>(node: &'t Value, parent_sensitive: bool, parent_private: bool) -> NodeCtx<'t> {
+fn is_item(role: Option<&str>) -> bool {
+    matches!(role, Some(
+                        "row"
+                            | "list_item"
+                            | "tree_item"
+                            | "option"
+                            | "menu_item"
+                            | "tab"
+                            | "cell"
+                            | "grid_cell"
+                            | "column_header"
+                            | "row_header"
+                    ))
+}
+
+fn child_ctx<'t>(node: &'t Value, parent: Option<NodeCtx<'t>>) -> NodeCtx<'t> {
     let sens = sensitivity(node);
-    let sensitive = parent_sensitive || sens.is_some_and(|s| s != "public" && s != "masked");
-    let private = parent_private || sensitive || sens == Some("masked");
+    let sensitive = parent.is_some_and(|p| p.sensitive) || sens.is_some_and(|s| s != "public" && s != "masked");
+    let private = parent.is_some_and(|p| p.private) || sensitive || sens == Some("masked");
     NodeCtx {
         node,
         sensitive,
         private,
+        parent_id: parent.and_then(|p| automation_id(p.node).or(p.parent_id)),
+        in_item: parent.is_some_and(|p| p.in_item)
+            || is_item(node["role"].as_str())
+            || table_row_key(node).is_some(),
     }
 }
 
@@ -168,8 +189,8 @@ impl<'t> Engine<'t> {
 
         let (mut removed, mut added) = (Vec::new(), Vec::new());
         self.nodes(
-            child_ctx(&self.before["root"], false, false),
-            child_ctx(&self.after["root"], false, false),
+            child_ctx(&self.before["root"], None),
+            child_ctx(&self.after["root"], None),
             0,
             &mut removed,
             &mut added,
@@ -188,13 +209,13 @@ impl<'t> Engine<'t> {
             }
         }
 
-        // Conservative cross-tree fallback: match only anonymous nodes with an
-        // explicit name and identical role (e.g. a modal wrapping the screen).
-        let key = |ctx: NodeCtx<'t>| -> Option<(Option<&'t str>, &'t str)> {
-            automation_id(ctx.node)
-                .is_none()
-                .then(|| Some((ctx.node["role"].as_str(), named(ctx.node)?)))
-                .flatten()
+        // A modal can introduce anonymous wrappers around the same panel.
+        // Never pair labels across ID boundaries or unrelated collection items.
+        let key = |ctx: NodeCtx<'t>| {
+            if ctx.in_item || automation_id(ctx.node).is_some() {
+                return None;
+            }
+            Some((ctx.parent_id, ctx.node["role"].as_str(), named(ctx.node)?))
         };
         let mut free: HashMap<_, VecDeque<usize>> = HashMap::new();
         for (i, ctx) in added.iter().enumerate() {
@@ -279,10 +300,10 @@ impl<'t> Engine<'t> {
             &self.unique_ids,
         );
         for (b_index, node) in b_children.iter().enumerate() {
-            let b_ctx = child_ctx(node, before.sensitive, before.private);
+            let b_ctx = child_ctx(node, Some(before));
             match state.partners[b_index] {
                 Some(a_index) => {
-                    let a_ctx = child_ctx(&a_children[a_index], after.sensitive, after.private);
+                    let a_ctx = child_ctx(&a_children[a_index], Some(after));
                     self.nodes(b_ctx, a_ctx, depth + 1, removed, added);
                 }
                 None if state.b_deferred[b_index] => {}
@@ -292,7 +313,7 @@ impl<'t> Engine<'t> {
         for (a_index, node) in a_children.iter().enumerate() {
             if !state.taken[a_index] && !state.a_deferred[a_index] {
                 flatten(
-                    child_ctx(node, after.sensitive, after.private),
+                    child_ctx(node, Some(after)),
                     depth + 1,
                     &self.unique_ids,
                     added,
@@ -454,6 +475,9 @@ fn pair_siblings<'t>(
         &mut state,
         |node| {
             let role = node["role"].as_str();
+            if table_row_key(node).is_some() {
+                return None;
+            }
             let own = matches!(role, Some("group" | "generic")).then(|| named(node));
             Some((role, automation_id(node), own, first_label(node, 0)?))
         },
@@ -476,21 +500,7 @@ fn pair_siblings<'t>(
                     return None;
                 }
                 let role = node["role"].as_str();
-                let item_role = matches!(
-                    role,
-                    Some(
-                        "row"
-                            | "list_item"
-                            | "tree_item"
-                            | "option"
-                            | "menu_item"
-                            | "tab"
-                            | "cell"
-                            | "grid_cell"
-                            | "column_header"
-                            | "row_header"
-                    )
-                );
+                let item_role = is_item(role);
                 let container = matches!(role, Some("group" | "generic"));
                 if item_role || (container && label_matched_roles.contains(&role)) {
                     return None;
@@ -540,7 +550,7 @@ fn index_ids<'t>(
     Vec<&'t str>,
 ) {
     let (mut map, mut dups, mut order) = (HashMap::new(), HashSet::new(), Vec::new());
-    let mut stack = vec![(child_ctx(root, false, false), 0usize)];
+    let mut stack = vec![(child_ctx(root, None), 0usize)];
     while let Some((ctx, depth)) = stack.pop() {
         if let Some(id) = automation_id(ctx.node) {
             if map.contains_key(id) {
@@ -552,7 +562,7 @@ fn index_ids<'t>(
         }
         if depth < MAX_TREE_DEPTH {
             for child in children(ctx.node).iter().rev() {
-                stack.push((child_ctx(child, ctx.sensitive, ctx.private), depth + 1));
+                stack.push((child_ctx(child, Some(ctx)), depth + 1));
             }
         }
     }
@@ -588,7 +598,7 @@ fn flatten<'t>(
     if depth < MAX_TREE_DEPTH {
         for child in children(ctx.node) {
             flatten(
-                child_ctx(child, ctx.sensitive, ctx.private),
+                child_ctx(child, Some(ctx)),
                 depth + 1,
                 unique_ids,
                 list,
@@ -640,7 +650,15 @@ fn table_row_key(node: &Value) -> Option<(&str, Option<&str>)> {
 }
 
 fn clipping_unchanged(before: &Value, after: &Value) -> bool {
-    let clipped = |n: &Value| n["clipped_bounds"].is_object() && n["clipped_bounds"] != n["bounds"];
+    let clipped = |node: &Value| {
+        let bounds = &node["bounds"];
+        let clip = &node["clipped_bounds"];
+        if !clip.is_object() || clip == bounds {
+            return None;
+        }
+        let offset = |key: &str| clip[key].as_i64().unwrap_or_default().saturating_sub(bounds[key].as_i64().unwrap_or_default());
+        Some((offset("x"), offset("y"), clip["w"].as_u64(), clip["h"].as_u64()))
+    };
     clipped(before) == clipped(after)
 }
 
@@ -733,7 +751,7 @@ fn diff_fields(before_ctx: NodeCtx<'_>, after_ctx: NodeCtx<'_>) -> (Map<String, 
             changed_text(values.0, values.1)
         };
         add("value", old, new, any_private);
-    } else if before["text"]["lines"] != after["text"]["lines"] {
+    } else if !lines(before).eq(lines(after)) {
         let (old, new) = if any_private {
             (Value::Null, Value::Null)
         } else {
@@ -791,9 +809,7 @@ fn diff_table(before: &Value, after: &Value, private: bool) -> (Value, Value, bo
     };
     let (b, b_red) = sanitize(before);
     let (a, a_red) = sanitize(after);
-    let id_changed =
-        before["row_id"] != after["row_id"] || before["column_id"] != after["column_id"];
-    (b, a, (b_red || a_red) && id_changed)
+    (b, a, b_red || a_red)
 }
 
 fn bounded_actions(value: &Value) -> Value {
