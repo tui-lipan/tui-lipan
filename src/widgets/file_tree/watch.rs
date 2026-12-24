@@ -2,7 +2,7 @@
 //!
 //! Two questions, two watchers. *Which listings are stale* is answered by watching the root and
 //! every expanded directory, one level each, so that set grows with what is on screen rather than
-//! with the repository. It is reconciled from tree state after every update instead of being
+//! with the repository. It is reconciled from tree state when directory membership changes instead of being
 //! maintained by expand and collapse alone: a renamed, deleted, or replaced directory then cannot
 //! leave a stale watch behind.
 //!
@@ -214,7 +214,7 @@ fn collect_visible_directories(
         return;
     }
     dirs.insert(node.path.clone());
-    for child in &node.children {
+    for child in node.children.iter().take_while(|n| n.is_dir()) {
         collect_visible_directories(child, expanded, dirs);
     }
 }

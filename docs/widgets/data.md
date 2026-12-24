@@ -1022,9 +1022,14 @@ Plus all `Tree` styling/scrolling props, including `indent_style` and `scrollbar
   If stored paths include the client's working directory before the share, replace that prefix
   with the UNC root or supply paths relative to it. On POSIX, prefix a relative root with `./`
   to keep leading backslashes literal.
-- Keep completed listings in app state and batch responses received together into one state update.
-  The widget incrementally applies changed directory results, while one batched prop update avoids
-  repeated comparison and status-projection work across a large listing set.
+- For [large workspaces](../perf.md#incremental-filetree-updates), clone completed
+  `FileTreeDirectoryListing` values from app state and replace only the listings that changed.
+  Clones share their entries. Send a move between directories in one update containing both
+  revised listings. Keep the complete set of listings you want the tree to retain.
+- In the default `AllFiles` view, provided updates and local watch batches reuse unchanged
+  branches. The selected path and open directories survive insertions and reordering.
+  Renaming a path removes the old identity. To follow the new name, update `select_path`
+  and any controlled `expanded_paths` in the same update.
 - Provided entries include `is_dir`, `is_symlink`, `git_status`, and `ignored`. Their Git status is
   rendered without local Git discovery. Ignored entries remain visible during normal browsing, as
   with the local source, but explorer search excludes them.
