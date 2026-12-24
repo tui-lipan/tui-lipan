@@ -3,8 +3,11 @@
 - In [scaffold](src/main.rs), let Cargo validate the package name and create
   the project. Write the template only after `cargo new` succeeds. Preserve
   existing destinations on failure.
-- Keep the snippet in the [playground](src/playground.rs) in sync with the
-  preview. The [guide](src/guide.rs) embeds [widget docs](../../docs/widgets/)
+- Keep the emitted Rust builder code in the [playground](src/playground.rs)
+  ([catalog](src/playground/catalog.rs), [themes](src/playground/themes.rs)) in
+  sync with the live preview. `copied_builder_code_compiles_and_matches_preview_cells`
+  compiles the copied code and checks cell-for-cell parity with the preview stage.
+  The [guide](src/guide.rs) embeds [widget docs](../../docs/widgets/)
   at compile time through the `widgets` symlink, which `cargo package` turns into
   files. [build.rs](build.rs) covers checkouts without symlinks. The guide splits topics at level-two headings. Keep matching
   synchronous so pressing Enter immediately after typing opens the right topic.

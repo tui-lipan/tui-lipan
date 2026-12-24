@@ -1,18 +1,30 @@
 # Developer tools
 
-Design proposal for the [roadmap](../../ROADMAP.md). The
-[inspector](../perf.md#inspect-a-widget-and-its-input) is built: it names the
-widget at a cell and follows an input to the frame it causes. What is left is
-finding and trying widgets outside an app.
+Use the [inspector](../perf.md#inspect-a-widget-and-its-input) to find the
+widget at a cell and follow an input through to the frame it causes. Use
+[the playground](../quick-start.md#try-the-cli) to try a widget in isolation.
 
 ## Widget explorer
 
-Extend the [CLI playground](../quick-start.md#try-the-cli) with searchable
-examples. Let users change properties, terminal size and theme, then copy
-the Rust builder code for the current preview. Compile the displayed code
-in tests and compare its output with the preview.
+Run `lipan playground`. Press `f`, type `Button` and press Enter. Edit the
+label, press Esc to leave the field and press `v` to change the button variant.
+Press `t` to try a theme and `s` to constrain the preview size. The size
+label shows how much room the preview actually has when space is tight.
+Press `c` to copy the builder expression. Paste it into a Rust view with
+`use tui_lipan::prelude::*;` in scope.
 
-## First test
+The preview shows the current properties and theme. The copied expression
+leaves application state and message handling to the caller. Press `g` to read
+the widget's guide or `/` to search all the bundled guides offline.
 
-Find a widget by name, change one property and the theme, and copy the code.
-The copied code should compile and draw the same cells as the preview.
+![A Table preview in the Dracula theme with editable properties and matching Rust builder code](/widget-explorer.png)
+
+## Keeping the code and preview in sync
+
+The [catalog](../../crates/lipan-cli/src/playground/catalog.rs) describes the
+editable controls and builds both the preview and the Rust expression.
+The [playground tests](../../crates/lipan-cli/src/playground/tests.rs)
+capture copies with a private clipboard provider. They compile the snippets
+in a cached Cargo project, render them at the preview dimensions and compare
+the resulting cells. Separate interaction tests cover search, keyboard focus,
+editing and layout at narrow widths.

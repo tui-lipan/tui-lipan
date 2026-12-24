@@ -17,8 +17,8 @@ across terminals, web, embedded hosts and headless tests.
 
 - **[Binary size](docs/design/binary-size.md).** Track stripped release sizes and
   reduce how much code applications keep for widgets they never construct.
-- **[Developer tools](docs/design/developer-tools.md).** Expand the widget
-  playground into a searchable explorer.
+- **[Developer tools](docs/design/developer-tools.md).** Expand the searchable
+  playground beyond its first 18 widget examples.
 
 ## Later
 

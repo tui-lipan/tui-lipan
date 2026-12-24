@@ -27,10 +27,15 @@ lipan check
 lipan run
 ```
 
-The playground shows six live examples with builder calls. Choose with
-1–6, change the value with + or -, toggle the variant with v, or use Tab and
-the mouse. Press / to search the bundled widget reference, Enter to read a
-topic, and Esc to return. Press q in the playground to quit.
+The playground opens a searchable widget explorer with 18 live examples,
+editable properties, preview themes, terminal size controls and matching Rust
+builder code. Press `f` (or `Ctrl+K`) to search widgets by name, category or
+keyword, `1`–`6` or `Tab`/arrows to pick directly, `+`/`-` and `v` for quick
+adjustments, `r` to reset properties, `t` to pick a preview theme (`T` to
+cycle), `s` to cycle preview sizes (`[`/`]` for width, `{`/`}` for height),
+and `c` to copy the Rust builder code for the current preview. Press `g` to
+open the active widget's guide, `/` to search the full bundled widget
+reference offline, `Enter` to read a topic, `Esc` to return, and `q` to quit.
 
 `doctor` reports the Rust tools, terminal streams and color settings.
 `new` creates a fresh Cargo project that depends on the current release series.

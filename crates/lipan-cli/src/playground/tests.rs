@@ -1,0 +1,681 @@
+use std::cell::RefCell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+
+use tui_lipan::{CapturedFrame, ClipboardError, ClipboardProvider, Key, Rect, TestBackend};
+
+use super::*;
+
+struct RecordingClipboard {
+    copied: Rc<RefCell<Vec<String>>>,
+}
+
+impl RecordingClipboard {
+    fn new() -> (Self, Rc<RefCell<Vec<String>>>) {
+        let copied = Rc::new(RefCell::new(Vec::new()));
+        (
+            Self {
+                copied: Rc::clone(&copied),
+            },
+            copied,
+        )
+    }
+}
+
+impl ClipboardProvider for RecordingClipboard {
+    fn read_clipboard_text(&mut self) -> std::result::Result<String, ClipboardError> {
+        Ok(self.copied.borrow().last().cloned().unwrap_or_default())
+    }
+
+    fn write_clipboard_text(&mut self, text: &str) -> std::result::Result<(), ClipboardError> {
+        self.copied.borrow_mut().push(text.to_owned());
+        Ok(())
+    }
+}
+
+// Keep copies inside the fake provider, including under cargo test --nocapture.
+fn test_app(clipboard: RecordingClipboard) -> App {
+    App::new()
+        .clipboard_config(ClipboardConfig {
+            enable_osc52: false,
+            ..ClipboardConfig::default()
+        })
+        .clipboard_provider(clipboard)
+}
+
+fn send_key(app: &mut TestBackend<Playground>, code: KeyCode) {
+    app.send_key(KeyEvent::new(code, KeyMods::NONE)).unwrap();
+    app.render();
+}
+
+fn type_text(app: &mut TestBackend<Playground>, text: &str) {
+    for ch in text.chars() {
+        send_key(app, KeyCode::Char(ch));
+    }
+}
+
+fn extract_stage_cells(frame: &CapturedFrame, rect: Rect) -> String {
+    let mut out = String::new();
+    for dy in 0..rect.h {
+        let y = (rect.y as u16) + dy;
+        for dx in 0..rect.w {
+            let x = (rect.x as u16) + dx;
+            let idx = usize::from(y) * usize::from(frame.width) + usize::from(x);
+            let cell = &frame.cells[idx];
+            out.push_str(&format!("{cell:?}\n"));
+        }
+    }
+    out
+}
+
+fn write_if_changed(path: &Path, contents: &str) {
+    if fs::read_to_string(path).is_ok_and(|existing| existing == contents) {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, contents).unwrap();
+}
+
+#[test]
+fn search_opens_the_matching_guide_and_can_return() {
+    let mut app = TestBackend::new(Playground::new());
+    app.render();
+    send_key(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, "Hex");
+    send_key(&mut app, KeyCode::Enter);
+    let frame = app.capture_frame().plain_text();
+    assert!(frame.contains("HexArea"), "{frame}");
+    for _ in 0..2 {
+        send_key(&mut app, KeyCode::Esc);
+    }
+    assert!(app.capture_frame().plain_text().contains("Playground"));
+}
+
+#[test]
+fn preview_and_code_follow_controls_at_two_sizes() {
+    for width in [48, 90] {
+        let mut app = TestBackend::new_with_viewport(
+            Playground::new(),
+            Rect {
+                x: 0,
+                y: 0,
+                w: width,
+                h: 23,
+            },
+        );
+        app.render();
+        for c in ['+', 'v'] {
+            send_key(&mut app, KeyCode::Char(c));
+        }
+        let frame = app.capture_frame().plain_text();
+        assert!(
+            frame.contains("ProgressBar::new(0.70)") && frame.contains(".inverted(true)"),
+            "{frame}"
+        );
+        if width == 90 {
+            app.focus_next();
+            send_key(&mut app, KeyCode::Down);
+            let frame = app.capture_frame().plain_text();
+            assert!(frame.contains("Sparkline::new(samples)"), "{frame}");
+        }
+    }
+}
+
+#[test]
+fn widget_search_theme_search_size_and_direct_docs_work() {
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        test_app(clipboard),
+        Playground::new(),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 34,
+        },
+    );
+    app.render();
+
+    // Find a widget by keyword via interactive search.
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "markdown");
+    send_key(&mut app, KeyCode::Enter);
+    let frame = app.capture_frame().plain_text();
+    assert!(frame.contains("DocumentView"), "{frame}");
+
+    // Open that widget's bundled docs directly with `g`, then return with a single Esc.
+    send_key(&mut app, KeyCode::Char('g'));
+    let docs_frame = app.capture_frame().plain_text();
+    assert!(docs_frame.contains("DocumentView"), "{docs_frame}");
+    assert!(docs_frame.contains("Esc playground"), "{docs_frame}");
+    send_key(&mut app, KeyCode::Esc);
+    assert!(app.capture_frame().plain_text().contains("Playground"));
+
+    // Select Dracula theme via interactive theme search.
+    send_key(&mut app, KeyCode::Char('t'));
+    type_text(&mut app, "dracula");
+    send_key(&mut app, KeyCode::Enter);
+    let themed = app.capture_frame().plain_text();
+    assert!(themed.contains("Theme::dracula()"), "{themed}");
+
+    // Cycle preview size to fixed 28x6 and verify stage geometry matches.
+    send_key(&mut app, KeyCode::Char('s'));
+    let stage = app
+        .rect_of_key(&Key::from("preview-stage"))
+        .expect("preview-stage rect");
+    assert_eq!((stage.w, stage.h), (28, 6));
+
+    // Grow width with `]` and height with `}`.
+    send_key(&mut app, KeyCode::Char(']'));
+    send_key(&mut app, KeyCode::Char('}'));
+    let resized = app
+        .rect_of_key(&Key::from("preview-stage"))
+        .expect("resized preview-stage rect");
+    assert_eq!((resized.w, resized.h), (32, 8));
+
+    // Copy builder code and check exact clipboard payload.
+    send_key(&mut app, KeyCode::Char('c'));
+    let payload = copied
+        .borrow()
+        .last()
+        .cloned()
+        .expect("copied builder code");
+    assert!(payload.contains("Theme::dracula()"), "{payload}");
+    assert!(payload.contains("DocumentView::new("), "{payload}");
+}
+
+#[test]
+fn editing_text_prop_does_not_trigger_global_shortcuts() {
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        test_app(clipboard),
+        Playground::new(),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 34,
+        },
+    );
+    app.render();
+
+    // Switch to Button (slot 5) and focus its label input.
+    send_key(&mut app, KeyCode::Char('5'));
+    assert!(app.focus_key(&Key::from("prop-text-label")));
+    app.render();
+
+    // Type characters that would otherwise quit (`q`), open docs (`/`), or copy (`c`).
+    type_text(&mut app, " q/c");
+    assert_eq!(app.focused_key(), Some(&Key::from("prop-text-label")));
+
+    // Esc exits the text input instead of quitting the app.
+    send_key(&mut app, KeyCode::Esc);
+    assert_ne!(app.focused_key(), Some(&Key::from("prop-text-label")));
+
+    // A variant change and preview click should both preserve a custom label.
+    send_key(&mut app, KeyCode::Char('v'));
+    app.dispatch(Message::PreviewClicked).unwrap();
+    // Now copy the emitted code and confirm the edited label is reflected.
+    send_key(&mut app, KeyCode::Char('c'));
+    let payload = copied.borrow().last().cloned().expect("copied button code");
+    assert!(payload.contains("Button::new(\"Pause q/c\")"), "{payload}");
+}
+
+#[test]
+fn responsive_preview_and_fit_follow_the_available_stage() {
+    let mut app = TestBackend::new(Playground::new());
+    let lipan = THEMES.iter().position(|theme| theme.id == "lipan").unwrap();
+    for (w, h, name, themed) in [
+        (48, 20, "Table", false),
+        (48, 20, "ProgressBar", true),
+        (100, 17, "ProgressBar", true),
+        (80, 24, "List", false),
+        (72, 18, "Table", true),
+        (120, 21, "Frame", false),
+        (112, 20, "Input", false),
+        (120, 34, "Text", false),
+    ] {
+        app.set_viewport(Rect { x: 0, y: 0, w, h });
+        app.state_mut().index = CATALOG
+            .iter()
+            .position(|widget| widget.name == name)
+            .unwrap();
+        app.state_mut().theme_idx = if themed { lipan } else { 0 };
+        app.state_mut().preview_size = PreviewSize::Auto;
+        app.render();
+        let stage = Key::from("preview-stage");
+        let bounds = app.rect_of_key(&stage).unwrap_or_default();
+        let frame = app.capture_frame().plain_text();
+        assert!(bounds.h >= 5, "{w}×{h} {name} {bounds:?}\n{frame}");
+        if !themed {
+            let constructor = format!("{name}::new(");
+            assert!(frame.contains(&constructor), "{w}×{h} {name}\n{frame}");
+        }
+        if name == "Table" && !themed {
+            assert!(frame.contains("Service"), "{frame}");
+            app.focus_prev();
+            send_key(&mut app, KeyCode::End);
+            let scrolled = app.capture_frame().plain_text();
+            let code = app.state().current_code();
+            assert!(
+                scrolled.contains(code.lines().last().unwrap().trim()),
+                "{scrolled}"
+            );
+            assert!(scrolled.contains("Service"), "{scrolled}");
+        }
+        let (target_w, target_h) = if name == "List" { (28, 6) } else { (72, 16) };
+        app.state_mut().preview_size = PreviewSize::Fixed {
+            w: target_w,
+            h: target_h,
+        };
+        app.render();
+        let actual = app.rect_of_key(&stage).unwrap();
+        let frame = app.capture_frame().plain_text();
+        assert_eq!(
+            (actual.w, actual.h),
+            (target_w.min(bounds.w - 2), target_h.min(bounds.h - 2)),
+            "{frame}"
+        );
+        let fit = format!("fit {}×{}", actual.w, actual.h);
+        assert!(frame.contains(&fit), "{frame}");
+    }
+}
+
+#[test]
+fn responsive_builder_starts_at_the_constructor_after_sidebar_navigation() {
+    let mut app = TestBackend::new_with_viewport(
+        Playground::new(),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 24,
+        },
+    );
+    app.render();
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "Table");
+    send_key(&mut app, KeyCode::Enter);
+    app.focus_prev();
+    send_key(&mut app, KeyCode::End);
+    let scrolled = app.capture_frame().plain_text();
+    assert!(!scrolled.contains("Table::new()"), "{scrolled}");
+
+    send_key(&mut app, KeyCode::Tab);
+    send_key(&mut app, KeyCode::Down);
+    let frame = app.capture_frame().plain_text();
+    assert!(frame.contains("Frame::new()"), "{frame}");
+}
+
+#[test]
+fn responsive_properties_reach_the_last_control() {
+    for (w, h) in [(48, 20), (80, 24)] {
+        let mut app = TestBackend::new_with_viewport(Playground::new(), Rect { x: 0, y: 0, w, h });
+        app.state_mut().index = CATALOG
+            .iter()
+            .position(|widget| widget.name == "Text")
+            .unwrap();
+        app.render();
+        assert!(app.focus_key(&Key::from("prop-text-content")));
+        for _ in 0..4 {
+            send_key(&mut app, KeyCode::Tab);
+        }
+        let frame = app.capture_frame().plain_text();
+        assert_eq!(
+            app.focused_key(),
+            Some(&Key::from("prop-overflow")),
+            "{frame}"
+        );
+        assert!(frame.contains("Overflow"), "{frame}");
+        send_key(&mut app, KeyCode::Enter);
+        assert!(app.state().current_code().contains("Overflow::Ellipsis"));
+    }
+}
+
+#[test]
+fn narrow_terminal_supports_widget_search_theme_and_copy() {
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        test_app(clipboard),
+        Playground::new(),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 48,
+            h: 20,
+        },
+    );
+    app.render();
+
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "Badge");
+    send_key(&mut app, KeyCode::Enter);
+    send_key(&mut app, KeyCode::Char('v'));
+    send_key(&mut app, KeyCode::Char('T'));
+    send_key(&mut app, KeyCode::Char('c'));
+
+    let payload = copied.borrow().last().cloned().expect("copied badge code");
+    assert!(payload.contains("Badge::new("), "{payload}");
+    assert!(payload.contains(".border(true)"), "{payload}");
+    assert!(payload.contains("Theme::lipan()"), "{payload}");
+}
+
+#[test]
+fn copied_builder_code_compiles_and_matches_preview_cells() {
+    struct Case {
+        name: String,
+        w: u16,
+        h: u16,
+        code: String,
+        expected_cells: String,
+    }
+
+    let mut cases = Vec::new();
+
+    // 1. End-to-end interactive flow from docs/design/developer-tools.md:
+    //    Find a widget by name, change a property and the theme, resize, and copy the code.
+    {
+        let (clipboard, copied) = RecordingClipboard::new();
+        let mut app = TestBackend::new_with_app_and_viewport(
+            test_app(clipboard),
+            Playground::new(),
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 36,
+            },
+        );
+        app.render();
+
+        // Find Button by name, switch to Filled variant, apply Dracula theme, pick 40x8 size, copy.
+        send_key(&mut app, KeyCode::Char('f'));
+        type_text(&mut app, "Button");
+        send_key(&mut app, KeyCode::Enter);
+        assert!(app.focus_key(&Key::from("prop-variant")));
+        app.render();
+        send_key(&mut app, KeyCode::Enter);
+        send_key(&mut app, KeyCode::Char('t'));
+        type_text(&mut app, "dracula");
+        send_key(&mut app, KeyCode::Enter);
+        send_key(&mut app, KeyCode::Char('s'));
+        send_key(&mut app, KeyCode::Char('s'));
+        // Move focus away from the preview so preview cells match unfocused standalone code.
+        assert!(app.focus_key(&Key::from("widget-list")));
+        app.render();
+        send_key(&mut app, KeyCode::Char('c'));
+
+        let code = copied.borrow().last().cloned().expect("copied code");
+        let stage_rect = app
+            .rect_of_key(&Key::from("preview-stage"))
+            .expect("preview-stage rect");
+        assert_eq!((stage_rect.w, stage_rect.h), (40, 8));
+        let frame = app.capture_frame();
+        cases.push(Case {
+            name: "interactive_button_dracula_40x8".to_owned(),
+            w: stage_rect.w,
+            h: stage_rect.h,
+            code,
+            expected_cells: extract_stage_cells(&frame, stage_rect),
+        });
+    }
+
+    // 2. Interactive flow with a light theme (Solarized Light) + modified ProgressBar.
+    {
+        let (clipboard, copied) = RecordingClipboard::new();
+        let mut app = TestBackend::new_with_app_and_viewport(
+            test_app(clipboard),
+            Playground::new(),
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 36,
+            },
+        );
+        app.render();
+        send_key(&mut app, KeyCode::Char('+'));
+        send_key(&mut app, KeyCode::Char('v'));
+        send_key(&mut app, KeyCode::Char('t'));
+        type_text(&mut app, "solarized light");
+        send_key(&mut app, KeyCode::Enter);
+        send_key(&mut app, KeyCode::Char('s'));
+        send_key(&mut app, KeyCode::Char('c'));
+
+        let code = copied.borrow().last().cloned().expect("copied code");
+        let stage_rect = app
+            .rect_of_key(&Key::from("preview-stage"))
+            .expect("preview-stage rect");
+        let frame = app.capture_frame();
+        cases.push(Case {
+            name: "interactive_progress_solarized_light".to_owned(),
+            w: stage_rect.w,
+            h: stage_rect.h,
+            code,
+            expected_cells: extract_stage_cells(&frame, stage_rect),
+        });
+    }
+
+    // 3. Every widget in the catalog (default theme + ANSI + Nord rotating) captured from Playground.
+    let sample_themes = ["default", "nord", "ansi", "solarized_light"]
+        .map(|id| THEMES.iter().position(|theme| theme.id == id).unwrap());
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        test_app(clipboard),
+        Playground::new(),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 124,
+            h: 38,
+        },
+    );
+    app.render();
+    // Use fixed 40x8 preview stage so every widget fits cleanly and deterministically.
+    send_key(&mut app, KeyCode::Char('s'));
+    send_key(&mut app, KeyCode::Char('s'));
+
+    for (idx, meta) in CATALOG.iter().enumerate() {
+        app.dispatch(Message::SelectWidget(idx)).unwrap();
+        app.dispatch(Message::SelectTheme(
+            sample_themes[idx % sample_themes.len()],
+        ))
+        .unwrap();
+        app.render();
+        send_key(&mut app, KeyCode::Char('c'));
+
+        let code = copied.borrow().last().cloned().expect("copied widget code");
+        let stage_rect = app
+            .rect_of_key(&Key::from("preview-stage"))
+            .expect("preview-stage rect");
+        let frame = app.capture_frame();
+        cases.push(Case {
+            name: format!("catalog_{}", meta.name.to_lowercase()),
+            w: stage_rect.w,
+            h: stage_rect.h,
+            code,
+            expected_cells: extract_stage_cells(&frame, stage_rect),
+        });
+
+        if meta.id == catalog::WidgetId::StatusBar {
+            // With padding off the left label must touch the preview outline.
+            assert!(frame.plain_text().contains("│ NORMAL"));
+            send_key(&mut app, KeyCode::Char('v'));
+            send_key(&mut app, KeyCode::Char('c'));
+            let unpadded = app.capture_frame();
+            assert!(
+                unpadded.plain_text().contains("│NORMAL"),
+                "{}",
+                unpadded.plain_text()
+            );
+            cases.push(Case {
+                name: "status_bar_unpadded".to_owned(),
+                w: stage_rect.w,
+                h: stage_rect.h,
+                code: copied.borrow().last().cloned().expect("copied status bar"),
+                expected_cells: extract_stage_cells(&unpadded, stage_rect),
+            });
+        }
+    }
+
+    // Use the starter's default features so copied expressions work in a
+    // fresh project with `use tui_lipan::prelude::*;` in scope.
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = manifest_dir
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root");
+    let target_base = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| workspace_root.join("target"));
+    let probe_root = target_base.join("playground-code-probe");
+    let probe_crate = probe_root.join("crate");
+    let probe_target = probe_root.join("target");
+
+    let probe_manifest = format!(
+        "[package]\nname = \"playground-code-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\ntui-lipan = {{ path = {:?} }}\n",
+        workspace_root.display().to_string()
+    );
+    write_if_changed(&probe_crate.join("Cargo.toml"), &probe_manifest);
+
+    let mut main_rs = String::from(
+        "use tui_lipan::prelude::*;\nuse tui_lipan::{CapturedFrame, Rect, TestBackend};\n\n\
+         struct Snippet(fn() -> Element);\n\n\
+         impl Component for Snippet {\n\
+             type Properties = ();\n\
+             type State = ();\n\
+             type Message = ();\n\
+             fn create_state(&self, _: &()) {}\n\
+             fn update(&mut self, _: (), _: &mut Context<Self>) -> Update { Update::none() }\n\
+             fn view(&self, _ctx: &Context<Self>) -> Element { (self.0)() }\n\
+         }\n\n\
+         fn dump_cells(frame: &CapturedFrame) -> String {\n\
+             let mut out = String::new();\n\
+             for cell in &frame.cells {\n\
+                 out.push_str(&format!(\"{cell:?}\\n\"));\n\
+             }\n\
+             out\n\
+         }\n\n\
+         fn main() {\n",
+    );
+
+    for (i, case) in cases.iter().enumerate() {
+        let fn_name = format!("build_{i}");
+        main_rs.push_str(&format!(
+            "    fn {fn_name}() -> Element {{\n        ({code}).into()\n    }}\n\
+             {{\n\
+                 let mut backend = TestBackend::new_with_viewport(\n\
+                     Snippet({fn_name}),\n\
+                     Rect {{ x: 0, y: 0, w: {w}, h: {h} }},\n\
+                 );\n\
+                 backend.render();\n\
+                 let actual = dump_cells(&backend.capture_frame());\n\
+                 let expected = {expected:?};\n\
+                 if actual != expected {{\n\
+                     for (idx, (a, e)) in actual.lines().zip(expected.lines()).enumerate() {{\n\
+                         if a != e {{\n\
+                             panic!(\"case {} cell {{idx}} mismatch:\\n  actual:   {{a}}\\n  expected: {{e}}\");\n\
+                         }}\n\
+                     }}\n\
+                     panic!(\"case {} length mismatch: actual {{}} vs expected {{}}\", actual.len(), expected.len());\n\
+                 }}\n\
+             }}\n",
+            case.name,
+            case.name,
+            code = case.code,
+            w = case.w,
+            h = case.h,
+            expected = case.expected_cells,
+        ));
+    }
+    main_rs.push_str("}\n");
+
+    write_if_changed(&probe_crate.join("src/main.rs"), &main_rs);
+
+    let jobs = std::env::var("CARGO_BUILD_JOBS").unwrap_or_else(|_| "2".to_owned());
+    let output = Command::new("cargo")
+        .args(["run", "--quiet", "--manifest-path"])
+        .arg(probe_crate.join("Cargo.toml"))
+        .env("CARGO_TARGET_DIR", &probe_target)
+        .env("CARGO_BUILD_JOBS", jobs)
+        .env("CARGO_PROFILE_DEV_DEBUG", "0")
+        .output()
+        .expect("run playground code probe");
+
+    assert!(
+        output.status.success(),
+        "emitted builder code probe failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn shortcuts_respect_modifiers_and_preview_editing() {
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        test_app(clipboard),
+        Playground::new(),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 34,
+        },
+    );
+    app.render();
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "Input");
+    send_key(&mut app, KeyCode::Enter);
+    assert!(app.focus_key(&Key::from("preview-input")));
+    app.render();
+    send_key(&mut app, KeyCode::Esc);
+    assert_ne!(app.focused_key(), Some(&Key::from("preview-input")));
+    send_key(&mut app, KeyCode::Char('c'));
+    assert_eq!(copied.borrow().len(), 1);
+    copied.borrow_mut().clear();
+    app.send_key(KeyEvent::new(KeyCode::Char('c'), KeyMods::CTRL))
+        .unwrap();
+    assert!(copied.borrow().is_empty());
+}
+
+#[test]
+fn direct_help_opens_the_widget_article() {
+    for widget in CATALOG {
+        let body = crate::guide::article_for_widget(widget.name).expect(widget.name);
+        assert!(
+            !body.lines().next().unwrap().contains('→'),
+            "{}",
+            widget.name
+        );
+    }
+}
+
+#[test]
+fn pagination_emits_bracket_explicitly_and_hides_unused_controls() {
+    let mut config = WidgetConfig::default_for(catalog::WidgetId::PaginationBar);
+    config.cycle_choice("button_variant", 1);
+    assert!(
+        config
+            .emit_widget_code()
+            .contains(".button_variant(ButtonVariant::Bracket)")
+    );
+    config.set_bool("compact", true);
+    assert!(
+        !config
+            .prop_specs()
+            .iter()
+            .any(|spec| matches!(spec.id, "show_first_last" | "button_variant"))
+    );
+}
