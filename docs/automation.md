@@ -13,16 +13,45 @@ on each successful reload.
 
 ```sh
 out=$(mktemp -d)
-TUI_LIPAN_CONTROL="$out/app.sock" lipan dev 2>"$out/build.log"
+TUI_LIPAN_CONTROL="$out/app.sock" lipan dev --events-jsonl "$out/events.jsonl" 2>"$out/build.log"
 ```
 
-In another pane, wait for a new `lipan dev: ready` line and reconnect to
-the same socket path. Retry connection while the listener starts. Send
-`hello` again, follow [live MCP](#live-mcp) when the endpoint is restricted
-and resolve targets by automation ID. Process-local IDs, pending requests
-and generation numbers do not survive a replacement. A compiler error in
-the log leaves the same app and listener available. The [quick start](quick-start.md#reload-a-running-app)
-describes the state handoff.
+Choose a **new file** for each session. The CLI refuses to overwrite an existing
+file. Only the event file is machine-readable. It includes local file paths,
+so keep it private. Checkpoints, typed text, arguments, compiler diagnostics and
+raw component keys stay out of this stream.
+
+Read complete newline-delimited JSON objects in order. Each has an `event`,
+an integer `attempt` starting at 1 for the initial build, monotonic `elapsed_ms`
+since the session began, and a `pid` for the current app or `null`. Each new
+build increments the attempt number. A retry of the previous executable
+belongs to the failed attempt.
+
+| Event | What a client can do |
+| --- | --- |
+| `build_started` | Match your edit against `paths`, an array of absolute changed paths, empty on the initial build. |
+| `superseded` | Follow the next attempt. This build cannot replace the app. |
+| `build_failed` | Read the separate log. A non-null PID identifies the app still serving input. |
+| `build_succeeded` | Wait for the process handoff before inspecting the new UI. |
+| `checkpoint_requested`, `checkpoint_saved` | The old app is saving state or has exited with a completed checkpoint. |
+| `checkpoint_failed` | The old app remains active. Check its notification. |
+| `starting` | The process has spawned. Its listener may still be starting. |
+| `startup_failed` | Wait for recovery or session termination. |
+| `ready`, `recovered` | Inspect the new process. A recovered process runs the previous working build. |
+| `app_failed`, `stopped` | The running app exited with an error or the session ended. |
+
+For a matching `ready` or `recovered`, the native app has drawn its first frame
+and started its configured control listener. Check the optional
+[`restore` summary](components.md#development-reload), reconnect to the socket
+and send `hello` again. Follow [live MCP](#live-mcp) on restricted endpoints.
+Resolve targets by automation ID. Process-local IDs, pending requests and
+generation numbers do not survive replacement.
+
+Ignore unknown fields and events. A temporary end of file while the CLI is
+running means to wait for another complete line. Bound the wait and monitor
+the CLI process too. If the stream stops without a terminal event, check
+the process and stderr before retrying. A write failure disables event
+output and the CLI warns on exit. The app can continue running.
 
 ## Runtime boundary
 

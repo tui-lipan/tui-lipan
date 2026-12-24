@@ -22,6 +22,11 @@ lipan run
 the app to see the reload count and session duration. Use `lipan dev 2>dev.log`
 for a plain log with diagnostics, process IDs and reload times.
 
+Add `--watch PATH` to reload on theme or sibling-crate edits, `--explain-restore`
+for a state summary, or `--events-jsonl FILE` to follow build and readiness
+events in a new file. If a replacement fails before it becomes ready, the
+CLI retries the last working executable and checkpoint once.
+
 `lipan-cli` needs Rust 1.96 or newer and shares its version with tui-lipan. The
 [quick start](https://docs.tui-lipan.dev/quick-start) continues from the
 generated app.

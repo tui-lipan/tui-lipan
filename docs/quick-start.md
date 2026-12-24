@@ -47,6 +47,7 @@ until the build succeeds. Quitting the app stops the watcher.
 ```bash
 lipan dev
 lipan dev -p my-app --bin editor -- --read-only
+lipan dev --watch assets --watch ../shared/src --explain-restore
 ```
 
 The command enables `tui-lipan/dev-reload` for the build. With a renamed
@@ -54,8 +55,16 @@ dependency, pass `--features alias/dev-reload` using your local name.
 Choose a single executable with `--bin` or `--example` when needed. Put
 app arguments after `--`. The watcher checks Rust source files, `Cargo.toml`
 and `.cargo/config.toml` in the workspace. It skips build output, hidden
-directories other than `.cargo`, and `node_modules`. Restart the command for
-changes to assets, dependencies outside the workspace or the target directory.
+directories other than `.cargo`, and `node_modules`. If another edit arrives
+during a rebuild, the watcher discards the obsolete result and waits for
+the edits to settle. The current app keeps accepting input.
+
+Repeat `--watch PATH` for existing files and directories, including assets
+and sibling crates. Paths are relative to the directory you run the command
+from. Directories include non-Rust files recursively with the same exclusions
+and skip `Cargo.lock`. An asset edit restarts the app even if Cargo reuses
+the binary. Keep logs and app-generated files outside watched directories to
+avoid rebuild loops. Restart the command if you change the target directory.
 
 The startup line tracks Cargo activity and elapsed time. The CLI then shows
 the workspace and private build log path. Set `NO_COLOR=1` for monochrome
@@ -64,9 +73,14 @@ reload times measured from the start of each rebuild to the new app's
 readiness signal.
 
 An initial build error exits with diagnostics. After launch, a failed build
-leaves the current app running. Fullscreen apps show a notification. See
-[inspecting a development reload](automation.md#inspect-a-development-reload)
-for working from another pane.
+leaves the current app running. Fullscreen apps show the first error, its
+location when available, and the build log path. Right-click the notification
+to copy the path or click to dismiss. The private log lasts for the session.
+
+Use `--explain-restore` for a [summary of restored and skipped state](components.md#development-reload).
+Redirected stderr gets a report on each replacement. On a terminal the CLI
+prints the last report after the app exits. To follow individual attempts
+from another pane, use [`--events-jsonl FILE`](automation.md#inspect-a-development-reload).
 
 A successful edit starts a new process in the same terminal. On Unix and
 Windows consoles with VT processing, including Windows Terminal using
@@ -80,9 +94,16 @@ with fresh local state. Startup and shutdown code runs on every replacement.
 Keep side effects repeatable and reconnect any live resources in the new
 process. Save only non-sensitive data. The temporary checkpoint includes
 keys and is limited to 8 MiB after encoding. If the checkpoint cannot be
-saved the current app stays open. If the new program fails at startup,
-the session ends and unsaved data is lost. On Windows the CLI runs a
-temporary copy of the executable so Cargo can replace the original.
+saved the current app stays open.
+
+The CLI keeps a private copy of the last working executable and its
+checkpoint until the replacement confirms readiness. If the new build
+cannot launch, exits with an error before readiness or takes over 30 seconds
+to start, the CLI retries the old build once with the same arguments and
+checkpoint. A successful recovery keeps watching for fixes. If recovery
+also fails, the session ends. External side effects and changes to files
+such as themes survive a rollback. A normal quit always stops watching.
+On Windows the CLI runs a temporary copy so Cargo can replace the original.
 
 Try it from this repository with `cargo run -p lipan-cli -- dev --example dev_reload`.
 Type a draft, move focus to the button, edit its label in

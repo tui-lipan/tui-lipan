@@ -117,4 +117,6 @@ you opened and get authorization before quitting their app.
 
 For a native development session with `lipan dev`, follow
 [Inspect a development reload](../../../docs/automation.md#inspect-a-development-reload).
-After each successful replacement reconnect and rediscover the available actions.
+Use `--events-jsonl` with a new private file. Wait for the matching `ready` or
+`recovered` event before reconnecting and rediscovering available actions.
+A recovered process is running the last working build.
