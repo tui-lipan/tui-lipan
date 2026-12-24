@@ -56,6 +56,11 @@ Sketch::view("login", view)      // Fn() -> Element, via Mockup
 
 ## Visual baselines
 
+For [scenario screenshots](../../../../docs/automation.md#compare-screenshots),
+`lipan verify` and `lipan replay` require explicit `--update-baselines` to
+create or update images. The first-run and environment rules below apply
+to the Rust API.
+
 ```rust
 Sketch::view("login", view)
     .viewport(80, 24)
@@ -282,7 +287,7 @@ clock, or omit it to drive a terminal session.
 | `hello` | Protocol and build capabilities |
 | `ping` | `pong` |
 | `keys` | Rendered automation IDs |
-| `snapshot` / `snapshot json` / `snapshot png` | Snapshot bytes |
+| `snapshot` / `snapshot json` / `snapshot png` / `snapshot png-bitmap` | Snapshot bytes |
 | `act <script>` | Runs an action script |
 | `inspect <automation-id>` / `inspect <col>,<row>` | JSON: path, size, what clips or covers the widget. Start here when a click does nothing |
 | `trace <script>` | JSON: where the script's last input went and the time each step took |

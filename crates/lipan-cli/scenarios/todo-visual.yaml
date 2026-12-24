@@ -1,0 +1,6 @@
+version: 1
+viewports: [80x24, 120x40]
+steps:
+  - act: 'focus:#draft; type:buy milk'
+  - expect: { id: draft, focused: true, value: 'buy milk' }
+  - screenshot: draft

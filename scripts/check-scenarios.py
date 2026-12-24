@@ -20,9 +20,9 @@ def smoke(lipan, home):
     env = pty.private_env(home)
     env["CARGO_TARGET_DIR"] = str(Path(os.getenv("CARGO_TARGET_DIR", pty.ROOT / "target")).resolve())
 
-    def run(command, path, success=True):
+    def run(command, path, success=True, *extra):
         result = subprocess.run(
-            [lipan, command, "--scenario", path, "--json", "--example", "todo"],
+            [lipan, command, "--scenario", path, "--json", "--example", "todo", *extra],
             cwd=pty.ROOT, env=env, capture_output=True, timeout=pty.BUILD_TIMEOUT,
         )
         assert result.returncode == (0 if success else 1), result
@@ -97,6 +97,64 @@ def smoke(lipan, home):
     failure = run("replay", check, False)
     assert not failure["runs"] and "type:private" not in json.dumps(failure), failure
     print("ok: narrow failure is actionable and redacted steps block replay")
+
+    # Keep failures inside the disposable home. No environment flag should
+    # turn a verification pass into a baseline update.
+    env.update(TMPDIR=str(home), TUI_LIPAN_UPDATE_BASELINES="1")
+    visual = sample.with_name("todo-visual.yaml")
+    baseline_dir = home / "accepted"
+    flags = ["--baseline-dir", baseline_dir]
+
+    def shots(report):
+        return [r["steps"][2]["visual"] for r in report["runs"]]
+
+    # A blank, highly compressible image could otherwise allocate hundreds
+    # of MiB before the encoded response limit kicks in.
+    for viewport, actions in [("1024x512", []), ("80x24", [{"act": "resize:257x256"}])]:
+        check.write_text(json.dumps({
+            "version": 1, "viewport": viewport,
+            "steps": [*actions, {"screenshot": "oversized"}],
+        }))
+        oversized = run("verify", check, False, *flags, "--update-baselines")["runs"][0]
+        step = oversized["steps"][-1]
+        assert step["visual"]["status"] == "error" and "65536" in step["error"], oversized
+        assert not baseline_dir.exists()
+    print("ok: screenshot limits apply on startup and after resize", flush=True)
+
+    missing = shots(run("verify", visual, False, *flags))
+    assert [s["status"] for s in missing] == ["missing", "missing"]
+    assert not baseline_dir.exists()
+    assert all(Path(s["actual_path"]).is_file() for s in missing)
+
+    created = shots(run("verify", visual, True, *flags, "--update-baselines"))
+    assert [s["status"] for s in created] == ["created", "created"], created
+    narrow, wide = [Path(s["baseline_path"]) for s in created]
+    assert [narrow.name, wide.name] == ["draft-80x24.png", "draft-120x40.png"]
+    original = narrow.read_bytes()
+    assert original != wide.read_bytes() and narrow.stat().st_mode & 0o077 == 0
+    assert all(s["status"] == "match" for s in shots(run("replay", visual, True, *flags)))
+
+    changed = visual.read_text().replace("buy milk", "buy bread")
+    check.write_text(changed)
+    for shot in shots(run("verify", check, False, *flags)):
+        assert shot["status"] == "changed", shot
+        assert 0 < shot["changed_pixels"] < shot["total_pixels"]
+        assert shot["ratio"] == shot["changed_pixels"] / shot["total_pixels"]
+        diff = Path(shot["diff_path"])
+        assert diff.read_bytes().startswith(b"\x89PNG") and diff.parent.stat().st_mode & 0o077 == 0
+        assert diff.read_bytes() != Path(shot["actual_path"]).read_bytes()
+    assert narrow.read_bytes() == original
+    check.write_text(changed + "  - expect: { id: draft, min_width: 40 }\n")
+    run("verify", check, False, *flags, "--update-baselines")
+    assert narrow.read_bytes() == original, "failed run replaced baseline"
+
+    narrow.write_bytes(wide.read_bytes())
+    resized, matched = shots(run("verify", visual, False, *flags))
+    assert resized["status"] == "size_changed" and matched["status"] == "match"
+    assert resized["baseline_size"] != resized["actual_size"]
+    assert shots(run("verify", visual, True, *flags, "--update-baselines"))[0]["status"] == "updated"
+    assert narrow.read_bytes() == original
+    print("ok: screenshot creation, replay, pixel/size diffs and explicit updates")
 
 
 if __name__ == "__main__":

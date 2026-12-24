@@ -47,11 +47,13 @@ steps:
 
 - Supply one `viewport`, a list of up to 16 `viewports`, or neither for 80×24.
   Each run starts a fresh process. Sizes range from 1×1 to 1024×512.
+  [Screenshots](#compare-screenshots) have an additional limit on cell count.
 - Write 1–4096 steps in one YAML or JSON file up to 1 MiB.
   A [truncated recording](testing.md#record-native-input) fails before launch.
-  YAML aliases are disabled. Each has an optional
-  printable `name` and either a single line of [actions](testing.md#action-scripts)
-  up to 60 KiB or one assertion. Quote scripts containing YAML punctuation.
+  YAML aliases are disabled. Each step takes an optional printable `name`
+  and exactly one of `act`, `expect` or `screenshot`.
+- An `act` contains one line of [actions](testing.md#action-scripts) up to
+  60 KiB. Quote scripts containing YAML punctuation.
   Use `wait:MS` to advance framework timers and `wait-for` for background work.
 - An `expect` needs one unique automation `id` without the leading `#`.
   By itself it checks existence. Add boolean `focused`, `enabled`, `visible`
@@ -62,6 +64,65 @@ steps:
 - All commands accept Cargo build options like `--bin editor` or `--example todo`
   and app arguments after `--`. The CLI enables `tui-lipan/ui-snapshot-json`.
   For a renamed dependency add `--features alias/ui-snapshot-json`.
+
+### Compare screenshots
+
+Add a `screenshot` step where a color, border, cursor or clipped label matters.
+The [Todo visual scenario](../crates/lipan-cli/scenarios/todo-visual.yaml) checks
+the draft value before comparing the rendered screen at each size.
+
+```yaml
+version: 1
+viewports: [80x24, 120x40]
+steps:
+  - act: 'focus:#draft; type:buy milk'
+  - expect: { id: draft, focused: true, value: 'buy milk' }
+  - screenshot: draft
+```
+
+From the framework checkout, create the initial baselines with synthetic data,
+review the PNGs and run the check again without the update flag.
+
+```sh
+case_file=crates/lipan-cli/scenarios/todo-visual.yaml
+target/debug/lipan verify --example todo --scenario "$case_file" --update-baselines
+target/debug/lipan verify --example todo --scenario "$case_file" --json
+```
+
+Commit `draft-80x24.png` and `draft-120x40.png` in `todo-visual.yaml.baselines/`
+beside the scenario. To keep them elsewhere, pass `--baseline-dir DIR` to both
+commands. Use a dedicated directory for each scenario. The filename combines
+the screenshot ID and **starting** viewport even after a resize. Use unique
+viewports and unique IDs of 1–64 lowercase ASCII letters, digits, hyphens or
+underscores. The CLI enables `ui-snapshot-png` on the app and requests
+`snapshot png-bitmap` for consistent glyphs across machines. The app needs
+a framework version that supports this request.
+
+At capture time, `snapshot png-bitmap` checks the current viewport, including
+any earlier `resize` actions. Width times height must fit within 65,536 cells
+(e.g. 256×256) to keep each uncompressed RGB image within 96 MiB. Larger
+captures fail before rendering with `BITMAP_TOO_LARGE`. PNG replies and
+baseline files are also limited to 16 MiB each.
+
+Verify and replay fail on a missing baseline, a size change or any changed
+RGB pixel. Open the reported actual PNG and, for same-size changes, the diff
+PNG. Magenta marks changed pixels against a dimmed image. These files remain
+in a private temporary directory for inspection. Remove them after review.
+**Pixels can reveal secrets even when semantic snapshots redact them.**
+
+Only `--update-baselines` accepts changes. The CLI ignores
+`TUI_LIPAN_UPDATE_BASELINES`. It stages new or changed PNGs until every
+viewport passes and exits cleanly, then saves them atomically per file.
+A write failure can leave earlier files updated. Check the command's exit
+status before committing. Keep this flag out of CI.
+
+With `--json`, screenshot steps add a `visual` object with `id`, `baseline_path`
+and `status`. Read `actual_path` for `missing`, `changed` or `size_changed`.
+A `changed` result includes `diff_path`, `changed_pixels`, `total_pixels` and
+`ratio` (0–1). A `size_changed` result gives `baseline_size` and `actual_size`
+as pixel pairs in width, height order. Successful checks report `match`,
+`created` or `updated`. A failed run can include `staged` captures that were
+never published. For `error` read the step error.
 
 ### Running in CI
 
@@ -593,7 +654,8 @@ cargo run --example todo
 `TUI_LIPAN_AUTOMATION_VIEWPORT=120x40` changes the initial viewport.
 `TUI_LIPAN_AUTOMATION_ARTIFACTS=path` changes where `checkpoint:` writes
 semantic Markdown. `snapshot markdown` and `snapshot json` return the semantic
-tree; `snapshot png` returns the rendered frame.
+tree. Use `snapshot png` for the rendered frame or `snapshot png-bitmap` for
+the same frame with the built-in bitmap font.
 
 With the `devtools` and `ui-snapshot-json` features, two commands answer what the
 DevTools [Inspect tab](perf.md#inspect-a-widget-and-its-input) shows. They return

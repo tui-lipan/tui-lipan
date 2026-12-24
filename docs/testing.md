@@ -855,6 +855,7 @@ tui-lipan/1 <request-id> <deadline-ms> <command>\n
 | `snapshot` | Semantic Markdown [snapshot](automation.md#snapshot-formats) |
 | `snapshot json` | Semantic JSON snapshot (needs `ui-snapshot-json`) |
 | `snapshot png` | Returns PNG bytes (needs `ui-snapshot-png`) |
+| `snapshot png-bitmap` | Returns PNG bytes with the built-in bitmap font for [up to 65,536 cells](automation.md#compare-screenshots) (needs `ui-snapshot-png`) |
 | `act <script>` | Runs typed operations; returns checkpoint paths when requested |
 | `highlight <automation-id>` | Outlines a widget; replies with the resolved rect |
 | `highlight <col>,<row>` | Outlines the smallest widget covering a cell |
@@ -961,6 +962,12 @@ Keep sketches in `examples/sketches/`; see that directory's `main.rs` for how ne
 ones register without a `Cargo.toml` change.
 
 ### Visual regression baselines
+
+For a running app, [compare screenshots in a scenario](automation.md#compare-screenshots)
+with `lipan verify` or `lipan replay`. Those commands require an explicit
+`--update-baselines` even on the first run. For existing PNG bytes,
+`BaselineOutcome::compare_png` compares RGB pixels and writes a diff to the
+supplied path when the difference exceeds the specified tolerance.
 
 A kept sketch only protects against regressions if something notices when the
 picture changes. `baseline(dir)` stores one PNG per capture, compares the next
