@@ -705,6 +705,76 @@ test harness can look like a slow first frame even when no app view is running.
 
 ## Benchmarking
 
+### Regression gate
+
+Run the gate after changing rendering, layout, reconciliation, event routing or frame pacing:
+
+```bash
+python3 scripts/perf_gate.py check             # Exact counts against the committed baseline
+python3 scripts/perf_gate.py check --json      # The same report for tools
+python3 scripts/perf_gate.py time origin/main  # Elapsed time against a local revision
+```
+
+Both commands drive a release build of [`benches/perf_gate.rs`](../benches/perf_gate.rs). Each
+workload sends real events to a 120×40 `HostedApp`, waits until the expected text or change is in a
+presented frame, then lets follow-up frames settle. The host advances the app only for an event, a
+wake, a presented frame or the deadline the app asked for. An app that spins, exits or never
+answers fails with the workload and step.
+
+| Workload | Interaction |
+| --- | --- |
+| `type_in_prompt` | Type into an `Input` beside a 2,000-row `List` and a document |
+| `hold_arrow_in_list` | Repeat Down every 3 ms, faster than the frame rate |
+| `hover_static_text` | Move the pointer where nothing reacts, which must paint nothing |
+| `wheel_transcript` | Scroll 160 Markdown messages |
+| `stream_reply` | Append to the last message while following the end |
+| `resize_transcript` | Alternate between two widths |
+| `terminal_log_line` | Feed one of four terminal panes two lines, 3 ms apart, then rest |
+
+**`check`** counts 32 interactions after a warm-up. CI's Performance job runs it on Linux.
+
+| Metric | Fails above | Meaning |
+| --- | --- | --- |
+| `allocations`, `allocated_bytes` | 1.05 × baseline | Requests on the UI thread, with reallocations at full size |
+| `frames` | Baseline | Frames presented, including those after the answer |
+| `damaged_cells` | Baseline | Cells the host has to redraw |
+| `wait_us` | Baseline | Time on the controlled clock between an input and the frame that answers it |
+
+Runner speed cannot change these numbers. Steps start on a fixed schedule, not after the previous
+answer, so a late frame cannot hide by delaying the next input. The allocation slack is for changes
+in `std` and in dependencies, which CI resolves without a lockfile. A failure lists the
+[`alloc-probe`](../src/alloc_probe.rs) phases that grew. `paint and rest of frame` holds what no
+other phase claims.
+
+If a cost is intended, run `check --update` and justify the change to `benches/perf_gate.json` in
+the PR. The baseline is absolute, so small increases in several PRs add up to a failure. `improved`
+passes. Update the baseline to keep the gain.
+
+**`time`** is opt-in because elapsed time depends on the machine. It builds the revision with the
+working tree's workloads and `--locked` dependencies, then alternates 20 pairs of processes. A
+revision that needs other dependencies fails to build and is not compared. For the p50 and p95 of
+each workload it prints the median ratio and exact one-sided 95% bounds. Lower bounds are corrected
+for the number of comparisons. A regression has its lower bound above 1.10. A pass has every upper
+bound at or below it. Anything else is `inconclusive`. Pin a quiet core with `--cpu N` or raise
+`--rounds`. On a clean tree, `time HEAD` shows the noise of the machine.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Pass |
+| 1 | Regression |
+| 2 | The gate failed to build, run or compare. `--json` reports `"status": "error"` |
+| 3 | Timing was inconclusive |
+
+To see a failure, inject a regression with `check --fault allocations`, `damage` or `wait`, or with
+`time HEAD --fault time`. CI adds `--self-test`, which requires each `check` fault to fail its own
+metric and no other workload, and the counts to stay the same on a slowed host.
+
+The gate does not cover work on other threads, native terminal output bytes, startup or
+retained memory. See [editor and collection checks](editor-work.md) for work that must not grow with
+document size. Keep the workloads compatible with older revisions, since `time` builds them there.
+
+### Criterion and process benchmarks
+
 Use `TestBackend` with a fixed viewport to benchmark application messages and
 view/reconcile/layout work without terminal variance. Construct and warm the
 backend outside the timed loop, then benchmark representative mutations such as

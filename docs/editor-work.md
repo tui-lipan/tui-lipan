@@ -1,5 +1,8 @@
 # Performance checks
 
+The [regression gate](perf.md#regression-gate) covers whole interactions. These checks cover work that
+must not grow with document or collection size.
+
 ## Editor
 
 The Web examples job measures two native editor actions with the Linux test

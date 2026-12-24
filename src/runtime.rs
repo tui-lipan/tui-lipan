@@ -1239,7 +1239,10 @@ where
         // priced correctly.
         self.hover.update_chain(&self.tree, hovered);
 
-        let overlays = self.overlay_snapshot();
+        let overlays = {
+            crate::probe_bucket!(crate::alloc_probe::OVERLAY_SNAPSHOT);
+            self.overlay_snapshot()
+        };
         let host_resized = self.host_resized_for_layout(bounds);
         let base = self
             .cached_expanded_element
@@ -1254,17 +1257,20 @@ where
         self.tree.set_session_now(self.ctx.env().now());
         self.tree
             .wrap_root(self.extra_root_element.is_some(), EXTRA_ROOT_WRAPPER_KEY);
-        LayoutEngine::reconcile_with_overlay_bounds(
-            &mut self.tree,
-            root.as_element(),
-            bounds,
-            self.overlay_bounds.unwrap_or(bounds),
-            self.popover_expand_bounds,
-            host_resized,
-            Some(self.focus.as_ref()),
-            &overlays,
-            !self.surface_mode.is_inline(),
-        );
+        {
+            crate::probe_bucket!(crate::alloc_probe::RECONCILE);
+            LayoutEngine::reconcile_with_overlay_bounds(
+                &mut self.tree,
+                root.as_element(),
+                bounds,
+                self.overlay_bounds.unwrap_or(bounds),
+                self.popover_expand_bounds,
+                host_resized,
+                Some(self.focus.as_ref()),
+                &overlays,
+                !self.surface_mode.is_inline(),
+            );
+        }
         self.scroll.update_from_tree(&self.tree);
 
         true
@@ -1301,7 +1307,10 @@ where
             let view_start_devtools =
                 crate::core::nested::frame_diagnostics_enabled().then(web_time::Instant::now);
             self.ctx.begin_memo_dependency_capture();
-            let element = self.component.view(&self.ctx);
+            let element = {
+                crate::probe_bucket!(crate::alloc_probe::VIEW);
+                self.component.view(&self.ctx)
+            };
             self.root_memo_deps = self.ctx.finish_memo_dependency_capture();
             #[cfg(feature = "devtools")]
             if let Some(start) = view_start_devtools {
@@ -1330,10 +1339,16 @@ where
             if self.sync_theme_request(false) {
                 return false;
             }
-            let element = crate::style::apply_document_theme_carve_out(&self.theme, element);
+            let element = {
+                crate::probe_bucket!(crate::alloc_probe::THEME_CARVE_OUT);
+                crate::style::apply_document_theme_carve_out(&self.theme, element)
+            };
             let extra = self.expand_extra_root(app_root_theme, epoch, viewport);
             self.restore_app_theme();
-            self.components.sweep(epoch);
+            {
+                crate::probe_bucket!(crate::alloc_probe::SWEEP);
+                self.components.sweep(epoch);
+            }
             self.cached_expanded_element = Some(element);
             self.cached_extra_expanded_element = extra;
 
@@ -1355,8 +1370,10 @@ where
             if self.sync_theme_request(false) {
                 return false;
             }
-            let expanded =
-                crate::style::apply_document_theme_carve_out(&refreshed.theme, refreshed.expanded);
+            let expanded = {
+                crate::probe_bucket!(crate::alloc_probe::THEME_CARVE_OUT);
+                crate::style::apply_document_theme_carve_out(&refreshed.theme, refreshed.expanded)
+            };
             // Siblings under one memoized ancestor share its splice scope. Each later refresh
             // starts from the ancestor cache the earlier one updated, so the last entry wins.
             replacements.insert(refreshed.scope, expanded);
