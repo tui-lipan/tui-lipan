@@ -30,10 +30,6 @@ pub(super) struct Watcher {
 }
 
 impl Watcher {
-    pub(super) fn new(args: &[OsString]) -> io::Result<Self> {
-        Self::with_paths(args, &[], &[])
-    }
-
     pub(super) fn with_paths(
         args: &[OsString],
         extra: &[PathBuf],
@@ -51,10 +47,6 @@ impl Watcher {
 
     pub(super) fn root(&self) -> &Path {
         &self.root
-    }
-
-    pub(super) fn changed(&mut self) -> bool {
-        self.changes().is_some()
     }
 
     pub(super) fn changes(&mut self) -> Option<Vec<PathBuf>> {

@@ -64,13 +64,16 @@ fn main() {
 """
 
 MAIN_RS = """\
+use std::path::Path;
 use tui_lipan::prelude::*;
 
 const LABEL: &str = "alpha";
 const COLOR: Color = Color::Rgb(10, 20, 30);
 const STEP: u32 = 1;
 
-struct Smoke;
+struct Smoke {
+    asset: String,
+}
 
 impl Component for Smoke {
     type Properties = ();
@@ -113,14 +116,20 @@ impl Component for Smoke {
 
     fn view(&self, ctx: &Context<Self>) -> Element {
         let pid = std::process::id();
-        Text::new(format!("{LABEL} count={} pid={pid}.\\nold footer", ctx.state))
-            .style(Style::new().bg(COLOR))
-            .into()
+        let body = format!("{LABEL} count={} pid={pid}.\\nold footer", ctx.state);
+        let text = format!("{body}\\n{}", self.asset);
+        Text::new(text).style(Style::new().bg(COLOR)).into()
     }
 }
 
 fn main() -> tui_lipan::Result<()> {
-    App::new().mount(Smoke).run()
+    let mut args = std::env::args_os().skip(1);
+    let asset = std::fs::read_to_string(args.next().unwrap()).unwrap();
+    if Path::new(&args.next().unwrap()).exists() {
+        eprintln!("fallback blocked by flag");
+        std::process::exit(43);
+    }
+    App::new().mount(Smoke { asset }).run()
 }
 """
 
@@ -184,8 +193,10 @@ class Screen:
                 self.col = min(max(column, 1), COLS) - 1
             elif final == "A":
                 self.row = max(self.row - count, 0)
-            elif final == "B":
+            elif final in "BE":
                 self.row = min(self.row + count, ROWS - 1)
+                if final == "E":
+                    self.col = 0
             elif final == "C":
                 self.col = min(self.col + count, COLS - 1)
             elif final == "D":
@@ -237,7 +248,7 @@ def session_of(pid):
 
 
 class Dev:
-    def __init__(self, lipan, app, env, errors, interactive=False):
+    def __init__(self, lipan, app, env, errors, interactive=False, args=()):
         self.screen = Screen()
         self.output = bytearray()
         self.errors = errors
@@ -247,7 +258,7 @@ class Dev:
         self.modes = termios.tcgetattr(self.slave)
         with errors.open("wb") as stderr:
             self.process = subprocess.Popen(
-                [lipan, "dev"], cwd=app, env=env,
+                [lipan, "dev", *args], cwd=app, env=env,
                 stdin=self.slave, stdout=self.slave, stderr=self.slave if interactive else stderr,
                 start_new_session=True, preexec_fn=controlling_tty,
             )
@@ -346,9 +357,39 @@ def smoke(lipan, app, env, private):
             source = source.replace(old, new)
         main.write_text(source)
 
-    dev = Dev(lipan, app, env, private / "stderr")
+    asset, flag = private / "theme.txt", private / "broken"
+    asset.write_text("day mode")
+    events = private / "events.jsonl"
+    control = private / "control.sock"
+    env = env | {"TUI_LIPAN_CONTROL": str(control)}
+
+    def launch(interactive=False):
+        args = ["--events-jsonl", events, "--watch", asset, "--explain-restore",
+                "--", asset, flag]
+        return Dev(lipan, app, env, private / "stderr", interactive, args)
+
+    def records():
+        # A writer may still be appending the last line.
+        return [json.loads(line) for line in events.read_bytes().splitlines(True)
+                if line.endswith(b"\n")]
+
+    def ready(pid, event="ready"):
+        dev.wait(event, lambda: any(row["event"] == event and row["pid"] == pid
+                                    for row in records()))
+        if event != "recovered":
+            assert records()[-1]["event"] == event
+        # The listener must already be reachable on receipt of the ready event.
+        import socket
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(5)
+            sock.connect(str(control))
+            sock.sendall(b"tui-lipan/1 smoke 5000 hello\n")
+            assert sock.recv(256).startswith(b"tui-lipan/1 smoke ok ")
+
+    dev = launch()
     try:
         first = dev.started("alpha", 0, dark)
+        ready(first)
         dev.press(b"a")
         dev.expect("alpha", 1, dark, first)
         print("ok: app runs and accepts input", flush=True)
@@ -356,7 +397,7 @@ def smoke(lipan, app, env, private):
         # Input during the build must reach the old app and the saved state.
         hold.touch()
         edit(
-            ('"alpha"', '"beta"'),
+            ('"alpha"', '"obsolete"'),
             ("Rgb(10, 20, 30)", "Rgb(20, 90, 40)"),
             (r"\nold footer", ""),
         )
@@ -364,8 +405,17 @@ def smoke(lipan, app, env, private):
         dev.press(b"a")
         dev.expect("alpha", 2, dark, first)
         dev.wait("the original footer", lambda: "old footer" in dev.screen.text())
+        edit(('"obsolete"', '"intermediate"'))
+        edit(('"intermediate"', '"beta"'))
         hold.unlink()
         second = dev.started("beta", 2, green, replaces=first)
+        ready(second)
+        rows = records()
+        assert rows[-1]["restore"]["restored"] == 1
+        assert rows[-1]["attempt"] == 3
+        assert [row["event"] for row in rows if row["attempt"] == 2] == [
+            "build_started", "superseded"
+        ]
         dev.wait("the old footer to clear", lambda: "old footer" not in dev.screen.text())
         print("ok: style and content reloaded in the background with state", flush=True)
 
@@ -375,6 +425,10 @@ def smoke(lipan, app, env, private):
             lambda: "build failed" in dev.log() and "reload_smoke_missing" in dev.log(),
             BUILD_TIMEOUT,
         )
+        dev.wait("failed build event", lambda: records()[-1]["event"] == "build_failed")
+        assert records()[-1]["pid"] == second
+        assert "reload_smoke_missing" not in events.read_text()
+        dev.wait("error location in the app", lambda: "src/main.rs:" in dev.screen.text())
         dev.press(b"a")
         dev.expect("beta", 3, green, second)
         print("ok: compile failure left the same app usable", flush=True)
@@ -389,7 +443,17 @@ def smoke(lipan, app, env, private):
         dev.expect("gamma", 13, green, third)
         print("ok: logic reloaded with state after the failure", flush=True)
 
-        expected = {first, second, third}
+        ready(third)
+        tmp = private / "temp"
+        tmp.write_text("night mode")
+        tmp.replace(asset)
+        fourth = dev.started("gamma", 13, green, replaces=third)
+        ready(fourth)
+        dev.wait("changed theme", lambda: "night mode" in dev.screen.text())
+        assert "reload_smoke_missing" not in dev.screen.text()
+        started = [row for row in records() if row["event"] == "build_started"]
+        assert started[-1]["paths"] == [str(asset)]
+        expected = {first, second, third, fourth}
         assert dev.pids == expected, f"restarted without an edit: {dev.pids - expected}"
         # Do not let a blocked build swallow the quit or leave a raw terminal.
         building.unlink()
@@ -400,7 +464,7 @@ def smoke(lipan, app, env, private):
         dev.expect_exit(success=True)
         logs = dev.errors.read_bytes()
         assert b"\x1b" not in logs and b"\r" not in logs, "animated redirected output"
-        assert b"reload #2 in " in logs and b"2 reloads" in logs, logs[-1000:]
+        assert b"reload #3 in " in logs and b"3 reloads" in logs, logs[-1000:]
         print("ok: quitting during a build restored the terminal and logged reloads", flush=True)
     finally:
         hold.unlink(missing_ok=True)
@@ -412,20 +476,38 @@ def smoke(lipan, app, env, private):
     building.unlink()
     hold.touch()
     main.write_text(main.read_text() + "\n// force a fresh build\n")
-    dev = Dev(lipan, app, env, private / "stderr", interactive=True)
+    events = private / "interactive.jsonl"
+    dev = launch(interactive=True)
     try:
         dev.wait("the foreground build", building.exists, BUILD_TIMEOUT)
         dev.wait("live Cargo progress", lambda: dev.log().count(f"Compiling {PACKAGE}") >= 2)
         hold.unlink()
-        dev.started("delta", 0, green)
+        original = dev.started("delta", 0, green)
+        ready(original)
         assert f"Built {PACKAGE}" in dev.log(), "missing build result"
         print("ok: foreground progress follows Cargo and ticks during a quiet build", flush=True)
-        main.write_text('fn main() { eprintln!("early exit"); std::process::exit(42); }\n')
+        dev.press(b"a")
+        dev.expect("delta", 10, green, original)
+        good = main.read_text()
+        broken = 'fn main() { eprintln!("early exit"); std::process::exit(42); }\n'
+        main.write_text(broken)
+        restored = dev.started("delta", 10, green, replaces=original)
+        ready(restored, "recovered")
+        assert records()[-1]["restore"]["restored"] == 1
+        main.write_text(good.replace('"delta"', '"fixed"'))
+        fixed = dev.started("fixed", 10, green, replaces=restored)
+        ready(fixed)
+        print("ok: startup failure restored the draft and watching continued", flush=True)
+
+        flag.touch()
+        main.write_text(broken)
         dev.expect_exit(success=False, timeout=BUILD_TIMEOUT)
-        assert "early exit" in dev.log(), "replacement did not start"
         primary = dev.output.rsplit(b"\x1b[?1049l", 1)[-1]
-        assert b"replacement exited" in primary and b"2>dev.log" in primary, primary
-        print("ok: early replacement failure restored the terminal", flush=True)
+        assert b"early exit" in primary and b"fallback blocked" in primary, primary
+        rows = records()
+        assert rows[-1]["event"] == "stopped"
+        assert sum(row["event"] == "startup_failed" for row in rows) == 3
+        print("ok: one failed fallback restored the terminal and diagnostics", flush=True)
     finally:
         hold.unlink(missing_ok=True)
         dev.close()
