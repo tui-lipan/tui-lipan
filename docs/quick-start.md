@@ -42,7 +42,12 @@ guide, `/` to search the full bundled widget reference offline, `Enter` to read
 a topic, `Esc` to return, and `q` to quit.
 
 `doctor` reports the Rust tools, terminal streams and color settings.
-`new` creates a fresh Cargo project that depends on the current release series.
+`new` creates a fresh Cargo project that depends on the current release series,
+with stable automation IDs (`count`, `add`) and a cross-platform `TestBackend`
+unit test. Pass `--agent` (`lipan new --agent my-counter` or
+`lipan new my-counter --agent`) to also generate a compact project `AGENTS.md`
+and a ready-to-run `scenarios/add.yaml` for
+`lipan verify --scenario scenarios/add.yaml --json` on Unix.
 It refuses to overwrite an existing directory. `check` and `run` invoke
 Cargo in the current directory. Use them only in projects you trust.
 
