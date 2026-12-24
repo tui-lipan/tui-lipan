@@ -71,6 +71,8 @@ mod gantt_diagram_render;
 mod host_drag_and_drop;
 #[path = "suites/widget_behavior/host_drag_out.rs"]
 mod host_drag_out;
+#[path = "suites/widget_behavior/in_process_hot_reload.rs"]
+mod in_process_hot_reload;
 #[path = "suites/widget_behavior/input_submit.rs"]
 mod input_submit;
 #[cfg(not(target_arch = "wasm32"))]

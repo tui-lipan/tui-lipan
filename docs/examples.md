@@ -203,6 +203,7 @@ The layout uses two columns in wider terminals and a scrollable single column in
 | `color_contrast` | Automatic text readability on varied backgrounds |
 | `gradient_widgets` | Gradient-themed `ProgressBar`, `Slider`, `Table`, `SearchPalette` |
 | `hover` | Hover styles across interactive widgets |
+| `in_process_hot_reload` | [Edit a running task queue](design/in-process-hot-reload.md) through JSON while keeping focus, selection and typed state. |
 
 ---
 

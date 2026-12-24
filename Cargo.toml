@@ -290,6 +290,10 @@ name = "dev_reload"
 required-features = ["dev-reload"]
 
 [[example]]
+name = "in_process_hot_reload"
+path = "examples/in_process_hot_reload/main.rs"
+
+[[example]]
 name = "devtools"
 required-features = ["devtools"]
 

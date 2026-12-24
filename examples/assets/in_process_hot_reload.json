@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "title": "In-Process Hot Reload Lab",
+  "subtitle": "Edit JSON live: same PID, focus, selection, and typed state survive.",
+  "theme": {
+    "preset": "tokyo_night",
+    "overrides": {
+      "accent": "#7AA2F7"
+    }
+  },
+  "layout": {
+    "orientation": "horizontal",
+    "swap_panels": false,
+    "gap": 1,
+    "padding": 0,
+    "list_weight": 5,
+    "detail_weight": 7,
+    "show_metrics_bar": true,
+    "show_footer": true,
+    "show_progress": true
+  },
+  "chrome": {
+    "border_style": "rounded",
+    "button_variant": "filled",
+    "list_title": "Work Queue",
+    "editor_title": "Controls & Live State",
+    "metrics_title": "Reload Telemetry",
+    "dense_rows": false
+  },
+  "controls": {
+    "draft_placeholder": "Add a task (Enter to append)...",
+    "draft_prefix": "> ",
+    "add_label": "Add Task",
+    "toggle_label": "Toggle Done",
+    "clear_label": "Clear Draft",
+    "filter_label": "Show only open tasks",
+    "badge_text": "LIVE",
+    "order": [
+      "draft",
+      "actions",
+      "filter",
+      "progress"
+    ]
+  }
+}
