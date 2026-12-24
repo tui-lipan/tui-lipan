@@ -103,7 +103,18 @@ fn run_session(
             }),
         };
         match snapshot {
-            Ok(snapshot) => issues = rules::analyze(&snapshot),
+            Ok(snapshot) => {
+                issues = rules::analyze(&snapshot);
+                add_sources(&mut app, &mut issues, cancel);
+            }
+            Err(snap_err) if snap_err == "duplicate automation ID" => {
+                issues.push(serde_json::json!({
+                    "severity": "error",
+                    "code": "duplicate_automation_id",
+                    "message": "The app cannot capture this screen because controls share an automation ID. Give each a unique ID.",
+                    "role": "application", "id": null, "bounds": null, "clipped_bounds": null,
+                }));
+            }
             Err(snap_err) if error.is_none() => error = Some(snap_err),
             Err(_) => {}
         }
@@ -166,9 +177,18 @@ fn replay_steps(
 }
 
 fn take_snapshot(app: &mut Session<'_>, cancel: &AtomicBool) -> Result<Value, (String, bool)> {
-    let snapshot = app
-        .snapshot()
-        .map_err(|err| classify_error(app, err, cancel))?;
+    let snapshot = app.snapshot().map_err(|err| {
+        // Older apps report duplicate IDs as a generic snapshot error. A
+        // zero-duration wait performs validation without sending any input.
+        if err == "headless app rejected the request"
+            && !cancel.load(Ordering::Relaxed)
+            && let Err(reason) = app.act("wait:0")
+            && reason == "duplicate automation ID"
+        {
+            return (reason, true);
+        }
+        classify_error(app, err, cancel)
+    })?;
     if snapshot["schema"] != "tui-lipan.semantic/2" {
         return Err(("expected a tui-lipan.semantic/2 snapshot".into(), true));
     }
@@ -187,6 +207,46 @@ fn classify_error(app: &mut Session<'_>, error: String, cancel: &AtomicBool) -> 
         return (format!("app exited ({status})"), false);
     }
     (error, !broken_transport)
+}
+
+/// A follow-up inspect can see a later frame. Keep the snapshot authoritative
+/// and only attach a location when the control still matches. Bound round trips
+/// even for a screen with hundreds of findings.
+fn add_sources(app: &mut Session<'_>, issues: &mut [Value], cancel: &AtomicBool) {
+    if !app.supports("inspect") {
+        return;
+    }
+    let mut seen = std::collections::HashMap::<String, Value>::new();
+    for issue in issues {
+        let Some(id) = issue["id"].as_str() else {
+            continue;
+        };
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        if issue["code"] == "duplicate_automation_id"
+            || tui_lipan::AutomationId::try_new(id).is_err()
+        {
+            continue;
+        }
+        let answer = if let Some(answer) = seen.get(id) {
+            answer
+        } else {
+            if seen.len() >= 16 {
+                continue;
+            }
+            let Ok(reply) = app.query(&format!("inspect #{id}")) else {
+                break;
+            };
+            seen.entry(id.to_owned()).or_insert(reply)
+        };
+        if answer["automation_id"] == id
+            && answer["bounds"] == issue["bounds"]
+            && answer["source"].is_object()
+        {
+            issue["source"] = answer["source"].clone();
+        }
+    }
 }
 
 #[cfg(test)]

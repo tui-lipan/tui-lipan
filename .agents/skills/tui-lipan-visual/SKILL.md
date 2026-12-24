@@ -13,6 +13,7 @@ description: >-
 | --- | --- |
 | Inspect a running example or reproduce a known sequence | Environment snapshot below |
 | Design a screen before wiring state | A kept `Sketch` |
+| Find where a screen breaks on Unix | [Run diagnostics across widths](../../../docs/diagnose.md) |
 | Check behavior or prevent visual drift | `TestBackend` assertions or a PNG baseline |
 | Demonstrate a flow | A recording |
 | Reproduce input or check UI state at several sizes | [Record and verify scenarios](../../../docs/automation.md#verify-and-replay-scenarios) |

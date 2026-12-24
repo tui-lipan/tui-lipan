@@ -36,6 +36,7 @@ and logs for secrets before sharing.
 | Pick a control | Run [`lipan playground`](quick-start.md#try-the-cli). Use `f` to search, `s` for sizes, `c` to copy Rust and `g` for docs. For [offline lookup](design/developer-tools.md#look-up-widgets-without-a-terminal), run `lipan widgets --json` and `lipan describe TextArea --json`. |
 | Prototype a screen | Render a [Sketch](testing.md#design-sketches). Reuse its view helper in the [component](components.md). |
 | Check behavior on any platform | Use [TestBackend](testing.md) with `send_key`, `focused_key`, `advance` and `capture_frame`. |
+| Find layout problems | On Unix, [sweep the widths](diagnose.md) with `lipan diagnose --sweep 40..120:10x24 --json`. Recheck around a failing width with a smaller step. |
 | Inspect layout | Read bounds and focus in a [diagnostic snapshot](agent-checks.md#inspect-without-a-terminal). Check PNGs for clipping and contrast. |
 | Prevent regressions | Check [one action at two sizes](agent-checks.md#check-the-counter-on-unix). Add a [screenshot](agent-checks.md#check-appearance) when appearance matters. |
 | Step through a failure | Use [`lipan debug`](debugger.md) on Unix to inspect focus, layout and visible state between actions. |

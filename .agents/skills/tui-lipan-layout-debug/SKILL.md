@@ -10,6 +10,11 @@ description: >-
 
 ## Reproduce the first wrong frame
 
+For a native Unix app that supports semantic snapshots, try
+`lipan diagnose --sweep 40..120:10x24 --json`. Use `--scenario PATH` to
+reach the state in question. Check [what the rules detect](../../../docs/diagnose.md).
+Each size starts a fresh process, so also try a resize in place.
+
 1. Set the exact viewport in `TestBackend`. Render, resize the same backend, then
    inspect the first frame and a repeat frame. A fresh mount can hide cache bugs.
 2. Use `UiSnapshotOptions::diagnostic()` to include zero-area nodes, spacers and

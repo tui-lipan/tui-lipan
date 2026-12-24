@@ -219,6 +219,8 @@ Try the [counter example](examples/mcp.rs) with the `tui-lipan-mcp` stdio server
 
 On Unix, [`lipan debug`](docs/debugger.md) lets you step through input and
 inspect focus, layout and history in a private session.
+Use [`lipan diagnose --sweep 40..120:10x24`](docs/diagnose.md) to check
+a range of widths and see which ones need attention.
 
 For trusted development, drive an off-screen app over a Unix socket with semantic selectors,
 a controllable clock, waits, resize, and Markdown, JSON, or PNG snapshots:
