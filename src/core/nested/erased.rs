@@ -63,6 +63,12 @@ pub(crate) trait ErasedComponent {
         &self,
         snapshot: &MemoDependencySnapshot,
     ) -> Option<crate::core::nested::MemoDependencyKind>;
+    #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+    fn save_reload_state(&self) -> Option<Vec<u8>> {
+        None
+    }
+    #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+    fn restore_reload_state(&mut self, _bytes: &[u8]) {}
     fn init(&mut self) -> Update;
     fn on_event(&mut self, event: ComponentEvent<'_>) -> Update;
     fn view(&self) -> Element;
@@ -142,6 +148,16 @@ impl<C: Component> ErasedComponent for Mounted<C> {
         snapshot: &MemoDependencySnapshot,
     ) -> Option<crate::core::nested::MemoDependencyKind> {
         self.ctx.memo_dependency_mismatch(snapshot)
+    }
+
+    #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+    fn save_reload_state(&self) -> Option<Vec<u8>> {
+        self.component.save_reload_state(&self.ctx)
+    }
+
+    #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+    fn restore_reload_state(&mut self, bytes: &[u8]) {
+        super::reload::restore(&mut self.component, &mut self.ctx, bytes);
     }
 
     fn init(&mut self) -> Update {

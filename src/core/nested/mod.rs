@@ -23,6 +23,8 @@ pub mod erased;
 pub mod host;
 
 mod expansion;
+#[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+mod reload;
 
 pub(crate) use element::ComponentElement;
 pub(crate) use erased::{ComponentEvent, ComponentMount, EmptyComponent, ErasedComponent};
@@ -442,6 +444,8 @@ pub(crate) struct ComponentRegistry {
     /// declared with [`Element::component_state_key`]; consulted in
     /// [`Self::expand_children`] before the usual path-based reuse plan.
     state_key_index: FxHashMap<Key, ComponentId>,
+    #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+    pub(crate) reload: Option<Box<reload::Reload>>,
     epoch: u32,
     next_scope: u32,
     mount_requests_full: bool,
@@ -595,6 +599,8 @@ impl ComponentRegistry {
             arena: Arena::new(),
             scope_to_id: FxHashMap::default(),
             state_key_index: FxHashMap::default(),
+            #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+            reload: None,
             epoch: 0,
             next_scope: 2,
             mount_requests_full: false,
@@ -1471,7 +1477,12 @@ impl ComponentRegistry {
                         .component
                         .set_contexts(active_contexts, active_context_generations);
 
-                    // set_viewport and init are handled by expand_component_instance below.
+                    #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+                    if let Some(reload) = &mut self.reload {
+                        reload.mount(&mut self.arena, id, path, viewport);
+                    }
+
+                    // expand_component_instance runs init after any restoration.
                     // We don't handle the update from set_props here because expand_component_instance will call view()
                     // and we are already in a render cycle.
 
@@ -1646,6 +1657,10 @@ impl ComponentRegistry {
                     && state_key_index.get(key) == Some(&entry.id)
                 {
                     state_key_index.remove(key);
+                }
+                #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+                if let Some(reload) = &mut self.reload {
+                    reload.unmount(entry.id);
                 }
                 entry.reset_for_free();
             },
