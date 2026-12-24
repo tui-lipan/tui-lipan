@@ -331,7 +331,11 @@ impl Supervisor {
                     }
                 }
             }
-            std::thread::sleep(Duration::from_millis(50));
+            if next.is_some() {
+                std::thread::sleep(Duration::from_millis(10));
+            } else {
+                self.watcher.wait();
+            }
         }
         Ok(next)
     }

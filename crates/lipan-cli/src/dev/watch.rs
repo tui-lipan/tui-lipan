@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, io};
 
-const DEBOUNCE: Duration = Duration::from_millis(150);
+const DEBOUNCE: Duration = Duration::from_millis(40);
 const RESCAN: Duration = Duration::from_secs(3);
 const RACY: Duration = Duration::from_secs(2);
 const MAX_HASH: u64 = 2 * 1024 * 1024;
@@ -60,6 +60,16 @@ impl Watcher {
         }
         self.last_scan = now;
         self.poll_at(now)
+    }
+
+    pub(super) fn wait(&self) {
+        // Once a save starts, wait for the quiet window before rescanning.
+        // Otherwise native notifications wake the watch loop immediately.
+        if self.pending.is_some() {
+            std::thread::sleep(DEBOUNCE);
+        } else {
+            std::thread::park_timeout(Duration::from_millis(50));
+        }
     }
 
     // A native notification may still be in flight when Cargo exits. Compare
@@ -154,10 +164,13 @@ fn subscribe(
     ignored: &HashSet<PathBuf>,
     dirty: Arc<AtomicBool>,
 ) -> notify::Result<notify::RecommendedWatcher> {
+    let supervisor = std::thread::current();
     let mut watcher = notify::RecommendedWatcher::new(
         move |result: notify::Result<notify::Event>| {
-            if !matches!(result, Ok(event) if event.kind.is_access() && !event.need_rescan()) {
-                dirty.store(true, Ordering::Relaxed);
+            if !matches!(result, Ok(event) if event.kind.is_access() && !event.need_rescan())
+                && !dirty.swap(true, Ordering::Relaxed)
+            {
+                supervisor.unpark();
             }
         },
         notify::Config::default().with_follow_symlinks(false),
@@ -423,13 +436,10 @@ mod tests {
         put(&p.join("src/main.rs"), "fn main() { /* 2 */ }\n");
         assert!(w.poll_at(t + s(2)).is_none());
         put(&p.join("src/main.rs"), "fn main() { /* 3 */ }\n");
-        assert!(
-            w.poll_at(t + Duration::from_millis(2080)).is_none()
-                && w.poll_at(t + Duration::from_millis(2180)).is_none()
-        );
-        assert!(
-            w.poll_at(t + Duration::from_millis(2230)).is_some() && w.poll_at(t + s(3)).is_none()
-        );
+        let edited = t + s(2) + DEBOUNCE / 2;
+        assert!(w.poll_at(edited).is_none());
+        assert!(w.poll_at(edited + DEBOUNCE / 2).is_none());
+        assert!(w.poll_at(edited + DEBOUNCE).is_some() && w.poll_at(t + s(3)).is_none());
         put(&p.join("src/.main.rs.tmp"), "fn main() { /* 4 */ }\n");
         assert!(w.poll_at(t + s(4)).is_none());
         fs::rename(p.join("src/.main.rs.tmp"), p.join("src/main.rs")).unwrap();

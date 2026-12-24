@@ -145,7 +145,8 @@ class Screen:
         re.DOTALL,
     )
 
-    def __init__(self):
+    def __init__(self, reply=None):
+        self.reply = reply
         self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode
         self.pending = ""
         self.bg = None
@@ -177,7 +178,9 @@ class Screen:
             self.col += 1
 
     def control(self, args, final):
-        if final == "m":
+        if self.reply and not args and final == "c":
+            self.reply(b"\x1b[?62;1;6c")
+        elif final == "m":
             self.style([int(value or 0) for value in re.split("[;:]", args)])
         elif args == "?1049" and final in "hl":
             self.transitions.append("enter" if final == "h" else "leave")
@@ -410,6 +413,7 @@ def smoke(lipan, app, env, private):
         hold.unlink()
         second = dev.started("beta", 2, green, replaces=first)
         ready(second)
+        assert dev.output.count(b"\x1b[c") == 1, "repeated a silent startup probe"
         rows = records()
         assert rows[-1]["restore"]["restored"] == 1
         assert rows[-1]["attempt"] == 3
@@ -446,8 +450,10 @@ def smoke(lipan, app, env, private):
             ("ctx.state += reload_smoke_missing;", "ctx.state += STEP;"),
             ("STEP: u32 = 1", "STEP: u32 = 10"),
             ('"beta"', '"gamma"'),
+            ("App::new()", "App::new().require_utf8(true)"),
         )
         third = dev.started("gamma", 3, green, replaces=second)
+        assert dev.output.count(b"\x1b[c") == 2, "missed a new UTF-8 check"
         dev.press(b"a")
         dev.expect("gamma", 13, green, third)
         print("ok: logic reloaded with state after the failure", flush=True)
@@ -467,7 +473,7 @@ def smoke(lipan, app, env, private):
         # Do not let a blocked build swallow the quit or leave a raw terminal.
         building.unlink()
         hold.touch()
-        edit(('"gamma"', '"delta"'))
+        edit(('"gamma"', '"delta"'), (".require_utf8(true)", ""))
         dev.wait("a stalled build", building.exists, BUILD_TIMEOUT)
         dev.press(b"q")
         dev.expect_exit(success=True)
@@ -487,6 +493,7 @@ def smoke(lipan, app, env, private):
     main.write_text(main.read_text() + "\n// force a fresh build\n")
     events = private / "interactive.jsonl"
     dev = launch(interactive=True)
+    dev.screen.reply = dev.press
     try:
         dev.wait("the foreground build", building.exists, BUILD_TIMEOUT)
         dev.wait("live Cargo progress", lambda: dev.log().count(f"Compiling {PACKAGE}") >= 2)
@@ -506,6 +513,8 @@ def smoke(lipan, app, env, private):
         main.write_text(good.replace('"delta"', '"fixed"'))
         fixed = dev.started("fixed", 10, green, replaces=restored)
         ready(fixed)
+        # Three startup probes plus the two drains on handoff.
+        assert dev.output.count(b"\x1b[c") == 5, "lost a responding host probe or exit drain"
         print("ok: startup failure restored the draft and watching continued", flush=True)
 
         # Exit while the new runner owns raw mode, bypassing TerminalGuard.

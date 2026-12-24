@@ -751,6 +751,7 @@ On Unix, run the benchmark in a quiet checkout with a fixed Rust toolchain.
 ```bash
 cargo build -p lipan-cli
 python3 scripts/bench-dev-reload.py target/debug/lipan --samples 20
+python3 scripts/bench-dev-reload.py target/debug/lipan --samples 20 --reply
 ```
 
 The benchmark copies [the draft example](../examples/dev_reload.rs) into a
@@ -768,6 +769,14 @@ into detection and debounce, Cargo, handoff (including checkpoint and
 shutdown), and replacement startup. Detection, startup and readiness are
 estimates since the script aligns the supervisor clock to the return of
 the process launch.
+
+The default PTY is silent. Its first handoff still waits up to 500 ms for
+the outstanding startup reply. Later basic fullscreen launches can
+[reuse the default capabilities](DESIGN.md#native-development-reload)
+until the session ends or the probe requirements change. Restart `lipan dev`
+to renegotiate if a previously silent terminal becomes responsive.
+Use `--reply` to simulate a local terminal that answers the DA1 ordering
+query on startup and exit. It leaves all other queries unanswered.
 
 Keep the sample count, profile overrides, parallelism and target cache
 consistent. The first run with an empty benchmark target includes cold

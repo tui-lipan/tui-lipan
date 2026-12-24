@@ -30,6 +30,10 @@ impl<'a> Launch<'a> {
         }
         if screen.0 {
             File::create_new(dir.join("resume"))?;
+            #[cfg(unix)]
+            if previous.is_some_and(|old| old.join("silent").is_file()) {
+                let _ = File::create_new(dir.join("resume-silent"));
+            }
         }
         if events.report_requested() {
             File::create_new(dir.join("report"))?;

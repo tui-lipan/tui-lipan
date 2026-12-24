@@ -537,6 +537,8 @@ const UTF8_SAMPLE: &str = "\u{f1}";
 /// Outcome of the unified startup host probe.
 #[derive(Default)]
 pub(crate) struct StartupProbeOutcome {
+    #[cfg(all(unix, feature = "dev-reload"))]
+    pub(crate) silent: bool,
     pub(crate) capabilities: HostCapabilities,
     pub(crate) cursor_style: Option<TerminalCursorStyle>,
     #[cfg(unix)]
@@ -717,11 +719,26 @@ pub(crate) fn query_host_startup_probe(
     // that looks like with a reply still in flight. Erring towards "owed" costs one bounded wait at
     // the next flush; erring the other way is the leak.
     Some(StartupProbeOutcome {
+        #[cfg(feature = "dev-reload")]
+        silent: buffer.is_empty(),
         capabilities,
         cursor_style,
         colors,
         #[cfg(feature = "image")]
         replies: split.replies,
+    })
+}
+
+/// A replacement process may use the previous launch's conservative defaults
+/// only if it has no probe of its own to settle. Never clear a pending reply.
+#[cfg(all(unix, feature = "dev-reload"))]
+pub(crate) fn resume_silent_host() -> Option<StartupProbeOutcome> {
+    if startup_reply_outstanding() || startup_probe_unsettled() || probe_round_trip().is_some() {
+        return None;
+    }
+    Some(StartupProbeOutcome {
+        silent: true,
+        ..Default::default()
     })
 }
 

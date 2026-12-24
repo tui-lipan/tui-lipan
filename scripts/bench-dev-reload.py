@@ -53,7 +53,7 @@ def observe(dev, events, attempt, title):
     return times
 
 
-def run(lipan, samples, private, env, app):
+def run(lipan, samples, private, env, app, reply):
     source = (smoke.ROOT / "examples/dev_reload.rs").read_text()
     heading = 'Text::new("Draft")'
     if source.count(heading) != 1:
@@ -65,7 +65,7 @@ def run(lipan, samples, private, env, app):
     dev = smoke.Dev(lipan, app, env, private / "stderr", args=["--events-jsonl", events])
     origin = time.monotonic()
     try:
-        dev.screen = Screen()
+        dev.screen = Screen(dev.press if reply else None)
         observe(dev, events, 1, "Clear draft")
         print(f"initial launch to frame: {(dev.screen.presented - launch) * 1000:.1f} ms")
         dev.press(b"\t" + DRAFT.encode())
@@ -111,6 +111,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("lipan", type=Path, help="path to the lipan executable")
     parser.add_argument("--samples", type=int, default=5, help="warm label edits before the logic edit")
+    parser.add_argument("--reply", action="store_true", help="answer DA1 probes on the PTY")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
@@ -126,11 +127,12 @@ def main():
         env = smoke.private_env(home)
         target = Path(env["CARGO_TARGET_DIR"]).with_name(PACKAGE)
         env["CARGO_TARGET_DIR"] = str(target)
+        print("PTY: " + ("DA1 replies" if args.reply else "silent"))
         print(f"profile: dev, viewport: {smoke.COLS}x{smoke.ROWS}, target: {target}", flush=True)
         for tool in ("rustc", "cargo"):
             subprocess.run([tool, "--version"], env=env, check=True)
         try:
-            run(lipan, args.samples, private, env, app)
+            run(lipan, args.samples, private, env, app, args.reply)
         finally:
             subprocess.run(["cargo", "clean", "--quiet", "-p", PACKAGE], cwd=app, env=env)
 
