@@ -201,6 +201,28 @@ jobs:
       - name: Run example tests
         run: cargo test --examples --all-features
 
+  # Exact counts against a committed baseline, so runner speed cannot fail it. Elapsed time is
+  # compared on demand instead. See docs/perf.md#regression-gate.
+  performance:
+    needs: changes
+    if: *run_rust
+    name: Performance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check rendering, allocations and input waits
+        run: python3 scripts/perf_gate.py check --self-test
+
   # Builds each published crate from its package, outside the workspace. Catches files and
   # dependency versions that only a checkout has, before a release tag does.
   package:

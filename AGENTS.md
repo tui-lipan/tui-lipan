@@ -36,6 +36,8 @@ on changed Rust files. It formats macro bodies too. With no arguments it formats
 After changes run `cargo build`, `cargo lint`, `cargo fmt`, `cargo test` and
 `./scripts/check-format`. The last command mirrors CI's Format job, including generated
 files, export parity and agent routes. For full workspace CI see `.github/workflows/ci.yml`.
+For rendering, layout, input or pacing changes also run the
+[performance gate](docs/perf.md#regression-gate), `python3 scripts/perf_gate.py check`.
 If `NO_COLOR` is set, use `env -u NO_COLOR cargo test` for ANSI output assertions.
 Run one test with `cargo test --lib <filter>` or `cargo test --test contracts_suite <filter>`.
 

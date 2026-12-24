@@ -1,0 +1,183 @@
+{
+  "recorded_with": "1.101.0 x86_64-unknown-linux-gnu",
+  "interactions": 32,
+  "workloads": {
+    "hold_arrow_in_list": {
+      "metrics": {
+        "allocated_bytes": 2291504,
+        "allocations": 6980,
+        "damaged_cells": 6164,
+        "frames": 32,
+        "wait_us": 0
+      },
+      "phases": {
+        "apply_document_theme_carve_out": [
+          32,
+          96512
+        ],
+        "events and update": [
+          128,
+          2560
+        ],
+        "paint and rest of frame": [
+          5316,
+          1548272
+        ],
+        "reconcile (layout)": [
+          800,
+          113984
+        ],
+        "view": [
+          704,
+          530176
+        ]
+      }
+    },
+    "hover_static_text": {
+      "metrics": {
+        "allocated_bytes": 19456,
+        "allocations": 256,
+        "damaged_cells": 0,
+        "frames": 0,
+        "wait_us": 0
+      },
+      "phases": {
+        "events and update": [
+          256,
+          19456
+        ]
+      }
+    },
+    "resize_transcript": {
+      "metrics": {
+        "allocated_bytes": 66145952,
+        "allocations": 52672,
+        "damaged_cells": 140800,
+        "frames": 32,
+        "wait_us": 0
+      },
+      "phases": {
+        "apply_document_theme_carve_out": [
+          64,
+          162048
+        ],
+        "events and update": [
+          96,
+          6940160
+        ],
+        "paint and rest of frame": [
+          4320,
+          8354464
+        ],
+        "reconcile (layout)": [
+          2048,
+          2728448
+        ],
+        "view": [
+          46144,
+          47960832
+        ]
+      }
+    },
+    "stream_reply": {
+      "metrics": {
+        "allocated_bytes": 68526838,
+        "allocations": 72404,
+        "damaged_cells": 24016,
+        "frames": 32,
+        "wait_us": 0
+      },
+      "phases": {
+        "apply_document_theme_carve_out": [
+          64,
+          162048
+        ],
+        "events and update": [
+          160,
+          153360
+        ],
+        "paint and rest of frame": [
+          4912,
+          3411840
+        ],
+        "reconcile (layout)": [
+          13901,
+          11825318
+        ],
+        "view": [
+          53367,
+          52974272
+        ]
+      }
+    },
+    "terminal_log_line": {
+      "metrics": {
+        "allocated_bytes": 509200,
+        "allocations": 1536,
+        "damaged_cells": 751,
+        "frames": 32,
+        "wait_us": 23702
+      },
+      "phases": {
+        "paint and rest of frame": [
+          1536,
+          509200
+        ]
+      }
+    },
+    "type_in_prompt": {
+      "metrics": {
+        "allocated_bytes": 2384352,
+        "allocations": 7237,
+        "damaged_cells": 67,
+        "frames": 32,
+        "wait_us": 0
+      },
+      "phases": {
+        "apply_document_theme_carve_out": [
+          32,
+          96512
+        ],
+        "events and update": [
+          228,
+          6256
+        ],
+        "paint and rest of frame": [
+          5472,
+          1553440
+        ],
+        "reconcile (layout)": [
+          801,
+          197968
+        ],
+        "view": [
+          704,
+          530176
+        ]
+      }
+    },
+    "wheel_transcript": {
+      "metrics": {
+        "allocated_bytes": 3286328,
+        "allocations": 7204,
+        "damaged_cells": 83106,
+        "frames": 32,
+        "wait_us": 0
+      },
+      "phases": {
+        "events and update": [
+          604,
+          45184
+        ],
+        "paint and rest of frame": [
+          4670,
+          1406464
+        ],
+        "reconcile (layout)": [
+          1930,
+          1834680
+        ]
+      }
+    }
+  }
+}

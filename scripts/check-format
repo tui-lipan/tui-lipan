@@ -48,6 +48,7 @@ if [[ "${1:-}" != "--docs-only" ]]; then
     check "Widget coverage inventory" python3 scripts/check-widget-coverage.py
     check "Widget coverage checker tests" python3 -m unittest scripts.test_widget_coverage
     check "Release tooling" python3 -m unittest scripts.test_release_notes scripts.test_bump_version scripts.test_export_parity
+    check "Performance gate verdicts" python3 -m unittest scripts.test_perf_gate
     check "Terminal corpus" python3 scripts/capture-terminal-corpus --check
     check "Macro and Rust formatting" check_macro_and_rust_formatting
     check "Workspace formatting" cargo fmt --all -- --check
