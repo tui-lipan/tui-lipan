@@ -160,7 +160,7 @@ pub const CATALOG: &[WidgetMeta] = &[
         id: WidgetId::DocumentView,
         name: "DocumentView",
         category: "Display",
-        summary: "Read-only Markdown viewer with wrap and line numbers",
+        summary: "Read-only document viewer with wrap and line numbers",
         keywords: "document markdown prose viewer text lines",
     },
 ];
@@ -1643,14 +1643,13 @@ impl WidgetConfig {
                 right,
                 padded,
             } => {
-                let mut bar = StatusBar::new()
+                let horizontal_pad = u16::from(*padded);
+                StatusBar::new()
                     .left(Text::new(left.clone()))
                     .center(Text::new(center.clone()))
-                    .right(Text::new(right.clone()));
-                if *padded {
-                    bar = bar.padding((0, 1));
-                }
-                bar.into()
+                    .right(Text::new(right.clone()))
+                    .padding((0, horizontal_pad))
+                    .into()
             }
             Self::Breadcrumb {
                 active,
@@ -1738,10 +1737,8 @@ impl WidgetConfig {
                 line_numbers,
                 border,
             } => {
-                let body = format!(
-                    "# {heading}\n\nSupports **bold**, `inline code`, and wrapped paragraphs."
-                );
-                let mut doc = DocumentView::new(body).markdown().wrap(*wrap);
+                let body = document_view_body(heading);
+                let mut doc = DocumentView::new(body).wrap(*wrap);
                 if *line_numbers {
                     doc = doc.line_numbers(true);
                 }
@@ -2029,13 +2026,10 @@ impl WidgetConfig {
                 right,
                 padded,
             } => {
-                let mut code = format!(
-                    "StatusBar::new()\n    .left(Text::new({left:?}))\n    .center(Text::new({center:?}))\n    .right(Text::new({right:?}))"
-                );
-                if *padded {
-                    code.push_str("\n    .padding((0, 1))");
-                }
-                code
+                let horizontal_pad = u16::from(*padded);
+                format!(
+                    "StatusBar::new()\n    .left(Text::new({left:?}))\n    .center(Text::new({center:?}))\n    .right(Text::new({right:?}))\n    .padding((0, {horizontal_pad}))"
+                )
             }
             Self::Breadcrumb {
                 active,
@@ -2098,11 +2092,8 @@ impl WidgetConfig {
                 line_numbers,
                 border,
             } => {
-                let body = format!(
-                    "# {heading}\n\nSupports **bold**, `inline code`, and wrapped paragraphs."
-                );
-                let mut code =
-                    format!("DocumentView::new({body:?})\n    .markdown()\n    .wrap({wrap})");
+                let body = document_view_body(heading);
+                let mut code = format!("DocumentView::new({body:?})\n    .wrap({wrap})");
                 if *line_numbers {
                     code.push_str("\n    .line_numbers(true)");
                 }
@@ -2161,6 +2152,12 @@ pub fn emit_builder_code(config: &WidgetConfig, theme: ThemeEntry) -> String {
             indent(&inner, 16)
         )
     }
+}
+
+fn document_view_body(heading: &str) -> String {
+    format!(
+        "{heading}\n\nScrollable plain-text viewer with soft wrapping and optional line numbers.\n\nWorks with default features; enable markdown for formatted prose."
+    )
 }
 
 fn indent(text: &str, spaces: usize) -> String {
