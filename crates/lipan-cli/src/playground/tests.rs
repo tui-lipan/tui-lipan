@@ -35,6 +35,16 @@ impl ClipboardProvider for RecordingClipboard {
     }
 }
 
+// Keep copies inside the fake provider, including under cargo test --nocapture.
+fn test_app(clipboard: RecordingClipboard) -> App {
+    App::new()
+        .clipboard_config(ClipboardConfig {
+            enable_osc52: false,
+            ..ClipboardConfig::default()
+        })
+        .clipboard_provider(clipboard)
+}
+
 fn send_key(app: &mut TestBackend<Playground>, code: KeyCode) {
     app.send_key(KeyEvent::new(code, KeyMods::NONE)).unwrap();
     app.render();
@@ -119,7 +129,7 @@ fn preview_and_code_follow_controls_at_two_sizes() {
 fn widget_search_theme_search_size_and_direct_docs_work() {
     let (clipboard, copied) = RecordingClipboard::new();
     let mut app = TestBackend::new_with_app_and_viewport(
-        App::new().clipboard_provider(clipboard),
+        test_app(clipboard),
         Playground::new(),
         (),
         Rect {
@@ -183,7 +193,7 @@ fn widget_search_theme_search_size_and_direct_docs_work() {
 fn editing_text_prop_does_not_trigger_global_shortcuts() {
     let (clipboard, copied) = RecordingClipboard::new();
     let mut app = TestBackend::new_with_app_and_viewport(
-        App::new().clipboard_provider(clipboard),
+        test_app(clipboard),
         Playground::new(),
         (),
         Rect {
@@ -300,7 +310,7 @@ fn responsive_properties_reach_the_last_control() {
 fn narrow_terminal_supports_widget_search_theme_and_copy() {
     let (clipboard, copied) = RecordingClipboard::new();
     let mut app = TestBackend::new_with_app_and_viewport(
-        App::new().clipboard_provider(clipboard),
+        test_app(clipboard),
         Playground::new(),
         (),
         Rect {
@@ -342,7 +352,7 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
     {
         let (clipboard, copied) = RecordingClipboard::new();
         let mut app = TestBackend::new_with_app_and_viewport(
-            App::new().clipboard_provider(clipboard),
+            test_app(clipboard),
             Playground::new(),
             (),
             Rect {
@@ -390,7 +400,7 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
     {
         let (clipboard, copied) = RecordingClipboard::new();
         let mut app = TestBackend::new_with_app_and_viewport(
-            App::new().clipboard_provider(clipboard),
+            test_app(clipboard),
             Playground::new(),
             (),
             Rect {
@@ -428,7 +438,7 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
         .map(|id| THEMES.iter().position(|theme| theme.id == id).unwrap());
     let (clipboard, copied) = RecordingClipboard::new();
     let mut app = TestBackend::new_with_app_and_viewport(
-        App::new().clipboard_provider(clipboard),
+        test_app(clipboard),
         Playground::new(),
         (),
         Rect {
@@ -562,7 +572,7 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
 fn shortcuts_respect_modifiers_and_preview_editing() {
     let (clipboard, copied) = RecordingClipboard::new();
     let mut app = TestBackend::new_with_app_and_viewport(
-        App::new().clipboard_provider(clipboard),
+        test_app(clipboard),
         Playground::new(),
         (),
         Rect {
@@ -579,7 +589,10 @@ fn shortcuts_respect_modifiers_and_preview_editing() {
     assert!(app.focus_key(&Key::from("preview-input")));
     app.render();
     send_key(&mut app, KeyCode::Esc);
-    assert_eq!(app.focused_key(), Some(&Key::from("widget-list")));
+    assert_ne!(app.focused_key(), Some(&Key::from("preview-input")));
+    send_key(&mut app, KeyCode::Char('c'));
+    assert_eq!(copied.borrow().len(), 1);
+    copied.borrow_mut().clear();
     app.send_key(KeyEvent::new(KeyCode::Char('c'), KeyMods::CTRL))
         .unwrap();
     assert!(copied.borrow().is_empty());

@@ -1505,7 +1505,7 @@ impl WidgetConfig {
                         cb.emit(("value", e.value.to_string()));
                     }));
                 }
-                input.key("preview-input").into()
+                input.key("preview-input")
             }
             Self::Tabs {
                 selected,
