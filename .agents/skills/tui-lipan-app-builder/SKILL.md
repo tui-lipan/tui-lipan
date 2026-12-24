@@ -34,7 +34,9 @@ If using a copied skill, check the installed CLI's help and the app's dependency
 
 - With a terminal, try `lipan playground` before hand-writing an unfamiliar
   control. Search with `f`, try sizes with `s` and copy the builder with `c`.
-  Wire its callbacks to the app. Without a terminal, use the examples map.
+  Wire its callbacks to the app. Without a terminal, list controls with
+  `lipan widgets --json`, then use `lipan describe TextArea --json` for one.
+  Check the CLI's bundled metadata against the app's dependency version.
 - For a native app with `dev-reload`, use `lipan dev` alongside a person.
   Keep drafts with reload hooks. Check `--explain-restore` after a reload.
 - For repeated Unix checks, first prove one action and its expected result

@@ -33,7 +33,7 @@ and logs for secrets before sharing.
 
 | Goal | Start here |
 | --- | --- |
-| Pick a control | Run [`lipan playground`](quick-start.md#try-the-cli). Use `f` to search, `s` for sizes, `c` to copy Rust and `g` for docs. Without a terminal, read [widget options](widgets/index.md), [defaults](widget-defaults.md) and [examples](examples.md). |
+| Pick a control | Run [`lipan playground`](quick-start.md#try-the-cli). Use `f` to search, `s` for sizes, `c` to copy Rust and `g` for docs. For [offline lookup](design/developer-tools.md#look-up-widgets-without-a-terminal), run `lipan widgets --json` and `lipan describe TextArea --json`. |
 | Prototype a screen | Render a [Sketch](testing.md#design-sketches). Reuse its view helper in the [component](components.md). |
 | Check behavior on any platform | Use [TestBackend](testing.md) with `send_key`, `focused_key`, `advance` and `capture_frame`. |
 | Inspect layout | Read bounds and focus in a [diagnostic snapshot](agent-checks.md#inspect-without-a-terminal). Check PNGs for clipping and contrast. |
@@ -77,5 +77,7 @@ and [widget](../.agents/skills/tui-lipan-widget/SKILL.md) for framework changes.
 
 If the local `tui-lipan-rag` documentation server is available, look up the
 widget and its defaults before setting props. Use [the repo's tool list](../AGENTS.md#find-the-relevant-guidance)
-for features, examples and source lookup. The live MCP server controls an app
+for features, examples and source lookup. For older CLIs, check the
+[widget reference](widgets/index.md), [defaults](widget-defaults.md) and
+[examples](examples.md). The live MCP server controls an app
 and has a separate permission model.

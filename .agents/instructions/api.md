@@ -18,6 +18,7 @@ The prelude includes widget entry points and common companions. See
 | Change | Update |
 | --- | --- |
 | Widget or prop | Typed props in `docs/widgets/<category>.md`, `docs/widgets/index.md` and stale uses in `docs/patterns.md` |
+| Widget builder, default, callback, companion type or example | Regenerate the CLI data with `python3 scripts/generate-widget-api.py --write` |
 | Feature set | Both tables in `docs/quick-start.md` and `README.md` (`scripts/check-feature-tables.py`) |
 | Events, callback payloads or enums | `docs/events.md`, `docs/enums.md` |
 | Component lifecycle, context or commands | `docs/components.md` |

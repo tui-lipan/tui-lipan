@@ -15,6 +15,11 @@
   at compile time through the `widgets` symlink, which `cargo package` turns into
   files. [build.rs](build.rs) covers checkouts without symlinks. The guide splits topics at level-two headings. Keep matching
   synchronous so pressing Enter immediately after typing opens the right topic.
+- `lipan widgets` and `lipan describe` ([widgets](src/widgets/mod.rs)) join
+  [api.json](src/widgets/api.json) with those guides. Never edit that file by hand.
+  Fix the Rust source or [the generator](../../scripts/generate-widget-api.py) and
+  run it with `--write`. Keep the [JSON format](../../docs/design/developer-tools.md#json-format)
+  compatible within its `version`.
 
 Run `cargo test -p lipan-cli` for destination safety, playground interactions
 and the [starter](src/starter.rs) against the workspace framework.

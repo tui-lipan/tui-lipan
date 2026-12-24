@@ -54,6 +54,8 @@ all inputs that affect the result. Use `tui-lipan-layout-debug` for stale sizes.
 4. Prefer `Flex(1)` on the main axis for containers and fill widgets, `Auto` for
    content-sized widgets. Check exact defaults per axis. When defaults change,
    regenerate with `python3 scripts/generate-widget-defaults.py --write`.
+   After any builder change also run `python3 scripts/generate-widget-api.py --write`,
+   which supplies `lipan describe`.
 5. Resolve roles where effective styles are computed. `ThemeProvider` scopes the
    theme. Keep explicit user styles and support replace, extend and inherit on
    state overlays through `StyleSlot`. See `docs/styling.md`.

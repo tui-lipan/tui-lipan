@@ -31,6 +31,73 @@ guides offline.
 
 ![FileTree preview with Git changes, editable properties and the Rust code for the in-memory workspace](/widget-explorer.png)
 
+## Look up widgets without a terminal
+
+`lipan widgets` lists every widget with its category, purpose and Cargo
+features. `lipan describe` shows the API of one. Both work offline, outside a
+project and without a TTY.
+
+```sh
+lipan widgets
+lipan describe TextArea
+lipan describe text-area --json
+lipan describe TextAreaGutter
+```
+
+Names ignore case and separators. A widget's details name the types its
+builders and callbacks use. Pass one of those names to `describe` for its
+fields, variants, constructors and builders. A name that matches nothing
+suggests close ones and exits with status 1.
+
+The data describes the framework release that shares the CLI's version. Compare
+`tui_lipan` in the JSON with the version in your `Cargo.lock`.
+
+### JSON format
+
+`--json` prints one document on stdout, including for errors. `version` is `1`.
+New fields may appear without a new version, so ignore ones you do not know.
+Empty and unknown values are left out.
+
+| Field | Found in | Content |
+| --- | --- | --- |
+| `version`, `ok` | Every document | Format version and success |
+| `tui_lipan` | Successful results | Framework version described |
+| `widgets` | `lipan widgets` | `name`, `category`, `description` and any `features` |
+| `widget` | `lipan describe` with a widget | The fields below |
+| `type` | `lipan describe` with a companion type | `import`, `kind`, `fields`, `variants`, `constructors`, `builders` and `used_by` |
+| `code`, `error`, `suggestions` | Failures | `unknown_widget` or `usage`, a message and names to try |
+
+A `widget` holds these fields.
+
+| Field | Content |
+| --- | --- |
+| `import`, `type` | Path for a `use` line. `type` gives the bounds of a generic widget such as `SearchPalette<T>` |
+| `constructors`, `methods` | `name`, `signature` and `description` |
+| `properties` | Builder methods with `name`, `parameters`, `description` and any known `default` |
+| `callbacks` | The same, plus the `payload` a handler receives and what it `returns` |
+| `types` | The shape of each type named above. Describe a type for its documentation |
+| `element_methods` | Signatures shared by all elements, such as `key` |
+| `snippets`, `examples` | Up to two samples from the guide, and commands to run in a framework checkout |
+| `source`, `guide`, `api_url` | Links to the source file, guide and API docs of this release |
+
+`default` is the Rust expression the backing field starts with after `new`. A
+style that starts as `StyleSlot::Inherit` follows the theme. A missing `default`
+means the value depends on an argument, is computed or has no public name.
+Check the description or source for those.
+
+`features` lists the Cargo features an item needs beyond those of the widget.
+When there is more to it, such as a Unix-only method, `cfg` has the full
+condition.
+
+### Where the data comes from
+
+Names, categories and descriptions come from the [widget guides](../widgets/index.md)
+bundled with the CLI. Members the guides leave out use their API documentation.
+Signatures, defaults, payloads and feature gates come from the Rust source through
+`scripts/generate-widget-api.py`, which writes `crates/lipan-cli/src/widgets/api.json`.
+`scripts/check-format` fails when that file is stale. Update it with
+`python3 scripts/generate-widget-api.py --write`.
+
 ## Keeping the code and preview in sync
 
 The [catalog](../../crates/lipan-cli/src/playground/catalog.rs) describes the
