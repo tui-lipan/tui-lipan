@@ -2,7 +2,7 @@
 
 These rules look for layout, focus and identity problems in one
 [semantic snapshot](automation.md#snapshot-formats). They report geometry and
-state, not a cause. A finding at one viewport can be fine at another, so check
+state. Use them to investigate the cause. A finding at one viewport can be fine at another, so check
 the sizes you support.
 
 Errors come first, then warnings, in a stable order.
@@ -23,7 +23,7 @@ Errors come first, then warnings, in a stable order.
 ## Read a finding
 
 Every finding has `code`, `severity`, `id`, `role`, `message`, `bounds` and
-`clipped_bounds`. Depending on the rule there is more:
+`clipped_bounds`. Some rules add more fields.
 
 - `name` finds a control without an ID. It is cut after 40 characters.
 - `count` is the number of widgets behind the finding. The other fields describe
@@ -39,15 +39,15 @@ Then `bounds` and `clipped_bounds` agree, and only `hidden_control` or
 
 ## Fix common findings
 
-- **Hidden or clipped controls**: put the content in a `ScrollView`, give the
+- **Hidden or clipped controls** — put the content in a `ScrollView`, give the
   container more room or use another layout at that size.
-- **`name_does_not_fit`**: narrow the siblings, or stack the controls at that
+- **`name_does_not_fit`** — narrow the siblings, or stack the controls at that
   width. A crowded row shrinks a control below its `min_width` too. The snapshot
   has one name, which can be the label or a `semantic_name`. Ignore the finding
   on an icon button with a longer accessible name.
-- **`modal_without_focus`**: with `Modal::auto_focus(false)`, Tab does nothing
+- **`modal_without_focus`** — with `Modal::auto_focus(false)`, Tab does nothing
   until the app requests focus inside the modal.
-- **`missing_automation_id`**: add `.automation_id("…")` to the control or to a
+- **`missing_automation_id`** — add `.automation_id("…")` to the control or to a
   wrapper that holds only that control.
 
 ## What is left out
@@ -65,8 +65,8 @@ Then `bounds` and `clipped_bounds` agree, and only `hidden_control` or
   reach. The snapshot does not list an app's key bindings.
 - Truncated text. Colors and contrast are not part of the snapshot.
 
-Apps on a current tui-lipan refuse to produce a snapshot with duplicate IDs, so
-expect a failed snapshot instead of `duplicate_automation_id`.
+When the app refuses to produce a snapshot because of duplicate IDs, the CLI
+reports `duplicate_automation_id` for the whole application with null ID and bounds.
 
 Findings never include values, descriptions or the content of text widgets. They
 omit the name of a sensitive or masked control. Other names are included, as in

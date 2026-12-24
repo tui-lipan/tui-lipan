@@ -115,7 +115,7 @@ apply are absent or `null`. Ignore unknown ones.
   Automation IDs, step names and paths are not, so keep secrets out of those.
   `omitted` says what to add to the command.
 - The debugger looks at the app between steps. If a failure does not show up
-  there, it depends on timing. Add a `wait-for` before the step.
+  there, check for timing differences. Try a `wait-for` before the step.
 
 ### Compare screenshots
 
