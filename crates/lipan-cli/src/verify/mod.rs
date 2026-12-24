@@ -39,7 +39,11 @@ struct Options {
 
 impl Options {
     fn parse(record: bool, args: &[OsString]) -> Result<Self, String> {
-        let flag = if record { "--output" } else { "--scenario" };
+        let (flag, other) = if record {
+            ("--output", "--scenario")
+        } else {
+            ("--scenario", "--output")
+        };
         let mut cargo = Vec::new();
         let mut file = None;
         let mut args = args.iter();
@@ -50,7 +54,7 @@ impl Options {
             if arg == "--json" && !record {
                 continue;
             }
-            if arg == "--json" || arg == if record { "--scenario" } else { "--output" } {
+            if arg == "--json" || arg == other {
                 return Err(format!("invalid option for this command. Use {flag} PATH"));
             }
             if arg == flag {
@@ -98,6 +102,8 @@ impl Options {
         );
         let status = Command::new(exe)
             .args(&self.app)
+            .env_remove("TUI_LIPAN_DEBUG")
+            .env_remove("TUI_LIPAN_DEBUG_FILE")
             .env_remove("TUI_LIPAN_CONTROL")
             .env_remove("TUI_LIPAN_AUTOMATION_HEADLESS")
             .env_remove("TUI_LIPAN_SNAPSHOT")
@@ -117,12 +123,13 @@ impl Options {
                 "no recording produced. Check that the app supports native input recording".into(),
             );
         }
-        let scenario = Scenario::read(&self.file)?;
-        eprintln!(
-            "  ✓ Saved {} steps to {}",
-            scenario.steps.len(),
-            self.file.display()
-        );
+        let (steps, redacted) = scenario::recording_summary(&self.file)?;
+        eprintln!("  ✓ Saved {steps} steps to {}", self.file.display());
+        if redacted > 0 {
+            eprintln!("    Replace {redacted} redacted steps before replay.");
+        } else if steps == 0 {
+            eprintln!("    Empty recording. Interact with the app before quitting to replay it.");
+        }
         Ok(())
     }
 }

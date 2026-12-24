@@ -720,6 +720,9 @@ before any destination file is created.
 
 ### Record native input
 
+Use [lipan record and replay](automation.md#verify-and-replay-scenarios) to
+capture a flow and add assertions. The same format works directly with the runner.
+
 To reproduce a problem, enable `ui-snapshot-json` and set
 `TUI_LIPAN_RECORD_INPUT` on a native fullscreen app. Give each run a new file
 in a private directory. For example, type a task, add it and exit Todo normally.

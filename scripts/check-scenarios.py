@@ -37,7 +37,9 @@ def smoke(lipan, home):
     print("ok: keyboard flow at two viewport sizes", flush=True)
 
     recording = home / "input.json"
-    app = pty.Dev(lipan, pty.ROOT, env, home / "record.log", command="record",
+    debug = home / "debug.log"
+    record_env = env | {"TUI_LIPAN_DEBUG": "1", "TUI_LIPAN_DEBUG_FILE": str(debug)}
+    app = pty.Dev(lipan, pty.ROOT, record_env, home / "record.log", command="record",
                   args=["--output", recording, "--example", "todo"])
     try:
         app.wait("Todo", lambda: "Todos" in app.screen.text(), pty.BUILD_TIMEOUT)
@@ -47,6 +49,7 @@ def smoke(lipan, home):
         app.expect_exit(success=True)
     finally:
         app.close()
+    assert not debug.exists(), "record leaked keystrokes to inherited debug log"
     assert recording.stat().st_mode & 0o077 == 0
     scenario = json.loads(recording.read_text())
     assert scenario["viewport"] == "80x24"

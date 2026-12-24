@@ -19,16 +19,29 @@ pub(super) enum Operation {
     Expect(Value),
 }
 
+fn read_input(path: &Path) -> Result<String, String> {
+    let mut input = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_BYTES + 1).read_to_string(&mut input))
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if input.len() > MAX_BYTES as usize {
+        return Err("scenario exceeds 1 MiB".into());
+    }
+    Ok(input)
+}
+
+pub(super) fn recording_summary(path: &Path) -> Result<(usize, usize), String> {
+    let doc: Value = serde_json::from_str(&read_input(path)?).map_err(|_| "invalid recording")?;
+    let steps = doc["steps"].as_array().ok_or("missing recorded steps")?;
+    Ok((
+        steps.len(),
+        steps.iter().filter(|s| s.get("redacted").is_some()).count(),
+    ))
+}
+
 impl Scenario {
     pub fn read(path: &Path) -> Result<Self, String> {
-        let mut input = String::new();
-        std::fs::File::open(path)
-            .and_then(|file| file.take(MAX_BYTES + 1).read_to_string(&mut input))
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        if input.len() > MAX_BYTES as usize {
-            return Err("scenario exceeds 1 MiB".into());
-        }
-        Self::parse(&input)
+        Self::parse(&read_input(path)?)
     }
 
     fn parse(input: &str) -> Result<Self, String> {

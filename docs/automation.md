@@ -47,10 +47,11 @@ steps:
 
 - Supply one `viewport`, a list of up to 16 `viewports`, or neither for 80×24.
   Each run starts a fresh process. Sizes range from 1×1 to 1024×512.
-- Write 1–4096 steps in one YAML or JSON file up to 1 MiB. Each has an optional
+- Write 1–4096 steps in one YAML or JSON file up to 1 MiB.
+  YAML aliases are disabled. Each has an optional
   printable `name` and either a single line of [actions](testing.md#action-scripts)
   up to 60 KiB or one assertion. Quote scripts containing YAML punctuation.
-  Use `wait-for` before an assertion that depends on a timer or background work.
+  Use `wait:MS` to advance framework timers and `wait-for` for background work.
 - An `expect` needs one unique automation `id` without the leading `#`.
   By itself it checks existence. Add boolean `focused`, `enabled`, `visible`
   or `unclipped` checks, cell counts `min_width` or `min_height`, an exact
