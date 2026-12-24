@@ -204,6 +204,7 @@ The layout uses two columns in wider terminals and a scrollable single column in
 | `gradient_widgets` | Gradient-themed `ProgressBar`, `Slider`, `Table`, `SearchPalette` |
 | `hover` | Hover styles across interactive widgets |
 | `in_process_hot_reload` | [Edit a running task queue](design/in-process-hot-reload.md) through JSON while keeping focus, selection and typed state. |
+| `watched_file` | Change labels and layout in a file with [`WatchedFile`](design/in-process-hot-reload.md#add-it-to-an-app) while typing a note |
 
 ---
 

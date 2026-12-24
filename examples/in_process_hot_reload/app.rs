@@ -1,14 +1,19 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use tui_lipan::ChoiceEvent;
 use tui_lipan::prelude::*;
+use tui_lipan::{ChoiceEvent, FileChange, WatchedFile};
 
-use super::spec::{ControlSlot, Orientation, SpecError, ViewSpec};
-use super::watcher::{
-    ReloadFailure, ReloadPayload, WatchConfig, WatchUpdate, WatcherStopHandle, load_spec_file,
-    spawn_spec_watcher, watcher_backend_name,
-};
+use super::spec::{ControlSlot, Orientation, ViewSpec};
+
+/// How this build notices saves, shown in telemetry.
+pub fn watcher_backend_name() -> &'static str {
+    if cfg!(any(feature = "file-tree-watch", feature = "theme-reload")) {
+        "notify"
+    } else {
+        "poll"
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {
@@ -36,24 +41,11 @@ pub struct TaskItem {
     pub done: bool,
 }
 
-#[derive(Clone, Debug)]
-pub struct ReloadTiming {
-    pub io_duration: Duration,
-    pub parse_duration: Duration,
-    pub apply_duration: Duration,
-    pub byte_len: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReloadErrorBanner {
-    pub message: String,
-    pub transient_retries: u32,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LabProps {
     pub spec_path: PathBuf,
-    pub watch_config: WatchConfig,
+    pub debounce: Duration,
+    pub retry_for: Duration,
     pub watch_enabled: bool,
 }
 
@@ -61,7 +53,8 @@ impl Default for LabProps {
     fn default() -> Self {
         Self {
             spec_path: PathBuf::from("examples/assets/in_process_hot_reload.json"),
-            watch_config: WatchConfig::default(),
+            debounce: Duration::from_millis(15),
+            retry_for: Duration::from_millis(150),
             watch_enabled: true,
         }
     }
@@ -69,22 +62,16 @@ impl Default for LabProps {
 
 pub struct LabState {
     pub pid: u32,
-    pub spec_path: PathBuf,
-    pub watch_config: WatchConfig,
-    pub watch_enabled: bool,
-    pub watcher_ready: bool,
-    pub spec: ViewSpec,
+    pub view: WatchedFile<ViewSpec>,
     pub spec_revision: u64,
     pub rejected_edits: u64,
-    pub last_error: Option<ReloadErrorBanner>,
-    pub last_timing: Option<ReloadTiming>,
+    pub apply_duration: Duration,
     pub tasks: Vec<TaskItem>,
     pub next_task_id: u64,
     pub selected_task: Option<ItemId>,
     pub draft: TextInput,
     pub only_open: bool,
     pub interaction_count: u64,
-    watcher_stop: Option<WatcherStopHandle>,
 }
 
 impl LabState {
@@ -129,22 +116,18 @@ impl LabState {
 
         Self {
             pid: std::process::id(),
-            spec_path: props.spec_path.clone(),
-            watch_config: props.watch_config,
-            watch_enabled: props.watch_enabled,
-            watcher_ready: false,
-            spec: ViewSpec::default(),
+            view: WatchedFile::new(&props.spec_path, ViewSpec::default(), ViewSpec::parse_json)
+                .debounce(props.debounce)
+                .retry_for(props.retry_for),
             spec_revision: 0,
             rejected_edits: 0,
-            last_error: None,
-            last_timing: None,
+            apply_duration: Duration::ZERO,
             tasks,
             next_task_id: 106,
             selected_task: Some(ItemId::from(102u64)),
             draft: TextInput::new("typed rust draft"),
             only_open: false,
             interaction_count: 0,
-            watcher_stop: None,
         }
     }
 
@@ -161,6 +144,20 @@ impl LabState {
         }
         let done = self.tasks.iter().filter(|task| task.done).count();
         done as f64 / self.tasks.len() as f64
+    }
+
+    fn load_view(&mut self) {
+        self.view.load();
+        self.record_reload(Duration::ZERO);
+    }
+
+    fn record_reload(&mut self, apply_duration: Duration) {
+        if self.view.error().is_some() {
+            self.rejected_edits = self.rejected_edits.saturating_add(1);
+        } else {
+            self.spec_revision = self.spec_revision.saturating_add(1);
+            self.apply_duration = apply_duration;
+        }
     }
 
     fn selected_task_mut(&mut self) -> Option<&mut TaskItem> {
@@ -194,7 +191,7 @@ pub enum Msg {
     ClearDraft,
     ToggleOnlyOpen(bool),
     ManualReload,
-    Watch(WatchUpdate),
+    View(FileChange<ViewSpec>),
     Quit,
 }
 
@@ -210,44 +207,11 @@ impl Component for HotReloadLab {
     }
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
-        let path = ctx.state.spec_path.clone();
-        let (initial_state, result) = load_spec_file(&path);
-        match result {
-            Ok(payload) => apply_reload_payload(&mut ctx.state, payload),
-            Err(error) => apply_reload_failure(
-                &mut ctx.state,
-                ReloadFailure {
-                    error,
-                    transient_retries: 0,
-                },
-            ),
-        }
-
-        if !ctx.state.watch_enabled {
+        ctx.state.load_view();
+        if !ctx.props.watch_enabled {
             return Update::full();
         }
-
-        let (handle, stop_flag) = WatcherStopHandle::new();
-        ctx.state.watcher_stop = Some(handle);
-        let config = ctx.state.watch_config;
-
-        let cmd = ctx.link().command(move |link| {
-            if let Err(err) = spawn_spec_watcher(
-                path,
-                initial_state,
-                config,
-                stop_flag,
-                link.clone(),
-                Msg::Watch,
-            ) {
-                link.send_if_not_cancelled(Msg::Watch(WatchUpdate::Rejected(ReloadFailure {
-                    error: SpecError::io(format!("failed to start watcher thread: {err}")),
-                    transient_retries: 0,
-                })));
-            }
-        });
-
-        Update::full_with_command(cmd)
+        Update::full_with_command(ctx.state.view.watch(ctx.link(), Msg::View))
     }
 
     fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
@@ -322,36 +286,21 @@ impl Component for HotReloadLab {
                 ctx.state.interaction_count = ctx.state.interaction_count.saturating_add(1);
                 Update::render()
             }
-            Msg::ManualReload => match load_spec_file(&ctx.state.spec_path).1 {
-                Ok(payload) => {
-                    apply_reload_payload(&mut ctx.state, payload);
-                    Update::full()
-                }
-                Err(error) => {
-                    apply_reload_failure(
-                        &mut ctx.state,
-                        ReloadFailure {
-                            error,
-                            transient_retries: 0,
-                        },
-                    );
-                    Update::render()
-                }
-            },
-            Msg::Watch(WatchUpdate::Ready) => {
-                ctx.state.watcher_ready = true;
-                Update::none()
-            }
-            Msg::Watch(WatchUpdate::Applied(payload)) => {
-                apply_reload_payload(&mut ctx.state, *payload);
+            Msg::ManualReload => {
+                ctx.state.load_view();
                 Update::full()
             }
-            Msg::Watch(WatchUpdate::Rejected(failure)) => {
-                let msg = failure.error.to_string();
-                apply_reload_failure(&mut ctx.state, failure);
-                ctx.toast()
-                    .push(Toast::new(msg).title(Some("Hot Reload Rejected")));
-                Update::render()
+            Msg::View(change) => {
+                let start = Instant::now();
+                if !ctx.state.view.apply(change) {
+                    return Update::none();
+                }
+                ctx.state.record_reload(start.elapsed());
+                if let Some(error) = ctx.state.view.error() {
+                    let toast = Toast::new(error.to_string()).title(Some("Hot Reload Rejected"));
+                    ctx.toast().push(toast);
+                }
+                Update::full()
             }
             Msg::Quit => {
                 ctx.quit();
@@ -361,7 +310,7 @@ impl Component for HotReloadLab {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
-        let spec = &ctx.state.spec;
+        let spec = ctx.state.view.value();
         let theme = spec.resolve_theme();
         let border_enabled = spec.chrome.border_style.border_enabled();
         let border_style = spec.chrome.border_style.to_border_style();
@@ -406,29 +355,8 @@ fn horizontal_padding() -> Padding {
     }
 }
 
-fn apply_reload_payload(state: &mut LabState, payload: ReloadPayload) {
-    let apply_start = Instant::now();
-    state.spec = payload.spec;
-    state.spec_revision = state.spec_revision.saturating_add(1);
-    state.last_error = None;
-    state.last_timing = Some(ReloadTiming {
-        io_duration: payload.io_duration,
-        parse_duration: payload.parse_duration,
-        apply_duration: apply_start.elapsed(),
-        byte_len: payload.byte_len,
-    });
-}
-
-fn apply_reload_failure(state: &mut LabState, failure: ReloadFailure) {
-    state.rejected_edits = state.rejected_edits.saturating_add(1);
-    state.last_error = Some(ReloadErrorBanner {
-        message: failure.error.to_string(),
-        transient_retries: failure.transient_retries,
-    });
-}
-
 fn build_header(state: &LabState, theme: &Theme) -> Element {
-    let spec = &state.spec;
+    let spec = state.view.value();
     let mut title_row = HStack::new()
         .gap(1)
         .height(Length::Auto)
@@ -445,7 +373,7 @@ fn build_header(state: &LabState, theme: &Theme) -> Element {
         );
     }
 
-    let status_text = if state.last_error.is_some() {
+    let status_text = if state.view.error().is_some() {
         Text::new(format!(
             "PID {}  rev {}  [last edit rejected]",
             state.pid, state.spec_revision
@@ -474,15 +402,15 @@ fn build_error_banner(
     border_enabled: bool,
     border_style: BorderStyle,
 ) -> Option<Element> {
-    let banner = state.last_error.as_ref()?;
-    let retry_note = if banner.transient_retries > 0 {
-        format!(" (after {} transient retries)", banner.transient_retries)
+    let error = state.view.error()?;
+    let retry_note = if error.retries() > 0 {
+        format!(" (after {} transient retries)", error.retries())
     } else {
         String::new()
     };
     let text = format!(
-        "Keeping rev {} active — rejected edit{retry_note}: {}",
-        state.spec_revision, banner.message
+        "Keeping rev {} active — rejected edit{retry_note}: {error}",
+        state.spec_revision
     );
     Some(
         Frame::new()
@@ -508,7 +436,7 @@ fn build_task_list_pane(
     border_enabled: bool,
     border_style: BorderStyle,
 ) -> Frame {
-    let spec = &ctx.state.spec;
+    let spec = ctx.state.view.value();
     let visible = ctx.state.visible_tasks();
     let list_focused = ctx.has_focus_within_key("task-list");
 
@@ -557,7 +485,7 @@ fn build_controls_pane(
     border_enabled: bool,
     border_style: BorderStyle,
 ) -> Frame {
-    let spec = &ctx.state.spec;
+    let spec = ctx.state.view.value();
     let button_variant = spec.chrome.button_variant.to_button_variant();
     let detail_focused = ctx.has_focus_within_key("controls-pane");
     let mut stack = VStack::new();
@@ -708,13 +636,13 @@ fn build_metrics_bar(
     border_enabled: bool,
     border_style: BorderStyle,
 ) -> Element {
-    let timing_text = match &state.last_timing {
-        Some(t) => format!(
+    let timing_text = match state.view.timing() {
+        Some(timing) => format!(
             "io={}us parse={}us apply={}us ({}B)",
-            t.io_duration.as_micros(),
-            t.parse_duration.as_micros(),
-            t.apply_duration.as_micros(),
-            t.byte_len
+            timing.read.as_micros(),
+            timing.parse.as_micros(),
+            state.apply_duration.as_micros(),
+            timing.bytes
         ),
         None => "no valid reload yet".to_string(),
     };
@@ -727,14 +655,15 @@ fn build_metrics_bar(
     );
 
     let file_hint = state
-        .spec_path
+        .view
+        .path()
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("spec.json")
         .to_string();
 
     Frame::new()
-        .title(state.spec.chrome.metrics_title.clone())
+        .title(state.view.value().chrome.metrics_title.clone())
         .footer_right(file_hint)
         .border(border_enabled)
         .border_style(border_style)

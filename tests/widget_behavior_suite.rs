@@ -230,5 +230,7 @@ mod terminal_corpus;
 #[cfg(feature = "terminal-images")]
 #[path = "suites/widget_behavior/terminal_graphics_blockers.rs"]
 mod terminal_graphics_blockers;
+#[path = "suites/widget_behavior/watched_file.rs"]
+mod watched_file;
 #[path = "suites/widget_behavior/widget_first_chords.rs"]
 mod widget_first_chords;

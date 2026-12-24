@@ -3,10 +3,6 @@
 mod spec;
 
 #[allow(dead_code)]
-#[path = "../../../examples/in_process_hot_reload/watcher.rs"]
-mod watcher;
-
-#[allow(dead_code)]
 #[path = "../../../examples/in_process_hot_reload/app.rs"]
 mod app;
 
@@ -18,8 +14,7 @@ use tui_lipan::TestBackend;
 use tui_lipan::prelude::*;
 
 use app::{HotReloadLab, LabProps, Msg};
-use spec::{BorderKind, ButtonKind, ControlSlot, Orientation, SpecError, SpecErrorKind, ViewSpec};
-use watcher::{ReloadFailure, ReloadPayload, WatchConfig, WatchUpdate};
+use spec::{BorderKind, ButtonKind, ControlSlot, Orientation, SpecErrorKind, ViewSpec};
 
 fn write_atomic(path: &Path, content: &str) {
     let tmp = path.with_extension("json.tmp");
@@ -103,9 +98,9 @@ fn in_process_reload_preserves_pid_focus_selection_and_typed_state() {
     write_atomic(&spec_path, &serde_json::to_string_pretty(&initial).unwrap());
 
     let props = LabProps {
-        spec_path,
-        watch_config: WatchConfig::default(),
+        spec_path: spec_path.clone(),
         watch_enabled: false,
+        ..LabProps::default()
     };
     let mut backend = TestBackend::new_with_app_and_viewport(
         App::new(),
@@ -169,14 +164,8 @@ fn in_process_reload_preserves_pid_focus_selection_and_typed_state() {
         ControlSlot::Actions,
     ];
 
-    backend
-        .dispatch(Msg::Watch(WatchUpdate::Applied(Box::new(ReloadPayload {
-            spec: updated,
-            io_duration: Duration::from_micros(15),
-            parse_duration: Duration::from_micros(40),
-            byte_len: 512,
-        }))))
-        .expect("apply reload");
+    write_atomic(&spec_path, &serde_json::to_string_pretty(&updated).unwrap());
+    backend.dispatch(Msg::ManualReload).expect("reload");
 
     assert_eq!(backend.state().pid, pid_before);
     assert_eq!(backend.state().pid, std::process::id());
@@ -223,9 +212,9 @@ fn invalid_edit_keeps_last_good_spec_interactive_until_repaired() {
         App::new(),
         HotReloadLab,
         LabProps {
-            spec_path,
-            watch_config: WatchConfig::default(),
+            spec_path: spec_path.clone(),
             watch_enabled: false,
+            ..LabProps::default()
         },
         Rect {
             x: 0,
@@ -240,21 +229,17 @@ fn invalid_edit_keeps_last_good_spec_interactive_until_repaired() {
     backend.render();
 
     let rev_before = backend.state().spec_revision;
-    backend
-        .dispatch(Msg::Watch(WatchUpdate::Rejected(ReloadFailure {
-            error: SpecError::syntax("invalid JSON: expected value at line 3 column 1"),
-            transient_retries: 2,
-        })))
-        .expect("reject invalid reload");
+    write_atomic(&spec_path, "{\n  \"schema_version\": 1,\n  oops");
+    backend.dispatch(Msg::ManualReload).expect("reload");
 
     assert_eq!(backend.state().spec_revision, rev_before);
     assert_eq!(backend.state().rejected_edits, 1);
-    assert!(backend.state().last_error.is_some());
+    assert!(backend.state().view.error().is_some());
     assert_eq!(backend.focused_key(), Some(&Key::from("task-list")));
 
     let frame = backend.capture_frame().plain_text();
     assert!(frame.contains("Invalid Spec Edit"));
-    assert!(frame.contains("expected value at line 3"));
+    assert!(frame.contains("key must be a string at line 3"));
 
     backend
         .dispatch(Msg::ToggleSelectedDone)
@@ -271,16 +256,13 @@ fn invalid_edit_keeps_last_good_spec_interactive_until_repaired() {
 
     let mut repaired = initial;
     repaired.title = "Recovered Live View".to_string();
-    backend
-        .dispatch(Msg::Watch(WatchUpdate::Applied(Box::new(ReloadPayload {
-            spec: repaired,
-            io_duration: Duration::from_micros(10),
-            parse_duration: Duration::from_micros(25),
-            byte_len: 400,
-        }))))
-        .expect("apply repaired spec");
+    write_atomic(
+        &spec_path,
+        &serde_json::to_string_pretty(&repaired).unwrap(),
+    );
+    backend.dispatch(Msg::ManualReload).expect("reload");
 
-    assert!(backend.state().last_error.is_none());
+    assert!(backend.state().view.error().is_none());
     assert_eq!(backend.state().spec_revision, rev_before + 1);
     assert_eq!(backend.focused_key(), Some(&Key::from("task-list")));
     assert!(
@@ -309,10 +291,8 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
         HotReloadLab,
         LabProps {
             spec_path: spec_path.clone(),
-            watch_config: WatchConfig {
-                debounce: Duration::from_millis(5),
-                transient_grace: Duration::from_millis(120),
-            },
+            debounce: Duration::from_millis(5),
+            retry_for: Duration::from_millis(120),
             watch_enabled: true,
         },
         Rect {
@@ -327,13 +307,6 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
     backend.state_mut().draft.set_cursor(4);
     backend.render();
 
-    assert!(
-        wait_until(&mut backend, Duration::from_secs(2), |b| {
-            b.state().watcher_ready
-        }),
-        "watcher should signal readiness"
-    );
-
     // 1. Atomic rename edit updates the UI while preserving focus and state.
     spec.title = "Atomic Edit Applied".to_string();
     spec.theme.preset = "nord".to_string();
@@ -345,7 +318,7 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
         }),
         "watcher should apply atomic save"
     );
-    assert_eq!(backend.state().spec.title, "Atomic Edit Applied");
+    assert_eq!(backend.state().view.value().title, "Atomic Edit Applied");
     assert_eq!(backend.state().rejected_edits, 0);
     assert_eq!(backend.focused_key(), Some(&Key::from("draft")));
     assert_eq!(backend.state().draft.cursor(), 4);
@@ -362,7 +335,10 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
         }),
         "watcher should recover from transient truncated write"
     );
-    assert_eq!(backend.state().spec.title, "Transient Write Survived");
+    assert_eq!(
+        backend.state().view.value().title,
+        "Transient Write Survived"
+    );
     assert_eq!(
         backend.state().rejected_edits,
         0,
@@ -373,18 +349,21 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
     write_atomic(&spec_path, r#"{"schema_version": 1, "unknown_field": 123}"#);
     assert!(
         wait_until(&mut backend, Duration::from_secs(2), |b| {
-            b.state().rejected_edits >= 1 && b.state().last_error.is_some()
+            b.state().rejected_edits >= 1 && b.state().view.error().is_some()
         }),
         "watcher should report persistent invalid JSON"
     );
-    assert_eq!(backend.state().spec.title, "Transient Write Survived");
+    assert_eq!(
+        backend.state().view.value().title,
+        "Transient Write Survived"
+    );
 
     // 4. Subsequent valid save clears the error banner and advances revision.
     spec.title = "Recovered From Disk".to_string();
     write_atomic(&spec_path, &serde_json::to_string_pretty(&spec).unwrap());
     assert!(
         wait_until(&mut backend, Duration::from_secs(2), |b| {
-            b.state().spec_revision >= 4 && b.state().last_error.is_none()
+            b.state().spec_revision >= 4 && b.state().view.error().is_none()
         }),
         "watcher should clear error banner on valid recovery save"
     );
@@ -404,18 +383,13 @@ fn watcher_reports_each_persistent_failure_once_until_recovery() {
         HotReloadLab,
         LabProps {
             spec_path: path.clone(),
-            watch_config: WatchConfig {
-                debounce: Duration::ZERO,
-                transient_grace: Duration::ZERO,
-            },
+            debounce: Duration::ZERO,
+            retry_for: Duration::ZERO,
             watch_enabled: true,
         },
     );
     backend.render();
     let timeout = Duration::from_secs(2);
-    assert!(wait_until(&mut backend, timeout, |b| {
-        b.state().watcher_ready
-    }));
     assert_eq!(backend.state().rejected_edits, 1, "missing at startup");
 
     let valid = serde_json::to_string(&ViewSpec::default()).unwrap();
@@ -436,7 +410,7 @@ fn watcher_reports_each_persistent_failure_once_until_recovery() {
 
     write_atomic(&path, &valid);
     assert!(wait_until(&mut backend, timeout, |b| {
-        b.state().last_error.is_none()
+        b.state().view.error().is_none()
     }));
     write_atomic(&path, "{");
     assert!(wait_until(&mut backend, timeout, |b| {
@@ -444,7 +418,7 @@ fn watcher_reports_each_persistent_failure_once_until_recovery() {
     }));
     write_atomic(&path, &valid);
     assert!(wait_until(&mut backend, timeout, |b| {
-        b.state().last_error.is_none()
+        b.state().view.error().is_none()
     }));
     assert_eq!(
         backend.state().spec_revision,
@@ -466,10 +440,8 @@ fn watcher_catches_immediate_edit_without_readiness_sleep() {
         HotReloadLab,
         LabProps {
             spec_path: spec_path.clone(),
-            watch_config: WatchConfig {
-                debounce: Duration::from_millis(5),
-                transient_grace: Duration::from_millis(80),
-            },
+            debounce: Duration::from_millis(5),
+            retry_for: Duration::from_millis(80),
             watch_enabled: true,
         },
         Rect {
@@ -486,7 +458,8 @@ fn watcher_catches_immediate_edit_without_readiness_sleep() {
 
     assert!(
         wait_until(&mut backend, Duration::from_secs(2), |b| {
-            b.state().spec_revision >= 2 && b.state().spec.title == "Immediate First Edit Caught"
+            b.state().spec_revision >= 2
+                && b.state().view.value().title == "Immediate First Edit Caught"
         }),
         "post-subscribe hash check should catch edits that race with watcher startup"
     );
@@ -513,8 +486,8 @@ fn layout_renders_non_zero_controls_across_viewports() {
             HotReloadLab,
             LabProps {
                 spec_path: spec_path.clone(),
-                watch_config: WatchConfig::default(),
                 watch_enabled: false,
+                ..LabProps::default()
             },
             Rect {
                 x: 0,

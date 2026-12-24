@@ -560,6 +560,14 @@ when its closure returns. A Tokio task spawned by that closure can outlive
 it, so use a Tokio task handle or your own cancellation signal to cancel
 the detached task when newer work replaces it.
 
+### Values from a watched file
+
+`WatchedFile<T>` holds a value parsed from a file and updates it while the app runs.
+`load()` reads it at once, `watch(ctx.link(), Msg::View)` returns the command that follows
+later saves, and `apply(change)` takes each one. An invalid file sets `error()` and keeps
+the last good `value()`. Dropping it stops the watch. See
+[In-process view reload](design/in-process-hot-reload.md) for a complete recipe.
+
 ### External interactive subprocesses
 
 Use `Command::on_ui_thread` with `terminal_handoff` to run an editor or

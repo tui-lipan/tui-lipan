@@ -1,12 +1,10 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use notify::event::{CreateKind, DataChange, EventKind, ModifyKind, RemoveKind};
-use notify::{RecursiveMode, Watcher};
 use serde::Deserialize;
 
 use crate::style::presets::{PRESET_NAMES, preset_by_name};
@@ -17,6 +15,7 @@ use crate::style::{
     TerminalPalette, TextAreaPalette, Theme, ThemePalette,
 };
 use crate::utils::color_contrast::readable_text_color;
+use crate::watched_file::path_watcher::{PathChange, PathWatcher};
 
 fn supported_preset_names_list() -> String {
     PRESET_NAMES
@@ -1209,172 +1208,6 @@ pub fn parse_theme_color(value: &str) -> crate::Result<Color> {
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(50);
 const TRANSIENT_MISSING_GRACE: Duration = Duration::from_millis(250);
-const MAX_SYMLINK_HOPS: usize = 16;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DirIdentity {
-    #[cfg(unix)]
-    dev: u64,
-    #[cfg(unix)]
-    ino: u64,
-}
-
-fn dir_identity(path: &Path) -> Option<DirIdentity> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_dir() {
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Some(DirIdentity {
-            dev: meta.dev(),
-            ino: meta.ino(),
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        Some(DirIdentity {})
-    }
-}
-
-/// Directories to watch and the exact paths/entry names inside them that matter for `path`.
-#[derive(Debug, Default)]
-struct WatchPlan {
-    dirs: Vec<PathBuf>,
-    targets: HashSet<PathBuf>,
-}
-
-impl WatchPlan {
-    fn for_path(path: &Path) -> Self {
-        let mut plan = Self::default();
-        let mut seen = HashSet::new();
-        plan.follow(&mut seen, path, 0);
-        plan
-    }
-
-    /// Watch `path`, resolving symlinks from left to right, including the final component.
-    ///
-    /// `read_link` on the whole path follows ancestor symlinks in the kernel, so a
-    /// theme file that is itself a symlink (`generation/theme/app.toml -> /store/.../app.toml`
-    /// under `state/current -> generation`) would skip `current`. Walking components
-    /// in order records each link before following it. Replacing `current` notifies
-    /// the directory that contains that link.
-    fn follow(&mut self, seen: &mut HashSet<PathBuf>, path: &Path, hops: usize) {
-        if hops > MAX_SYMLINK_HOPS {
-            return;
-        }
-        let path = normalize_lexical(path);
-        if path.as_os_str().is_empty() || !seen.insert(path.clone()) {
-            return;
-        }
-
-        // The entry itself, plus its parent, so a directory swap of that parent is visible.
-        self.record_entry(&path);
-        if let Some(parent) = non_empty_parent(&path) {
-            self.record_entry(parent);
-        }
-
-        let mut prefix = PathBuf::new();
-        let components: Vec<std::path::Component<'_>> = path.components().collect();
-        for (index, component) in components.iter().enumerate() {
-            prefix.push(component.as_os_str());
-            if !matches!(component, std::path::Component::Normal(_)) {
-                continue;
-            }
-            let Ok(link_target) = std::fs::read_link(&prefix) else {
-                continue;
-            };
-            self.record_entry(&prefix);
-            let mut resolved = resolve_link_target(&prefix, &link_target);
-            for rest in components.iter().skip(index + 1) {
-                resolved.push(rest.as_os_str());
-            }
-            self.follow(seen, &resolved, hops + 1);
-            return;
-        }
-    }
-
-    fn record_entry(&mut self, entry: &Path) {
-        self.targets.insert(entry.to_path_buf());
-        if let Some(parent) = non_empty_parent(entry)
-            && !self.dirs.iter().any(|existing| existing == parent)
-        {
-            self.dirs.push(parent.to_path_buf());
-        }
-    }
-
-    fn matches_event(&self, event: &notify::Event) -> bool {
-        event.paths.iter().any(|event_path| {
-            if self.targets.contains(event_path) {
-                return true;
-            }
-            let Some(event_name) = event_path.file_name() else {
-                return false;
-            };
-            let event_parent = non_empty_parent(event_path);
-            self.targets.iter().any(|target| {
-                target.file_name() == Some(event_name)
-                    && match (event_parent, non_empty_parent(target)) {
-                        (Some(left), Some(right)) => {
-                            left == right || left.file_name() == right.file_name()
-                        }
-                        _ => true,
-                    }
-            })
-        })
-    }
-}
-
-fn non_empty_parent(path: &Path) -> Option<&Path> {
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-}
-
-fn resolve_link_target(link_path: &Path, target: &Path) -> PathBuf {
-    if target.is_absolute() {
-        target.to_path_buf()
-    } else if let Some(parent) = non_empty_parent(link_path) {
-        parent.join(target)
-    } else {
-        target.to_path_buf()
-    }
-}
-
-/// Collapse `.` and `..` without resolving symlinks, so a joined link target such as
-/// `themes/../state/current` is watched as `state/current`.
-fn normalize_lexical(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match out.components().next_back() {
-                Some(Component::Normal(_)) => {
-                    out.pop();
-                }
-                _ => out.push(component),
-            },
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-fn is_relevant_kind(kind: &EventKind) -> bool {
-    matches!(
-        kind,
-        EventKind::Any
-            | EventKind::Modify(ModifyKind::Any)
-            | EventKind::Modify(ModifyKind::Data(DataChange::Any))
-            | EventKind::Modify(ModifyKind::Data(_))
-            | EventKind::Modify(ModifyKind::Name(_))
-            | EventKind::Create(CreateKind::Any)
-            | EventKind::Create(_)
-            | EventKind::Remove(RemoveKind::Any)
-            | EventKind::Remove(_)
-    )
-}
 
 fn is_transient_incomplete_file(path: &Path) -> bool {
     match std::fs::metadata(path) {
@@ -1393,9 +1226,7 @@ type ThemeFileLoader = dyn Fn(&Path) -> crate::Result<Theme>;
 /// a trailing-edge debounce, re-establishes watches when symlink chains or parent
 /// directories change, and tolerates brief missing/empty states during incomplete updates.
 pub struct ThemeWatcher {
-    watcher: RefCell<notify::RecommendedWatcher>,
-    watched_dirs: RefCell<HashMap<PathBuf, Option<DirIdentity>>>,
-    watch_plan: RefCell<WatchPlan>,
+    watcher: RefCell<PathWatcher>,
     event_rx: Receiver<notify::Result<notify::Event>>,
     path: PathBuf,
     load: Box<ThemeFileLoader>,
@@ -1422,31 +1253,16 @@ impl ThemeWatcher {
         load: impl Fn(&Path) -> crate::Result<Theme> + 'static,
     ) -> crate::Result<Self> {
         let path = path.into();
-        let primary_dir = non_empty_parent(&path)
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| path.clone());
-
         let (event_tx, event_rx) = mpsc::channel();
-        let mut watcher = notify::recommended_watcher(event_tx).map_err(|err| {
-            theme_reload_error(format!("failed to initialize theme watcher: {err}"))
+        let watcher = PathWatcher::new(&path, event_tx).map_err(|err| {
+            theme_reload_error(format!(
+                "failed to watch `{}` for theme reload: {err}",
+                path.display()
+            ))
         })?;
 
-        watcher
-            .watch(&primary_dir, RecursiveMode::NonRecursive)
-            .map_err(|err| {
-                theme_reload_error(format!(
-                    "failed to watch `{}` for theme reload: {err}",
-                    primary_dir.display()
-                ))
-            })?;
-
-        let mut watched_dirs = HashMap::new();
-        watched_dirs.insert(primary_dir, dir_identity(path.parent().unwrap_or(&path)));
-
-        let theme_watcher = Self {
+        Ok(Self {
             watcher: RefCell::new(watcher),
-            watched_dirs: RefCell::new(watched_dirs),
-            watch_plan: RefCell::new(WatchPlan::for_path(&path)),
             event_rx,
             path,
             load: Box::new(load),
@@ -1454,46 +1270,7 @@ impl ThemeWatcher {
             transient_since: Cell::new(None),
             pending_themes: RefCell::new(VecDeque::new()),
             pending_errors: RefCell::new(VecDeque::new()),
-        };
-        theme_watcher.refresh_watches(false);
-        Ok(theme_watcher)
-    }
-
-    fn refresh_watches(&self, force_rebind: bool) {
-        let plan = WatchPlan::for_path(&self.path);
-        let desired_set: HashSet<PathBuf> = plan.dirs.iter().cloned().collect();
-        let mut watcher = self.watcher.borrow_mut();
-        let mut watched = self.watched_dirs.borrow_mut();
-
-        let stale: Vec<PathBuf> = watched
-            .keys()
-            .filter(|dir| !desired_set.contains(*dir))
-            .cloned()
-            .collect();
-        for dir in stale {
-            let _ = watcher.unwatch(&dir);
-            watched.remove(&dir);
-        }
-
-        for dir in &plan.dirs {
-            let Some(current_id) = dir_identity(dir) else {
-                continue;
-            };
-            let needs_watch = match watched.get(dir) {
-                None => true,
-                Some(previous_id) => force_rebind || *previous_id != Some(current_id),
-            };
-            if needs_watch {
-                if watched.contains_key(dir) {
-                    let _ = watcher.unwatch(dir);
-                }
-                if watcher.watch(dir, RecursiveMode::NonRecursive).is_ok() {
-                    watched.insert(dir.clone(), Some(current_id));
-                }
-            }
-        }
-
-        *self.watch_plan.borrow_mut() = plan;
+        })
     }
 
     fn drain_events(&self) {
@@ -1511,25 +1288,16 @@ impl ThemeWatcher {
                 }
             };
 
-            if !is_relevant_kind(&event.kind) || !self.watch_plan.borrow().matches_event(&event) {
-                continue;
-            }
-
-            matched_any = true;
-            if matches!(
-                event.kind,
-                EventKind::Modify(ModifyKind::Name(_))
-                    | EventKind::Create(_)
-                    | EventKind::Remove(_)
-            ) {
-                structural_change = true;
+            if let Some(change) = self.watcher.borrow().change(&event) {
+                matched_any = true;
+                structural_change |= change == PathChange::Structure;
             }
         }
 
         let now = Instant::now();
         if matched_any {
             if structural_change {
-                self.refresh_watches(true);
+                self.watcher.borrow_mut().refresh(true);
             }
             self.pending_reload_at.set(Some(now + WATCH_DEBOUNCE));
             self.transient_since.set(None);
@@ -1542,7 +1310,7 @@ impl ThemeWatcher {
             return;
         }
 
-        self.refresh_watches(false);
+        self.watcher.borrow_mut().refresh(false);
 
         if is_transient_incomplete_file(&self.path) {
             let started = self.transient_since.get().unwrap_or(now);
@@ -1589,7 +1357,7 @@ impl ThemeWatcher {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::thread;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -2302,6 +2070,18 @@ ansi = ["#000000", "#ff0000"]
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn theme_watcher_watches_the_working_directory_for_a_bare_file_name() {
+        let watcher = ThemeWatcher::new("Cargo.toml", Theme::one_dark()).expect("watcher");
+        assert_eq!(watcher.path(), Path::new("Cargo.toml"));
+        assert!(
+            watcher
+                .watcher
+                .borrow()
+                .watches(&std::env::current_dir().expect("working directory"))
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn theme_watcher_follows_ancestor_symlink_replacement() {
@@ -2331,14 +2111,11 @@ ansi = ["#000000", "#ff0000"]
         let link_path = themes_dir.join("omarchy.toml");
         symlink("../state/current/theme/rozi.toml", &link_path).expect("theme symlink");
 
-        let plan = WatchPlan::for_path(&link_path);
-        assert!(
-            plan.dirs.iter().any(|watched| watched == &state_dir),
-            "the directory containing the ancestor symlink should be watched, got {:?}",
-            plan.dirs
-        );
-
         let watcher = ThemeWatcher::new(link_path, Theme::one_dark()).expect("watcher");
+        assert!(
+            watcher.watcher.borrow().watches(&state_dir),
+            "the directory containing the ancestor symlink should be watched"
+        );
         thread::sleep(Duration::from_millis(60));
 
         // Atomically retarget `current` at generation-2. The theme filename does not change.

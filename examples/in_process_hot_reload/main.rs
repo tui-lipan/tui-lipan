@@ -1,4 +1,4 @@
-//! Safe in-process hot-reload research prototype.
+//! Edit a running view through a JSON file with `WatchedFile`.
 //!
 //! Run interactively with OS file notifications (`notify`):
 //!   cargo run --example in_process_hot_reload --features file-tree-watch
@@ -13,7 +13,6 @@
 
 mod app;
 mod spec;
-mod watcher;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,9 +21,8 @@ use std::time::{Duration, Instant};
 use tui_lipan::TestBackend;
 use tui_lipan::prelude::*;
 
-use app::{HotReloadLab, LabProps, Msg};
+use app::{HotReloadLab, LabProps, Msg, watcher_backend_name};
 use spec::{BorderKind, ButtonKind, ControlSlot, Orientation, ViewSpec};
-use watcher::{DEFAULT_DEBOUNCE, DEFAULT_TRANSIENT_GRACE, WatchConfig, watcher_backend_name};
 
 struct CliArgs {
     spec_path: PathBuf,
@@ -34,7 +32,7 @@ struct CliArgs {
 
 fn parse_args() -> std::result::Result<CliArgs, String> {
     let mut spec_path = PathBuf::from("examples/assets/in_process_hot_reload.json");
-    let mut debounce_ms = DEFAULT_DEBOUNCE.as_millis() as u64;
+    let mut debounce_ms = 15;
     let mut measure_samples = None;
 
     let mut args = std::env::args().skip(1);
@@ -85,7 +83,7 @@ fn parse_args() -> std::result::Result<CliArgs, String> {
 
 fn print_usage() {
     println!(
-        "in_process_hot_reload — safe in-process JSON view reload prototype\n\
+        "in_process_hot_reload — in-process JSON view reload\n\
          \n\
          Usage:\n\
            in_process_hot_reload [--spec PATH] [--debounce-ms MS] [--measure SAMPLES]\n\
@@ -113,11 +111,8 @@ fn main() -> Result<()> {
 
     let props = LabProps {
         spec_path: args.spec_path,
-        watch_config: WatchConfig {
-            debounce: Duration::from_millis(args.debounce_ms),
-            transient_grace: DEFAULT_TRANSIENT_GRACE,
-        },
-        watch_enabled: true,
+        debounce: Duration::from_millis(args.debounce_ms),
+        ..LabProps::default()
     };
 
     let terminal_bg = query_host_colors().map(|colors| colors.bg);
@@ -141,11 +136,8 @@ fn run_measurement(samples: usize, debounce: Duration) {
 
     let props = LabProps {
         spec_path: spec_path.clone(),
-        watch_config: WatchConfig {
-            debounce,
-            transient_grace: Duration::from_millis(80),
-        },
-        watch_enabled: true,
+        debounce,
+        ..LabProps::default()
     };
 
     let mut backend = TestBackend::new_with_app_and_viewport(
@@ -161,13 +153,16 @@ fn run_measurement(samples: usize, debounce: Duration) {
     );
     backend.render();
 
-    // Wait deterministically for the watcher thread to subscribe rather than sleeping blindly.
+    // The first change arrives only once the watcher has started, so samples exclude startup.
+    let mut warmup = base_spec.clone();
+    warmup.title = "Watcher Started".to_string();
+    write_atomic(&spec_path, &serde_json::to_string_pretty(&warmup).unwrap());
     let ready_deadline = Instant::now() + Duration::from_secs(2);
-    while !backend.state().watcher_ready {
+    while backend.state().view.value() != &warmup {
         let _ = backend.pump();
         assert!(
             Instant::now() < ready_deadline,
-            "timed out waiting for watcher readiness"
+            "timed out waiting for the watcher to start"
         );
         std::thread::sleep(Duration::from_micros(250));
     }
@@ -278,13 +273,13 @@ fn run_measurement(samples: usize, debounce: Duration) {
 
         save_to_paint_us.push(total_elapsed.as_micros());
         paint_us.push(paint_elapsed.as_micros());
-        if let Some(timing) = &backend.state().last_timing {
-            io_us.push(timing.io_duration.as_micros());
-            parse_us.push(timing.parse_duration.as_micros());
+        if let Some(timing) = backend.state().view.timing() {
+            io_us.push(timing.read.as_micros());
+            parse_us.push(timing.parse.as_micros());
         }
     }
 
-    // Measure direct in-memory parse + dispatch (update/reconcile/layout) + offscreen paint.
+    // Measure a manual reload, which leaves out the watcher and its quiet period.
     let mut direct_us = Vec::with_capacity(samples);
     for i in 0..samples {
         let mut next = base_spec.clone();
@@ -294,20 +289,9 @@ fn run_measurement(samples: usize, debounce: Duration) {
         } else {
             Orientation::Horizontal
         };
-        let raw = serde_json::to_string(&next).unwrap();
+        write_atomic(&spec_path, &serde_json::to_string(&next).unwrap());
         let start = Instant::now();
-        let parsed = ViewSpec::parse_json(&raw).unwrap();
-        let parse_duration = start.elapsed();
-        backend
-            .dispatch(Msg::Watch(watcher::WatchUpdate::Applied(Box::new(
-                watcher::ReloadPayload {
-                    spec: parsed,
-                    io_duration: Duration::ZERO,
-                    parse_duration,
-                    byte_len: raw.len(),
-                },
-            ))))
-            .expect("dispatch reload");
+        backend.dispatch(Msg::ManualReload).expect("manual reload");
         let frame = backend.capture_frame();
         let elapsed = start.elapsed();
         assert!(frame.plain_text().contains(&next.title));
@@ -329,7 +313,7 @@ fn run_measurement(samples: usize, debounce: Duration) {
     print_stats("JSON parse + validate only", &parse_us);
     print_stats("offscreen cell paint (capture_frame) only", &paint_us);
     print_stats(
-        "parse + dispatch/layout + offscreen paint (no FS)",
+        "manual reload: io+parse -> layout -> offscreen paint",
         &direct_us,
     );
 }

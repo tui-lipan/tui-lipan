@@ -339,6 +339,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 | Clipboard read is best-effort | `navigator.clipboard.readText()` is async/user-gesture gated; sync bridge returns cached value when available |
 | No image protocols | kitty/sixel/iterm not supported by xterm.js by default |
 | No terminal embedding | PTY access requires a native host |
+| No file watching | [`WatchedFile`](design/in-process-hot-reload.md) keeps its initial value; `load` and `watch` do nothing and report no error |
 | Full repaint on first frame / resize | stable viewport paints use incremental frame diffs |
 
 ## Architecture notes
