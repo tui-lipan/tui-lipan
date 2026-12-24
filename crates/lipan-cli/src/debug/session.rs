@@ -17,7 +17,7 @@ use crate::verify::{assertions, visual::Baselines};
 /// The most steps a scenario file can hold.
 const MAX_STEPS: usize = 4096;
 
-pub(super) const COMMANDS: [(&str, &str); 16] = [
+pub(super) const COMMANDS: [(&str, &str); 17] = [
     ("scenario", "List the steps of the loaded file"),
     ("step [COUNT]", "Run the next steps of the file"),
     (
@@ -49,6 +49,10 @@ pub(super) const COMMANDS: [(&str, &str); 16] = [
     (
         "save NEW.json",
         "Save the steps so far for lipan replay or verify",
+    ),
+    (
+        "snapshot NEW.json",
+        "Save the current semantic tree for lipan diff",
     ),
     (
         "png NEW.png",
@@ -161,6 +165,12 @@ impl<'a> Debugger<'a> {
             "history" => self.history(arg),
             "drop" => self.drop_step(arg),
             "save" => self.save(Path::new(arg)),
+            "snapshot" => {
+                let snapshot = self.snapshot()?;
+                let bytes = serde_json::to_vec(&snapshot).map_err(|error| error.to_string())?;
+                let path = write_new(Path::new(arg), &bytes)?;
+                Ok(json!({"path": path.to_string_lossy(), "schema": snapshot["schema"]}))
+            }
             "png" => self.png(Path::new(arg)),
             "log" => self.log(),
             "restart" => {
