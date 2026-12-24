@@ -6,6 +6,7 @@ mod scenario;
 #[cfg(unix)]
 mod session;
 
+#[cfg(unix)]
 use scenario::Scenario;
 #[cfg(unix)]
 use serde_json::Value;
