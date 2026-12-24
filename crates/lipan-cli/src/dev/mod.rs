@@ -46,6 +46,10 @@ Component::restore_reload_state to keep app data between builds.";
 
 struct AppProcess<'a> {
     child: Child,
+    #[cfg(unix)]
+    original: Option<(File, rustix::termios::Termios)>,
+    #[cfg(windows)]
+    _modes: Option<console::Modes>,
     dir: &'a Path,
     stopping: &'a AtomicBool,
 }
@@ -180,8 +184,8 @@ impl Supervisor {
                 Ok(Some(app)) => app,
                 Ok(None) => break,
                 Err(err) => {
-                    self.events.note("startup_failed");
                     self.events.pid = None;
+                    self.events.note("startup_failed");
                     if stopping.load(Ordering::Relaxed) {
                         break;
                     }
@@ -216,6 +220,7 @@ impl Supervisor {
                     status::elapsed(build_start.elapsed())
                 )
             } else if replacement {
+                self.startup_error = None;
                 self.reloads += 1;
                 format!(
                     " · reload #{} in {}",
@@ -249,6 +254,7 @@ impl Supervisor {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             };
+            drop(app);
             screen.0 = dir.join("held").is_file();
             self.events.pid = None;
             if stopping.load(Ordering::Relaxed) {

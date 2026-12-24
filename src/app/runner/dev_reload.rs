@@ -60,6 +60,15 @@ impl Restore {
 pub(super) struct Session {
     dir: PathBuf,
     next: Instant,
+    failure: Option<crate::overlay::OverlayId>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Declared before the terminal guard, so this runs after terminal teardown.
+        // An abrupt process exit skips both drops and leaves "adopted" behind.
+        let _ = fs::rename(self.dir.join("adopted"), self.dir.join("released"));
+    }
 }
 
 impl Session {
@@ -80,6 +89,7 @@ impl Session {
         (pid == std::process::id().to_string()).then(|| Self {
             dir,
             next: Instant::now(),
+            failure: None,
         })
     }
 
@@ -87,8 +97,11 @@ impl Session {
         self.dir.join("resume").is_file()
     }
 
-    pub(super) fn adopted_screen(&self) {
-        let _ = File::create_new(self.dir.join("adopted"));
+    pub(super) fn adopted_screen(&self, inline: bool) {
+        if self.dir.join("hold").is_file() {
+            let marker = if inline { "released" } else { "adopted" };
+            let _ = File::create_new(self.dir.join(marker));
+        }
     }
 
     pub(super) fn hold_screen(&self) -> bool {
@@ -142,7 +155,13 @@ impl Session {
             return true;
         }
         if let Some(toast) = self.failure_toast() {
-            app.core.ctx.toast().push(toast);
+            // The log only describes the most recent attempt. Replace the old
+            // notification without touching notifications owned by the app.
+            let notifications = app.core.ctx.toast();
+            if let Some(old) = self.failure.take() {
+                notifications.dismiss_immediately(old);
+            }
+            self.failure = Some(notifications.push(toast));
             app.core.ctx.request_full_repaint();
         }
         if !self.dir.join("reload").is_file() {
@@ -256,6 +275,7 @@ mod tests {
         let session = Session {
             dir: dir.path().into(),
             next: Instant::now(),
+            failure: None,
         };
         let launch = || {
             let mut app = App::new().mount(Editor);
@@ -316,6 +336,7 @@ mod tests {
         let session = Session {
             dir: dir.path().into(),
             next: Instant::now(),
+            failure: None,
         };
         let path = dir.path().join("saved");
         let read = |root| read_checkpoint(File::open(&path).unwrap(), root);

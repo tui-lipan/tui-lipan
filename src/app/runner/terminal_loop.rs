@@ -453,8 +453,8 @@ impl<C: Component> AppRunner<C> {
                 resume_screen,
             )?;
             #[cfg(feature = "dev-reload")]
-            if resume_screen && let Some(session) = &reload {
-                session.adopted_screen();
+            if let Some(session) = &reload {
+                session.adopted_screen(self.surface.is_inline());
             }
             self.core
                 .ctx

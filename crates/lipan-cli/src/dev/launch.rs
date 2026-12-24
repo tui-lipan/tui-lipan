@@ -51,6 +51,13 @@ impl<'a> Launch<'a> {
         if screen.0 && io::stderr().is_terminal() {
             command.stderr(Stdio::piped());
         }
+        #[cfg(unix)]
+        let original = original_modes().ok();
+        #[cfg(windows)]
+        let _modes = self
+            .continuous
+            .then(super::console::Modes::enable)
+            .flatten();
         let mut child = command
             .args(self.args)
             .env("TUI_LIPAN_DEV_RELOAD_V1", dir)
@@ -63,6 +70,10 @@ impl<'a> Launch<'a> {
         events.note("starting");
         let mut app = AppProcess {
             child,
+            #[cfg(unix)]
+            original,
+            #[cfg(windows)]
+            _modes,
             dir,
             stopping: self.stopping,
         };
@@ -77,8 +88,8 @@ impl<'a> Launch<'a> {
             let _ = app.child.kill();
             app.child.wait()?;
         }
-        if dir.join("adopted").is_file() {
-            // TerminalGuard took responsibility and normally released it on unwind.
+        if dir.join("released").is_file() || dir.join("adopted").is_file() {
+            // Either the runner released the screen or AppProcess will do it.
             screen.0 = false;
         }
         if self.stopping.load(Ordering::Relaxed) {
@@ -97,11 +108,46 @@ impl<'a> Launch<'a> {
     }
 }
 
+#[cfg(unix)]
+fn original_modes() -> io::Result<(File, rustix::termios::Termios)> {
+    use std::os::fd::AsFd;
+    let input = io::stdin();
+    let tty = if input.is_terminal() {
+        File::from(input.as_fd().try_clone_to_owned()?)
+    } else {
+        File::options().read(true).write(true).open("/dev/tty")?
+    };
+    let modes = rustix::termios::tcgetattr(&tty)?;
+    Ok((tty, modes))
+}
+
+impl Drop for AppProcess<'_> {
+    fn drop(&mut self) {
+        // A killed child or process::exit inside init skips TerminalGuard::drop.
+        // Restore the original input modes before the fallback snapshots them.
+        #[cfg(unix)]
+        if let Some((tty, modes)) = &self.original {
+            use rustix::termios::{OptionalActions, tcsetattr};
+            let _ = tcsetattr(tty, OptionalActions::Now, modes);
+        }
+        if self.dir.join("adopted").is_file() {
+            let _ = io::stdout().write_all(
+                concat!(
+                    "\x1b[?2004l\x1b[?1016l\x1b[?1006l\x1b[?1015l\x1b[?1003l",
+                    "\x1b[?1002l\x1b[?1000l\x1b[?1004l"
+                )
+                .as_bytes(),
+            );
+            drop(HeldScreen(true));
+        }
+    }
+}
+
 fn wait_ready(app: &mut AppProcess<'_>) -> io::Result<bool> {
     let dir = app.dir;
     fs::write(dir.join("starting"), app.child.id().to_string())?;
     fs::rename(dir.join("starting"), dir.join("owner"))?;
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut deadline = Instant::now() + Duration::from_secs(30);
     while !dir.join("ready").is_file() {
         if let Some(status) = app.try_wait()? {
             if dir.join("ready").is_file() {
@@ -113,6 +159,9 @@ fn wait_ready(app: &mut AppProcess<'_>) -> io::Result<bool> {
             return Err(io::Error::other(format!(
                 "app exited before ready ({status})"
             )));
+        }
+        if app.stopping.load(Ordering::Relaxed) {
+            deadline = deadline.min(Instant::now() + Duration::from_millis(500));
         }
         if Instant::now() >= deadline {
             return Err(io::Error::new(

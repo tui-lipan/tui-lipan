@@ -1,7 +1,7 @@
 //! Optional machine-readable progress. Never serialize checkpoints, arguments or compiler output.
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -66,15 +66,27 @@ impl Events {
     pub fn ready(&mut self, dir: &Path, recovered: bool) {
         let mut details = json!({});
         if self.report_requested()
-            && let Ok(data) = std::fs::read(dir.join("restore.json"))
-            && let Ok(report @ Value::Object(_)) = serde_json::from_slice(&data)
+            && let Some(report) = read_report(dir)
         {
             if self.explain && self.attempt > 1 {
+                let summary = format!(
+                    "{} · {} restored, {} fresh, {} rejected, {} invalid, {} unmatched · focus {} · scroll {} restored, {} missing, {} incompatible",
+                    report["checkpoint"].as_str().unwrap_or_default(),
+                    report["restored"],
+                    report["fresh"],
+                    report["rejected"],
+                    report["invalid"],
+                    report["unmatched"],
+                    report["focus"].as_str().unwrap_or_default(),
+                    report["scroll_restored"],
+                    report["scroll_missing"],
+                    report["scroll_incompatible"]
+                );
                 if io::stderr().is_terminal() {
                     // Print after the app gives the terminal back.
-                    self.summary = Some(report.to_string());
+                    self.summary = Some(summary);
                 } else {
-                    let _ = writeln!(io::stderr(), "lipan dev: restore {report}");
+                    let _ = writeln!(io::stderr(), "lipan dev: restore {summary}");
                 }
             }
             details["restore"] = report;
@@ -110,6 +122,38 @@ impl Events {
             );
         }
     }
+}
+
+// Copy only known aggregates. A newer runner can extend the private report
+// without unexpectedly putting labels or payloads into a persistent event log.
+fn read_report(dir: &Path) -> Option<Value> {
+    let file = File::open(dir.join("restore.json")).ok()?;
+    let data: Value = serde_json::from_reader(file.take(4096)).ok()?;
+    let checkpoint = data["checkpoint"].as_str()?;
+    let focus = data["focus"].as_str()?;
+    if !matches!(
+        checkpoint,
+        "compatible" | "fresh" | "invalid" | "incompatible_root"
+    ) || !matches!(
+        focus,
+        "none" | "restored" | "missing" | "incompatible" | "invalid"
+    ) {
+        return None;
+    }
+    let mut report = json!({"checkpoint":checkpoint, "focus":focus});
+    for key in [
+        "restored",
+        "fresh",
+        "rejected",
+        "invalid",
+        "unmatched",
+        "scroll_restored",
+        "scroll_missing",
+        "scroll_incompatible",
+    ] {
+        report[key] = json!(data[key].as_u64()?);
+    }
+    Some(report)
 }
 
 #[cfg(test)]

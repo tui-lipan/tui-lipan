@@ -312,7 +312,7 @@ class Dev:
     def press(self, key):
         os.write(self.master, key)
 
-    def expect_exit(self, success, timeout=UI_TIMEOUT):
+    def expect_exit(self, success, timeout=UI_TIMEOUT, screens=1):
         deadline = time.monotonic() + timeout
         while self.process.poll() is None:
             if time.monotonic() > deadline:
@@ -323,7 +323,7 @@ class Dev:
             self.read()
         if (self.process.returncode == 0) != success:
             self.fail(f"lipan dev exited with {self.process.returncode}")
-        if self.screen.transitions != ["enter", "leave"]:
+        if self.screen.transitions != ["enter", "leave"] * screens:
             self.fail(f"unexpected alternate screen transitions: {self.screen.transitions}")
         assert termios.tcgetattr(self.slave) == self.modes, "TTY modes were not restored"
         leaked = [pid for pid in self.pids if session_of(pid) == self.process.pid]
@@ -419,7 +419,13 @@ def smoke(lipan, app, env, private):
         dev.wait("the old footer to clear", lambda: "old footer" not in dev.screen.text())
         print("ok: style and content reloaded in the background with state", flush=True)
 
-        edit(("ctx.state += STEP;", "ctx.state += reload_smoke_missing;"))
+        # A broken final edit should keep the last ready process alive too.
+        building.unlink()
+        hold.touch()
+        edit(('"beta"', '"temporary"'))
+        dev.wait("a build before a broken edit", building.exists, BUILD_TIMEOUT)
+        edit(('"temporary"', '"beta"'), ("ctx.state += STEP;", "ctx.state += reload_smoke_missing;"))
+        hold.unlink()
         dev.wait(
             "build failed with the compiler diagnostic",
             lambda: "build failed" in dev.log() and "reload_smoke_missing" in dev.log(),
@@ -427,6 +433,9 @@ def smoke(lipan, app, env, private):
         )
         dev.wait("failed build event", lambda: records()[-1]["event"] == "build_failed")
         assert records()[-1]["pid"] == second
+        assert [row["event"] for row in records()[-4:]] == [
+            "build_started", "superseded", "build_started", "build_failed"
+        ]
         assert "reload_smoke_missing" not in events.read_text()
         dev.wait("error location in the app", lambda: "src/main.rs:" in dev.screen.text())
         dev.press(b"a")
@@ -499,14 +508,29 @@ def smoke(lipan, app, env, private):
         ready(fixed)
         print("ok: startup failure restored the draft and watching continued", flush=True)
 
+        # Exit while the new runner owns raw mode, bypassing TerminalGuard.
+        # Recovery must reset the console before starting the good app again.
+        main.write_text(good.replace("    fn view(", """
+    fn init(&mut self, _: &mut Context<Self>) -> Update {
+        std::process::exit(44);
+    }
+
+    fn view("""))
+        dev.wait("recovery after raw-mode exit",
+                 lambda: sum(row["event"] == "recovered" for row in records()) == 2,
+                 BUILD_TIMEOUT)
+        recovered = records()[-1]["pid"]
+        dev.expect("fixed", 10, green, recovered)
+        dev.press(b"a")
+        dev.expect("fixed", 20, green, recovered)
         flag.touch()
         main.write_text(broken)
-        dev.expect_exit(success=False, timeout=BUILD_TIMEOUT)
+        dev.expect_exit(success=False, timeout=BUILD_TIMEOUT, screens=2)
         primary = dev.output.rsplit(b"\x1b[?1049l", 1)[-1]
         assert b"early exit" in primary and b"fallback blocked" in primary, primary
         rows = records()
         assert rows[-1]["event"] == "stopped"
-        assert sum(row["event"] == "startup_failed" for row in rows) == 3
+        assert sum(row["event"] == "startup_failed" for row in rows) == 4
         print("ok: one failed fallback restored the terminal and diagnostics", flush=True)
     finally:
         hold.unlink(missing_ok=True)
