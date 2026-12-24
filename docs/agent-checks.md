@@ -1,0 +1,66 @@
+# Check the starter app
+
+Start in the counter created by [the agent guide](agents.md#start-in-the-app).
+These examples use a POSIX shell and the starter's synthetic data. For an app
+that writes real data, build first and [isolate its runtime environment](../.agents/skills/tui-lipan-visual/SKILL.md#protect-state-and-artifacts)
+before capturing anything.
+
+## Inspect without a terminal
+
+In the counter project, capture one frame without changing its code.
+
+```sh
+out=$(mktemp -d)
+TUI_LIPAN_SNAPSHOT="$out/ui.md" TUI_LIPAN_SNAPSHOT_DIAGNOSTIC=1 cargo run --quiet
+cat "$out/ui.md"
+```
+
+Look for `Count 0` and `Add one`. For [other formats](testing.md#headless-snapshots-from-the-environment),
+use a `.png` or `.json` path and enable `tui-lipan/ui-snapshot-png` or
+`tui-lipan/ui-snapshot-json` respectively. Use `TUI_LIPAN_SNAPSHOT_VIEWPORTS=80x24,120x40`
+to compare widths. In an app repo use your own Cargo command.
+`cargo snap` is a framework checkout alias.
+
+## Check the counter on Unix
+
+Check that `lipan --help` lists `verify`. In the starter's `view`, append `.automation_id("count")` to the count text
+and `.automation_id("add")` to the button after `.on_click(...)`. Give each
+target a unique [automation ID](automation.md#identity). Keep `.key(...)`
+for reconciliation and focus.
+
+Create `scenarios/` in the app and save this as `scenarios/add.yaml`.
+
+```yaml
+version: 1
+viewports: [80x24, 120x40]
+steps:
+  - expect: { id: count, text_contains: "Count 0" }
+  - act: 'focus:#add; key:Enter'
+  - expect: { id: count, text_contains: "Count 1" }
+```
+
+Run `lipan verify --scenario scenarios/add.yaml --json`. A passing check exits
+zero and reports `ok: true` for both viewports. On failure, read the
+[report](automation.md#running-in-ci) for the viewport and first failed step.
+For async results, use [wait conditions](automation.md#wait-conditions).
+
+## Check appearance
+
+If `lipan verify --help` lists `--update-baselines` and
+the app supports `snapshot png-bitmap`, append `- screenshot: after-add` to
+the steps and run the check again. A missing baseline fails the check.
+Inspect the reported actual image and any diff. Accept intentional
+changes with `lipan verify --scenario scenarios/add.yaml --update-baselines`.
+Run again without that flag. Keep baseline updates out of CI.
+
+## Recheck on save
+
+If the dependency supports `dev-reload` and `lipan dev --help` lists
+`--verify`, run `lipan dev --verify scenarios/ --json` from this project.
+Wait for a passing report. In `scenarios/add.yaml`, change the expected result to
+`Count 2` and save. Look for `verify_finished` with `ok: false`. Restore
+`Count 1` and wait for a passing report. A scenario edit reuses the accepted
+build. Stop the watcher with Ctrl+C.
+
+Use [the workflow guide](agents.md#choose-how-to-iterate) to switch to
+interactive development or a single CI check.

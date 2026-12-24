@@ -5,6 +5,10 @@ Keep `ui!` and `rsx!` as syntax sugar and support mounting component instances f
 Keep UI state single-threaded (`Rc`/`RefCell`). Background work sends messages through
 `Command` and `CommandLink`. Keep render internals out of public APIs.
 
+Building an app with this library? Start with [agent workflows](docs/agents.md)
+and the [starter check](docs/agent-checks.md). The commands below are for
+this framework checkout.
+
 ## Protect the workspace
 
 - Headless apps can still write real user data. Isolate stateful captures in a child

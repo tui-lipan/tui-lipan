@@ -3,7 +3,7 @@ name: tui-lipan-visual
 description: >-
   Design, inspect and drive tui-lipan interfaces. Use when sketching a screen,
   reviewing chrome, spacing, focus, contrast or viewport behavior, diagnosing a
-  blank capture, testing a visual regression, recording a demo or exploring a
+  blank capture, checking screenshots on save, recording a demo or exploring a
   running app through the control channel.
 ---
 
@@ -84,6 +84,15 @@ backend and sketches advance a smaller set of animations.
   For a combined pixel contract, use `.baseline(dir).assert_baseline()` in a
   test with `ui-snapshot-png`. Inspect the diff, fix nondeterminism and commit
   intended baselines. See `tests/visual_baseline.rs` in the framework checkout.
+
+## Verify an interaction
+
+Start with the [counter check](../../../docs/agent-checks.md) for a runnable
+example. Assert the visible outcome with `expect` before adding a screenshot.
+When supported, use `lipan verify --scenario PATH --json` and inspect the
+failed viewport and step. Open `visual.actual_path` and any `visual.diff_path`.
+Only use `--update-baselines` for reviewed changes, then check without it.
+In a live watcher, copy needed artifacts before the next report or exit.
 
 ## Record a flow
 

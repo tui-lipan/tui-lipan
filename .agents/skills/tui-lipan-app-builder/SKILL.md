@@ -3,7 +3,7 @@ name: tui-lipan-app-builder
 description: >-
   Build or refactor apps, screens and examples with tui-lipan in any repository.
   Use when a task involves components, props, messages, callbacks, reusable views,
-  focus routing, async commands, or app-author documentation.
+  focus routing, async commands, the playground, live verification or app guides.
 ---
 
 # Build a tui-lipan app
@@ -21,6 +21,25 @@ workspace's source and matching docs when they differ from this skill.
   Cargo aliases and optional features from the framework repo may be absent.
 - For a runnable pattern see the [examples map](references/examples-map.md).
   For widget and callback choices see [widget selection](references/widget-selection.md).
+
+## Choose the development loop
+
+Use the [agent guide](../../../docs/agents.md) or the
+[starter walkthrough](../../../docs/agent-checks.md) in the framework checkout.
+If using a copied skill, check the installed CLI's help and the app's dependency.
+
+- With a terminal, try `lipan playground` before hand-writing an unfamiliar
+  control. Search with `f`, try sizes with `s` and copy the builder with `c`.
+  Wire its callbacks to the app. Without a terminal, use the examples map.
+- For a native app with `dev-reload`, use `lipan dev` alongside a person.
+  Keep drafts with reload hooks. Check `--explain-restore` after a reload.
+- For repeated Unix checks, first prove one action and its expected result
+  with `lipan verify --scenario scenarios/add.yaml --json` using the app's
+  actual scenario path. If supported, run `lipan dev --verify scenarios/ --json`
+  and wait for `verify_finished` on the latest edit. Use the single run in CI.
+- For appearance, add a scenario screenshot when supported. Review the
+  actual and diff images before updating baselines. Use `TestBackend` for
+  behavior and as a fallback when the CLI lacks scenario support.
 
 ## Compose the screen
 

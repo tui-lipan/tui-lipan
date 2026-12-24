@@ -1,7 +1,8 @@
 import { defineConfig } from "vitepress";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
-import { repoLinksPlugin } from "./repoLinks";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { repoLinksPlugin, rewriteRepoLinks } from "./repoLinks";
 
 const srcDir = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 
@@ -29,6 +30,17 @@ export default defineConfig({
   title: "tui-lipan",
   description: DESCRIPTION,
   cleanUrls: true,
+
+  // Serve the same short guide to clients that read Markdown without HTML.
+  buildEnd({ outDir }) {
+    const source = readFileSync(join(srcDir, "agents.md"), "utf8");
+    const guide = rewriteRepoLinks(source, "agents.md", srcDir).replace(
+      /\]\(([\w./-]+)\.md(#[^)]*)?\)/g,
+      (_, page, anchor = "") => `](https://docs.tui-lipan.dev/${page}${anchor})`,
+    );
+    writeFileSync(join(outDir, "llms.txt"), guide);
+  },
+
   lastUpdated: true,
   appearance: "force-dark",
 
@@ -139,6 +151,8 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: "Quick Start", link: "/quick-start" },
+          { text: "For Coding Agents", link: "/agents" },
+          { text: "Check the Starter App", link: "/agent-checks" },
           { text: "Tutorial", link: "/tutorial" },
           { text: "Examples", link: "/examples" },
         ],
