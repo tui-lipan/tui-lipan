@@ -70,7 +70,14 @@ and keeps the app running. Only a successful exit with a completed checkpoint
 allows the supervisor to start the replacement. No pointers, commands or
 terminal handles move between processes.
 
-A Unix supervisor can opt in to a continuous fullscreen view with `hold`.
+A supervisor can opt in to a continuous fullscreen view with `hold`.
+On Unix this requires terminal output. On Windows the supervisor checks
+both console handles, enables processed output and VT processing, then
+reads the output mode back. This lets it release the screen even if no
+replacement reaches the native runner. It restores the original console
+modes after releasing the screen. A failed probe leaves each launch in
+charge of its own terminal teardown.
+
 After a successful checkpoint the runner acknowledges with `held`, releases
 input modes and keeps the last frame visible. The next launch sees `resume`
 and repaints every cell in its first synchronized update. Switching to inline
