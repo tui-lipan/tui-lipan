@@ -248,7 +248,7 @@ def session_of(pid):
 
 
 class Dev:
-    def __init__(self, lipan, app, env, errors, interactive=False, args=()):
+    def __init__(self, lipan, app, env, errors, interactive=False, args=(), command="dev"):
         self.screen = Screen()
         self.output = bytearray()
         self.errors = errors
@@ -258,7 +258,7 @@ class Dev:
         self.modes = termios.tcgetattr(self.slave)
         with errors.open("wb") as stderr:
             self.process = subprocess.Popen(
-                [lipan, "dev", *args], cwd=app, env=env,
+                [lipan, command, *args], cwd=app, env=env,
                 stdin=self.slave, stdout=self.slave, stderr=self.slave if interactive else stderr,
                 start_new_session=True, preexec_fn=controlling_tty,
             )

@@ -15,6 +15,7 @@ description: >-
 | Design a screen before wiring state | A kept `Sketch` |
 | Check behavior or prevent visual drift | `TestBackend` assertions or a PNG baseline |
 | Demonstrate a flow | A recording |
+| Reproduce input or check UI state at several sizes | [Record and verify scenarios](../../../docs/automation.md#verify-and-replay-scenarios) |
 | Choose each action based on the previous result | A persistent control session |
 
 Use an existing entry point or keep the sketch or test. Avoid throwaway capture

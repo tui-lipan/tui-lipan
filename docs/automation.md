@@ -4,6 +4,83 @@ tui-lipan automation drives the same mounted session as terminal, test, recordin
 capture, and web frontends. A transport parses requests into typed operations. It
 does not inspect or mutate the realized node tree itself.
 
+## Verify and replay scenarios
+
+Run a keyboard flow at two terminal sizes from the framework checkout.
+
+```sh
+cargo build -p lipan-cli
+target/debug/lipan verify --example todo --scenario crates/lipan-cli/scenarios/todo.yaml
+```
+
+[The Todo scenario](../crates/lipan-cli/scenarios/todo.yaml) checks the width of
+the draft field, types a task, tabs to Add, presses Enter and checks the
+cleared draft. Try raising `min_width` to 40. At 80×24 the field has 24 cells.
+The CLI reports the failing step and still runs the 120×40 case.
+
+To reproduce a problem in your own app, start in its Cargo project. Use
+synthetic data, quit normally and review the [recorded input](testing.md#record-native-input)
+before sharing it. Recording runs the app with your **normal** home and working
+directory. Use a disposable account or project if it can change real data.
+
+```sh
+lipan record --output repro.json
+lipan replay --scenario repro.json
+lipan verify --scenario repro.json --json
+```
+
+Replay and verify use the same headless runner on Unix. A recording alone
+checks that the actions execute. Add an `expect` step to check the outcome.
+For example, after typing in a search field, assert that the field has focus
+and the results contain the new item.
+
+```yaml
+version: 1
+viewports: [80x24, 120x40]
+steps:
+  - name: Search for milk
+    act: 'focus:#search; type:milk'
+  - expect: { id: search, focused: true, value: milk, min_width: 18 }
+  - act: 'wait-for:text=Milk,#results,1000'
+  - expect: { id: results, visible: true, text_contains: Milk }
+```
+
+- Supply one `viewport`, a list of up to 16 `viewports`, or neither for 80×24.
+  Each run starts a fresh process. Sizes range from 1×1 to 1024×512.
+- Write 1–4096 steps in one YAML or JSON file up to 1 MiB. Each has an optional
+  printable `name` and either a single line of [actions](testing.md#action-scripts)
+  up to 60 KiB or one assertion. Quote scripts containing YAML punctuation.
+  Use `wait-for` before an assertion that depends on a timer or background work.
+- An `expect` needs one unique automation `id` without the leading `#`.
+  By itself it checks existence. Add boolean `focused`, `enabled`, `visible`
+  or `unclipped` checks, cell counts `min_width` or `min_height`, an exact
+  public `value` or a `text_contains` substring. Geometry checks work on
+  semantic bounds. Use minimum dimensions to catch controls that shrink below
+  their usable size. Check pixel appearance and text truncation separately.
+- All commands accept Cargo build options like `--bin editor` or `--example todo`
+  and app arguments after `--`. The CLI enables `tui-lipan/ui-snapshot-json`.
+  For a renamed dependency add `--features alias/ui-snapshot-json`.
+
+### Running in CI
+
+Use `--json` on verify or replay to get one object on stdout. Build progress
+goes to stderr. Read `version` (1), `ok` and `runs`. Each run reports `viewport`,
+`ok`, `elapsed_ms`, `error` and `steps`. Steps report a one-based `step`, `name`,
+`ok` and `error`. A failure stops that viewport and sets a nonzero exit status.
+A setup error before any runs has a top-level `error`. Keep names and IDs free
+of secrets. Diagnostics can include them.
+
+Use trusted apps and scenarios only. The runner starts each app in a private
+temporary working directory with fresh HOME, XDG directories and a private
+control socket. Use absolute paths to disposable fixtures. The app can still
+reach the network and files outside that directory. The CLI refuses restricted
+[MCP sessions](#live-mcp) and never attaches to an existing app. Startup has
+a ten-second timeout. Each control request has a five-second deadline.
+
+To check the whole flow locally on Unix, run
+`python3 -B scripts/check-scenarios.py target/debug/lipan` after building the CLI.
+
+
 ## Inspect a development reload
 
 To work alongside a human in a fullscreen native TUI on Unix, launch your own app

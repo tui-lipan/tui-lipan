@@ -1,0 +1,17 @@
+version: 1
+viewports: [80x24, 120x40]
+steps:
+  - name: The draft fits
+    expect: { id: draft, visible: true, min_width: 20, unclipped: true }
+  - name: Write a task
+    act: 'focus:#draft; type:buy milk'
+  - name: Check the edit
+    expect: { id: draft, focused: true, value: 'buy milk' }
+  - name: Tab to Add
+    act: 'key:Tab'
+  - name: The Add button has focus
+    expect: { id: add, focused: true, enabled: true }
+  - name: Submit from the keyboard
+    act: 'key:Enter'
+  - name: Check the cleared draft
+    expect: { id: draft, value: '' }

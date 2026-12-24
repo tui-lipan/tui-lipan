@@ -15,6 +15,9 @@ lipan run
 | `lipan new <directory>` | Create a counter app that depends on the current tui-lipan series. An existing directory is left alone. |
 | `lipan dev [options] [-- app args]` | Rebuild a trusted native app on save. Successful builds restore opted-in component state, keyed focus and scrolling. Compiler errors leave the current app running. |
 | `lipan playground` | Try six live widget examples and see their builder code. Press `/` to search the bundled widget reference offline. |
+| `lipan record --output NEW.json` | Save ordinary input in a native fullscreen app. Use synthetic data. |
+| `lipan verify --scenario PATH [--json]` | Check actions, focus, values and geometry across terminal sizes on Unix. |
+| `lipan replay --scenario PATH [--json]` | Run a recorded scenario through the same verifier. |
 | `lipan doctor` | Report the Rust tools, terminal streams and color settings. |
 | `lipan check`, `lipan run` | Invoke Cargo in the current directory. Use them only in projects you trust. |
 

@@ -1,0 +1,166 @@
+use serde_json::Value;
+use std::io::Read;
+use std::path::Path;
+
+const MAX_BYTES: u64 = 1024 * 1024;
+
+pub(super) struct Scenario {
+    pub viewports: Vec<String>,
+    pub steps: Vec<Step>,
+}
+
+pub(super) struct Step {
+    pub name: String,
+    pub operation: Operation,
+}
+
+pub(super) enum Operation {
+    Act(String),
+    Expect(Value),
+}
+
+impl Scenario {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let mut input = String::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_BYTES + 1).read_to_string(&mut input))
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        if input.len() > MAX_BYTES as usize {
+            return Err("scenario exceeds 1 MiB".into());
+        }
+        Self::parse(&input)
+    }
+
+    fn parse(input: &str) -> Result<Self, String> {
+        // Use the same duplicate-key policy for YAML and JSON. Source snippets
+        // in parser errors could disclose recorded input.
+        let options = serde_saphyr::options! { alias_limits: serde_saphyr::alias_limits! { max_total_replayed_events: 0 } };
+        let doc: Value = serde_saphyr::from_str_with_options(input, options).map_err(|e| {
+            let at = e.location().map_or_else(String::new, |p| {
+                format!(" at line {}, column {}", p.line(), p.column())
+            });
+            format!("invalid YAML or JSON{at}")
+        })?;
+        let root = doc.as_object().ok_or("expected a scenario object")?;
+        if root
+            .keys()
+            .any(|k| !matches!(k.as_str(), "version" | "viewport" | "viewports" | "steps"))
+        {
+            return Err("expected only version, viewport or viewports, and steps".into());
+        }
+        if doc["version"] != 1 {
+            return Err("expected scenario version 1".into());
+        }
+        let viewports = match (root.get("viewport"), root.get("viewports")) {
+            (None, None) => vec!["80x24".into()],
+            (Some(single), None) => vec![viewport(single)?],
+            (None, Some(Value::Array(list))) if (1..=16).contains(&list.len()) => {
+                list.iter().map(viewport).collect::<Result<_, _>>()?
+            }
+            _ => return Err("use viewport or a list of 1–16 viewports".into()),
+        };
+        let steps = doc["steps"]
+            .as_array()
+            .filter(|s| (1..=4096).contains(&s.len()))
+            .ok_or("expected 1–4096 steps")?
+            .iter()
+            .enumerate()
+            .map(|(i, s)| step(s).map_err(|e| format!("step {}: {e}", i + 1)))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { viewports, steps })
+    }
+}
+
+fn viewport(value: &Value) -> Result<String, String> {
+    let size = value.as_str().ok_or("expected a viewport like 80x24")?;
+    check_size(size)?;
+    Ok(size.into())
+}
+
+fn check_size(size: &str) -> Result<(), String> {
+    let (width, height) = size.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
+    let dimension = |s: &str| s.parse::<u16>().unwrap_or_default();
+    if !(1..=1024).contains(&dimension(width)) || !(1..=512).contains(&dimension(height)) {
+        return Err("viewport must be between 1x1 and 1024x512".into());
+    }
+    Ok(())
+}
+
+fn step(value: &Value) -> Result<Step, String> {
+    let fields = value.as_object().ok_or("expected a step object")?;
+    if fields.contains_key("redacted") {
+        return Err("recording contains private or unsupported input. Replace this step with a safe action before replay".into());
+    }
+    if fields
+        .keys()
+        .any(|k| !matches!(k.as_str(), "name" | "act" | "expect"))
+    {
+        return Err("expected only name, act or expect".into());
+    }
+    let (label, operation) = match (fields.get("act"), fields.get("expect")) {
+        (Some(Value::String(script)), None) => {
+            if script.len() > 60 * 1024
+                || script.contains(['\n', '\r', '\0'])
+                || script.split(';').all(|s| s.trim().is_empty())
+            {
+                return Err("expected one nonempty script line up to 60 KiB".into());
+            }
+            for action in script.split(';') {
+                if let Some((verb, arg)) = action.split_once(':')
+                    && verb.trim() == "resize"
+                {
+                    check_size(arg.trim())?;
+                }
+            }
+            ("act", Operation::Act(script.clone()))
+        }
+        (None, Some(expect @ Value::Object(_))) => {
+            #[cfg(unix)]
+            super::assertions::validate(expect)?;
+            ("expect", Operation::Expect(expect.clone()))
+        }
+        _ => return Err("provide exactly one act script or expect object".into()),
+    };
+    let name = match fields.get("name") {
+        None => label.to_owned(),
+        Some(Value::String(s))
+            if !s.trim().is_empty() && s.len() <= 160 && !s.chars().any(char::is_control) =>
+        {
+            s.clone()
+        }
+        _ => return Err("name must be a short printable string".into()),
+    };
+    Ok(Step { name, operation })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yaml_and_json_preserve_literal_actions() {
+        let scenario = Scenario::parse(include_str!("../../scenarios/todo.yaml")).unwrap();
+        assert_eq!(scenario.viewports, ["80x24", "120x40"]);
+        let recorded = Scenario::parse(
+            r#"{"version":1,"viewport":"92x30","steps":[{"act":"key:Tab"},{"act":"key:é"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(recorded.viewports, ["92x30"]);
+        assert!(matches!(&recorded.steps[1].operation, Operation::Act(s) if s == "key:é"));
+    }
+
+    #[test]
+    fn reject_unsafe_or_ambiguous_steps_before_launch() {
+        for step in [
+            r#"{"act":"key:a","redacted":true}"#,
+            r#"{"act":"key:a","expect":{}}"#,
+            r#"{"act":"key:a","act":"key:b"}"#,
+            r#"{"act":"key:a\nquit"}"#,
+            r#"{"act":"key:a; resize : 65535x65535"}"#,
+            r#"{"act":"key:a","name":"\u001b[31m"}"#,
+        ] {
+            let input = format!(r#"{{"version":1,"steps":[{step}]}}"#);
+            assert!(Scenario::parse(&input).is_err(), "{input}");
+        }
+    }
+}
