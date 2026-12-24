@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod debug;
 mod dev;
+mod diff;
 mod guide;
 mod playground;
 #[cfg(test)]
@@ -21,6 +22,7 @@ lipan verify [options]   Check a YAML or JSON scenario headlessly (Unix)
 lipan debug [options]    Step through a scenario and inspect the UI (Unix)
 lipan record [options]   Record a native interaction scenario
 lipan replay [options]   Replay a recording headlessly (Unix)
+lipan diff BEFORE AFTER  Compare two semantic JSON snapshots
 lipan playground         Explore widget builders interactively
 lipan widgets [--json]   List every widget (offline)
 lipan describe <widget>  Show a widget's properties, callbacks and examples
@@ -37,6 +39,7 @@ fn main() -> ExitCode {
         }
         [cmd, rest @ ..] if cmd == "dev" => dev::run(rest.to_vec()),
         [cmd, rest @ ..] if cmd == "new" => new_app(rest),
+        [cmd, rest @ ..] if cmd == "diff" => return diff::run(rest),
         [cmd] if cmd == "playground" => playground::run().map_err(io::Error::other),
         [cmd, rest @ ..] if cmd == "widgets" || cmd == "describe" => {
             return widgets::run(cmd == "describe", rest);
