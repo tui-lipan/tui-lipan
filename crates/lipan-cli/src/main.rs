@@ -6,6 +6,7 @@ mod playground;
 #[allow(dead_code)]
 mod starter;
 mod verify;
+mod widgets;
 
 use std::io::{self, IsTerminal};
 use std::path::Path;
@@ -18,6 +19,8 @@ lipan verify [options]   Check a YAML or JSON scenario headlessly (Unix)
 lipan record [options]   Record a native interaction scenario
 lipan replay [options]   Replay a recording headlessly (Unix)
 lipan playground         Explore widget builders interactively
+lipan widgets [--json]   List every widget (offline)
+lipan describe <widget>  Show a widget's properties, callbacks and examples
 lipan doctor             Report Rust tools and terminal capabilities
 lipan check              Check the current package with Cargo
 lipan run                Run the current package with Cargo";
@@ -31,6 +34,9 @@ fn main() -> ExitCode {
         [cmd, rest @ ..] if cmd == "dev" => dev::run(rest.to_vec()),
         [cmd, dir] if cmd == "new" => scaffold(Path::new(dir)),
         [cmd] if cmd == "playground" => playground::run().map_err(io::Error::other),
+        [cmd, rest @ ..] if cmd == "widgets" || cmd == "describe" => {
+            return widgets::run(cmd == "describe", rest);
+        }
         [cmd] if cmd == "doctor" => doctor(),
         [cmd] if cmd == "check" || cmd == "run" => {
             Command::new("cargo").arg(cmd).status().and_then(|status| {

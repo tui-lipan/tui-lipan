@@ -6,11 +6,15 @@ use tui_lipan::prelude::*;
 /// `build.rs` sets the directory: the packaged copy, or `docs/widgets` in a checkout.
 macro_rules! widget_guide {
     ($file:literal) => {
-        include_str!(concat!(env!("LIPAN_WIDGET_GUIDES"), "/", $file))
+        (
+            $file,
+            include_str!(concat!(env!("LIPAN_WIDGET_GUIDES"), "/", $file)),
+        )
     };
 }
 
-const GUIDES: &[&str] = &[
+const CUSTOM: (&str, &str) = widget_guide!("custom.md");
+const GUIDES: &[(&str, &str)] = &[
     widget_guide!("index.md"),
     widget_guide!("layout.md"),
     widget_guide!("data.md"),
@@ -36,13 +40,21 @@ pub enum Page {
     },
 }
 
-fn topics(guides: &'static [&'static str]) -> impl Iterator<Item = SearchItem<&'static str>> {
+/// Read a bundled page by its file name in `docs/widgets`.
+pub fn page(file: &str) -> Option<&'static str> {
+    GUIDES
+        .iter()
+        .chain([&CUSTOM])
+        .find_map(|(name, text)| (*name == file).then_some(*text))
+}
+
+fn topics(
+    guides: &'static [(&'static str, &'static str)],
+) -> impl Iterator<Item = SearchItem<&'static str>> {
     guides
         .iter()
-        .flat_map(|guide| guide.split("\n## ").skip(1))
-        .chain(std::iter::once(
-            widget_guide!("custom.md").trim_start_matches("# "),
-        ))
+        .flat_map(|(_, guide)| guide.split("\n## ").skip(1))
+        .chain(std::iter::once(CUSTOM.1.trim_start_matches("# ")))
         .filter_map(|section| {
             let (title, _) = section.split_once('\n')?;
             let label = title.split(" *(").next()?.split(" →").next()?;
