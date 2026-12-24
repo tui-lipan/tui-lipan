@@ -300,6 +300,7 @@ fn live_mcp() {
         "snapshot json",
         "snapshot png",
         "highlight internal",
+        "inspect #save",
         "act click:#internal",
         "act click:@button=Private",
         "act click:1,1",

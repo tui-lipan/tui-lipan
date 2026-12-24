@@ -63,6 +63,9 @@ and logs for secrets before sharing.
 - **Stale frame** — Check the [update](perf.md#choose-the-smallest-update)
   returned by the message handler. [Wait for a result](automation.md#wait-conditions)
   when work runs in the background.
+- **Find the code** — With `lipan debug --features tui-lipan/devtools`,
+  run `inspect #add`. If available, `devtools.source` points to the Rust
+  call that assigned the ID. Check that location before searching by label.
 - **Slow interaction** — [Trace input to paint](perf.md#inspect-a-widget-and-its-input).
   For large [FileTree](widgets/data.md#filetree) views, reuse unchanged listings.
 - **Large binary** — Check [release flags](quick-start.md#smaller-binaries).

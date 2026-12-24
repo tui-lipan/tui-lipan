@@ -141,6 +141,16 @@ fn quoted(value: &Value) -> String {
     }
 }
 
+/// A place in the code, in the form editors and terminals open.
+fn source(place: &Value) -> String {
+    let file = place["file"].as_str().unwrap_or_default();
+    let mut out = format!("{file}:{}:{}", place["line"], place["column"]);
+    if let Some(component) = place["component"].as_str() {
+        let _ = write!(out, " in {component}");
+    }
+    out
+}
+
 fn join(list: &[Value], separator: &str) -> String {
     let texts: Vec<_> = list.iter().filter_map(Value::as_str).collect();
     texts.join(separator)
@@ -252,6 +262,7 @@ fn write_details(out: &mut String, reply: &Value) {
         let text = match value.as_array() {
             Some(path) => join(path, " › "),
             None if value["name"].is_string() => quoted(&value["name"]),
+            None if value["file"].is_string() => source(value),
             None => quoted(value),
         };
         // The first line has the ID and place already.

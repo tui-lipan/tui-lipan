@@ -820,6 +820,9 @@ automation fallback.
 In code, `Recording::script(...)` takes the same syntax, and `Recording::keys(...)`
 remains the shorthand for the typing-only case.
 
+For a control with a stable automation ID, use the [debugger](debugger.md)
+with `--features tui-lipan/devtools` to locate the ID in the app's Rust source.
+
 ### Live control channel
 
 The commands below give a trusted developer full control. An app using

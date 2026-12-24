@@ -1,5 +1,6 @@
 pub(crate) mod component;
 pub(crate) mod inspect;
+pub(crate) mod source;
 pub(crate) mod state;
 mod timestamp;
 pub(crate) mod trace;

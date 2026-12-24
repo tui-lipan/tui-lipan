@@ -5,6 +5,7 @@ use std::cell::Cell;
 use crate::core::event::{KeyCode, KeyEvent, MouseButton};
 use crate::style::Rect;
 
+use super::source::Source;
 use super::trace::InputTrace;
 
 /// The overlay a cell belongs to.
@@ -27,6 +28,8 @@ pub(crate) struct Inspection {
     /// Which of `path` this describes. Never the root component, which is not a widget.
     pub(crate) depth: usize,
     pub(crate) automation_id: Option<String>,
+    /// Where the app assigned `automation_id`.
+    pub(crate) source: Option<Source>,
     pub(crate) bounds: Rect,
     /// What is left of `bounds` once its ancestors and the screen clip it.
     pub(crate) visible: Rect,

@@ -223,11 +223,15 @@ impl Element {
     ///
     /// A committed session rejects duplicate IDs in every build. This identity
     /// is independent of the sibling-scoped reconciliation [`Key`].
+    #[cfg_attr(feature = "devtools", track_caller)]
     pub fn automation_id(
         mut self,
         automation_id: impl Into<crate::automation::AutomationId>,
     ) -> Self {
-        self.automation_id = Some(automation_id.into());
+        let automation_id = automation_id.into();
+        #[cfg(feature = "devtools")]
+        let automation_id = automation_id.assigned_here();
+        self.automation_id = Some(automation_id);
         self
     }
 
@@ -1053,6 +1057,7 @@ pub trait IntoElement: Into<Element> + Sized {
     }
 
     /// Convert into an element and assign a tree-wide automation identity.
+    #[cfg_attr(feature = "devtools", track_caller)]
     fn automation_id(self, automation_id: impl Into<crate::automation::AutomationId>) -> Element {
         self.into().automation_id(automation_id)
     }

@@ -191,6 +191,7 @@ mod on {
                 path,
                 depth,
                 automation_id: node.automation_id.as_ref().map(|id| id.to_string()),
+                source: node.automation_id.as_ref().and_then(|id| id.source()),
                 bounds: node.rect,
                 visible,
                 clipped_by,
