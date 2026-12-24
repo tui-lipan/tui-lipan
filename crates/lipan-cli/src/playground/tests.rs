@@ -70,6 +70,20 @@ fn extract_stage_cells(frame: &CapturedFrame, rect: Rect) -> String {
     out
 }
 
+fn extract_stage_text(frame: &CapturedFrame, rect: Rect) -> String {
+    let mut out = String::new();
+    for dy in 0..rect.h {
+        let y = (rect.y as u16) + dy;
+        for dx in 0..rect.w {
+            let x = (rect.x as u16) + dx;
+            let idx = usize::from(y) * usize::from(frame.width) + usize::from(x);
+            out.push_str(&frame.cells[idx].symbol);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 fn write_if_changed(path: &Path, contents: &str) {
     if fs::read_to_string(path).is_ok_and(|existing| existing == contents) {
         return;
@@ -526,6 +540,44 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
                 expected_cells: extract_stage_cells(&unpadded, stage_rect),
             });
         }
+
+        if meta.id == catalog::WidgetId::FileTree {
+            // Toggle ChangedOnly via `v` and verify the emitted code matches.
+            send_key(&mut app, KeyCode::Char('v'));
+            send_key(&mut app, KeyCode::Char('c'));
+            let changed_only = app.capture_frame();
+            cases.push(Case {
+                name: "file_tree_changed_only".to_owned(),
+                w: stage_rect.w,
+                h: stage_rect.h,
+                code: copied
+                    .borrow()
+                    .last()
+                    .cloned()
+                    .expect("copied file_tree changed_only"),
+                expected_cells: extract_stage_cells(&changed_only, stage_rect),
+            });
+            send_key(&mut app, KeyCode::Char('v'));
+        }
+
+        if meta.id == catalog::WidgetId::CommandPalette {
+            // Toggle show_disabled off via `v` and verify cell parity.
+            send_key(&mut app, KeyCode::Char('v'));
+            send_key(&mut app, KeyCode::Char('c'));
+            let enabled_only = app.capture_frame();
+            cases.push(Case {
+                name: "command_palette_enabled_only".to_owned(),
+                w: stage_rect.w,
+                h: stage_rect.h,
+                code: copied
+                    .borrow()
+                    .last()
+                    .cloned()
+                    .expect("copied command_palette enabled_only"),
+                expected_cells: extract_stage_cells(&enabled_only, stage_rect),
+            });
+            send_key(&mut app, KeyCode::Char('v'));
+        }
     }
 
     // Use the starter's default features so copied expressions work in a
@@ -678,4 +730,334 @@ fn pagination_emits_bracket_explicitly_and_hides_unused_controls() {
             .iter()
             .any(|spec| matches!(spec.id, "show_first_last" | "button_variant"))
     );
+}
+
+#[test]
+fn overlay_previews_stay_bounded_and_do_not_steal_focus() {
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        test_app(clipboard),
+        Playground::new(),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 34,
+        },
+    );
+    app.render();
+
+    // Fix preview stage to 40x8 so bounded layout is checked explicitly.
+    send_key(&mut app, KeyCode::Char('s'));
+    send_key(&mut app, KeyCode::Char('s'));
+
+    for (query, expected_snippet, expected_text) in [
+        ("Modal", "OverlayScope::Local", "Deploy release"),
+        ("CommandPalette", "OverlayScope::Local", "Save file"),
+        ("SearchPalette", "SearchPalette::new()", "Open file"),
+        ("Select", "Select::new()", "Dark"),
+    ] {
+        send_key(&mut app, KeyCode::Char('f'));
+        type_text(&mut app, query);
+        send_key(&mut app, KeyCode::Enter);
+
+        // Navigating to overlay/picker previews must keep focus on the sidebar list
+        // and never let the preview stage steal focus.
+        assert!(
+            app.has_focus_within_key("widget-list"),
+            "{query} stole focus from widget-list"
+        );
+        assert!(
+            !app.has_focus_within_key("preview-stage"),
+            "{query} stole focus into preview-stage"
+        );
+        let stage = app
+            .rect_of_key(&Key::from("preview-stage"))
+            .expect("preview-stage rect");
+        assert_eq!((stage.w, stage.h), (40, 8), "{query} escaped bounded stage");
+
+        let preview_text = extract_stage_text(&app.capture_frame(), stage);
+        assert!(
+            preview_text.contains(expected_text),
+            "{query} preview:\n{preview_text}"
+        );
+
+        // Global shortcuts remain active without focus trapping.
+        send_key(&mut app, KeyCode::Char('c'));
+        let payload = copied.borrow().last().cloned().expect("copied code");
+        assert!(
+            payload.contains(expected_snippet),
+            "{query} code:\n{payload}"
+        );
+    }
+
+    // CommandPalette uses namespaced demo IDs and `v` toggles disabled commands.
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "CommandPalette");
+    send_key(&mut app, KeyCode::Enter);
+    let stage = app
+        .rect_of_key(&Key::from("preview-stage"))
+        .expect("preview-stage rect");
+    let before = extract_stage_text(&app.capture_frame(), stage);
+    assert!(before.contains("Publish crate"), "{before}");
+    send_key(&mut app, KeyCode::Char('c'));
+    let palette_code = copied
+        .borrow()
+        .last()
+        .cloned()
+        .expect("copied CommandPalette code");
+    assert!(
+        palette_code.contains("lipan.playground.demo.file.save")
+            && palette_code.contains("lipan.playground.demo.view.wrap")
+            && palette_code.contains("lipan.playground.demo.build.publish"),
+        "{palette_code}"
+    );
+    send_key(&mut app, KeyCode::Char('v'));
+    let after = extract_stage_text(&app.capture_frame(), stage);
+    assert!(!after.contains("Publish crate"), "{after}");
+    assert!(app.has_focus_within_key("widget-list"));
+    assert!(!app.has_focus_within_key("preview-stage"));
+
+    // Focusing TextArea preview allows typing without triggering global shortcuts,
+    // and Esc returns focus to widget-list instead of quitting.
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "TextArea");
+    send_key(&mut app, KeyCode::Enter);
+    assert!(app.focus_key(&Key::from("preview-text-area")));
+    app.render();
+    type_text(&mut app, "qc");
+    assert_eq!(app.focused_key(), Some(&Key::from("preview-text-area")));
+    send_key(&mut app, KeyCode::Esc);
+    assert!(app.has_focus_within_key("widget-list"));
+    assert!(!app.has_focus_within_key("preview-stage"));
+}
+
+#[test]
+fn file_tree_preview_is_in_memory_and_editable() {
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        test_app(clipboard),
+        Playground::new(),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 34,
+        },
+    );
+    app.render();
+
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "FileTree");
+    send_key(&mut app, KeyCode::Enter);
+
+    let stage = app
+        .rect_of_key(&Key::from("preview-stage"))
+        .expect("preview-stage rect");
+    let preview = extract_stage_text(&app.capture_frame(), stage);
+    assert!(preview.contains("workspace"), "{preview}");
+    assert!(preview.contains("main.rs"), "{preview}");
+    assert!(preview.contains("Cargo.toml"), "{preview}");
+    assert!(preview.contains("+12 -3"), "{preview}");
+
+    // Toggle ChangedOnly via `v` and confirm virtual projection updates live.
+    send_key(&mut app, KeyCode::Char('v'));
+    let changed = extract_stage_text(&app.capture_frame(), stage);
+    assert!(changed.contains("main.rs"), "{changed}");
+    assert!(!changed.contains("Cargo.toml"), "{changed}");
+
+    // Toggle show_hidden via property control and verify virtual `.github` appears.
+    send_key(&mut app, KeyCode::Char('v'));
+    app.dispatch(Message::SetBool("show_hidden", true)).unwrap();
+    app.render();
+    let with_hidden = extract_stage_text(&app.capture_frame(), stage);
+    assert!(with_hidden.contains(".github"), "{with_hidden}");
+
+    send_key(&mut app, KeyCode::Char('c'));
+    let payload = copied
+        .borrow()
+        .last()
+        .cloned()
+        .expect("copied FileTree code");
+    assert!(
+        payload.contains("FileTree::new(\"/workspace\")"),
+        "{payload}"
+    );
+    assert!(
+        payload.contains("FileTreeEntrySource::provided("),
+        "{payload}"
+    );
+    assert!(
+        payload.contains("FileTreeChangeSource::provided("),
+        "{payload}"
+    );
+    assert!(payload.contains(".show_hidden(true)"), "{payload}");
+}
+
+#[test]
+fn expanded_widgets_work_on_compact_screens_and_keyboard_navigation() {
+    let mut app = TestBackend::new(Playground::new());
+    let new_widgets = [
+        "TextArea",
+        "Select",
+        "MultiSelect",
+        "Tree",
+        "FileTree",
+        "Modal",
+        "CommandPalette",
+        "SearchPalette",
+    ];
+    for (w, h) in [(48, 20), (80, 24)] {
+        app.set_viewport(Rect { x: 0, y: 0, w, h });
+        for name in new_widgets {
+            app.state_mut().index = CATALOG
+                .iter()
+                .position(|widget| widget.name == name)
+                .expect(name);
+            app.state_mut().theme_idx = 0;
+            app.state_mut().preview_size = PreviewSize::Auto;
+            app.render();
+            let bounds = app
+                .rect_of_key(&Key::from("preview-stage"))
+                .unwrap_or_default();
+            let frame = app.capture_frame().plain_text();
+            assert!(bounds.h >= 5, "{w}×{h} {name} {bounds:?}\n{frame}");
+            let constructor = format!("{name}::new(");
+            assert!(frame.contains(&constructor), "{w}×{h} {name}\n{frame}");
+        }
+    }
+
+    // Verify sidebar keyboard navigation walks across all new widgets cleanly.
+    app.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 120,
+        h: 30,
+    });
+    app.state_mut().index = CATALOG
+        .iter()
+        .position(|widget| widget.name == "TextArea")
+        .unwrap();
+    app.render();
+    assert!(app.focus_key(&Key::from("widget-list")));
+    app.render();
+    for expected in &new_widgets[1..] {
+        send_key(&mut app, KeyCode::Down);
+        assert_eq!(CATALOG[app.state().index].name, *expected);
+        assert!(app.has_focus_within_key("widget-list"));
+        assert!(!app.has_focus_within_key("preview-stage"));
+    }
+}
+
+#[test]
+fn interactive_file_tree_tree_and_search_palette_reset_stay_in_sync() {
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        test_app(clipboard),
+        Playground::new(),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 34,
+        },
+    );
+    app.render();
+
+    // 1. FileTree: interactive folder toggle updates live preview AND copied expanded_paths.
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "FileTree");
+    send_key(&mut app, KeyCode::Enter);
+    let stage = app
+        .rect_of_key(&Key::from("preview-stage"))
+        .expect("preview-stage rect");
+    assert!(app.focus_key(&Key::from("preview-file-tree")));
+    app.render();
+    // Row 0 is /workspace, row 1 is docs (collapsed by default). Move down to docs and expand.
+    send_key(&mut app, KeyCode::Down);
+    send_key(&mut app, KeyCode::Right);
+    let expanded_preview = extract_stage_text(&app.capture_frame(), stage);
+    assert!(expanded_preview.contains("guide.md"), "{expanded_preview}");
+    send_key(&mut app, KeyCode::Esc);
+    send_key(&mut app, KeyCode::Char('c'));
+    let file_tree_code = copied.borrow().last().cloned().expect("copied file tree");
+    assert!(
+        file_tree_code.contains(".expanded_paths([\"/workspace/docs\", \"/workspace/src\"])"),
+        "{file_tree_code}"
+    );
+    // Reset restores default expanded_paths.
+    send_key(&mut app, KeyCode::Char('r'));
+    let reset_preview = extract_stage_text(&app.capture_frame(), stage);
+    assert!(!reset_preview.contains("guide.md"), "{reset_preview}");
+
+    // 2. Tree: toggling crates ([1]), src ([0]), and root ([]) all work in preview and code.
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "Tree");
+    send_key(&mut app, KeyCode::Enter);
+    let stage = app
+        .rect_of_key(&Key::from("preview-stage"))
+        .expect("preview-stage rect");
+    assert!(app.focus_key(&Key::from("preview-tree")));
+    app.render();
+    // Initial selection is row 1 (`src`). Collapse `src` ([0]).
+    send_key(&mut app, KeyCode::Left);
+    let after_src = extract_stage_text(&app.capture_frame(), stage);
+    assert!(!after_src.contains("main.rs"), "{after_src}");
+    assert!(after_src.contains("lipan-cli"), "{after_src}");
+    // Move down to row 2 (`crates`) and collapse `crates` ([1]).
+    send_key(&mut app, KeyCode::Down);
+    send_key(&mut app, KeyCode::Left);
+    let after_crates = extract_stage_text(&app.capture_frame(), stage);
+    assert!(!after_crates.contains("lipan-cli"), "{after_crates}");
+    // Move up to row 0 (`workspace`) and collapse root ([]).
+    send_key(&mut app, KeyCode::Up);
+    send_key(&mut app, KeyCode::Up);
+    send_key(&mut app, KeyCode::Left);
+    let after_root = extract_stage_text(&app.capture_frame(), stage);
+    assert!(!after_root.contains("Cargo.toml"), "{after_root}");
+    send_key(&mut app, KeyCode::Esc);
+    send_key(&mut app, KeyCode::Char('c'));
+    let tree_code = copied.borrow().last().cloned().expect("copied tree");
+    assert!(
+        tree_code.contains("TreeNode::new(\"workspace\")\n        .expanded(false)"),
+        "{tree_code}"
+    );
+    assert!(
+        tree_code.contains("TreeNode::new(\"src\")\n                .expanded(false)"),
+        "{tree_code}"
+    );
+    assert!(
+        tree_code.contains("TreeNode::new(\"crates\")\n                .expanded(false)"),
+        "{tree_code}"
+    );
+
+    // 3. SearchPalette: typing in preview, pressing Esc, then `r` resets the mounted input.
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "SearchPalette");
+    send_key(&mut app, KeyCode::Enter);
+    let stage = app
+        .rect_of_key(&Key::from("preview-stage"))
+        .expect("preview-stage rect");
+    assert!(app.focus_key(&Key::from("preview-search-palette")));
+    app.render();
+    type_text(&mut app, "branch");
+    let filtered = extract_stage_text(&app.capture_frame(), stage);
+    assert!(filtered.contains("Switch branch"), "{filtered}");
+    assert!(!filtered.contains("Format code"), "{filtered}");
+    send_key(&mut app, KeyCode::Esc);
+    assert!(app.has_focus_within_key("widget-list"));
+    send_key(&mut app, KeyCode::Char('r'));
+    let reset_palette = extract_stage_text(&app.capture_frame(), stage);
+    assert!(reset_palette.contains("Format code"), "{reset_palette}");
+    assert!(reset_palette.contains("Open file"), "{reset_palette}");
+    send_key(&mut app, KeyCode::Char('c'));
+    let palette_code = copied
+        .borrow()
+        .last()
+        .cloned()
+        .expect("copied search palette");
+    assert!(!palette_code.contains(".initial_query("), "{palette_code}");
 }

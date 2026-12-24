@@ -27,15 +27,17 @@ lipan check
 lipan run
 ```
 
-The playground opens a searchable widget explorer with 18 live examples,
-editable properties, preview themes, terminal size controls and matching Rust
-builder code. Press `f` (or `Ctrl+K`) to search widgets by name, category or
-keyword, `1`–`6` or `Tab`/arrows to pick directly, `+`/`-` and `v` for quick
-adjustments, `r` to reset properties, `t` to pick a preview theme (`T` to
-cycle), `s` to cycle preview sizes (`[`/`]` for width, `{`/`}` for height),
-and `c` to copy the Rust builder code for the current preview. Press `g` to
-open the active widget's guide, `/` to search the full bundled widget
-reference offline, `Enter` to read a topic, `Esc` to return, and `q` to quit.
+The playground opens a searchable widget explorer with 26 live examples
+(including `TextArea`, in-memory `FileTree`, `Tree`, `Select`, `MultiSelect`,
+`Modal`, `CommandPalette` and `SearchPalette`), editable properties, preview
+themes, terminal size controls and matching Rust builder code. Press `f` (or
+`Ctrl+K`) to search widgets by name, category or keyword, `1`–`6` or
+`Tab`/arrows to pick directly, `+`/`-` and `v` for quick adjustments, `r` to
+reset properties, `t` to pick a preview theme (`T` to cycle), `s` to cycle
+preview sizes (`[`/`]` for width, `{`/`}` for height), and `c` to copy the Rust
+builder code for the current preview. Press `g` to open the active widget's
+guide, `/` to search the full bundled widget reference offline, `Enter` to read
+a topic, `Esc` to return, and `q` to quit.
 
 `doctor` reports the Rust tools, terminal streams and color settings.
 `new` creates a fresh Cargo project that depends on the current release series.

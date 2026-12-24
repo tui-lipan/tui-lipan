@@ -1,5 +1,8 @@
-use tui_lipan::CheckboxVariant;
 use tui_lipan::prelude::*;
+use tui_lipan::{
+    CheckboxVariant, FileKind, FileTreeChange, FileTreeChangeSource, FileTreeChangeStatus,
+    FileTreeChangeView, FileTreeDirectoryListing, SearchEntry, SearchMatchMode,
+};
 
 use super::themes::ThemeEntry;
 
@@ -24,6 +27,14 @@ pub enum WidgetId {
     PaginationBar,
     Accordion,
     DocumentView,
+    TextArea,
+    Select,
+    MultiSelect,
+    Tree,
+    FileTree,
+    Modal,
+    CommandPalette,
+    SearchPalette,
 }
 
 /// Static metadata used for the picker list, fuzzy search, and guide lookup.
@@ -163,6 +174,62 @@ pub const CATALOG: &[WidgetMeta] = &[
         summary: "Read-only document viewer with wrap and line numbers",
         keywords: "document markdown prose viewer text lines",
     },
+    WidgetMeta {
+        id: WidgetId::TextArea,
+        name: "TextArea",
+        category: "Input",
+        summary: "Multi-line text editor with line numbers, wrap and border",
+        keywords: "textarea editor multiline code text lines wrap vim",
+    },
+    WidgetMeta {
+        id: WidgetId::Select,
+        name: "Select",
+        category: "Input",
+        summary: "Dropdown selector with button variants and keyboard picking",
+        keywords: "select dropdown picker options menu choice combo",
+    },
+    WidgetMeta {
+        id: WidgetId::MultiSelect,
+        name: "MultiSelect",
+        category: "Input",
+        summary: "Multi-row checklist with toggleable selections and descriptions",
+        keywords: "multiselect checklist multiple options toggle checkbox list",
+    },
+    WidgetMeta {
+        id: WidgetId::Tree,
+        name: "Tree",
+        category: "Data",
+        summary: "Hierarchical tree with indent guides, arrows and expansion",
+        keywords: "tree hierarchy nodes branches folders expand collapse",
+    },
+    WidgetMeta {
+        id: WidgetId::FileTree,
+        name: "FileTree",
+        category: "Data",
+        summary: "In-memory file explorer with icons, guides and git badges",
+        keywords: "filetree files explorer directory tree git virtual",
+    },
+    WidgetMeta {
+        id: WidgetId::Modal,
+        name: "Modal",
+        category: "Overlays",
+        summary: "Centered dialog previewed safely in OverlayScope::Local",
+        keywords: "modal dialog popup overlay confirm prompt local",
+    },
+    WidgetMeta {
+        id: WidgetId::CommandPalette,
+        name: "CommandPalette",
+        category: "Overlays",
+        summary: "Registry-backed command overlay in bounded OverlayScope::Local",
+        keywords: "command palette actions shortcuts modal overlay registry",
+    },
+    WidgetMeta {
+        id: WidgetId::SearchPalette,
+        name: "SearchPalette",
+        category: "Overlays",
+        summary: "Inline fuzzy search panel with grouped results and scores",
+        keywords: "search palette fuzzy filter finder picker query",
+    },
 ];
 
 /// Control widget to display for one editable property.
@@ -197,6 +264,8 @@ pub struct PreviewHooks {
     pub on_range: Option<Callback<(&'static str, i32)>>,
     pub on_bool: Option<Callback<(&'static str, bool)>>,
     pub on_text: Option<Callback<(&'static str, String)>>,
+    pub on_indices: Option<Callback<(&'static str, Vec<usize>)>>,
+    pub on_path_toggle: Option<Callback<(&'static str, String, bool)>>,
     pub on_button_click: Option<Callback<()>>,
 }
 
@@ -299,6 +368,62 @@ const BADGE_POSITIONS: &[(&str, &str, BadgePosition)] = &[
 const BADGE_POSITION_LABELS: &[&str] = &["TopEnd", "TopStart", "BottomEnd", "BottomStart"];
 
 const BREADCRUMB_SEPARATORS: &[&str] = &["/", "›", ">", "·"];
+
+const LINE_NUMBER_MODES: &[(&str, &str, TextAreaLineNumberMode)] = &[
+    (
+        "Absolute",
+        "TextAreaLineNumberMode::Absolute",
+        TextAreaLineNumberMode::Absolute,
+    ),
+    (
+        "Relative",
+        "TextAreaLineNumberMode::Relative",
+        TextAreaLineNumberMode::Relative,
+    ),
+];
+
+const LINE_NUMBER_MODE_LABELS: &[&str] = &["Absolute", "Relative"];
+
+const INDENT_STYLES: &[(&str, &str, IndentStyle)] = &[
+    ("None", "IndentStyle::None", IndentStyle::None),
+    ("Line", "IndentStyle::Line", IndentStyle::Line),
+    (
+        "LineCapped",
+        "IndentStyle::LineCapped",
+        IndentStyle::LineCapped,
+    ),
+    ("Branch", "IndentStyle::Branch", IndentStyle::Branch),
+    (
+        "BranchRounded",
+        "IndentStyle::BranchRounded",
+        IndentStyle::BranchRounded,
+    ),
+];
+
+const INDENT_STYLE_LABELS: &[&str] = &["None", "Line", "LineCapped", "Branch", "BranchRounded"];
+
+const TITLE_ALIGNMENTS: &[(&str, &str, Align)] = &[
+    ("Start", "Align::Start", Align::Start),
+    ("Center", "Align::Center", Align::Center),
+    ("End", "Align::End", Align::End),
+];
+
+const TITLE_ALIGNMENT_LABELS: &[&str] = &["Start", "Center", "End"];
+
+const SEARCH_MATCH_MODES: &[(&str, &str, SearchMatchMode)] = &[
+    (
+        "Fuzzy",
+        "tui_lipan::SearchMatchMode::Fuzzy",
+        SearchMatchMode::Fuzzy,
+    ),
+    (
+        "Hybrid",
+        "tui_lipan::SearchMatchMode::Hybrid",
+        SearchMatchMode::Hybrid,
+    ),
+];
+
+const SEARCH_MATCH_MODE_LABELS: &[&str] = &["Fuzzy", "Hybrid"];
 
 /// Mutable live property state for the active widget.
 #[derive(Clone, Debug, PartialEq)]
@@ -409,6 +534,78 @@ pub enum WidgetConfig {
         wrap: bool,
         line_numbers: bool,
         border: bool,
+    },
+    TextArea {
+        value: String,
+        placeholder: String,
+        line_numbers: bool,
+        line_number_mode_idx: usize,
+        wrap: bool,
+        border: bool,
+        border_style_idx: usize,
+        read_only: bool,
+    },
+    Select {
+        selected: usize,
+        expanded: bool,
+        button_variant_idx: usize,
+        border_style_idx: usize,
+        disabled: bool,
+    },
+    MultiSelect {
+        highlighted: usize,
+        selected_indices: Vec<usize>,
+        show_descriptions: bool,
+        border: bool,
+        border_style_idx: usize,
+        full_width: bool,
+        disabled: bool,
+    },
+    Tree {
+        selected: usize,
+        indent_style_idx: usize,
+        indent: u8,
+        show_arrows: bool,
+        expand_root: bool,
+        expand_src: bool,
+        expand_crates: bool,
+        full_width: bool,
+    },
+    FileTree {
+        expanded_paths: Vec<String>,
+        changed_only: bool,
+        show_diff_stats: bool,
+        show_hidden: bool,
+        show_icons: bool,
+        show_arrows: bool,
+        indent_style_idx: usize,
+        show_root: bool,
+    },
+    Modal {
+        title: String,
+        message: String,
+        border_style_idx: usize,
+        title_align_idx: usize,
+        backdrop: bool,
+        padding: u8,
+    },
+    CommandPalette {
+        title: String,
+        placeholder: String,
+        show_disabled: bool,
+        border_style_idx: usize,
+        input_divider: bool,
+        input_border: bool,
+    },
+    SearchPalette {
+        query: String,
+        query_reset_seq: u64,
+        placeholder: String,
+        match_mode_idx: usize,
+        preserve_groups: bool,
+        show_scores: bool,
+        input_divider: bool,
+        input_border: bool,
     },
 }
 
@@ -522,6 +719,103 @@ impl WidgetConfig {
                 line_numbers: false,
                 border: true,
             },
+            WidgetId::TextArea => Self::TextArea {
+                value: "fn main() {\n    println!(\"hello\");\n}".to_owned(),
+                placeholder: "Write notes...".to_owned(),
+                line_numbers: true,
+                line_number_mode_idx: 0,
+                wrap: true,
+                border: true,
+                border_style_idx: 1,
+                read_only: false,
+            },
+            WidgetId::Select => Self::Select {
+                selected: 1,
+                expanded: false,
+                button_variant_idx: 2,
+                border_style_idx: 1,
+                disabled: false,
+            },
+            WidgetId::MultiSelect => Self::MultiSelect {
+                highlighted: 0,
+                selected_indices: vec![0, 2],
+                show_descriptions: true,
+                border: true,
+                border_style_idx: 1,
+                full_width: true,
+                disabled: false,
+            },
+            WidgetId::Tree => Self::Tree {
+                selected: 1,
+                indent_style_idx: 4,
+                indent: 2,
+                show_arrows: true,
+                expand_root: true,
+                expand_src: true,
+                expand_crates: true,
+                full_width: true,
+            },
+            WidgetId::FileTree => Self::FileTree {
+                expanded_paths: vec!["/workspace/src".to_owned()],
+                changed_only: false,
+                show_diff_stats: true,
+                show_hidden: false,
+                show_icons: true,
+                show_arrows: true,
+                indent_style_idx: 4,
+                show_root: true,
+            },
+            WidgetId::Modal => Self::Modal {
+                title: "Deploy release".to_owned(),
+                message: "Publish crate v0.60.0?".to_owned(),
+                border_style_idx: 1,
+                title_align_idx: 0,
+                backdrop: true,
+                padding: 0,
+            },
+            WidgetId::CommandPalette => Self::CommandPalette {
+                title: "Commands".to_owned(),
+                placeholder: "Type a command...".to_owned(),
+                show_disabled: true,
+                border_style_idx: 1,
+                input_divider: true,
+                input_border: false,
+            },
+            WidgetId::SearchPalette => Self::SearchPalette {
+                query: String::new(),
+                query_reset_seq: 0,
+                placeholder: "Search actions...".to_owned(),
+                match_mode_idx: 0,
+                preserve_groups: false,
+                show_scores: false,
+                input_divider: true,
+                input_border: false,
+            },
+        }
+    }
+
+    pub fn collapse_transient_overlays(&mut self) {
+        if let Self::Select { expanded, .. } = self {
+            *expanded = false;
+        }
+    }
+
+    /// Reset properties to their defaults while advancing any monotonic reset
+    /// generation so mounted uncontrolled preview widgets (like `SearchPalette`)
+    /// clear user-typed state immediately.
+    pub fn reset(&mut self, id: WidgetId) {
+        let next_reset_seq = match self {
+            Self::SearchPalette {
+                query_reset_seq, ..
+            } => query_reset_seq.wrapping_add(1),
+            _ => 0,
+        };
+        *self = Self::default_for(id);
+        if let Self::SearchPalette {
+            query_reset_seq, ..
+        } = self
+        {
+            *query_reset_seq = next_reset_seq;
         }
     }
 
@@ -1124,6 +1418,411 @@ impl WidgetConfig {
                     control: PropControl::Bool(*border),
                 },
             ],
+            Self::TextArea {
+                placeholder,
+                line_numbers,
+                line_number_mode_idx,
+                wrap,
+                border,
+                border_style_idx,
+                read_only,
+                ..
+            } => {
+                let mut specs = vec![
+                    PropSpec {
+                        id: "placeholder",
+                        label: "Placeholder",
+                        control: PropControl::Text(placeholder.clone()),
+                    },
+                    PropSpec {
+                        id: "line_numbers",
+                        label: "Line numbers",
+                        control: PropControl::Bool(*line_numbers),
+                    },
+                ];
+                if *line_numbers {
+                    specs.push(PropSpec {
+                        id: "line_number_mode",
+                        label: "Number mode",
+                        control: PropControl::Choice {
+                            selected: *line_number_mode_idx,
+                            options: LINE_NUMBER_MODE_LABELS,
+                        },
+                    });
+                }
+                specs.extend([
+                    PropSpec {
+                        id: "wrap",
+                        label: "Wrap lines",
+                        control: PropControl::Bool(*wrap),
+                    },
+                    PropSpec {
+                        id: "border",
+                        label: "Border",
+                        control: PropControl::Bool(*border),
+                    },
+                ]);
+                if *border {
+                    specs.push(PropSpec {
+                        id: "border_style",
+                        label: "Border style",
+                        control: PropControl::Choice {
+                            selected: *border_style_idx,
+                            options: BORDER_STYLE_LABELS,
+                        },
+                    });
+                }
+                specs.push(PropSpec {
+                    id: "read_only",
+                    label: "Read-only",
+                    control: PropControl::Bool(*read_only),
+                });
+                specs
+            }
+            Self::Select {
+                selected,
+                button_variant_idx,
+                border_style_idx,
+                disabled,
+                ..
+            } => {
+                let mut specs = vec![
+                    PropSpec {
+                        id: "selected",
+                        label: "Selected",
+                        control: PropControl::Range {
+                            value: *selected as i32,
+                            min: 0,
+                            max: 3,
+                            step: 1,
+                        },
+                    },
+                    PropSpec {
+                        id: "button_variant",
+                        label: "Variant",
+                        control: PropControl::Choice {
+                            selected: *button_variant_idx,
+                            options: BUTTON_VARIANT_LABELS,
+                        },
+                    },
+                ];
+                if *button_variant_idx == 2 {
+                    specs.push(PropSpec {
+                        id: "border_style",
+                        label: "Border style",
+                        control: PropControl::Choice {
+                            selected: *border_style_idx,
+                            options: BORDER_STYLE_LABELS,
+                        },
+                    });
+                }
+                specs.push(PropSpec {
+                    id: "disabled",
+                    label: "Disabled",
+                    control: PropControl::Bool(*disabled),
+                });
+                specs
+            }
+            Self::MultiSelect {
+                highlighted,
+                show_descriptions,
+                border,
+                border_style_idx,
+                full_width,
+                disabled,
+                ..
+            } => {
+                let mut specs = vec![
+                    PropSpec {
+                        id: "highlighted",
+                        label: "Cursor row",
+                        control: PropControl::Range {
+                            value: *highlighted as i32,
+                            min: 0,
+                            max: 3,
+                            step: 1,
+                        },
+                    },
+                    PropSpec {
+                        id: "show_descriptions",
+                        label: "Descriptions",
+                        control: PropControl::Bool(*show_descriptions),
+                    },
+                    PropSpec {
+                        id: "border",
+                        label: "Border",
+                        control: PropControl::Bool(*border),
+                    },
+                ];
+                if *border {
+                    specs.push(PropSpec {
+                        id: "border_style",
+                        label: "Border style",
+                        control: PropControl::Choice {
+                            selected: *border_style_idx,
+                            options: BORDER_STYLE_LABELS,
+                        },
+                    });
+                }
+                specs.extend([
+                    PropSpec {
+                        id: "full_width",
+                        label: "Full-width row",
+                        control: PropControl::Bool(*full_width),
+                    },
+                    PropSpec {
+                        id: "disabled",
+                        label: "Disabled",
+                        control: PropControl::Bool(*disabled),
+                    },
+                ]);
+                specs
+            }
+            Self::Tree {
+                selected,
+                indent_style_idx,
+                indent,
+                show_arrows,
+                expand_root,
+                expand_src,
+                expand_crates,
+                full_width,
+            } => vec![
+                PropSpec {
+                    id: "selected",
+                    label: "Selected row",
+                    control: PropControl::Range {
+                        value: *selected as i32,
+                        min: 0,
+                        max: (tree_visible_rows(*expand_root, *expand_src, *expand_crates) - 1)
+                            as i32,
+                        step: 1,
+                    },
+                },
+                PropSpec {
+                    id: "indent_style",
+                    label: "Guides",
+                    control: PropControl::Choice {
+                        selected: *indent_style_idx,
+                        options: INDENT_STYLE_LABELS,
+                    },
+                },
+                PropSpec {
+                    id: "indent",
+                    label: "Indent",
+                    control: PropControl::Range {
+                        value: i32::from(*indent),
+                        min: 1,
+                        max: 4,
+                        step: 1,
+                    },
+                },
+                PropSpec {
+                    id: "show_arrows",
+                    label: "Show arrows",
+                    control: PropControl::Bool(*show_arrows),
+                },
+                PropSpec {
+                    id: "expand_crates",
+                    label: "Expand crates",
+                    control: PropControl::Bool(*expand_crates),
+                },
+                PropSpec {
+                    id: "full_width",
+                    label: "Full-width row",
+                    control: PropControl::Bool(*full_width),
+                },
+            ],
+            Self::FileTree {
+                changed_only,
+                show_diff_stats,
+                show_hidden,
+                show_icons,
+                show_arrows,
+                indent_style_idx,
+                show_root,
+                ..
+            } => vec![
+                PropSpec {
+                    id: "changed_only",
+                    label: "Changed only",
+                    control: PropControl::Bool(*changed_only),
+                },
+                PropSpec {
+                    id: "show_diff_stats",
+                    label: "Diff stats",
+                    control: PropControl::Bool(*show_diff_stats),
+                },
+                PropSpec {
+                    id: "show_hidden",
+                    label: "Show hidden",
+                    control: PropControl::Bool(*show_hidden),
+                },
+                PropSpec {
+                    id: "show_icons",
+                    label: "Show icons",
+                    control: PropControl::Bool(*show_icons),
+                },
+                PropSpec {
+                    id: "show_arrows",
+                    label: "Show arrows",
+                    control: PropControl::Bool(*show_arrows),
+                },
+                PropSpec {
+                    id: "indent_style",
+                    label: "Guides",
+                    control: PropControl::Choice {
+                        selected: *indent_style_idx,
+                        options: INDENT_STYLE_LABELS,
+                    },
+                },
+                PropSpec {
+                    id: "show_root",
+                    label: "Show root",
+                    control: PropControl::Bool(*show_root),
+                },
+            ],
+            Self::Modal {
+                title,
+                message,
+                border_style_idx,
+                title_align_idx,
+                backdrop,
+                padding,
+            } => vec![
+                PropSpec {
+                    id: "title",
+                    label: "Title",
+                    control: PropControl::Text(title.clone()),
+                },
+                PropSpec {
+                    id: "message",
+                    label: "Message",
+                    control: PropControl::Text(message.clone()),
+                },
+                PropSpec {
+                    id: "border_style",
+                    label: "Border style",
+                    control: PropControl::Choice {
+                        selected: *border_style_idx,
+                        options: BORDER_STYLE_LABELS,
+                    },
+                },
+                PropSpec {
+                    id: "title_align",
+                    label: "Title align",
+                    control: PropControl::Choice {
+                        selected: *title_align_idx,
+                        options: TITLE_ALIGNMENT_LABELS,
+                    },
+                },
+                PropSpec {
+                    id: "backdrop",
+                    label: "Dim backdrop",
+                    control: PropControl::Bool(*backdrop),
+                },
+                PropSpec {
+                    id: "padding",
+                    label: "Padding",
+                    control: PropControl::Range {
+                        value: i32::from(*padding),
+                        min: 0,
+                        max: 2,
+                        step: 1,
+                    },
+                },
+            ],
+            Self::CommandPalette {
+                title,
+                placeholder,
+                show_disabled,
+                border_style_idx,
+                input_divider,
+                input_border,
+            } => vec![
+                PropSpec {
+                    id: "title",
+                    label: "Title",
+                    control: PropControl::Text(title.clone()),
+                },
+                PropSpec {
+                    id: "placeholder",
+                    label: "Placeholder",
+                    control: PropControl::Text(placeholder.clone()),
+                },
+                PropSpec {
+                    id: "show_disabled",
+                    label: "Show disabled",
+                    control: PropControl::Bool(*show_disabled),
+                },
+                PropSpec {
+                    id: "border_style",
+                    label: "Border style",
+                    control: PropControl::Choice {
+                        selected: *border_style_idx,
+                        options: BORDER_STYLE_LABELS,
+                    },
+                },
+                PropSpec {
+                    id: "input_divider",
+                    label: "Input divider",
+                    control: PropControl::Bool(*input_divider),
+                },
+                PropSpec {
+                    id: "input_border",
+                    label: "Input border",
+                    control: PropControl::Bool(*input_border),
+                },
+            ],
+            Self::SearchPalette {
+                query,
+                placeholder,
+                match_mode_idx,
+                preserve_groups,
+                show_scores,
+                input_divider,
+                input_border,
+                ..
+            } => vec![
+                PropSpec {
+                    id: "query",
+                    label: "Query",
+                    control: PropControl::Text(query.clone()),
+                },
+                PropSpec {
+                    id: "placeholder",
+                    label: "Placeholder",
+                    control: PropControl::Text(placeholder.clone()),
+                },
+                PropSpec {
+                    id: "match_mode",
+                    label: "Match mode",
+                    control: PropControl::Choice {
+                        selected: *match_mode_idx,
+                        options: SEARCH_MATCH_MODE_LABELS,
+                    },
+                },
+                PropSpec {
+                    id: "preserve_groups",
+                    label: "Keep groups",
+                    control: PropControl::Bool(*preserve_groups),
+                },
+                PropSpec {
+                    id: "show_scores",
+                    label: "Show scores",
+                    control: PropControl::Bool(*show_scores),
+                },
+                PropSpec {
+                    id: "input_divider",
+                    label: "Input divider",
+                    control: PropControl::Bool(*input_divider),
+                },
+                PropSpec {
+                    id: "input_border",
+                    label: "Input border",
+                    control: PropControl::Bool(*input_border),
+                },
+            ],
         }
     }
 
@@ -1179,7 +1878,130 @@ impl WidgetConfig {
             (Self::DocumentView { wrap, .. }, "wrap") => *wrap = value,
             (Self::DocumentView { line_numbers, .. }, "line_numbers") => *line_numbers = value,
             (Self::DocumentView { border, .. }, "border") => *border = value,
+            (Self::TextArea { line_numbers, .. }, "line_numbers") => *line_numbers = value,
+            (Self::TextArea { wrap, .. }, "wrap") => *wrap = value,
+            (Self::TextArea { border, .. }, "border") => *border = value,
+            (Self::TextArea { read_only, .. }, "read_only") => *read_only = value,
+            (Self::Select { expanded, .. }, "expanded") => *expanded = value,
+            (
+                Self::Select {
+                    disabled, expanded, ..
+                },
+                "disabled",
+            ) => {
+                *disabled = value;
+                if value {
+                    *expanded = false;
+                }
+            }
+            (
+                Self::MultiSelect {
+                    show_descriptions, ..
+                },
+                "show_descriptions",
+            ) => *show_descriptions = value,
+            (Self::MultiSelect { border, .. }, "border") => *border = value,
+            (Self::MultiSelect { full_width, .. }, "full_width") => *full_width = value,
+            (Self::MultiSelect { disabled, .. }, "disabled") => *disabled = value,
+            (Self::Tree { show_arrows, .. }, "show_arrows") => *show_arrows = value,
+            (
+                Self::Tree {
+                    expand_root,
+                    expand_src,
+                    expand_crates,
+                    selected,
+                    ..
+                },
+                "expand_root",
+            ) => {
+                *expand_root = value;
+                let max_row = tree_visible_rows(*expand_root, *expand_src, *expand_crates) - 1;
+                *selected = (*selected).min(max_row);
+            }
+            (
+                Self::Tree {
+                    expand_root,
+                    expand_src,
+                    expand_crates,
+                    selected,
+                    ..
+                },
+                "expand_src",
+            ) => {
+                *expand_src = value;
+                let max_row = tree_visible_rows(*expand_root, *expand_src, *expand_crates) - 1;
+                *selected = (*selected).min(max_row);
+            }
+            (
+                Self::Tree {
+                    expand_root,
+                    expand_src,
+                    expand_crates,
+                    selected,
+                    ..
+                },
+                "expand_crates",
+            ) => {
+                *expand_crates = value;
+                let max_row = tree_visible_rows(*expand_root, *expand_src, *expand_crates) - 1;
+                *selected = (*selected).min(max_row);
+            }
+            (Self::Tree { full_width, .. }, "full_width") => *full_width = value,
+            (Self::FileTree { changed_only, .. }, "changed_only") => *changed_only = value,
+            (
+                Self::FileTree {
+                    show_diff_stats, ..
+                },
+                "show_diff_stats",
+            ) => *show_diff_stats = value,
+            (Self::FileTree { show_hidden, .. }, "show_hidden") => *show_hidden = value,
+            (Self::FileTree { show_icons, .. }, "show_icons") => *show_icons = value,
+            (Self::FileTree { show_arrows, .. }, "show_arrows") => *show_arrows = value,
+            (Self::FileTree { show_root, .. }, "show_root") => *show_root = value,
+            (Self::Modal { backdrop, .. }, "backdrop") => *backdrop = value,
+            (Self::CommandPalette { show_disabled, .. }, "show_disabled") => *show_disabled = value,
+            (Self::CommandPalette { input_divider, .. }, "input_divider") => *input_divider = value,
+            (Self::CommandPalette { input_border, .. }, "input_border") => *input_border = value,
+            (
+                Self::SearchPalette {
+                    preserve_groups, ..
+                },
+                "preserve_groups",
+            ) => *preserve_groups = value,
+            (Self::SearchPalette { show_scores, .. }, "show_scores") => *show_scores = value,
+            (Self::SearchPalette { input_divider, .. }, "input_divider") => {
+                *input_divider = value;
+            }
+            (Self::SearchPalette { input_border, .. }, "input_border") => *input_border = value,
             _ => {}
+        }
+    }
+
+    pub fn set_indices(&mut self, prop_id: &str, values: Vec<usize>) {
+        if let (
+            Self::MultiSelect {
+                selected_indices, ..
+            },
+            "selected_indices",
+        ) = (self, prop_id)
+        {
+            *selected_indices = values;
+        }
+    }
+
+    pub fn set_path_expanded(&mut self, prop_id: &str, path: String, expanded: bool) {
+        if let (Self::FileTree { expanded_paths, .. }, "expanded_paths") = (self, prop_id) {
+            if path == "/workspace" {
+                return;
+            }
+            if expanded {
+                if !expanded_paths.contains(&path) {
+                    expanded_paths.push(path);
+                    expanded_paths.sort();
+                }
+            } else {
+                expanded_paths.retain(|existing| existing != &path);
+            }
         }
     }
 
@@ -1201,6 +2023,26 @@ impl WidgetConfig {
             (Self::Accordion { expanded, .. }, "expanded") => {
                 *expanded = value.clamp(0, 2) as usize;
             }
+            (Self::Select { selected, .. }, "selected") => *selected = value.clamp(0, 3) as usize,
+            (Self::MultiSelect { highlighted, .. }, "highlighted") => {
+                *highlighted = value.clamp(0, 3) as usize;
+            }
+            (
+                Self::Tree {
+                    selected,
+                    expand_root,
+                    expand_src,
+                    expand_crates,
+                    ..
+                },
+                "selected",
+            ) => {
+                let max_row =
+                    (tree_visible_rows(*expand_root, *expand_src, *expand_crates) - 1) as i32;
+                *selected = value.clamp(0, max_row) as usize;
+            }
+            (Self::Tree { indent, .. }, "indent") => *indent = value.clamp(1, 4) as u8,
+            (Self::Modal { padding, .. }, "padding") => *padding = value.clamp(0, 2) as u8,
             _ => {}
         }
     }
@@ -1244,6 +2086,21 @@ impl WidgetConfig {
                 }
                 | Self::Accordion {
                     border_style_idx, ..
+                }
+                | Self::TextArea {
+                    border_style_idx, ..
+                }
+                | Self::Select {
+                    border_style_idx, ..
+                }
+                | Self::MultiSelect {
+                    border_style_idx, ..
+                }
+                | Self::Modal {
+                    border_style_idx, ..
+                }
+                | Self::CommandPalette {
+                    border_style_idx, ..
                 },
                 "border_style",
             ) => cycle(border_style_idx, BORDER_STYLES.len()),
@@ -1259,9 +2116,37 @@ impl WidgetConfig {
             (
                 Self::PaginationBar {
                     button_variant_idx, ..
+                }
+                | Self::Select {
+                    button_variant_idx, ..
                 },
                 "button_variant",
             ) => cycle(button_variant_idx, BUTTON_VARIANTS.len()),
+            (
+                Self::TextArea {
+                    line_number_mode_idx,
+                    ..
+                },
+                "line_number_mode",
+            ) => cycle(line_number_mode_idx, LINE_NUMBER_MODES.len()),
+            (
+                Self::Tree {
+                    indent_style_idx, ..
+                }
+                | Self::FileTree {
+                    indent_style_idx, ..
+                },
+                "indent_style",
+            ) => cycle(indent_style_idx, INDENT_STYLES.len()),
+            (
+                Self::Modal {
+                    title_align_idx, ..
+                },
+                "title_align",
+            ) => cycle(title_align_idx, TITLE_ALIGNMENTS.len()),
+            (Self::SearchPalette { match_mode_idx, .. }, "match_mode") => {
+                cycle(match_mode_idx, SEARCH_MATCH_MODES.len())
+            }
             _ => {}
         }
     }
@@ -1282,6 +2167,25 @@ impl WidgetConfig {
             (Self::StatusBar { center, .. }, "center") => *center = value,
             (Self::StatusBar { right, .. }, "right") => *right = value,
             (Self::DocumentView { heading, .. }, "heading") => *heading = value,
+            (Self::TextArea { value: current, .. }, "value") => *current = value,
+            (Self::TextArea { placeholder, .. }, "placeholder") => *placeholder = value,
+            (Self::Modal { title, .. }, "title") => *title = value,
+            (Self::Modal { message, .. }, "message") => *message = value,
+            (Self::CommandPalette { title, .. }, "title") => *title = value,
+            (Self::CommandPalette { placeholder, .. }, "placeholder") => *placeholder = value,
+            (
+                Self::SearchPalette {
+                    query,
+                    query_reset_seq,
+                    ..
+                },
+                "query",
+            ) => {
+                *query = value;
+                *query_reset_seq = query_reset_seq.wrapping_add(1);
+            }
+            (Self::SearchPalette { query, .. }, "preview_query") => *query = value,
+            (Self::SearchPalette { placeholder, .. }, "placeholder") => *placeholder = value,
             _ => {}
         }
     }
@@ -1312,6 +2216,14 @@ impl WidgetConfig {
             Self::PaginationBar { compact, .. } => *compact = !*compact,
             Self::Accordion { border, .. } => *border = !*border,
             Self::DocumentView { wrap, .. } => *wrap = !*wrap,
+            Self::TextArea { line_numbers, .. } => *line_numbers = !*line_numbers,
+            Self::Select { .. } => self.cycle_choice("button_variant", 1),
+            Self::MultiSelect { border, .. } => *border = !*border,
+            Self::Tree { .. } => self.cycle_choice("indent_style", 1),
+            Self::FileTree { changed_only, .. } => *changed_only = !*changed_only,
+            Self::Modal { backdrop, .. } => *backdrop = !*backdrop,
+            Self::CommandPalette { show_disabled, .. } => *show_disabled = !*show_disabled,
+            Self::SearchPalette { show_scores, .. } => *show_scores = !*show_scores,
         }
     }
 
@@ -1747,6 +2659,324 @@ impl WidgetConfig {
                 }
                 doc.into()
             }
+            Self::TextArea {
+                value,
+                placeholder,
+                line_numbers,
+                line_number_mode_idx,
+                wrap,
+                border,
+                border_style_idx,
+                read_only,
+            } => {
+                let mut area = TextArea::new(value.clone());
+                if !placeholder.is_empty() {
+                    area = area.placeholder(placeholder.clone());
+                }
+                if *line_numbers {
+                    area = area.line_numbers(true);
+                    if *line_number_mode_idx != 0 {
+                        area = area.line_number_mode(LINE_NUMBER_MODES[*line_number_mode_idx].2);
+                    }
+                }
+                if !*wrap {
+                    area = area.wrap(false);
+                }
+                if *border {
+                    area = area.border(true);
+                    if *border_style_idx != 0 {
+                        area = area.border_style(BORDER_STYLES[*border_style_idx].2);
+                    }
+                }
+                if *read_only {
+                    area = area.read_only(true);
+                }
+                if let Some(cb) = hooks.on_text.clone() {
+                    area = area.on_change(Callback::new(move |e: TextAreaEvent| {
+                        cb.emit(("value", e.value.to_string()));
+                    }));
+                }
+                area.key("preview-text-area")
+            }
+            Self::Select {
+                selected,
+                expanded,
+                button_variant_idx,
+                border_style_idx,
+                disabled,
+            } => {
+                let mut select = Select::new()
+                    .options(["Auto", "Dark", "Light", "High Contrast"])
+                    .selected(*selected);
+                if *button_variant_idx != 2 {
+                    select = select.button_variant(BUTTON_VARIANTS[*button_variant_idx].2);
+                } else if *border_style_idx != 0 {
+                    select = select.button_border_style(BORDER_STYLES[*border_style_idx].2);
+                }
+                if *expanded && !*disabled {
+                    select = select.expanded(true);
+                }
+                if *disabled {
+                    select = select.disabled(true);
+                }
+                if let Some(cb) = hooks.on_range.clone() {
+                    select = select.on_select(Callback::new(move |e: SelectEvent| {
+                        cb.emit(("selected", e.index as i32));
+                    }));
+                }
+                if let Some(cb) = hooks.on_bool.clone() {
+                    select = select.on_toggle(Callback::new(move |open: bool| {
+                        cb.emit(("expanded", open));
+                    }));
+                }
+                select.into()
+            }
+            Self::MultiSelect {
+                highlighted,
+                selected_indices,
+                show_descriptions,
+                border,
+                border_style_idx,
+                full_width,
+                disabled,
+            } => {
+                let items = multi_select_sample_items(*show_descriptions);
+                let mut multi = MultiSelect::new()
+                    .items(items)
+                    .highlighted(*highlighted)
+                    .selected_indices(selected_indices.iter().copied());
+                if *border {
+                    multi = multi.border(true);
+                    if *border_style_idx != 0 {
+                        multi = multi.border_style(BORDER_STYLES[*border_style_idx].2);
+                    }
+                }
+                if *full_width {
+                    multi = multi.selection_full_width(true);
+                }
+                if *disabled {
+                    multi = multi.disabled(true);
+                }
+                if let Some(cb) = hooks.on_range.clone() {
+                    multi = multi.on_highlight(Callback::new(move |idx: usize| {
+                        cb.emit(("highlighted", idx as i32));
+                    }));
+                }
+                if let Some(cb) = hooks.on_indices.clone() {
+                    multi = multi.on_change(Callback::new(move |e: MultiSelectChangeEvent| {
+                        cb.emit(("selected_indices", e.selected_indices));
+                    }));
+                }
+                multi.into()
+            }
+            Self::Tree {
+                selected,
+                indent_style_idx,
+                indent,
+                show_arrows,
+                expand_root,
+                expand_src,
+                expand_crates,
+                full_width,
+            } => {
+                let root = TreeNode::new("workspace")
+                    .expanded(*expand_root)
+                    .child(
+                        TreeNode::new("src")
+                            .expanded(*expand_src)
+                            .child(TreeNode::new("main.rs"))
+                            .child(TreeNode::new("lib.rs")),
+                    )
+                    .child(
+                        TreeNode::new("crates")
+                            .expanded(*expand_crates)
+                            .child(TreeNode::new("lipan-cli")),
+                    )
+                    .child(TreeNode::new("Cargo.toml"));
+                let mut tree = Tree::new(root)
+                    .controlled_expansion(true)
+                    .selected(*selected)
+                    .focus_key("preview-tree");
+                if *indent_style_idx != 0 {
+                    tree = tree.indent_style(INDENT_STYLES[*indent_style_idx].2);
+                }
+                if *indent != 2 {
+                    tree = tree.indent(u16::from(*indent));
+                }
+                if !*show_arrows {
+                    tree = tree.show_arrows(false);
+                }
+                if *full_width {
+                    tree = tree.selection_full_width(true);
+                }
+                if let Some(cb) = hooks.on_range.clone() {
+                    tree = tree.on_select(Callback::new(move |e: TreeEvent| {
+                        cb.emit(("selected", e.index as i32));
+                    }));
+                }
+                if let Some(cb) = hooks.on_bool.clone() {
+                    tree = tree.on_toggle(Callback::new(move |e: TreeToggleEvent| {
+                        let prop = match e.path.segments() {
+                            [] => Some("expand_root"),
+                            [0] => Some("expand_src"),
+                            [1] => Some("expand_crates"),
+                            _ => None,
+                        };
+                        if let Some(prop) = prop {
+                            cb.emit((prop, e.expanded));
+                        }
+                    }));
+                }
+                tree.into()
+            }
+            Self::FileTree {
+                expanded_paths,
+                changed_only,
+                show_diff_stats,
+                show_hidden,
+                show_icons,
+                show_arrows,
+                indent_style_idx,
+                show_root,
+            } => {
+                let mut tree = FileTree::new("/workspace")
+                    .entry_source(FileTreeEntrySource::provided(virtual_file_tree_listings()))
+                    .change_source(FileTreeChangeSource::provided(virtual_file_tree_changes()))
+                    .tree_focus_key("preview-file-tree");
+                if expanded_paths.is_empty() {
+                    tree = tree.expanded_paths(["/workspace"]);
+                } else {
+                    tree = tree.expanded_paths(expanded_paths.iter().cloned());
+                }
+                if *changed_only {
+                    tree = tree.change_view(FileTreeChangeView::ChangedOnly);
+                }
+                if *show_diff_stats {
+                    tree = tree.show_diff_stats(true);
+                }
+                if *show_hidden {
+                    tree = tree.show_hidden(true);
+                }
+                if !*show_icons {
+                    tree = tree.show_icons(false);
+                }
+                if !*show_arrows {
+                    tree = tree.show_arrows(false);
+                }
+                if *indent_style_idx != 0 {
+                    tree = tree.indent_style(INDENT_STYLES[*indent_style_idx].2);
+                }
+                if !*show_root {
+                    tree = tree.show_root(false);
+                }
+                if let Some(cb) = hooks.on_path_toggle.clone() {
+                    tree =
+                        tree.on_toggle(Callback::new(move |e: tui_lipan::FileTreeToggleEvent| {
+                            cb.emit(("expanded_paths", e.path.to_string(), e.expanded));
+                        }));
+                }
+                tree.into()
+            }
+            Self::Modal {
+                title,
+                message,
+                border_style_idx,
+                title_align_idx,
+                backdrop,
+                padding,
+            } => {
+                let mut confirm = Button::new("Confirm").variant(ButtonVariant::Filled);
+                if let Some(cb) = hooks.on_button_click.clone() {
+                    confirm = confirm.on_click(Callback::new(move |_| cb.emit(())));
+                }
+                let content = VStack::new().child(Text::new(message.clone())).child(
+                    HStack::new()
+                        .gap(1)
+                        .child(Button::new("Cancel"))
+                        .child(confirm),
+                );
+                let mut modal = Modal::new()
+                    .scope(OverlayScope::Local)
+                    .width(Length::Percent(84))
+                    .child(content);
+                if !title.is_empty() {
+                    modal = modal.title(title.clone());
+                }
+                if *border_style_idx != 0 {
+                    modal = modal.border_style(BORDER_STYLES[*border_style_idx].2);
+                }
+                if *title_align_idx != 0 {
+                    modal = modal.title_alignment(TITLE_ALIGNMENTS[*title_align_idx].2);
+                }
+                if *backdrop {
+                    modal = modal.backdrop_style(Style::new().dim_by(0.45));
+                }
+                if *padding != 1 {
+                    modal = modal.padding(u16::from(*padding));
+                }
+                modal.into()
+            }
+            Self::CommandPalette {
+                title,
+                placeholder,
+                show_disabled,
+                border_style_idx,
+                input_divider,
+                input_border,
+            } => child(
+                || CommandPalettePreview,
+                CommandPalettePreviewProps {
+                    title: title.clone(),
+                    placeholder: placeholder.clone(),
+                    show_disabled: *show_disabled,
+                    border_style: BORDER_STYLES[*border_style_idx].2,
+                    input_divider: *input_divider,
+                    input_border: *input_border,
+                },
+            ),
+            Self::SearchPalette {
+                query,
+                query_reset_seq,
+                placeholder,
+                match_mode_idx,
+                preserve_groups,
+                show_scores,
+                input_divider,
+                input_border,
+            } => {
+                let mut palette = SearchPalette::new()
+                    .input_key("preview-search-palette")
+                    .entries(search_palette_sample_entries())
+                    .reset_key(query_reset_seq.to_string());
+                if !query.is_empty() {
+                    palette = palette.initial_query(query.clone());
+                }
+                if placeholder != "Search..." {
+                    palette = palette.placeholder(placeholder.clone());
+                }
+                if *match_mode_idx != 0 {
+                    palette = palette.match_mode(SEARCH_MATCH_MODES[*match_mode_idx].2);
+                }
+                if *preserve_groups {
+                    palette = palette.preserve_groups(true);
+                }
+                if *show_scores {
+                    palette = palette.show_scores(true);
+                }
+                if !*input_divider {
+                    palette = palette.input_divider(false);
+                }
+                if *input_border {
+                    palette = palette.input_border(true);
+                }
+                if let Some(cb) = hooks.on_text.clone() {
+                    palette =
+                        palette.on_query_change(Callback::new(move |q: std::sync::Arc<str>| {
+                            cb.emit(("preview_query", q.to_string()));
+                        }));
+                }
+                palette.into()
+            }
         }
     }
 
@@ -2102,6 +3332,305 @@ impl WidgetConfig {
                 }
                 code
             }
+            Self::TextArea {
+                value,
+                placeholder,
+                line_numbers,
+                line_number_mode_idx,
+                wrap,
+                border,
+                border_style_idx,
+                read_only,
+            } => {
+                let mut code = format!("TextArea::new({value:?})");
+                if !placeholder.is_empty() {
+                    code.push_str(&format!("\n    .placeholder({placeholder:?})"));
+                }
+                if *line_numbers {
+                    code.push_str("\n    .line_numbers(true)");
+                    if *line_number_mode_idx != 0 {
+                        code.push_str(&format!(
+                            "\n    .line_number_mode({})",
+                            LINE_NUMBER_MODES[*line_number_mode_idx].1
+                        ));
+                    }
+                }
+                if !*wrap {
+                    code.push_str("\n    .wrap(false)");
+                }
+                if *border {
+                    code.push_str("\n    .border(true)");
+                    if *border_style_idx != 0 {
+                        code.push_str(&format!(
+                            "\n    .border_style({})",
+                            BORDER_STYLES[*border_style_idx].1
+                        ));
+                    }
+                }
+                if *read_only {
+                    code.push_str("\n    .read_only(true)");
+                }
+                code
+            }
+            Self::Select {
+                selected,
+                expanded,
+                button_variant_idx,
+                border_style_idx,
+                disabled,
+            } => {
+                let mut code = format!(
+                    "Select::new()\n    .options([\"Auto\", \"Dark\", \"Light\", \"High Contrast\"])\n    .selected({selected})"
+                );
+                if *button_variant_idx != 2 {
+                    code.push_str(&format!(
+                        "\n    .button_variant({})",
+                        BUTTON_VARIANTS[*button_variant_idx].1
+                    ));
+                } else if *border_style_idx != 0 {
+                    code.push_str(&format!(
+                        "\n    .button_border_style({})",
+                        BORDER_STYLES[*border_style_idx].1
+                    ));
+                }
+                if *expanded && !*disabled {
+                    code.push_str("\n    .expanded(true)");
+                }
+                if *disabled {
+                    code.push_str("\n    .disabled(true)");
+                }
+                code
+            }
+            Self::MultiSelect {
+                highlighted,
+                selected_indices,
+                show_descriptions,
+                border,
+                border_style_idx,
+                full_width,
+                disabled,
+            } => {
+                let items = if *show_descriptions {
+                    "        MultiSelectItem::new(\"clippy\").description(\"Lint workspace\"),\n        MultiSelectItem::new(\"rustfmt\").description(\"Format sources\"),\n        MultiSelectItem::new(\"snapshots\").description(\"Verify frames\"),\n        MultiSelectItem::new(\"docs\").description(\"Check rustdoc\"),"
+                } else {
+                    "        MultiSelectItem::new(\"clippy\"),\n        MultiSelectItem::new(\"rustfmt\"),\n        MultiSelectItem::new(\"snapshots\"),\n        MultiSelectItem::new(\"docs\"),"
+                };
+                let indices = selected_indices
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let mut code = format!(
+                    "MultiSelect::new()\n    .items([\n{items}\n    ])\n    .highlighted({highlighted})\n    .selected_indices([{indices}])"
+                );
+                if *border {
+                    code.push_str("\n    .border(true)");
+                    if *border_style_idx != 0 {
+                        code.push_str(&format!(
+                            "\n    .border_style({})",
+                            BORDER_STYLES[*border_style_idx].1
+                        ));
+                    }
+                }
+                if *full_width {
+                    code.push_str("\n    .selection_full_width(true)");
+                }
+                if *disabled {
+                    code.push_str("\n    .disabled(true)");
+                }
+                code
+            }
+            Self::Tree {
+                selected,
+                indent_style_idx,
+                indent,
+                show_arrows,
+                expand_root,
+                expand_src,
+                expand_crates,
+                full_width,
+            } => {
+                let mut code = format!(
+                    "Tree::new(\n    TreeNode::new(\"workspace\")\n        .expanded({expand_root})\n        .child(\n            TreeNode::new(\"src\")\n                .expanded({expand_src})\n                .child(TreeNode::new(\"main.rs\"))\n                .child(TreeNode::new(\"lib.rs\")),\n        )\n        .child(\n            TreeNode::new(\"crates\")\n                .expanded({expand_crates})\n                .child(TreeNode::new(\"lipan-cli\")),\n        )\n        .child(TreeNode::new(\"Cargo.toml\")),\n)\n.controlled_expansion(true)\n.selected({selected})"
+                );
+                if *indent_style_idx != 0 {
+                    code.push_str(&format!(
+                        "\n.indent_style({})",
+                        INDENT_STYLES[*indent_style_idx].1
+                    ));
+                }
+                if *indent != 2 {
+                    code.push_str(&format!("\n.indent({indent})"));
+                }
+                if !*show_arrows {
+                    code.push_str("\n.show_arrows(false)");
+                }
+                if *full_width {
+                    code.push_str("\n.selection_full_width(true)");
+                }
+                code
+            }
+            Self::FileTree {
+                expanded_paths,
+                changed_only,
+                show_diff_stats,
+                show_hidden,
+                show_icons,
+                show_arrows,
+                indent_style_idx,
+                show_root,
+            } => {
+                let expanded_list = if expanded_paths.is_empty() {
+                    "\"/workspace\"".to_owned()
+                } else {
+                    expanded_paths
+                        .iter()
+                        .map(|path| format!("{path:?}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                let mut code = format!(
+                    "FileTree::new(\"/workspace\")\n    .entry_source(FileTreeEntrySource::provided([\n        tui_lipan::FileTreeDirectoryListing::new(\n            \"/workspace\",\n            [\n                FileTreeEntry::directory(\".github\"),\n                FileTreeEntry::directory(\"docs\"),\n                FileTreeEntry::directory(\"src\"),\n                FileTreeEntry::file(\"Cargo.toml\"),\n            ],\n        ),\n        tui_lipan::FileTreeDirectoryListing::new(\n            \"/workspace/src\",\n            [\n                FileTreeEntry::file(\"main.rs\"),\n                FileTreeEntry::file(\"lib.rs\"),\n            ],\n        ),\n        tui_lipan::FileTreeDirectoryListing::new(\n            \"/workspace/docs\",\n            [FileTreeEntry::file(\"guide.md\")],\n        ),\n        tui_lipan::FileTreeDirectoryListing::new(\n            \"/workspace/.github\",\n            [FileTreeEntry::file(\"ci.yml\")],\n        ),\n    ]))\n    .change_source(tui_lipan::FileTreeChangeSource::provided([\n        tui_lipan::FileTreeChange::new(\n            \"src/main.rs\",\n            tui_lipan::FileTreeChangeStatus::Modified,\n        )\n        .kind(tui_lipan::FileKind::File)\n        .diff_stat(12, 3)\n        .staged(true),\n        tui_lipan::FileTreeChange::new(\n            \"docs/guide.md\",\n            tui_lipan::FileTreeChangeStatus::Added,\n        )\n        .kind(tui_lipan::FileKind::File)\n        .diff_stat(24, 0),\n    ]))\n    .expanded_paths([{expanded_list}])"
+                );
+                if *changed_only {
+                    code.push_str("\n    .change_view(tui_lipan::FileTreeChangeView::ChangedOnly)");
+                }
+                if *show_diff_stats {
+                    code.push_str("\n    .show_diff_stats(true)");
+                }
+                if *show_hidden {
+                    code.push_str("\n    .show_hidden(true)");
+                }
+                if !*show_icons {
+                    code.push_str("\n    .show_icons(false)");
+                }
+                if !*show_arrows {
+                    code.push_str("\n    .show_arrows(false)");
+                }
+                if *indent_style_idx != 0 {
+                    code.push_str(&format!(
+                        "\n    .indent_style({})",
+                        INDENT_STYLES[*indent_style_idx].1
+                    ));
+                }
+                if !*show_root {
+                    code.push_str("\n    .show_root(false)");
+                }
+                code
+            }
+            Self::Modal {
+                title,
+                message,
+                border_style_idx,
+                title_align_idx,
+                backdrop,
+                padding,
+            } => {
+                let mut code = String::from(
+                    "Modal::new()\n    .scope(OverlayScope::Local)\n    .width(Length::Percent(84))",
+                );
+                if !title.is_empty() {
+                    code.push_str(&format!("\n    .title({title:?})"));
+                }
+                if *border_style_idx != 0 {
+                    code.push_str(&format!(
+                        "\n    .border_style({})",
+                        BORDER_STYLES[*border_style_idx].1
+                    ));
+                }
+                if *title_align_idx != 0 {
+                    code.push_str(&format!(
+                        "\n    .title_alignment({})",
+                        TITLE_ALIGNMENTS[*title_align_idx].1
+                    ));
+                }
+                if *backdrop {
+                    code.push_str("\n    .backdrop_style(Style::new().dim_by(0.45))");
+                }
+                if *padding != 1 {
+                    code.push_str(&format!("\n    .padding({padding})"));
+                }
+                code.push_str(&format!(
+                    "\n    .child(\n        VStack::new()\n            .child(Text::new({message:?}))\n            .child(\n                HStack::new()\n                    .gap(1)\n                    .child(Button::new(\"Cancel\"))\n                    .child(Button::new(\"Confirm\").variant(ButtonVariant::Filled)),\n            ),\n    )"
+                ));
+                code
+            }
+            Self::CommandPalette {
+                title,
+                placeholder,
+                show_disabled,
+                border_style_idx,
+                input_divider,
+                input_border,
+            } => {
+                let mut builder = String::from(
+                    "    let palette = CommandPalette::new()\n        .scope(OverlayScope::Local)\n        .width(Length::Percent(92))\n        .height(Length::Percent(100))",
+                );
+                if !title.is_empty() {
+                    builder.push_str(&format!("\n        .title({title:?})"));
+                }
+                if placeholder != "Search..." {
+                    builder.push_str(&format!("\n        .placeholder({placeholder:?})"));
+                }
+                if *show_disabled {
+                    builder.push_str("\n        .show_disabled(true)");
+                }
+                if *border_style_idx != 0 {
+                    builder.push_str(&format!(
+                        "\n        .border_style({})",
+                        BORDER_STYLES[*border_style_idx].1
+                    ));
+                }
+                if !*input_divider {
+                    builder.push_str("\n        .input_divider(false)");
+                }
+                if *input_border {
+                    builder.push_str("\n        .input_border(true)");
+                }
+                builder.push(';');
+                format!(
+                    "{{\n{builder}\n    struct Demo(CommandPalette);\n    impl Component for Demo {{\n        type Properties = ();\n        type State = ();\n        type Message = ();\n        fn create_state(&self, _: &()) {{}}\n        fn init(&mut self, ctx: &mut Context<Self>) -> Update {{\n            ctx.register_command(\n                CommandEntry::builder(\"lipan.playground.demo.file.save\")\n                    .label(\"Save file\")\n                    .category(\"Actions\")\n                    .keybinding_hint(\"Ctrl+S\")\n                    .build(),\n            );\n            ctx.register_command(\n                CommandEntry::builder(\"lipan.playground.demo.view.wrap\")\n                    .label(\"Toggle wrap\")\n                    .category(\"Actions\")\n                    .keybinding_hint(\"Alt+Z\")\n                    .build(),\n            );\n            ctx.register_command(\n                CommandEntry::builder(\"lipan.playground.demo.build.publish\")\n                    .label(\"Publish crate\")\n                    .category(\"Actions\")\n                    .enabled(false)\n                    .build(),\n            );\n            Update::none()\n        }}\n        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {{\n            Update::none()\n        }}\n        fn view(&self, _: &Context<Self>) -> Element {{\n            self.0.clone().into()\n        }}\n    }}\n    child(move || Demo(palette.clone()), ())\n}}"
+                )
+            }
+            Self::SearchPalette {
+                query,
+                placeholder,
+                match_mode_idx,
+                preserve_groups,
+                show_scores,
+                input_divider,
+                input_border,
+                ..
+            } => {
+                let mut code = String::from(
+                    "SearchPalette::new()\n    .entries([\n        tui_lipan::SearchEntry::header(\"Navigation\"),\n        tui_lipan::SearchEntry::item(\"Open file\", \"open\")\n            .description(\"Jump to workspace file\"),\n        tui_lipan::SearchEntry::item(\"Switch branch\", \"branch\")\n            .description(\"Checkout git branch\"),\n        tui_lipan::SearchEntry::header(\"Tools\"),\n        tui_lipan::SearchEntry::item(\"Run tests\", \"test\")\n            .description(\"Execute workspace suite\"),\n        tui_lipan::SearchEntry::item(\"Format code\", \"fmt\")\n            .description(\"Run rustfmt on files\"),\n    ])",
+                );
+                if !query.is_empty() {
+                    code.push_str(&format!("\n    .initial_query({query:?})"));
+                }
+                if placeholder != "Search..." {
+                    code.push_str(&format!("\n    .placeholder({placeholder:?})"));
+                }
+                if *match_mode_idx != 0 {
+                    code.push_str(&format!(
+                        "\n    .match_mode({})",
+                        SEARCH_MATCH_MODES[*match_mode_idx].1
+                    ));
+                }
+                if *preserve_groups {
+                    code.push_str("\n    .preserve_groups(true)");
+                }
+                if *show_scores {
+                    code.push_str("\n    .show_scores(true)");
+                }
+                if !*input_divider {
+                    code.push_str("\n    .input_divider(false)");
+                }
+                if *input_border {
+                    code.push_str("\n    .input_border(true)");
+                }
+                code
+            }
         }
     }
 }
@@ -2158,6 +3687,154 @@ fn document_view_body(heading: &str) -> String {
     format!(
         "{heading}\n\nScrollable plain-text viewer with soft wrapping and optional line numbers.\n\nFor formatted prose, enable the markdown feature and call .markdown()."
     )
+}
+
+fn tree_visible_rows(expand_root: bool, expand_src: bool, expand_crates: bool) -> usize {
+    if !expand_root {
+        1
+    } else {
+        1 + 1 + usize::from(expand_src) * 2 + 1 + usize::from(expand_crates) + 1
+    }
+}
+
+fn multi_select_sample_items(show_descriptions: bool) -> [MultiSelectItem; 4] {
+    if show_descriptions {
+        [
+            MultiSelectItem::new("clippy").description("Lint workspace"),
+            MultiSelectItem::new("rustfmt").description("Format sources"),
+            MultiSelectItem::new("snapshots").description("Verify frames"),
+            MultiSelectItem::new("docs").description("Check rustdoc"),
+        ]
+    } else {
+        [
+            MultiSelectItem::new("clippy"),
+            MultiSelectItem::new("rustfmt"),
+            MultiSelectItem::new("snapshots"),
+            MultiSelectItem::new("docs"),
+        ]
+    }
+}
+
+fn virtual_file_tree_listings() -> [FileTreeDirectoryListing; 4] {
+    [
+        FileTreeDirectoryListing::new(
+            "/workspace",
+            [
+                FileTreeEntry::directory(".github"),
+                FileTreeEntry::directory("docs"),
+                FileTreeEntry::directory("src"),
+                FileTreeEntry::file("Cargo.toml"),
+            ],
+        ),
+        FileTreeDirectoryListing::new(
+            "/workspace/src",
+            [
+                FileTreeEntry::file("main.rs"),
+                FileTreeEntry::file("lib.rs"),
+            ],
+        ),
+        FileTreeDirectoryListing::new("/workspace/docs", [FileTreeEntry::file("guide.md")]),
+        FileTreeDirectoryListing::new("/workspace/.github", [FileTreeEntry::file("ci.yml")]),
+    ]
+}
+
+fn virtual_file_tree_changes() -> [FileTreeChange; 2] {
+    [
+        FileTreeChange::new("src/main.rs", FileTreeChangeStatus::Modified)
+            .kind(FileKind::File)
+            .diff_stat(12, 3)
+            .staged(true),
+        FileTreeChange::new("docs/guide.md", FileTreeChangeStatus::Added)
+            .kind(FileKind::File)
+            .diff_stat(24, 0),
+    ]
+}
+
+fn search_palette_sample_entries() -> [SearchEntry<&'static str>; 6] {
+    [
+        SearchEntry::header("Navigation"),
+        SearchEntry::item("Open file", "open").description("Jump to workspace file"),
+        SearchEntry::item("Switch branch", "branch").description("Checkout git branch"),
+        SearchEntry::header("Tools"),
+        SearchEntry::item("Run tests", "test").description("Execute workspace suite"),
+        SearchEntry::item("Format code", "fmt").description("Run rustfmt on files"),
+    ]
+}
+
+#[derive(Clone, PartialEq)]
+struct CommandPalettePreviewProps {
+    title: String,
+    placeholder: String,
+    show_disabled: bool,
+    border_style: BorderStyle,
+    input_divider: bool,
+    input_border: bool,
+}
+
+struct CommandPalettePreview;
+
+impl Component for CommandPalettePreview {
+    type Properties = CommandPalettePreviewProps;
+    type State = ();
+    type Message = ();
+
+    fn create_state(&self, _: &Self::Properties) {}
+
+    fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+        ctx.register_command(
+            CommandEntry::builder("lipan.playground.demo.file.save")
+                .label("Save file")
+                .category("Actions")
+                .keybinding_hint("Ctrl+S")
+                .build(),
+        );
+        ctx.register_command(
+            CommandEntry::builder("lipan.playground.demo.view.wrap")
+                .label("Toggle wrap")
+                .category("Actions")
+                .keybinding_hint("Alt+Z")
+                .build(),
+        );
+        ctx.register_command(
+            CommandEntry::builder("lipan.playground.demo.build.publish")
+                .label("Publish crate")
+                .category("Actions")
+                .enabled(false)
+                .build(),
+        );
+        Update::none()
+    }
+
+    fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let props = &ctx.props;
+        let mut palette = CommandPalette::new()
+            .scope(OverlayScope::Local)
+            .width(Length::Percent(92))
+            .height(Length::Percent(100));
+        if !props.title.is_empty() {
+            palette = palette.title(props.title.clone());
+        }
+        if props.placeholder != "Search..." {
+            palette = palette.placeholder(props.placeholder.clone());
+        }
+        if props.show_disabled {
+            palette = palette.show_disabled(true);
+        }
+        if props.border_style != BorderStyle::Plain {
+            palette = palette.border_style(props.border_style);
+        }
+        if !props.input_divider {
+            palette = palette.input_divider(false);
+        }
+        if props.input_border {
+            palette = palette.input_border(true);
+        }
+        palette.into()
+    }
 }
 
 fn indent(text: &str, spaces: usize) -> String {

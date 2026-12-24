@@ -108,6 +108,8 @@ pub enum Message {
     AdjustSize(i16, i16),
     SetBool(&'static str, bool),
     SetRange(&'static str, i32),
+    SetIndices(&'static str, Vec<usize>),
+    SetPathExpanded(&'static str, String, bool),
     CycleChoice(&'static str, isize),
     SetText(&'static str, String),
     TogglePrimaryVariant,
@@ -174,6 +176,7 @@ impl Component for Playground {
                 }
             }
             Message::SelectWidget(index) => {
+                ctx.state.active_config_mut().collapse_transient_overlays();
                 ctx.state.index = index.min(CATALOG.len().saturating_sub(1));
                 let leaving_overlay = !matches!(ctx.state.page, crate::guide::Page::Demo);
                 ctx.state.page = crate::guide::Page::Demo;
@@ -212,6 +215,16 @@ impl Component for Playground {
                 ctx.state.active_config_mut().set_range(prop_id, value);
                 ctx.state.copy_notice = None;
             }
+            Message::SetIndices(prop_id, values) => {
+                ctx.state.active_config_mut().set_indices(prop_id, values);
+                ctx.state.copy_notice = None;
+            }
+            Message::SetPathExpanded(prop_id, path, expanded) => {
+                ctx.state
+                    .active_config_mut()
+                    .set_path_expanded(prop_id, path, expanded);
+                ctx.state.copy_notice = None;
+            }
             Message::CycleChoice(prop_id, delta) => {
                 ctx.state.active_config_mut().cycle_choice(prop_id, delta);
                 ctx.state.copy_notice = None;
@@ -233,7 +246,7 @@ impl Component for Playground {
             }
             Message::ResetProps => {
                 let id = CATALOG[ctx.state.index].id;
-                ctx.state.configs[ctx.state.index] = WidgetConfig::default_for(id);
+                ctx.state.configs[ctx.state.index].reset(id);
                 ctx.state.copy_notice = None;
             }
             Message::CopyCode => {
@@ -282,7 +295,7 @@ impl Component for Playground {
             ) => Message::SelectWidget(ctx.state.index),
             (Page::Demo, code) => match code {
                 KeyCode::Esc
-                    if text_prop_has_focus(ctx) || ctx.has_focus_within_key("preview-input") =>
+                    if text_prop_has_focus(ctx) || ctx.has_focus_within_key("preview-stage") =>
                 {
                     restore_demo_focus(ctx);
                     return KeyUpdate::handled(Update::render());
@@ -345,6 +358,10 @@ impl Component for Playground {
             on_range: Some(link.callback(|(id, value)| Message::SetRange(id, value))),
             on_bool: Some(link.callback(|(id, value)| Message::SetBool(id, value))),
             on_text: Some(link.callback(|(id, value)| Message::SetText(id, value))),
+            on_indices: Some(link.callback(|(id, values)| Message::SetIndices(id, values))),
+            on_path_toggle: Some(
+                link.callback(|(id, path, expanded)| Message::SetPathExpanded(id, path, expanded)),
+            ),
             on_button_click: Some(link.callback(|_| Message::PreviewClicked)),
         };
         let preview_element = build_preview_element(ctx.state.active_config(), theme, &hooks);
