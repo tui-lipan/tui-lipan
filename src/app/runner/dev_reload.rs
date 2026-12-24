@@ -141,10 +141,8 @@ impl Session {
         if self.dir.join("stop").is_file() {
             return true;
         }
-        if fs::remove_file(self.dir.join("failed")).is_ok() {
-            app.core.ctx.toast().push(crate::Toast::new(
-                "lipan dev build failed. Check the build log.",
-            ));
+        if let Some(toast) = self.failure_toast() {
+            app.core.ctx.toast().push(toast);
             app.core.ctx.request_full_repaint();
         }
         if !self.dir.join("reload").is_file() {
@@ -167,6 +165,36 @@ impl Session {
                 false
             }
         }
+    }
+
+    fn failure_toast(&self) -> Option<crate::Toast> {
+        // Claim the marker before reading so a newer failure can't be lost.
+        let path = self.dir.join("showing");
+        fs::rename(self.dir.join("failed"), &path).ok()?;
+        let mut message = String::new();
+        if let Ok(file) = File::open(&path) {
+            let _ = file.take(1024).read_to_string(&mut message);
+        }
+        let _ = fs::remove_file(path);
+        message.retain(|c| !c.is_control() || c == '\n');
+        if message.trim().is_empty() {
+            // Older supervisors signal failures with an empty file.
+            message = "Build failed".into();
+        }
+        let log = self
+            .dir
+            .parent()?
+            .join("build.log")
+            .display()
+            .to_string()
+            .replace(char::is_control, "");
+        Some(
+            crate::Toast::new(format!("{message}\nLog  {log}"))
+                .title(Some("lipan dev"))
+                .max_width(crate::Length::Px(68))
+                .duration(7.0)
+                .copy_text(log),
+        )
     }
 
     fn save(&self, state: &Checkpoint) -> io::Result<()> {
