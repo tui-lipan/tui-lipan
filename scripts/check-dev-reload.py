@@ -377,8 +377,13 @@ def smoke(lipan, app, env, private):
 
         expected = {first, second, third}
         assert dev.pids == expected, f"restarted without an edit: {dev.pids - expected}"
+        # Do not let a blocked build swallow the quit or leave a raw terminal.
+        building.unlink()
+        hold.touch()
+        edit(('"gamma"', '"delta"'))
+        dev.wait("a stalled build", building.exists, BUILD_TIMEOUT)
         dev.quit()
-        print("ok: normal exit restored the terminal", flush=True)
+        print("ok: quitting during a build restored the terminal", flush=True)
     finally:
         hold.unlink(missing_ok=True)
         dev.close()

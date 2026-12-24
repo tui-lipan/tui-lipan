@@ -1,17 +1,28 @@
+use super::AppProcess;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind::InvalidData, ErrorKind::InvalidInput};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::{env, fs};
 
 use serde_json::Value;
 
-pub(super) fn build(args: &[OsString]) -> io::Result<PathBuf> {
+pub(super) fn build(args: &[OsString], app: Option<&mut AppProcess<'_>>) -> io::Result<PathBuf> {
     let cargo = env::var_os("CARGO").filter(|v| !v.is_empty());
-    build_with(cargo.as_deref().unwrap_or(OsStr::new("cargo")), None, args)
+    build_with(
+        cargo.as_deref().unwrap_or(OsStr::new("cargo")),
+        None,
+        args,
+        app,
+    )
 }
 
-fn build_with(cargo: &OsStr, cwd: Option<&Path>, args: &[OsString]) -> io::Result<PathBuf> {
+fn build_with(
+    cargo: &OsStr,
+    cwd: Option<&Path>,
+    args: &[OsString],
+    app: Option<&mut AppProcess<'_>>,
+) -> io::Result<PathBuf> {
     let has_fmt = args.iter().take_while(|a| *a != "--").any(|a| {
         let b = a.as_encoded_bytes();
         b == b"--message-format" || b.starts_with(b"--message-format=")
@@ -24,14 +35,11 @@ fn build_with(cargo: &OsStr, cwd: Option<&Path>, args: &[OsString]) -> io::Resul
     }
     let mut cmd = Command::new(cargo);
     cmd.args(["build", "--message-format=json-render-diagnostics"])
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .args(args);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    let out = cmd.output()?;
+    let out = super::compiler::run(&mut cmd, app)?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let msg = stderr.trim();
@@ -140,7 +148,7 @@ mod tests {
     fn validates_flags_artifacts_and_paths() {
         let bad_flag = |xs: &[&str]| {
             let os: Vec<_> = xs.iter().map(OsString::from).collect();
-            build_with(OsStr::new("cargo"), None, &os)
+            build_with(OsStr::new("cargo"), None, &os, None)
                 .unwrap_err()
                 .kind()
         };
@@ -193,7 +201,7 @@ mod tests {
         let run = |extra: &[&str]| {
             let mut args = vec![OsString::from("--target-dir"), target.clone().into()];
             args.extend(extra.iter().map(OsString::from));
-            build_with(&cargo, Some(&proj), &args)
+            build_with(&cargo, Some(&proj), &args, None)
         };
         assert!(run(&[]).unwrap_err().to_string().contains("--bin a"));
         let bin = run(&["--bin", "a"]).unwrap();

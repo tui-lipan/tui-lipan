@@ -13,6 +13,7 @@ lipan run
 | Command | Effect |
 | --- | --- |
 | `lipan new <directory>` | Create a counter app that depends on the current tui-lipan series. An existing directory is left alone. |
+| `lipan dev [options] [-- app args]` | Rebuild a trusted native app on save. Successful builds restore opted-in component state, keyed focus and scrolling. Compiler errors leave the current app running. |
 | `lipan playground` | Try six live widget examples and see their builder code. Press `/` to search the bundled widget reference offline. |
 | `lipan doctor` | Report the Rust tools, terminal streams and color settings. |
 | `lipan check`, `lipan run` | Invoke Cargo in the current directory. Use them only in projects you trust. |

@@ -37,6 +37,50 @@ topic, and Esc to return. Press q in the playground to quit.
 It refuses to overwrite an existing directory. `check` and `run` invoke
 Cargo in the current directory. Use them only in projects you trust.
 
+### Reload a running app
+
+Run `lipan dev` in a trusted Cargo project that uses the native
+`App::new().mount(...).run()` entry point. Keep editing Rust while the app
+runs. Cargo builds in the background. The old app keeps accepting input
+until the build succeeds. Quitting the app stops the watcher.
+
+```bash
+lipan dev
+lipan dev -p my-app --bin editor -- --read-only
+```
+
+The command enables `tui-lipan/dev-reload` for the build. With a renamed
+dependency, pass `--features alias/dev-reload` using your local name.
+Choose a single executable with `--bin` or `--example` when needed. Put
+app arguments after `--`. The watcher checks Rust source files, `Cargo.toml`
+and `.cargo/config.toml` in the workspace. It skips build output, hidden
+directories other than `.cargo`, and `node_modules`. Restart the command for
+changes to assets, dependencies outside the workspace or the target directory.
+
+An initial build error exits with diagnostics. After launch, a failed build
+leaves the current app running. Fullscreen apps show a notification. The CLI
+prints the private build log path at startup. Redirect stderr to collect
+build errors and fresh process IDs without drawing over the terminal. See
+[inspecting a development reload](automation.md#inspect-a-development-reload)
+for working from another pane.
+
+A successful edit starts a new process in the same terminal. Give controls
+[stable keys](focus.md#development-reload) for focus and scrolling. Implement
+[component reload hooks](components.md#development-reload) to keep data such
+as open panels, form drafts and selections. Components without hooks start
+with fresh local state. Startup and shutdown code runs on every replacement.
+Keep side effects repeatable and reconnect any live resources in the new
+process. Save only non-sensitive data. The temporary checkpoint includes
+keys and is limited to 8 MiB after encoding. If the checkpoint cannot be
+saved the current app stays open. If the new program fails at startup,
+the session ends and unsaved data is lost. On Windows the CLI runs a
+temporary copy of the executable so Cargo can replace the original.
+
+Try it from this repository with `cargo run -p lipan-cli -- dev --example dev_reload`.
+Type a draft, move focus to the button, edit its label in
+[`examples/dev_reload.rs`](../examples/dev_reload.rs) and save. The text,
+selection and button focus should survive. Esc quits.
+
 ## Write your first app
 
 Replace `src/main.rs` with a counter: a component with state, two messages, and a view.
