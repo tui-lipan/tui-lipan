@@ -40,6 +40,9 @@ and logs for secrets before sharing.
 
 ## Choose how to iterate
 
+- **Tune a live view** — With [in-process reload](design/in-process-hot-reload.md),
+  edit the data your component reads for layout, labels or theme. Keep state
+  in Rust and use `lipan dev` for code edits.
 - **With a person** — Run [`lipan dev`](quick-start.md#reload-a-running-app)
   if the dependency provides `dev-reload`. Keep drafts with [reload hooks](components.md#development-reload).
   Follow [`--events-jsonl FILE`](automation.md#inspect-a-development-reload)

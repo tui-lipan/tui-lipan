@@ -199,6 +199,7 @@ export default defineConfig({
           { text: "Inline Mode", link: "/inline-mode" },
           { text: "External Programs", link: "/external-programs" },
           { text: "Drag and Drop", link: "/drag-and-drop" },
+          { text: "In-Process Reload", link: "/design/in-process-hot-reload" },
           { text: "Patterns & Recipes", link: "/patterns" },
           { text: "Large App Shells", link: "/large-app-shells" },
           { text: "Performance", link: "/perf" },
