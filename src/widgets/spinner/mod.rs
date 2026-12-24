@@ -132,40 +132,6 @@ impl SpinnerStyle {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Spinner, SpinnerStyle};
-
-    #[test]
-    fn custom_spinner_wraps_manual_frames_and_keeps_each_on_one_line() {
-        let mut spinner = Spinner::new().frames(["界界", "a\nb"]).frame(usize::MAX);
-        assert_eq!(spinner.current_frame(), "a b");
-        assert_eq!(spinner.spinner_style.width(), 4);
-        spinner.tick();
-        assert_eq!(spinner.current_frame(), "界界");
-        let empty = Spinner::new().frames(std::iter::empty::<String>());
-        assert_eq!(empty.current_frame(), Spinner::new().current_frame());
-    }
-
-    #[test]
-    fn claude_spinner_uses_requested_mirrored_sequence() {
-        assert_eq!(
-            SpinnerStyle::Claude.frames(),
-            &["·", "✢", "✳", "✶", "✻", "*", "✻", "✶", "✳", "✢"],
-        );
-    }
-
-    #[test]
-    fn claude_spinner_tick_wraps_after_one_cycle() {
-        let mut spinner = Spinner::new().spinner_style(SpinnerStyle::Claude);
-        for _ in 0..SpinnerStyle::Claude.frames().len() {
-            spinner.tick();
-        }
-        let frame: &'static str = Spinner::current_frame(&spinner);
-        assert_eq!(frame, "·");
-    }
-}
-
 /// A shared frame sequence returned by [`Spinner::frames`].
 /// Its width is computed once, even when many rows share the same spinner.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -453,5 +419,39 @@ impl crate::layout::hash::LayoutHash for Spinner<SpinnerFrames> {
         self.gap.hash(hasher);
         self.label.hash(hasher);
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Spinner, SpinnerStyle};
+
+    #[test]
+    fn custom_spinner_wraps_manual_frames_and_keeps_each_on_one_line() {
+        let mut spinner = Spinner::new().frames(["界界", "a\nb"]).frame(usize::MAX);
+        assert_eq!(spinner.current_frame(), "a b");
+        assert_eq!(spinner.spinner_style.width(), 4);
+        spinner.tick();
+        assert_eq!(spinner.current_frame(), "界界");
+        let empty = Spinner::new().frames(std::iter::empty::<String>());
+        assert_eq!(empty.current_frame(), Spinner::new().current_frame());
+    }
+
+    #[test]
+    fn claude_spinner_uses_requested_mirrored_sequence() {
+        assert_eq!(
+            SpinnerStyle::Claude.frames(),
+            &["·", "✢", "✳", "✶", "✻", "*", "✻", "✶", "✳", "✢"],
+        );
+    }
+
+    #[test]
+    fn claude_spinner_tick_wraps_after_one_cycle() {
+        let mut spinner = Spinner::new().spinner_style(SpinnerStyle::Claude);
+        for _ in 0..SpinnerStyle::Claude.frames().len() {
+            spinner.tick();
+        }
+        let frame: &'static str = Spinner::current_frame(&spinner);
+        assert_eq!(frame, "·");
     }
 }

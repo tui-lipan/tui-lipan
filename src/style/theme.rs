@@ -923,498 +923,6 @@ pub(crate) fn resolve_channel(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{CaretShape, ColorTransform, Style, Theme, ThemePalette, ThemeRole};
-    use crate::app::ContrastPolicy;
-    use crate::style::{Color, HostTerminalColors, Paint};
-
-    fn p(color: Color) -> Option<Paint> {
-        Some(Paint::Solid(color))
-    }
-
-    #[test]
-    fn tint_by_transforms_this_styles_own_colors_as_well_as_the_backdrop_hook() {
-        // Regression: `tint_by` used to set only the compositor hook, which nothing outside a
-        // backdrop path reads. On an ordinary widget style it therefore did nothing at all, with
-        // no error - the caller just got an untinted widget.
-        let tinted = Style::new()
-            .fg(Color::Rgb(240, 240, 240))
-            .bg(Color::Rgb(200, 40, 40))
-            .tint_by(Color::Rgb(0, 0, 0), 0.5);
-
-        assert_eq!(
-            tinted.fg_transform,
-            Some(ColorTransform::tint(Color::Rgb(0, 0, 0), 0.5)),
-        );
-        assert_eq!(
-            tinted.bg_transform,
-            Some(ColorTransform::tint(Color::Rgb(0, 0, 0), 0.5)),
-        );
-        assert_eq!(tinted.tint, Some((Color::Rgb(0, 0, 0), 0.5)));
-
-        let resolved = tinted.resolve_color_transforms();
-        assert_eq!(resolved.fg, p(Color::Rgb(120, 120, 120)));
-        assert_eq!(resolved.bg, p(Color::Rgb(100, 20, 20)));
-    }
-
-    #[test]
-    fn elevate_transform_matches_the_absolute_elevate_step() {
-        // The point of the variant: a hover lift expressed as a transform has to land on exactly
-        // the color an absolute `Color::elevate` produces, so the same surface reached either way
-        // reads as one thing. `Lighten` cannot do that - it washes the surface cast out.
-        let surface = Color::Rgb(6, 14, 19);
-
-        assert_eq!(
-            ColorTransform::elevate(0.08).apply(surface),
-            surface.elevate_by(0.08),
-        );
-        assert_ne!(
-            ColorTransform::elevate(0.08).apply(surface),
-            ColorTransform::lighten(0.08).apply(surface),
-        );
-    }
-
-    #[test]
-    fn elevate_transform_reverses_direction_on_a_light_surface() {
-        let light = Color::Rgb(245, 245, 245);
-        let lifted = ColorTransform::elevate(0.08).apply(light);
-
-        assert!(
-            lifted.luminance() < light.luminance(),
-            "elevating a light surface dims it, got {lifted:?}",
-        );
-    }
-
-    #[test]
-    fn tint_by_mirrors_dim_by_so_neither_hook_is_silent_on_a_widget() {
-        // The two share a shape: transform this style's colors *and* leave a hook for backdrop
-        // paths. Keeping them aligned is what stops one of them being a no-op in the common case.
-        let dimmed = Style::new().fg(Color::Rgb(200, 200, 200)).dim_by(0.5);
-        let tinted = Style::new()
-            .fg(Color::Rgb(200, 200, 200))
-            .tint_by(Color::Black, 0.5);
-
-        assert!(dimmed.fg_transform.is_some() && dimmed.dim_amount.is_some());
-        assert!(tinted.fg_transform.is_some() && tinted.tint.is_some());
-    }
-
-    #[test]
-    fn resolved_style_channels_extract_opaque_and_alpha_colors() {
-        let style = Style::new()
-            .fg(Paint::rgba(10, 20, 30, 128))
-            .bg(Color::Backdrop);
-
-        assert_eq!(style.resolved_fg(), Some(Color::Rgb(10, 20, 30)));
-        assert_eq!(style.resolved_bg(), Some(Color::Backdrop));
-        assert_eq!(Style::default().resolved_fg(), None);
-        assert_eq!(Style::default().resolved_bg(), None);
-    }
-
-    #[test]
-    fn concretize_backdrop_resolves_all_sentinels_and_preserves_colors() {
-        let fallback = Color::Rgb(10, 20, 30);
-
-        for backdrop in [Color::Reset, Color::Backdrop, Color::Transparent] {
-            let mut theme = Theme::default();
-            theme.surface.backdrop = backdrop;
-            assert_eq!(theme.concretize_backdrop(Some(fallback)), fallback);
-        }
-
-        let mut theme = Theme::default();
-        theme.surface.backdrop = Color::Blue;
-        assert_eq!(theme.concretize_backdrop(Some(fallback)), Color::Blue);
-    }
-
-    #[test]
-    fn scrim_dims_light_backdrops_and_keeps_dark_ones() {
-        let light = Theme::custom(
-            Color::Rgb(40, 40, 40),
-            Color::Rgb(240, 240, 240),
-            Color::Blue,
-        );
-        let scrim = light.scrim(None);
-        assert!(scrim.is_dark(), "{scrim:?} should dim a light backdrop");
-
-        let dark = Theme::custom(
-            Color::Rgb(220, 220, 220),
-            Color::Rgb(20, 20, 30),
-            Color::Blue,
-        );
-        assert_eq!(dark.scrim(None), Color::Rgb(20, 20, 30));
-
-        let mut following = dark.clone();
-        following.surface.backdrop = Color::Backdrop;
-        assert_eq!(
-            following.scrim(Some(Color::Rgb(10, 10, 10))),
-            Color::Rgb(10, 10, 10)
-        );
-        assert!(following.scrim(Some(Color::Rgb(250, 250, 250))).is_dark());
-    }
-
-    #[test]
-    fn concretize_backdrop_uses_reset_without_primary_background() {
-        let mut theme = Theme::default();
-        theme.surface.backdrop = Color::Backdrop;
-        theme.surface.panel = Color::Reset;
-
-        assert_eq!(theme.concretize_backdrop(None), Color::Reset);
-    }
-
-    #[derive(Clone, Debug, PartialEq)]
-    struct BrandTheme {
-        accent_badge: Color,
-    }
-
-    #[test]
-    fn drag_drop_roles_initially_resolve_to_hover() {
-        let theme = Theme::default().hover(Style::new().fg(Color::White).bg(Color::Blue));
-
-        assert_eq!(theme.role(ThemeRole::DragSource), theme.hover);
-        assert_eq!(theme.role(ThemeRole::DropTarget), theme.hover);
-        assert_eq!(theme.role(ThemeRole::DropTargetActive), theme.hover);
-    }
-
-    #[test]
-    fn text_selection_role_is_distinct_from_item_selection() {
-        let theme = Theme::default()
-            .selection(Style::new().fg(Color::Red))
-            .text_selection(Style::new().fg(Color::Blue));
-
-        assert_eq!(theme.role(ThemeRole::Selection), theme.selection);
-        assert_eq!(theme.role(ThemeRole::TextSelection), theme.text_selection);
-        assert_ne!(
-            theme.role(ThemeRole::Selection),
-            theme.role(ThemeRole::TextSelection)
-        );
-    }
-
-    #[test]
-    fn focus_decoration_does_not_change_unfocused_selection() {
-        let selection = Style::new().fg(Color::Yellow).bg(Color::Blue);
-        let theme = Theme::default()
-            .selection(selection)
-            .focus(Style::new().fg(Color::Green))
-            .focus_decoration(false);
-
-        assert!(theme.role(ThemeRole::Focus).is_empty());
-        assert_eq!(theme.role(ThemeRole::UnfocusedSelection), selection);
-    }
-
-    #[test]
-    fn theme_palette_derives_distinct_selection_colors() {
-        let theme = ThemePalette::new(Color::White, Color::Black, Color::Blue)
-            .selection(Color::Green)
-            .text_selection(Color::Magenta)
-            .into_theme();
-
-        assert_eq!(theme.selection.fg, p(Color::Green));
-        assert_eq!(theme.text_selection.fg, p(Color::Magenta));
-    }
-
-    #[test]
-    fn theme_palette_derives_and_overrides_caret_defaults() {
-        let theme = ThemePalette::new(Color::White, Color::Black, Color::Blue).into_theme();
-
-        assert_eq!(theme.caret.shape, CaretShape::Block);
-        assert_eq!(theme.caret.color, Some(Color::Blue));
-
-        let themed = ThemePalette::new(Color::White, Color::Black, Color::Blue)
-            .caret_shape(CaretShape::Underline)
-            .caret_color(Color::Magenta)
-            .into_theme();
-
-        assert_eq!(themed.caret.shape, CaretShape::Underline);
-        assert_eq!(themed.caret.color, Some(Color::Magenta));
-    }
-
-    #[test]
-    fn from_host_colors_uses_host_palette() {
-        let mut ansi = std::array::from_fn(|i| Color::rgb(i as u8, i as u8, i as u8));
-        ansi[1] = Color::rgb(210, 30, 40);
-        ansi[2] = Color::rgb(30, 210, 40);
-        ansi[3] = Color::rgb(210, 180, 40);
-        ansi[4] = Color::rgb(30, 80, 210);
-        let colors = HostTerminalColors {
-            fg: Color::rgb(230, 231, 232),
-            bg: Color::rgb(10, 11, 12),
-            ansi,
-            ansi_reported: HostTerminalColors::ALL_ANSI_REPORTED,
-            cursor: None,
-        };
-
-        let theme = Theme::from_host_colors(colors);
-
-        assert_eq!(theme.primary.fg, p(colors.fg));
-        assert_eq!(theme.primary.bg, p(colors.bg));
-        assert_eq!(theme.accent.fg, p(colors.ansi[4]));
-        assert_eq!(theme.status.success, colors.ansi[2]);
-        assert_eq!(theme.status.warning, colors.ansi[3]);
-        assert_eq!(theme.status.error, colors.ansi[1]);
-        assert_eq!(theme.status.info, colors.ansi[4]);
-    }
-
-    #[test]
-    fn transform_fg_dims_inherited_color() {
-        let base = Style::new().fg(Color::rgb(100, 120, 140));
-        let overlay = Style::new().transform_fg(ColorTransform::dim(0.5));
-
-        assert_eq!(
-            base.patch(overlay).resolve_color_transforms().fg,
-            p(Color::rgb(50, 60, 70))
-        );
-    }
-
-    #[test]
-    fn lower_fg_transform_does_not_affect_overlay_color() {
-        let base = Style::new()
-            .fg(Color::rgb(100, 120, 140))
-            .transform_fg(ColorTransform::dim(0.5));
-        let overlay = Style::new().fg(Color::rgb(10, 20, 30));
-
-        assert_eq!(
-            base.patch(overlay).resolve_color_transforms().fg,
-            p(Color::rgb(10, 20, 30))
-        );
-    }
-
-    #[test]
-    fn patch_transparent_fg_preserves_base() {
-        let base = Style::new().fg(Color::rgb(10, 20, 30));
-        let overlay = Style::new().fg(Color::Transparent);
-        assert_eq!(
-            base.patch(overlay).resolve_color_transforms().fg,
-            p(Color::rgb(10, 20, 30))
-        );
-    }
-
-    #[test]
-    fn patch_transparent_bg_preserves_base() {
-        let base = Style::new().bg(Color::rgb(40, 50, 60));
-        let overlay = Style::new().bg(Color::Transparent);
-        assert_eq!(
-            base.patch(overlay).resolve_color_transforms().bg,
-            p(Color::rgb(40, 50, 60))
-        );
-    }
-
-    #[test]
-    fn patch_alpha_zero_bg_is_not_transparent_sentinel() {
-        let base = Style::new().bg(Color::rgb(40, 50, 60));
-        let overlay = Style::new().bg_alpha(Color::Red, 0.0);
-        assert_eq!(
-            base.patch(overlay).resolve_color_transforms().bg,
-            Some(Paint::Alpha {
-                color: Color::Red,
-                alpha: 0,
-            })
-        );
-    }
-
-    #[test]
-    fn color_transform_apply_paint_preserves_alpha() {
-        let paint = Paint::Alpha {
-            color: Color::rgb(100, 120, 140),
-            alpha: 128,
-        };
-
-        assert_eq!(
-            ColorTransform::dim(0.5).apply_paint(paint),
-            Paint::Alpha {
-                color: Color::rgb(50, 60, 70),
-                alpha: 128,
-            }
-        );
-    }
-
-    #[test]
-    fn patch_transparent_underline_color_preserves_base() {
-        let base = Style::new().underline_color(Color::Red);
-        let overlay = Style::new().underline_color(Color::Transparent);
-        let patched = base.patch(overlay);
-        assert_eq!(patched.underline_color, p(Color::Red));
-    }
-
-    /// The reason `elevate_by` exists next to `lighten_by`: on a light surface a lighten pushes
-    /// toward white and loses contrast, while an elevate moves away from the background. A hover
-    /// or focus layer built on `lighten_by` is therefore wrong on light themes.
-    #[test]
-    fn style_elevate_by_moves_away_from_the_surface_on_both_polarities() {
-        let dark = Color::rgb(20, 22, 30);
-        let light = Color::rgb(235, 235, 240);
-
-        let dark_lifted = Style::new()
-            .bg(dark)
-            .elevate_by(0.08)
-            .resolve_color_transforms()
-            .bg;
-        let light_lifted = Style::new()
-            .bg(light)
-            .elevate_by(0.08)
-            .resolve_color_transforms()
-            .bg;
-
-        assert_eq!(dark_lifted, p(ColorTransform::elevate(0.08).apply(dark)));
-        assert_eq!(light_lifted, p(ColorTransform::elevate(0.08).apply(light)));
-
-        let lighter = |paint: Option<Paint>, base: Color| match paint {
-            Some(Paint::Solid(color)) => color.luminance() > base.luminance(),
-            other => panic!("expected a solid color, got {other:?}"),
-        };
-        assert!(lighter(dark_lifted, dark), "a dark surface must lift");
-        assert!(!lighter(light_lifted, light), "a light surface must darken");
-    }
-
-    /// `elevate_by` is a transform, so a state layer composes with whatever color the base already
-    /// carries instead of replacing it — the property an explicit `bg(..)` hover style cannot have.
-    #[test]
-    fn style_elevate_by_lifts_the_base_color_rather_than_replacing_it() {
-        let marked = Color::rgb(120, 40, 45);
-        let plain = Color::rgb(30, 32, 40);
-        let hover = Style::new().elevate_by(0.08);
-
-        let marked_hovered = Style::new()
-            .bg(marked)
-            .patch(hover)
-            .resolve_color_transforms()
-            .bg;
-        let plain_hovered = Style::new()
-            .bg(plain)
-            .patch(hover)
-            .resolve_color_transforms()
-            .bg;
-
-        assert_ne!(
-            marked_hovered,
-            p(marked),
-            "hover did not lift the base color"
-        );
-        assert_ne!(
-            marked_hovered, plain_hovered,
-            "hovering a marked surface collapsed it onto the plain hover color"
-        );
-    }
-
-    #[test]
-    fn builder_order_does_not_change_transform_result() {
-        let a = Style::new()
-            .transform_fg(ColorTransform::dim(0.5))
-            .fg(Color::rgb(100, 120, 140));
-        let b = Style::new()
-            .fg(Color::rgb(100, 120, 140))
-            .transform_fg(ColorTransform::dim(0.5));
-
-        assert_eq!(a.resolve_color_transforms(), b.resolve_color_transforms());
-        assert_eq!(a.resolve_color_transforms().fg, p(Color::rgb(50, 60, 70)));
-    }
-
-    #[test]
-    fn transform_chain_applies_in_patch_order() {
-        let style = Style::new()
-            .fg(Color::rgb(100, 120, 140))
-            .patch(Style::new().transform_fg(ColorTransform::dim(0.5)))
-            .patch(Style::new().transform_fg(ColorTransform::lighten(0.5)))
-            .resolve_color_transforms();
-
-        assert_eq!(style.fg, p(Color::rgb(153, 158, 163)));
-    }
-
-    #[test]
-    fn state_cascade_stacks_bg_transforms_on_resolved_color() {
-        // Models base.patch(hover).patch(focus) where hover and focus only
-        // carry transforms - each must compose on the previous resolved bg,
-        // not independently against the original base.
-        let style = Style::new()
-            .bg(Color::rgb(100, 100, 100))
-            .patch(Style::new().transform_bg(ColorTransform::dim(0.5)))
-            .patch(Style::new().transform_bg(ColorTransform::dim(0.5)))
-            .resolve_color_transforms();
-
-        assert_eq!(style.bg, p(Color::rgb(25, 25, 25)));
-    }
-
-    #[test]
-    fn opacity_turns_foreground_into_alpha_paint() {
-        let style = Style::new()
-            .fg(Color::rgb(245, 167, 66))
-            .bg(Color::rgb(255, 255, 255))
-            .transform_fg(ColorTransform::opacity(0.6))
-            .resolve_color_transforms();
-
-        assert_eq!(
-            style.fg,
-            Some(Paint::Alpha {
-                color: Color::rgb(245, 167, 66),
-                alpha: 153,
-            })
-        );
-    }
-
-    #[test]
-    fn opacity_builder_order_is_independent_when_background_arrives_later() {
-        let a = Style::new()
-            .transform_fg(ColorTransform::opacity(0.6))
-            .fg(Color::rgb(245, 167, 66))
-            .bg(Color::rgb(255, 255, 255));
-        let b = Style::new()
-            .fg(Color::rgb(245, 167, 66))
-            .bg(Color::rgb(255, 255, 255))
-            .transform_fg(ColorTransform::opacity(0.6));
-
-        assert_eq!(a.resolve_color_transforms(), b.resolve_color_transforms());
-    }
-
-    #[test]
-    fn opacity_toward_uses_fixed_target_not_backdrop() {
-        let c = Color::rgb(0, 100, 200);
-        let target = Color::rgb(200, 10, 30);
-        assert_eq!(
-            ColorTransform::OpacityToward {
-                factor: 1.0.into(),
-                target,
-            }
-            .apply_with_backdrop(c, Some(Color::White)),
-            c
-        );
-        assert_eq!(
-            ColorTransform::OpacityToward {
-                factor: 0.0.into(),
-                target,
-            }
-            .apply_with_backdrop(c, Some(Color::White)),
-            target
-        );
-    }
-
-    #[test]
-    fn patch_prefers_overlay_contrast_policy() {
-        let base = Style::new().contrast_policy(ContrastPolicy::Wcag);
-        let overlay = Style::new().contrast_policy(ContrastPolicy::Off);
-
-        assert_eq!(
-            base.patch(overlay).contrast_policy,
-            Some(ContrastPolicy::Off)
-        );
-    }
-
-    #[test]
-    fn theme_extensions_roundtrip_and_affect_equality() {
-        let a = Theme::default().with_extension(BrandTheme {
-            accent_badge: Color::rgb(1, 2, 3),
-        });
-        let b = Theme::default().with_extension(BrandTheme {
-            accent_badge: Color::rgb(1, 2, 3),
-        });
-        let c = Theme::default().with_extension(BrandTheme {
-            accent_badge: Color::rgb(9, 8, 7),
-        });
-
-        assert_eq!(a.extension::<BrandTheme>(), b.extension::<BrandTheme>());
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-    }
-}
-
 /// Visual shape of the caret/cursor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CaretShape {
@@ -3098,5 +2606,497 @@ impl Default for Theme {
         };
 
         theme
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CaretShape, ColorTransform, Style, Theme, ThemePalette, ThemeRole};
+    use crate::app::ContrastPolicy;
+    use crate::style::{Color, HostTerminalColors, Paint};
+
+    fn p(color: Color) -> Option<Paint> {
+        Some(Paint::Solid(color))
+    }
+
+    #[test]
+    fn tint_by_transforms_this_styles_own_colors_as_well_as_the_backdrop_hook() {
+        // Regression: `tint_by` used to set only the compositor hook, which nothing outside a
+        // backdrop path reads. On an ordinary widget style it therefore did nothing at all, with
+        // no error - the caller just got an untinted widget.
+        let tinted = Style::new()
+            .fg(Color::Rgb(240, 240, 240))
+            .bg(Color::Rgb(200, 40, 40))
+            .tint_by(Color::Rgb(0, 0, 0), 0.5);
+
+        assert_eq!(
+            tinted.fg_transform,
+            Some(ColorTransform::tint(Color::Rgb(0, 0, 0), 0.5)),
+        );
+        assert_eq!(
+            tinted.bg_transform,
+            Some(ColorTransform::tint(Color::Rgb(0, 0, 0), 0.5)),
+        );
+        assert_eq!(tinted.tint, Some((Color::Rgb(0, 0, 0), 0.5)));
+
+        let resolved = tinted.resolve_color_transforms();
+        assert_eq!(resolved.fg, p(Color::Rgb(120, 120, 120)));
+        assert_eq!(resolved.bg, p(Color::Rgb(100, 20, 20)));
+    }
+
+    #[test]
+    fn elevate_transform_matches_the_absolute_elevate_step() {
+        // The point of the variant: a hover lift expressed as a transform has to land on exactly
+        // the color an absolute `Color::elevate` produces, so the same surface reached either way
+        // reads as one thing. `Lighten` cannot do that - it washes the surface cast out.
+        let surface = Color::Rgb(6, 14, 19);
+
+        assert_eq!(
+            ColorTransform::elevate(0.08).apply(surface),
+            surface.elevate_by(0.08),
+        );
+        assert_ne!(
+            ColorTransform::elevate(0.08).apply(surface),
+            ColorTransform::lighten(0.08).apply(surface),
+        );
+    }
+
+    #[test]
+    fn elevate_transform_reverses_direction_on_a_light_surface() {
+        let light = Color::Rgb(245, 245, 245);
+        let lifted = ColorTransform::elevate(0.08).apply(light);
+
+        assert!(
+            lifted.luminance() < light.luminance(),
+            "elevating a light surface dims it, got {lifted:?}",
+        );
+    }
+
+    #[test]
+    fn tint_by_mirrors_dim_by_so_neither_hook_is_silent_on_a_widget() {
+        // The two share a shape: transform this style's colors *and* leave a hook for backdrop
+        // paths. Keeping them aligned is what stops one of them being a no-op in the common case.
+        let dimmed = Style::new().fg(Color::Rgb(200, 200, 200)).dim_by(0.5);
+        let tinted = Style::new()
+            .fg(Color::Rgb(200, 200, 200))
+            .tint_by(Color::Black, 0.5);
+
+        assert!(dimmed.fg_transform.is_some() && dimmed.dim_amount.is_some());
+        assert!(tinted.fg_transform.is_some() && tinted.tint.is_some());
+    }
+
+    #[test]
+    fn resolved_style_channels_extract_opaque_and_alpha_colors() {
+        let style = Style::new()
+            .fg(Paint::rgba(10, 20, 30, 128))
+            .bg(Color::Backdrop);
+
+        assert_eq!(style.resolved_fg(), Some(Color::Rgb(10, 20, 30)));
+        assert_eq!(style.resolved_bg(), Some(Color::Backdrop));
+        assert_eq!(Style::default().resolved_fg(), None);
+        assert_eq!(Style::default().resolved_bg(), None);
+    }
+
+    #[test]
+    fn concretize_backdrop_resolves_all_sentinels_and_preserves_colors() {
+        let fallback = Color::Rgb(10, 20, 30);
+
+        for backdrop in [Color::Reset, Color::Backdrop, Color::Transparent] {
+            let mut theme = Theme::default();
+            theme.surface.backdrop = backdrop;
+            assert_eq!(theme.concretize_backdrop(Some(fallback)), fallback);
+        }
+
+        let mut theme = Theme::default();
+        theme.surface.backdrop = Color::Blue;
+        assert_eq!(theme.concretize_backdrop(Some(fallback)), Color::Blue);
+    }
+
+    #[test]
+    fn scrim_dims_light_backdrops_and_keeps_dark_ones() {
+        let light = Theme::custom(
+            Color::Rgb(40, 40, 40),
+            Color::Rgb(240, 240, 240),
+            Color::Blue,
+        );
+        let scrim = light.scrim(None);
+        assert!(scrim.is_dark(), "{scrim:?} should dim a light backdrop");
+
+        let dark = Theme::custom(
+            Color::Rgb(220, 220, 220),
+            Color::Rgb(20, 20, 30),
+            Color::Blue,
+        );
+        assert_eq!(dark.scrim(None), Color::Rgb(20, 20, 30));
+
+        let mut following = dark.clone();
+        following.surface.backdrop = Color::Backdrop;
+        assert_eq!(
+            following.scrim(Some(Color::Rgb(10, 10, 10))),
+            Color::Rgb(10, 10, 10)
+        );
+        assert!(following.scrim(Some(Color::Rgb(250, 250, 250))).is_dark());
+    }
+
+    #[test]
+    fn concretize_backdrop_uses_reset_without_primary_background() {
+        let mut theme = Theme::default();
+        theme.surface.backdrop = Color::Backdrop;
+        theme.surface.panel = Color::Reset;
+
+        assert_eq!(theme.concretize_backdrop(None), Color::Reset);
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct BrandTheme {
+        accent_badge: Color,
+    }
+
+    #[test]
+    fn drag_drop_roles_initially_resolve_to_hover() {
+        let theme = Theme::default().hover(Style::new().fg(Color::White).bg(Color::Blue));
+
+        assert_eq!(theme.role(ThemeRole::DragSource), theme.hover);
+        assert_eq!(theme.role(ThemeRole::DropTarget), theme.hover);
+        assert_eq!(theme.role(ThemeRole::DropTargetActive), theme.hover);
+    }
+
+    #[test]
+    fn text_selection_role_is_distinct_from_item_selection() {
+        let theme = Theme::default()
+            .selection(Style::new().fg(Color::Red))
+            .text_selection(Style::new().fg(Color::Blue));
+
+        assert_eq!(theme.role(ThemeRole::Selection), theme.selection);
+        assert_eq!(theme.role(ThemeRole::TextSelection), theme.text_selection);
+        assert_ne!(
+            theme.role(ThemeRole::Selection),
+            theme.role(ThemeRole::TextSelection)
+        );
+    }
+
+    #[test]
+    fn focus_decoration_does_not_change_unfocused_selection() {
+        let selection = Style::new().fg(Color::Yellow).bg(Color::Blue);
+        let theme = Theme::default()
+            .selection(selection)
+            .focus(Style::new().fg(Color::Green))
+            .focus_decoration(false);
+
+        assert!(theme.role(ThemeRole::Focus).is_empty());
+        assert_eq!(theme.role(ThemeRole::UnfocusedSelection), selection);
+    }
+
+    #[test]
+    fn theme_palette_derives_distinct_selection_colors() {
+        let theme = ThemePalette::new(Color::White, Color::Black, Color::Blue)
+            .selection(Color::Green)
+            .text_selection(Color::Magenta)
+            .into_theme();
+
+        assert_eq!(theme.selection.fg, p(Color::Green));
+        assert_eq!(theme.text_selection.fg, p(Color::Magenta));
+    }
+
+    #[test]
+    fn theme_palette_derives_and_overrides_caret_defaults() {
+        let theme = ThemePalette::new(Color::White, Color::Black, Color::Blue).into_theme();
+
+        assert_eq!(theme.caret.shape, CaretShape::Block);
+        assert_eq!(theme.caret.color, Some(Color::Blue));
+
+        let themed = ThemePalette::new(Color::White, Color::Black, Color::Blue)
+            .caret_shape(CaretShape::Underline)
+            .caret_color(Color::Magenta)
+            .into_theme();
+
+        assert_eq!(themed.caret.shape, CaretShape::Underline);
+        assert_eq!(themed.caret.color, Some(Color::Magenta));
+    }
+
+    #[test]
+    fn from_host_colors_uses_host_palette() {
+        let mut ansi = std::array::from_fn(|i| Color::rgb(i as u8, i as u8, i as u8));
+        ansi[1] = Color::rgb(210, 30, 40);
+        ansi[2] = Color::rgb(30, 210, 40);
+        ansi[3] = Color::rgb(210, 180, 40);
+        ansi[4] = Color::rgb(30, 80, 210);
+        let colors = HostTerminalColors {
+            fg: Color::rgb(230, 231, 232),
+            bg: Color::rgb(10, 11, 12),
+            ansi,
+            ansi_reported: HostTerminalColors::ALL_ANSI_REPORTED,
+            cursor: None,
+        };
+
+        let theme = Theme::from_host_colors(colors);
+
+        assert_eq!(theme.primary.fg, p(colors.fg));
+        assert_eq!(theme.primary.bg, p(colors.bg));
+        assert_eq!(theme.accent.fg, p(colors.ansi[4]));
+        assert_eq!(theme.status.success, colors.ansi[2]);
+        assert_eq!(theme.status.warning, colors.ansi[3]);
+        assert_eq!(theme.status.error, colors.ansi[1]);
+        assert_eq!(theme.status.info, colors.ansi[4]);
+    }
+
+    #[test]
+    fn transform_fg_dims_inherited_color() {
+        let base = Style::new().fg(Color::rgb(100, 120, 140));
+        let overlay = Style::new().transform_fg(ColorTransform::dim(0.5));
+
+        assert_eq!(
+            base.patch(overlay).resolve_color_transforms().fg,
+            p(Color::rgb(50, 60, 70))
+        );
+    }
+
+    #[test]
+    fn lower_fg_transform_does_not_affect_overlay_color() {
+        let base = Style::new()
+            .fg(Color::rgb(100, 120, 140))
+            .transform_fg(ColorTransform::dim(0.5));
+        let overlay = Style::new().fg(Color::rgb(10, 20, 30));
+
+        assert_eq!(
+            base.patch(overlay).resolve_color_transforms().fg,
+            p(Color::rgb(10, 20, 30))
+        );
+    }
+
+    #[test]
+    fn patch_transparent_fg_preserves_base() {
+        let base = Style::new().fg(Color::rgb(10, 20, 30));
+        let overlay = Style::new().fg(Color::Transparent);
+        assert_eq!(
+            base.patch(overlay).resolve_color_transforms().fg,
+            p(Color::rgb(10, 20, 30))
+        );
+    }
+
+    #[test]
+    fn patch_transparent_bg_preserves_base() {
+        let base = Style::new().bg(Color::rgb(40, 50, 60));
+        let overlay = Style::new().bg(Color::Transparent);
+        assert_eq!(
+            base.patch(overlay).resolve_color_transforms().bg,
+            p(Color::rgb(40, 50, 60))
+        );
+    }
+
+    #[test]
+    fn patch_alpha_zero_bg_is_not_transparent_sentinel() {
+        let base = Style::new().bg(Color::rgb(40, 50, 60));
+        let overlay = Style::new().bg_alpha(Color::Red, 0.0);
+        assert_eq!(
+            base.patch(overlay).resolve_color_transforms().bg,
+            Some(Paint::Alpha {
+                color: Color::Red,
+                alpha: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn color_transform_apply_paint_preserves_alpha() {
+        let paint = Paint::Alpha {
+            color: Color::rgb(100, 120, 140),
+            alpha: 128,
+        };
+
+        assert_eq!(
+            ColorTransform::dim(0.5).apply_paint(paint),
+            Paint::Alpha {
+                color: Color::rgb(50, 60, 70),
+                alpha: 128,
+            }
+        );
+    }
+
+    #[test]
+    fn patch_transparent_underline_color_preserves_base() {
+        let base = Style::new().underline_color(Color::Red);
+        let overlay = Style::new().underline_color(Color::Transparent);
+        let patched = base.patch(overlay);
+        assert_eq!(patched.underline_color, p(Color::Red));
+    }
+
+    /// The reason `elevate_by` exists next to `lighten_by`: on a light surface a lighten pushes
+    /// toward white and loses contrast, while an elevate moves away from the background. A hover
+    /// or focus layer built on `lighten_by` is therefore wrong on light themes.
+    #[test]
+    fn style_elevate_by_moves_away_from_the_surface_on_both_polarities() {
+        let dark = Color::rgb(20, 22, 30);
+        let light = Color::rgb(235, 235, 240);
+
+        let dark_lifted = Style::new()
+            .bg(dark)
+            .elevate_by(0.08)
+            .resolve_color_transforms()
+            .bg;
+        let light_lifted = Style::new()
+            .bg(light)
+            .elevate_by(0.08)
+            .resolve_color_transforms()
+            .bg;
+
+        assert_eq!(dark_lifted, p(ColorTransform::elevate(0.08).apply(dark)));
+        assert_eq!(light_lifted, p(ColorTransform::elevate(0.08).apply(light)));
+
+        let lighter = |paint: Option<Paint>, base: Color| match paint {
+            Some(Paint::Solid(color)) => color.luminance() > base.luminance(),
+            other => panic!("expected a solid color, got {other:?}"),
+        };
+        assert!(lighter(dark_lifted, dark), "a dark surface must lift");
+        assert!(!lighter(light_lifted, light), "a light surface must darken");
+    }
+
+    /// `elevate_by` is a transform, so a state layer composes with whatever color the base already
+    /// carries instead of replacing it — the property an explicit `bg(..)` hover style cannot have.
+    #[test]
+    fn style_elevate_by_lifts_the_base_color_rather_than_replacing_it() {
+        let marked = Color::rgb(120, 40, 45);
+        let plain = Color::rgb(30, 32, 40);
+        let hover = Style::new().elevate_by(0.08);
+
+        let marked_hovered = Style::new()
+            .bg(marked)
+            .patch(hover)
+            .resolve_color_transforms()
+            .bg;
+        let plain_hovered = Style::new()
+            .bg(plain)
+            .patch(hover)
+            .resolve_color_transforms()
+            .bg;
+
+        assert_ne!(
+            marked_hovered,
+            p(marked),
+            "hover did not lift the base color"
+        );
+        assert_ne!(
+            marked_hovered, plain_hovered,
+            "hovering a marked surface collapsed it onto the plain hover color"
+        );
+    }
+
+    #[test]
+    fn builder_order_does_not_change_transform_result() {
+        let a = Style::new()
+            .transform_fg(ColorTransform::dim(0.5))
+            .fg(Color::rgb(100, 120, 140));
+        let b = Style::new()
+            .fg(Color::rgb(100, 120, 140))
+            .transform_fg(ColorTransform::dim(0.5));
+
+        assert_eq!(a.resolve_color_transforms(), b.resolve_color_transforms());
+        assert_eq!(a.resolve_color_transforms().fg, p(Color::rgb(50, 60, 70)));
+    }
+
+    #[test]
+    fn transform_chain_applies_in_patch_order() {
+        let style = Style::new()
+            .fg(Color::rgb(100, 120, 140))
+            .patch(Style::new().transform_fg(ColorTransform::dim(0.5)))
+            .patch(Style::new().transform_fg(ColorTransform::lighten(0.5)))
+            .resolve_color_transforms();
+
+        assert_eq!(style.fg, p(Color::rgb(153, 158, 163)));
+    }
+
+    #[test]
+    fn state_cascade_stacks_bg_transforms_on_resolved_color() {
+        // Models base.patch(hover).patch(focus) where hover and focus only
+        // carry transforms - each must compose on the previous resolved bg,
+        // not independently against the original base.
+        let style = Style::new()
+            .bg(Color::rgb(100, 100, 100))
+            .patch(Style::new().transform_bg(ColorTransform::dim(0.5)))
+            .patch(Style::new().transform_bg(ColorTransform::dim(0.5)))
+            .resolve_color_transforms();
+
+        assert_eq!(style.bg, p(Color::rgb(25, 25, 25)));
+    }
+
+    #[test]
+    fn opacity_turns_foreground_into_alpha_paint() {
+        let style = Style::new()
+            .fg(Color::rgb(245, 167, 66))
+            .bg(Color::rgb(255, 255, 255))
+            .transform_fg(ColorTransform::opacity(0.6))
+            .resolve_color_transforms();
+
+        assert_eq!(
+            style.fg,
+            Some(Paint::Alpha {
+                color: Color::rgb(245, 167, 66),
+                alpha: 153,
+            })
+        );
+    }
+
+    #[test]
+    fn opacity_builder_order_is_independent_when_background_arrives_later() {
+        let a = Style::new()
+            .transform_fg(ColorTransform::opacity(0.6))
+            .fg(Color::rgb(245, 167, 66))
+            .bg(Color::rgb(255, 255, 255));
+        let b = Style::new()
+            .fg(Color::rgb(245, 167, 66))
+            .bg(Color::rgb(255, 255, 255))
+            .transform_fg(ColorTransform::opacity(0.6));
+
+        assert_eq!(a.resolve_color_transforms(), b.resolve_color_transforms());
+    }
+
+    #[test]
+    fn opacity_toward_uses_fixed_target_not_backdrop() {
+        let c = Color::rgb(0, 100, 200);
+        let target = Color::rgb(200, 10, 30);
+        assert_eq!(
+            ColorTransform::OpacityToward {
+                factor: 1.0.into(),
+                target,
+            }
+            .apply_with_backdrop(c, Some(Color::White)),
+            c
+        );
+        assert_eq!(
+            ColorTransform::OpacityToward {
+                factor: 0.0.into(),
+                target,
+            }
+            .apply_with_backdrop(c, Some(Color::White)),
+            target
+        );
+    }
+
+    #[test]
+    fn patch_prefers_overlay_contrast_policy() {
+        let base = Style::new().contrast_policy(ContrastPolicy::Wcag);
+        let overlay = Style::new().contrast_policy(ContrastPolicy::Off);
+
+        assert_eq!(
+            base.patch(overlay).contrast_policy,
+            Some(ContrastPolicy::Off)
+        );
+    }
+
+    #[test]
+    fn theme_extensions_roundtrip_and_affect_equality() {
+        let a = Theme::default().with_extension(BrandTheme {
+            accent_badge: Color::rgb(1, 2, 3),
+        });
+        let b = Theme::default().with_extension(BrandTheme {
+            accent_badge: Color::rgb(1, 2, 3),
+        });
+        let c = Theme::default().with_extension(BrandTheme {
+            accent_badge: Color::rgb(9, 8, 7),
+        });
+
+        assert_eq!(a.extension::<BrandTheme>(), b.extension::<BrandTheme>());
+        assert_eq!(a, b);
+        assert_ne!(a, c);
     }
 }
