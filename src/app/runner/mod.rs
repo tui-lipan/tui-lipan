@@ -58,6 +58,8 @@ mod animation_ticker;
 mod control;
 #[cfg(any(unix, all(test, not(target_arch = "wasm32"))))]
 mod control_commands;
+#[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+mod dev_reload;
 mod drag;
 pub(crate) mod events;
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,6 +92,8 @@ mod off_screen;
 mod overlay;
 mod pass;
 mod pointer_burst;
+#[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+mod reload_interaction;
 mod render_service;
 pub(crate) mod scroll_input;
 mod scroll_optimize;

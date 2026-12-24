@@ -24,6 +24,8 @@ instance (`self`). Use `type State = ()` when the component needs no local UI st
 | Method | Required | Signature | Purpose |
 |--------|----------|-----------|---------|
 | `create_state` | Yes | `(&self, &Props) -> State` | Initialize state from properties |
+| `save_reload_state` | No | `(&self, &Context<Self>) -> Option<Vec<u8>>` | Save selected data for [development reload](#development-reload) |
+| `restore_reload_state` | No | `(&mut self, &mut Context<Self>, &[u8]) -> bool` | Accept saved data before `init` |
 | `memo_key` | No | `(&self, &Props, &Context<Self>) -> Option<u64>` | Opt into retained subtree reuse |
 | `view` | Yes | `(&self, &Context<Self>) -> Element` | Return UI tree |
 | `update` | Yes | `(&mut self, Msg, &mut Context<Self>) -> Update` | Handle messages |
@@ -69,6 +71,49 @@ Some hosts clear a Shift+drag text selection when a reported Shift release looks
 picker. A lone Shift press then pauses reporting until Shift is released, the next key, or a mouse
 event without Shift. Modifiers pressed after Shift are not reported during the pause, so keep the
 default `true` while recording shortcuts.
+
+## Development reload
+
+When `lipan dev` replaces a native app built with `dev-reload`, each component can
+choose which data to carry across. Both hooks are available in every build, so
+the same component also compiles without the feature. By default it saves nothing.
+
+For example, a component with three tabs can save the active tab and a format
+version. Place these methods in its `Component` implementation.
+
+```rust
+fn save_reload_state(&self, ctx: &Context<Self>) -> Option<Vec<u8>> {
+    Some(vec![1, ctx.state.active_tab])
+}
+
+fn restore_reload_state(&mut self, ctx: &mut Context<Self>, bytes: &[u8]) -> bool {
+    let [1, tab @ 0..=2] = bytes else {
+        return false;
+    };
+    ctx.state.active_tab = *tab;
+    true
+}
+```
+
+The replacement process creates fresh state, offers matching bytes to
+`restore_reload_state`, then calls `init` and builds the first view. On rejection
+(`false`), it calls `create_state` again with the current props before `init`.
+Validate the data before touching external resources. Reconnect services and
+start commands in `init` without overwriting restored values. Commands, handles
+and queued messages stay with the old process.
+
+The root must have the same Rust type name. A nested component also needs a
+matching type name and a stable identity on the first render.
+
+- Give movable components a unique [`component_state_key`](#component-state-keys).
+  This works even if a layout edit changes their parents.
+- An ordinary `.key(...)` survives sibling reordering within the same container.
+  Its component ancestors also need keys, and the container path must match.
+- Unkeyed components start fresh. The runner discards unmatched data after
+  the first view, so a dialog opened later cannot pick up a stale draft.
+
+Use keys and payloads that are safe to write to a temporary file. Keep passwords,
+tokens and sensitive form contents out of both.
 
 ## State Flow
 

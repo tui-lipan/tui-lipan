@@ -287,6 +287,7 @@ paints the same cell grid for terminals, desktop hosts, the browser and headless
 | Feature | What it adds |
 |---------|-------------|
 | `clipboard` | System clipboard - **enabled by default** |
+| `dev-reload` | Preserve component and interaction state across native development builds. See [development reload](docs/components.md#development-reload). |
 | `devtools` | In-app DevTools overlay (`F12`) with frame stats, debug log console and widget inspector; configurable via `DevToolsConfig` |
 | `mcp` | Opt-in stdio MCP server and app policy for Unix control sockets |
 | `ui-snapshot-json` | JSON export for agent snapshots and semantic automation checkpoints |

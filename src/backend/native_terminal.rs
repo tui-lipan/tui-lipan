@@ -1109,6 +1109,7 @@ pub(crate) struct TerminalGuard {
     pub(crate) host_cursor_style: Option<crate::style::TerminalCursorStyle>,
     stdout: Stdout,
     policy: SurfaceTerminalPolicy,
+    pub(crate) hold_screen: bool,
     keyboard_enhancement: bool,
     modifier_key_reporting: bool,
     #[cfg(unix)]
@@ -1122,9 +1123,23 @@ impl TerminalGuard {
         require_utf8: bool,
         query_colors: bool,
         panic_keyboard_enhancement: &AtomicBool,
+        resume_screen: bool,
     ) -> io::Result<(Terminal, Self, Option<crate::style::HostTerminalColors>)> {
         let policy = surface_terminal_policy(surface_mode);
-        let stdout = io::stdout();
+        let mut stdout = io::stdout();
+        let mut entry = policy;
+        if resume_screen {
+            if policy.uses_alternate_screen {
+                // Keep the previous frame visible during probes and mounting.
+                entry.uses_alternate_screen = false;
+                entry.clear_on_start = false;
+            } else {
+                // The new build changed from fullscreen to an inline surface.
+                control::queue(&mut stdout, control::LEAVE)?;
+                control::queue(&mut stdout, control::SHOW)?;
+                stdout.flush()?;
+            }
+        }
         // Input kept while starting, here or by a color query before `run()`, belongs to this run
         // only if it starts. Every early return below drops it.
         #[cfg(unix)]
@@ -1138,7 +1153,7 @@ impl TerminalGuard {
         let mut executor = TransitionWriter::new(stdout);
         #[cfg(unix)]
         let pre_plan = if enter_screen_first {
-            let plan = enter_screen_plan(policy);
+            let plan = enter_screen_plan(entry);
             execute_plan_with_rollback(&mut executor, &plan)?;
             Some(plan)
         } else {
@@ -1239,19 +1254,19 @@ impl TerminalGuard {
         );
         #[cfg(unix)]
         if let Some(pre_plan) = pre_plan {
-            let post_plan = enter_modes_plan(policy, mouse_enabled, keyboard_enhancement);
+            let post_plan = enter_modes_plan(entry, mouse_enabled, keyboard_enhancement);
             if let Err(err) = execute_plan_with_rollback(&mut executor, &post_plan) {
                 flush_pending_terminal_responses_on_exit();
                 rollback_plan(&mut executor, &pre_plan);
                 return Err(err);
             }
         } else {
-            let plan = enter_plan(policy, mouse_enabled, keyboard_enhancement);
+            let plan = enter_plan(entry, mouse_enabled, keyboard_enhancement);
             execute_plan_with_rollback(&mut executor, &plan)?;
         }
         #[cfg(not(unix))]
         {
-            let plan = enter_plan(policy, mouse_enabled, keyboard_enhancement);
+            let plan = enter_plan(entry, mouse_enabled, keyboard_enhancement);
             execute_plan_with_rollback(&mut executor, &plan)?;
         }
         panic_keyboard_enhancement.store(keyboard_enhancement, Ordering::SeqCst);
@@ -1276,9 +1291,15 @@ impl TerminalGuard {
         let terminal = if policy.uses_alternate_screen {
             let backend = HostBackend::buffered(buffered_stdout()).fullscreen();
             match crate::backend::terminal::Terminal::new(backend) {
-                Ok(terminal) => terminal,
+                Ok(mut terminal) => {
+                    if resume_screen {
+                        // Repaint even blank cells inside the first synchronized draw.
+                        terminal.invalidate();
+                    }
+                    terminal
+                }
                 Err(err) => {
-                    restore_terminal(&mut io::stdout(), policy, keyboard_enhancement);
+                    restore_terminal(&mut io::stdout(), policy, keyboard_enhancement, false);
                     panic_keyboard_enhancement.store(false, Ordering::SeqCst);
                     return Err(err);
                 }
@@ -1292,7 +1313,7 @@ impl TerminalGuard {
             match create_inline_terminal(height) {
                 Ok(terminal) => terminal,
                 Err(err) => {
-                    restore_terminal(&mut io::stdout(), policy, keyboard_enhancement);
+                    restore_terminal(&mut io::stdout(), policy, keyboard_enhancement, false);
                     panic_keyboard_enhancement.store(false, Ordering::SeqCst);
                     return Err(err);
                 }
@@ -1303,6 +1324,7 @@ impl TerminalGuard {
             host_cursor_style,
             stdout: io::stdout(),
             policy,
+            hold_screen: false,
             keyboard_enhancement,
             modifier_key_reporting: false,
             #[cfg(unix)]
@@ -1364,13 +1386,16 @@ fn withdraw_drag_and_drop(out: &mut impl io::Write) {
     }
 }
 
-fn restore_terminal(out: &mut Stdout, policy: SurfaceTerminalPolicy, keyboard_enhancement: bool) {
+fn restore_terminal(
+    out: &mut Stdout,
+    mut policy: SurfaceTerminalPolicy,
+    keyboard_enhancement: bool,
+    hold_screen: bool,
+) {
     withdraw_drag_and_drop(out);
-    execute_exit_plan(
-        &mut TransitionWriter::new(out),
-        policy,
-        pop_keyboard_on_exit(policy, keyboard_enhancement),
-    );
+    let pop = pop_keyboard_on_exit(policy, keyboard_enhancement);
+    policy.uses_alternate_screen &= !hold_screen;
+    execute_exit_plan(&mut TransitionWriter::new(out), policy, pop);
     note_terminal_restored();
 }
 
@@ -1403,7 +1428,12 @@ impl Drop for TerminalGuard {
             self.theme_notifications = false;
         }
         flush_program_resume_for_exit(&mut self.stdout);
-        restore_terminal(&mut self.stdout, self.policy, self.keyboard_enhancement);
+        restore_terminal(
+            &mut self.stdout,
+            self.policy,
+            self.keyboard_enhancement,
+            self.hold_screen,
+        );
     }
 }
 
@@ -1423,7 +1453,7 @@ pub(crate) fn restore_terminal_on_panic(
     }
     #[cfg(not(unix))]
     let _ = theme_notifications;
-    restore_terminal(&mut stdout, policy, keyboard_enhancement);
+    restore_terminal(&mut stdout, policy, keyboard_enhancement, false);
     reset_handoff_state_for_terminal_restore();
 }
 
@@ -1519,6 +1549,7 @@ mod tests {
                 host_cursor_style: None,
                 stdout: io::stdout(),
                 policy: surface_terminal_policy(SurfaceMode::InlineEphemeral { height: 3.into() }),
+                hold_screen: false,
                 keyboard_enhancement: true,
                 modifier_key_reporting: false,
                 theme_notifications: false,
@@ -1589,7 +1620,7 @@ mod tests {
             report.line("ready", 1);
             let panic_kb = AtomicBool::new(false);
             let (_terminal, guard, colors) =
-                TerminalGuard::enter(SurfaceMode::Fullscreen, true, false, true, &panic_kb)
+                TerminalGuard::enter(SurfaceMode::Fullscreen, true, false, true, &panic_kb, false)
                     .expect("fullscreen enter");
             report.line("keyboard", guard.keyboard_enhancement);
             report.line("panic_kb", panic_kb.load(Ordering::SeqCst));
@@ -1683,7 +1714,7 @@ mod tests {
             let started = std::time::Instant::now();
             let panic_kb = AtomicBool::new(false);
             let (_terminal, guard, colors) =
-                TerminalGuard::enter(SurfaceMode::Fullscreen, true, false, true, &panic_kb)
+                TerminalGuard::enter(SurfaceMode::Fullscreen, true, false, true, &panic_kb, false)
                     .expect("silent fullscreen enter");
             let elapsed_ms = started.elapsed().as_millis();
             report.line("elapsed_ms", elapsed_ms);

@@ -678,6 +678,25 @@ pub trait Component: Sized + 'static {
     /// Create the initial state for this component.
     fn create_state(&self, props: &Self::Properties) -> Self::State;
 
+    /// Save selected local state for a development reload, or return `None` to opt out.
+    ///
+    /// The native runner with `dev-reload` invokes this hook before replacing the
+    /// process. Save only data that is safe to write to a temporary file. Give
+    /// nested components a [state key](crate::Element::component_state_key)
+    /// or a stable key within their parent.
+    fn save_reload_state(&self, _ctx: &Context<Self>) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Apply bytes from [`Self::save_reload_state`] before [`Self::init`].
+    ///
+    /// Validate the format and the current props before committing changes.
+    /// Return `true` on success. On `false`, the runtime recreates `ctx.state`
+    /// from the current properties. It cannot undo changes to injected resources.
+    fn restore_reload_state(&mut self, _ctx: &mut Context<Self>, _bytes: &[u8]) -> bool {
+        false
+    }
+
     /// Stable memo key used to retain this component's previously expanded subtree.
     ///
     /// Return `Some(key)` to opt into retained subtree reuse. When the key is unchanged,

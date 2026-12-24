@@ -618,12 +618,30 @@ where
         entries
     }
 
+    #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+    pub(crate) fn save_reload_state(&self) -> serde_json::Value {
+        self.components.save_reload_state(
+            self.root_component_name(),
+            self.component.save_reload_state(&self.ctx),
+        )
+    }
+
+    #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+    pub(crate) fn restore_reload_state(&mut self, state: serde_json::Value) {
+        self.components
+            .start_reload_session(state, self.root_component_name());
+    }
+
     pub(crate) fn init(&mut self) {
         if self.initialized || self.unmounted {
             return;
         }
         self.initialized = true;
         self.restore_app_theme();
+        #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+        if let Some(reload) = &mut self.components.reload {
+            reload.restore_root(&mut self.component, &mut self.ctx);
+        }
         self.component
             .init(&mut self.ctx)
             .run(&self.command_tx, self.ctx.env());
@@ -1122,6 +1140,11 @@ where
             crate::probe_bucket!(crate::alloc_probe::THEME_CARVE_OUT);
             crate::style::apply_document_theme_carve_out(&self.theme, element)
         };
+        // A component first opened later (or in the DevTools host) starts fresh.
+        #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+        if let Some(reload) = &mut self.components.reload {
+            reload.finish_first_view();
+        }
         let extra = self.expand_extra_root(app_root_theme, epoch, bounds);
         self.restore_app_theme();
         {
@@ -1538,6 +1561,8 @@ pub(crate) fn assert_inline_surface_commit_render_path_is_unified() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
+    mod reload;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
