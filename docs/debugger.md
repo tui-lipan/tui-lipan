@@ -56,7 +56,7 @@ lipan> save tea.json
 | `history [STEP]` | Show the steps so far and what changed. |
 | `drop STEP` | Leave a step out of the saved file. The app keeps its effects. |
 | `save NEW.json` | Write the steps to a new scenario file. |
-| `snapshot NEW.json` | Save the current [semantic tree](automation.md#snapshot-formats) for comparison with `lipan diff`. |
+| `snapshot NEW.json` | Save the current [semantic tree](automation.md#snapshot-formats) for comparison with [`lipan diff`](semantic-diff.md). |
 | `png NEW.png` | Write the screen to a new image. |
 | `log` | Show the end of the app's stderr, such as a panic message. |
 | `restart` | Start a fresh app at the first step, with no history. |

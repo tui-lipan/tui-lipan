@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 mod debug;
 mod dev;
-mod diff;
 mod guide;
 mod playground;
+mod semantic_diff;
 #[cfg(test)]
 #[allow(dead_code)]
 mod starter;
@@ -37,9 +37,9 @@ fn main() -> ExitCode {
         [cmd, rest @ ..] if cmd == "record" || cmd == "verify" || cmd == "replay" => {
             return verify::run(cmd == "record", rest);
         }
+        [cmd, rest @ ..] if cmd == "diff" => return semantic_diff::run(rest),
         [cmd, rest @ ..] if cmd == "dev" => dev::run(rest.to_vec()),
         [cmd, rest @ ..] if cmd == "new" => new_app(rest),
-        [cmd, rest @ ..] if cmd == "diff" => return diff::run(rest),
         [cmd] if cmd == "playground" => playground::run().map_err(io::Error::other),
         [cmd, rest @ ..] if cmd == "widgets" || cmd == "describe" => {
             return widgets::run(cmd == "describe", rest);

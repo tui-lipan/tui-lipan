@@ -255,7 +255,7 @@ pub(super) fn outline(mut step: Value) -> Value {
     step
 }
 
-pub(super) use crate::diff::compare::{compare, cut};
+pub(super) use crate::semantic_diff::compare::{compare, cut};
 
 #[cfg(test)]
 mod tests {

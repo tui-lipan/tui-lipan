@@ -432,6 +432,10 @@ Served by the native runner and `TestBackend`, where every `render()` counts as 
 
 ### Headless snapshots from the environment
 
+To compare focus, content and geometry across interactions, use
+[semantic snapshots](semantic-diff.md) from the debugger. The environment
+capture below writes a different JSON format.
+
 Set `TUI_LIPAN_SNAPSHOT` and `AppRunner::run()` renders one frame off-screen,
 writes the artifact, and returns - without entering raw mode or opening a
 terminal. This captures an existing app or example without editing its source,

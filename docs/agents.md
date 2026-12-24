@@ -39,6 +39,7 @@ and logs for secrets before sharing.
 | Inspect layout | Read bounds and focus in a [diagnostic snapshot](agent-checks.md#inspect-without-a-terminal). Check PNGs for clipping and contrast. |
 | Prevent regressions | Check [one action at two sizes](agent-checks.md#check-the-counter-on-unix). Add a [screenshot](agent-checks.md#check-appearance) when appearance matters. |
 | Step through a failure | Use [`lipan debug`](debugger.md) on Unix to inspect focus, layout and visible state between actions. |
+| Compare UI states | In `lipan debug`, run `snapshot before.json`, act, then `snapshot after.json`. Read the [semantic changes](semantic-diff.md) with `lipan diff before.json after.json --json`. |
 | Reproduce a bug | [Record input](testing.md#record-native-input) with `lipan record --output repro.json`. Quit normally, add an assertion and run `lipan replay --scenario repro.json` on Unix. For a demo, export a [terminal recording](testing.md#terminal-recordings). |
 | Explore a running app on Unix | Use a [private socket](automation.md#control-protocol) for an app you control. If `hello` reports `"mcp":1`, use only [live MCP](automation.md#live-mcp) and respect local approval. |
 
