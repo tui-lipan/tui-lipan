@@ -218,6 +218,85 @@ fn editing_text_prop_does_not_trigger_global_shortcuts() {
 }
 
 #[test]
+fn responsive_preview_and_fit_follow_the_available_stage() {
+    let mut app = TestBackend::new(Playground::new());
+    let lipan = THEMES.iter().position(|theme| theme.id == "lipan").unwrap();
+    for (w, h, name, themed) in [
+        (48, 20, "Table", false),
+        (48, 20, "ProgressBar", true),
+        (100, 17, "ProgressBar", true),
+        (80, 24, "List", false),
+        (72, 18, "Table", true),
+        (120, 34, "Text", false),
+    ] {
+        app.set_viewport(Rect { x: 0, y: 0, w, h });
+        app.state_mut().index = CATALOG
+            .iter()
+            .position(|widget| widget.name == name)
+            .unwrap();
+        app.state_mut().theme_idx = if themed { lipan } else { 0 };
+        app.state_mut().preview_size = PreviewSize::Auto;
+        app.render();
+        let stage = Key::from("preview-stage");
+        let bounds = app.rect_of_key(&stage).unwrap_or_default();
+        let frame = app.capture_frame().plain_text();
+        assert!(bounds.h >= 5, "{w}×{h} {name} {bounds:?}\n{frame}");
+        if name == "Table" && !themed {
+            assert!(frame.contains("Service"), "{frame}");
+            assert!(app.focus_key(&Key::from("code-scroll")));
+            send_key(&mut app, KeyCode::End);
+            let scrolled = app.capture_frame().plain_text();
+            let code = app.state().current_code();
+            assert!(
+                scrolled.contains(code.lines().last().unwrap().trim()),
+                "{scrolled}"
+            );
+            assert!(scrolled.contains("Service"), "{scrolled}");
+        }
+        let (target_w, target_h) = if name == "List" { (28, 6) } else { (72, 16) };
+        app.state_mut().preview_size = PreviewSize::Fixed {
+            w: target_w,
+            h: target_h,
+        };
+        app.render();
+        let actual = app.rect_of_key(&stage).unwrap();
+        let frame = app.capture_frame().plain_text();
+        assert_eq!(
+            (actual.w, actual.h),
+            (target_w.min(bounds.w - 2), target_h.min(bounds.h - 2)),
+            "{frame}"
+        );
+        let fit = format!("fit {}×{}", actual.w, actual.h);
+        assert!(frame.contains(&fit), "{frame}");
+    }
+}
+
+#[test]
+fn responsive_properties_reach_the_last_control() {
+    for (w, h) in [(48, 20), (80, 24)] {
+        let mut app = TestBackend::new_with_viewport(Playground::new(), Rect { x: 0, y: 0, w, h });
+        app.state_mut().index = CATALOG
+            .iter()
+            .position(|widget| widget.name == "Text")
+            .unwrap();
+        app.render();
+        assert!(app.focus_key(&Key::from("prop-text-content")));
+        for _ in 0..4 {
+            send_key(&mut app, KeyCode::Tab);
+        }
+        let frame = app.capture_frame().plain_text();
+        assert_eq!(
+            app.focused_key(),
+            Some(&Key::from("prop-overflow")),
+            "{frame}"
+        );
+        assert!(frame.contains("Overflow"), "{frame}");
+        send_key(&mut app, KeyCode::Enter);
+        assert!(app.state().current_code().contains("Overflow::Ellipsis"));
+    }
+}
+
+#[test]
 fn narrow_terminal_supports_widget_search_theme_and_copy() {
     let (clipboard, copied) = RecordingClipboard::new();
     let mut app = TestBackend::new_with_app_and_viewport(

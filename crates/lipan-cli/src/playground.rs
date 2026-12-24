@@ -442,23 +442,52 @@ impl Component for Playground {
             .padding((0, 0))
             .child(menu);
 
-        // Preview pane with optional fixed terminal-size stage.
-        let preview_bounds = estimate_preview_inner_bounds(viewport, sidebar_width, roomy);
-        let (stage_el, size_note) =
-            build_preview_stage(preview_element, ctx.state.preview_size, preview_bounds);
+        // Toolbar and shortcuts occupy one row each. The preview, property
+        // and code frames share the rest, including their borders.
+        let workspace_w = viewport.w.saturating_sub(sidebar_width + 3);
+        let (preview_w, preview_h, props_rows, code_height) = if roomy {
+            // Leave a one-cell gap around the 34-column property pane and code.
+            let top = (u32::from(viewport.h.saturating_sub(3)) * 3 / 5) as u16;
+            (
+                workspace_w.saturating_sub(35 + 4),
+                top - 2,
+                None,
+                Length::Flex(1),
+            )
+        } else {
+            let (preview, props, code) =
+                stacked_rows(viewport.h.saturating_sub(8), specs.len(), &source);
+            (
+                workspace_w.saturating_sub(4),
+                preview,
+                Some(props),
+                Length::Px(code + 2),
+            )
+        };
+        let (stage_el, size_note) = build_preview_stage(
+            preview_element,
+            ctx.state.preview_size,
+            (preview_w, preview_h),
+        );
         let preview_frame = Frame::new()
             .title(format!("{} · {}", meta.name, meta.category))
             .footer_left(format!(
-                "Theme: {} ({}) · {}",
-                theme.name, theme.kind, size_note
+                "{size_note} · Theme: {} ({})",
+                theme.name, theme.kind
             ))
             .border(true)
             .padding((0, 1))
             .child(stage_el);
 
         // Properties pane.
-        let props_panel =
-            build_props_panel(ctx, &specs, theme, ctx.state.preview_size, accent, roomy);
+        let props_panel = build_props_panel(
+            ctx,
+            &specs,
+            theme,
+            ctx.state.preview_size,
+            accent,
+            props_rows,
+        );
 
         // Builder code pane.
         let code_footer_left = ctx
@@ -466,12 +495,7 @@ impl Component for Playground {
             .copy_notice
             .clone()
             .unwrap_or_else(|| meta.summary.to_owned());
-        let code_lines = build_code_lines(&source, code_style);
-        let code_height = if roomy {
-            Length::Flex(2)
-        } else {
-            Length::Px((source.lines().count() as u16 + 2).clamp(5, 9))
-        };
+
         let code_frame = Frame::new()
             .height(code_height)
             .title("Builder Code")
@@ -480,16 +504,14 @@ impl Component for Playground {
             .border(true)
             .padding((0, 1))
             .child(
-                ScrollView::new()
-                    .scrollbar(true)
-                    .child(code_lines)
+                code_scroll(&source, code_style)
                     .key("code-scroll")
                     .automation_id("code-scroll"),
             );
 
         let workspace = if roomy {
             let top = HStack::new()
-                .height(Length::Flex(3))
+                .height(Length::Px(preview_h + 2))
                 .gap(1)
                 .child(preview_frame)
                 .child(props_panel);
@@ -514,7 +536,7 @@ impl Component for Playground {
             .gap(0)
             .child(toolbar)
             .child(body)
-            .child(Text::new(hint).style(muted))
+            .child(Text::new(hint).height(Length::Px(1)).style(muted))
             .into()
     }
 }
@@ -533,7 +555,6 @@ impl Playground {
         code_style: Style,
         muted: Style,
     ) -> Element {
-        let link = ctx.link();
         let mut toolbar = HStack::new()
             .height(Length::Px(1))
             .child(Text::new("LIPAN / Playground").style(accent.bold()))
@@ -543,13 +564,19 @@ impl Playground {
             toolbar = toolbar.child(child);
         }
 
-        let inner_w = ctx.viewport().w.saturating_sub(4).max(10);
-        let inner_h = ctx.viewport().h.saturating_sub(13).clamp(3, 8);
+        // Four single-line labels and one outer frame.
+        let inner_w = ctx.viewport().w.saturating_sub(4);
+        let (inner_h, props_rows, code_rows) =
+            stacked_rows(ctx.viewport().h.saturating_sub(6), specs.len(), source);
         let (stage_el, size_note) =
             build_preview_stage(preview_element, ctx.state.preview_size, (inner_w, inner_h));
 
-        let mut panel = VStack::new()
-            .gap(0)
+        let code_header = ctx
+            .state
+            .copy_notice
+            .as_deref()
+            .unwrap_or("Builder (c copy)");
+        let panel = VStack::new()
             .padding((0, 1))
             .child(
                 HStack::new()
@@ -558,26 +585,15 @@ impl Playground {
                     .child(Spacer::new())
                     .child(Text::new(size_note).style(muted)),
             )
-            .child(stage_el);
-
-        // Keep compact mode focused on non-text quick controls so narrow terminals
-        // never trap global shortcuts inside an auto-focused text input.
-        for spec in specs
-            .iter()
-            .filter(|spec| !matches!(spec.control, PropControl::Text(_)))
-            .take(2)
-        {
-            panel = panel.child(render_prop_control(spec, link, accent, true));
-        }
-
-        let code_header = ctx
-            .state
-            .copy_notice
-            .as_deref()
-            .unwrap_or("Builder (c copy)");
-        panel = panel
-            .child(Text::new(code_header).style(muted))
-            .child(build_code_lines(source, code_style));
+            .child(stage_el)
+            .child(inline_props(ctx, specs, accent, props_rows))
+            .child(Text::new(code_header).height(Length::Px(1)).style(muted))
+            .child(
+                code_scroll(source, code_style)
+                    .height(Length::Px(code_rows))
+                    .key("code-scroll")
+                    .automation_id("code-scroll"),
+            );
 
         let body = Frame::new()
             .title("Preview")
@@ -590,7 +606,11 @@ impl Playground {
             .gap(0)
             .child(toolbar)
             .child(body)
-            .child(Text::new("f find · t theme · s size · c copy · / docs · q").style(muted))
+            .child(
+                Text::new("f find · t theme · s size · c copy · / docs · q")
+                    .height(Length::Px(1))
+                    .style(muted),
+            )
             .into()
     }
 }
@@ -665,12 +685,21 @@ fn build_props_panel(
     theme: ThemeEntry,
     preview_size: PreviewSize,
     accent: Style,
-    roomy: bool,
+    props_rows: Option<u16>,
 ) -> Element {
     let link = ctx.link();
     let muted = Style::new().dim();
 
-    if roomy {
+    if let Some(rows) = props_rows {
+        Frame::new()
+            .height(Length::Px(rows + 2))
+            .title("Properties")
+            .footer_right("r reset")
+            .border(true)
+            .padding((0, 1))
+            .child(inline_props(ctx, specs, accent, rows))
+            .into()
+    } else {
         let mut content = VStack::new().gap(0).height(Length::Auto);
         for spec in specs {
             content = content.child(render_prop_control(spec, link, accent, false));
@@ -778,21 +807,31 @@ fn build_props_panel(
                     .key("props-scroll"),
             )
             .into()
-    } else {
-        // Medium width (72..108): compact stacked properties strip below the preview.
-        let mut rows = VStack::new().gap(0).height(Length::Auto);
-        for spec in specs.iter().take(4) {
-            rows = rows.child(render_prop_control(spec, link, accent, true));
-        }
-        Frame::new()
-            .height(Length::Auto)
-            .title("Properties")
-            .footer_right("r reset")
-            .border(true)
-            .padding((0, 1))
-            .child(rows)
-            .into()
     }
+}
+
+fn inline_props(
+    ctx: &Context<Playground>,
+    specs: &[PropSpec],
+    accent: Style,
+    rows: u16,
+) -> Element {
+    let mut scroll = ScrollView::new()
+        .height(Length::Px(rows))
+        .scrollbar(true)
+        .virtualize(false);
+    for spec in specs {
+        let key = if matches!(spec.control, PropControl::Text(_)) {
+            format!("prop-text-{}", spec.id)
+        } else {
+            format!("prop-{}", spec.id)
+        };
+        if ctx.has_focus_within_key(key.clone()) {
+            scroll = scroll.reveal_key(key);
+        }
+        scroll = scroll.child(render_prop_control(spec, ctx.link(), accent, true));
+    }
+    scroll.key("props-scroll")
 }
 
 fn render_prop_control(
@@ -916,12 +955,16 @@ fn text_prop_has_focus(ctx: &Context<Playground>) -> bool {
     })
 }
 
-fn build_code_lines(source: &str, code_style: Style) -> Element {
-    let mut snippet = VStack::new().gap(0).height(Length::Auto);
-    for line in source.lines() {
-        snippet = snippet.child(Text::new(line.to_owned()).style(code_style));
-    }
-    snippet.into()
+fn code_scroll(source: &str, code_style: Style) -> ScrollView {
+    ScrollView::new()
+        .scrollbar(true)
+        .focusable(true)
+        .virtualize(false)
+        .children(
+            source
+                .lines()
+                .map(|line| Text::new(line.to_owned()).style(code_style).into()),
+        )
 }
 
 fn default_fixed_size(viewport: Rect) -> (u16, u16) {
@@ -930,19 +973,13 @@ fn default_fixed_size(viewport: Rect) -> (u16, u16) {
     (w, h)
 }
 
-fn estimate_preview_inner_bounds(viewport: Rect, sidebar_width: u16, roomy: bool) -> (u16, u16) {
-    let right_w = viewport.w.saturating_sub(sidebar_width + 5);
-    let inner_w = if roomy {
-        right_w.saturating_sub(35 + 4)
-    } else {
-        right_w.saturating_sub(4)
-    };
-    let inner_h = if roomy {
-        viewport.h.saturating_sub(4) * 3 / 5
-    } else {
-        viewport.h.saturating_sub(14)
-    };
-    (inner_w.max(12), inner_h.saturating_sub(2).max(3))
+/// Split the usable rows between preview, properties and code. Reserve
+/// enough for a bordered preview before distributing space to the scrollers.
+fn stacked_rows(available: u16, properties: usize, source: &str) -> (u16, u16, u16) {
+    let budget = available.saturating_sub(5).max(available.min(2));
+    let props = (properties.min(4) as u16).min(budget.div_ceil(2));
+    let code = (source.lines().count().clamp(3, 7) as u16).min(budget - props);
+    (available - props - code, props, code)
 }
 
 fn build_preview_stage(
@@ -962,8 +999,8 @@ fn build_preview_stage(
             (stage, "Auto".to_owned())
         }
         PreviewSize::Fixed { w, h } => {
-            let max_w = available.0.saturating_sub(2).max(10);
-            let max_h = available.1.saturating_sub(2).max(3);
+            let max_w = available.0.saturating_sub(2);
+            let max_h = available.1.saturating_sub(2);
             let eff_w = w.min(max_w);
             let eff_h = h.min(max_h);
             let label = if eff_w == w && eff_h == h {
