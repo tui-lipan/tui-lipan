@@ -26,7 +26,6 @@ across terminals, web, embedded hosts and headless tests.
 - Expand [Python, JavaScript and TypeScript bindings](crates/lipan-bridge/README.md) with
   shared behavior tests.
 - Make browser examples editable and shareable.
-- Update [`FileTree`](docs/widgets/data.md#filetree) incrementally in very large workspaces.
 
 ## Exploring
 
