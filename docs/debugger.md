@@ -93,10 +93,11 @@ The place is the `.automation_id(…)` call, or the `automation_id:` property in
 component shows the control. For an ID set inside a helper function, the place
 is in the helper. Put `#[track_caller]` on the helper to get its caller instead.
 
-There is no `source` line when the call was not in a package of your Cargo
-workspace, and no component when it was not made while your component's `view`
-ran, such as in a callback that draws rows later. A control without an ID has
-no source either. Files are relative to the workspace.
+Cargo normally reports workspace files relative to the workspace root. Absolute
+paths and paths into the framework are omitted. Compiler path remapping can
+change which files appear. An ID set outside a component’s `view` (for example
+in a deferred row callback) can have a source without a component name.
+Controls without an ID have no source.
 
 ## Save a reproduction
 
