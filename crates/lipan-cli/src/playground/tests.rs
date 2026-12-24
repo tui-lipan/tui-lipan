@@ -208,6 +208,9 @@ fn editing_text_prop_does_not_trigger_global_shortcuts() {
     send_key(&mut app, KeyCode::Esc);
     assert_ne!(app.focused_key(), Some(&Key::from("prop-text-label")));
 
+    // A variant change and preview click should both preserve a custom label.
+    send_key(&mut app, KeyCode::Char('v'));
+    app.dispatch(Message::PreviewClicked).unwrap();
     // Now copy the emitted code and confirm the edited label is reflected.
     send_key(&mut app, KeyCode::Char('c'));
     let payload = copied.borrow().last().cloned().expect("copied button code");
@@ -342,7 +345,8 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
     }
 
     // 3. Every widget in the catalog (default theme + ANSI + Nord rotating) captured from Playground.
-    let sample_themes = [0usize, 4, 25, 26]; // Default, Nord, ANSI, Solarized Light
+    let sample_themes = ["default", "nord", "ansi", "solarized_light"]
+        .map(|id| THEMES.iter().position(|theme| theme.id == id).unwrap());
     let (clipboard, copied) = RecordingClipboard::new();
     let mut app = TestBackend::new_with_app_and_viewport(
         App::new().clipboard_provider(clipboard),
@@ -472,5 +476,62 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
         "emitted builder code probe failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn shortcuts_respect_modifiers_and_preview_editing() {
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        App::new().clipboard_provider(clipboard),
+        Playground::new(),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 34,
+        },
+    );
+    app.render();
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "Input");
+    send_key(&mut app, KeyCode::Enter);
+    assert!(app.focus_key(&Key::from("preview-input")));
+    app.render();
+    send_key(&mut app, KeyCode::Esc);
+    assert_eq!(app.focused_key(), Some(&Key::from("widget-list")));
+    app.send_key(KeyEvent::new(KeyCode::Char('c'), KeyMods::CTRL))
+        .unwrap();
+    assert!(copied.borrow().is_empty());
+}
+
+#[test]
+fn direct_help_opens_the_widget_article() {
+    for widget in CATALOG {
+        let body = crate::guide::article_for_widget(widget.name).expect(widget.name);
+        assert!(
+            !body.lines().next().unwrap().contains('→'),
+            "{}",
+            widget.name
+        );
+    }
+}
+
+#[test]
+fn pagination_emits_bracket_explicitly_and_hides_unused_controls() {
+    let mut config = WidgetConfig::default_for(catalog::WidgetId::PaginationBar);
+    config.cycle_choice("button_variant", 1);
+    assert!(
+        config
+            .emit_widget_code()
+            .contains(".button_variant(ButtonVariant::Bracket)")
+    );
+    config.set_bool("compact", true);
+    assert!(
+        !config
+            .prop_specs()
+            .iter()
+            .any(|spec| matches!(spec.id, "show_first_last" | "button_variant"))
     );
 }

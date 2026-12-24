@@ -509,7 +509,7 @@ impl WidgetConfig {
                 page: 1,
                 compact: false,
                 show_first_last: true,
-                button_variant_idx: 0,
+                button_variant_idx: 2,
             },
             WidgetId::Accordion => Self::Accordion {
                 expanded: 0,
@@ -1031,36 +1031,43 @@ impl WidgetConfig {
                 compact,
                 show_first_last,
                 button_variant_idx,
-            } => vec![
-                PropSpec {
-                    id: "page",
-                    label: "Page index",
-                    control: PropControl::Range {
-                        value: *page as i32,
-                        min: 0,
-                        max: 4,
-                        step: 1,
+            } => {
+                let mut specs = vec![
+                    PropSpec {
+                        id: "page",
+                        label: "Page index",
+                        control: PropControl::Range {
+                            value: *page as i32,
+                            min: 0,
+                            max: 4,
+                            step: 1,
+                        },
                     },
-                },
-                PropSpec {
-                    id: "compact",
-                    label: "Compact",
-                    control: PropControl::Bool(*compact),
-                },
-                PropSpec {
-                    id: "show_first_last",
-                    label: "First / Last",
-                    control: PropControl::Bool(*show_first_last),
-                },
-                PropSpec {
-                    id: "button_variant",
-                    label: "Buttons",
-                    control: PropControl::Choice {
-                        selected: *button_variant_idx,
-                        options: BUTTON_VARIANT_LABELS,
+                    PropSpec {
+                        id: "compact",
+                        label: "Compact",
+                        control: PropControl::Bool(*compact),
                     },
-                },
-            ],
+                ];
+                if !*compact {
+                    specs.extend([
+                        PropSpec {
+                            id: "show_first_last",
+                            label: "First / Last",
+                            control: PropControl::Bool(*show_first_last),
+                        },
+                        PropSpec {
+                            id: "button_variant",
+                            label: "Buttons",
+                            control: PropControl::Choice {
+                                selected: *button_variant_idx,
+                                options: BUTTON_VARIANT_LABELS,
+                            },
+                        },
+                    ]);
+                }
+                specs
+            }
             Self::Accordion {
                 expanded,
                 border,
@@ -1286,13 +1293,7 @@ impl WidgetConfig {
             Self::Sparkline { mirror_x, .. } => *mirror_x = !*mirror_x,
             Self::Slider { show_value, .. } => *show_value = !*show_value,
             Self::Checkbox { checked, .. } => *checked = !*checked,
-            Self::Button { label, .. } => {
-                *label = if label == "Pause" {
-                    "Resume".to_owned()
-                } else {
-                    "Pause".to_owned()
-                };
-            }
+            Self::Button { .. } => self.cycle_choice("variant", 1),
             Self::Text { bold, dim, .. } => {
                 *bold = !*bold;
                 *dim = !*bold;
@@ -1504,7 +1505,7 @@ impl WidgetConfig {
                         cb.emit(("value", e.value.to_string()));
                     }));
                 }
-                input.into()
+                input.key("preview-input").into()
             }
             Self::Tabs {
                 selected,
@@ -1680,10 +1681,10 @@ impl WidgetConfig {
                 if *compact {
                     bar = bar.compact(true);
                 }
-                if !*show_first_last {
+                if !*compact && !*show_first_last {
                     bar = bar.show_first_last(false);
                 }
-                if *button_variant_idx != 0 {
+                if !*compact && *button_variant_idx != 2 {
                     bar = bar.button_variant(BUTTON_VARIANTS[*button_variant_idx].2);
                 }
                 if let Some(cb) = hooks.on_range.clone() {
@@ -2058,10 +2059,10 @@ impl WidgetConfig {
                 if *compact {
                     body.push_str("\n        .compact(true)");
                 }
-                if !*show_first_last {
+                if !*compact && !*show_first_last {
                     body.push_str("\n        .show_first_last(false)");
                 }
-                if *button_variant_idx != 0 {
+                if !*compact && *button_variant_idx != 2 {
                     body.push_str(&format!(
                         "\n        .button_variant({})",
                         BUTTON_VARIANTS[*button_variant_idx].1

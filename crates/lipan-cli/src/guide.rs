@@ -36,8 +36,8 @@ pub enum Page {
     },
 }
 
-fn topics() -> impl Iterator<Item = SearchItem<&'static str>> {
-    GUIDES
+fn topics(guides: &'static [&'static str]) -> impl Iterator<Item = SearchItem<&'static str>> {
+    guides
         .iter()
         .flat_map(|guide| guide.split("\n## ").skip(1))
         .chain(std::iter::once(
@@ -51,7 +51,8 @@ fn topics() -> impl Iterator<Item = SearchItem<&'static str>> {
 }
 
 pub fn article_for_widget(name: &str) -> Option<&'static str> {
-    topics()
+    // The index has category headings called Input and Tabs too.
+    topics(&GUIDES[1..])
         .find(|item| item.label.eq_ignore_ascii_case(name))
         .map(|item| item.value)
 }
@@ -69,7 +70,7 @@ pub fn search(ctx: &Context<Playground>) -> Element {
                 // Enter on the current query as the guide grows past 100.
                 .sync_match_limit(usize::MAX)
                 .activate_on_click(true)
-                .items(topics())
+                .items(topics(GUIDES))
                 .placeholder("Search widgets and guides")
                 .on_activate(ctx.link().callback(|event: SearchEvent<&'static str>| {
                     Message::Read {

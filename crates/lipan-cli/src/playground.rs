@@ -111,6 +111,8 @@ pub enum Message {
     CycleChoice(&'static str, isize),
     SetText(&'static str, String),
     TogglePrimaryVariant,
+    Step(i32),
+    PreviewClicked,
     ResetProps,
     CopyCode,
 }
@@ -218,6 +220,13 @@ impl Component for Playground {
                 ctx.state.active_config_mut().set_text(prop_id, value);
                 ctx.state.copy_notice = None;
             }
+            Message::PreviewClicked => {
+                ctx.toast().push(Toast::new("Button clicked"));
+            }
+            Message::Step(delta) => {
+                ctx.state.active_config_mut().step_primary_value(delta);
+                ctx.state.copy_notice = None;
+            }
             Message::TogglePrimaryVariant => {
                 ctx.state.active_config_mut().toggle_primary_variant();
                 ctx.state.copy_notice = None;
@@ -253,11 +262,12 @@ impl Component for Playground {
 
     fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
         use crate::guide::Page;
-        match (&ctx.state.page, key.code) {
-            (Page::Demo, KeyCode::Char('/')) => {
-                ctx.state.page = Page::Search;
-                ctx.request_focus("topic");
-                return KeyUpdate::handled(Update::render());
+        let message = match (&ctx.state.page, key.code) {
+            (Page::Demo, KeyCode::Char('k' | 'p')) if key.mods == KeyMods::CTRL => {
+                Message::OpenWidgetSearch
+            }
+            _ if key.mods != KeyMods::NONE && key.mods != KeyMods::SHIFT => {
+                return KeyUpdate::unhandled(Update::none());
             }
             (
                 Page::Article {
@@ -265,101 +275,43 @@ impl Component for Playground {
                     ..
                 },
                 KeyCode::Esc,
-            ) => {
-                ctx.state.page = Page::Search;
-                ctx.request_focus("topic");
-                return KeyUpdate::handled(Update::render());
-            }
+            ) => Message::OpenDocsSearch,
             (
-                Page::Article {
-                    return_to_search: false,
-                    ..
-                },
+                Page::Article { .. } | Page::Search | Page::WidgetSearch | Page::ThemeSearch,
                 KeyCode::Esc,
-            )
-            | (Page::Search | Page::WidgetSearch | Page::ThemeSearch, KeyCode::Esc) => {
-                ctx.state.page = Page::Demo;
-                restore_demo_focus(ctx);
-                return KeyUpdate::handled(Update::render());
-            }
-            (Page::Demo, _) => {}
+            ) => Message::SelectWidget(ctx.state.index),
+            (Page::Demo, code) => match code {
+                KeyCode::Esc
+                    if text_prop_has_focus(ctx) || ctx.has_focus_within_key("preview-input") =>
+                {
+                    restore_demo_focus(ctx);
+                    return KeyUpdate::handled(Update::render());
+                }
+                KeyCode::Char('q') | KeyCode::Esc => {
+                    ctx.quit();
+                    return KeyUpdate::handled(Update::none());
+                }
+                KeyCode::Char(c @ '1'..='6') => Message::SelectWidget(c as usize - '1' as usize),
+                KeyCode::Char('/') => Message::OpenDocsSearch,
+                KeyCode::Char('f') => Message::OpenWidgetSearch,
+                KeyCode::Char('t') => Message::OpenThemeSearch,
+                KeyCode::Char('T') => Message::CycleTheme(1),
+                KeyCode::Char('s') => Message::CycleSize,
+                KeyCode::Char('[') => Message::AdjustSize(-4, 0),
+                KeyCode::Char(']') => Message::AdjustSize(4, 0),
+                KeyCode::Char('{') => Message::AdjustSize(0, -2),
+                KeyCode::Char('}') => Message::AdjustSize(0, 2),
+                KeyCode::Char('c') => Message::CopyCode,
+                KeyCode::Char('r') => Message::ResetProps,
+                KeyCode::Char('g') => Message::OpenWidgetDocs,
+                KeyCode::Char('v') => Message::TogglePrimaryVariant,
+                KeyCode::Char('+' | '=') => Message::Step(1),
+                KeyCode::Char('-') => Message::Step(-1),
+                _ => return KeyUpdate::unhandled(Update::none()),
+            },
             _ => return KeyUpdate::unhandled(Update::none()),
-        }
-
-        if key.mods.ctrl && matches!(key.code, KeyCode::Char('k') | KeyCode::Char('p')) {
-            ctx.state.page = Page::WidgetSearch;
-            ctx.request_focus("widget-search");
-            return KeyUpdate::handled(Update::render());
-        }
-
-        if key.code == KeyCode::Esc && text_prop_has_focus(ctx) {
-            ctx.request_focus("widget-list");
-            return KeyUpdate::handled(Update::render());
-        }
-
-        match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => ctx.quit(),
-            KeyCode::Char(c @ '1'..='6') => {
-                ctx.state.index = c as usize - '1' as usize;
-                ctx.state.copy_notice = None;
-            }
-            KeyCode::Char('f') => {
-                ctx.state.page = Page::WidgetSearch;
-                ctx.request_focus("widget-search");
-            }
-            KeyCode::Char('t') => {
-                ctx.state.page = Page::ThemeSearch;
-                ctx.request_focus("theme-search");
-            }
-            KeyCode::Char('T') => {
-                ctx.state.theme_idx = (ctx.state.theme_idx + 1) % THEMES.len();
-                ctx.state.copy_notice = None;
-            }
-            KeyCode::Char('s') => {
-                ctx.state.preview_size = ctx.state.preview_size.next_preset();
-            }
-            KeyCode::Char('[') => {
-                let fallback = default_fixed_size(ctx.viewport());
-                ctx.state.preview_size = ctx.state.preview_size.adjust(-4, 0, fallback);
-            }
-            KeyCode::Char(']') => {
-                let fallback = default_fixed_size(ctx.viewport());
-                ctx.state.preview_size = ctx.state.preview_size.adjust(4, 0, fallback);
-            }
-            KeyCode::Char('{') => {
-                let fallback = default_fixed_size(ctx.viewport());
-                ctx.state.preview_size = ctx.state.preview_size.adjust(0, -2, fallback);
-            }
-            KeyCode::Char('}') => {
-                let fallback = default_fixed_size(ctx.viewport());
-                ctx.state.preview_size = ctx.state.preview_size.adjust(0, 2, fallback);
-            }
-            KeyCode::Char('c') => {
-                return KeyUpdate::handled(self.update(Message::CopyCode, ctx));
-            }
-            KeyCode::Char('r') => {
-                let id = CATALOG[ctx.state.index].id;
-                ctx.state.configs[ctx.state.index] = WidgetConfig::default_for(id);
-                ctx.state.copy_notice = None;
-            }
-            KeyCode::Char('g') => {
-                return KeyUpdate::handled(self.update(Message::OpenWidgetDocs, ctx));
-            }
-            KeyCode::Char('v') => {
-                ctx.state.active_config_mut().toggle_primary_variant();
-                ctx.state.copy_notice = None;
-            }
-            KeyCode::Char('+' | '=') => {
-                ctx.state.active_config_mut().step_primary_value(1);
-                ctx.state.copy_notice = None;
-            }
-            KeyCode::Char('-') => {
-                ctx.state.active_config_mut().step_primary_value(-1);
-                ctx.state.copy_notice = None;
-            }
-            _ => return KeyUpdate::unhandled(Update::none()),
-        }
-        KeyUpdate::handled(Update::render())
+        };
+        KeyUpdate::handled(self.update(message, ctx))
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
@@ -391,7 +343,7 @@ impl Component for Playground {
             on_range: Some(link.callback(|(id, value)| Message::SetRange(id, value))),
             on_bool: Some(link.callback(|(id, value)| Message::SetBool(id, value))),
             on_text: Some(link.callback(|(id, value)| Message::SetText(id, value))),
-            on_button_click: Some(link.callback(|_| Message::TogglePrimaryVariant)),
+            on_button_click: Some(link.callback(|_| Message::PreviewClicked)),
         };
         let preview_element = build_preview_element(ctx.state.active_config(), theme, &hooks);
 
