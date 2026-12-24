@@ -98,7 +98,6 @@ def smoke(lipan, home):
     assert not failure["runs"] and "type:private" not in json.dumps(failure), failure
     print("ok: narrow failure is actionable and redacted steps block replay")
 
-
     # Keep failures inside the disposable home. No environment flag should
     # turn a verification pass into a baseline update.
     env.update(TMPDIR=str(home), TUI_LIPAN_UPDATE_BASELINES="1")
@@ -108,6 +107,19 @@ def smoke(lipan, home):
 
     def shots(report):
         return [r["steps"][2]["visual"] for r in report["runs"]]
+
+    # A blank, highly compressible image could otherwise allocate hundreds
+    # of MiB before the encoded response limit kicks in.
+    for viewport, actions in [("1024x512", []), ("80x24", [{"act": "resize:257x256"}])]:
+        check.write_text(json.dumps({
+            "version": 1, "viewport": viewport,
+            "steps": [*actions, {"screenshot": "oversized"}],
+        }))
+        oversized = run("verify", check, False, *flags, "--update-baselines")["runs"][0]
+        step = oversized["steps"][-1]
+        assert step["visual"]["status"] == "error" and "65536" in step["error"], oversized
+        assert not baseline_dir.exists()
+    print("ok: screenshot limits apply on startup and after resize", flush=True)
 
     missing = shots(run("verify", visual, False, *flags))
     assert [s["status"] for s in missing] == ["missing", "missing"]

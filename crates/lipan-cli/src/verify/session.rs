@@ -244,6 +244,9 @@ fn read_reply(mut socket: impl BufRead, id: &str) -> Result<Vec<u8>, String> {
         ("err", "MALFORMED_OPERATION" | "MALFORMED_REQUEST") => {
             Err("invalid control script".into())
         }
+        ("err", "BITMAP_TOO_LARGE") => {
+            Err("resize to at most 65536 cells before taking a screenshot".into())
+        }
         ("err", "RESPONSE_TOO_LARGE") => Err("control reply exceeds 16 MiB".into()),
         ("err", _) => Err("headless app rejected the request".into()),
         _ => Err("invalid control reply status".into()),
