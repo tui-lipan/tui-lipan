@@ -227,7 +227,10 @@ pub(crate) fn scroll_wheel_n(
             }
             ScrollableTag::ScrollView => handlers::scroll_view::handle_scroll(tree, id, action),
             ScrollableTag::TextArea => {
-                handlers::text_area::handle_scroll(tree, id, action, parent_integrated_v_edge)
+                let NodeKind::TextArea(ta) = &tree.node(id).kind else {
+                    unreachable!()
+                };
+                (ta.dispatch.handle_scroll)(tree, id, action, parent_integrated_v_edge)
             }
             ScrollableTag::HexArea => handlers::hex_area::handle_scroll(tree, id, action),
             #[cfg(feature = "terminal")]
@@ -327,7 +330,10 @@ fn node_can_scroll(
         }
         ScrollableTag::ScrollView => handlers::scroll_view::can_scroll(tree, id, action),
         ScrollableTag::TextArea => {
-            handlers::text_area::can_scroll(tree, id, action, parent_integrated_v_edge)
+            let NodeKind::TextArea(ta) = &tree.node(id).kind else {
+                unreachable!()
+            };
+            (ta.dispatch.can_scroll)(tree, id, action, parent_integrated_v_edge)
         }
         ScrollableTag::HexArea => handlers::hex_area::can_scroll(tree, id, action),
         #[cfg(feature = "terminal")]

@@ -5,7 +5,6 @@ use std::sync::Arc;
 use super::input_queue::{EventSource, InputQueue};
 use super::{AppRunner, DirtyTracker};
 use crate::Result;
-use crate::app::input::handlers::text_area::{Follow, place_view_caret};
 use crate::automation::{SemanticAction, SemanticNode, SemanticRole, SemanticTree, click_point};
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton};
@@ -14,12 +13,8 @@ use crate::host::{
     HostPointer, HostPointerKind, HostSemanticAction, HostSemanticActionKind,
     SemanticScrollDirection,
 };
-use crate::text::editor::TextEditor;
 use crate::text::input::TextInput;
-use crate::widgets::{
-    DraggableTabActionEvent, InputEvent, ListEvent, ProgressEvent, TabsEvent, TextAreaEvent,
-    TextAreaStateChangeEvent, TextAreaStateChangeReason,
-};
+use crate::widgets::{DraggableTabActionEvent, InputEvent, ListEvent, ProgressEvent, TabsEvent};
 
 impl<C: Component> AppRunner<C> {
     pub(super) fn handle_semantic_action<S: EventSource>(
@@ -439,65 +434,19 @@ impl<C: Component> AppRunner<C> {
             self.animation.reset_blink();
             dirty.mark_layout();
         } else {
-            let (value, cursor, anchor, on_change, on_edit, on_state) = {
-                let NodeKind::TextArea(node) = &self.core.tree.node(runtime_id).kind else {
-                    return;
-                };
-                (
-                    node.value.clone(),
-                    node.cursor,
-                    node.anchor,
-                    node.on_change.clone(),
-                    node.on_edit.clone(),
-                    node.on_editor_state_change.clone(),
-                )
+            let set_value = match &self.core.tree.node(runtime_id).kind {
+                NodeKind::TextArea(node) => node.dispatch.set_semantic_value,
+                _ => return,
             };
-            let Some(on_change) = on_change else {
-                return;
-            };
-            let editor = self
-                .widgets
-                .textarea_history
-                .entry(runtime_id)
-                .or_insert_with(|| {
-                    let mut ed = TextEditor::new(value.as_ref().to_string());
-                    ed.set_cursor(cursor);
-                    ed.set_anchor(anchor);
-                    ed
-                });
-            editor.sync_from(value.as_ref(), cursor, anchor);
-            editor.set_text(new_value);
-            let reported_value: Arc<str> = Arc::from(editor.text().to_owned());
-            let reported_cursor = editor.cursor();
-            let reported_anchor = editor.anchor();
-            let edit = editor.take_last_edit();
-            if let NodeKind::TextArea(node) = &mut self.core.tree.node_mut(runtime_id).kind {
-                node.uncontrolled.record_reported(
-                    reported_value.clone(),
-                    reported_cursor,
-                    reported_anchor,
-                );
+            if set_value(
+                &mut self.core.tree,
+                &mut self.widgets.textarea_history,
+                runtime_id,
+                new_value,
+            ) {
+                self.animation.reset_blink();
+                dirty.mark_layout();
             }
-            on_change.emit(TextAreaEvent {
-                value: reported_value.clone(),
-                cursor: reported_cursor,
-                anchor: reported_anchor,
-            });
-            if let Some(cb) = on_state {
-                cb.emit(TextAreaStateChangeEvent {
-                    reason: TextAreaStateChangeReason::Edit,
-                    value: reported_value,
-                    cursor: reported_cursor,
-                    anchor: reported_anchor,
-                    edit: edit.clone(),
-                    vim_mode: None,
-                });
-            }
-            if let (Some(cb), Some(edit)) = (on_edit, edit) {
-                cb.emit(edit);
-            }
-            self.animation.reset_blink();
-            dirty.mark_layout();
         }
     }
 
@@ -597,61 +546,17 @@ impl<C: Component> AppRunner<C> {
                 dirty.mark_paint();
             }
             TargetKind::TextArea => {
-                let (value, on_change, on_state, read_only) = {
-                    let NodeKind::TextArea(node) = &self.core.tree.node(runtime_id).kind else {
-                        return;
-                    };
-                    (
-                        node.value.clone(),
-                        node.on_change.clone(),
-                        node.on_editor_state_change.clone(),
-                        node.read_only,
-                    )
+                let set_selection = match &self.core.tree.node(runtime_id).kind {
+                    NodeKind::TextArea(node) => node.dispatch.set_semantic_selection,
+                    _ => return,
                 };
-                let focus_byte = char_index_to_byte_offset(&value, focus);
-                let anchor_byte = char_index_to_byte_offset(&value, anchor);
-                let anchor_opt = (anchor_byte != focus_byte).then_some(anchor_byte);
-                if let Some(on_change) = on_change.filter(|_| !read_only) {
-                    let editor = self
-                        .widgets
-                        .textarea_history
-                        .entry(runtime_id)
-                        .or_insert_with(|| TextEditor::new(value.as_ref().to_string()));
-                    editor.sync_from(value.as_ref(), focus_byte, anchor_opt);
-                    editor.set_cursor(focus_byte);
-                    editor.set_anchor(anchor_opt);
-                    if let NodeKind::TextArea(node) = &mut self.core.tree.node_mut(runtime_id).kind
-                    {
-                        node.uncontrolled
-                            .record_reported(value.clone(), focus_byte, anchor_opt);
-                    }
-                    on_change.emit(TextAreaEvent {
-                        value: value.clone(),
-                        cursor: focus_byte,
-                        anchor: anchor_opt,
-                    });
-                    if let Some(cb) = on_state {
-                        cb.emit(TextAreaStateChangeEvent {
-                            reason: if anchor_opt.is_some() {
-                                TextAreaStateChangeReason::SelectionChange
-                            } else {
-                                TextAreaStateChangeReason::CursorMove
-                            },
-                            value,
-                            cursor: focus_byte,
-                            anchor: anchor_opt,
-                            edit: None,
-                            vim_mode: None,
-                        });
-                    }
-                } else {
-                    place_view_caret(
-                        &mut self.core.tree,
-                        runtime_id,
-                        focus_byte,
-                        anchor_opt,
-                        Follow::Caret { page: 0 },
-                    );
+                if set_selection(
+                    &mut self.core.tree,
+                    &mut self.widgets.textarea_history,
+                    runtime_id,
+                    anchor,
+                    focus,
+                ) {
                     dirty.mark_layout();
                 }
                 dirty.mark_paint();
@@ -732,6 +637,129 @@ fn char_index_to_byte_offset(text: &str, char_index: usize) -> usize {
     text.char_indices()
         .nth(char_index)
         .map_or(text.len(), |(byte_idx, _)| byte_idx)
+}
+
+pub(crate) fn set_text_area_semantic_value(
+    tree: &mut crate::core::node::NodeTree,
+    textarea_history: &mut std::collections::HashMap<NodeId, crate::text::editor::TextEditor>,
+    runtime_id: NodeId,
+    new_value: String,
+) -> bool {
+    let (value, cursor, anchor, on_change, on_edit, on_state) = {
+        let NodeKind::TextArea(node) = &tree.node(runtime_id).kind else {
+            return false;
+        };
+        (
+            node.value.clone(),
+            node.cursor,
+            node.anchor,
+            node.on_change.clone(),
+            node.on_edit.clone(),
+            node.on_editor_state_change.clone(),
+        )
+    };
+    let Some(on_change) = on_change else {
+        return false;
+    };
+    let editor = textarea_history.entry(runtime_id).or_insert_with(|| {
+        let mut ed = crate::text::editor::TextEditor::new(value.as_ref().to_string());
+        ed.set_cursor(cursor);
+        ed.set_anchor(anchor);
+        ed
+    });
+    editor.sync_from(value.as_ref(), cursor, anchor);
+    editor.set_text(new_value);
+    let reported_value: Arc<str> = Arc::from(editor.text().to_owned());
+    let reported_cursor = editor.cursor();
+    let reported_anchor = editor.anchor();
+    let edit = editor.take_last_edit();
+    if let NodeKind::TextArea(node) = &mut tree.node_mut(runtime_id).kind {
+        node.uncontrolled
+            .record_reported(reported_value.clone(), reported_cursor, reported_anchor);
+    }
+    on_change.emit(crate::widgets::TextAreaEvent {
+        value: reported_value.clone(),
+        cursor: reported_cursor,
+        anchor: reported_anchor,
+    });
+    if let Some(cb) = on_state {
+        cb.emit(crate::widgets::TextAreaStateChangeEvent {
+            reason: crate::widgets::TextAreaStateChangeReason::Edit,
+            value: reported_value,
+            cursor: reported_cursor,
+            anchor: reported_anchor,
+            edit: edit.clone(),
+            vim_mode: None,
+        });
+    }
+    if let (Some(cb), Some(edit)) = (on_edit, edit) {
+        cb.emit(edit);
+    }
+    true
+}
+
+pub(crate) fn set_text_area_semantic_selection(
+    tree: &mut crate::core::node::NodeTree,
+    textarea_history: &mut std::collections::HashMap<NodeId, crate::text::editor::TextEditor>,
+    runtime_id: NodeId,
+    anchor: usize,
+    focus: usize,
+) -> bool {
+    let (value, on_change, on_state, read_only) = {
+        let NodeKind::TextArea(node) = &tree.node(runtime_id).kind else {
+            return false;
+        };
+        (
+            node.value.clone(),
+            node.on_change.clone(),
+            node.on_editor_state_change.clone(),
+            node.read_only,
+        )
+    };
+    let focus_byte = char_index_to_byte_offset(&value, focus);
+    let anchor_byte = char_index_to_byte_offset(&value, anchor);
+    let anchor_opt = (anchor_byte != focus_byte).then_some(anchor_byte);
+    if let Some(on_change) = on_change.filter(|_| !read_only) {
+        let editor = textarea_history
+            .entry(runtime_id)
+            .or_insert_with(|| crate::text::editor::TextEditor::new(value.as_ref().to_string()));
+        editor.sync_from(value.as_ref(), focus_byte, anchor_opt);
+        editor.set_cursor(focus_byte);
+        editor.set_anchor(anchor_opt);
+        if let NodeKind::TextArea(node) = &mut tree.node_mut(runtime_id).kind {
+            node.uncontrolled
+                .record_reported(value.clone(), focus_byte, anchor_opt);
+        }
+        on_change.emit(crate::widgets::TextAreaEvent {
+            value: value.clone(),
+            cursor: focus_byte,
+            anchor: anchor_opt,
+        });
+        if let Some(cb) = on_state {
+            cb.emit(crate::widgets::TextAreaStateChangeEvent {
+                reason: if anchor_opt.is_some() {
+                    crate::widgets::TextAreaStateChangeReason::SelectionChange
+                } else {
+                    crate::widgets::TextAreaStateChangeReason::CursorMove
+                },
+                value,
+                cursor: focus_byte,
+                anchor: anchor_opt,
+                edit: None,
+                vim_mode: None,
+            });
+        }
+        false
+    } else {
+        crate::app::input::handlers::text_area::place_view_caret(
+            tree,
+            runtime_id,
+            focus_byte,
+            anchor_opt,
+            crate::app::input::handlers::text_area::Follow::Caret { page: 0 },
+        );
+        true
+    }
 }
 
 #[cfg(feature = "terminal")]

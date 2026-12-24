@@ -10,10 +10,7 @@ use crate::app::input::keymap::{Action, Keymap};
 use crate::clipboard::asking::Wanted;
 use crate::core::event::{KeyCode, KeyEvent};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
-use crate::ui::capabilities::{
-    InputClipboardContext, ReadOnlyClipboardContext, TextAreaClipboardContext,
-    TextAreaClipboardParams, selection_range,
-};
+use crate::ui::capabilities::{InputClipboardContext, ReadOnlyClipboardContext, selection_range};
 #[cfg(feature = "terminal")]
 use crate::widgets::internal::terminal_node_copy_text;
 
@@ -70,7 +67,7 @@ impl SelectionScope {
 }
 
 #[derive(Clone, Copy)]
-enum SelectionClipboardRequest {
+pub(crate) enum SelectionClipboardRequest {
     Shortcut {
         key: KeyEvent,
         cut_requested: bool,
@@ -82,7 +79,7 @@ enum SelectionClipboardRequest {
 }
 
 impl SelectionClipboardRequest {
-    fn cut_requested(self) -> bool {
+    pub(crate) fn cut_requested(self) -> bool {
         matches!(
             self,
             Self::Shortcut {
@@ -408,108 +405,8 @@ fn dispatch_selection_clipboard_request(
                 }
             }
             NodeKind::TextArea(node) => {
-                let (cursor, anchor) = (node.cursor, node.anchor);
-                let disabled = node.disabled;
-                let read_only = node.read_only;
-                let bound_history = node.bound_history.clone();
-                let value = node.value.clone();
-                let on_change = node.on_change.clone();
-                let on_edit = node.on_edit.clone();
-                let on_editor_state_change = node.on_editor_state_change.clone();
-                let on_image_paste = node.on_image_paste.clone();
-                let on_text_paste = node.on_text_paste.clone();
-                let images = node.images.clone();
-                let on_images_change = node.on_images_change.clone();
-                let image_mode = node.image_mode;
-                let image_placeholder = node.image_placeholder.clone();
-                let sentinels = node.sentinels.clone();
-                let copy_excluded_bytes = node.copy_excluded_bytes.clone();
-                let clipboard_transform = node.clipboard_transform.clone();
-                let selection = selection_range(cursor, anchor, value.len());
-
-                if cut_requested && !disabled && !read_only && on_change.is_some() {
-                    let editor = ctx.textarea_history.entry(id).or_insert_with(|| {
-                        let mut editor = crate::text::editor::TextEditor::new(value.as_ref());
-                        editor.set_cursor(cursor);
-                        editor.set_anchor(anchor);
-                        editor
-                    });
-                    let mut editor = editor.sync_for_widget(
-                        value.as_ref(),
-                        cursor,
-                        anchor,
-                        bound_history.as_ref(),
-                        !images.is_empty() || !sentinels.is_empty(),
-                    );
-
-                    let dispatch = {
-                        let mut context = TextAreaClipboardContext::new(
-                            &mut editor,
-                            TextAreaClipboardParams {
-                                on_change: on_change.as_ref(),
-                                on_edit: on_edit.as_ref(),
-                                on_editor_state_change: on_editor_state_change.as_ref(),
-                                on_image_paste: on_image_paste.as_ref(),
-                                on_text_paste: on_text_paste.as_ref(),
-                                images: images.as_slice(),
-                                on_images_change: on_images_change.as_ref(),
-                                image_mode,
-                                image_placeholder: &image_placeholder,
-                                sentinels: sentinels.as_slice(),
-                                clipboard_transform: clipboard_transform.clone(),
-                                editable: true,
-                            },
-                        );
-                        let SelectionClipboardRequest::Shortcut { key, .. } = request else {
-                            unreachable!("only shortcuts can cut a text area selection")
-                        };
-                        crate::app::copy_feedback::dispatch_clipboard_with_feedback_result(
-                            key,
-                            ctx.keymap,
-                            &mut context,
-                            ctx.clipboard,
-                            ctx.clipboard_config,
-                            ctx.copy_feedback,
-                            id,
-                        )
-                    };
-                    let reported = dispatch.mutated.then(|| {
-                        (
-                            std::sync::Arc::from(editor.text().to_owned()),
-                            editor.cursor(),
-                            editor.anchor(),
-                        )
-                    });
-                    drop(editor);
-                    let handled = ctx.record_copy_feedback_dispatch(dispatch);
-                    if let Some((reported_value, reported_cursor, reported_anchor)) = reported
-                        && let NodeKind::TextArea(node) = &mut tree.node_mut(id).kind
-                    {
-                        node.uncontrolled.record_reported(
-                            reported_value,
-                            reported_cursor,
-                            reported_anchor,
-                        );
-                    }
-                    handled
-                } else {
-                    let excluded: &[(usize, usize)] = copy_excluded_bytes
-                        .as_deref()
-                        .map(|v| v.as_slice())
-                        .unwrap_or(&[]);
-                    let sentinel = crate::widgets::sentinel_info_for(
-                        image_mode,
-                        images.len(),
-                        &image_placeholder,
-                        &sentinels,
-                    );
-                    let mut context =
-                        ReadOnlyClipboardContext::new(value.as_ref(), selection, true, false)
-                            .with_sentinel(sentinel, &image_placeholder)
-                            .with_excluded_bytes(excluded)
-                            .with_clipboard_transform(clipboard_transform.clone());
-                    dispatch_selection_context(&mut context, request, ctx, id)
-                }
+                let dispatch = node.dispatch;
+                (dispatch.dispatch_selection_clipboard)(tree, id, request, ctx)
             }
             NodeKind::DocumentView(node) => {
                 #[cfg(feature = "diff-view")]
@@ -727,7 +624,12 @@ pub(crate) fn dispatch_key(
         handlers::InteractiveTag::Table => {
             handlers::list_table::handle_table_key(tree, id, key, rect)
         }
-        handlers::InteractiveTag::TextArea => handlers::text_area::handle_key(tree, id, key, ctx),
+        handlers::InteractiveTag::TextArea => {
+            let NodeKind::TextArea(ta) = &tree.node(id).kind else {
+                unreachable!()
+            };
+            (ta.dispatch.handle_key)(tree, id, key, ctx)
+        }
         handlers::InteractiveTag::Splitter => handlers::splitter::handle_key(tree, id, key),
         handlers::InteractiveTag::Slider => handlers::slider::handle_key(tree, id, key),
         #[cfg(feature = "terminal")]
@@ -751,7 +653,8 @@ pub(crate) fn dispatch_key(
     // after it would see them. Offer those to the caret first, and to the view at the text's edge.
     if tag == handlers::InteractiveTag::TextArea
         && ancestor_takes_key(tree, id, &key)
-        && handlers::text_area::handle_view_caret_key(tree, id, key, ctx)
+        && let NodeKind::TextArea(ta) = &tree.node(id).kind
+        && (ta.dispatch.handle_view_caret_key)(tree, id, key, ctx)
     {
         return true;
     }
@@ -794,7 +697,13 @@ pub(crate) fn dispatch_view_caret(
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
     focused.is_some_and(|id| {
-        tree.is_valid(id) && handlers::text_area::handle_view_caret_key(tree, id, key, ctx)
+        if !tree.is_valid(id) {
+            return false;
+        }
+        let NodeKind::TextArea(ta) = &tree.node(id).kind else {
+            return false;
+        };
+        (ta.dispatch.handle_view_caret_key)(tree, id, key, ctx)
     })
 }
 
@@ -822,7 +731,10 @@ pub(crate) fn dispatch_chord_action(
             handlers::input_widget::handle_key(tree, id, INERT_KEY, ctx)
         }
         handlers::InteractiveTag::TextArea => {
-            handlers::text_area::handle_key(tree, id, INERT_KEY, ctx)
+            let NodeKind::TextArea(ta) = &tree.node(id).kind else {
+                unreachable!()
+            };
+            (ta.dispatch.handle_key)(tree, id, INERT_KEY, ctx)
         }
         _ => false,
     };
@@ -852,7 +764,10 @@ pub(crate) fn dispatch_paste(
             handlers::input_widget::handle_paste(tree, id, text, ctx)
         }
         handlers::InteractiveTag::TextArea => {
-            handlers::text_area::handle_paste(tree, id, text, ctx)
+            let NodeKind::TextArea(ta) = &tree.node(id).kind else {
+                unreachable!()
+            };
+            (ta.dispatch.handle_paste)(tree, id, text, ctx)
         }
         #[cfg(feature = "terminal")]
         handlers::InteractiveTag::Terminal => {
@@ -876,11 +791,18 @@ pub(crate) fn dispatch_late_paste(
             handlers::input_widget::handle_late_command(tree, id, command, ctx);
         }
         (InteractiveTag::TextArea, Wanted::Command(command)) => {
-            handlers::text_area::handle_late_command(tree, id, command, ctx);
+            let NodeKind::TextArea(ta) = &tree.node(id).kind else {
+                unreachable!()
+            };
+            (ta.dispatch.handle_late_command)(tree, id, command, ctx);
         }
         (InteractiveTag::TextArea, Wanted::Vim(key)) => {
+            let NodeKind::TextArea(ta) = &tree.node(id).kind else {
+                unreachable!()
+            };
+            let handle_key = ta.dispatch.handle_key;
             ctx.chord_action = Some(ctx.keymap.resolve_action(key));
-            handlers::text_area::handle_key(tree, id, key, ctx);
+            handle_key(tree, id, key, ctx);
             ctx.chord_action = None;
         }
         #[cfg(feature = "terminal")]
@@ -904,7 +826,12 @@ pub(crate) fn dispatch_text(
 ) -> bool {
     match handlers::classify_interactive(&tree.node(id).kind) {
         handlers::InteractiveTag::Input => handlers::input_widget::handle_text(tree, id, text, ctx),
-        handlers::InteractiveTag::TextArea => handlers::text_area::handle_text(tree, id, text, ctx),
+        handlers::InteractiveTag::TextArea => {
+            let NodeKind::TextArea(ta) = &tree.node(id).kind else {
+                unreachable!()
+            };
+            (ta.dispatch.handle_text)(tree, id, text, ctx)
+        }
         #[cfg(feature = "terminal")]
         handlers::InteractiveTag::Terminal => handlers::terminal::handle_text(tree, id, text),
         _ => false,
@@ -940,6 +867,116 @@ pub(crate) fn dispatch_ambient_page_scroll(tree: &mut NodeTree, key: KeyEvent) -
     };
 
     can_scroll && handlers::scroll_view::scroll_by_key(tree, target, &key)
+}
+
+pub(crate) fn dispatch_text_area_selection_clipboard(
+    tree: &mut NodeTree,
+    id: NodeId,
+    request: SelectionClipboardRequest,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    let cut_requested = request.cut_requested();
+    let NodeKind::TextArea(node) = &tree.node(id).kind else {
+        return false;
+    };
+    let (cursor, anchor) = (node.cursor, node.anchor);
+    let disabled = node.disabled;
+    let read_only = node.read_only;
+    let bound_history = node.bound_history.clone();
+    let value = node.value.clone();
+    let on_change = node.on_change.clone();
+    let on_edit = node.on_edit.clone();
+    let on_editor_state_change = node.on_editor_state_change.clone();
+    let on_image_paste = node.on_image_paste.clone();
+    let on_text_paste = node.on_text_paste.clone();
+    let images = node.images.clone();
+    let on_images_change = node.on_images_change.clone();
+    let image_mode = node.image_mode;
+    let image_placeholder = node.image_placeholder.clone();
+    let sentinels = node.sentinels.clone();
+    let copy_excluded_bytes = node.copy_excluded_bytes.clone();
+    let clipboard_transform = node.clipboard_transform.clone();
+    let selection = selection_range(cursor, anchor, value.len());
+
+    if cut_requested && !disabled && !read_only && on_change.is_some() {
+        let editor = ctx.textarea_history.entry(id).or_insert_with(|| {
+            let mut editor = crate::text::editor::TextEditor::new(value.as_ref());
+            editor.set_cursor(cursor);
+            editor.set_anchor(anchor);
+            editor
+        });
+        let mut editor = editor.sync_for_widget(
+            value.as_ref(),
+            cursor,
+            anchor,
+            bound_history.as_ref(),
+            !images.is_empty() || !sentinels.is_empty(),
+        );
+
+        let dispatch = {
+            let mut context = crate::ui::capabilities::TextAreaClipboardContext::new(
+                &mut editor,
+                crate::ui::capabilities::TextAreaClipboardParams {
+                    on_change: on_change.as_ref(),
+                    on_edit: on_edit.as_ref(),
+                    on_editor_state_change: on_editor_state_change.as_ref(),
+                    on_image_paste: on_image_paste.as_ref(),
+                    on_text_paste: on_text_paste.as_ref(),
+                    images: images.as_slice(),
+                    on_images_change: on_images_change.as_ref(),
+                    image_mode,
+                    image_placeholder: &image_placeholder,
+                    sentinels: sentinels.as_slice(),
+                    clipboard_transform: clipboard_transform.clone(),
+                    editable: true,
+                },
+            );
+            let SelectionClipboardRequest::Shortcut { key, .. } = request else {
+                unreachable!("only shortcuts can cut a text area selection")
+            };
+            crate::app::copy_feedback::dispatch_clipboard_with_feedback_result(
+                key,
+                ctx.keymap,
+                &mut context,
+                ctx.clipboard,
+                ctx.clipboard_config,
+                ctx.copy_feedback,
+                id,
+            )
+        };
+        let reported = dispatch.mutated.then(|| {
+            (
+                std::sync::Arc::from(editor.text().to_owned()),
+                editor.cursor(),
+                editor.anchor(),
+            )
+        });
+        drop(editor);
+        let handled = ctx.record_copy_feedback_dispatch(dispatch);
+        if let Some((reported_value, reported_cursor, reported_anchor)) = reported
+            && let NodeKind::TextArea(node) = &mut tree.node_mut(id).kind
+        {
+            node.uncontrolled
+                .record_reported(reported_value, reported_cursor, reported_anchor);
+        }
+        handled
+    } else {
+        let excluded: &[(usize, usize)] = copy_excluded_bytes
+            .as_deref()
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+        let sentinel = crate::widgets::sentinel_info_for(
+            image_mode,
+            images.len(),
+            &image_placeholder,
+            &sentinels,
+        );
+        let mut context = ReadOnlyClipboardContext::new(value.as_ref(), selection, true, false)
+            .with_sentinel(sentinel, &image_placeholder)
+            .with_excluded_bytes(excluded)
+            .with_clipboard_transform(clipboard_transform.clone());
+        dispatch_selection_context(&mut context, request, ctx, id)
+    }
 }
 
 #[cfg(test)]

@@ -100,6 +100,7 @@ mod render_service;
 pub(crate) mod scroll_input;
 mod scroll_optimize;
 mod semantic_actions;
+pub(crate) use semantic_actions::{set_text_area_semantic_selection, set_text_area_semantic_value};
 mod surface_driver;
 #[cfg(not(target_arch = "wasm32"))]
 mod terminal;

@@ -38,6 +38,7 @@ pub(crate) struct ViewCaret {
 
 #[derive(Clone)]
 pub struct TextAreaNode {
+    pub(crate) dispatch: &'static TextAreaDispatch,
     pub value: Arc<str>,
     pub cursor: usize,
     pub anchor: Option<usize>,
@@ -642,6 +643,7 @@ impl TextAreaNode {
             value.anchor,
         );
         Self {
+            dispatch: value.dispatch,
             value: value.value,
             cursor: value.cursor,
             anchor: value.anchor,
@@ -775,6 +777,189 @@ impl TextAreaNode {
             virtual_texts: value.virtual_texts,
         }
     }
+}
+
+/// Bound dispatch table for `TextArea` layout, rendering, and interaction.
+///
+/// Storing a reference to this table on `TextArea` and `TextAreaNode` keeps
+/// the editor's layout, rendering, Vim, clipboard, and drag implementations
+/// unreachable in apps that never construct a `TextArea`.
+#[allow(clippy::type_complexity)]
+pub(crate) struct TextAreaDispatch {
+    pub(crate) measure: fn(&super::TextArea) -> (u16, u16),
+    pub(crate) measure_constrained: fn(&super::TextArea, Option<u16>) -> (u16, u16),
+    pub(crate) auto_height_for_width: fn(&super::TextArea, u16, bool, bool) -> u16,
+    pub(crate) pending_vim_search_row:
+        fn(&super::TextArea, Option<&crate::core::node::NodeKind>) -> bool,
+    pub(crate) reconcile: fn(
+        &mut crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        &super::TextArea,
+        Rect,
+        &crate::style::LayoutConstraints,
+    ) -> crate::core::node::NodeId,
+    pub(crate) try_local_edit: fn(
+        &mut crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        &str,
+        usize,
+        Option<usize>,
+    ) -> bool,
+    pub(crate) paint: fn(
+        &mut crate::render::tree::RenderState<'_, '_, '_>,
+        &crate::core::node::Node,
+        &TextAreaNode,
+        Rect,
+        crate::render::layout::Rect,
+        Option<Rect>,
+        crate::render::tree::RenderOffset,
+    ),
+    pub(crate) paint_content_only: fn(
+        &mut crate::render::tree::RenderState<'_, '_, '_>,
+        &crate::core::node::Node,
+        &TextAreaNode,
+        Rect,
+        crate::render::layout::Rect,
+        crate::render::renderers::text_area::TextAreaContentOverride,
+    ),
+    pub(crate) cursor_position: fn(
+        &crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        &TextAreaNode,
+        Option<Rect>,
+    ) -> Option<crate::render::layout::Position>,
+    pub(crate) handle_key: fn(
+        &mut crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        crate::core::event::KeyEvent,
+        &mut crate::app::input::handlers::KeyCtx<'_>,
+    ) -> bool,
+    pub(crate) handle_view_caret_key: fn(
+        &mut crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        crate::core::event::KeyEvent,
+        &mut crate::app::input::handlers::KeyCtx<'_>,
+    ) -> bool,
+    pub(crate) handle_paste: fn(
+        &mut crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        &str,
+        &mut crate::app::input::handlers::KeyCtx<'_>,
+    ) -> bool,
+    pub(crate) handle_late_command: fn(
+        &mut crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        crate::clipboard::ClipboardCommand,
+        &mut crate::app::input::handlers::KeyCtx<'_>,
+    ) -> bool,
+    pub(crate) handle_text: fn(
+        &mut crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        &str,
+        &mut crate::app::input::handlers::KeyCtx<'_>,
+    ) -> bool,
+    pub(crate) handle_scroll: fn(
+        &mut crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        crate::widgets::internal::ScrollAction,
+        bool,
+    ) -> bool,
+    pub(crate) can_scroll: fn(
+        &crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        crate::widgets::internal::ScrollAction,
+        bool,
+    ) -> bool,
+    pub(crate) set_semantic_value: fn(
+        &mut crate::core::node::NodeTree,
+        &mut std::collections::HashMap<crate::core::node::NodeId, crate::text::editor::TextEditor>,
+        crate::core::node::NodeId,
+        String,
+    ) -> bool,
+    pub(crate) set_semantic_selection: fn(
+        &mut crate::core::node::NodeTree,
+        &mut std::collections::HashMap<crate::core::node::NodeId, crate::text::editor::TextEditor>,
+        crate::core::node::NodeId,
+        usize,
+        usize,
+    ) -> bool,
+    pub(crate) dispatch_selection_clipboard: fn(
+        &mut crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        crate::app::input::keyboard::SelectionClipboardRequest,
+        &mut crate::app::input::handlers::KeyCtx<'_>,
+    ) -> bool,
+    pub(crate) gather_change: fn(
+        &crate::core::node::NodeTree,
+        &crate::core::node::Node,
+        &TextAreaNode,
+    ) -> Option<crate::app::input::mouse::TextAreaChange>,
+    pub(crate) process_click: fn(
+        &crate::app::input::mouse::TextAreaChange,
+        u16,
+        u16,
+        &mut Option<crate::app::input::drag::ClickState>,
+        web_time::Instant,
+    ) -> (usize, Option<usize>, usize),
+    pub(crate) process_sentinel_click:
+        fn(&crate::app::input::mouse::TextAreaChange, MouseEvent, u16, u16) -> bool,
+    pub(crate) cursor_from_coords: fn(crate::app::input::text::TextAreaCursorParams<'_>) -> usize,
+    pub(crate) handle_drag: fn(
+        &crate::core::node::NodeTree,
+        u16,
+        u16,
+        crate::core::node::NodeId,
+        usize,
+    ) -> Option<(
+        Arc<str>,
+        usize,
+        Option<usize>,
+        Option<Callback<TextAreaEvent>>,
+        bool,
+    )>,
+    pub(crate) sync_vim_external_selection: fn(
+        &mut crate::core::node::NodeTree,
+        &mut std::collections::HashMap<
+            crate::core::node::NodeId,
+            crate::app::input::text_area_vim::TextAreaVimState,
+        >,
+        crate::app::mouse_dispatch::TextareaVimExternalSelectionParams<'_>,
+    ),
+}
+
+pub(super) static TEXT_AREA_DISPATCH: TextAreaDispatch = TextAreaDispatch {
+    measure: super::layout::measure_text_area,
+    measure_constrained: super::layout::measure_text_area_constrained,
+    auto_height_for_width: super::layout::text_area_auto_height_for_width,
+    pending_vim_search_row: super::layout::text_area_pending_vim_search_row,
+    reconcile: super::reconcile::reconcile_text_area,
+    try_local_edit: super::reconcile::try_local_edit,
+    paint: crate::render::renderers::text_area::render_text_area_node,
+    paint_content_only: crate::render::renderers::text_area::render_text_area_content_only,
+    cursor_position: crate::render::renderers::text_area::text_area_cursor_position_for_node,
+    handle_key: crate::app::input::handlers::text_area::handle_key,
+    handle_view_caret_key: crate::app::input::handlers::text_area::handle_view_caret_key,
+    handle_paste: crate::app::input::handlers::text_area::handle_paste,
+    handle_late_command: crate::app::input::handlers::text_area::handle_late_command,
+    handle_text: crate::app::input::handlers::text_area::handle_text,
+    handle_scroll: crate::app::input::handlers::text_area::handle_scroll,
+    can_scroll: crate::app::input::handlers::text_area::can_scroll,
+    set_semantic_value: crate::app::runner::set_text_area_semantic_value,
+    set_semantic_selection: crate::app::runner::set_text_area_semantic_selection,
+    dispatch_selection_clipboard:
+        crate::app::input::keyboard::dispatch_text_area_selection_clipboard,
+    gather_change: crate::app::input::mouse::gather_text_area_change,
+    process_click: crate::app::input::mouse::process_textarea_click,
+    process_sentinel_click: crate::app::input::mouse::process_textarea_sentinel_click,
+    cursor_from_coords: crate::app::input::text::textarea_cursor_from_coords,
+    handle_drag: crate::app::input::drag::handle_textarea_drag,
+    sync_vim_external_selection:
+        crate::app::input::text_area_vim::sync_vim_external_selection_for_node,
+};
+
+#[cfg(test)]
+pub(crate) fn text_area_dispatch() -> &'static TextAreaDispatch {
+    &TEXT_AREA_DISPATCH
 }
 
 #[cfg(test)]

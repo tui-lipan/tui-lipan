@@ -214,6 +214,7 @@ pub(crate) struct DragSourceGrab {
 }
 
 pub(crate) struct TextAreaChange {
+    pub dispatch: &'static crate::widgets::TextAreaDispatch,
     pub on_change: Option<Callback<crate::widgets::TextAreaEvent>>,
     pub on_editor_state_change: Option<Callback<crate::widgets::TextAreaStateChangeEvent>>,
     pub value: Arc<str>,

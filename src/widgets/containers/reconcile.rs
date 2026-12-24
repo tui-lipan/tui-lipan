@@ -17,7 +17,6 @@ use crate::widgets::containers::FocusSizing;
 use crate::widgets::frame::box_metrics::frame_inner_max_size;
 use crate::widgets::internal::StackProps;
 
-use super::super::text_area::{text_area_auto_height_for_width, text_area_pending_vim_search_row};
 use super::exit_retention::{self, ExitSlot};
 use super::node::StackLayoutCache;
 
@@ -371,7 +370,7 @@ fn child_has_pending_vim_search_runtime_height(
             let Some(reuse_id) = reuse_id.filter(|id| tree.is_valid(*id)) else {
                 return false;
             };
-            text_area_pending_vim_search_row(text_area, Some(&tree.node(reuse_id).kind))
+            (text_area.dispatch.pending_vim_search_row)(text_area, Some(&tree.node(reuse_id).kind))
         }
         ElementKind::Frame(frame) => {
             if !matches!(frame.props.height, Length::Auto) {
@@ -503,7 +502,8 @@ fn child_pending_vim_search_auto_height(
             let parent_h_edge = tree
                 .parent_frame_integrated_h_edge(reuse_id)
                 .unwrap_or(false);
-            let height = text_area_auto_height_for_width(text_area, width, true, parent_h_edge);
+            let height =
+                (text_area.dispatch.auto_height_for_width)(text_area, width, true, parent_h_edge);
             Some(clamp_runtime_height(child, height))
         }
         ElementKind::Frame(frame) => {

@@ -198,6 +198,7 @@ Source: `src/widgets/text_area/mod.rs` (`TextArea`).
 
 | Field | Default initializer |
 |---|---|
+| `dispatch` | `&node::TEXT_AREA_DISPATCH` |
 | `value` | `constructor/local value (not a default)` |
 | `cursor` | `0` |
 | `anchor` | `None` |

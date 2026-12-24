@@ -118,9 +118,7 @@ pub(crate) use super::text::{
 };
 
 pub(crate) use super::popover::{PopoverNode, TriggerSemantics, reconcile_popover};
-pub(crate) use super::text_area::{
-    TextAreaNode, measure_text_area, measure_text_area_constrained, reconcile_text_area,
-};
+pub(crate) use super::text_area::TextAreaNode;
 pub(crate) use super::zstack::{ZStackNode, measure_zstack, reconcile_zstack};
 
 #[cfg(feature = "terminal")]

@@ -34,7 +34,7 @@ use crate::render::renderers::image::ImagePaintState;
 use crate::render::renderers::list::render_list_content_only;
 #[cfg(feature = "terminal")]
 use crate::render::renderers::terminal::render_terminal_content_only;
-use crate::render::renderers::text_area::{TextAreaContentOverride, render_text_area_content_only};
+use crate::render::renderers::text_area::TextAreaContentOverride;
 use crate::style::resolve::resolve_base_style;
 use crate::style::{Color, ColorTransform, Paint, Rect, ScrollbarVariant, Style};
 
@@ -2179,7 +2179,7 @@ fn paint_scroll_surface(
                 );
             }
             NodeKind::TextArea(ta) => {
-                render_text_area_content_only(
+                (ta.dispatch.paint_content_only)(
                     &mut state,
                     node,
                     ta,

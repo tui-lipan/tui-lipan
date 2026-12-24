@@ -10,13 +10,17 @@ impl Component for Probe {
     fn create_state(&self, _: &()) {}
 
     fn view(&self, _: &Context<Self>) -> Element {
-        #[cfg(feature = "flowchart")]
+        #[cfg(feature = "editor")]
+        {
+            TextArea::new("Hello").into()
+        }
+        #[cfg(all(feature = "flowchart", not(feature = "editor")))]
         {
             Flowchart::new(FlowDirection::TopDown)
                 .node("A", "Hello", NodeShape::Rect)
                 .into()
         }
-        #[cfg(not(feature = "flowchart"))]
+        #[cfg(not(any(feature = "flowchart", feature = "editor")))]
         Text::new("Hello").into()
     }
 

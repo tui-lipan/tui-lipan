@@ -343,7 +343,7 @@ impl<C: Component> AppRunner<C> {
                     .tree
                     .parent_frame_integrated_h_edge(id)
                     .unwrap_or(false));
-        let hovered_byte = crate::app::input::text::textarea_cursor_from_coords(
+        let hovered_byte = (text_area.dispatch.cursor_from_coords)(
             crate::app::input::text::TextAreaCursorParams {
                 value: &text_area.value,
                 current_cursor: text_area.cursor,

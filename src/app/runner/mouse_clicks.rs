@@ -10,9 +10,6 @@ use crate::app::input::mouse::{
     SliderChange, SplitterGrab, TableSelect, TabsChange, TextAreaChange,
 };
 use crate::app::input::scrollbar;
-use crate::app::input::text_area_vim::{
-    sync_visual_mode_for_external_selection, text_area_vim_search_feedback_for_text,
-};
 use crate::app::runner::ActiveDrag;
 use crate::callback::Callback;
 use crate::core::component::Component;
@@ -37,53 +34,21 @@ impl<C: Component> AppRunner<C> {
         &mut self,
         params: crate::app::mouse_dispatch::TextareaVimExternalSelectionParams<'_>,
     ) {
-        let crate::app::mouse_dispatch::TextareaVimExternalSelectionParams {
-            id,
-            vim_motions,
-            read_only,
-            has_on_change,
-            on_vim_mode_change,
-            cursor,
-            anchor,
-        } = params;
-        if !vim_motions || read_only || !has_on_change {
+        let id = params.id;
+        if !self.core.tree.is_valid(id) {
             self.widgets.text_area_vim_state.remove(&id);
-            if self.core.tree.is_valid(id)
-                && let NodeKind::TextArea(node) = &mut self.core.tree.node_mut(id).kind
-            {
-                node.vim_mode = crate::widgets::TextAreaVimMode::Normal;
-                node.vim_visual_line_caret = None;
-                node.vim_search_feedback = None;
-            }
             return;
         }
-
-        let (mode, visual_line_caret) = {
-            let state = self.widgets.text_area_vim_state.entry(id).or_default();
-            if let Some(mode) = sync_visual_mode_for_external_selection(state, cursor, anchor)
-                && let Some(cb) = on_vim_mode_change
-            {
-                cb.emit(mode);
-            }
-            (state.mode, state.visual_line_caret)
+        let NodeKind::TextArea(node) = &self.core.tree.node(id).kind else {
+            self.widgets.text_area_vim_state.remove(&id);
+            return;
         };
-        let search_feedback = if self.core.tree.is_valid(id) {
-            self.widgets.text_area_vim_state.get(&id).and_then(|state| {
-                let NodeKind::TextArea(node) = &self.core.tree.node(id).kind else {
-                    return None;
-                };
-                text_area_vim_search_feedback_for_text(state, node.value.as_ref(), cursor)
-            })
-        } else {
-            None
-        };
-        if self.core.tree.is_valid(id)
-            && let NodeKind::TextArea(node) = &mut self.core.tree.node_mut(id).kind
-        {
-            node.vim_mode = mode;
-            node.vim_visual_line_caret = visual_line_caret;
-            node.vim_search_feedback = search_feedback;
-        }
+        let sync = node.dispatch.sync_vim_external_selection;
+        sync(
+            &mut self.core.tree,
+            &mut self.widgets.text_area_vim_state,
+            params,
+        );
     }
 
     fn clear_shared_document_selection(&mut self, hit: NodeId) {
@@ -758,7 +723,7 @@ impl<C: Component> AppRunner<C> {
         let inner = change.rect.inner(change.border, change.padding);
 
         if is_active && inner.w > 0 && inner.h > 0 && change.rect.contains(x as i16, y as i16) {
-            let (new_cursor, new_anchor, anchor_for_drag) = mouse::process_textarea_click(
+            let (new_cursor, new_anchor, anchor_for_drag) = (change.dispatch.process_click)(
                 &change,
                 x,
                 y,

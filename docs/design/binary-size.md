@@ -1,8 +1,8 @@
 # Binary size
 
-A one-label terminal app got 13.6% smaller when the linker could discard unused
-diagram and document code. Applications keep the same builders, macros and
-features. Apps that use the widgets still pay for their implementation.
+Downstream apps should not ship specialized widgets they never construct.
+Applications keep the same builders, macros and features. Apps that use a
+widget still pay for its implementation.
 
 ## Measure a downstream app
 
@@ -15,13 +15,16 @@ Run this from the repository root on Linux with Rust and GNU binutils installed.
 The probe builds a small standalone Cargo workspace against the local framework.
 It mounts a real component with the native runner but never starts it. Each row
 reports the stripped executable in bytes, including Rust, the framework and its
-linked dependencies. The terminal row enables the Native emulator feature while
-the component still displays only a label.
+linked dependencies. The terminal row enables the `terminal` feature while the
+component still displays only a label.
 
-The check also inspects the unstripped symbols. A flowchart build must contain
-its renderer, and the label builds must omit the specialized renderers and
-document diagram rasterizer. If a toolchain starts inlining or renaming these
-functions, inspect the control before interpreting a missing symbol as savings.
+The check also inspects the unstripped symbols. The flowchart control must
+contain its renderer, and the `TextArea` editor control must contain its
+renderer and key handler. Non-diagram builds must omit the specialized diagram
+renderers and document diagram rasterizer, and non-editor builds must omit the
+`TextArea` renderer, reconciler, key handler and Vim dispatcher. If a toolchain
+starts inlining or renaming these functions, inspect the controls before
+interpreting a missing symbol as savings.
 
 For comparisons use the same probe source, probe lockfile, compiler, target,
 linker and flags on both revisions. The probe has its own ignored Cargo.lock.
@@ -61,6 +64,44 @@ function table. Calls through these pointers occur per widget, outside the
 cell loops. No new heap allocation is required. These measurements cover file
 size only. Check frame times and memory before extending this pattern to
 frequent controls such as lists or editors.
+
+## Dropping unused `TextArea` editor code
+
+Linux x86-64 GNU, Rust 1.101.0, release optimization, ThinLTO, one codegen
+unit and abort on panic. The starting revision was `0a929ea3` (0.60.0).
+The two columns use identical probe source, probe lockfile, flags and
+dependency versions.
+
+| Probe | Before (bytes) | After (bytes) | Saved |
+| --- | ---: | ---: | ---: |
+| Label, default features off | 5,249,360 | 4,808,128 | 8.4% |
+| Label, default features | 5,683,424 | 5,242,720 | 7.8% |
+| Label, only `terminal` | 5,627,408 | 5,187,296 | 7.8% |
+| One flowchart, default features off | 5,433,296 | 4,991,904 | 8.1% |
+| One `TextArea`, default features off (control) | 5,255,360 | 5,264,496 | -0.2% |
+
+### Why the label kept `TextArea`
+
+Shared layout, reconciliation, rendering, input, drag, selection-clipboard and
+semantic-action dispatchers called directly into `TextArea` measurement,
+wrapping, painting, Vim motion handling, `TextEditor` state and mouse
+selection helpers. Even an app that only mounted `Text` kept about 430 KiB
+of unused editor code.
+
+`TextArea` and `TextAreaNode` now store a reference to a static
+`TextAreaDispatch` table bound at `TextArea` construction, following the same
+pattern as `DocumentView`. Shared dispatchers call through that table, so apps
+that never construct a `TextArea` let LTO and the linker discard its layout,
+reconciliation, rendering, key/paste/Vim/scroll/drag/clipboard handlers,
+semantic edit paths and `TextEditor`.
+
+The trade-off is one `&'static TextAreaDispatch` pointer (8 bytes on 64-bit
+targets) in each boxed `TextArea` and `TextAreaNode`, plus one pointer in
+the transient mouse change record. The sizes of `Element` and `Node` stay
+the same. The editor control grew by 9,136 bytes (+0.2%). Dispatch happens
+outside line and cell loops and needs no extra heap allocation. These
+measurements cover binary size only. Check editor frame times separately
+when tuning hot paths.
 
 ## Rozi case study
 

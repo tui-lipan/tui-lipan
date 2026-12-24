@@ -189,7 +189,11 @@ impl<C: Component> AppRunner<C> {
             }
             parent = node.parent;
         }
-        if !crate::widgets::try_local_edit(
+        let dispatch = match &self.core.tree.node(id).kind {
+            NodeKind::TextArea(ta) => ta.dispatch,
+            _ => return false,
+        };
+        if !(dispatch.try_local_edit)(
             &mut self.core.tree,
             id,
             &edit.value,

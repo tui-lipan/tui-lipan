@@ -11,7 +11,6 @@ use crate::core::event::KeyMods;
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree};
 use crate::style::{Rect, ScrollbarVariant};
 use crate::widgets::table::table_header_reserved_height;
-use crate::widgets::{TextAreaVisualKeyArgs, hash_peer_source_lines, make_text_area_visual_key};
 use unicode_width::UnicodeWidthStr;
 
 #[cfg(feature = "diff-view")]
@@ -904,144 +903,7 @@ pub(crate) fn gather_hit_actions(
     };
 
     let textarea_change = match &node.kind {
-        NodeKind::TextArea(ta) => {
-            let parent_v_edge = tree.parent_frame_integrated_v_edge(hit).unwrap_or(false);
-            let parent_h_edge = tree.parent_frame_integrated_h_edge(hit).unwrap_or(false);
-
-            let scrollbar_over_border = ta.scrollbar
-                && matches!(ta.scrollbar_variant, ScrollbarVariant::Integrated)
-                && (ta.border || parent_v_edge);
-            let h_scrollbar_over_border = ta.h_scrollbar
-                && matches!(ta.h_scrollbar_variant, ScrollbarVariant::Integrated)
-                && (ta.border || parent_h_edge);
-
-            if ta.accepts_pointer_text() {
-                let inner_w = node.rect.inner(ta.border, ta.padding).w;
-                let sentinel_for_key = crate::widgets::sentinel_info_for(
-                    ta.image_mode,
-                    ta.images.len(),
-                    &ta.image_placeholder,
-                    &ta.sentinels,
-                );
-                let (sentinel_ph_width, sentinel_count) = sentinel_for_key
-                    .as_ref()
-                    .and_then(|si| si.image.map(|(_, _, pw)| (pw, ta.images.len())))
-                    .unwrap_or((0, 0));
-                let custom_sentinel_hash: u64 = {
-                    use std::hash::{Hash, Hasher};
-                    let mut h = rustc_hash::FxHasher::default();
-                    if let Some(si) = sentinel_for_key.as_ref()
-                        && let Some((_, _, ref widths, _)) = si.custom
-                    {
-                        widths.hash(&mut h);
-                    }
-                    h.finish()
-                };
-                let visual_key = make_text_area_visual_key(
-                    ta.content_hash,
-                    hash_peer_source_lines(ta.peer_source_lines.as_ref()),
-                    TextAreaVisualKeyArgs {
-                        inner_w,
-                        wrap: ta.wrap,
-                        line_numbers: ta.line_numbers,
-                        min_line_number_width: ta.min_line_number_width,
-                        scrollbar: ta.scrollbar,
-                        scrollbar_over_border,
-                        scrollbar_gap: ta.scrollbar_gap,
-                        read_only: ta.read_only,
-                        cursor: ta.cursor,
-                        tab_stop: ta.tab_display_width,
-                        sentinel_ph_width,
-                        sentinel_count,
-                        custom_sentinel_hash,
-                        virtual_text_hash: crate::widgets::text_area_virtual_text_hash(
-                            &ta.virtual_texts,
-                        ),
-                        gutter_col_width: ta.gutter_col_width,
-                        gutter_gap: ta.gutter_gap,
-                        #[cfg(feature = "diff-view")]
-                        split_wrap_pane_widths: if let (Some(sync), Some(side)) =
-                            (&ta.split_wrap_sync, ta.split_wrap_side)
-                        {
-                            crate::widgets::split_wrap_pane_widths(sync, side)
-                        } else {
-                            None
-                        },
-                        #[cfg(feature = "diff-view")]
-                        split_wrap_scrollbar_cols: ta
-                            .split_wrap_sync
-                            .as_ref()
-                            .map(crate::widgets::split_wrap_scrollbar_cols_pair),
-                        #[cfg(feature = "diff-view")]
-                        split_wrap_layout_pass: ta
-                            .split_wrap_sync
-                            .as_ref()
-                            .map(crate::widgets::split_wrap_layout_pass)
-                            .unwrap_or(0),
-                    },
-                );
-                Some(TextAreaChange {
-                    on_change: ta.on_change.clone(),
-                    on_editor_state_change: ta.on_editor_state_change.clone(),
-                    value: ta.value.clone(),
-                    cursor: ta.cursor,
-                    anchor: ta.anchor,
-                    focusable: ta.focusable,
-                    border: ta.border,
-                    padding: ta.padding,
-                    line_numbers: ta.line_numbers,
-                    min_line_number_width: ta.min_line_number_width,
-                    wrap: ta.wrap,
-                    scroll_offset: ta.scroll_offset,
-                    scrollbar: ta.scrollbar,
-                    scrollbar_variant: ta.scrollbar_variant,
-                    scrollbar_gap: ta.scrollbar_gap,
-                    scrollbar_over_border,
-                    h_scrollbar: ta.h_scrollbar,
-                    h_scrollbar_variant: ta.h_scrollbar_variant,
-                    h_scrollbar_over_border,
-                    max_line_width: ta.max_line_width,
-                    h_scroll_offset: ta.h_scroll_offset,
-                    rect: node.rect,
-                    node_id: node.id,
-                    read_only: ta.read_only,
-                    vim_motions: ta.vim_motions,
-                    on_vim_mode_change: ta.on_vim_mode_change.clone(),
-                    sentinel_info: crate::widgets::sentinel_info_for(
-                        ta.image_mode,
-                        ta.images.len(),
-                        &ta.image_placeholder,
-                        &ta.sentinels,
-                    ),
-                    tab_stop: ta.tab_display_width as usize,
-                    gutter_col_width: ta.gutter_col_width,
-                    gutter_gap: ta.gutter_gap,
-                    logical_lines_count: ta.geometry.total_logical_lines,
-                    visual_lines: ta.visual_cache.get_lines_cloned(&visual_key),
-                    virtual_texts: ta.virtual_texts.clone(),
-                    multi_click_select: ta.multi_click_select,
-                    triple_click_mode: ta.triple_click_mode,
-                    on_sentinel_click: ta.on_sentinel_click.clone(),
-                    #[cfg(feature = "diff-view")]
-                    diff_context_separator_click: ta.diff_context_separator_click.clone(),
-                    #[cfg(feature = "diff-view")]
-                    diff_line_click: ta.diff_line_click.clone(),
-                    images: if ta.on_sentinel_click.is_some() {
-                        ta.images.clone()
-                    } else {
-                        Vec::new()
-                    },
-                    image_mode: ta.image_mode,
-                    sentinels: if ta.on_sentinel_click.is_some() {
-                        ta.sentinels.clone()
-                    } else {
-                        Vec::new()
-                    },
-                })
-            } else {
-                None
-            }
-        }
+        NodeKind::TextArea(ta) => (ta.dispatch.gather_change)(tree, node, ta),
         _ => None,
     };
 
@@ -1157,6 +1019,152 @@ pub(crate) fn gather_border_tabs_change(
         }),
         _ => None,
     }
+}
+
+pub(crate) fn gather_text_area_change(
+    tree: &NodeTree,
+    node: &Node,
+    ta: &crate::widgets::internal::TextAreaNode,
+) -> Option<TextAreaChange> {
+    let parent_v_edge = tree
+        .parent_frame_integrated_v_edge(node.id)
+        .unwrap_or(false);
+    let parent_h_edge = tree
+        .parent_frame_integrated_h_edge(node.id)
+        .unwrap_or(false);
+
+    let scrollbar_over_border = ta.scrollbar
+        && matches!(ta.scrollbar_variant, ScrollbarVariant::Integrated)
+        && (ta.border || parent_v_edge);
+    let h_scrollbar_over_border = ta.h_scrollbar
+        && matches!(ta.h_scrollbar_variant, ScrollbarVariant::Integrated)
+        && (ta.border || parent_h_edge);
+
+    if !ta.accepts_pointer_text() {
+        return None;
+    }
+
+    let inner_w = node.rect.inner(ta.border, ta.padding).w;
+    let sentinel_for_key = crate::widgets::sentinel_info_for(
+        ta.image_mode,
+        ta.images.len(),
+        &ta.image_placeholder,
+        &ta.sentinels,
+    );
+    let (sentinel_ph_width, sentinel_count) = sentinel_for_key
+        .as_ref()
+        .and_then(|si| si.image.map(|(_, _, pw)| (pw, ta.images.len())))
+        .unwrap_or((0, 0));
+    let custom_sentinel_hash: u64 = {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        if let Some(si) = sentinel_for_key.as_ref()
+            && let Some((_, _, ref widths, _)) = si.custom
+        {
+            widths.hash(&mut h);
+        }
+        h.finish()
+    };
+    let visual_key = crate::widgets::make_text_area_visual_key(
+        ta.content_hash,
+        crate::widgets::hash_peer_source_lines(ta.peer_source_lines.as_ref()),
+        crate::widgets::TextAreaVisualKeyArgs {
+            inner_w,
+            wrap: ta.wrap,
+            line_numbers: ta.line_numbers,
+            min_line_number_width: ta.min_line_number_width,
+            scrollbar: ta.scrollbar,
+            scrollbar_over_border,
+            scrollbar_gap: ta.scrollbar_gap,
+            read_only: ta.read_only,
+            cursor: ta.cursor,
+            tab_stop: ta.tab_display_width,
+            sentinel_ph_width,
+            sentinel_count,
+            custom_sentinel_hash,
+            virtual_text_hash: crate::widgets::text_area_virtual_text_hash(&ta.virtual_texts),
+            gutter_col_width: ta.gutter_col_width,
+            gutter_gap: ta.gutter_gap,
+            #[cfg(feature = "diff-view")]
+            split_wrap_pane_widths: if let (Some(sync), Some(side)) =
+                (&ta.split_wrap_sync, ta.split_wrap_side)
+            {
+                crate::widgets::split_wrap_pane_widths(sync, side)
+            } else {
+                None
+            },
+            #[cfg(feature = "diff-view")]
+            split_wrap_scrollbar_cols: ta
+                .split_wrap_sync
+                .as_ref()
+                .map(crate::widgets::split_wrap_scrollbar_cols_pair),
+            #[cfg(feature = "diff-view")]
+            split_wrap_layout_pass: ta
+                .split_wrap_sync
+                .as_ref()
+                .map(crate::widgets::split_wrap_layout_pass)
+                .unwrap_or(0),
+        },
+    );
+    Some(TextAreaChange {
+        dispatch: ta.dispatch,
+        on_change: ta.on_change.clone(),
+        on_editor_state_change: ta.on_editor_state_change.clone(),
+        value: ta.value.clone(),
+        cursor: ta.cursor,
+        anchor: ta.anchor,
+        focusable: ta.focusable,
+        border: ta.border,
+        padding: ta.padding,
+        line_numbers: ta.line_numbers,
+        min_line_number_width: ta.min_line_number_width,
+        wrap: ta.wrap,
+        scroll_offset: ta.scroll_offset,
+        scrollbar: ta.scrollbar,
+        scrollbar_variant: ta.scrollbar_variant,
+        scrollbar_gap: ta.scrollbar_gap,
+        scrollbar_over_border,
+        h_scrollbar: ta.h_scrollbar,
+        h_scrollbar_variant: ta.h_scrollbar_variant,
+        h_scrollbar_over_border,
+        max_line_width: ta.max_line_width,
+        h_scroll_offset: ta.h_scroll_offset,
+        rect: node.rect,
+        node_id: node.id,
+        read_only: ta.read_only,
+        vim_motions: ta.vim_motions,
+        on_vim_mode_change: ta.on_vim_mode_change.clone(),
+        sentinel_info: crate::widgets::sentinel_info_for(
+            ta.image_mode,
+            ta.images.len(),
+            &ta.image_placeholder,
+            &ta.sentinels,
+        ),
+        tab_stop: ta.tab_display_width as usize,
+        gutter_col_width: ta.gutter_col_width,
+        gutter_gap: ta.gutter_gap,
+        logical_lines_count: ta.geometry.total_logical_lines,
+        visual_lines: ta.visual_cache.get_lines_cloned(&visual_key),
+        virtual_texts: ta.virtual_texts.clone(),
+        multi_click_select: ta.multi_click_select,
+        triple_click_mode: ta.triple_click_mode,
+        on_sentinel_click: ta.on_sentinel_click.clone(),
+        #[cfg(feature = "diff-view")]
+        diff_context_separator_click: ta.diff_context_separator_click.clone(),
+        #[cfg(feature = "diff-view")]
+        diff_line_click: ta.diff_line_click.clone(),
+        images: if ta.on_sentinel_click.is_some() {
+            ta.images.clone()
+        } else {
+            Vec::new()
+        },
+        image_mode: ta.image_mode,
+        sentinels: if ta.on_sentinel_click.is_some() {
+            ta.sentinels.clone()
+        } else {
+            Vec::new()
+        },
+    })
 }
 
 #[cfg(test)]
