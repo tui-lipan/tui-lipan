@@ -2156,7 +2156,7 @@ pub fn emit_builder_code(config: &WidgetConfig, theme: ThemeEntry) -> String {
 
 fn document_view_body(heading: &str) -> String {
     format!(
-        "{heading}\n\nScrollable plain-text viewer with soft wrapping and optional line numbers.\n\nWorks with default features; enable markdown for formatted prose."
+        "{heading}\n\nScrollable plain-text viewer with soft wrapping and optional line numbers.\n\nFor formatted prose, enable the markdown feature and call .markdown()."
     )
 }
 
