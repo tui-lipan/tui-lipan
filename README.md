@@ -252,8 +252,9 @@ More: [`docs/testing.md`](docs/testing.md) · [`docs/automation.md`](docs/automa
 
 Run `cargo install lipan-cli`, then `lipan playground` to explore widgets
 interactively. Change a value to see the builder code update, or press `/` to
-search the bundled guides. The [CLI](docs/quick-start.md) also scaffolds,
-checks and runs apps.
+search the bundled guides. For [offline widget lookup](docs/design/developer-tools.md#look-up-widgets-without-a-terminal),
+use `lipan widgets --json` and `lipan describe TextArea --json`.
+The [CLI](docs/quick-start.md) also scaffolds, checks and runs apps.
 
 - Draw a [custom widget](docs/widgets/custom.md) or register components in
   [named slots](docs/components.md#plugin-slots).

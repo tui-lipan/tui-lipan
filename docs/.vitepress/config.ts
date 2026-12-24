@@ -213,6 +213,7 @@ export default defineConfig({
         collapsed: true,
         items: [
           { text: "Enum & Type Reference", link: "/enums" },
+          { text: "Widget Discovery", link: "/design/developer-tools#look-up-widgets-without-a-terminal" },
           { text: "Widget Defaults", link: "/widget-defaults" },
         ],
       },
