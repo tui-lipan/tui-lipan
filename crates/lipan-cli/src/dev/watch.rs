@@ -27,6 +27,8 @@ pub(super) struct Watcher {
     last_scan: Instant,
     baseline: Snapshot,
     pending: Option<(Snapshot, Instant)>,
+    #[cfg(unix)]
+    cases: Option<super::live::Cases>,
 }
 
 impl Watcher {
@@ -75,7 +77,7 @@ impl Watcher {
     // A native notification may still be in flight when Cargo exits. Compare
     // against the inputs we accepted at build start, without consuming the edit.
     pub(super) fn superseded(&mut self) -> bool {
-        let cur = scan(&self.root, &self.extra, &self.ignored);
+        let cur = self.snapshot();
         if !differs(&self.baseline, &cur) {
             return false;
         }
@@ -131,11 +133,49 @@ impl Watcher {
             last_scan: Instant::now(),
             baseline,
             pending: None,
+            #[cfg(unix)]
+            cases: None,
         })
     }
 
+    #[cfg(unix)]
+    pub(super) fn exclusions(&self) -> &HashSet<PathBuf> {
+        &self.ignored
+    }
+
+    #[cfg(unix)]
+    pub(super) fn stable(&mut self) -> bool {
+        self.pending.is_none() && !self.superseded()
+    }
+
+    #[cfg(unix)]
+    pub(super) fn track_cases(&mut self, cases: &super::live::Cases) {
+        // Watch the parent for a single file so atomic replacement works too.
+        if let Some(native) = &mut self.native {
+            let _ = native.watch(cases.directory(), RecursiveMode::NonRecursive);
+        }
+        self.cases = Some(cases.clone());
+        self.baseline = self.snapshot();
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let out = scan(&self.root, &self.extra, &self.ignored);
+        #[cfg(unix)]
+        if let Some(cases) = &self.cases {
+            let mut out = out;
+            let now = SystemTime::now();
+            if let Ok(files) = cases.inputs() {
+                for file in files {
+                    record_file(&mut out, file, now);
+                }
+            }
+            return out;
+        }
+        out
+    }
+
     fn poll_at(&mut self, now: Instant) -> Option<Vec<PathBuf>> {
-        let cur = scan(&self.root, &self.extra, &self.ignored);
+        let cur = self.snapshot();
         if !differs(&self.baseline, &cur) {
             self.pending = None;
             return None;

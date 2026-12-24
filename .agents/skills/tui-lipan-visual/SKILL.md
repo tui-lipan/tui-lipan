@@ -16,6 +16,7 @@ description: >-
 | Check behavior or prevent visual drift | `TestBackend` assertions or a PNG baseline |
 | Demonstrate a flow | A recording |
 | Reproduce input or check UI state at several sizes | [Record and verify scenarios](../../../docs/automation.md#verify-and-replay-scenarios) |
+| Recheck scenarios as you edit | [Verify on save](../../../docs/automation.md#verify-on-save) |
 | Choose each action based on the previous result | A persistent control session |
 
 Use an existing entry point or keep the sketch or test. Avoid throwaway capture

@@ -6,6 +6,8 @@ mod console;
 mod diagnostic;
 mod events;
 mod launch;
+#[cfg(unix)]
+mod live;
 mod options;
 mod status;
 pub(super) use status::initial_build;
@@ -32,10 +34,13 @@ Choose one executable with --bin NAME or --example NAME. The app keeps running
 on compiler errors. Quit the app normally to stop watching.
 
   --watch PATH         Also watch a file or directory relative to this directory (repeatable)
+  --verify PATH        Check a scenario file or directory on each build (Unix)
+  --json               With --verify, watch headlessly and stream JSONL to stdout
   --events-jsonl FILE  Write machine-readable events to a new file
   --explain-restore    Summarize restored and skipped state on stderr
 
   lipan dev --example dev_reload
+  lipan dev --example todo --verify scenarios/ --json
   lipan dev -p my-app --bin editor -- --read-only
 
 If a replacement fails before its first frame, retry the previous build once.
@@ -89,7 +94,7 @@ pub(super) fn run(args: Vec<std::ffi::OsString>) -> io::Result<()> {
     }
     if !args.iter().any(|arg| {
         arg.to_string_lossy()
-            .split([',', ' '])
+            .split([',', ' ', '='])
             .any(|name| name.ends_with("/dev-reload"))
     }) {
         args.push("--features".into());
@@ -101,7 +106,9 @@ pub(super) fn run(args: Vec<std::ffi::OsString>) -> io::Result<()> {
     let continuous = console.is_some();
     #[cfg(not(windows))]
     let continuous = cfg!(unix) && io::stdout().is_terminal();
-    status::heading(args);
+    if !options.json {
+        status::heading(args);
+    }
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -114,9 +121,22 @@ pub(super) fn run(args: Vec<std::ffi::OsString>) -> io::Result<()> {
     let mut excluded = vec![session.path().to_owned()];
     excluded.extend(options.events.iter().cloned());
     let watcher = Watcher::with_paths(args, &options.watch, &excluded)?;
-    let events = Events::new(options.events.as_deref(), options.explain, start)?;
+    #[cfg(unix)]
+    let (watcher, live) = {
+        let mut watcher = watcher;
+        let live = options
+            .verify
+            .as_deref()
+            .map(|path| live::Live::new(path, &options.app, args, &mut watcher))
+            .transpose()?;
+        (watcher, live)
+    };
+    let mut events = Events::new(options.events.as_deref(), options.explain, start)?;
+    events.stdout = options.json;
     let mut supervisor = Supervisor {
         options,
+        #[cfg(unix)]
+        live,
         events,
         watcher,
         log,
@@ -137,6 +157,8 @@ pub(super) fn run(args: Vec<std::ffi::OsString>) -> io::Result<()> {
 
 struct Supervisor {
     options: Options,
+    #[cfg(unix)]
+    live: Option<live::Live>,
     events: Events,
     watcher: Watcher,
     log: PathBuf,
@@ -147,18 +169,27 @@ struct Supervisor {
 }
 
 impl Supervisor {
+    #[cfg(unix)]
+    fn register_signals(&self) -> io::Result<()> {
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+        for signal in [SIGINT, SIGHUP, SIGTERM] {
+            signal_hook::flag::register(signal, self.stopping.clone())?;
+        }
+        Ok(())
+    }
+
     fn run(&mut self, session: &TempDir) -> io::Result<()> {
         self.events.build(&[]);
+        #[cfg(unix)]
+        if self.options.json {
+            self.register_signals()?;
+            return self.headless(session.path());
+        }
         let mut executable = status::initial_build(&self.options.cargo)
             .inspect_err(|_| self.events.note("build_failed"))?;
         self.events.note("build_succeeded");
         #[cfg(unix)]
-        {
-            use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-            for signal in [SIGINT, SIGHUP, SIGTERM] {
-                signal_hook::flag::register(signal, self.stopping.clone())?;
-            }
-        }
+        self.register_signals()?;
         status::watching(self.watcher.root(), &self.log);
         let started = Instant::now();
         let mut screen = HeldScreen::default();
@@ -212,6 +243,12 @@ impl Supervisor {
             };
             let replacement = previous.take().is_some();
             self.events.ready(dir, recovering);
+            #[cfg(unix)]
+            if !recovering && let Some(live) = &mut self.live {
+                // Use the accepted copy. Another Cargo invocation may replace
+                // the original while a verification is still running.
+                live.ready(dir.join("app.exe"));
+            }
             let detail = if recovering {
                 if let Some(message) = &self.startup_error {
                     let _ = diagnostic::notify(dir, message);
@@ -240,6 +277,10 @@ impl Supervisor {
             }
             recovering = false;
             let outcome = self.watch(&mut app);
+            #[cfg(unix)]
+            if let Some(live) = &mut self.live {
+                live.cancel(&mut self.events);
+            }
             if let Err(error) = &outcome {
                 let message = format!("Watching stopped. {error}");
                 let _ = fs::write(&self.log, &message);
@@ -290,6 +331,12 @@ impl Supervisor {
             if next.is_none()
                 && let Some(paths) = self.watcher.changes()
             {
+                #[cfg(unix)]
+                if let Some(live) = &mut self.live
+                    && live.changed(&paths, &mut self.options.cargo, &mut self.events)
+                {
+                    continue;
+                }
                 let start = Instant::now();
                 self.events.build(&paths);
                 let args = &self.options.cargo;
@@ -300,7 +347,11 @@ impl Supervisor {
                         status::target(args)
                     );
                 }
-                let result = build::build(args, Some(child), &mut |_| {});
+                let result = build::build(
+                    args,
+                    Some(&mut || Ok(child.try_wait()?.is_some())),
+                    &mut |_| {},
+                );
                 // Quitting during compilation wins the race against reload.
                 if child.try_wait()?.is_some() {
                     break;
@@ -335,6 +386,15 @@ impl Supervisor {
             if next.is_some() {
                 std::thread::sleep(Duration::from_millis(10));
             } else {
+                #[cfg(unix)]
+                if let Some(live) = &mut self.live {
+                    live.poll(
+                        &mut self.watcher,
+                        &mut self.events,
+                        &self.log,
+                        Some(child.dir),
+                    );
+                }
                 self.watcher.wait();
             }
         }

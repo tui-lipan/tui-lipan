@@ -9,6 +9,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub(super) struct Session {
@@ -84,10 +85,13 @@ impl App {
         Ok(Self { process, dir })
     }
 
-    fn connect(&mut self) -> io::Result<UnixStream> {
+    fn connect(&mut self, cancel: &AtomicBool) -> io::Result<UnixStream> {
         let path = self.dir.path().join("app.sock");
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(io::Error::other("verification cancelled"));
+            }
             if let Some(status) = self.process.try_wait()? {
                 return Err(io::Error::other(format!(
                     "app exited before hello ({status})"
@@ -120,11 +124,12 @@ impl Session {
         executable: &Path,
         args: &[OsString],
         viewport: &str,
+        cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let mut child = App::spawn(executable, args, viewport)
             .map_err(|e| format!("could not launch headless app ({e})"))?;
         let socket = child
-            .connect()
+            .connect(cancel)
             .map_err(|e| format!("could not connect to headless app ({e})"))?;
         let mut session = Self {
             child,

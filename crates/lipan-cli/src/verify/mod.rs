@@ -17,6 +17,8 @@ use std::ffi::OsString;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const HELP: &str = "lipan record --output NEW.json [cargo build options] [-- app args]
 lipan verify --scenario PATH [--json] [cargo build options] [-- app args]
@@ -219,6 +221,7 @@ fn verify(mut options: Options, json: bool) -> Result<bool, String> {
         &scenario,
         &baselines,
         json,
+        &AtomicBool::new(false),
     );
     if json {
         println!("{report}");
@@ -234,11 +237,16 @@ pub(crate) fn run_scenario(
     scenario: &Scenario,
     baselines: &visual::Baselines,
     quiet: bool,
+    cancel: &AtomicBool,
 ) -> Value {
     let mut updates = Vec::new();
     let mut runs = Vec::new();
     let mut success = true;
     for viewport in &scenario.viewports {
+        if cancel.load(Ordering::Relaxed) {
+            success = false;
+            break;
+        }
         let mut steps = Vec::new();
         let started = std::time::Instant::now();
         if !quiet {
@@ -259,8 +267,11 @@ pub(crate) fn run_scenario(
             steps.push(entry);
             result
         };
-        let result = session::Session::start(exe, args, viewport).and_then(|mut app| {
+        let result = session::Session::start(exe, args, viewport, cancel).and_then(|mut app| {
             for step in &scenario.steps {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("verification cancelled".into());
+                }
                 let mut visual = None;
                 let outcome = match &step.operation {
                     scenario::Operation::Act(script) => app.act(script),
