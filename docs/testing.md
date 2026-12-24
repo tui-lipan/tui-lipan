@@ -718,6 +718,48 @@ semantic Markdown or JSON, PNG, an in-memory recording marker, and a baseline
 comparison for the same generation. Unsupported feature-gated formats fail
 before any destination file is created.
 
+### Record native input
+
+Use [lipan record and replay](automation.md#verify-and-replay-scenarios) to
+capture a flow and add assertions. The same format works directly with the runner.
+
+To reproduce a problem, enable `ui-snapshot-json` and set
+`TUI_LIPAN_RECORD_INPUT` on a native fullscreen app. Give each run a new file
+in a private directory. For example, type a task, add it and exit Todo normally.
+
+```sh
+out=$(mktemp -d)
+TUI_LIPAN_RECORD_INPUT="$out/todo.json" cargo run --example todo --features ui-snapshot-json
+```
+
+The runner reserves the file on startup (mode `0600` on Unix) and writes
+the scenario on normal exit. The input that requests exit is omitted so you
+can inspect the last screen during replay. A scenario contains the initial
+viewport and up to 4096 steps in order. At the limit the app keeps running.
+If more input arrives, the recorder saves the captured prefix on exit with
+`"truncated": true`. The CLI reports a nonzero status and refuses to replay
+it until you review the steps and remove that flag.
+
+Each `act` uses the action script
+syntax below. This example enters a capital letter and a semicolon.
+
+```json
+{"version":1,"viewport":"80x24","steps":[{"act":"type:A"},{"act":"key:semicolon"}]}
+```
+
+The recorder captures key presses and repeats, cell clicks, hover positions,
+vertical wheel steps, left drag endpoints and resizes. It groups rapid pointer
+motion. Pauses of at least 200 ms become logical waits capped at two seconds.
+Replace timing guesses with `wait-for` when a specific change matters.
+
+**Use synthetic data.** Ordinary keystrokes, including unbracketed pasted
+characters, go into the file. The recorder replaces keystrokes in masked
+fields, terminal widgets and sensitive or semantically hidden subtrees with
+`{"redacted":true}`. It also withholds bracketed paste, framework paste
+shortcuts and pointer pastes, committed input-method text and unsupported gestures such as
+modified clicks. Replace these markers with safe actions before replay.
+Review the file before sharing it.
+
 ### Action scripts
 
 A key script can only type. An action script can also click, hover, focus,
@@ -735,9 +777,11 @@ Steps are separated by `;` or newlines.
 | Step | Effect |
 |------|--------|
 | `key:ctrl+n` | One key event, in keybinding syntax |
+| `repeat:ctrl+n` | One auto-repeat of a held key. A single literal character keeps its case. |
 | `type:hello world` | Literal text, one key event per character |
 | `click:#submit` | Left click the centre of the widget with automation ID `submit` |
-| `click:12,7` | Left click a cell |
+| `click:12,7` | Click the widget identified by a cell |
+| `click:cell:12,7` | Click this exact cell, including empty space |
 | `rclick:` / `mclick:` | Right / middle click |
 | `hover:#sidebar` | Move the pointer over a widget |
 | `focus:#email` | Focus a widget directly |
@@ -763,9 +807,11 @@ widget moving and **fails loudly** when the ID is absent:
 Error: no widget with automation ID `does-not-exist` is rendered
 ```
 
-A coordinate cannot do that - a layout change silently turns `click:42,7` into a
-click on empty space while the script still reports success. Coordinates remain
-available for what stable IDs cannot express.
+Native recordings use `cell:col,row` targets for clicks, hovers, scrolls and
+both ends of a drag. These send pointer events at the exact position and
+reject points outside the viewport. A layout change can turn
+`click:cell:42,7` into a click on empty space while the script still succeeds.
+Use an ID for tests meant to survive layout changes.
 
 Give widgets stable IDs (`.automation_id("add")`) to make them scriptable.
 Reconciliation `.key(...)` remains sibling-scoped and is never used as an

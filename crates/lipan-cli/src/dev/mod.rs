@@ -8,6 +8,7 @@ mod events;
 mod launch;
 mod options;
 mod status;
+pub(super) use status::initial_build;
 mod watch;
 
 use events::Events;

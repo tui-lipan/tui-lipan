@@ -158,24 +158,32 @@ pub struct AutomationStep {
     pub(crate) kind: AutomationStepKind,
 }
 
+/// A recorded cell must pass through normal hit-testing at that exact position,
+/// even on empty space. A semantic target instead resolves to a widget's centre.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PointerTarget {
+    Semantic(Selector),
+    Cell(u16, u16),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AutomationStepKind {
     Key(KeyEvent),
     Type(String),
     Click {
-        selector: Selector,
+        selector: PointerTarget,
         button: MouseButton,
     },
-    Hover(Selector),
+    Hover(PointerTarget),
     Focus(Selector),
     FocusStep(FocusDirection),
     Scroll {
-        selector: Option<Selector>,
+        selector: Option<PointerTarget>,
         direction: AutomationScrollDirection,
     },
     Drag {
-        from: Selector,
-        to: Selector,
+        from: PointerTarget,
+        to: PointerTarget,
     },
     Resize(u16, u16),
     Advance(Duration),
@@ -208,14 +216,17 @@ impl AutomationStep {
     /// Click with a specific mouse button.
     pub fn click_button(selector: Selector, button: MouseButton) -> Self {
         Self {
-            kind: AutomationStepKind::Click { selector, button },
+            kind: AutomationStepKind::Click {
+                selector: PointerTarget::Semantic(selector),
+                button,
+            },
         }
     }
 
     /// Move the pointer over the exactly matching node.
     pub fn hover(selector: Selector) -> Self {
         Self {
-            kind: AutomationStepKind::Hover(selector),
+            kind: AutomationStepKind::Hover(PointerTarget::Semantic(selector)),
         }
     }
 
@@ -237,7 +248,7 @@ impl AutomationStep {
     pub fn scroll(selector: Option<Selector>, direction: AutomationScrollDirection) -> Self {
         Self {
             kind: AutomationStepKind::Scroll {
-                selector,
+                selector: selector.map(PointerTarget::Semantic),
                 direction,
             },
         }
@@ -246,7 +257,10 @@ impl AutomationStep {
     /// Drag from one exactly matching node to another.
     pub fn drag(from: Selector, to: Selector) -> Self {
         Self {
-            kind: AutomationStepKind::Drag { from, to },
+            kind: AutomationStepKind::Drag {
+                from: PointerTarget::Semantic(from),
+                to: PointerTarget::Semantic(to),
+            },
         }
     }
 

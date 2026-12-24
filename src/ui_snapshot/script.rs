@@ -6,11 +6,9 @@
 use std::time::Duration;
 
 use crate::Result;
-#[cfg(test)]
-use crate::automation::AutomationStepKind;
 use crate::automation::{
-    AutomationError, AutomationId, AutomationScrollDirection, AutomationStep, FocusDirection,
-    Selector, SemanticRole, WaitCondition,
+    AutomationError, AutomationId, AutomationScrollDirection, AutomationStep, AutomationStepKind,
+    FocusDirection, PointerTarget, Selector, SemanticRole, WaitCondition,
 };
 use crate::core::event::{KeyEvent, MouseButton};
 
@@ -46,16 +44,31 @@ fn parse_step(step: &str) -> std::result::Result<AutomationStep, AutomationError
             step.split_once(':').map(|(_, arg)| arg).unwrap_or(""),
         )),
         "key" => Ok(AutomationStep::key(single_key(arg, step)?)),
-        "click" => Ok(AutomationStep::click(parse_selector(arg, step)?)),
-        "rclick" => Ok(AutomationStep::click_button(
-            parse_selector(arg, step)?,
-            MouseButton::Right,
-        )),
-        "mclick" => Ok(AutomationStep::click_button(
-            parse_selector(arg, step)?,
-            MouseButton::Middle,
-        )),
-        "hover" => Ok(AutomationStep::hover(parse_selector(arg, step)?)),
+        "repeat" => {
+            use crate::core::event::{KeyCode, KeyEventKind, KeyMods};
+            // Preserve literal case and punctuation just like a single typed character.
+            let mut chars = arg.chars();
+            let key = match (chars.next(), chars.next()) {
+                (Some(ch), None) if !ch.is_control() => {
+                    KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE)
+                }
+                _ => single_key(arg, step)?,
+            };
+            Ok(AutomationStep::key(key.with_kind(KeyEventKind::Repeat)))
+        }
+        "click" | "rclick" | "mclick" => Ok(AutomationStep {
+            kind: AutomationStepKind::Click {
+                selector: parse_pointer(arg, step)?,
+                button: match verb {
+                    "rclick" => MouseButton::Right,
+                    "mclick" => MouseButton::Middle,
+                    _ => MouseButton::Left,
+                },
+            },
+        }),
+        "hover" => Ok(AutomationStep {
+            kind: AutomationStepKind::Hover(parse_pointer(arg, step)?),
+        }),
         "focus" => match arg {
             "next" => Ok(AutomationStep::focus_step(FocusDirection::Next)),
             "prev" => Ok(AutomationStep::focus_step(FocusDirection::Previous)),
@@ -71,10 +84,12 @@ fn parse_step(step: &str) -> std::result::Result<AutomationStep, AutomationError
             let (from, to) = arg
                 .split_once('>')
                 .ok_or_else(|| invalid(step, "expected `drag:<from>><to>`"))?;
-            Ok(AutomationStep::drag(
-                parse_selector(from.trim(), step)?,
-                parse_selector(to.trim(), step)?,
-            ))
+            Ok(AutomationStep {
+                kind: AutomationStepKind::Drag {
+                    from: parse_pointer(from.trim(), step)?,
+                    to: parse_pointer(to.trim(), step)?,
+                },
+            })
         }
         "wait" => Ok(AutomationStep::advance(parse_duration(arg, step)?)),
         "sleep" => Ok(AutomationStep::sleep(parse_duration(arg, step)?)),
@@ -97,7 +112,7 @@ fn parse_step(step: &str) -> std::result::Result<AutomationStep, AutomationError
         other => Err(invalid(
             step,
             &format!(
-                "unknown action `{other}`; expected one of key, type, click, rclick, mclick, \
+                "unknown action `{other}`; expected one of key, repeat, type, click, rclick, mclick, \
                  hover, focus, scroll, drag, wait, sleep, resize, drain, checkpoint, wait-for"
             ),
         )),
@@ -106,7 +121,7 @@ fn parse_step(step: &str) -> std::result::Result<AutomationStep, AutomationError
 
 fn parse_scroll(arg: &str, step: &str) -> std::result::Result<AutomationStep, AutomationError> {
     let (selector, direction) = match arg.rsplit_once(',') {
-        Some((target, direction)) => (Some(parse_selector(target.trim(), step)?), direction.trim()),
+        Some((target, direction)) => (Some(parse_pointer(target.trim(), step)?), direction.trim()),
         None => (None, arg),
     };
     let direction = match direction {
@@ -119,7 +134,22 @@ fn parse_scroll(arg: &str, step: &str) -> std::result::Result<AutomationStep, Au
             ));
         }
     };
-    Ok(AutomationStep::scroll(selector, direction))
+    Ok(AutomationStep {
+        kind: AutomationStepKind::Scroll {
+            selector,
+            direction,
+        },
+    })
+}
+
+fn parse_pointer(arg: &str, step: &str) -> std::result::Result<PointerTarget, AutomationError> {
+    if let Some(point) = arg.strip_prefix("cell:") {
+        let Selector::Point { x, y } = parse_selector(point, step)? else {
+            return Err(invalid(step, "expected cell:col,row"));
+        };
+        return Ok(PointerTarget::Cell(x, y));
+    }
+    parse_selector(arg, step).map(PointerTarget::Semantic)
 }
 
 fn parse_selector(arg: &str, step: &str) -> std::result::Result<Selector, AutomationError> {

@@ -266,6 +266,7 @@ Native and web builds parse and match the same shortcuts. Within a step, use `-`
   case. Write `shift` explicitly to require it. Use `space` for the space bar.
 - Use `minus` or `hyphen` for `-`, `plus` for `+`, and `comma` for `,` in a list of
   alternatives. Literal `-`, `+`, `ctrl--` and `ctrl-+` also work.
+  Use `semicolon` for `;` in an [action script](testing.md#action-scripts).
 - Named keys include `delete` (`del`), `insert` (`ins`), `pageup` (`page-up`),
   `pagedown` (`page-down`), `backtab` (`shift-tab`) and `f1` through `f35`.
   Unknown names such as `ctrl-foo` return `KeyBindingParseError`.

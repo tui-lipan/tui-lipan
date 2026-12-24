@@ -5,6 +5,7 @@ mod playground;
 #[cfg(test)]
 #[allow(dead_code)]
 mod starter;
+mod verify;
 
 use std::io::{self, IsTerminal};
 use std::path::Path;
@@ -13,6 +14,9 @@ use std::{env, fs};
 
 const HELP: &str = "lipan new <directory>    Create a counter app in a new directory
 lipan dev [options]      Rebuild on save, keeping compatible app state
+lipan verify [options]   Check a YAML or JSON scenario headlessly (Unix)
+lipan record [options]   Record a native interaction scenario
+lipan replay [options]   Replay a recording headlessly (Unix)
 lipan playground         Explore widget builders interactively
 lipan doctor             Report Rust tools and terminal capabilities
 lipan check              Check the current package with Cargo
@@ -21,6 +25,9 @@ lipan run                Run the current package with Cargo";
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let result = match args.as_slice() {
+        [cmd, rest @ ..] if cmd == "record" || cmd == "verify" || cmd == "replay" => {
+            return verify::run(cmd == "record", rest);
+        }
         [cmd, rest @ ..] if cmd == "dev" => dev::run(rest.to_vec()),
         [cmd, dir] if cmd == "new" => scaffold(Path::new(dir)),
         [cmd] if cmd == "playground" => playground::run().map_err(io::Error::other),

@@ -241,6 +241,7 @@ Steps separated by `;` or newlines. `#name` targets an automation ID; `col,row` 
 | Step | Effect |
 |------|--------|
 | `key:ctrl+n` | One key event |
+| `repeat:ctrl+n` | Auto-repeat a held key once |
 | `type:hello world` | Literal text |
 | `click:#submit` / `click:12,7` | Left click |
 | `rclick:` / `mclick:` | Right / middle click |

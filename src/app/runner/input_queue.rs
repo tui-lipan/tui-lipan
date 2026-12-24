@@ -18,11 +18,18 @@ pub(super) trait EventSource {
 pub(super) struct InputQueue<S> {
     source: S,
     next: Option<RunnerEvent>,
+    #[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
+    pub(super) recording: Option<Box<super::input_recording::Recording>>,
 }
 
 impl<S: EventSource> InputQueue<S> {
     pub(super) fn new(source: S) -> Self {
-        Self { source, next: None }
+        Self {
+            source,
+            next: None,
+            #[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
+            recording: None,
+        }
     }
 
     pub(super) fn source(&mut self) -> &mut S {
@@ -57,6 +64,11 @@ impl<S: EventSource> InputQueue<S> {
         };
         let pointer = *pointer;
         self.next = None;
+        // A burst can consume the release that completes a click or drag.
+        #[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
+        if let Some(recording) = &mut self.recording {
+            recording.pointer(pointer);
+        }
         Ok(Some(pointer))
     }
 
@@ -85,6 +97,10 @@ impl<S: EventSource> InputQueue<S> {
                 ..*size
             };
             self.next = None;
+        }
+        #[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
+        if let Some(recording) = &mut self.recording {
+            recording.resize(last);
         }
         Ok(last)
     }

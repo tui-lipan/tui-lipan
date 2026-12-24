@@ -103,7 +103,7 @@ fn columns() -> usize {
     80
 }
 
-pub(super) fn initial_build(args: &[OsString]) -> io::Result<std::path::PathBuf> {
+pub(crate) fn initial_build(args: &[OsString]) -> io::Result<std::path::PathBuf> {
     let start = Instant::now();
     let animated = interactive();
     let mut last = None;
