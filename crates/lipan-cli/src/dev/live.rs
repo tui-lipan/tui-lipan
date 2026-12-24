@@ -478,7 +478,7 @@ mod tests {
         let ignored = HashSet::from([output.clone()]);
         for path in [&dir, &case] {
             let cases = Cases::new(path, &ignored).unwrap();
-            assert_eq!(cases.files().unwrap(), [case.clone()]);
+            assert_eq!(cases.files().unwrap(), std::slice::from_ref(&case));
             assert_eq!(cases.inputs().unwrap(), [case.clone(), baseline.clone()]);
         }
         assert!(Cases::new(&output, &ignored).is_err());
