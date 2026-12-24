@@ -378,15 +378,23 @@ mod tests {
     fn list_transfers_and_replaced_records_are_not_renames() {
         let boards = |done: bool| {
             let item = semantic_node("list_item", None, Some("Buy milk"), vec![]);
-            let list = |id, contains: bool| semantic_node(
-                "list", Some(id), None, if contains { vec![item.clone()] } else { vec![] }
-            );
+            let list = |id, contains: bool| {
+                semantic_node(
+                    "list",
+                    Some(id),
+                    None,
+                    if contains { vec![item.clone()] } else { vec![] },
+                )
+            };
             semantic_snapshot(1, vec![list("todo", !done), list("done", done)])
         };
         let row = |id: &str| {
             let mut item = semantic_node("row", None, Some("Alice"), vec![]);
             item["table"] = json!({"row_id": id});
-            semantic_snapshot(1, vec![semantic_node("table", Some("users"), None, vec![item])])
+            semantic_snapshot(
+                1,
+                vec![semantic_node("table", Some("users"), None, vec![item])],
+            )
         };
         for (old, new) in [(boards(false), boards(true)), (row("a"), row("b"))] {
             let changes = compare::compare(&old, &new);

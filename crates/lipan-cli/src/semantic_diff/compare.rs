@@ -70,23 +70,27 @@ fn sensitivity(node: &Value) -> Option<&str> {
 }
 
 fn is_item(role: Option<&str>) -> bool {
-    matches!(role, Some(
-                        "row"
-                            | "list_item"
-                            | "tree_item"
-                            | "option"
-                            | "menu_item"
-                            | "tab"
-                            | "cell"
-                            | "grid_cell"
-                            | "column_header"
-                            | "row_header"
-                    ))
+    matches!(
+        role,
+        Some(
+            "row"
+                | "list_item"
+                | "tree_item"
+                | "option"
+                | "menu_item"
+                | "tab"
+                | "cell"
+                | "grid_cell"
+                | "column_header"
+                | "row_header"
+        )
+    )
 }
 
 fn child_ctx<'t>(node: &'t Value, parent: Option<NodeCtx<'t>>) -> NodeCtx<'t> {
     let sens = sensitivity(node);
-    let sensitive = parent.is_some_and(|p| p.sensitive) || sens.is_some_and(|s| s != "public" && s != "masked");
+    let sensitive =
+        parent.is_some_and(|p| p.sensitive) || sens.is_some_and(|s| s != "public" && s != "masked");
     let private = parent.is_some_and(|p| p.private) || sensitive || sens == Some("masked");
     NodeCtx {
         node,
@@ -597,12 +601,7 @@ fn flatten<'t>(
     }
     if depth < MAX_TREE_DEPTH {
         for child in children(ctx.node) {
-            flatten(
-                child_ctx(child, Some(ctx)),
-                depth + 1,
-                unique_ids,
-                list,
-            );
+            flatten(child_ctx(child, Some(ctx)), depth + 1, unique_ids, list);
         }
     }
 }
@@ -656,8 +655,18 @@ fn clipping_unchanged(before: &Value, after: &Value) -> bool {
         if !clip.is_object() || clip == bounds {
             return None;
         }
-        let offset = |key: &str| clip[key].as_i64().unwrap_or_default().saturating_sub(bounds[key].as_i64().unwrap_or_default());
-        Some((offset("x"), offset("y"), clip["w"].as_u64(), clip["h"].as_u64()))
+        let offset = |key: &str| {
+            clip[key]
+                .as_i64()
+                .unwrap_or_default()
+                .saturating_sub(bounds[key].as_i64().unwrap_or_default())
+        };
+        Some((
+            offset("x"),
+            offset("y"),
+            clip["w"].as_u64(),
+            clip["h"].as_u64(),
+        ))
     };
     clipped(before) == clipped(after)
 }
