@@ -436,12 +436,21 @@ impl<C: Component> AppRunner<C> {
         }));
 
         let result = (|| -> Result<()> {
+            #[cfg(feature = "dev-reload")]
+            let mut reload = dev_reload::Session::connect();
+            #[cfg(feature = "dev-reload")]
+            let resume_screen = reload
+                .as_ref()
+                .is_some_and(dev_reload::Session::resumes_screen);
+            #[cfg(not(feature = "dev-reload"))]
+            let resume_screen = false;
             let (mut terminal, guard, colors) = TerminalGuard::enter(
                 self.surface.mode(),
                 self.mouse_enabled,
                 self.require_utf8,
                 self.host_terminal_color_refresh_enabled(),
                 panic_keyboard_enhancement.as_ref(),
+                resume_screen,
             )?;
             self.core
                 .ctx
@@ -492,8 +501,6 @@ impl<C: Component> AppRunner<C> {
 
             let size = terminal.size()?;
             self.core.note_layout_host_size(size.width, size.height);
-            #[cfg(feature = "dev-reload")]
-            let mut reload = dev_reload::Session::connect();
             #[cfg(feature = "dev-reload")]
             let interaction = reload
                 .as_ref()
@@ -597,10 +604,13 @@ impl<C: Component> AppRunner<C> {
                 if let Some(session) = &mut reload
                     && session.poll(&mut self)
                 {
-                    // A reload is not a user exit. Leave the alternate screen and release
-                    // the terminal as usual, without printing an exit view or transcript.
+                    // Skip the exit view and transcript on supervised shutdown.
                     self.terminal.reset_cursor(terminal.backend_mut())?;
                     self.core.shutdown();
+                    if !self.surface.is_inline() && session.hold_screen() {
+                        guard.hold_screen = true;
+                        terminal.preserve_cursor();
+                    }
                     return Ok(());
                 }
                 let mut pass = self.start_pass();

@@ -283,6 +283,11 @@ impl<B: Backend> Terminal<B> {
         Ok(())
     }
 
+    #[cfg(feature = "dev-reload")]
+    pub(crate) fn preserve_cursor(&mut self) {
+        self.restore_cursor = false;
+    }
+
     pub(crate) fn place_caret(&mut self, cursor: Option<Position>) -> io::Result<()> {
         self.restore_cursor = true;
         if let Some(position) = cursor {

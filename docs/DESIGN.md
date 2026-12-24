@@ -70,6 +70,14 @@ and keeps the app running. Only a successful exit with a completed checkpoint
 allows the supervisor to start the replacement. No pointers, commands or
 terminal handles move between processes.
 
+A Unix supervisor can opt in to a continuous fullscreen view with `hold`.
+After a successful checkpoint the runner acknowledges with `held`, releases
+input modes and keeps the last frame visible. The next launch sees `resume`
+and repaints every cell in its first synchronized update. Switching to inline
+releases the screen before mounting. The supervisor restores the screen if
+the replacement fails to start. Ordinary exits and older supervisors keep
+the normal teardown path.
+
 Hosted, web, headless and test runners share the component API. They never
 join the native supervisor or read its environment.
 
