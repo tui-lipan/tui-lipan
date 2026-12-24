@@ -977,6 +977,21 @@ a real change is worse than no baseline.
 
 ---
 
+## Check Windows development reloads
+
+From the checkout on Windows, run
+`cargo test -p lipan-cli --test dev_conpty -- --ignored`. This is the Windows
+CI check for [development reloads](quick-start.md#reload-a-running-app).
+It builds a disposable copy of the draft example under ConPTY, edits the
+source twice and checks the text, screen transitions and console modes.
+It also exercises a replacement that exits before mounting.
+
+To check the Windows Terminal frontend, run
+`cargo run -p lipan-cli -- dev --example dev_reload` in a fresh tab. Enter a
+draft, shorten the footer in `examples/dev_reload.rs` and save twice with
+different labels. Confirm that the old suffix disappears, the draft stays
+visible and the shell appears only after pressing Esc.
+
 ## Tab drag benchmarks
 
 `cargo bench --bench tab_drop_target` measures repeated held-drag target lookup with zero,

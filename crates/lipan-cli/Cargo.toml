@@ -12,7 +12,7 @@ readme = "README.md"
 keywords = ["tui", "terminal", "cli", "scaffold", "playground"]
 categories = ["command-line-utilities", "development-tools"]
 authors = ["Adam Mikołajczyk <adam@tui-lipan.dev>"]
-exclude = ["AGENTS.md"]
+exclude = ["AGENTS.md", "tests/dev_conpty.rs"]
 
 [[bin]]
 name = "lipan"
@@ -27,3 +27,9 @@ tempfile = "3.27"
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.7", features = ["process", "termios"] }
 signal-hook = { version = "0.4", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+
+[target.'cfg(windows)'.dev-dependencies]
+tui-lipan = { path = "../..", default-features = false, features = ["terminal"] }

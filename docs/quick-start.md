@@ -68,8 +68,11 @@ leaves the current app running. Fullscreen apps show a notification. See
 [inspecting a development reload](automation.md#inspect-a-development-reload)
 for working from another pane.
 
-A successful edit starts a new process in the same terminal. On Unix the
-last fullscreen frame stays visible until the replacement paints. Give controls
+A successful edit starts a new process in the same terminal. On Unix and
+Windows consoles with VT processing, including Windows Terminal using
+ConPTY, the last fullscreen frame stays visible until the replacement
+paints. With redirected output or unsupported Windows consoles, the old
+app releases the screen as usual before the new app starts. Give controls
 [stable keys](focus.md#development-reload) for focus and scrolling. Implement
 [component reload hooks](components.md#development-reload) to keep data such
 as open panels, form drafts and selections. Components without hooks start

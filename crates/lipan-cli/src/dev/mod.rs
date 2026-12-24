@@ -1,6 +1,8 @@
 //! Supervise successive native builds. Only the child owns the terminal while it runs.
 mod build;
 mod compiler;
+#[cfg(windows)]
+mod console;
 mod status;
 mod watch;
 
@@ -86,6 +88,14 @@ pub(super) fn run(mut args: Vec<OsString>) -> io::Result<()> {
         args.push("--features".into());
         args.push("tui-lipan/dev-reload".into());
     }
+    // Restore the original Windows console modes only after HeldScreen has
+    // had a chance to write its final VT sequences.
+    #[cfg(windows)]
+    let console = console::Modes::enable();
+    #[cfg(windows)]
+    let continuous = console.is_some();
+    #[cfg(not(windows))]
+    let continuous = cfg!(unix) && io::stdout().is_terminal();
     status::heading(&args);
     let mut watcher = Watcher::new(&args)?;
     let mut executable = status::initial_build(&args)?;
@@ -114,7 +124,7 @@ pub(super) fn run(mut args: Vec<OsString>) -> io::Result<()> {
     loop {
         let launch = tempfile::tempdir_in(session.path())?;
         let dir = launch.path();
-        if cfg!(unix) && io::stdout().is_terminal() {
+        if continuous {
             File::create_new(dir.join("hold"))?;
         }
         if screen.0 {
