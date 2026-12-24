@@ -31,7 +31,7 @@ struct CliArgs {
 }
 
 fn parse_args() -> std::result::Result<CliArgs, String> {
-    let mut spec_path = PathBuf::from("examples/assets/in_process_hot_reload.json");
+    let mut spec_path = LabProps::default().spec_path;
     let mut debounce_ms = 15;
     let mut measure_samples = None;
 

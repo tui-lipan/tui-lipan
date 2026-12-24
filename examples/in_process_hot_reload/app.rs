@@ -52,7 +52,8 @@ pub struct LabProps {
 impl Default for LabProps {
     fn default() -> Self {
         Self {
-            spec_path: PathBuf::from("examples/assets/in_process_hot_reload.json"),
+            spec_path: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("examples/assets/in_process_hot_reload.json"),
             debounce: Duration::from_millis(15),
             retry_for: Duration::from_millis(150),
             watch_enabled: true,
