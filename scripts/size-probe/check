@@ -24,17 +24,37 @@ measure() {
 
 measure minimal --no-default-features
 measure flowchart --no-default-features --features flowchart
+measure editor --no-default-features --features editor
 measure default
 measure terminal --no-default-features --features terminal
 
-# A positive control catches missing symbols or changes to demangling.
-if ! grep -Fq '::flowchart::render_flowchart' "$scratch/flowchart.symbols"; then
+# Positive controls catch missing symbols or changes to demangling.
+flowchart_re='::flowchart::render_flowchart$'
+text_area_render_re='::text_area::render_text_area(_node(_inner)?|_content_only)?$'
+text_area_key_re='::handlers::text_area::handle_key$'
+text_area_forbidden_re="($text_area_render_re|$text_area_key_re|::reconcile_text_area$|::dispatch_text_area_vim_key$)"
+
+if ! grep -Eq "$flowchart_re" "$scratch/flowchart.symbols"; then
     echo "Flowchart renderer absent from control. Check symbol names and build flags." >&2
     exit 1
 fi
-for name in minimal default terminal; do
+if ! grep -Eq "$text_area_render_re" "$scratch/editor.symbols"; then
+    echo "TextArea renderer absent from control. Check symbol names and build flags." >&2
+    exit 1
+fi
+if ! grep -Eq "$text_area_key_re" "$scratch/editor.symbols"; then
+    echo "TextArea key handler absent from control. Check symbol names and build flags." >&2
+    exit 1
+fi
+for name in minimal editor default terminal; do
     if grep -E '::(render_(flowchart|sequence_diagram|graph|class_diagram|er_diagram|gantt_diagram|state_diagram|document_view)|rasterize_diagram)$' "$scratch/$name.symbols"; then
         echo "Unexpected diagram or document code in $name." >&2
+        exit 1
+    fi
+done
+for name in minimal flowchart default terminal; do
+    if grep -E "$text_area_forbidden_re" "$scratch/$name.symbols"; then
+        echo "Unexpected TextArea code in $name." >&2
         exit 1
     fi
 done

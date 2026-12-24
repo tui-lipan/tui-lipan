@@ -57,7 +57,6 @@ use crate::render::renderers::{
     table::render_table_node,
     tabs::render_tabs_node,
     text::render_text,
-    text_area::render_text_area_node,
 };
 use crate::style::VisualEffect;
 use crate::style::resolve::{resolve_base_style, resolve_force_accent_style};
@@ -1790,7 +1789,7 @@ fn render_node(
             }
         }
         NodeKind::TextArea(ta) => {
-            render_text_area_node(state, node, ta, rect, rrect, clip_bounds, offset);
+            (ta.dispatch.paint)(state, node, ta, rect, rrect, clip_bounds, offset);
             line_bars.paint(state, node, rect, clip_bounds, offset);
         }
         #[cfg(feature = "terminal")]

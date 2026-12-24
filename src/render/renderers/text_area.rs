@@ -2552,6 +2552,63 @@ pub(crate) struct TextAreaCursorExtrasCtx<'a> {
     pub tab_stop: usize,
 }
 
+pub(crate) fn text_area_cursor_position_for_node(
+    tree: &crate::core::node::NodeTree,
+    id: crate::core::node::NodeId,
+    text_area: &crate::widgets::internal::TextAreaNode,
+    scroll_clip: Option<Rect>,
+) -> Option<crate::render::layout::Position> {
+    let node = tree.node(id);
+    text_area_cursor_position(
+        &text_area.value,
+        TextAreaCursorInput {
+            cursor: text_area.cursor,
+            anchor: text_area.anchor,
+            allow_selection_cursor: text_area.vim_motions && !text_area.read_only,
+        },
+        TextAreaCursorVimCtx {
+            search_feedback: text_area.vim_search_feedback.as_ref(),
+            visual_line_caret: text_area.vim_visual_line_caret,
+        },
+        TextAreaCursorLayout {
+            wrap: text_area.wrap,
+            h_scroll_offset: text_area.h_scroll_offset,
+            scroll_offset: text_area.scroll_offset,
+            border: text_area.border,
+            padding: text_area.padding,
+            line_numbers: text_area.line_numbers,
+            min_line_number_width: text_area.min_line_number_width,
+            rect: node.rect,
+            clip_rect: scroll_clip,
+            parent_integrated_v_edge: tree.parent_frame_integrated_v_edge(id).unwrap_or(false),
+            parent_integrated_h_edge: tree.parent_frame_integrated_h_edge(id).unwrap_or(false),
+        },
+        TextAreaCursorScrollCtx {
+            scrollbar: text_area.scrollbar,
+            scrollbar_variant: text_area.scrollbar_variant,
+            scrollbar_gap: text_area.scrollbar_gap,
+            h_scrollbar: text_area.h_scrollbar,
+            h_scrollbar_variant: text_area.h_scrollbar_variant,
+            max_line_width: text_area.max_line_width,
+            read_only: text_area.read_only,
+        },
+        TextAreaCursorExtrasCtx {
+            visual_cache: &text_area.visual_cache,
+            value_hash: text_area.content_hash,
+            peer_hash: crate::widgets::hash_peer_source_lines(text_area.peer_source_lines.as_ref()),
+            images_count: text_area.images.len(),
+            image_mode: text_area.image_mode,
+            image_placeholder: &text_area.image_placeholder,
+            sentinels: &text_area.sentinels,
+            virtual_texts: &text_area.virtual_texts,
+            gutter_col_width: text_area.gutter_col_width,
+            gutter_gap: text_area.gutter_gap,
+            geometry: &text_area.geometry,
+            tab_stop: text_area.tab_display_width as usize,
+        },
+    )
+}
+
 pub(crate) fn text_area_cursor_position(
     value: &str,
     input: TextAreaCursorInput,

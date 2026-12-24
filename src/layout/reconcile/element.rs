@@ -22,7 +22,7 @@ use crate::widgets::internal::{
     reconcile_hex_area, reconcile_hstack, reconcile_list, reconcile_mouse_region,
     reconcile_pan_view, reconcile_progress_bar, reconcile_scroll_view, reconcile_scrollbar,
     reconcile_slider, reconcile_spacer, reconcile_spinner, reconcile_status_bar_layout,
-    reconcile_tabs, reconcile_text, reconcile_text_area, reconcile_vstack, reconcile_zstack,
+    reconcile_tabs, reconcile_text, reconcile_vstack, reconcile_zstack,
 };
 
 pub(crate) struct ElementReconcile<'a> {
@@ -244,7 +244,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
             reconcile_hex_area(ctx.tree, id, hex_area, rect, &resolved_layout)
         }
         ElementKind::TextArea(text_area) => {
-            reconcile_text_area(ctx.tree, id, text_area, rect, &resolved_layout)
+            (text_area.dispatch.reconcile)(ctx.tree, id, text_area, rect, &resolved_layout)
         }
         #[cfg(feature = "terminal")]
         ElementKind::Terminal(terminal) => {

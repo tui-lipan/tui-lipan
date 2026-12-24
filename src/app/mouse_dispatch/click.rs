@@ -737,7 +737,7 @@ pub(crate) fn transition_widget_up<C: Component, T: MouseDispatchCtx<C>>(
         }
 
         if let Some(change) = actions.textarea_change.as_ref()
-            && mouse::process_textarea_sentinel_click(change, mouse, x, y)
+            && (change.dispatch.process_sentinel_click)(change, mouse, x, y)
         {
             return Some(true);
         }

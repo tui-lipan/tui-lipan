@@ -45,7 +45,7 @@ pub(crate) mod theme;
 
 #[cfg(feature = "terminal")]
 pub(crate) use terminal::terminal_cursor_position;
-pub(crate) use text_area::{input_cursor_position, text_area_cursor_position};
+pub(crate) use text_area::input_cursor_position;
 
 // Keep paint entry points reachable through the corresponding diagram node only.
 use crate::render::Frame;

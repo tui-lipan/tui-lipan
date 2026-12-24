@@ -25,14 +25,13 @@ pub(crate) use decorations::{
 pub(crate) use layout::{
     TextAreaGeometry, TextAreaVisualCache, TextAreaVisualKeyArgs, TextAreaVisualLine,
     VirtualTextLayoutCtx, hash_peer_source_lines, layout_line_with_inline_virtual_text,
-    make_text_area_visual_key, text_area_auto_height_for_width, text_area_caret_col,
-    text_area_cursor_reserve, text_area_pending_vim_search_row, text_area_total_gutter_width,
-    text_area_visual_line_for_cursor,
+    make_text_area_visual_key, text_area_caret_col, text_area_cursor_reserve,
+    text_area_total_gutter_width, text_area_visual_line_for_cursor,
 };
-pub use layout::{measure_text_area, measure_text_area_constrained};
+pub(crate) use node::TextAreaDispatch;
 pub use node::TextAreaNode;
-pub use reconcile::reconcile_text_area;
-pub(crate) use reconcile::try_local_edit;
+#[cfg(test)]
+pub(crate) use node::text_area_dispatch;
 pub(crate) use virtual_text::{
     eol_virtual_texts_for_visual_line, inline_virtual_insertions_for_line,
     inline_virtual_texts_for_visual_line, text_area_virtual_text_hash, virtual_text_content_width,
@@ -219,6 +218,7 @@ pub enum TextAreaStateChangeReason {
 /// A multi-line text input.
 #[derive(Clone)]
 pub struct TextArea {
+    pub(crate) dispatch: &'static node::TextAreaDispatch,
     pub(crate) value: Arc<str>,
     pub(crate) cursor: usize,         // byte index
     pub(crate) anchor: Option<usize>, // selection anchor byte index
@@ -359,6 +359,7 @@ pub struct TextArea {
 impl Default for TextArea {
     fn default() -> Self {
         Self {
+            dispatch: &node::TEXT_AREA_DISPATCH,
             value: "".into(),
             cursor: 0,
             anchor: None,

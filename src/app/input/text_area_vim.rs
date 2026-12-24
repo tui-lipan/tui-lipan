@@ -694,6 +694,63 @@ fn skip_big_word_forward(text: &str, mut idx: usize) -> usize {
     idx
 }
 
+pub(crate) fn sync_vim_external_selection_for_node(
+    tree: &mut crate::core::node::NodeTree,
+    text_area_vim_state: &mut std::collections::HashMap<
+        crate::core::node::NodeId,
+        TextAreaVimState,
+    >,
+    params: crate::app::mouse_dispatch::TextareaVimExternalSelectionParams<'_>,
+) {
+    let crate::app::mouse_dispatch::TextareaVimExternalSelectionParams {
+        id,
+        vim_motions,
+        read_only,
+        has_on_change,
+        on_vim_mode_change,
+        cursor,
+        anchor,
+    } = params;
+    if !vim_motions || read_only || !has_on_change {
+        text_area_vim_state.remove(&id);
+        if tree.is_valid(id)
+            && let crate::core::node::NodeKind::TextArea(node) = &mut tree.node_mut(id).kind
+        {
+            node.vim_mode = TextAreaVimMode::Normal;
+            node.vim_visual_line_caret = None;
+            node.vim_search_feedback = None;
+        }
+        return;
+    }
+
+    let (mode, visual_line_caret) = {
+        let state = text_area_vim_state.entry(id).or_default();
+        if let Some(mode) = sync_visual_mode_for_external_selection(state, cursor, anchor)
+            && let Some(cb) = on_vim_mode_change
+        {
+            cb.emit(mode);
+        }
+        (state.mode, state.visual_line_caret)
+    };
+    let search_feedback = if tree.is_valid(id) {
+        text_area_vim_state.get(&id).and_then(|state| {
+            let crate::core::node::NodeKind::TextArea(node) = &tree.node(id).kind else {
+                return None;
+            };
+            text_area_vim_search_feedback_for_text(state, node.value.as_ref(), cursor)
+        })
+    } else {
+        None
+    };
+    if tree.is_valid(id)
+        && let crate::core::node::NodeKind::TextArea(node) = &mut tree.node_mut(id).kind
+    {
+        node.vim_mode = mode;
+        node.vim_visual_line_caret = visual_line_caret;
+        node.vim_search_feedback = search_feedback;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

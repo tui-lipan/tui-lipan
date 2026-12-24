@@ -18,7 +18,7 @@ use crate::widgets::internal::{
     measure_heatmap, measure_hex_area, measure_input, measure_mouse_region, measure_pan_view,
     measure_progress_bar, measure_scroll_view, measure_scrollbar, measure_slider, measure_spacer,
     measure_sparkline, measure_spinner, measure_splitter, measure_stack, measure_status_bar_layout,
-    measure_tabs, measure_text_area, measure_text_area_constrained,
+    measure_tabs,
 };
 
 use crate::style::{Edge, Length};
@@ -467,7 +467,7 @@ fn measure_uncached_with_constraints(
         .min();
 
     let (w, h) = if let ElementKind::TextArea(t) = &target.kind {
-        measure_text_area_constrained(t, effective_max_w)
+        (t.dispatch.measure_constrained)(t, effective_max_w)
     } else if let ElementKind::DocumentView(dv) = &target.kind {
         if measure_context == MeasureContext::NONE {
             measure_document_view_constrained(dv, effective_max_w)
@@ -577,7 +577,7 @@ fn min_size_unconstrained_constrained(
         #[cfg(feature = "image")]
         ElementKind::Image(i) => measure_image_constrained(i, max_w, max_h),
         ElementKind::List(l) => crate::widgets::list::layout::measure_list_constrained(l, max_w),
-        ElementKind::TextArea(t) => measure_text_area(t),
+        ElementKind::TextArea(t) => (t.dispatch.measure)(t),
         #[cfg(feature = "terminal")]
         ElementKind::Terminal(t) => measure_terminal(t),
         ElementKind::Popover(p) => min_size_constrained(p.trigger.as_ref(), max_w, max_h),

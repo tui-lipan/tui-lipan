@@ -340,6 +340,7 @@ mod tests {
         on_sentinel_click: Callback<TextAreaSentinelClickEvent>,
     ) -> TextAreaChange {
         TextAreaChange {
+            dispatch: crate::widgets::text_area_dispatch(),
             on_change: None,
             on_editor_state_change: None,
             value: Arc::from(value),

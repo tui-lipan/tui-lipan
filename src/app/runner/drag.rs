@@ -1168,8 +1168,15 @@ impl<C: Component> AppRunner<C> {
         id: NodeId,
         anchor: usize,
     ) -> bool {
+        let dispatch = if self.core.tree.is_valid(id)
+            && let NodeKind::TextArea(node) = &self.core.tree.node(id).kind
+        {
+            node.dispatch
+        } else {
+            return false;
+        };
         if let Some((_value, cursor, anchor_opt, on_change, read_only)) =
-            drag::handle_textarea_drag(&self.core.tree, x, y, id, anchor)
+            (dispatch.handle_drag)(&self.core.tree, x, y, id, anchor)
         {
             let has_on_change = on_change.is_some();
             // Only emit if cursor or anchor actually changed
