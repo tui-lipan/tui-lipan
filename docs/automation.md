@@ -144,6 +144,61 @@ To check the whole flow locally on Unix, run
 `python3 -B scripts/check-scenarios.py target/debug/lipan` after building the CLI.
 
 
+## Verify on save
+
+Run one scenario on every successful build of a trusted Unix app. From the
+framework checkout, try the two-viewport Todo scenario.
+
+```sh
+lipan dev --example todo --verify crates/lipan-cli/scenarios/todo.yaml
+```
+
+The interactive app owns the terminal. Each check starts a separate headless
+process per viewport with fresh state. Typing in the real app and restoring
+its draft during reload do not change the test inputs. A failure shows a
+notification and the build log contains the report. Edit the scenario to
+correct an assertion without restarting the app. Add `--events-jsonl FILE`
+to follow [reload events](#inspect-a-development-reload), including state
+restoration and verification, from a second pane.
+
+For an agent, use `--json` to skip the interactive app and stream one JSON
+object per line on stdout. There is no live draft to restore in this mode.
+To watch a directory, put scenarios together at the top level.
+
+```sh
+lipan dev --verify scenarios/ --json
+```
+
+- The watcher checks regular `.json`, `.yaml` and `.yml` files in filename
+  order, skipping hidden files and subdirectories. An empty directory fails
+  verification. A malformed scenario reports an error alongside the others.
+- Scenario and baseline edits rerun the suite against the accepted build.
+  Adding the first screenshot can trigger a build to enable `ui-snapshot-png`.
+  [Compare screenshots](#compare-screenshots) explains how to approve a
+  baseline separately. Live checks never update baselines. Copy any needed
+  images before the next report or the end of the session.
+- A build failure keeps the watch open. In headless mode, read the short
+  diagnostic in `build_failed.error`. Build results include `duration_ms`.
+  An unsuccessful replacement or a fallback to the old interactive app
+  cannot produce a passing verification of the failed edit.
+- After `verify_started`, wait for `verify_finished`. Read `ok`, `duration_ms`
+  and `scenarios`. Each scenario includes `path`, `ok`, `runs` in the
+  [verification report format](#running-in-ci), and `error` on setup failure.
+  A newer save can yield `verify_superseded` instead. Discard that run and
+  follow the next one. Scenario edits can produce several runs for one build
+  attempt.
+- Stop with Ctrl+C in headless mode or quit the interactive app normally.
+  For a single pass with an exit status, use `lipan verify`.
+
+Keep the stream private. Test names, paths, IDs and diagnostics can identify
+project data. Use disposable fixtures even in headless mode. The code runs
+with the permissions of your account.
+
+Run `python3 -B scripts/check-live-verify.py target/debug/lipan` on Unix after
+building the CLI to exercise compile recovery, overlapping edits and
+interactive state preservation.
+
+
 ## Inspect a development reload
 
 To work alongside a human in a fullscreen native TUI on Unix, launch your own app
@@ -157,7 +212,7 @@ TUI_LIPAN_CONTROL="$out/app.sock" lipan dev --events-jsonl "$out/events.jsonl" 2
 ```
 
 Choose a **new file** for each session. The CLI refuses to overwrite an existing
-file. Only the event file is machine-readable. It includes local file paths,
+file. The interactive event file includes local file paths,
 so keep it private. Checkpoints, typed text, arguments, compiler diagnostics and
 raw component keys stay out of this stream.
 

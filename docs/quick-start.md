@@ -87,6 +87,10 @@ Redirected stderr gets a report on each replacement. On a terminal the CLI
 prints the last report after the app exits. To follow individual attempts
 from another pane, use [`--events-jsonl FILE`](automation.md#inspect-a-development-reload).
 
+On Unix, add [`--verify scenarios/`](automation.md#verify-on-save) to run
+UI checks on each build. Add `--json` for a headless watch with one event
+per line on stdout.
+
 A successful edit starts a new process in the same terminal. On Unix and
 Windows consoles with VT processing, including Windows Terminal using
 ConPTY, the last fullscreen frame stays visible until the replacement

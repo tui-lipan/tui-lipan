@@ -33,6 +33,9 @@ for a state summary, or `--events-jsonl FILE` to follow build and readiness
 events in a new file. If a replacement fails before it becomes ready, the
 CLI retries the last working executable and checkpoint once.
 
+On Unix, [verify on save](https://docs.tui-lipan.dev/automation#verify-on-save)
+with `lipan dev --verify scenarios/`. Add `--json` to watch headlessly.
+
 `lipan-cli` needs Rust 1.96 or newer and shares its version with tui-lipan. The
 [quick start](https://docs.tui-lipan.dev/quick-start) continues from the
 generated app.
