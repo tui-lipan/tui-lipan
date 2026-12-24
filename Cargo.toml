@@ -184,6 +184,7 @@ two-face = { version = "0.5.3", optional = true, default-features = false, featu
 [features]
 default = ["clipboard"]
 clipboard = ["dep:arboard", "dep:rustix", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr"]
+dev-reload = ["dep:serde", "dep:serde_json"]
 devtools = ["windows-sys/Win32_System_Time"]
 big-text      = ["dep:font8x8"]
 diff-view     = ["dep:lipan-diff"]
@@ -283,6 +284,10 @@ required-features = ["terminal"]
 [[example]]
 name = "yazi"
 required-features = ["syntax-extra"]
+
+[[example]]
+name = "dev_reload"
+required-features = ["dev-reload"]
 
 [[example]]
 name = "devtools"

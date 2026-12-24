@@ -191,6 +191,7 @@ tui-lipan = { version = "*", features = ["image", "big-text"] }
 | Feature | Default | What it enables |
 |---------|---------|-----------------|
 | `clipboard` | **Yes** | System clipboard (X11/Wayland/macOS/Windows) |
+| `dev-reload` | No | Preserve [component state](components.md#development-reload) on native development reloads |
 | `devtools` | No | In-app DevTools overlay (`F12` by default, rebindable) with frame stats, debug log console and widget inspector; controllable from `Context` and configurable via `DevToolsConfig` |
 | `mcp` | No | [Live MCP](automation.md#live-mcp) over stdio and a restricted Unix control socket |
 | `ui-snapshot-json` | No | JSON export for `UiSnapshot` and semantic automation checkpoints |
@@ -278,6 +279,7 @@ Examples requiring specific features:
 | `yazi` | `syntax-extra` |
 | `terminal_filetree_devtools` | `terminal` |
 | `terminal_images` | `terminal-images` |
+| `dev_reload` | `dev-reload` |
 | `devtools` | `devtools` |
 | `theme_hot_reload` | `theme-reload` |
 

@@ -461,3 +461,17 @@ Both tab strips retain focus on the strip when a controlled ID disappears.
 An enabled fixed document can still receive selection. Actions and disabled items
 are skipped by navigation. Each focusable accordion header is its own stop.
 A collapsing body releases focus as exit begins. See the [focused widget keys](keybindings.md#focused-tabs-and-section-headers).
+
+## Development reload
+
+Under a native [development reload](components.md#development-reload), a
+focusable control can regain keyboard focus when its `.key(...)` is unique
+across the mounted tree and its widget kind still matches. A capturing
+overlay keeps focus inside it. Missing or ambiguous targets leave the new
+app's ordinary focus resolution in place.
+
+Use stable, non-sensitive keys for scrollable views as well. The runner
+can restore scroll offsets for `ScrollView`, `List`, `Table`, `DocumentView`
+and `TextArea`. The current layout and application-controlled offsets take
+precedence. Save selections, draft text, cursor and selection anchors through
+your component hooks. Pointer grabs, ongoing drags and undo history start fresh.

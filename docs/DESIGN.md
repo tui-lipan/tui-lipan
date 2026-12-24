@@ -53,6 +53,26 @@ The important boundary is that component state only mutates on the UI/runtime
 thread. Commands may perform background work, but they communicate back by
 sending typed messages into the same scoped queue.
 
+### Native development reload
+
+With `dev-reload`, a supervised native runner checks for a reload request
+between passes. Only an active session adds a 100 ms deadline to the event
+loop. The supervisor gives each launch a private directory through
+`TUI_LIPAN_DEV_RELOAD_V1` and publishes its PID in `owner`. This prevents
+processes that inherit the environment from joining the same session.
+
+The runner consumes `restore` before mounting, rebinds [interaction state](focus.md#development-reload)
+after layout and creates `ready` after the first frame. A `failed` marker asks
+for a notification. A `reload` marker requests a checkpoint on the UI thread.
+The runner publishes `saved` by rename only after a complete write, runs
+shutdown and drops its terminal guard. A rejected save removes the request
+and keeps the app running. Only a successful exit with a completed checkpoint
+allows the supervisor to start the replacement. No pointers, commands or
+terminal handles move between processes.
+
+Hosted, web, headless and test runners share the component API. They never
+join the native supervisor or read its environment.
+
 ## Module Map
 
 Primary runtime modules:

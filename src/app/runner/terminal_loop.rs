@@ -492,10 +492,25 @@ impl<C: Component> AppRunner<C> {
 
             let size = terminal.size()?;
             self.core.note_layout_host_size(size.width, size.height);
+            #[cfg(feature = "dev-reload")]
+            let mut reload = dev_reload::Session::connect();
+            #[cfg(feature = "dev-reload")]
+            let interaction = reload
+                .as_ref()
+                .and_then(|session| session.restore(&mut self));
             self.mount(self.content_bounds(size.width, size.height));
+            #[cfg(feature = "dev-reload")]
+            if let Some(interaction) = interaction {
+                self.restore_reload_interaction(interaction);
+            }
 
             // Initial render.
             self.render(&mut terminal)?;
+
+            #[cfg(feature = "dev-reload")]
+            if let Some(session) = &reload {
+                session.ready()?;
+            }
 
             // Held only for its Drop, which unlinks the socket when run() ends.
             #[cfg(unix)]
@@ -578,6 +593,16 @@ impl<C: Component> AppRunner<C> {
                 // the wait. Only the wait may be where a wake is noticed. An inline surface's is a
                 // byte, and whatever else reads the terminal can swallow it.
                 command_wake_pending.store(false, Ordering::Release);
+                #[cfg(feature = "dev-reload")]
+                if let Some(session) = &mut reload
+                    && session.poll(&mut self)
+                {
+                    // A reload is not a user exit. Leave the alternate screen and release
+                    // the terminal as usual, without printing an exit view or transcript.
+                    self.terminal.reset_cursor(terminal.backend_mut())?;
+                    self.core.shutdown();
+                    return Ok(());
+                }
                 let mut pass = self.start_pass();
                 self.queue_commands();
                 let modifier_reporting = self.wants_modifier_reporting();
@@ -659,6 +684,10 @@ impl<C: Component> AppRunner<C> {
                     },
                 );
 
+                #[cfg(feature = "dev-reload")]
+                let timeout = reload
+                    .as_ref()
+                    .map_or(timeout, |s| timeout.min(s.next_poll()));
                 let mut event = input.wait(timeout)?;
                 turn.unsettled |= event.is_some();
                 // Wakes say nothing more than that there is something to do. Under a flood there are
