@@ -67,7 +67,7 @@ impl<S: EventSource> InputQueue<S> {
         // A burst can consume the release that completes a click or drag.
         #[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
         if let Some(recording) = &mut self.recording {
-            recording.pointer(pointer)?;
+            recording.pointer(pointer);
         }
         Ok(Some(pointer))
     }
@@ -100,7 +100,7 @@ impl<S: EventSource> InputQueue<S> {
         }
         #[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
         if let Some(recording) = &mut self.recording {
-            recording.resize(last)?;
+            recording.resize(last);
         }
         Ok(last)
     }

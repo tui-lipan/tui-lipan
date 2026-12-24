@@ -33,6 +33,13 @@ fn read_input(path: &Path) -> Result<String, String> {
 pub(super) fn recording_summary(path: &Path) -> Result<(usize, usize), String> {
     let doc: Value = serde_json::from_str(&read_input(path)?).map_err(|_| "invalid recording")?;
     let steps = doc["steps"].as_array().ok_or("missing recorded steps")?;
+    if doc["truncated"] == true {
+        return Err(format!(
+            "recording reached the 4096-step limit. Saved {} steps to {}. Record a shorter session for a complete replay.",
+            steps.len(),
+            path.display()
+        ));
+    }
     Ok((
         steps.len(),
         steps.iter().filter(|s| s.get("redacted").is_some()).count(),
@@ -55,6 +62,9 @@ impl Scenario {
             format!("invalid YAML or JSON{at}")
         })?;
         let root = doc.as_object().ok_or("expected a scenario object")?;
+        if doc["truncated"] == true {
+            return Err("incomplete recording. Record a shorter session or review the saved steps and remove the truncated flag to replay only that portion".into());
+        }
         if root
             .keys()
             .any(|k| !matches!(k.as_str(), "version" | "viewport" | "viewports" | "steps"))
@@ -164,6 +174,13 @@ mod tests {
 
     #[test]
     fn reject_unsafe_or_ambiguous_steps_before_launch() {
+        let incomplete = r#"{"version":1,"truncated":true,"steps":[{"act":"key:Tab"}]}"#;
+        assert!(
+            Scenario::parse(incomplete)
+                .err()
+                .unwrap()
+                .contains("incomplete")
+        );
         for step in [
             r#"{"act":"key:a","redacted":true}"#,
             r#"{"act":"key:a","expect":{}}"#,

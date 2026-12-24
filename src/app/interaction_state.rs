@@ -661,6 +661,9 @@ pub(crate) struct MouseTrackingState {
         Option<crate::app::mouse_dispatch::terminal_right::TerminalRightPress>,
     /// A middle-click handler owns drag/release even after its subtree disappears.
     pub middle_click_press_consumed: bool,
+    /// A secondary press reached the clipboard paste fallback during this pointer dispatch.
+    #[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
+    pub pointer_paste_requested: bool,
     /// A modified terminal-link press waiting for release on the same destination.
     pub terminal_link_press: Option<TerminalLinkPress>,
     /// A left press consumed because it only focused a mouse-tracking terminal.

@@ -755,7 +755,7 @@ impl<C: Component> AppRunner<C> {
                         }
                         #[cfg(feature = "ui-snapshot-json")]
                         if let Some(recording) = &mut input.recording {
-                            recording.observe(&event, &self)?;
+                            recording.observe(&event, &self);
                         }
                         self.handle_event(event, &mut terminal, &mut input, &mut pass, &mut turn)?;
                     }

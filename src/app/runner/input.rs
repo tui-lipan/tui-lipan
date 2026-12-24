@@ -240,6 +240,14 @@ impl<C: Component> AppRunner<C> {
             }
             CoalescedPointer::Inside(mouse) => self.handle_mouse(mouse, input, dirty)?,
         };
+        // A press can also arrive as the last report in a burst. Only dispatch knows
+        // whether a tab, context menu or other handler took it before the paste fallback.
+        #[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
+        if std::mem::take(&mut self.mouse.pointer_paste_requested)
+            && let Some(recording) = &mut input.recording
+        {
+            recording.redact_pointer_paste();
+        }
         // After coalescing, so Ctrl and Shift follow the newest report.
         self.sync_pointer_modifiers(dirty);
         Ok(motion_only)

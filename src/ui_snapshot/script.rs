@@ -44,6 +44,18 @@ fn parse_step(step: &str) -> std::result::Result<AutomationStep, AutomationError
             step.split_once(':').map(|(_, arg)| arg).unwrap_or(""),
         )),
         "key" => Ok(AutomationStep::key(single_key(arg, step)?)),
+        "repeat" => {
+            use crate::core::event::{KeyCode, KeyEventKind, KeyMods};
+            // Preserve literal case and punctuation just like a single typed character.
+            let mut chars = arg.chars();
+            let key = match (chars.next(), chars.next()) {
+                (Some(ch), None) if !ch.is_control() => {
+                    KeyEvent::new(KeyCode::Char(ch), KeyMods::NONE)
+                }
+                _ => single_key(arg, step)?,
+            };
+            Ok(AutomationStep::key(key.with_kind(KeyEventKind::Repeat)))
+        }
         "click" | "rclick" | "mclick" => Ok(AutomationStep {
             kind: AutomationStepKind::Click {
                 selector: parse_pointer(arg, step)?,
@@ -100,7 +112,7 @@ fn parse_step(step: &str) -> std::result::Result<AutomationStep, AutomationError
         other => Err(invalid(
             step,
             &format!(
-                "unknown action `{other}`; expected one of key, type, click, rclick, mclick, \
+                "unknown action `{other}`; expected one of key, repeat, type, click, rclick, mclick, \
                  hover, focus, scroll, drag, wait, sleep, resize, drain, checkpoint, wait-for"
             ),
         )),

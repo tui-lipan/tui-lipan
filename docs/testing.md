@@ -735,7 +735,12 @@ TUI_LIPAN_RECORD_INPUT="$out/todo.json" cargo run --example todo --features ui-s
 The runner reserves the file on startup (mode `0600` on Unix) and writes
 the scenario on normal exit. The input that requests exit is omitted so you
 can inspect the last screen during replay. A scenario contains the initial
-viewport and up to 4096 steps in order. Each `act` uses the action script
+viewport and up to 4096 steps in order. At the limit the app keeps running.
+If more input arrives, the recorder saves the captured prefix on exit with
+`"truncated": true`. The CLI reports a nonzero status and refuses to replay
+it until you review the steps and remove that flag.
+
+Each `act` uses the action script
 syntax below. This example enters a capital letter and a semicolon.
 
 ```json
@@ -751,7 +756,7 @@ Replace timing guesses with `wait-for` when a specific change matters.
 characters, go into the file. The recorder replaces keystrokes in masked
 fields, terminal widgets and sensitive or semantically hidden subtrees with
 `{"redacted":true}`. It also withholds bracketed paste, framework paste
-shortcuts, committed input-method text and unsupported gestures such as
+shortcuts and pointer pastes, committed input-method text and unsupported gestures such as
 modified clicks. Replace these markers with safe actions before replay.
 Review the file before sharing it.
 
@@ -772,6 +777,7 @@ Steps are separated by `;` or newlines.
 | Step | Effect |
 |------|--------|
 | `key:ctrl+n` | One key event, in keybinding syntax |
+| `repeat:ctrl+n` | One auto-repeat of a held key. A single literal character keeps its case. |
 | `type:hello world` | Literal text, one key event per character |
 | `click:#submit` | Left click the centre of the widget with automation ID `submit` |
 | `click:12,7` | Click the widget identified by a cell |

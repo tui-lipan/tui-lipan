@@ -59,6 +59,36 @@ def smoke(lipan, home):
     run("replay", check)
     print("ok: native recording replays the exact draft", flush=True)
 
+    scenario["steps"].extend([
+        {"act": "type:A; repeat:A; repeat:,"},
+        {"expect": {"id": "draft", "value": "tea; milkAA,"}},
+    ])
+    check.write_text(json.dumps(scenario))
+    run("replay", check)
+    print("ok: repeated literal keys preserve case and punctuation", flush=True)
+
+    # Keep sending input after the limit. The terminal must remain usable until
+    # the user quits and the recorded portion must never pass as a complete run.
+    overflow = home / "partial.json"
+    app = pty.Dev(lipan, pty.ROOT, env, home / "overflow.log", command="record",
+                  args=["--output", overflow, "--example", "todo"])
+    try:
+        app.wait("Todo", lambda: "Todos" in app.screen.text(), pty.BUILD_TIMEOUT)
+        for _ in range(42):
+            app.press(b"\x7f" * 100)
+        app.press(b"still running")
+        app.wait("live input after overflow", lambda: "still running" in app.screen.text())
+        app.press(b"\x11")
+        app.expect_exit(success=False)
+        assert "4096-step limit" in app.log(), app.log()
+    finally:
+        app.close()
+    partial = json.loads(overflow.read_text())
+    assert partial["truncated"] and len(partial["steps"]) in (4095, 4096)
+    failure = run("replay", overflow, False)
+    assert not failure["runs"] and "incomplete" in failure["error"], failure
+    print("ok: overflow preserves input and blocks partial replay", flush=True)
+
     check.write_text(sample.read_text().replace("min_width: 20", "min_width: 40"))
     narrow, wide = run("verify", check, False)["runs"]
     assert not narrow["ok"] and wide["ok"], (narrow, wide)

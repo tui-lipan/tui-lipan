@@ -761,6 +761,11 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
     }
 
     fn paste_into_focused(&mut self, source: crate::clipboard::PasteSource) -> bool {
+        // A replay must not read another clipboard, even if this read fails or completes later.
+        #[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
+        {
+            self.mouse.pointer_paste_requested = true;
+        }
         self.paste_from_source(source)
     }
 
