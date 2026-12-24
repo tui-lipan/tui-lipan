@@ -116,6 +116,8 @@ pub enum Message {
     Step(i32),
     PreviewClicked,
     ResetProps,
+    #[cfg(test)]
+    UseStarterCommands,
     CopyCode,
 }
 
@@ -140,6 +142,12 @@ impl Component for Playground {
 
     fn update(&mut self, msg: Message, ctx: &mut Context<Self>) -> Update {
         match msg {
+            #[cfg(test)]
+            Message::UseStarterCommands => {
+                let registry = ctx.command_registry();
+                registry.unregister("app.inspect-widget");
+                registry.unregister("app.toggle-devtools");
+            }
             Message::Read {
                 body,
                 return_to_search,

@@ -494,6 +494,9 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
             h: 38,
         },
     );
+    // Workspace feature unification can add DevTools commands that the starter
+    // app doesn't have. Match its registry before comparing every palette cell.
+    app.dispatch(Message::UseStarterCommands).unwrap();
     app.render();
     // Use fixed 40x8 preview stage so every widget fits cleanly and deterministically.
     send_key(&mut app, KeyCode::Char('s'));
