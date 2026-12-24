@@ -23,7 +23,7 @@ pub(crate) struct Session<'a> {
 
 /// How the last request failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Fault {
+pub(crate) enum Fault {
     /// The app answered with this error and takes further requests.
     Refused(&'static str),
     /// The connection is gone, or its replies no longer line up.
@@ -220,7 +220,7 @@ impl<'a> Session<'a> {
     }
 
     /// Why the last request failed, if it did.
-    pub(super) fn fault(&self) -> Option<Fault> {
+    pub(crate) fn fault(&self) -> Option<Fault> {
         self.fault
     }
 
@@ -366,6 +366,17 @@ fn read_reply(mut socket: impl BufRead, id: &str) -> Result<Vec<u8>, ReplyError>
         "NOT_ACTIONABLE" => ("NOT_ACTIONABLE", "target does not support this action"),
         "NOT_IN_VIEW" => ("NOT_IN_VIEW", "target is outside the viewport"),
         "DEADLINE_EXCEEDED" => ("DEADLINE_EXCEEDED", "action or wait timed out"),
+        // A snapshot can refuse the entire tree before any selector runs.
+        // Recognize the legacy duplicate error without echoing its payload.
+        "SNAPSHOT_ERROR"
+            if std::str::from_utf8(&data)
+                .ok()
+                .and_then(|msg| msg.strip_prefix("duplicate automation ID `"))
+                .and_then(|msg| msg.strip_suffix('`'))
+                .is_some_and(|id| tui_lipan::AutomationId::try_new(id).is_ok()) =>
+        {
+            ("DUPLICATE_AUTOMATION_ID", "duplicate automation ID")
+        }
         "DUPLICATE_AUTOMATION_ID" => ("DUPLICATE_AUTOMATION_ID", "duplicate automation ID"),
         "MALFORMED_OPERATION" | "MALFORMED_REQUEST" => {
             ("MALFORMED_OPERATION", "invalid control script")

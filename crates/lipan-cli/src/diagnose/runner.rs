@@ -12,7 +12,7 @@ use super::report::{self, RunResult};
 use super::rules;
 use crate::verify::assertions;
 use crate::verify::scenario::{Operation, Step};
-use crate::verify::session::Session;
+use crate::verify::session::{Fault, Session};
 
 pub(super) struct SweepOutcome {
     pub runs: Vec<RunResult>,
@@ -107,7 +107,7 @@ fn run_session(
                 issues = rules::analyze(&snapshot);
                 add_sources(&mut app, &mut issues, cancel);
             }
-            Err(snap_err) if snap_err == "duplicate automation ID" => {
+            Err(_) if app.fault() == Some(Fault::Refused("DUPLICATE_AUTOMATION_ID")) => {
                 issues.push(serde_json::json!({
                     "severity": "error",
                     "code": "duplicate_automation_id",
@@ -177,22 +177,8 @@ fn replay_steps(
 }
 
 fn take_snapshot(app: &mut Session<'_>, cancel: &AtomicBool) -> Result<Value, (String, bool)> {
-    let snapshot = app.snapshot().map_err(|err| {
-        // Older apps report duplicate IDs as a generic snapshot error. A
-        // zero-duration wait performs validation without sending any input.
-        if err == "headless app rejected the request"
-            && !cancel.load(Ordering::Relaxed)
-            && let Err(reason) = app.act("wait:0")
-            && reason == "duplicate automation ID"
-        {
-            return (reason, true);
-        }
-        classify_error(app, err, cancel)
-    })?;
-    if snapshot["schema"] != "tui-lipan.semantic/2" {
-        return Err(("expected a tui-lipan.semantic/2 snapshot".into(), true));
-    }
-    Ok(snapshot)
+    app.snapshot()
+        .map_err(|err| classify_error(app, err, cancel))
 }
 
 /// Only wait on `app.exited()` when the control socket itself broke. Ordinary
@@ -201,8 +187,7 @@ fn classify_error(app: &mut Session<'_>, error: String, cancel: &AtomicBool) -> 
     if cancel.load(Ordering::Relaxed) {
         return ("diagnosis cancelled".into(), false);
     }
-    let broken_transport = error.starts_with("lost headless app connection")
-        || error == "missing or malformed control reply";
+    let broken_transport = app.fault() == Some(Fault::Lost);
     if broken_transport && let Some(status) = app.exited() {
         return (format!("app exited ({status})"), false);
     }
