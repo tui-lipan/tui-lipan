@@ -62,7 +62,7 @@ loop. The supervisor gives each launch a private directory through
 processes that inherit the environment from joining the same session.
 
 The runner consumes `restore` before mounting, rebinds [interaction state](focus.md#development-reload)
-after layout and creates `ready` after the first frame. A `failed` marker asks
+after layout and creates `ready` after the first frame. A `stop` marker requests shutdown without a checkpoint. A `failed` marker asks
 for a notification. A `reload` marker requests a checkpoint on the UI thread.
 The runner publishes `saved` by rename only after a complete write, runs
 shutdown and drops its terminal guard. A rejected save removes the request

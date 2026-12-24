@@ -74,6 +74,11 @@ impl Session {
             return false;
         }
         self.next = Instant::now() + INTERVAL;
+        // The supervisor can be asked to stop while Cargo is busy. Take the normal
+        // shutdown path so terminal settings and the control socket are restored.
+        if self.dir.join("stop").is_file() {
+            return true;
+        }
         if fs::remove_file(self.dir.join("failed")).is_ok() {
             app.core.ctx.toast().push(crate::Toast::new(
                 "lipan dev build failed. Check the build log.",
