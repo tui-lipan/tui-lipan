@@ -136,4 +136,3 @@ if __name__ == "__main__":
         sys.exit(f"usage: {sys.argv[0]} <path to lipan>")
     with tempfile.TemporaryDirectory(prefix="lipan-check-") as directory:
         exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())
-
