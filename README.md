@@ -217,6 +217,9 @@ For a live agent session on Unix, the optional [MCP integration](docs/automation
 lets the app choose which controls to show and which actions to approve.
 Try the [counter example](examples/mcp.rs) with the `tui-lipan-mcp` stdio server.
 
+On Unix, [`lipan debug`](docs/debugger.md) lets you step through input and
+inspect focus, layout and history in a private session.
+
 For trusted development, drive an off-screen app over a Unix socket with semantic selectors,
 a controllable clock, waits, resize, and Markdown, JSON, or PNG snapshots:
 

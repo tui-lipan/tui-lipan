@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod debug;
 mod dev;
 mod guide;
 mod playground;
@@ -17,6 +18,7 @@ const HELP: &str =
     "lipan new [--agent] DIR  Create a counter, optionally with agent guidance and a scenario
 lipan dev [options]      Rebuild on save, keeping compatible app state
 lipan verify [options]   Check a YAML or JSON scenario headlessly (Unix)
+lipan debug [options]    Step through a scenario and inspect the UI (Unix)
 lipan record [options]   Record a native interaction scenario
 lipan replay [options]   Replay a recording headlessly (Unix)
 lipan playground         Explore widget builders interactively
@@ -29,6 +31,7 @@ lipan run                Run the current package with Cargo";
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let result = match args.as_slice() {
+        [cmd, rest @ ..] if cmd == "debug" => return debug::run(rest),
         [cmd, rest @ ..] if cmd == "record" || cmd == "verify" || cmd == "replay" => {
             return verify::run(cmd == "record", rest);
         }

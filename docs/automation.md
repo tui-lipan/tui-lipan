@@ -65,6 +65,9 @@ steps:
   and app arguments after `--`. The CLI enables `tui-lipan/ui-snapshot-json`.
   For a renamed dependency add `--features alias/ui-snapshot-json`.
 
+To find out why a step fails, run the scenario in the
+[interactive debugger](debugger.md) and inspect the app at that point.
+
 ### Compare screenshots
 
 Add a `screenshot` step where a color, border, cursor or clipped label matters.

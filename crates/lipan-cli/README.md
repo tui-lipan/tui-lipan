@@ -22,6 +22,7 @@ lipan run
 | `lipan check`, `lipan run` | Invoke Cargo in the current directory. Use them only in projects you trust. |
 | `lipan record --output NEW.json` | Save ordinary input in a native fullscreen app. Use synthetic data. |
 | `lipan verify --scenario PATH [--json]` | Check actions, focus, values, geometry and PNG screenshots across terminal sizes on Unix. |
+| `lipan debug [--json]` | [Step through input](https://docs.tui-lipan.dev/debugger) and inspect focus, layout and history in a private Unix session. |
 | `lipan replay --scenario PATH [--json]` | Run a recorded scenario through the same verifier. |
 
 See [Verify and replay scenarios](https://docs.tui-lipan.dev/automation#verify-and-replay-scenarios)
