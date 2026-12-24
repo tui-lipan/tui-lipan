@@ -104,6 +104,24 @@ fn columns() -> usize {
 }
 
 pub(crate) fn initial_build(args: &[OsString]) -> io::Result<std::path::PathBuf> {
+    build_with_status(args, None)
+}
+
+#[cfg(unix)]
+pub(crate) fn cancellable_build(
+    args: &[OsString],
+    stopping: &std::sync::atomic::AtomicBool,
+) -> io::Result<std::path::PathBuf> {
+    build_with_status(
+        args,
+        Some(&mut || Ok(stopping.load(std::sync::atomic::Ordering::Relaxed))),
+    )
+}
+
+fn build_with_status(
+    args: &[OsString],
+    cancel: Option<&mut dyn FnMut() -> io::Result<bool>>,
+) -> io::Result<std::path::PathBuf> {
     let start = Instant::now();
     let animated = interactive();
     let mut last = None;
@@ -129,7 +147,7 @@ pub(crate) fn initial_build(args: &[OsString]) -> io::Result<std::path::PathBuf>
         );
     };
     progress("Preparing Cargo build");
-    let result = super::build::build(args, None, &mut progress);
+    let result = super::build::build(args, cancel, &mut progress);
     if animated {
         let _ = write!(io::stderr(), "\r\x1b[2K");
     }
@@ -141,6 +159,7 @@ pub(crate) fn initial_build(args: &[OsString]) -> io::Result<std::path::PathBuf>
             path.file_name().unwrap_or_default().to_string_lossy(),
             paint("2", duration)
         ),
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
         Err(_) => eprintln!(
             "  {} Build failed  {}",
             paint("1;31", "✗"),

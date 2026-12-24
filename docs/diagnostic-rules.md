@@ -66,7 +66,7 @@ Then `bounds` and `clipped_bounds` agree, and only `hidden_control` or
 - Truncated text. Colors and contrast are not part of the snapshot.
 
 When the app refuses to produce a snapshot because of duplicate IDs, the CLI
-reports `duplicate_automation_id` for the whole application with null ID and bounds.
+reports `duplicate_automation_id` for the whole application with null bounds and the conflicting ID when available.
 
 Findings never include values, descriptions or the content of text widgets. They
 omit the name of a sensitive or masked control. Other names are included, as in

@@ -125,7 +125,10 @@ fn hidden_text_is_one_finding_and_yields_to_hidden_controls() {
     let label = |name| node("text", Some(name), (2, 5, 8, 0));
     let card = |children| group((2, 5, 10, 1), children);
     let findings = check(vec![
-        card(vec![label("one"), label("  ")]),
+        card(vec![
+            node("heading", Some("private"), (2, 5, 8, 0)),
+            label("  "),
+        ]),
         card(vec![label("two")]),
     ]);
     assert_eq!(summary(&findings), ["warning hidden_text -"]);

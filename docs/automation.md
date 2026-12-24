@@ -98,7 +98,7 @@ apply are absent or `null`. Ignore unknown ones.
 | `expect`, `visual` | The assertion, or the [screenshot result](#compare-screenshots) |
 | `targets` | Up to four selectors of the step with `action`, `matches` and `nodes` |
 | `focused`, `screen` | The focused control and the size at the time of the failure |
-| `duplicate_ids` | IDs that more than one control has, after `DUPLICATE_AUTOMATION_ID` |
+| `duplicate_ids` | Conflicting IDs when known after `DUPLICATE_AUTOMATION_ID` |
 | `reproduce` | `command` and what it has `omitted` |
 
 - A node has its `automation_id`, `role`, `bounds` and states, and

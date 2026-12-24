@@ -31,6 +31,8 @@ still access external services and files, so use test data.
 - Each size replays the [scenario](automation.md#running-in-ci) up to the
   first failed action or expectation. Diagnostics inspect the final frame,
   including a failed step when the app can still answer. Later sizes still run.
+- A recorded `resize` would override the requested width. Remove it from the
+  scenario for diagnostics or replay it with `lipan verify`.
 - Screenshot steps are skipped. Baselines stay untouched.
 - A sweep tests startup at different sizes. To test resizing with existing
   state, resize in a single debugger session too.
@@ -54,7 +56,8 @@ With `--json`, stdout carries a single versioned report. Build progress
 goes to stderr. Check `ok` and any top-level `error` first.
 
 - `summary.failing_viewports` lists the sizes to reproduce. `summary.by_code`
-  groups findings by rule, including counts and affected sizes.
+  groups findings by rule, then by severity. For example, read
+  `summary.by_code.hidden_control.error.viewports` for widths with errors.
 - Each entry in `runs` includes `viewport`, `ok`, `elapsed_ms`, `issues` and
   any run or step `error`. Read both the error and the findings.
 - With `--features tui-lipan/devtools`, a finding can include a Rust `source`

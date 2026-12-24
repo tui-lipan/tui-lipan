@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 /// Maximum issues printed per viewport in human output; `--json` always keeps all.
 const MAX_HUMAN_ISSUES_PER_RUN: usize = 50;
@@ -39,8 +39,8 @@ pub(super) fn run_ok(run: &RunResult, strict: bool) -> bool {
     errors == 0 && (!strict || warnings == 0)
 }
 
+#[derive(Default)]
 struct CodeSummary {
-    severity: &'static str,
     count: usize,
     viewports: Vec<String>,
 }
@@ -51,7 +51,7 @@ pub(super) fn build_report(runs: &[RunResult], strict: bool, top_error: Option<&
     let mut total_warnings = 0usize;
     let mut failing_viewports = Vec::new();
     let mut passing_viewports = Vec::new();
-    let mut by_code: BTreeMap<String, CodeSummary> = BTreeMap::new();
+    let mut by_code: BTreeMap<String, BTreeMap<&str, CodeSummary>> = BTreeMap::new();
 
     for run in runs {
         let ok = run_ok(run, strict);
@@ -67,15 +67,16 @@ pub(super) fn build_report(runs: &[RunResult], strict: bool, top_error: Option<&
 
         for issue in &run.issues {
             let code = issue["code"].as_str().unwrap_or("unknown").to_owned();
-            let warning = is_warning(issue);
-            let entry = by_code.entry(code).or_insert_with(|| CodeSummary {
-                severity: if warning { "warning" } else { "error" },
-                count: 0,
-                viewports: Vec::new(),
-            });
-            if !warning {
-                entry.severity = "error";
-            }
+            let severity = if is_warning(issue) {
+                "warning"
+            } else {
+                "error"
+            };
+            let entry = by_code
+                .entry(code)
+                .or_default()
+                .entry(severity)
+                .or_default();
             entry.count += 1;
             if entry.viewports.last().map(String::as_str) != Some(run.viewport.as_str())
                 && !entry.viewports.contains(&run.viewport)
@@ -93,18 +94,21 @@ pub(super) fn build_report(runs: &[RunResult], strict: bool, top_error: Option<&
         }));
     }
 
-    let mut code_map = Map::new();
-    for (code, info) in by_code {
-        code_map.insert(
-            code,
-            json!({
-                "severity": info.severity,
-                "count": info.count,
-                "viewports": info.viewports,
-            }),
-        );
-    }
-
+    let by_code: BTreeMap<_, BTreeMap<_, _>> = by_code
+        .into_iter()
+        .map(|(code, levels)| {
+            let levels = levels
+                .into_iter()
+                .map(|(severity, info)| {
+                    (
+                        severity,
+                        json!({"count":info.count, "viewports":info.viewports}),
+                    )
+                })
+                .collect();
+            (code, levels)
+        })
+        .collect();
     let overall_ok = top_error.is_none() && !runs.is_empty() && failing_viewports.is_empty();
     json!({
         "version": 1,
@@ -117,7 +121,7 @@ pub(super) fn build_report(runs: &[RunResult], strict: bool, top_error: Option<&
             "passing_viewports": passing_viewports,
             "errors": total_errors,
             "warnings": total_warnings,
-            "by_code": Value::Object(code_map),
+            "by_code": by_code,
         },
     })
 }
@@ -201,15 +205,19 @@ pub(super) fn render_summary(report: &Value) -> String {
                 && !codes.is_empty()
             {
                 let _ = writeln!(out, "  Issues by code:");
-                for (code, info) in codes {
-                    let severity = info["severity"].as_str().unwrap_or("error");
-                    let count = info["count"].as_u64().unwrap_or(0) as usize;
-                    let viewports = join_strings(&info["viewports"]);
-                    let _ = writeln!(
-                        out,
-                        "    {code} ({severity}): {count} {} at {viewports}",
-                        plural(count, "occurrence", "occurrences")
-                    );
+                for (code, levels) in codes {
+                    for severity in ["error", "warning"] {
+                        let info = &levels[severity];
+                        let Some(count) = info["count"].as_u64() else {
+                            continue;
+                        };
+                        let viewports = join_strings(&info["viewports"]);
+                        let _ = writeln!(
+                            out,
+                            "    {code} ({severity}): {count} {} at {viewports}",
+                            plural(count as usize, "occurrence", "occurrences")
+                        );
+                    }
                 }
             }
         }
@@ -249,7 +257,10 @@ fn format_target(issue: &Value) -> String {
     let id = issue["id"].as_str().filter(|s| !s.is_empty());
     match (role, id) {
         (Some(role), Some(id)) => format!("{role} #{id}"),
-        (Some(role), None) => role.to_owned(),
+        (Some(role), None) => match issue["name"].as_str() {
+            Some(name) => format!("{role} {name:?}"),
+            None => role.to_owned(),
+        },
         (None, Some(id)) => format!("#{id}"),
         (None, None) => String::new(),
     }
@@ -404,7 +415,9 @@ mod tests {
             RunResult {
                 viewport: "60x24".into(),
                 elapsed_ms: 30,
-                issues: vec![],
+                issues: vec![
+                    json!({"code": "clipped_control", "severity": "warning", "role": "button", "name": "Save"}),
+                ],
                 error: None,
             },
         ];
@@ -412,7 +425,7 @@ mod tests {
         let report = build_report(&runs, false, None);
         assert_eq!(report["ok"], false);
         assert_eq!(report["summary"]["errors"], 2);
-        assert_eq!(report["summary"]["warnings"], 1);
+        assert_eq!(report["summary"]["warnings"], 2);
         assert_eq!(
             report["summary"]["failing_viewports"],
             json!(["40x24", "50x24"])
@@ -420,11 +433,11 @@ mod tests {
         assert_eq!(report["summary"]["passing_viewports"], json!(["60x24"]));
         assert_eq!(
             report["summary"]["by_code"]["clipped_control"],
-            json!({"severity": "error", "count": 2, "viewports": ["40x24"]})
+            json!({"error":{"count": 2, "viewports": ["40x24"]}, "warning":{"count": 1, "viewports": ["60x24"]}})
         );
         assert_eq!(
             report["summary"]["by_code"]["narrow_input"],
-            json!({"severity": "warning", "count": 1, "viewports": ["40x24"]})
+            json!({"warning": {"count": 1, "viewports": ["40x24"]}})
         );
 
         let rendered_run = render_run(&runs[0], false);
@@ -438,7 +451,9 @@ mod tests {
             rendered_run.contains("text  src/footer.rs  34,10 12x1 (visible 6x1)  ·  also clipped")
         );
 
+        assert!(render_run(&runs[2], false).contains(r#"button "Save""#));
         let rendered_summary = render_summary(&report);
+        assert!(rendered_summary.contains("clipped_control (warning): 1 occurrence at 60x24"));
         assert!(rendered_summary.contains("1/3 viewports passed"));
         assert!(rendered_summary.contains("Failing viewports  40x24, 50x24"));
         assert!(rendered_summary.contains("Passing viewports  60x24"));

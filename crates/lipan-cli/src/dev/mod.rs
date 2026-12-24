@@ -10,6 +10,8 @@ mod launch;
 mod live;
 mod options;
 mod status;
+#[cfg(unix)]
+pub(super) use status::cancellable_build;
 pub(super) use status::initial_build;
 mod watch;
 

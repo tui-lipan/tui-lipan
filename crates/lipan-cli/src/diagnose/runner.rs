@@ -112,7 +112,7 @@ fn run_session(
                     "severity": "error",
                     "code": "duplicate_automation_id",
                     "message": "The app cannot capture this screen because controls share an automation ID. Give each a unique ID.",
-                    "role": "application", "id": null, "bounds": null, "clipped_bounds": null,
+                    "role": "application", "id": app.duplicate_id(), "bounds": null, "clipped_bounds": null,
                 }));
             }
             Err(snap_err) if error.is_none() => error = Some(snap_err),

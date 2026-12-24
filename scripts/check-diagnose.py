@@ -100,7 +100,22 @@ def exercise(cli, root):
     duplicate = diagnose("--viewport", "12x12", success=False)["12x12"]
     assert duplicate["issues"][0]["code"] == "duplicate_automation_id", duplicate
 
+    assert duplicate["issues"][0]["id"] == "save", duplicate
     scenario = root / "save.yaml"
+    scenario.write_text("version: 1\nviewport: 12x12\nsteps:\n  - expect: { id: save, min_width: 1 }\n")
+    failed = subprocess.run(
+        [cli, "verify", "--json", "--scenario", scenario], cwd=root,
+        env=env, text=True, capture_output=True, timeout=common.BUILD_TIMEOUT,
+    )
+    assert failed.returncode == 1, (failed.stdout, failed.stderr)
+    failure = json.loads(failed.stdout)["runs"][0]["failure"]
+    assert failure["code"] == "DUPLICATE_AUTOMATION_ID", failure
+    assert failure["duplicate_ids"] == ["save"], failure
+
+    scenario.write_text("version: 1\nsteps:\n  - act: 'focus:#save; resize:80x24'\n")
+    assert not diagnose("--scenario", scenario, "--sweep", "35..55:10x12", success=False)
+    print("ok: duplicate IDs identified and recorded resizes rejected")
+
     scenario.write_text("""\
 version: 1
 viewport: 80x24

@@ -157,7 +157,7 @@ impl Node<'_> {
         // A control without an ID is hard to find by position alone. Text is
         // content, and a private container may name its controls after a secret.
         if !self.private
-            && self.role != "text"
+            && !matches!(self.role, "text" | "heading")
             && let Some(name) = self.name
         {
             let name: String = name.chars().filter(|c| !c.is_control()).collect();

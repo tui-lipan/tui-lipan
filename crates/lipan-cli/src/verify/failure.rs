@@ -75,6 +75,9 @@ pub(super) fn at_step(
     if let Some(code) = code {
         failure["code"] = code.into();
     }
+    if let Some(id) = app.duplicate_id() {
+        failure["duplicate_ids"] = json!([id]);
+    }
     failure["step"] = number.into();
     failure["name"] = step.name.as_str().into();
     failure["operation"] = operation.into();
@@ -155,7 +158,10 @@ fn targets(script: &str) -> Vec<Target> {
             "focus" if matches!(arg, "next" | "prev") => continue,
             "focus" if is_selector(arg) && arg != "focused" => vec![arg.to_owned()],
             "focus" => vec![format!("#{arg}")],
-            "drag" => arg.split('>').map(str::to_owned).collect(),
+            "drag" => match arg.split_once('>') {
+                Some((from, to)) => vec![from.to_owned(), to.to_owned()],
+                None => continue,
+            },
             "scroll" => match arg.rsplit_once(',') {
                 Some((target, _)) => vec![target.to_owned()],
                 None => continue,
@@ -674,7 +680,7 @@ mod tests {
     fn reports_name_targets_but_never_typed_or_compared_text() {
         let script = "type:hunter2 #hunter2; key:h; click:#a; focus:b; drag:@row=hunter2>cell:2,3; \
                       scroll:text~hunter2,down; wait-for:value=hunter2,#c,50; click:#hunter2!; \
-                      click:hunter2; nope:hunter2; hover:@hunter2; focus:next";
+                      drag:#a>text~x>#hunter2; click:hunter2; nope:hunter2; hover:@hunter2; focus:next";
         let found: Vec<_> = targets(script)
             .iter()
             .map(|target| format!("{} {}", target.action, public_selector(&target.selector)))
@@ -689,6 +695,8 @@ mod tests {
                 "scroll text~(hidden)",
                 "wait-for:value #c",
                 "click #(hidden)",
+                "drag #a",
+                "drag text~(hidden)",
                 "click (hidden)",
                 "hover (hidden)",
             ]

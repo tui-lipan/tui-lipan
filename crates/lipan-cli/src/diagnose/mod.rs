@@ -27,7 +27,7 @@ Compiles once and starts a fresh isolated process for each viewport.
                             (step defaults to 1; at most 64 viewports)
   --scenario PATH           Replay act and expect steps before diagnosing each
                             viewport (does not override --viewport or --sweep;
-                            screenshot steps are skipped and baselines untouched)
+                            resize actions are rejected and screenshots skipped)
   --strict                  Fail on warnings in addition to errors
   --json                    Print a single JSON report to stdout, including errors
 
@@ -80,10 +80,21 @@ fn execute(args: &[OsString], json: bool, strict: bool) -> ExitCode {
         Err(error) => return emit_top_error(&error, options.json, options.strict),
     };
     let viewports = options.resolve_viewports(scenario.as_ref());
-    let executable = match crate::dev::initial_build(&options.cargo) {
-        Ok(executable) => executable,
-        Err(error) => return emit_top_error(&error.to_string(), options.json, options.strict),
-    };
+    let steps = scenario.as_ref().map_or(&[][..], |s| s.steps.as_slice());
+    for (index, step) in steps.iter().enumerate() {
+        if let crate::verify::scenario::Operation::Act(script) = &step.operation
+            && crate::verify::selector::actions(script).any(|(verb, _)| verb == "resize")
+        {
+            return emit_top_error(
+                &format!(
+                    "step {} resizes the screen. Remove the resize to diagnose fixed sizes or use lipan verify to replay it.",
+                    index + 1
+                ),
+                options.json,
+                options.strict,
+            );
+        }
+    }
 
     let stopping = Arc::new(AtomicBool::new(false));
     {
@@ -95,7 +106,14 @@ fn execute(args: &[OsString], json: bool, strict: bool) -> ExitCode {
         }
     }
 
-    let steps = scenario.as_ref().map_or(&[][..], |s| s.steps.as_slice());
+    let executable = match crate::dev::cancellable_build(&options.cargo, &stopping) {
+        Ok(executable) => executable,
+        Err(_) if stopping.load(std::sync::atomic::Ordering::Relaxed) => {
+            let _ = emit_top_error("diagnosis cancelled", options.json, options.strict);
+            return ExitCode::from(130);
+        }
+        Err(error) => return emit_top_error(&error.to_string(), options.json, options.strict),
+    };
     let outcome = match runner::run_viewports(
         &executable,
         &options.app,

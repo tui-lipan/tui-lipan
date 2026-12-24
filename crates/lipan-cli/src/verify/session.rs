@@ -18,6 +18,7 @@ pub(crate) struct Session<'a> {
     sequence: u64,
     hello: Value,
     fault: Option<Fault>,
+    duplicate_id: Option<String>,
     limit: Duration,
 }
 
@@ -33,6 +34,7 @@ pub(crate) enum Fault {
 #[derive(Debug)]
 struct ReplyError {
     fault: Fault,
+    duplicate_id: Option<String>,
     message: String,
 }
 
@@ -40,6 +42,7 @@ impl ReplyError {
     fn lost(message: impl Into<String>) -> Self {
         Self {
             fault: Fault::Lost,
+            duplicate_id: None,
             message: message.into(),
         }
     }
@@ -208,6 +211,7 @@ impl<'a> Session<'a> {
             sequence: 0,
             hello: Value::Null,
             fault: None,
+            duplicate_id: None,
             limit: REQUEST_LIMIT,
         };
         session.hello = check_hello(&session.exchange("hello")?)?;
@@ -217,6 +221,10 @@ impl<'a> Session<'a> {
     /// Whether the app was built with a control capability such as `png`.
     pub(crate) fn supports(&self, capability: &str) -> bool {
         self.hello[capability] == true
+    }
+
+    pub(crate) fn duplicate_id(&self) -> Option<&str> {
+        self.duplicate_id.as_deref()
     }
 
     /// Why the last request failed, if it did.
@@ -274,6 +282,7 @@ impl<'a> Session<'a> {
         if frame.len() > 64 * 1024 {
             return Err(ReplyError {
                 fault: Fault::Refused("REQUEST_TOO_LARGE"),
+                duplicate_id: None,
                 message: "control request exceeds 64 KiB, split the step".into(),
             });
         }
@@ -291,7 +300,11 @@ impl<'a> Session<'a> {
             .send(command)
             .and_then(|id| read_reply(&mut self.socket, &id));
         self.fault = reply.as_ref().err().map(|error| error.fault);
-        reply.map_err(|error| error.message)
+        self.duplicate_id = None;
+        reply.map_err(|error| {
+            self.duplicate_id = error.duplicate_id;
+            error.message
+        })
     }
 
     pub(crate) fn finish(mut self) -> Result<(), String> {
@@ -360,21 +373,24 @@ fn read_reply(mut socket: impl BufRead, id: &str) -> Result<Vec<u8>, ReplyError>
         _ => return Err(ReplyError::lost("invalid control reply status")),
     };
     // The error payload can include user input. Report only known protocol codes.
+    // A snapshot can refuse the entire tree. Extract only a validated ID
+    // from the exact duplicate error, never arbitrary diagnostic text.
+    let duplicate_id = match code {
+        "SNAPSHOT_ERROR" | "DUPLICATE_AUTOMATION_ID" => std::str::from_utf8(&data)
+            .ok()
+            .and_then(|msg| msg.strip_prefix("duplicate automation ID `"))
+            .and_then(|msg| msg.strip_suffix('`'))
+            .filter(|id| tui_lipan::AutomationId::try_new(*id).is_ok())
+            .map(str::to_owned),
+        _ => None,
+    };
     let (code, message) = match code {
         "NO_MATCH" => ("NO_MATCH", "no widget matches the selector"),
         "AMBIGUOUS_MATCH" => ("AMBIGUOUS_MATCH", "multiple widgets match the selector"),
         "NOT_ACTIONABLE" => ("NOT_ACTIONABLE", "target does not support this action"),
         "NOT_IN_VIEW" => ("NOT_IN_VIEW", "target is outside the viewport"),
         "DEADLINE_EXCEEDED" => ("DEADLINE_EXCEEDED", "action or wait timed out"),
-        // A snapshot can refuse the entire tree before any selector runs.
-        // Recognize the legacy duplicate error without echoing its payload.
-        "SNAPSHOT_ERROR"
-            if std::str::from_utf8(&data)
-                .ok()
-                .and_then(|msg| msg.strip_prefix("duplicate automation ID `"))
-                .and_then(|msg| msg.strip_suffix('`'))
-                .is_some_and(|id| tui_lipan::AutomationId::try_new(id).is_ok()) =>
-        {
+        "SNAPSHOT_ERROR" if duplicate_id.is_some() => {
             ("DUPLICATE_AUTOMATION_ID", "duplicate automation ID")
         }
         "DUPLICATE_AUTOMATION_ID" => ("DUPLICATE_AUTOMATION_ID", "duplicate automation ID"),
@@ -390,6 +406,7 @@ fn read_reply(mut socket: impl BufRead, id: &str) -> Result<Vec<u8>, ReplyError>
     };
     Err(ReplyError {
         fault: Fault::Refused(code),
+        duplicate_id,
         message: message.into(),
     })
 }
