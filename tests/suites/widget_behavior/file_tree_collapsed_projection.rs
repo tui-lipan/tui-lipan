@@ -1,5 +1,4 @@
-//! Collapsed `FileTree` directories are projected as a single placeholder child
-//! instead of a fully materialized subtree. These tests pin the user-visible
+//! A collapsed `FileTree` directory omits its subtree. These tests pin the user-visible
 //! contract that optimization must not break: a collapsed directory still
 //! expands, and its contents still appear.
 
@@ -95,4 +94,112 @@ fn collapsed_directory_expands_and_reveals_its_children() {
         "collapsing must hide children again:\n{recollapsed}"
     );
     assert!(recollapsed.contains("src"), "frame:\n{recollapsed}");
+}
+
+struct Workspace {
+    controlled: bool,
+}
+
+enum Msg {
+    Listings(Vec<FileTreeDirectoryListing>),
+    Activated(FileTreeEvent),
+}
+
+impl Component for Workspace {
+    type Message = Msg;
+    type Properties = ();
+    type State = (Vec<FileTreeDirectoryListing>, Vec<String>);
+
+    fn create_state(&self, _: &()) -> Self::State {
+        (listings(), Vec::new())
+    }
+
+    fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            Msg::Listings(listings) => ctx.state.0 = listings,
+            Msg::Activated(event) => ctx.state.1.push(event.path.to_string()),
+        }
+        Update::full()
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let tree = FileTree::new("/remote/repo")
+            .entry_source(FileTreeEntrySource::Provided(ctx.state.0.clone()))
+            .show_root(false)
+            .initial_expanded_paths(["src", "docs"])
+            .on_activate(ctx.link().callback(Msg::Activated));
+        if self.controlled {
+            tree.expanded_paths(["/remote/repo/src"]).key("workspace")
+        } else {
+            tree.key("workspace")
+        }
+    }
+}
+
+#[test]
+fn inserted_and_repaired_branches_keep_a_scrolled_selection_and_its_activation_path() {
+    let mut backend = TestBackend::new(Workspace { controlled: false });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 4,
+    });
+    backend.render();
+    backend.focus_next();
+    backend.send_key(key(KeyCode::Down)).unwrap();
+
+    let mut updated = listings();
+    updated[0] = FileTreeDirectoryListing::new(
+        ".",
+        [
+            FileTreeEntry::directory("docs"),
+            FileTreeEntry::directory("src"),
+        ],
+    );
+    updated.push(FileTreeDirectoryListing::error("docs", "offline"));
+    backend.dispatch(Msg::Listings(updated.clone())).unwrap();
+    backend.render();
+    assert!(backend.capture_frame().plain_text().contains("offline"));
+    backend.send_key(key(KeyCode::Enter)).unwrap();
+
+    updated[3] = FileTreeDirectoryListing::new(
+        "docs",
+        (0..20).map(|i| FileTreeEntry::file(format!("page{i}"))),
+    );
+    backend.dispatch(Msg::Listings(updated.clone())).unwrap();
+    backend.render();
+    let scrolled = backend.capture_frame().plain_text();
+    assert!(scrolled.contains("main.rs"), "{scrolled}");
+    backend.send_key(key(KeyCode::Enter)).unwrap();
+
+    updated[1] = FileTreeDirectoryListing::new(
+        "src",
+        [
+            FileTreeEntry::file("lib.rs"),
+            FileTreeEntry::file("main.rs"),
+        ],
+    );
+    backend.dispatch(Msg::Listings(updated)).unwrap();
+    backend.render();
+    let scrolled = backend.capture_frame().plain_text();
+    assert!(
+        scrolled.contains("lib.rs") && scrolled.contains("main.rs"),
+        "{scrolled}"
+    );
+    backend.send_key(key(KeyCode::Enter)).unwrap();
+    assert_eq!(backend.state().1, ["/remote/repo/src/main.rs"; 3]);
+}
+
+#[test]
+fn rejected_collapse_keeps_the_controlled_child_visible_and_selectable() {
+    let mut backend = TestBackend::new(Workspace { controlled: true });
+    backend.render();
+    backend.focus_next();
+    backend.send_key(key(KeyCode::Left)).unwrap();
+    backend.render();
+    assert!(backend.capture_frame().plain_text().contains("main.rs"));
+    backend.send_key(key(KeyCode::Down)).unwrap();
+    backend.send_key(key(KeyCode::Enter)).unwrap();
+    assert_eq!(backend.state().1, ["/remote/repo/src/main.rs"]);
 }

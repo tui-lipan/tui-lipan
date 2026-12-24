@@ -1,3 +1,7 @@
+#[path = "projection.rs"]
+mod projection;
+use projection::{RowIndex, Rows, contains_path};
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
@@ -74,6 +78,11 @@ pub(crate) struct FileTreeState {
     pub(crate) tree_focused: bool,
     /// Filesystem watching and periodic rereads, driven by [`FileTreeRefreshPolicy`].
     pub(crate) watch: WatchState,
+    rows: std::cell::RefCell<Rows>,
+    provided_ignored: HashSet<Arc<str>>,
+    /// Only entries that contribute to Git decorations. Recompute inherited
+    /// status from these when a listing changes without walking clean files.
+    provided_status: std::collections::BTreeMap<Arc<str>, Vec<super::FileTreeEntry>>,
 }
 
 /// Where a symlink points, and whether that is a directory.
@@ -211,15 +220,13 @@ struct ExplorerSearchCandidates {
     provided_paths: bool,
 }
 
+#[derive(Clone, Debug)]
 struct FileTreeProjection {
     root: TreeNode,
     /// Whether the tree this projection was built from had nothing to show, independent of what the
     /// projection actually rendered. Collapsing a directory removes its rows without emptying it.
     source_is_empty: bool,
-    lookup: Arc<HashMap<crate::widgets::TreePath, VisibleFileTreeEntry>>,
-    path_to_visible_index: HashMap<Arc<str>, usize>,
-    /// Rows drawn with their hidden or ignored style, so the cursor row knows whether to lift one.
-    receded_paths: HashSet<Arc<str>>,
+    lookup: std::rc::Rc<RowIndex>,
 }
 
 struct ProjectionBuildContext<'a> {
@@ -232,9 +239,7 @@ struct ProjectionBuildContext<'a> {
     ignored_paths: &'a HashSet<Arc<str>>,
     root_path: &'a str,
     highlighted_path: Option<&'a str>,
-    receded_paths: &'a mut HashSet<Arc<str>>,
     path_styles: &'a HashMap<Arc<str>, FileTreeItemStyle>,
-    lookup: &'a mut HashMap<crate::widgets::TreePath, VisibleFileTreeEntry>,
 }
 
 impl FileTreeComponent {
@@ -252,12 +257,12 @@ impl Component for FileTreeComponent {
         let (root, root_virtual) = initial_root(props);
         let mut expanded = HashSet::new();
         expanded.insert(root.path.clone());
-        let git_snapshot = effective_initial_snapshot(props);
+
         let mut state = Self::State {
             root,
             root_virtual,
             expanded,
-            git_snapshot,
+            git_snapshot: GitStatusSnapshot::default(),
             git_snapshot_pending: false,
             git_load_generation: 0,
             last_git_refresh_nonce: props.git_refresh_nonce,
@@ -281,11 +286,15 @@ impl Component for FileTreeComponent {
             symlink_targets: HashMap::new(),
             tree_focused: false,
             watch: WatchState::default(),
+            rows: Default::default(),
+            provided_ignored: HashSet::new(),
+            provided_status: Default::default(),
         };
 
         apply_initial_expanded_paths(&mut state, props);
         apply_reveal_paths_to_state(&mut state, props);
-        sync_symlink_targets(&mut state, props);
+        sync_entry_metadata(&mut state, props);
+        state.git_snapshot = effective_initial_snapshot(props, &state);
         normalize_uncontrolled_selection(props, &mut state);
         state
     }
@@ -308,7 +317,7 @@ impl Component for FileTreeComponent {
 
         let (cached, cache_request) = prepare_git_cache(&ctx.props, Path::new(repo_root.as_ref()));
         if let Some(snapshot) = cached.as_ref() {
-            ctx.state.git_snapshot = snapshot.clone();
+            install_snapshot(&mut ctx.state, snapshot.clone());
         }
 
         // A root outside any repository returns above: there is nothing to wait for, and the
@@ -363,6 +372,7 @@ impl Component for FileTreeComponent {
             &ctx.state,
             active_filter,
             ctx.props.git_styles(&ctx.theme()),
+            &mut ctx.state.rows.borrow_mut(),
         );
         let empty_changed_only =
             changed_only_projection_is_empty(&ctx.props, &ctx.state, &projection);
@@ -379,6 +389,8 @@ impl Component for FileTreeComponent {
         } else {
             Tree::forest_nodes(projection.root.children)
         }
+        // FileTree owns expansion by path, including any rejected controlled toggles.
+        .controlled_expansion(true)
         .indent(ctx.props.indent_width)
         .show_arrows(ctx.props.show_arrows)
         .expanded_arrow(ctx.props.expanded_arrow.clone())
@@ -570,8 +582,28 @@ impl Component for FileTreeComponent {
 
     fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
         let was_degraded = ctx.state.watch.degraded();
+        // Entry batches reconcile only if directories changed. Bookkeeping,
+        // cursor movement and focus messages cannot change the watch set.
+        let reconcile = matches!(
+            msg,
+            FileTreeMsg::TreeToggled { .. }
+                | FileTreeMsg::ExplorerQueryChanged(_)
+                | FileTreeMsg::ExplorerResultsReady { .. }
+                | FileTreeMsg::EntryRefreshLoaded(_)
+                | FileTreeMsg::RefreshPolicyRestart
+                | FileTreeMsg::RefreshTick { .. }
+                | FileTreeMsg::WatchStarted { .. }
+                | FileTreeMsg::WatchUnavailable { .. }
+                | FileTreeMsg::RepositoryWatchUpdated { .. }
+                | FileTreeMsg::GitSnapshotLoaded { .. }
+                | FileTreeMsg::SyncRootMode
+                | FileTreeMsg::EnsureChangedOnlyExpanded
+                | FileTreeMsg::EnsureRevealPaths
+        );
         let update = update_file_tree(msg, ctx);
-        sync_watches(ctx, was_degraded);
+        if reconcile {
+            sync_watches(ctx, was_degraded);
+        }
         update
     }
 
@@ -603,6 +635,24 @@ impl Component for FileTreeComponent {
         let should_load_git = should_load_git_after_props_change(old_props, &ctx.props)
             || (git_cache_changed && needs_git_snapshot(&ctx.props));
 
+        if root_mode_changed
+            || provided_options_changed
+            || should_load_git
+            || old_props.change_view != ctx.props.change_view
+            || old_props.expanded_paths.is_some() != ctx.props.expanded_paths.is_some()
+            || old_props.select_path != ctx.props.select_path
+            || old_props.reveal_path != ctx.props.reveal_path
+            || !projection::same_row_options(old_props, &ctx.props)
+        {
+            ctx.state.rows.take();
+        } else if let (Some(before), Some(after)) =
+            (&old_props.expanded_paths, &ctx.props.expanded_paths)
+        {
+            for path in before.symmetric_difference(after) {
+                ctx.state.rows.get_mut().invalidate(path);
+            }
+        }
+
         if old_props.root != ctx.props.root
             || source_changed
             || change_source_changed
@@ -613,16 +663,16 @@ impl Component for FileTreeComponent {
             ctx.state.git_load_generation = ctx.state.git_load_generation.wrapping_add(1);
         }
 
+        let mut status_changed = false;
         if root_mode_changed {
             rebuild_root_for_props(&mut ctx.state, &ctx.props);
         } else if provided_options_changed {
             let (root, root_virtual) = initial_root(&ctx.props);
             ctx.state.root = root;
             ctx.state.root_virtual = root_virtual;
-            sync_symlink_targets(&mut ctx.state, &ctx.props);
+            sync_entry_metadata(&mut ctx.state, &ctx.props);
         } else if source_changed && uses_provided_entries(&ctx.props) {
-            apply_changed_provided_listings(&mut ctx.state.root, old_props, &ctx.props);
-            sync_symlink_targets(&mut ctx.state, &ctx.props);
+            status_changed = apply_changed_provided_listings(&mut ctx.state, old_props, &ctx.props);
         }
 
         if local_entry_token_changed || (source_changed && !root_mode_changed) {
@@ -630,18 +680,26 @@ impl Component for FileTreeComponent {
         }
 
         if !root_mode_changed
-            && (source_changed || change_source_changed || provided_options_changed)
+            && (status_changed || change_source_changed || provided_options_changed)
         {
-            ctx.state.git_snapshot = effective_initial_snapshot(&ctx.props);
+            let snapshot = effective_initial_snapshot(&ctx.props, &ctx.state);
+            install_snapshot(&mut ctx.state, snapshot);
         }
 
-        if source_changed {
-            clear_completed_entry_requests(&mut ctx.state, &ctx.props);
+        if source_changed || provided_options_changed {
+            let state = &mut ctx.state;
+            // A removed directory can return with the same path and need a new request.
+            state.requested_entry_paths.retain(|path| {
+                node_by_path_mut(&mut state.root, path)
+                    .is_some_and(|node| node.is_dir() && !node.loaded)
+            });
         }
 
         if uses_provided_entries(&ctx.props) {
             apply_reveal_paths_to_state(&mut ctx.state, &ctx.props);
             request_missing_provided_directories(&mut ctx.state, &ctx.props);
+        } else if !root_mode_changed && old_props.expanded_paths != ctx.props.expanded_paths {
+            load_controlled_local_paths(&mut ctx.state, &ctx.props);
         }
 
         let show_root_changed = old_props.show_root != ctx.props.show_root;
@@ -690,9 +748,12 @@ impl Component for FileTreeComponent {
         }
         // Controlled `expanded_paths` can reopen a directory here, not only through a toggle.
         sync_watches(ctx, was_degraded);
-        // A new root already dropped the query. Otherwise the cached walk still holds, and only
-        // the filter over it changes.
-        if !root_mode_changed && old_props.explorer_max_matches != ctx.props.explorer_max_matches {
+        // An active query must see new listings, including names below closed folders.
+        if !root_mode_changed
+            && (old_props.explorer_max_matches != ctx.props.explorer_max_matches
+                || ((source_changed || provided_options_changed)
+                    && active_explorer_filter(&ctx.props, &ctx.state).is_some()))
+        {
             ctx.link().send(FileTreeMsg::RerunExplorerSearch);
         }
         if !root_mode_changed
@@ -720,6 +781,7 @@ impl Component for FileTreeComponent {
 fn update_file_tree(msg: FileTreeMsg, ctx: &mut Context<FileTreeComponent>) -> Update {
     match msg {
         FileTreeMsg::ExplorerQueryChanged(event) => {
+            ctx.state.rows.take();
             ctx.state
                 .explorer_input
                 .set_text(event.value.as_ref().to_string());
@@ -778,6 +840,7 @@ fn update_file_tree(msg: FileTreeMsg, ctx: &mut Context<FileTreeComponent>) -> U
                 return Update::none();
             }
 
+            ctx.state.rows.take();
             ctx.state.explorer_filter = filter;
 
             if ctx.state.search_found_dir.is_none() {
@@ -802,6 +865,7 @@ fn update_file_tree(msg: FileTreeMsg, ctx: &mut Context<FileTreeComponent>) -> U
                 &expanded,
             );
             load_expanded_directories(&mut ctx.state, &ctx.props, expanded);
+            sync_entry_metadata(&mut ctx.state, &ctx.props);
             normalize_uncontrolled_selection(&ctx.props, &mut ctx.state);
             Update::full()
         }
@@ -848,10 +912,11 @@ fn update_file_tree(msg: FileTreeMsg, ctx: &mut Context<FileTreeComponent>) -> U
             }
 
             let link = ctx.link().clone();
+            ctx.state.rows.take();
             ctx.state.root = result.snapshot;
             ctx.state.entry_refresh_pending = false;
             ctx.state.entry_refresh_completed_token = result.token;
-            sync_symlink_targets(&mut ctx.state, &ctx.props);
+            sync_entry_metadata(&mut ctx.state, &ctx.props);
             if !ctx.props.explorer || ctx.state.explorer_input.text().trim().is_empty() {
                 normalize_uncontrolled_selection(&ctx.props, &mut ctx.state);
             }
@@ -948,6 +1013,7 @@ fn update_file_tree(msg: FileTreeMsg, ctx: &mut Context<FileTreeComponent>) -> U
         }
         FileTreeMsg::TreeToggled { entry, expanded } => {
             let node_path = if let Some(entry) = entry {
+                ctx.state.rows.get_mut().invalidate(&entry.path);
                 if ctx.props.expanded_paths.is_none() {
                     if expanded {
                         ctx.state.expanded.insert(entry.path.clone());
@@ -1099,7 +1165,7 @@ fn update_file_tree(msg: FileTreeMsg, ctx: &mut Context<FileTreeComponent>) -> U
             let Some(snapshot) = snapshot else {
                 return Update::none();
             };
-            ctx.state.git_snapshot = snapshot;
+            install_snapshot(&mut ctx.state, snapshot);
             let snapshot = effective_change_snapshot(&ctx.state);
             if should_auto_expand_changed_only(&ctx.props, &ctx.state, snapshot) {
                 let changed_paths = snapshot.changed_paths.clone();
@@ -1311,11 +1377,11 @@ fn initial_root(props: &FileTreeProps) -> (FsNode, bool) {
 
 fn rebuild_root_for_props(state: &mut FileTreeState, props: &FileTreeProps) {
     let (root, root_virtual) = initial_root(props);
+    state.rows.take();
     state.root = root;
     state.root_virtual = root_virtual;
     state.expanded.clear();
     state.expanded.insert(state.root.path.clone());
-    state.git_snapshot = effective_initial_snapshot(props);
     state.git_load_generation = state.git_load_generation.wrapping_add(1);
     state.last_git_refresh_nonce = props.git_refresh_nonce;
     state.entry_refresh_requested_token = props.entry_refresh_token;
@@ -1332,7 +1398,8 @@ fn rebuild_root_for_props(state: &mut FileTreeState, props: &FileTreeProps) {
     state.requested_entry_paths.clear();
     state.uncontrolled_selected_path = None;
     apply_initial_expanded_paths(state, props);
-    sync_symlink_targets(state, props);
+    sync_entry_metadata(state, props);
+    state.git_snapshot = effective_initial_snapshot(props, state);
     normalize_uncontrolled_selection(props, state);
 }
 
@@ -1344,7 +1411,11 @@ fn rebuild_root_for_props(state: &mut FileTreeState, props: &FileTreeProps) {
 /// therefore still walks down from the root and stops at the first collapsed directory, leaving the
 /// deeper seeds to apply the moment their parent opens again.
 fn apply_initial_expanded_paths(state: &mut FileTreeState, props: &FileTreeProps) {
-    if props.expanded_paths.is_some() || props.initial_expanded_paths.is_empty() {
+    if props.expanded_paths.is_some() {
+        load_controlled_local_paths(state, props);
+        return;
+    }
+    if props.initial_expanded_paths.is_empty() {
         return;
     }
 
@@ -1365,9 +1436,19 @@ fn apply_initial_expanded_paths(state: &mut FileTreeState, props: &FileTreeProps
     load_expanded_directories(state, props, expanded);
 }
 
-fn effective_initial_snapshot(props: &FileTreeProps) -> GitStatusSnapshot {
+fn load_controlled_local_paths(state: &mut FileTreeState, props: &FileTreeProps) {
+    // When watching, first visibility already queues a background reread.
+    if !state.root_virtual && !watches_filesystem(props) {
+        let expanded = effective_expanded_paths(props, state).into_owned();
+        load_expanded_directories(state, props, expanded);
+    }
+}
+
+fn effective_initial_snapshot(props: &FileTreeProps, state: &FileTreeState) -> GitStatusSnapshot {
     match &props.change_source {
-        FileTreeChangeSource::Git if uses_provided_entries(props) => provided_entry_snapshot(props),
+        FileTreeChangeSource::Git if uses_provided_entries(props) => {
+            provided_entry_snapshot(props, state)
+        }
         FileTreeChangeSource::Git => GitStatusSnapshot::default(),
         FileTreeChangeSource::Provided(changes) => {
             provided_change_snapshot(props.root.as_ref(), changes)
@@ -1387,50 +1468,78 @@ fn apply_provided_listings(root: &mut FsNode, props: &FileTreeProps) {
     apply_provided_listing_recursive(root, props, &listing_map);
 }
 
+/// Compare listing handles once, then descend only along changed paths. Parents
+/// come first so a new or restored directory can hydrate its existing listings.
 fn apply_changed_provided_listings(
-    root: &mut FsNode,
+    state: &mut FileTreeState,
     old_props: &FileTreeProps,
     props: &FileTreeProps,
-) {
+) -> bool {
     let (FileTreeEntrySource::Provided(old_listings), FileTreeEntrySource::Provided(listings)) =
         (&old_props.entry_source, &props.entry_source)
     else {
-        return;
+        return false;
     };
-    let old_map = provided_listing_map(root.path.as_ref(), old_listings);
-    let listing_map = provided_listing_map(root.path.as_ref(), listings);
-    let changed_paths: HashSet<Arc<str>> = old_map
+    let old = provided_listing_map(&state.root.path, old_listings);
+    let new = provided_listing_map(&state.root.path, listings);
+    let mut changed: Vec<_> = old
         .keys()
-        .chain(listing_map.keys())
-        .filter(|path| old_map.get(path.as_ref()) != listing_map.get(path.as_ref()))
-        .cloned()
+        .chain(new.keys())
+        .filter(|path| old.get(*path) != new.get(*path))
         .collect();
-    apply_changed_provided_listings_recursive(root, props, &listing_map, &changed_paths);
-}
+    changed.sort_unstable();
+    changed.dedup();
 
-fn apply_changed_provided_listings_recursive(
-    node: &mut FsNode,
-    props: &FileTreeProps,
-    listings: &HashMap<Arc<str>, &FileTreeDirectoryListing>,
-    changed_paths: &HashSet<Arc<str>>,
-) {
-    if changed_paths.contains(&node.path) {
-        if listings.contains_key(node.path.as_ref()) {
-            apply_provided_listing_recursive(node, props, listings);
+    let mut status_changed = false;
+    for path in changed {
+        state.rows.get_mut().invalidate(path);
+        let before = old.get(path).copied();
+        let after = new.get(path).copied();
+        status_changed |= state.provided_status.remove(path).is_some();
+        let removed = update_provided_metadata(state, path, before, false);
+        let added = update_provided_metadata(state, path, after, true);
+        if props.ignored_style != Style::default() && removed != added {
+            // Ignored directories pass their style to the entire subtree.
+            state.rows.take();
+        }
+        status_changed |= state.provided_status.contains_key(path);
+        let Some(node) = node_by_path_mut(&mut state.root, path).filter(|n| n.is_dir()) else {
+            continue;
+        };
+        if let Some(listing) = after {
+            let removed = merge_directory_load(node, provided_directory_load(path, listing, props));
+            for removed in removed.keys() {
+                state.rows.get_mut().invalidate(removed);
+            }
+            for child in node.children.iter_mut().take_while(|n| n.is_dir()) {
+                if !child.loaded {
+                    apply_provided_listing_recursive(child, props, &new);
+                }
+            }
         } else {
             node.loaded = false;
             node.loading = true;
             node.error = None;
             node.children.clear();
         }
-        return;
     }
+    status_changed && matches!(props.change_source, FileTreeChangeSource::Git)
+}
 
-    for child in &mut node.children {
-        if child.is_dir() {
-            apply_changed_provided_listings_recursive(child, props, listings, changed_paths);
+fn install_snapshot(state: &mut FileTreeState, snapshot: GitStatusSnapshot) {
+    let previous = &state.git_snapshot;
+    // Ignore rules inherit through every descendant.
+    if previous.ignored_paths != snapshot.ignored_paths {
+        state.rows.take();
+    } else {
+        let rows = state.rows.get_mut();
+        for path in previous.entries.keys().chain(snapshot.entries.keys()) {
+            if previous.entries.get(path) != snapshot.entries.get(path) {
+                rows.invalidate(path);
+            }
         }
     }
+    state.git_snapshot = snapshot;
 }
 
 fn provided_listing_map<'a>(
@@ -1511,28 +1620,17 @@ fn provided_directory_load(
     }
 }
 
-fn provided_entry_snapshot(props: &FileTreeProps) -> GitStatusSnapshot {
-    let FileTreeEntrySource::Provided(listings) = &props.entry_source else {
-        return GitStatusSnapshot::default();
-    };
+fn provided_entry_snapshot(props: &FileTreeProps, state: &FileTreeState) -> GitStatusSnapshot {
     let root = ProvidedPath::root(props.root.as_ref());
     let mut snapshot = GitStatusSnapshot {
         virtual_changes: true,
         ..GitStatusSnapshot::default()
     };
 
-    for listing in listings {
-        let Some(directory) = root.resolve(listing.path.as_ref()) else {
-            continue;
-        };
-        let Ok(entries) = &listing.entries else {
-            continue;
-        };
-        for entry in entries.iter() {
-            if entry.ignored
-                || (!props.show_hidden && is_hidden_entry(entry.name.as_ref()))
-                || !root.is_valid_name(entry.name.as_ref())
-            {
+    for (directory, entries) in &state.provided_status {
+        let directory = ProvidedPath::from_path(directory);
+        for entry in entries {
+            if !props.show_hidden && is_hidden_entry(&entry.name) {
                 continue;
             }
             let Some(status) = entry.git_status else {
@@ -1656,7 +1754,7 @@ fn selected_visible_index_by_path(
     projection: &FileTreeProjection,
 ) -> Option<usize> {
     let path = controlled_selected_path(props, state)?;
-    projection.path_to_visible_index.get(path.as_ref()).copied()
+    projection.lookup.index(&path)
 }
 
 /// The app-chosen selection, resolved to the path its row is keyed by.
@@ -1717,7 +1815,7 @@ fn uncontrolled_selected_visible_index(
     state
         .uncontrolled_selected_path
         .as_ref()
-        .and_then(|path| projection.path_to_visible_index.get(path.as_ref()).copied())
+        .and_then(|path| projection.lookup.index(path))
 }
 
 fn normalize_uncontrolled_selection(props: &FileTreeProps, state: &mut FileTreeState) {
@@ -1725,23 +1823,56 @@ fn normalize_uncontrolled_selection(props: &FileTreeProps, state: &mut FileTreeS
         return;
     }
 
-    let selected_path = {
-        let projection = build_projection(props, state, active_explorer_filter(props, state));
-        let selected = state
+    let filter = active_explorer_filter(props, state);
+    if props.change_view == FileTreeChangeView::AllFiles && filter.is_none() {
+        let expanded = effective_expanded_paths(props, state);
+        if state
             .uncontrolled_selected_path
             .as_ref()
-            .filter(|path| projection.path_to_visible_index.contains_key(path.as_ref()))
-            .cloned();
-        selected.or_else(|| {
-            projection
-                .path_to_visible_index
-                .iter()
-                .min_by_key(|(_, index)| *index)
-                .map(|(path, _)| path.clone())
-        })
-    };
+            .is_some_and(|path| {
+                visible_path(
+                    &state.root,
+                    path,
+                    &expanded,
+                    props.show_root,
+                    !props.root_collapsible || !props.show_root,
+                )
+            })
+        {
+            return;
+        }
+        state.uncontrolled_selected_path = if props.show_root {
+            Some(state.root.path.clone())
+        } else {
+            state.root.children.first().map(|child| child.path.clone())
+        };
+        return;
+    }
+    let projection = build_projection(props, state, filter);
+    if !state
+        .uncontrolled_selected_path
+        .as_ref()
+        .is_some_and(|p| projection.lookup.index(p).is_some())
+    {
+        state.uncontrolled_selected_path =
+            projection.lookup.row(0).and_then(RowIndex::path).cloned();
+    }
+}
 
-    state.uncontrolled_selected_path = selected_path;
+fn visible_path(
+    node: &FsNode,
+    path: &str,
+    expanded: &HashSet<Arc<str>>,
+    shown: bool,
+    fixed: bool,
+) -> bool {
+    if node.path.as_ref() == path {
+        return shown;
+    }
+    (fixed || expanded.contains(&node.path))
+        && node.children.iter().any(|child| {
+            contains_path(&child.path, path) && visible_path(child, path, expanded, true, false)
+        })
 }
 
 fn apply_reveal_paths_to_state(state: &mut FileTreeState, props: &FileTreeProps) -> bool {
@@ -1766,25 +1897,11 @@ fn apply_reveal_paths_to_state(state: &mut FileTreeState, props: &FileTreeProps)
         expanded_for_load = state.expanded.clone();
     }
 
-    let before = loaded_signature(&state.root);
-    load_expanded_directories(state, props, expanded_for_load);
-    changed || loaded_signature(&state.root) != before
-}
-
-fn loaded_signature(node: &FsNode) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hash_loaded_signature(node, &mut hasher);
-    hasher.finish()
-}
-
-fn hash_loaded_signature(node: &FsNode, hasher: &mut DefaultHasher) {
-    node.path.hash(hasher);
-    node.loaded.hash(hasher);
-    node.error.hash(hasher);
-    node.children.len().hash(hasher);
-    for child in &node.children {
-        hash_loaded_signature(child, hasher);
+    let loaded = load_expanded_directories(state, props, expanded_for_load);
+    if changed || loaded {
+        state.rows.take();
     }
+    changed || loaded
 }
 
 fn change_snapshot_signature(snapshot: &GitStatusSnapshot) -> u64 {
@@ -2058,11 +2175,7 @@ fn watch_flush(ctx: &mut Context<FileTreeComponent>, generation: u64) -> Update 
         .lock()
         .map(|mut pending| pending.take())
         .unwrap_or_default();
-    let entry_dirs = visible_directories(
-        &ctx.state.root,
-        &effective_expanded_paths(&ctx.props, &ctx.state),
-    );
-    let plan = plan_flush(batch, &entry_dirs);
+    let plan = plan_flush(batch, &ctx.state.watch.visible);
     if plan.git && needs_git_snapshot(&ctx.props) {
         ctx.link().send(FileTreeMsg::WatchGitDirty { generation });
     }
@@ -2074,7 +2187,10 @@ fn watch_flush(ctx: &mut Context<FileTreeComponent>, generation: u64) -> Update 
         ctx.link().send(FileTreeMsg::ExplorerIgnoreRulesChanged);
     }
     if plan.rescan {
-        ctx.state.watch.dirty.extend(entry_dirs);
+        ctx.state
+            .watch
+            .dirty
+            .extend(ctx.state.watch.visible.iter().cloned());
     } else {
         ctx.state.watch.dirty.extend(plan.dirs);
     }
@@ -2139,39 +2255,100 @@ fn apply_watch_reload(
         return start_watch_reload(ctx).map_or_else(Update::none, Update::command_only);
     }
 
+    let was_degraded = ctx.state.watch.degraded();
     let mut listings_changed = false;
+    let mut links_changed = false;
+    let mut directories_changed = false;
+    let state = &mut ctx.state;
     for (dir, result) in results {
-        if let Some(node) = node_by_path_mut(&mut ctx.state.root, &dir)
-            && node.is_dir()
-        {
-            listings_changed |= listing_differs(node, &result);
-            merge_directory_load(node, result);
+        let Some(node) = node_by_path_mut(&mut state.root, &dir).filter(|n| n.is_dir()) else {
+            continue;
+        };
+        let changed = listing_differs(node, &result);
+        if changed {
+            listings_changed = true;
+            directories_changed |= node.error != result.error
+                || node
+                    .children
+                    .iter()
+                    .take_while(|n| n.is_dir())
+                    .map(|n| &n.path)
+                    .ne(result
+                        .entries
+                        .iter()
+                        .take_while(|e| e.kind == FileKind::Directory)
+                        .map(|e| &e.path));
+            for child in &node.children {
+                if child.kind == FileKind::Symlink {
+                    state.symlink_targets.remove(&child.path);
+                }
+            }
+            let removed = merge_directory_load(node, result);
+            if !removed.is_empty() {
+                for path in removed.keys() {
+                    state.rows.get_mut().invalidate(path);
+                }
+                state.symlink_targets.retain(|path, _| {
+                    !removed
+                        .keys()
+                        .any(|dir| Path::new(path.as_ref()).starts_with(dir.as_ref()))
+                });
+            }
+        }
+        // Atomic replacement can retarget a link without changing the listing.
+        let mut retargeted = false;
+        for child in &node.children {
+            if child.kind == FileKind::Symlink {
+                let previous = state.symlink_targets.remove(&child.path);
+                collect_local_symlink_targets(child, &mut state.symlink_targets);
+                retargeted |= previous.as_ref() != state.symlink_targets.get(&child.path);
+            }
+        }
+        if changed || retargeted {
+            state.rows.get_mut().invalidate(&dir);
+        }
+        links_changed |= retargeted;
+    }
+    // A changed target may sit in a different directory from the link itself.
+    // Check just the known links, including chains through an intermediate link.
+    #[cfg(not(target_arch = "wasm32"))]
+    for (path, info) in &mut state.symlink_targets {
+        let is_dir = std::fs::metadata(path.as_ref()).is_ok_and(|meta| meta.is_dir());
+        if info.is_dir != is_dir {
+            info.is_dir = is_dir;
+            state.rows.get_mut().invalidate(path);
+            links_changed = true;
         }
     }
-    // A reread that found nothing new, such as the one that follows a search opening directories,
-    // leaves the explorer's walk valid.
     if listings_changed {
-        forget_explorer_index(&mut ctx.state);
+        forget_explorer_index(state);
     }
-
-    // A directory that reappeared expanded, such as one renamed back, has no listing yet.
-    let expanded = effective_expanded_paths(&ctx.props, &ctx.state).into_owned();
-    let mut unloaded = Vec::new();
-    collect_pending_expanded_paths(&ctx.state.root, &expanded, &mut unloaded);
-    for path in &unloaded {
-        if let Some(node) = node_by_path_mut(&mut ctx.state.root, path) {
-            node.loading = true;
-        }
+    if directories_changed {
+        // Newly reachable expanded directories, including a rename back, are
+        // stale on first visibility.
+        let stale = reconcile_watches(state, &ctx.props);
+        state.watch.dirty.extend(stale);
     }
-    ctx.state.watch.dirty.extend(unloaded);
     // Changes that arrived while this reread ran.
     if !ctx.state.watch.dirty.is_empty() {
         ctx.link().send(FileTreeMsg::WatchReload { generation });
     }
 
-    sync_symlink_targets(&mut ctx.state, &ctx.props);
+    if !was_degraded && ctx.state.watch.degraded() {
+        rearm_refresh_tick(ctx);
+    }
+    if !listings_changed && !links_changed {
+        return Update::none();
+    }
     if !ctx.props.explorer || ctx.state.explorer_input.text().trim().is_empty() {
         normalize_uncontrolled_selection(&ctx.props, &mut ctx.state);
+    } else if listings_changed {
+        let link = ctx.link().clone();
+        return Update::full_with_command(restart_explorer_search(
+            &ctx.props,
+            &mut ctx.state,
+            link,
+        ));
     }
     Update::full()
 }
@@ -2180,7 +2357,12 @@ fn apply_watch_reload(
 fn listing_differs(node: &FsNode, result: &DirectoryLoadResult) -> bool {
     let truncated = usize::from(result.omitted > 0);
     !node.loaded
+        || node.loading
         || node.error != result.error
+        || (truncated != 0
+            && node.children.last().is_none_or(|last| {
+                last.name.as_ref() != format!("... {} more entries", result.omitted)
+            }))
         || node.children.len() != result.entries.len() + truncated
         || node
             .children
@@ -2191,8 +2373,11 @@ fn listing_differs(node: &FsNode, result: &DirectoryLoadResult) -> bool {
 
 /// Replace a directory's listing, keeping the loaded subtree of every child directory that is
 /// still present. Unlike [`apply_directory_load`], rereading a parent does not collapse what was
-/// open beneath it.
-fn merge_directory_load(node: &mut FsNode, result: super::fs::DirectoryLoadResult) {
+/// open beneath it. Return removed directories so callers can evict their metadata.
+fn merge_directory_load(
+    node: &mut FsNode,
+    result: super::fs::DirectoryLoadResult,
+) -> HashMap<Arc<str>, FsNode> {
     let mut previous: HashMap<Arc<str>, FsNode> = std::mem::take(&mut node.children)
         .into_iter()
         .filter(FsNode::is_dir)
@@ -2209,6 +2394,7 @@ fn merge_directory_load(node: &mut FsNode, result: super::fs::DirectoryLoadResul
             };
         }
     }
+    previous
 }
 
 fn prepare_git_cache(
@@ -2384,22 +2570,16 @@ fn restart_explorer_search(
     Some(start_explorer_search(props, state, link))
 }
 
-/// Learn where the tree's symlinks point, for the `link → target` suffix, and whether they resolve
-/// to a directory, for the icon and label style.
-///
-/// Rebuilt from the tree rather than accumulated, so a link that was repointed between listings
-/// reports where it points now, and a directory that has since collapsed out of the tree stops
-/// being remembered. That costs a `read_link` and a `stat` per link on the tree, which is why this
-/// runs where the tree changes shape rather than per frame — and why a tree with no links costs a
-/// walk.
-///
-/// Under a provided entry source the targets come from the listings: the widget cannot follow a
-/// link that lives on another host.
-fn sync_symlink_targets(state: &mut FileTreeState, props: &FileTreeProps) {
+/// Seed metadata after replacing the whole root. Individual listings update their own entries.
+fn sync_entry_metadata(state: &mut FileTreeState, props: &FileTreeProps) {
     state.symlink_targets.clear();
-    if uses_provided_paths(props) {
-        collect_provided_symlink_targets(&state.root, props, &mut state.symlink_targets);
-    } else {
+    state.provided_ignored.clear();
+    state.provided_status.clear();
+    if let FileTreeEntrySource::Provided(listings) = &props.entry_source {
+        for (path, listing) in provided_listing_map(&state.root.path, listings) {
+            update_provided_metadata(state, &path, Some(listing), true);
+        }
+    } else if !uses_provided_paths(props) {
         collect_local_symlink_targets(&state.root, &mut state.symlink_targets);
     }
 }
@@ -2427,33 +2607,56 @@ fn collect_local_symlink_targets(node: &FsNode, targets: &mut HashMap<Arc<str>, 
 #[cfg(target_arch = "wasm32")]
 fn collect_local_symlink_targets(_node: &FsNode, _targets: &mut HashMap<Arc<str>, SymlinkInfo>) {}
 
-fn collect_provided_symlink_targets(
-    root: &FsNode,
-    props: &FileTreeProps,
-    targets: &mut HashMap<Arc<str>, SymlinkInfo>,
-) {
-    let FileTreeEntrySource::Provided(listings) = &props.entry_source else {
-        return;
+fn update_provided_metadata(
+    state: &mut FileTreeState,
+    path: &str,
+    listing: Option<&FileTreeDirectoryListing>,
+    insert: bool,
+) -> HashSet<Arc<str>> {
+    let mut ignored_directories = HashSet::new();
+    let Some(Ok(entries)) = listing.map(|l| &l.entries) else {
+        return ignored_directories;
     };
-    for (directory, listing) in provided_listing_map(root.path.as_ref(), listings) {
-        let directory = ProvidedPath::from_path(directory.as_ref());
-        let Ok(entries) = &listing.entries else {
+    let directory = ProvidedPath::from_path(path);
+    let mut statuses = Vec::new();
+    for entry in entries.iter() {
+        if !(entry.is_symlink || entry.ignored || entry.git_status.is_some())
+            || !directory.is_valid_name(&entry.name)
+        {
             continue;
-        };
-        for entry in entries.iter() {
-            if !entry.is_symlink || !directory.is_valid_name(entry.name.as_ref()) {
-                continue;
+        }
+        if insert && entry.git_status.is_some() && !entry.ignored {
+            statuses.push(entry.clone());
+        }
+        let path = directory.join(&entry.name);
+        if entry.ignored {
+            if insert {
+                state.provided_ignored.insert(Arc::from(path.as_str()));
+            } else {
+                state.provided_ignored.remove(path.as_str());
             }
-            let path = directory.join(entry.name.as_ref());
-            targets.insert(
-                Arc::from(path.as_str()),
-                SymlinkInfo {
-                    target: entry.symlink_target.clone(),
-                    is_dir: entry.is_dir,
-                },
-            );
+            if entry.is_dir {
+                ignored_directories.insert(Arc::from(path.as_str()));
+            }
+        }
+        if entry.is_symlink {
+            if insert {
+                state.symlink_targets.insert(
+                    Arc::from(path.as_str()),
+                    SymlinkInfo {
+                        target: entry.symlink_target.clone(),
+                        is_dir: entry.is_dir,
+                    },
+                );
+            } else {
+                state.symlink_targets.remove(path.as_str());
+            }
         }
     }
+    if !statuses.is_empty() {
+        state.provided_status.insert(Arc::from(path), statuses);
+    }
+    ignored_directories
 }
 
 fn apply_directory_load(node: &mut FsNode, result: super::fs::DirectoryLoadResult) {
@@ -2495,18 +2698,20 @@ fn load_expanded_directories(
     state: &mut FileTreeState,
     props: &FileTreeProps,
     expanded: HashSet<Arc<str>>,
-) {
+) -> bool {
     if uses_provided_entries(props) {
         request_missing_provided_directories_for(state, props, &expanded);
+        false
     } else {
         load_expanded_directories_sync(
             &mut state.root,
             &expanded,
             props.show_hidden,
             props.max_entries_per_dir,
-        );
+            &mut state.symlink_targets,
+            state.rows.get_mut(),
+        )
     }
-    sync_symlink_targets(state, props);
 }
 
 fn load_local_snapshot(
@@ -2573,7 +2778,8 @@ fn collect_pending_expanded_paths(
         return;
     }
 
-    for child in &node.children {
+    // Display order puts every directory before the first file.
+    for child in node.children.iter().take_while(|n| n.is_dir()) {
         collect_pending_expanded_paths(child, expanded, paths);
     }
 }
@@ -2585,7 +2791,10 @@ fn request_provided_directory(state: &mut FileTreeState, props: &FileTreeProps, 
     if !node.is_dir() || node.loaded {
         return;
     }
-    node.loading = true;
+    if !node.loading {
+        state.rows.get_mut().invalidate(&path);
+        node.loading = true;
+    }
     let Some(callback) = props.on_entry_request.as_ref() else {
         return;
     };
@@ -2595,37 +2804,35 @@ fn request_provided_directory(state: &mut FileTreeState, props: &FileTreeProps, 
     callback.emit(FileTreeEntryRequest { path });
 }
 
-fn clear_completed_entry_requests(state: &mut FileTreeState, props: &FileTreeProps) {
-    let FileTreeEntrySource::Provided(listings) = &props.entry_source else {
-        state.requested_entry_paths.clear();
-        return;
-    };
-    let root = ProvidedPath::from_path(state.root.path.as_ref());
-    for listing in listings {
-        if let Some(path) = root.resolve(listing.path.as_ref()) {
-            state.requested_entry_paths.remove(path.as_str());
-        }
-    }
-}
-
 fn load_expanded_directories_sync(
     root: &mut FsNode,
     expanded: &HashSet<Arc<str>>,
     show_hidden: bool,
-    max_entries: usize,
-) {
+    max_entries_per_dir: usize,
+    targets: &mut HashMap<Arc<str>, SymlinkInfo>,
+    rows: &mut Rows,
+) -> bool {
     if !root.is_dir() || !expanded.contains(&root.path) {
-        return;
+        return false;
     }
-
-    if !root.loaded {
-        let result = read_directory(&root.path, show_hidden, max_entries);
+    let mut changed = !root.loaded;
+    if changed {
+        let result = read_directory(&root.path, show_hidden, max_entries_per_dir);
         apply_directory_load(root, result);
+        rows.invalidate(&root.path);
+        collect_local_symlink_targets(root, targets);
     }
-
-    for i in 0..root.children.len() {
-        load_expanded_directories_sync(&mut root.children[i], expanded, show_hidden, max_entries);
+    for child in root.children.iter_mut().take_while(|n| n.is_dir()) {
+        changed |= load_expanded_directories_sync(
+            child,
+            expanded,
+            show_hidden,
+            max_entries_per_dir,
+            targets,
+            rows,
+        );
     }
+    changed
 }
 
 fn selected_directory_for_restore(
@@ -2770,6 +2977,7 @@ fn build_projection(
         state,
         explorer_filter,
         props.git_styles(&crate::style::Theme::default()),
+        &mut Rows::default(),
     )
 }
 
@@ -2778,19 +2986,26 @@ fn build_projection_with_styles(
     state: &FileTreeState,
     explorer_filter: Option<&ExplorerFilter>,
     git_styles: GitStyles,
+    rows: &mut Rows,
 ) -> FileTreeProjection {
-    let projection = build_projection_lifting(props, state, explorer_filter, None, git_styles);
-    // The cursor row is only known once the rows are: a selection by index names a row, not a path.
-    // Rebuilding is rare, since it takes a cursor resting on a hidden or ignored row.
+    let projection =
+        build_projection_lifting(props, state, explorer_filter, None, git_styles, rows);
+    // A selection by index can name a receded row. Lift just that branch.
     if cursor_highlight_shown(props, state)
         && let Some(index) = effective_selected_index(props, state, &projection)
-        && let Some(path) = projection
-            .path_to_visible_index
-            .iter()
-            .find_map(|(path, &row)| (row == index).then(|| path.clone()))
-        && projection.receded_paths.contains(&path)
+        && let Some(path) = projection.lookup.row(index).and_then(RowIndex::lifted)
     {
-        return build_projection_lifting(props, state, explorer_filter, Some(&path), git_styles);
+        // Keep the unhighlighted projection for the next cursor movement.
+        let mut lifted = rows.clone();
+        lifted.invalidate(path);
+        return build_projection_lifting(
+            props,
+            state,
+            explorer_filter,
+            Some(path),
+            git_styles,
+            &mut lifted,
+        );
     }
     projection
 }
@@ -2802,6 +3017,7 @@ fn build_projection_lifting(
     explorer_filter: Option<&ExplorerFilter>,
     lifted: Option<&str>,
     git_styles: GitStyles,
+    rows: &mut Rows,
 ) -> FileTreeProjection {
     let snapshot = effective_change_snapshot(state);
     let root = if props.change_view == FileTreeChangeView::ChangedOnly {
@@ -2816,9 +3032,9 @@ fn build_projection_lifting(
         if props.compact_directories && explorer_filter.is_none() {
             compact_directory_chains(&mut root);
         }
-        root
+        Cow::Owned(root)
     } else {
-        state.root.clone()
+        Cow::Borrowed(&state.root)
     };
     let expanded = effective_expanded_paths(props, state);
     // Whether there is anything to project, read off the source tree rather than the rows that come
@@ -2834,38 +3050,33 @@ fn build_projection_lifting(
                 .any(|child| filter.visible_paths.contains(&child.path))
         });
 
-    let mut lookup = HashMap::new();
     let path_styles = resolved_path_styles(
         &props.path_styles,
         root.path.as_ref(),
         uses_provided_paths(props),
     );
-    let ignored_paths = ignored_paths(props, snapshot);
-    let mut receded_paths = HashSet::new();
-    let mut build_ctx = ProjectionBuildContext {
+    let empty = HashSet::new();
+    let ignored_paths = if props.ignored_style == Style::default() {
+        &empty
+    } else if uses_provided_entries(props) {
+        &state.provided_ignored
+    } else {
+        &snapshot.ignored_paths
+    };
+    let build_ctx = ProjectionBuildContext {
         props,
         git_styles,
         expanded: expanded.as_ref(),
         explorer_filter,
         git_decorations: &snapshot.entries,
         symlink_targets: &state.symlink_targets,
-        ignored_paths: ignored_paths.as_ref(),
+        ignored_paths,
         root_path: root.path.as_ref(),
         highlighted_path: lifted,
-        receded_paths: &mut receded_paths,
-        path_styles: &path_styles,
-        lookup: &mut lookup,
-    };
-    let root = build_projected_tree_node(&root, true, Vec::new(), &mut build_ctx);
-    let path_to_visible_index = visible_index_by_path(&root, props.show_root, &lookup);
 
-    FileTreeProjection {
-        root,
-        source_is_empty,
-        lookup: Arc::new(lookup),
-        path_to_visible_index,
-        receded_paths,
-    }
+        path_styles: &path_styles,
+    };
+    rows.project(&root, &build_ctx, source_is_empty)
 }
 
 /// Fold every run of directories holding nothing but one subdirectory into one node named
@@ -2896,36 +3107,6 @@ fn is_single_directory_chain(node: &FsNode) -> bool {
         && !node.loading
         && node.error.is_none()
         && matches!(node.children.as_slice(), [only] if only.is_dir())
-}
-
-/// The paths ignore rules exclude, for `ignored_style`. A provided tree carries them on its
-/// listings, whatever its change source; a local one learns them from Git status.
-fn ignored_paths<'a>(
-    props: &FileTreeProps,
-    snapshot: &'a GitStatusSnapshot,
-) -> Cow<'a, HashSet<Arc<str>>> {
-    if props.ignored_style == Style::default() {
-        return Cow::Owned(HashSet::new());
-    }
-    let FileTreeEntrySource::Provided(listings) = &props.entry_source else {
-        return Cow::Borrowed(&snapshot.ignored_paths);
-    };
-    let root = ProvidedPath::root(props.root.as_ref());
-    let mut ignored = HashSet::new();
-    for listing in listings {
-        let (Some(directory), Ok(entries)) =
-            (root.resolve(listing.path.as_ref()), &listing.entries)
-        else {
-            continue;
-        };
-        for entry in entries.iter() {
-            if entry.ignored && root.is_valid_name(entry.name.as_ref()) {
-                let path = directory.join(entry.name.as_ref());
-                ignored.insert(Arc::from(path.as_str()));
-            }
-        }
-    }
-    Cow::Owned(ignored)
 }
 
 /// Whether `path`, or a directory above it short of `root`, is ignored. Everything inside an
@@ -3017,64 +3198,8 @@ fn merge_unknown_provided_directories(projected: &mut FsNode, unknown: Vec<FsNod
     }
 }
 
-fn visible_index_by_path(
-    root: &TreeNode,
-    show_root: bool,
-    lookup: &HashMap<crate::widgets::TreePath, VisibleFileTreeEntry>,
-) -> HashMap<Arc<str>, usize> {
-    let mut out = HashMap::new();
-    let mut next_index = 0usize;
-    if show_root {
-        collect_visible_index_by_path(root, Vec::new(), lookup, &mut next_index, &mut out);
-    } else {
-        for (index, child) in root.children.iter().enumerate() {
-            collect_visible_index_by_path(child, vec![index], lookup, &mut next_index, &mut out);
-        }
-    }
-    out
-}
-
-fn collect_visible_index_by_path(
-    node: &TreeNode,
-    tree_path: Vec<usize>,
-    lookup: &HashMap<crate::widgets::TreePath, VisibleFileTreeEntry>,
-    next_index: &mut usize,
-    out: &mut HashMap<Arc<str>, usize>,
-) {
-    let path_key = crate::widgets::TreePath::from(tree_path.clone());
-    if let Some(entry) = lookup.get(&path_key) {
-        out.insert(entry.path.clone(), *next_index);
-    }
-    *next_index = (*next_index).saturating_add(1);
-
-    if !node.expanded {
-        return;
-    }
-
-    for (index, child) in node.children.iter().enumerate() {
-        let mut child_path = tree_path.clone();
-        child_path.push(index);
-        collect_visible_index_by_path(child, child_path, lookup, next_index, out);
-    }
-}
-
-fn build_projected_tree_node(
-    node: &FsNode,
-    is_root: bool,
-    tree_path: Vec<usize>,
-    ctx: &mut ProjectionBuildContext<'_>,
-) -> TreeNode {
+fn build_row(node: &FsNode, is_root: bool, ctx: &ProjectionBuildContext<'_>) -> (TreeNode, bool) {
     use crate::style::Span;
-
-    if !is_root || ctx.props.show_root {
-        ctx.lookup.insert(
-            crate::widgets::TreePath::from(tree_path.clone()),
-            VisibleFileTreeEntry {
-                path: node.path.clone(),
-                kind: node.kind,
-            },
-        );
-    }
 
     let mut spans = Vec::new();
 
@@ -3092,9 +3217,7 @@ fn build_projected_tree_node(
     let is_hidden = recedes && node.name.split('/').any(is_hidden_entry);
     let is_ignored =
         recedes && under_ignored_path(node.path.as_ref(), ctx.root_path, ctx.ignored_paths);
-    if is_hidden || is_ignored {
-        ctx.receded_paths.insert(node.path.clone());
-    }
+
     let links_to_dir = ctx
         .symlink_targets
         .get(node.path.as_ref())
@@ -3200,7 +3323,7 @@ fn build_projected_tree_node(
         item = item.description_spans(description_spans);
     }
 
-    let mut tree = TreeNode::new(item)
+    let tree = TreeNode::new(item)
         // A directory is expandable because it is a directory, not because of what is inside it.
         // Deriving this from the loaded children instead would strand an empty one: opening it
         // loads nothing, so closing it again would leave a row with no arrow and no way back open.
@@ -3214,41 +3337,7 @@ fn build_projected_tree_node(
             crate::widgets::TreeExpansionMode::Auto
         });
 
-    if node.is_dir() {
-        if node.loading {
-            tree = tree.child(TreeNode::new(ctx.props.loading_label.clone()));
-        } else if !node.loaded {
-            tree = tree.child(TreeNode::new(" "));
-        } else if let Some(error) = node.error.as_ref() {
-            tree = tree.child(TreeNode::new(format!("{} {error}", ctx.props.error_prefix)));
-        } else if !is_expanded && ctx.explorer_filter.is_none() {
-            // A collapsed directory contributes no visible rows — `Tree` never flattens past one —
-            // so materializing its subtree is wasted work on every frame. Its real children are
-            // built on the next render, once `expanded` contains this path.
-            //
-            // Explorer search keeps the full walk: its filter decides visibility per child, so a
-            // collapsed directory's toggleability depends on how many of its children survive the
-            // filter.
-        } else {
-            let mut display_index = 0usize;
-            for child in &node.children {
-                let is_visible = ctx
-                    .explorer_filter
-                    .map(|filter| filter.visible_paths.contains(child.path.as_ref()))
-                    .unwrap_or(true);
-                if !is_visible {
-                    continue;
-                }
-
-                let mut child_path = tree_path.clone();
-                child_path.push(display_index);
-                display_index = display_index.saturating_add(1);
-                tree = tree.child(build_projected_tree_node(child, false, child_path, ctx));
-            }
-        }
-    }
-
-    tree
+    (tree, is_hidden || is_ignored)
 }
 
 /// The ` → target` that follows a symlink's name, when the tree knows where it points.
@@ -3679,7 +3768,7 @@ fn explorer_search_candidates(
     }
     if uses_provided_entries(props) {
         return Some(ExplorerSearchCandidates {
-            entries: provided_entry_search_candidates(props, &state.root),
+            entries: provided_entry_search_candidates(state),
             provided_paths: true,
         });
     }
@@ -3704,31 +3793,9 @@ fn changed_only_search_candidates(
     })
 }
 
-fn provided_entry_search_candidates(
-    props: &FileTreeProps,
-    root: &FsNode,
-) -> Vec<ExplorerCandidate> {
-    let FileTreeEntrySource::Provided(listings) = &props.entry_source else {
-        return Vec::new();
-    };
-    let root_path = ProvidedPath::from_path(root.path.as_ref());
-    let mut ignored = HashSet::new();
-    for listing in listings {
-        let Some(directory) = root_path.resolve(listing.path.as_ref()) else {
-            continue;
-        };
-        let Ok(entries) = &listing.entries else {
-            continue;
-        };
-        for entry in entries.iter() {
-            if entry.ignored && directory.is_valid_name(entry.name.as_ref()) {
-                let path = directory.join(entry.name.as_ref());
-                ignored.insert(Arc::<str>::from(path.as_str()));
-            }
-        }
-    }
+fn provided_entry_search_candidates(state: &FileTreeState) -> Vec<ExplorerCandidate> {
     let mut candidates = Vec::new();
-    collect_provided_search_candidates(root, true, &ignored, &mut candidates);
+    collect_provided_search_candidates(&state.root, true, &state.provided_ignored, &mut candidates);
     candidates.sort_by(|left, right| left.path.cmp(&right.path));
     candidates
 }
@@ -3877,7 +3944,9 @@ fn node_by_path_mut<'a>(root: &'a mut FsNode, path: &str) -> Option<&'a mut FsNo
     }
 
     for child in &mut root.children {
-        if let Some(found) = node_by_path_mut(child, path) {
+        if contains_path(&child.path, path)
+            && let Some(found) = node_by_path_mut(child, path)
+        {
             return Some(found);
         }
     }
@@ -3974,6 +4043,9 @@ mod tests {
             symlink_targets: HashMap::new(),
             tree_focused: false,
             watch: WatchState::default(),
+            rows: Default::default(),
+            provided_ignored: HashSet::new(),
+            provided_status: Default::default(),
         }
     }
 
@@ -4297,25 +4369,18 @@ mod tests {
 
         let projection = build_projection(&props, &state, None);
         assert!(projection.root.expanded);
-        assert!(!projection.path_to_visible_index.contains_key("/repo"));
+        assert!(projection.lookup.index("/repo").is_none());
+        assert_eq!(projection.lookup.index("/repo/dir1/dir2"), Some(0));
         assert_eq!(
-            projection.path_to_visible_index.get("/repo/dir1/dir2"),
-            Some(&0)
+            projection.lookup.index("/repo/dir1/dir2/nested.rs"),
+            Some(1)
         );
-        assert_eq!(
-            projection
-                .path_to_visible_index
-                .get("/repo/dir1/dir2/nested.rs"),
-            Some(&1)
-        );
-        assert_eq!(
-            projection.path_to_visible_index.get("/repo/top.rs"),
-            Some(&2)
-        );
+        assert_eq!(projection.lookup.index("/repo/top.rs"), Some(2));
         assert!(
-            !projection
+            projection
                 .lookup
-                .contains_key(&crate::widgets::TreePath::from(Vec::new()))
+                .get(&crate::widgets::TreePath::from(Vec::new()))
+                .is_none()
         );
         assert_eq!(
             projection
@@ -4628,7 +4693,7 @@ mod tests {
             ]))
             .props;
 
-        let snapshot = effective_initial_snapshot(&props);
+        let snapshot = FileTreeComponent::new().create_state(&props).git_snapshot;
         let decoration = snapshot.entries.get("/remote/repo/main.rs").unwrap();
         assert_eq!(
             decoration.status.unstaged,
@@ -6741,9 +6806,9 @@ mod tests {
             ),
         );
         let expanded = HashSet::new();
-        let mut lookup = HashMap::new();
+
         let path_styles = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -6753,12 +6818,11 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
 
-        let tree = build_projected_tree_node(&node, false, Vec::new(), &mut ctx);
+        let tree = build_row(&node, false, &ctx).0;
 
         assert_eq!(tree.item.spans[0].content.as_ref(), "main.rs");
         assert_eq!(tree.item.spans[0].style, Style::default());
@@ -6786,9 +6850,9 @@ mod tests {
         };
         let expanded = HashSet::new();
         let decorations = HashMap::new();
-        let mut lookup = HashMap::new();
+
         let path_styles = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -6798,12 +6862,11 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
 
-        let tree = build_projected_tree_node(&node, false, vec![0], &mut ctx);
+        let tree = build_row(&node, false, &ctx).0;
 
         // A file is a leaf: the tree fills its arrow column, so it lines up with directories.
         assert!(!tree.is_collapsible());
@@ -6819,9 +6882,9 @@ mod tests {
             .props;
         let expanded = HashSet::new();
         let decorations = HashMap::new();
-        let mut lookup = HashMap::new();
+
         let path_styles = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -6831,9 +6894,8 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
         let symlink = FsNode {
             name: Arc::from("link"),
@@ -6854,8 +6916,8 @@ mod tests {
             children: Vec::new(),
         };
 
-        let symlink_tree = build_projected_tree_node(&symlink, false, vec![0], &mut ctx);
-        let other_tree = build_projected_tree_node(&other, false, vec![1], &mut ctx);
+        let symlink_tree = build_row(&symlink, false, &ctx).0;
+        let other_tree = build_row(&other, false, &ctx).0;
 
         assert!(!symlink_tree.is_collapsible());
         assert!(!other_tree.is_collapsible());
@@ -6881,9 +6943,9 @@ mod tests {
         };
         let expanded = HashSet::new();
         let decorations = HashMap::new();
-        let mut lookup = HashMap::new();
+
         let path_styles = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -6893,12 +6955,11 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
 
-        let tree = build_projected_tree_node(&node, false, vec![0], &mut ctx);
+        let tree = build_row(&node, false, &ctx).0;
 
         // The tree draws the directory's collapsed arrow in front of its icon.
         assert!(tree.is_collapsible() && !tree.expanded);
@@ -6934,9 +6995,9 @@ mod tests {
             ),
         );
         let expanded = HashSet::new();
-        let mut lookup = HashMap::new();
+
         let path_styles = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -6946,12 +7007,11 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
 
-        let tree = build_projected_tree_node(&node, false, Vec::new(), &mut ctx);
+        let tree = build_row(&node, false, &ctx).0;
 
         assert_eq!(tree.item.spans[0].content.as_ref(), "main.rs");
         assert_eq!(
@@ -6971,9 +7031,9 @@ mod tests {
             .props;
         let expanded = HashSet::new();
         let decorations = HashMap::new();
-        let mut lookup = HashMap::new();
+
         let path_styles = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -6983,9 +7043,8 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
         let directory = FsNode {
             name: Arc::from("src"),
@@ -7006,8 +7065,8 @@ mod tests {
             children: Vec::new(),
         };
 
-        let directory_tree = build_projected_tree_node(&directory, false, vec![0], &mut ctx);
-        let file_tree = build_projected_tree_node(&file, false, vec![1], &mut ctx);
+        let directory_tree = build_row(&directory, false, &ctx).0;
+        let file_tree = build_row(&file, false, &ctx).0;
 
         assert_eq!(directory_tree.item.spans[0].content.as_ref(), "src");
         assert_eq!(directory_tree.item.spans[0].style, directory_style);
@@ -7044,9 +7103,9 @@ mod tests {
             ),
         );
         let expanded = HashSet::new();
-        let mut lookup = HashMap::new();
+
         let path_styles = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -7056,12 +7115,11 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
 
-        let tree = build_projected_tree_node(&node, false, Vec::new(), &mut ctx);
+        let tree = build_row(&node, false, &ctx).0;
 
         assert_eq!(
             tree.item.spans[0].style,
@@ -7100,8 +7158,8 @@ mod tests {
         );
         let path_styles = resolved_path_styles(&props.path_styles, repo, false);
         let expanded = HashSet::new();
-        let mut lookup = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -7111,12 +7169,11 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: repo,
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
 
-        let tree = build_projected_tree_node(&node, false, Vec::new(), &mut ctx);
+        let tree = build_row(&node, false, &ctx).0;
 
         assert_eq!(tree.item.spans[0].content.as_ref(), "[F]");
         assert_eq!(tree.item.spans[0].style, Style::default());
@@ -7161,8 +7218,8 @@ mod tests {
         );
         let path_styles = resolved_path_styles(&props.path_styles, repo, false);
         let expanded = HashSet::new();
-        let mut lookup = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -7172,12 +7229,11 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: repo,
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
 
-        let tree = build_projected_tree_node(&node, false, Vec::new(), &mut ctx);
+        let tree = build_row(&node, false, &ctx).0;
 
         assert_eq!(tree.item.spans[0].style, Style::default());
         assert_eq!(tree.item.spans[2].style, Style::default());
@@ -7272,8 +7328,8 @@ mod tests {
         let expanded = HashSet::new();
         let decorations = HashMap::new();
         let path_styles = HashMap::new();
-        let mut lookup = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -7283,12 +7339,11 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
 
-        let tree = build_projected_tree_node(&node, false, Vec::new(), &mut ctx);
+        let tree = build_row(&node, false, &ctx).0;
 
         assert!(tree.item.primary_truncate_description_first);
     }
@@ -7311,8 +7366,8 @@ mod tests {
         let expanded = HashSet::new();
         let decorations = HashMap::new();
         let path_styles = HashMap::new();
-        let mut lookup = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -7322,12 +7377,11 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
 
-        let tree = build_projected_tree_node(&node, false, Vec::new(), &mut ctx);
+        let tree = build_row(&node, false, &ctx).0;
 
         assert!(!tree.item.primary_truncate_description_first);
     }
@@ -7513,9 +7567,9 @@ mod tests {
             .props;
         let expanded = HashSet::new();
         let decorations = HashMap::new();
-        let mut lookup = HashMap::new();
+
         let path_styles = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -7525,9 +7579,8 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
         let directory = |name: &str| FsNode {
             name: Arc::from(name),
@@ -7539,9 +7592,9 @@ mod tests {
             children: Vec::new(),
         };
 
-        let dotted = build_projected_tree_node(&directory(".github"), false, vec![0], &mut ctx);
-        let folded = build_projected_tree_node(&directory("src/.cfg"), false, vec![1], &mut ctx);
-        let plain = build_projected_tree_node(&directory("src"), false, vec![2], &mut ctx);
+        let dotted = build_row(&directory(".github"), false, &ctx).0;
+        let folded = build_row(&directory("src/.cfg"), false, &ctx).0;
+        let plain = build_row(&directory("src"), false, &ctx).0;
 
         for tree in [&dotted, &folded] {
             assert_eq!(tree.item.spans[0].style, hidden, "icon");
@@ -7698,7 +7751,7 @@ mod tests {
         });
         let mut state = test_state_with_root(root);
 
-        sync_symlink_targets(&mut state, &props);
+        sync_entry_metadata(&mut state, &props);
 
         // The label style reads this, so it is known even with no icon or target suffix drawn.
         assert!(state.symlink_targets[&link_path].is_dir);
@@ -7736,9 +7789,9 @@ mod tests {
         let ignored: HashSet<Arc<str>> = [Arc::from("/repo/target")].into_iter().collect();
         let expanded = HashSet::new();
         let decorations = HashMap::new();
-        let mut lookup = HashMap::new();
+
         let path_styles = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -7748,9 +7801,8 @@ mod tests {
             ignored_paths: &ignored,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
         let file = |path: &str| FsNode {
             name: Arc::from(path.rsplit('/').next().unwrap_or(path)),
@@ -7762,9 +7814,8 @@ mod tests {
             children: Vec::new(),
         };
 
-        let built = build_projected_tree_node(&file("/repo/target/rozi"), false, vec![0], &mut ctx);
-        let source =
-            build_projected_tree_node(&file("/repo/src/main.rs"), false, vec![1], &mut ctx);
+        let built = build_row(&file("/repo/target/rozi"), false, &ctx).0;
+        let source = build_row(&file("/repo/src/main.rs"), false, &ctx).0;
 
         assert_eq!(built.item.spans[0].style, ignored_style, "icon");
         assert_eq!(built.item.spans[2].style, ignored_style, "label");
@@ -7791,9 +7842,9 @@ mod tests {
         links.insert(Arc::from("/repo/CLAUDE.md"), SymlinkInfo::default());
         let expanded = HashSet::new();
         let decorations = HashMap::new();
-        let mut lookup = HashMap::new();
+
         let path_styles = HashMap::new();
-        let mut ctx = ProjectionBuildContext {
+        let ctx = ProjectionBuildContext {
             props: &props,
             git_styles: props.git_styles(&crate::style::Theme::default()),
             expanded: &expanded,
@@ -7803,9 +7854,8 @@ mod tests {
             ignored_paths: &NO_IGNORED_PATHS,
             root_path: "/repo",
             highlighted_path: None,
-            receded_paths: &mut HashSet::new(),
+
             path_styles: &path_styles,
-            lookup: &mut lookup,
         };
         let link = |name: &str| FsNode {
             name: Arc::from(name),
@@ -7817,8 +7867,8 @@ mod tests {
             children: Vec::new(),
         };
 
-        let to_dir = build_projected_tree_node(&link("docs"), false, vec![0], &mut ctx);
-        let to_file = build_projected_tree_node(&link("CLAUDE.md"), false, vec![1], &mut ctx);
+        let to_dir = build_row(&link("docs"), false, &ctx).0;
+        let to_file = build_row(&link("CLAUDE.md"), false, &ctx).0;
 
         assert_eq!(to_dir.item.spans[0].content.as_ref(), "\u{f482}");
         assert_eq!(to_dir.item.spans[2].style, directory_style);
@@ -7919,6 +7969,9 @@ mod tests {
             symlink_targets: HashMap::new(),
             tree_focused: false,
             watch: WatchState::default(),
+            rows: Default::default(),
+            provided_ignored: HashSet::new(),
+            provided_status: Default::default(),
         };
 
         let projection = build_projection(&props, &state, None);
@@ -8192,5 +8245,195 @@ mod tests {
             .props;
 
         assert!(!needs_git_snapshot(&props));
+    }
+
+    #[test]
+    fn local_controlled_expansion_loads_the_new_branch() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        for name in ["src", "tests"] {
+            std::fs::create_dir(dir.join(name)).unwrap();
+            std::fs::write(dir.join(name).join("main.rs"), "").unwrap();
+        }
+        let root = super::super::fs::canonicalize_plain(dir).unwrap();
+        let props = |name| {
+            crate::FileTree::new(root.to_string_lossy().into_owned())
+                .expanded_paths([host_path(&root, name)])
+                .props
+        };
+        let mut runtime = file_tree_runtime(props("src"));
+        for name in ["src", "tests"] {
+            if name == "tests" {
+                replace_file_tree_props(&mut runtime, props(name));
+            }
+            let state = &runtime.ctx.state;
+            let projection = build_projection_with_styles(
+                &runtime.ctx.props,
+                state,
+                None,
+                runtime.ctx.props.git_styles(&Theme::default()),
+                &mut state.rows.borrow_mut(),
+            );
+            assert_eq!(
+                projection
+                    .lookup
+                    .index(&host_path(&root, &format!("{name}/main.rs"))),
+                Some(if name == "src" { 2 } else { 3 })
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watching_a_link_target_updates_the_link_in_a_retained_branch() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("src")).unwrap();
+        std::fs::create_dir(dir.join("build")).unwrap();
+        std::os::unix::fs::symlink("../build/out", dir.join("src/alias")).unwrap();
+        let mut runtime = file_tree_runtime(
+            crate::FileTree::new(dir.to_string_lossy().into_owned())
+                .initial_expanded_paths(["src", "build"])
+                .directory_label_style(Style::new().fg(Color::Red))
+                .props,
+        );
+        let project = |ctx: &Context<FileTreeComponent>| {
+            build_projection_with_styles(
+                &ctx.props,
+                &ctx.state,
+                None,
+                ctx.props.git_styles(&Theme::default()),
+                &mut ctx.state.rows.borrow_mut(),
+            )
+        };
+        let before = project(&runtime.ctx);
+        std::fs::create_dir(dir.join("build/out")).unwrap();
+        let root = runtime.ctx.state.root.path.clone();
+        let path = host_path(Path::new(root.as_ref()), "build");
+        let listing = read_directory(&path, false, 2000);
+        let msg = FileTreeMsg::WatchDirectoriesLoaded {
+            generation: runtime.ctx.state.watch.generation,
+            entry_generation: runtime.ctx.state.entry_refresh_generation,
+            root,
+            options: entry_refresh_options(&runtime.ctx.props),
+            results: vec![(path, listing)],
+        };
+        runtime.component.update(msg, &mut runtime.ctx);
+        let after = project(&runtime.ctx);
+        assert_ne!(before.root.children[1], after.root.children[1]);
+        let fresh = FileTreeComponent::new().create_state(&runtime.ctx.props);
+        assert_eq!(
+            after.root,
+            build_projection(&runtime.ctx.props, &fresh, None).root
+        );
+    }
+
+    #[test]
+    fn watched_batches_repair_renamed_directories_and_refresh_omitted_counts() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let src = dir.join("src");
+        std::fs::create_dir(&src).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(src.join(name), "").unwrap();
+        }
+        let mut runtime = file_tree_runtime(
+            crate::FileTree::new(dir.to_string_lossy().into_owned())
+                .max_entries_per_dir(2)
+                .initial_expanded_paths(["src"])
+                .refresh_policy(FileTreeRefreshPolicy::Watch)
+                .props,
+        );
+        let root = runtime.ctx.state.root.path.clone();
+        let path = host_path(Path::new(root.as_ref()), "src");
+        reconcile_watches(&mut runtime.ctx.state, &runtime.ctx.props);
+        let mut reload = |paths: &[&Arc<str>]| {
+            let msg = FileTreeMsg::WatchDirectoriesLoaded {
+                generation: runtime.ctx.state.watch.generation,
+                entry_generation: runtime.ctx.state.entry_refresh_generation,
+                root: root.clone(),
+                options: entry_refresh_options(&runtime.ctx.props),
+                results: paths
+                    .iter()
+                    .map(|p| (Arc::clone(p), read_directory(p, false, 2)))
+                    .collect(),
+            };
+            let dirty = runtime.component.update(msg, &mut runtime.ctx).is_dirty();
+            let state = &runtime.ctx.state;
+            let projection = build_projection_with_styles(
+                &runtime.ctx.props,
+                state,
+                None,
+                runtime.ctx.props.git_styles(&Theme::default()),
+                &mut state.rows.borrow_mut(),
+            );
+            let fresh = FileTreeComponent::new().create_state(&runtime.ctx.props);
+            let expected = build_projection(&runtime.ctx.props, &fresh, None);
+            assert_eq!(projection.root, expected.root);
+            assert!(projection.lookup.values().eq(expected.lookup.values()));
+            dirty
+        };
+        assert!(!reload(&[&path]));
+        std::fs::write(src.join("d"), "").unwrap();
+        assert!(reload(&[&path]), "only the omitted count changed");
+        std::fs::rename(&src, dir.join("lib")).unwrap();
+        assert!(reload(&[&root, &path]));
+        std::fs::rename(dir.join("lib"), &src).unwrap();
+        std::fs::write(src.join("0"), "").unwrap();
+        assert!(reload(&[&root, &path]));
+    }
+
+    #[test]
+    #[ignore = "manual timing of a single directory update in a 100,000-file tree"]
+    fn large_workspace_listing_update() {
+        use super::super::{FileTree, FileTreeEntry};
+        use std::time::Instant;
+
+        let names = (0..100).map(|i| format!("dir{i:02}")).collect::<Vec<_>>();
+        let mut listings = vec![FileTreeDirectoryListing::new(
+            ".",
+            names
+                .iter()
+                .map(|name| FileTreeEntry::directory(name.as_str())),
+        )];
+        let files = (0..1_000).map(|i| FileTreeEntry::file(format!("file{i:04}")));
+        listings.extend(
+            names
+                .iter()
+                .map(|name| FileTreeDirectoryListing::new(name.as_str(), files.clone())),
+        );
+        let mut before = FileTree::new("/workspace")
+            .initial_expanded_paths(names)
+            .entry_source(FileTreeEntrySource::Provided(listings))
+            .props;
+        let mut after = before.clone();
+        let FileTreeEntrySource::Provided(updated) = &mut after.entry_source else {
+            unreachable!()
+        };
+        updated[50] =
+            FileTreeDirectoryListing::new("dir49", files.chain([FileTreeEntry::file("new")]));
+
+        for open in [true, false] {
+            if !open {
+                before.initial_expanded_paths.clear();
+                after.initial_expanded_paths.clear();
+            }
+            let mut runtime = file_tree_runtime(before.clone());
+            let mut frame = runtime.component.view(&runtime.ctx);
+            let mut samples = Vec::new();
+            for props in [&after, &before].into_iter().cycle().take(11) {
+                let start = Instant::now();
+                replace_file_tree_props(&mut runtime, props.clone());
+                frame = std::hint::black_box(runtime.component.view(&runtime.ctx));
+                samples.push(start.elapsed());
+            }
+            std::hint::black_box(frame);
+            samples.sort();
+            eprintln!(
+                "open={open} median {:?} over {} updates",
+                samples[5],
+                samples.len()
+            );
+        }
     }
 }

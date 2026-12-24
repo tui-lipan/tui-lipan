@@ -338,17 +338,48 @@ The fastest row to measure is the row the app never builds:
   typical rows so virtual measurement can converge quickly.
 - Cache repeated parsing or preprocessing with an explicit size bound and
   invalidation rule.
-- `FileTree` skips the subtree of a collapsed directory, so render cost tracks
-  visible rows rather than loaded ones. With `FileTreeEntrySource::Provided`,
-  the listings you supply are still hydrated and still compared between
-  renders, so evict cached listings the user has navigated away from if the
-  set grows without bound.
+- Keep unchanged directory listings in app state so [FileTree can reuse
+  branches](#incremental-filetree-updates). Evict listings for closed folders
+  if the set grows without bound.
 - Prefer framework `DocumentView`, `DiffView`, and syntax formatters over local
   implementations so formatting, measurement, and cache identity stay under one
   contract.
 
 Do not add app-side list virtualization until measurement shows that
 `ScrollView`'s virtual measurement is insufficient.
+
+### Incremental FileTree updates
+
+In the default [FileTree](widgets/data.md#filetree) view, a watch batch or
+replacement listing rebuilds rows in the affected directories and along
+their paths to the root. Unchanged directories share their rows and visible
+counts. FileTree still compares the supplied listing collection, so clone
+unchanged listings and batch responses. A change to embedded Git status
+recalculates parent markers from entries with status. Local watch batches
+also check known symlinks in case their targets changed.
+
+Active searches and `ChangedOnly` rebuild the filtered tree. Global row
+style changes can invalidate all rows. Polling, periodic repair and an
+explicit `entry_refresh_token` still read a full local snapshot of the
+expanded directories.
+
+Run the following command to time a single listing change in a workspace
+with 100 directories of 1,000 files each.
+
+```sh
+cargo test --release --lib large_workspace_listing_update -- --ignored --nocapture
+```
+
+The test alternates adding and removing one file in a provided directory.
+It times cloning props, applying the update and building the FileTree view.
+Mounting, nested Tree and List rendering, layout and painting are outside
+the timed loop. These are medians of 11 updates on Linux x86-64 with Rust
+1.101.0, using the same test on `0a929ea3` and with branch reuse.
+
+| Directories | Before | With branch reuse |
+|---|---:|---:|
+| All expanded | 165.85 ms | 0.54 ms |
+| All collapsed | 5.37 ms | 0.21 ms |
 
 ### Incremental diff snapshots
 

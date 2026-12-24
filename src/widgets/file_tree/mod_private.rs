@@ -152,7 +152,7 @@ pub(crate) struct FileTreeProps {
 }
 
 /// Resolved Git styles for a single view, without cloning filesystem props or provided entries.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct GitStyles {
     pub(super) modified: Style,
     pub(super) added: Style,

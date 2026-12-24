@@ -123,7 +123,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `Table` | Structured rows, heatmaps, inspector presets and a [controlled grid](data.md#controlled-data-grid) with sorting, cell navigation and column resizing |
 | `List` | Selectable list with headers, gutters and mixed text and interactive rows |
 | `Tree` | Hierarchical tree or forest with text or composed rows and expand/collapse |
-| `FileTree` | Lazy local/async-provided filesystem explorer with git status, ignore state, and changed-only view |
+| `FileTree` | Local and app-provided filesystem explorer with [incremental updates](../perf.md#incremental-filetree-updates), Git status, ignore state and a changed-only view |
 | `LogView` | Bounded log streams, frozen snapshots and incremental fuzzy, substring or exact filtering |
 
 ## Feedback & Status → [feedback.md](feedback.md)
