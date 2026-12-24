@@ -328,7 +328,9 @@ impl Component for Playground {
 
         let viewport = ctx.viewport();
         let compact = is_compact(viewport);
-        let roomy = viewport.w >= 108 && viewport.h >= 20;
+        // The tallest property pane needs 16 rows including borders. Leave
+        // three for code, two for its border and three for toolbars and gap.
+        let roomy = viewport.w >= 108 && viewport.h >= 24;
         let accent = Style::new().fg(Color::Rgb(92, 220, 192));
         let code_style = Style::new().fg(Color::Rgb(255, 195, 120));
         let muted = Style::new().dim();
@@ -505,7 +507,7 @@ impl Component for Playground {
             .padding((0, 1))
             .child(
                 code_scroll(&source, code_style)
-                    .key("code-scroll")
+                    .key(format!("code-scroll-{}", meta.name))
                     .automation_id("code-scroll"),
             );
 
@@ -591,7 +593,7 @@ impl Playground {
             .child(
                 code_scroll(source, code_style)
                     .height(Length::Px(code_rows))
-                    .key("code-scroll")
+                    .key(format!("code-scroll-{}", meta.name))
                     .automation_id("code-scroll"),
             );
 

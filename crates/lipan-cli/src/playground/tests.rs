@@ -237,6 +237,8 @@ fn responsive_preview_and_fit_follow_the_available_stage() {
         (100, 17, "ProgressBar", true),
         (80, 24, "List", false),
         (72, 18, "Table", true),
+        (120, 21, "Frame", false),
+        (112, 20, "Input", false),
         (120, 34, "Text", false),
     ] {
         app.set_viewport(Rect { x: 0, y: 0, w, h });
@@ -251,9 +253,13 @@ fn responsive_preview_and_fit_follow_the_available_stage() {
         let bounds = app.rect_of_key(&stage).unwrap_or_default();
         let frame = app.capture_frame().plain_text();
         assert!(bounds.h >= 5, "{w}×{h} {name} {bounds:?}\n{frame}");
+        if !themed {
+            let constructor = format!("{name}::new(");
+            assert!(frame.contains(&constructor), "{w}×{h} {name}\n{frame}");
+        }
         if name == "Table" && !themed {
             assert!(frame.contains("Service"), "{frame}");
-            assert!(app.focus_key(&Key::from("code-scroll")));
+            app.focus_prev();
             send_key(&mut app, KeyCode::End);
             let scrolled = app.capture_frame().plain_text();
             let code = app.state().current_code();
@@ -279,6 +285,32 @@ fn responsive_preview_and_fit_follow_the_available_stage() {
         let fit = format!("fit {}×{}", actual.w, actual.h);
         assert!(frame.contains(&fit), "{frame}");
     }
+}
+
+#[test]
+fn responsive_builder_starts_at_the_constructor_after_sidebar_navigation() {
+    let mut app = TestBackend::new_with_viewport(
+        Playground::new(),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 24,
+        },
+    );
+    app.render();
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "Table");
+    send_key(&mut app, KeyCode::Enter);
+    app.focus_prev();
+    send_key(&mut app, KeyCode::End);
+    let scrolled = app.capture_frame().plain_text();
+    assert!(!scrolled.contains("Table::new()"), "{scrolled}");
+
+    send_key(&mut app, KeyCode::Tab);
+    send_key(&mut app, KeyCode::Down);
+    let frame = app.capture_frame().plain_text();
+    assert!(frame.contains("Frame::new()"), "{frame}");
 }
 
 #[test]
@@ -474,10 +506,30 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
             code,
             expected_cells: extract_stage_cells(&frame, stage_rect),
         });
+
+        if meta.id == catalog::WidgetId::StatusBar {
+            // With padding off the left label must touch the preview outline.
+            assert!(frame.plain_text().contains("│ NORMAL"));
+            send_key(&mut app, KeyCode::Char('v'));
+            send_key(&mut app, KeyCode::Char('c'));
+            let unpadded = app.capture_frame();
+            assert!(
+                unpadded.plain_text().contains("│NORMAL"),
+                "{}",
+                unpadded.plain_text()
+            );
+            cases.push(Case {
+                name: "status_bar_unpadded".to_owned(),
+                w: stage_rect.w,
+                h: stage_rect.h,
+                code: copied.borrow().last().cloned().expect("copied status bar"),
+                expected_cells: extract_stage_cells(&unpadded, stage_rect),
+            });
+        }
     }
 
-    // Build and run one cached probe crate that compiles every copied snippet
-    // with `use tui_lipan::prelude::*;` and asserts cell-for-cell equality.
+    // Use the starter's default features so copied expressions work in a
+    // fresh project with `use tui_lipan::prelude::*;` in scope.
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = manifest_dir
         .parent()
@@ -491,7 +543,7 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
     let probe_target = probe_root.join("target");
 
     let probe_manifest = format!(
-        "[package]\nname = \"playground-code-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\ntui-lipan = {{ path = {:?}, default-features = false, features = [\"markdown\"] }}\n",
+        "[package]\nname = \"playground-code-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\ntui-lipan = {{ path = {:?} }}\n",
         workspace_root.display().to_string()
     );
     write_if_changed(&probe_crate.join("Cargo.toml"), &probe_manifest);
