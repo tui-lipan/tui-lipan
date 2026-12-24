@@ -1,13 +1,17 @@
-//! Nonblocking filesystem watcher for `lipan dev`.
+//! Source changes for `lipan dev`. Notifications are a hint, snapshots decide what changed.
 
+use notify::{RecursiveMode, Watcher as _};
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, io};
 
 const DEBOUNCE: Duration = Duration::from_millis(150);
+const RESCAN: Duration = Duration::from_secs(3);
 const RACY: Duration = Duration::from_secs(2);
 const MAX_HASH: u64 = 2 * 1024 * 1024;
 
@@ -16,6 +20,9 @@ type Snapshot = BTreeMap<PathBuf, (u64, Option<SystemTime>, Option<u64>)>;
 pub(super) struct Watcher {
     root: PathBuf,
     ignored: HashSet<PathBuf>,
+    native: Option<notify::RecommendedWatcher>,
+    dirty: Arc<AtomicBool>,
+    last_scan: Instant,
     baseline: Snapshot,
     pending: Option<(Snapshot, Instant)>,
 }
@@ -26,41 +33,90 @@ impl Watcher {
         Self::new_in(env::current_dir()?, args, env_t.map(PathBuf::from))
     }
 
-    pub(super) fn changed(&mut self) -> io::Result<bool> {
-        self.poll_at(Instant::now())
+    pub(super) fn changed(&mut self) -> bool {
+        let now = Instant::now();
+        if self.native.is_some()
+            && self.pending.is_none()
+            && !self.dirty.swap(false, Ordering::Relaxed)
+            && now.duration_since(self.last_scan) < RESCAN
+        {
+            return false;
+        }
+        self.last_scan = now;
+        self.poll_at(now)
     }
 
     fn new_in(base: PathBuf, args: &[OsString], env_t: Option<PathBuf>) -> io::Result<Self> {
         let (root, ignored) = discover_root(&normalize(&base), args, env_t.as_deref())?;
-        let baseline = scan(&root, &ignored, None, SystemTime::now());
+        let dirty = Arc::new(AtomicBool::new(false));
+        let native = subscribe(&root, &ignored, dirty.clone()).ok();
+        let baseline = scan(&root, &ignored, SystemTime::now());
         Ok(Self {
             root,
             ignored,
+            native,
+            dirty,
+            last_scan: Instant::now(),
             baseline,
             pending: None,
         })
     }
 
-    fn poll_at(&mut self, now: Instant) -> io::Result<bool> {
+    fn poll_at(&mut self, now: Instant) -> bool {
         let wall = SystemTime::now();
-        let prev = self.pending.as_ref().map_or(&self.baseline, |(s, _)| s);
-        let cur = scan(&self.root, &self.ignored, Some(prev), wall);
+
+        let cur = scan(&self.root, &self.ignored, wall);
         if !differs(&self.baseline, &cur) {
             self.pending = None;
-            return Ok(false);
+            return false;
         }
         match &mut self.pending {
             Some((snap, last)) if !differs(snap, &cur) => {
                 if now.saturating_duration_since(*last) >= DEBOUNCE {
                     self.pending = None;
                     self.baseline = cur;
-                    return Ok(true);
+                    return true;
                 }
             }
             _ => self.pending = Some((cur, now)),
         }
-        Ok(false)
+        false
     }
+}
+
+// Avoid installing recursive watches inside Cargo output or .git. Coalesce
+// events during builds into a single bit. A periodic scan covers dropped events
+// and new top-level directories. If subscription fails, keep polling.
+fn subscribe(
+    root: &Path,
+    ignored: &HashSet<PathBuf>,
+    dirty: Arc<AtomicBool>,
+) -> notify::Result<notify::RecommendedWatcher> {
+    let mut watcher = notify::RecommendedWatcher::new(
+        move |result: notify::Result<notify::Event>| {
+            if !matches!(result, Ok(event) if event.kind.is_access() && !event.need_rescan()) {
+                dirty.store(true, Ordering::Relaxed);
+            }
+        },
+        notify::Config::default().with_follow_symlinks(false),
+    )?;
+    watcher.watch(root, RecursiveMode::NonRecursive)?;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir()
+            && let Some(name) = entry.file_name().to_str()
+            && !skip_directory(name, true)
+            && !ignored.contains(&entry.path())
+        {
+            watcher.watch(&entry.path(), RecursiveMode::Recursive)?;
+        }
+    }
+    Ok(watcher)
+}
+
+fn skip_directory(name: &str, package_root: bool) -> bool {
+    name != ".cargo"
+        && (name.starts_with('.') || name == "node_modules" || (name == "target" && package_root))
 }
 
 fn discover_root(
@@ -139,12 +195,7 @@ fn cargo_metadata(
     ))
 }
 
-fn scan(
-    root: &Path,
-    ignored: &HashSet<PathBuf>,
-    prev: Option<&Snapshot>,
-    wall: SystemTime,
-) -> Snapshot {
+fn scan(root: &Path, ignored: &HashSet<PathBuf>, wall: SystemTime) -> Snapshot {
     let mut out = BTreeMap::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -163,9 +214,7 @@ fn scan(
             let Some(n) = name.to_str() else { continue };
             let path = dir.join(&name);
             if kind.is_dir() {
-                let skip = n != ".cargo"
-                    && (n.starts_with('.') || n == "node_modules" || (n == "target" && has_toml));
-                if !skip && !ignored.contains(&path) {
+                if !skip_directory(n, has_toml) && !ignored.contains(&path) {
                     stack.push(path);
                 }
             } else if (kind.is_file() || kind.is_symlink())
@@ -177,10 +226,7 @@ fn scan(
                 let (len, mtime) = (meta.len(), meta.modified().ok());
                 let racy =
                     mtime.is_none_or(|m| !matches!(wall.duration_since(m), Ok(d) if d > RACY));
-                let had = prev
-                    .and_then(|s| s.get(&path))
-                    .is_some_and(|p| p.0 == len && p.1 == mtime && p.2.is_some());
-                let hash = ((racy || had) && len <= MAX_HASH)
+                let hash = (racy && len <= MAX_HASH)
                     .then(|| hash_file(&path))
                     .flatten();
                 out.insert(path, (len, mtime, hash));
@@ -260,25 +306,23 @@ mod tests {
         ] {
             put(&p.join(f), "x");
         }
-        assert!(!w.poll_at(t).unwrap() && !w.poll_at(t + s(1)).unwrap());
+        assert!(!w.poll_at(t) && !w.poll_at(t + s(1)));
         put(&p.join("src/main.rs"), "fn main() { /* 2 */ }\n");
-        assert!(!w.poll_at(t + s(2)).unwrap());
+        assert!(!w.poll_at(t + s(2)));
         put(&p.join("src/main.rs"), "fn main() { /* 3 */ }\n");
         assert!(
-            !w.poll_at(t + Duration::from_millis(2080)).unwrap()
-                && !w.poll_at(t + Duration::from_millis(2180)).unwrap()
+            !w.poll_at(t + Duration::from_millis(2080))
+                && !w.poll_at(t + Duration::from_millis(2180))
         );
-        assert!(
-            w.poll_at(t + Duration::from_millis(2230)).unwrap() && !w.poll_at(t + s(3)).unwrap()
-        );
+        assert!(w.poll_at(t + Duration::from_millis(2230)) && !w.poll_at(t + s(3)));
         put(&p.join("src/.main.rs.tmp"), "fn main() { /* 4 */ }\n");
-        assert!(!w.poll_at(t + s(4)).unwrap());
+        assert!(!w.poll_at(t + s(4)));
         fs::rename(p.join("src/.main.rs.tmp"), p.join("src/main.rs")).unwrap();
-        assert!(!w.poll_at(t + s(4)).unwrap() && w.poll_at(t + s(4) + DEBOUNCE).unwrap());
+        assert!(!w.poll_at(t + s(4)) && w.poll_at(t + s(4) + DEBOUNCE));
         put(&p.join("src/sub/mod.rs"), "pub fn hi() {}\n");
-        assert!(!w.poll_at(t + s(5)).unwrap() && w.poll_at(t + s(5) + DEBOUNCE).unwrap());
+        assert!(!w.poll_at(t + s(5)) && w.poll_at(t + s(5) + DEBOUNCE));
         fs::remove_file(p.join("src/sub/mod.rs")).unwrap();
-        assert!(!w.poll_at(t + s(6)).unwrap() && w.poll_at(t + s(6) + DEBOUNCE).unwrap());
+        assert!(!w.poll_at(t + s(6)) && w.poll_at(t + s(6) + DEBOUNCE));
     }
 
     #[test]
@@ -304,14 +348,14 @@ mod tests {
         let mut w = Watcher::new_in(p.to_path_buf(), &args, None).unwrap();
         let (t, s) = (Instant::now(), Duration::from_secs);
         put(&p.join("cfg-out/debug/gen.rs"), "fn g() {}\n");
-        assert!(!w.poll_at(t).unwrap() && !w.poll_at(t + s(1)).unwrap());
+        assert!(!w.poll_at(t) && !w.poll_at(t + s(1)));
         put(&p.join("lib/src/main.rs"), "fn main() { /* 2 */ }\n");
-        assert!(!w.poll_at(t + s(2)).unwrap() && w.poll_at(t + s(2) + DEBOUNCE).unwrap());
+        assert!(!w.poll_at(t + s(2)) && w.poll_at(t + s(2) + DEBOUNCE));
         put(
             &p.join(".cargo/config.toml"),
             "[build]\ntarget-dir=\"cfg-out\"\njobs=2\n",
         );
-        assert!(!w.poll_at(t + s(3)).unwrap() && w.poll_at(t + s(3) + DEBOUNCE).unwrap());
+        assert!(!w.poll_at(t + s(3)) && w.poll_at(t + s(3) + DEBOUNCE));
         assert!(
             Watcher::new(&["--manifest-path".into(), p.join("nope/Cargo.toml").into()]).is_err()
         );

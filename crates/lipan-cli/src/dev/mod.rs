@@ -168,7 +168,7 @@ fn supervise(
     let mut next = None;
     while child.try_wait()?.is_none() {
         // Keep the built executable stable until the child accepts or declines it.
-        if !request.exists() && watcher.changed()? {
+        if !request.exists() && watcher.changed() {
             if !io::stderr().is_terminal() {
                 eprintln!("lipan dev: rebuilding…");
             }
