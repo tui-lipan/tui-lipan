@@ -114,3 +114,7 @@ Inspect `keys` after actions to discover newly rendered targets. Use `wait-for:`
 for observable conditions. See `docs/automation.md` for selectors and checkpoints.
 In an operator's session explain actions first, clear highlights, close dialogs
 you opened and get authorization before quitting their app.
+
+For a native development session with `lipan dev`, follow
+[Inspect a development reload](../../../docs/automation.md#inspect-a-development-reload).
+After each successful replacement reconnect and rediscover the available actions.

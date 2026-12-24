@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod dev;
 mod guide;
 mod playground;
 #[cfg(test)]
@@ -11,14 +12,16 @@ use std::process::{Command, ExitCode};
 use std::{env, fs};
 
 const HELP: &str = "lipan new <directory>    Create a counter app in a new directory
+lipan dev [options]      Rebuild on save, keeping compatible app state
 lipan playground         Explore widget builders interactively
 lipan doctor             Report Rust tools and terminal capabilities
 lipan check              Check the current package with Cargo
 lipan run                Run the current package with Cargo";
 
 fn main() -> ExitCode {
-    let args: Vec<_> = env::args().skip(1).collect();
+    let args: Vec<_> = env::args_os().skip(1).collect();
     let result = match args.as_slice() {
+        [cmd, rest @ ..] if cmd == "dev" => dev::run(rest.to_vec()),
         [cmd, dir] if cmd == "new" => scaffold(Path::new(dir)),
         [cmd] if cmd == "playground" => playground::run().map_err(io::Error::other),
         [cmd] if cmd == "doctor" => doctor(),
@@ -27,7 +30,10 @@ fn main() -> ExitCode {
                 if status.success() {
                     Ok(())
                 } else {
-                    Err(io::Error::other(format!("cargo {cmd} failed ({status})")))
+                    Err(io::Error::other(format!(
+                        "cargo {} failed ({status})",
+                        cmd.display()
+                    )))
                 }
             })
         }
@@ -35,7 +41,7 @@ fn main() -> ExitCode {
             println!("{HELP}");
             Ok(())
         }
-        [cmd] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {
+        [cmd] if cmd == "help" || cmd == "--help" || cmd == "-h" => {
             println!("{HELP}");
             Ok(())
         }

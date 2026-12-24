@@ -4,6 +4,26 @@ tui-lipan automation drives the same mounted session as terminal, test, recordin
 capture, and web frontends. A transport parses requests into typed operations. It
 does not inspect or mutate the realized node tree itself.
 
+## Inspect a development reload
+
+To work alongside a human in a fullscreen native TUI on Unix, launch your own app
+with a private control socket and a separate build log. Use a disposable
+project and isolate the child app's data first. Startup code runs again
+on each successful reload.
+
+```sh
+out=$(mktemp -d)
+TUI_LIPAN_CONTROL="$out/app.sock" lipan dev 2>"$out/build.log"
+```
+
+In another pane, wait for a new `lipan dev: ready` line and reconnect to
+the same socket path. Retry connection while the listener starts. Send
+`hello` again, follow [live MCP](#live-mcp) when the endpoint is restricted
+and resolve targets by automation ID. Process-local IDs, pending requests
+and generation numbers do not survive a replacement. A compiler error in
+the log leaves the same app and listener available. The [quick start](quick-start.md#reload-a-running-app)
+describes the state handoff.
+
 ## Runtime boundary
 
 `RuntimeCore<C>` owns the component instance, component state, scoped message
