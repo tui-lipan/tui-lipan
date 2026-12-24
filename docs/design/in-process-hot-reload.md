@@ -33,6 +33,8 @@ cargo run --example in_process_hot_reload --features file-tree-watch -- --spec "
 4. Press Esc to quit. Omit `--features file-tree-watch` to try polling.
    Without `--spec` the example watches the starter file in the checkout.
 
+![The live task queue with a draft, selection, process ID and reload timings](/in-process-hot-reload.png)
+
 ## What changes during a save
 
 - A [watcher](../../examples/in_process_hot_reload/watcher.rs) monitors the
