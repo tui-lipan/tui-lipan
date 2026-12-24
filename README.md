@@ -11,6 +11,7 @@ components in a terminal, a desktop window, or a browser. Test them headlessly.
 
 **[tui-lipan.dev](https://tui-lipan.dev)** · **[Live demos →](https://tui-lipan.dev/#/showcase)**<br>
 [Docs](https://docs.tui-lipan.dev) ·
+[For coding agents](docs/agents.md) ·
 [Examples](examples/) ·
 [Roadmap](ROADMAP.md) ·
 [Releases](https://github.com/tui-lipan/tui-lipan/releases)
@@ -200,15 +201,15 @@ Built something with tui-lipan? Open a PR adding it here, or say hello in
 
 ## Agents can see the TUI
 
-Terminal UIs have one stubborn development bottleneck: you have to run the app
-and look at it. tui-lipan renders any app or component headlessly, with no
-terminal or PTY, into formats that an AI coding agent, a snapshot test, or a CI
-job can read.
+Start with the [agent workflow guide](docs/agents.md) to choose between the
+playground, headless checks, live verification and MCP. The [starter walkthrough](docs/agent-checks.md)
+checks a button at two sizes without a terminal.
 
-Capture an existing app without writing code:
+From the framework checkout, capture a Todo frame without editing the app.
 
 ```sh
-TUI_LIPAN_SNAPSHOT=/tmp/app.png cargo snap todo
+out=$(mktemp -d)
+TUI_LIPAN_SNAPSHOT="$out/app.png" cargo snap todo
 ```
 
 For a live agent session on Unix, the optional [MCP integration](docs/automation.md#live-mcp)
@@ -249,8 +250,8 @@ More: [`docs/testing.md`](docs/testing.md) · [`docs/automation.md`](docs/automa
 
 ## Tools and extensions
 
-Run `cargo install lipan-cli`, then `lipan playground` to try six live
-examples. Change a value to see the builder code update, or press `/` to
+Run `cargo install lipan-cli`, then `lipan playground` to explore widgets
+interactively. Change a value to see the builder code update, or press `/` to
 search the bundled guides. The [CLI](docs/quick-start.md) also scaffolds,
 checks and runs apps.
 

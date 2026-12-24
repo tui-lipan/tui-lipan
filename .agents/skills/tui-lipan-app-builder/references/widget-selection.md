@@ -11,7 +11,9 @@ Check for project-local wrapper widgets, re-exports, and theme helpers before re
 - Use `CustomWidget` to draw a leaf with one focus target. Compose existing elements for independently interactive children.
 - Use `ComboBox` for searchable single-select.
 - Use `MultiSelect` for multi-pick flows.
-- Use `SearchPalette` for command-palette style search; wrap it in `Modal` if you want overlay behavior.
+- Use `CommandPalette` for registered commands and `SearchPalette` for app-provided entries.
+- For large `FileTree` views, reuse unchanged directory listings and batch responses.
+  Use provided entries and changes to keep demos independent of local files and Git.
 - Use `Splitter` for IDE-style shells.
 - Use `ScrollView` only when a widget does not already manage its own scrolling.
 - Use `ManagedTerminal` as the entry point for terminal widgets.

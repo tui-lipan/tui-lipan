@@ -3,6 +3,8 @@
 Create a project, add `tui-lipan`, and run a working app in a few minutes. The reference sections
 after it cover imports, feature flags, prototyping, configuration, and debugging.
 
+For a coding agent, [pick a workflow](agents.md) and [check the starter app](agent-checks.md) headlessly.
+
 ## Create a project
 
 ```bash
