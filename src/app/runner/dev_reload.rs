@@ -47,6 +47,17 @@ impl Session {
         })
     }
 
+    pub(super) fn resumes_screen(&self) -> bool {
+        self.dir.join("resume").is_file()
+    }
+
+    pub(super) fn hold_screen(&self) -> bool {
+        // Only a supervisor that can release the screen if spawning fails opts in.
+        self.dir.join("hold").is_file()
+            && self.dir.join("saved").is_file()
+            && File::create_new(self.dir.join("held")).is_ok()
+    }
+
     pub(super) fn ready(&self) -> io::Result<()> {
         File::create_new(self.dir.join("ready"))?;
         Ok(())

@@ -1380,6 +1380,7 @@ mod tests {
                 true,
                 false,
                 &AtomicBool::new(false),
+                false,
             );
             report.line("refused", refused.is_err());
             drop(refused);
@@ -1389,6 +1390,7 @@ mod tests {
                 false,
                 false,
                 &AtomicBool::new(false),
+                false,
             )
             .expect("enter");
             let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
@@ -1463,6 +1465,7 @@ mod tests {
                 false,
                 false,
                 &AtomicBool::new(false),
+                false,
             )
             .expect("enter");
             let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
@@ -1540,6 +1543,7 @@ mod tests {
                 false,
                 false,
                 &AtomicBool::new(false),
+                false,
             )
             .expect("enter");
             let coordinator = UnixInputCoordinator::start(input_handoff_slot()).expect("start");
