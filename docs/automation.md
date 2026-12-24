@@ -47,11 +47,13 @@ steps:
 
 - Supply one `viewport`, a list of up to 16 `viewports`, or neither for 80×24.
   Each run starts a fresh process. Sizes range from 1×1 to 1024×512.
+  [Screenshots](#compare-screenshots) have an additional limit on cell count.
 - Write 1–4096 steps in one YAML or JSON file up to 1 MiB.
   A [truncated recording](testing.md#record-native-input) fails before launch.
-  YAML aliases are disabled. Each has an optional
-  printable `name` and either a single line of [actions](testing.md#action-scripts)
-  up to 60 KiB, one assertion or one screenshot. Quote scripts containing YAML punctuation.
+  YAML aliases are disabled. Each step takes an optional printable `name`
+  and exactly one of `act`, `expect` or `screenshot`.
+- An `act` contains one line of [actions](testing.md#action-scripts) up to
+  60 KiB. Quote scripts containing YAML punctuation.
   Use `wait:MS` to advance framework timers and `wait-for` for background work.
 - An `expect` needs one unique automation `id` without the leading `#`.
   By itself it checks existence. Add boolean `focused`, `enabled`, `visible`
@@ -94,8 +96,13 @@ the screenshot ID and **starting** viewport even after a resize. Use unique
 viewports and unique IDs of 1–64 lowercase ASCII letters, digits, hyphens or
 underscores. The CLI enables `ui-snapshot-png` on the app and requests
 `snapshot png-bitmap` for consistent glyphs across machines. The app needs
-a framework version that supports this request. PNG replies and baselines
-are limited to 16 MiB each.
+a framework version that supports this request.
+
+At capture time, `snapshot png-bitmap` checks the current viewport, including
+any earlier `resize` actions. Width times height must fit within 65,536 cells
+(e.g. 256×256) to keep each uncompressed RGB image within 96 MiB. Larger
+captures fail before rendering with `BITMAP_TOO_LARGE`. PNG replies and
+baseline files are also limited to 16 MiB each.
 
 Verify and replay fail on a missing baseline, a size change or any changed
 RGB pixel. Open the reported actual PNG and, for same-size changes, the diff

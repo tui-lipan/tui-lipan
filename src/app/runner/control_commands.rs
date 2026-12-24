@@ -6,6 +6,11 @@ use super::*;
 /// Whether this build answers `inspect` and `trace`.
 const CAN_INSPECT: bool = cfg!(all(feature = "devtools", feature = "ui-snapshot-json"));
 
+// The bitmap renderer uses 16 × 32 RGB pixels per cell. Limit each image
+// to 96 MiB before allocation. The encoded reply limit alone cannot bound
+// memory for a mostly blank image or its subsequent comparison.
+const MAX_BITMAP_CELLS: u32 = 65_536;
+
 impl<C: Component> AppRunner<C> {
     /// Answer every queued control request. Returns whether the UI changed.
     #[cfg(unix)]
@@ -125,6 +130,20 @@ impl<C: Component> AppRunner<C> {
                         code: automation_error_code(&err),
                         message: err.to_string(),
                     },
+                }
+            }
+            // Check the mounted viewport here, including any preceding resize.
+            ControlCommand::Snapshot(control::SnapshotFormat::PngBitmap)
+                if {
+                    let viewport = self.core.viewport();
+                    u32::from(viewport.w) * u32::from(viewport.h) > MAX_BITMAP_CELLS
+                } =>
+            {
+                ControlReply::Err {
+                    code: "BITMAP_TOO_LARGE",
+                    message: format!(
+                        "snapshot png-bitmap supports at most {MAX_BITMAP_CELLS} cells"
+                    ),
                 }
             }
             ControlCommand::Snapshot(format) => match self.control_snapshot(format) {
@@ -267,7 +286,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Capture the live UI in the requested format.
-    pub(super) fn control_snapshot(&mut self, format: control::SnapshotFormat) -> Result<Vec<u8>> {
+    fn control_snapshot(&mut self, format: control::SnapshotFormat) -> Result<Vec<u8>> {
         if let Some(id) = self.core.duplicate_automation_id() {
             return Err(std::io::Error::other(format!("duplicate automation ID `{id}`")).into());
         }
