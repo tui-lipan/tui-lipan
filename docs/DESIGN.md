@@ -56,7 +56,7 @@ sending typed messages into the same scoped queue.
 ### Native development reload
 
 With `dev-reload`, a supervised native runner checks for a reload request
-between passes. Only an active session adds a 100 ms deadline to the event
+between passes. Only an active session adds a 40 ms deadline to the event
 loop. The supervisor gives each launch a private directory through
 `TUI_LIPAN_DEV_RELOAD_V1` and publishes its PID in `owner`. This prevents
 processes that inherit the environment from joining the same session.
@@ -92,6 +92,15 @@ A leftover `adopted` marker signals an abrupt exit requiring supervisor
 cleanup. The supervisor preserves the previous executable and checkpoint
 until readiness and makes at most one recovery attempt. Ordinary exits and
 older supervisors keep the normal teardown path.
+
+On Unix a fullscreen runner that receives no bytes during the basic
+capability probe writes a `silent` marker. The outgoing runner still drains
+the outstanding reply before restoring terminal modes. On the same held
+screen the supervisor forwards `resume-silent`, allowing the next process
+to use the same conservative defaults without sending another query.
+An inline surface, a UTF-8 check, host color queries, additional graphics
+queries or an unsettled probe in the new process requires a fresh probe.
+Responding hosts always negotiate on startup.
 
 Hosted, web, headless and test runners share the component API. They never
 join the native supervisor or read its environment.

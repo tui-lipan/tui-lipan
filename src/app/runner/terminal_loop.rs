@@ -439,11 +439,9 @@ impl<C: Component> AppRunner<C> {
             #[cfg(feature = "dev-reload")]
             let mut reload = dev_reload::Session::connect();
             #[cfg(feature = "dev-reload")]
-            let resume_screen = reload
-                .as_ref()
-                .is_some_and(dev_reload::Session::resumes_screen);
+            let resume_screen = reload.as_ref().and_then(dev_reload::Session::resume_screen);
             #[cfg(not(feature = "dev-reload"))]
-            let resume_screen = false;
+            let resume_screen = None;
             let (mut terminal, guard, colors) = TerminalGuard::enter(
                 self.surface.mode(),
                 self.mouse_enabled,
@@ -455,6 +453,10 @@ impl<C: Component> AppRunner<C> {
             #[cfg(feature = "dev-reload")]
             if let Some(session) = &reload {
                 session.adopted_screen(self.surface.is_inline());
+                #[cfg(unix)]
+                if guard.silent {
+                    session.note_silent_host();
+                }
             }
             self.core
                 .ctx

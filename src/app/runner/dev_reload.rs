@@ -10,9 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{AppRunner, Component};
+use crate::backend::native_terminal::ScreenResume;
 
 const LIMIT: u64 = 8 * 1024 * 1024;
-const INTERVAL: Duration = Duration::from_millis(100);
+const INTERVAL: Duration = Duration::from_millis(40);
 
 #[derive(Deserialize, Serialize)]
 struct Checkpoint {
@@ -93,8 +94,19 @@ impl Session {
         })
     }
 
-    pub(super) fn resumes_screen(&self) -> bool {
-        self.dir.join("resume").is_file()
+    pub(super) fn resume_screen(&self) -> Option<ScreenResume> {
+        if !self.dir.join("resume").is_file() {
+            return None;
+        }
+        Some(ScreenResume {
+            #[cfg(unix)]
+            silent: self.dir.join("resume-silent").is_file(),
+        })
+    }
+
+    #[cfg(unix)]
+    pub(super) fn note_silent_host(&self) {
+        let _ = File::create_new(self.dir.join("silent"));
     }
 
     pub(super) fn adopted_screen(&self, inline: bool) {

@@ -42,7 +42,7 @@ pub(crate) fn parse_font_content(contents: &str) -> Result<FontData, String> {
 }
 
 fn read_header_line(header_line: &str) -> Result<HeaderLine, String> {
-    HeaderLine::try_from(header_line)
+    header_line.parse()
 }
 
 fn read_comments(lines: &[&str], comment_count: i32) -> Result<String, String> {
@@ -304,10 +304,10 @@ impl HeaderLine {
     }
 }
 
-impl TryFrom<&str> for HeaderLine {
-    type Error = String;
+impl std::str::FromStr for HeaderLine {
+    type Err = String;
 
-    fn try_from(header_line: &str) -> Result<Self, Self::Error> {
+    fn from_str(header_line: &str) -> Result<Self, Self::Err> {
         let infos: Vec<&str> = header_line.split_whitespace().collect();
 
         if infos.len() < 6 {

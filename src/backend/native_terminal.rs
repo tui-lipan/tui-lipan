@@ -1104,7 +1104,14 @@ pub(crate) fn set_mouse_capture_enabled(
     writer.flush()
 }
 
+pub(crate) struct ScreenResume {
+    #[cfg(all(unix, feature = "dev-reload"))]
+    pub(crate) silent: bool,
+}
+
 pub(crate) struct TerminalGuard {
+    #[cfg(all(unix, feature = "dev-reload"))]
+    pub(crate) silent: bool,
     #[cfg_attr(not(feature = "terminal"), allow(dead_code))]
     pub(crate) host_cursor_style: Option<crate::style::TerminalCursorStyle>,
     stdout: Stdout,
@@ -1123,12 +1130,12 @@ impl TerminalGuard {
         require_utf8: bool,
         query_colors: bool,
         panic_keyboard_enhancement: &AtomicBool,
-        resume_screen: bool,
+        resume: Option<ScreenResume>,
     ) -> io::Result<(Terminal, Self, Option<crate::style::HostTerminalColors>)> {
         let policy = surface_terminal_policy(surface_mode);
         let mut stdout = io::stdout();
         let mut entry = policy;
-        if resume_screen {
+        if resume.is_some() {
             if policy.uses_alternate_screen {
                 // Keep the previous frame visible during probes and mounting.
                 entry.uses_alternate_screen = false;
@@ -1206,8 +1213,20 @@ impl TerminalGuard {
         };
         #[cfg(unix)]
         crate::app::input::pixel_mouse::start_run();
-        let outcome =
-            query_host_startup_probe(&extra_probe, require_utf8, query_colors).unwrap_or_default();
+        // A silent basic probe selects the default capabilities. Reuse those
+        // only for the same fullscreen handoff and the same set of questions.
+        #[cfg(all(unix, feature = "dev-reload"))]
+        let basic = enter_screen_first && !query_colors && extra_probe.is_empty();
+        #[cfg(all(unix, feature = "dev-reload"))]
+        let cached = resume
+            .as_ref()
+            .filter(|screen| basic && screen.silent)
+            .and_then(|_| crate::style::resume_silent_host());
+        #[cfg(not(all(unix, feature = "dev-reload")))]
+        let cached = None;
+        let outcome = cached
+            .or_else(|| query_host_startup_probe(&extra_probe, require_utf8, query_colors))
+            .unwrap_or_default();
         let capabilities = outcome.capabilities;
         let host_cursor_style = outcome.cursor_style;
         // Refused here, before raw mode or the alternate screen, so the error lands on a terminal
@@ -1292,7 +1311,7 @@ impl TerminalGuard {
             let backend = HostBackend::buffered(buffered_stdout()).fullscreen();
             match crate::backend::terminal::Terminal::new(backend) {
                 Ok(mut terminal) => {
-                    if resume_screen {
+                    if resume.is_some() {
                         // Repaint even blank cells inside the first synchronized draw.
                         terminal.invalidate();
                     }
@@ -1321,6 +1340,8 @@ impl TerminalGuard {
         };
 
         let guard = Self {
+            #[cfg(all(unix, feature = "dev-reload"))]
+            silent: basic && outcome.silent,
             host_cursor_style,
             stdout: io::stdout(),
             policy,
@@ -1546,6 +1567,8 @@ mod tests {
         if let Some(report) = child_report() {
             control::enable_raw_mode().expect("raw PTY");
             let mut guard = TerminalGuard {
+                #[cfg(feature = "dev-reload")]
+                silent: false,
                 host_cursor_style: None,
                 stdout: io::stdout(),
                 policy: surface_terminal_policy(SurfaceMode::InlineEphemeral { height: 3.into() }),
@@ -1620,7 +1643,7 @@ mod tests {
             report.line("ready", 1);
             let panic_kb = AtomicBool::new(false);
             let (_terminal, guard, colors) =
-                TerminalGuard::enter(SurfaceMode::Fullscreen, true, false, true, &panic_kb, false)
+                TerminalGuard::enter(SurfaceMode::Fullscreen, true, false, true, &panic_kb, None)
                     .expect("fullscreen enter");
             report.line("keyboard", guard.keyboard_enhancement);
             report.line("panic_kb", panic_kb.load(Ordering::SeqCst));
@@ -1714,7 +1737,7 @@ mod tests {
             let started = std::time::Instant::now();
             let panic_kb = AtomicBool::new(false);
             let (_terminal, guard, colors) =
-                TerminalGuard::enter(SurfaceMode::Fullscreen, true, false, true, &panic_kb, false)
+                TerminalGuard::enter(SurfaceMode::Fullscreen, true, false, true, &panic_kb, None)
                     .expect("silent fullscreen enter");
             let elapsed_ms = started.elapsed().as_millis();
             report.line("elapsed_ms", elapsed_ms);

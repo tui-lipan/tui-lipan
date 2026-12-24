@@ -363,127 +363,6 @@ where
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        SearchItem, SearchMatchMode, rank_search_palette_indices,
-        rank_search_palette_indices_with_mode, rank_search_palette_indices_with_score,
-    };
-
-    #[test]
-    fn external_ranking_returns_source_order_without_scoring() {
-        let items = [SearchItem::new("unrelated", 0), SearchItem::new("other", 1)];
-        let ranked = rank_search_palette_indices_with_mode(
-            &items,
-            "query",
-            SearchMatchMode::External,
-            |_, _, _| panic!("external mode must not score"),
-        );
-        assert_eq!(ranked, [0, 1]);
-    }
-
-    #[test]
-    fn rank_search_palette_indices_uses_identity_scoring() {
-        let items = vec![
-            SearchItem::new("alpha", 0),
-            SearchItem::new("alpine", 1),
-            SearchItem::new("beta", 2),
-        ];
-
-        let ranked = rank_search_palette_indices(&items, "alp");
-        let ranked_with_identity =
-            rank_search_palette_indices_with_score(&items, "alp", |_, _, score| score as f64);
-
-        assert_eq!(ranked_with_identity, ranked);
-    }
-
-    #[test]
-    fn items_arc_and_entries_arc_preserve_shared_slices() {
-        use super::{SearchEntry, SearchPalette};
-        use std::sync::Arc;
-
-        let items: Arc<[SearchItem<usize>]> =
-            Arc::from([SearchItem::new("alpha", 0), SearchItem::new("beta", 1)]);
-        let palette = SearchPalette::new().items_arc(Arc::clone(&items));
-        assert!(Arc::ptr_eq(&palette.props.items, &items));
-        assert!(palette.props.entries.is_empty());
-
-        let entries: Arc<[SearchEntry<usize>]> =
-            Arc::from([SearchEntry::header("Group"), SearchEntry::item("gamma", 2)]);
-        let palette = SearchPalette::new().entries_arc(Arc::clone(&entries));
-        assert!(Arc::ptr_eq(&palette.props.entries, &entries));
-        assert_eq!(palette.props.items.len(), 1);
-        assert_eq!(palette.props.items[0].label.as_ref(), "gamma");
-    }
-
-    #[test]
-    fn rank_search_palette_indices_with_score_can_reorder_matches() {
-        let items = vec![
-            SearchItem::new("alpha", 0),
-            SearchItem::new("alpine", 1),
-            SearchItem::new("beta", 2),
-        ];
-
-        let ranked = rank_search_palette_indices_with_score(&items, "alp", |index, _, score| {
-            if index == 1 {
-                score as f64 + 1_000_000.0
-            } else {
-                score as f64
-            }
-        });
-
-        assert_eq!(ranked, vec![1, 0]);
-    }
-
-    #[test]
-    fn rank_search_palette_indices_with_score_does_not_score_empty_query() {
-        let items = vec![SearchItem::new("alpha", 0), SearchItem::new("alpine", 1)];
-
-        let ranked = rank_search_palette_indices_with_score(&items, "  ", |_, _, _| {
-            panic!("empty queries must not call custom scoring")
-        });
-
-        assert_eq!(ranked, vec![0, 1]);
-    }
-
-    #[test]
-    fn rank_search_palette_indices_with_score_places_nan_after_finite_scores() {
-        let items = vec![
-            SearchItem::new("alpha", 0),
-            SearchItem::new("alpine", 1),
-            SearchItem::new("atlas", 2),
-        ];
-
-        let ranked = rank_search_palette_indices_with_score(&items, "a", |index, _, _| {
-            if index == 1 { 1.0 } else { f64::NAN }
-        });
-
-        assert_eq!(ranked, vec![1, 0, 2]);
-    }
-
-    #[test]
-    fn rank_search_palette_indices_with_mode_applies_hybrid_gating() {
-        let items = vec![
-            SearchItem::new("Enable pane synchronization", 0),
-            SearchItem::new("Layout", 1),
-        ];
-
-        // Hybrid rejects the weak scattered fuzzy match and keeps only the prefix match.
-        let hybrid = rank_search_palette_indices_with_mode(
-            &items,
-            "layo",
-            SearchMatchMode::Hybrid,
-            |_, _, score| score as f64,
-        );
-        assert_eq!(hybrid, vec![1]);
-
-        // Fuzzy (the default) still surfaces the scattered match.
-        let fuzzy =
-            rank_search_palette_indices_with_score(&items, "layo", |_, _, score| score as f64);
-        assert!(fuzzy.contains(&0));
-    }
-}
-
 /// A search event emitted when an item is selected/activated.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -2042,5 +1921,126 @@ impl<T: Clone + PartialEq> SearchPalette<T> {
 impl<T: Clone + PartialEq + 'static> From<SearchPalette<T>> for Element {
     fn from(palette: SearchPalette<T>) -> Self {
         component::element(palette.props)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        SearchItem, SearchMatchMode, rank_search_palette_indices,
+        rank_search_palette_indices_with_mode, rank_search_palette_indices_with_score,
+    };
+
+    #[test]
+    fn external_ranking_returns_source_order_without_scoring() {
+        let items = [SearchItem::new("unrelated", 0), SearchItem::new("other", 1)];
+        let ranked = rank_search_palette_indices_with_mode(
+            &items,
+            "query",
+            SearchMatchMode::External,
+            |_, _, _| panic!("external mode must not score"),
+        );
+        assert_eq!(ranked, [0, 1]);
+    }
+
+    #[test]
+    fn rank_search_palette_indices_uses_identity_scoring() {
+        let items = vec![
+            SearchItem::new("alpha", 0),
+            SearchItem::new("alpine", 1),
+            SearchItem::new("beta", 2),
+        ];
+
+        let ranked = rank_search_palette_indices(&items, "alp");
+        let ranked_with_identity =
+            rank_search_palette_indices_with_score(&items, "alp", |_, _, score| score as f64);
+
+        assert_eq!(ranked_with_identity, ranked);
+    }
+
+    #[test]
+    fn items_arc_and_entries_arc_preserve_shared_slices() {
+        use super::{SearchEntry, SearchPalette};
+        use std::sync::Arc;
+
+        let items: Arc<[SearchItem<usize>]> =
+            Arc::from([SearchItem::new("alpha", 0), SearchItem::new("beta", 1)]);
+        let palette = SearchPalette::new().items_arc(Arc::clone(&items));
+        assert!(Arc::ptr_eq(&palette.props.items, &items));
+        assert!(palette.props.entries.is_empty());
+
+        let entries: Arc<[SearchEntry<usize>]> =
+            Arc::from([SearchEntry::header("Group"), SearchEntry::item("gamma", 2)]);
+        let palette = SearchPalette::new().entries_arc(Arc::clone(&entries));
+        assert!(Arc::ptr_eq(&palette.props.entries, &entries));
+        assert_eq!(palette.props.items.len(), 1);
+        assert_eq!(palette.props.items[0].label.as_ref(), "gamma");
+    }
+
+    #[test]
+    fn rank_search_palette_indices_with_score_can_reorder_matches() {
+        let items = vec![
+            SearchItem::new("alpha", 0),
+            SearchItem::new("alpine", 1),
+            SearchItem::new("beta", 2),
+        ];
+
+        let ranked = rank_search_palette_indices_with_score(&items, "alp", |index, _, score| {
+            if index == 1 {
+                score as f64 + 1_000_000.0
+            } else {
+                score as f64
+            }
+        });
+
+        assert_eq!(ranked, vec![1, 0]);
+    }
+
+    #[test]
+    fn rank_search_palette_indices_with_score_does_not_score_empty_query() {
+        let items = vec![SearchItem::new("alpha", 0), SearchItem::new("alpine", 1)];
+
+        let ranked = rank_search_palette_indices_with_score(&items, "  ", |_, _, _| {
+            panic!("empty queries must not call custom scoring")
+        });
+
+        assert_eq!(ranked, vec![0, 1]);
+    }
+
+    #[test]
+    fn rank_search_palette_indices_with_score_places_nan_after_finite_scores() {
+        let items = vec![
+            SearchItem::new("alpha", 0),
+            SearchItem::new("alpine", 1),
+            SearchItem::new("atlas", 2),
+        ];
+
+        let ranked = rank_search_palette_indices_with_score(&items, "a", |index, _, _| {
+            if index == 1 { 1.0 } else { f64::NAN }
+        });
+
+        assert_eq!(ranked, vec![1, 0, 2]);
+    }
+
+    #[test]
+    fn rank_search_palette_indices_with_mode_applies_hybrid_gating() {
+        let items = vec![
+            SearchItem::new("Enable pane synchronization", 0),
+            SearchItem::new("Layout", 1),
+        ];
+
+        // Hybrid rejects the weak scattered fuzzy match and keeps only the prefix match.
+        let hybrid = rank_search_palette_indices_with_mode(
+            &items,
+            "layo",
+            SearchMatchMode::Hybrid,
+            |_, _, score| score as f64,
+        );
+        assert_eq!(hybrid, vec![1]);
+
+        // Fuzzy (the default) still surfaces the scattered match.
+        let fuzzy =
+            rank_search_palette_indices_with_score(&items, "layo", |_, _, score| score as f64);
+        assert!(fuzzy.contains(&0));
     }
 }
