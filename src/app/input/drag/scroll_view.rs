@@ -36,21 +36,15 @@ pub(crate) fn shared_selection_id_matches(candidate: Option<&str>, target: &str)
     let Some(candidate) = candidate else {
         return false;
     };
-    if candidate == target {
-        return true;
-    }
-
+    let exact = candidate == target;
     #[cfg(feature = "diff-view")]
-    {
+    if !exact {
         let (candidate_base, candidate_is_split) = split_diff_shared_base(candidate);
         let (target_base, target_is_split) = split_diff_shared_base(target);
-        candidate_base == target_base && (!candidate_is_split || !target_is_split)
+        return candidate_base == target_base && (!candidate_is_split || !target_is_split);
     }
 
-    #[cfg(not(feature = "diff-view"))]
-    {
-        false
-    }
+    exact
 }
 
 pub(crate) fn nearest_ancestor_document_view(tree: &NodeTree, start: NodeId) -> Option<NodeId> {

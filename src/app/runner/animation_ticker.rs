@@ -122,14 +122,17 @@ impl<C: Component> AppRunner<C> {
 
     fn polls_every_frame(&self) -> bool {
         #[cfg(feature = "image")]
-        if self.animation.image_rendering_was_suspended {
-            return true;
-        }
+        let images = self.animation.image_rendering_was_suspended;
+        #[cfg(not(feature = "image"))]
+        let images = false;
         #[cfg(feature = "terminal")]
-        if self.core.tree.has_polling_terminals() {
-            return true;
+        {
+            images || self.core.tree.has_polling_terminals()
         }
-        false
+        #[cfg(not(feature = "terminal"))]
+        {
+            images
+        }
     }
 
     fn overlay_deadline(&self) -> Option<Instant> {

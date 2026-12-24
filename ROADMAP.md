@@ -10,8 +10,8 @@ across terminals, web, embedded hosts and headless tests.
   widgets. Keep [`ui!` and `rsx!`](docs/macros.md) equivalent to the builder API.
 - **Reliable interaction.** Preserve focus, selection and edits as data changes.
   Keep the active item consistent across keyboard, pointer and screen reader use.
-- **Performance.** Add [regression checks](docs/perf.md) for allocations,
-  redraws and input latency.
+- **Performance.** Keep allocations, redraws and input latency within the
+  [regression limits](docs/perf.md#regression-gate) as workloads grow.
 
 ## Next
 
