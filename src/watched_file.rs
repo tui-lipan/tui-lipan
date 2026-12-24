@@ -97,9 +97,10 @@ type Loaded<T> = Result<Box<(T, LoadTiming)>, WatchedFileError>;
 /// # Platforms
 ///
 /// Watching polls the file by default, reading it about every 15 ms. With the `file-tree-watch`
-/// or `theme-reload` feature it waits for operating system notifications instead. It falls back
-/// to polling if it cannot subscribe or the system later reports an error. Notifications can miss
-/// edits made by another computer on a shared drive. Leave both features off to poll there.
+/// or `theme-reload` feature it waits for operating system notifications instead. It
+/// switches to polling for good when a directory on the path is missing or cannot be watched, or
+/// the system reports an error. Notifications can miss edits made by another computer on a shared
+/// drive. Leave both features off to poll there.
 ///
 /// Browsers have no file system. On `wasm32`, `load` and `watch` do nothing and report no error,
 /// so shared code shows the initial value.

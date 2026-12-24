@@ -28,6 +28,17 @@ app supplies the parser.
        list_first: bool,
    }
 
+   impl Default for View {
+       fn default() -> Self {
+           Self {
+               title: "Notes".to_owned(),
+               add_label: "Add".to_owned(),
+               side_by_side: false,
+               list_first: false,
+           }
+       }
+   }
+
    fn parse(text: &str) -> serde_json::Result<View> {
        serde_json::from_str(text)
    }
@@ -92,9 +103,10 @@ file parses before a release.
 - With the `file-tree-watch` or `theme-reload` feature the thread waits for
   operating system notifications, then for 15 ms without another write. It
   follows symlinks and sees editors that replace the whole file.
-- Otherwise it reads the file about every 15 ms. It also does so if it cannot
-  subscribe or the system later reports an error. Notifications can miss edits
-  made by another computer on a shared drive, so leave both features off there.
+- Otherwise it reads the file about every 15 ms. It also switches to that for
+  good when a directory on the path is missing or cannot be watched, or the
+  system reports an error. Notifications can miss edits made by another
+  computer on a shared drive, so leave both features off there.
 - A failed load is retried for 150 ms before it is reported, which hides
   missing, empty and half-written files. A parser cannot tell a truncated file
   from a complete one if both are valid, so prefer an editor that saves

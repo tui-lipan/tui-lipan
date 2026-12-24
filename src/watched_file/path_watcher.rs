@@ -43,13 +43,15 @@ impl PathWatcher {
         Ok(path_watcher)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "theme-reload"))]
     pub(crate) fn watches(&self, dir: &Path) -> bool {
         self.watched_dirs.contains_key(dir)
     }
 
     /// Follow the path again and move watches to the directories it now goes through.
-    pub(crate) fn refresh(&mut self, force_rebind: bool) {
+    ///
+    /// Returns whether every one of them is watched. If not, later changes can go unnoticed.
+    pub(crate) fn refresh(&mut self, force_rebind: bool) -> bool {
         let plan = WatchPlan::for_path(&self.path);
         let desired: HashSet<&PathBuf> = plan.dirs.iter().collect();
         let stale: Vec<PathBuf> = self
@@ -63,25 +65,27 @@ impl PathWatcher {
             self.watched_dirs.remove(&dir);
         }
 
+        let mut complete = true;
         for dir in &plan.dirs {
-            let Some(current_id) = dir_identity(dir) else {
+            let current_id = dir_identity(dir);
+            let previous_id = self.watched_dirs.get(dir).copied();
+            if !force_rebind && current_id.is_some() && previous_id == Some(current_id) {
                 continue;
-            };
-            let needs_watch = match self.watched_dirs.get(dir) {
-                None => true,
-                Some(previous_id) => force_rebind || *previous_id != Some(current_id),
-            };
-            if needs_watch {
-                if self.watched_dirs.contains_key(dir) {
-                    let _ = self.watcher.unwatch(dir);
-                }
-                if self.watcher.watch(dir, RecursiveMode::NonRecursive).is_ok() {
-                    self.watched_dirs.insert(dir.clone(), Some(current_id));
-                }
+            }
+            // Forget the old watch first, so a directory that fails now is tried again later.
+            if self.watched_dirs.remove(dir).is_some() {
+                let _ = self.watcher.unwatch(dir);
+            }
+            if current_id.is_some() && self.watcher.watch(dir, RecursiveMode::NonRecursive).is_ok()
+            {
+                self.watched_dirs.insert(dir.clone(), current_id);
+            } else {
+                complete = false;
             }
         }
 
         self.plan = plan;
+        complete
     }
 
     /// Classify an event, or return `None` when it does not concern the path.

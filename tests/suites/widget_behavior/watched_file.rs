@@ -284,6 +284,30 @@ fn watching_leaves_command_workers_free_and_automation_idle() {
         .unwrap();
 }
 
+#[test]
+fn recreating_every_directory_above_the_file_is_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let outer = dir.path().join("outer");
+    let inner = outer.join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    let path = inner.join("number");
+    save(&path, "1");
+    let mut backend = TestBackend::new(Numbers::new(&path));
+    save(&path, "2");
+    wait_for(&mut backend, "the watcher", |state| state.held.len() == 1);
+
+    fs::remove_dir_all(&outer).unwrap();
+    wait_for(&mut backend, "the missing file", |state| {
+        state.held.len() == 2
+    });
+    fs::create_dir_all(&inner).unwrap();
+    save(&path, "3");
+    wait_for(&mut backend, "the new file", |state| state.held.len() == 3);
+    let state = backend.state_mut();
+    assert!(state.files[0].apply(state.held.pop().unwrap()));
+    assert_eq!(*state.files[0].value(), 3);
+}
+
 #[cfg(unix)]
 #[test]
 fn edits_behind_a_symlink_and_symlink_swaps_are_seen() {

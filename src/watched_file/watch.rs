@@ -107,8 +107,11 @@ impl<T: Send + 'static> Watch<T> {
                 None => {}
             }
 
-            if let Some(notifications) = &mut notifications {
-                notifications.refresh();
+            if notifications
+                .as_mut()
+                .is_some_and(|active| !active.refresh())
+            {
+                notifications = None;
             }
             due = match self.check(&mut failing, send) {
                 Check::Settled if notifications.is_some() => None,
@@ -202,8 +205,9 @@ impl Notifications {
         change.is_some() || event.need_rescan()
     }
 
-    fn refresh(&mut self) {
-        self.watcher.refresh(std::mem::take(&mut self.path_changed));
+    /// Returns whether notifications still cover the whole path.
+    fn refresh(&mut self) -> bool {
+        self.watcher.refresh(std::mem::take(&mut self.path_changed))
     }
 }
 
@@ -217,7 +221,7 @@ impl Notifications {
         None
     }
 
-    fn refresh(&mut self) {
+    fn refresh(&mut self) -> bool {
         match *self {}
     }
 }
