@@ -744,6 +744,37 @@ measurement loop. An empty disabled store skips the status scanner, while a disa
 with records still observes prompt and reset lifecycle events. Report enabled overhead against
 the empty disabled case from the same revision and run.
 
+### Save-to-frame latency in `lipan dev`
+
+On Unix, run the benchmark in a quiet checkout with a fixed Rust toolchain.
+
+```bash
+cargo build -p lipan-cli
+python3 scripts/bench-dev-reload.py target/debug/lipan --samples 20
+```
+
+The benchmark copies [the draft example](../examples/dev_reload.rs) into a
+temporary Cargo project, launches a private PTY and types a draft. It changes
+the heading for each warm sample, then makes the heading compute the draft
+length and tests that another keystroke changes it. Every replacement must
+preserve the draft. The initial launch and the logic edit are reported
+separately from the warm label median and nearest-rank p95.
+
+`total` uses one monotonic clock from closing the edited file through the
+first synchronized PTY frame containing the new heading. It excludes any
+delay between terminal output and physical display. Compare it with `ready`,
+the supervisor's readiness observation. Reload events divide each attempt
+into detection and debounce, Cargo, handoff (including checkpoint and
+shutdown), and replacement startup. Detection, startup and readiness are
+estimates since the script aligns the supervisor clock to the return of
+the process launch.
+
+Keep the sample count, profile overrides, parallelism and target cache
+consistent. The first run with an empty benchmark target includes cold
+dependency builds. Subsequent runs reuse those dependencies. Compare
+distributions under the same conditions and avoid absolute CI thresholds
+that depend on the machine.
+
 ### Drag-and-drop Base64 and provided FileTree paths
 
 Run `./scripts/compare-dnd-file-tree` in a Git checkout containing `03420e73`.

@@ -115,6 +115,31 @@ matching type name and a stable identity on the first render.
 Use keys and payloads that are safe to write to a temporary file. Keep passwords,
 tokens and sensitive form contents out of both.
 
+### Diagnosing a reset
+
+Use `lipan dev --explain-restore` to see why state changed. The report contains
+counts and outcomes only. A `fresh` checkpoint means this was the first launch.
+An `incompatible_root` or `invalid` checkpoint starts the entire app fresh.
+For a compatible checkpoint, compare the first mounted view with the saved data.
+
+| Component count | Meaning |
+| --- | --- |
+| `restored` | A hook accepted the saved bytes. |
+| `rejected` | A hook returned `false`. Check its schema and validation. |
+| `invalid` | The runtime could not decode a saved payload. |
+| `fresh` | A mounted component had no matching payload. |
+| `unmatched` | A saved child had no matching component in the first view. |
+
+The first four counts include the root. Changing a child's key can produce both
+one fresh mount and one unmatched payload. A removed child contributes only
+an unmatched payload.
+
+Focus and scroll outcomes use [widget keys](focus.md#development-reload).
+A missing target had no matching key after layout. An incompatible target
+can indicate an ambiguous key, a changed widget kind, a modal blocking focus
+or a different list selection. Restored scroll positions can still be clamped
+to fit the new content.
+
 ## State Flow
 
 ```

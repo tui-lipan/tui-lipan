@@ -15,11 +15,13 @@ const RESCAN: Duration = Duration::from_secs(3);
 const RACY: Duration = Duration::from_secs(2);
 const MAX_HASH: u64 = 2 * 1024 * 1024;
 
-type Snapshot = BTreeMap<PathBuf, (u64, Option<SystemTime>, Option<u64>)>;
+type Stamp = (u64, Option<SystemTime>, Option<u64>);
+type Snapshot = BTreeMap<PathBuf, Stamp>;
 
 pub(super) struct Watcher {
     root: PathBuf,
     ignored: HashSet<PathBuf>,
+    extra: HashSet<PathBuf>,
     native: Option<notify::RecommendedWatcher>,
     dirty: Arc<AtomicBool>,
     last_scan: Instant,
@@ -28,36 +30,92 @@ pub(super) struct Watcher {
 }
 
 impl Watcher {
-    pub(super) fn new(args: &[OsString]) -> io::Result<Self> {
+    pub(super) fn with_paths(
+        args: &[OsString],
+        extra: &[PathBuf],
+        excluded: &[PathBuf],
+    ) -> io::Result<Self> {
         let env_t = env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty());
-        Self::new_in(env::current_dir()?, args, env_t.map(PathBuf::from))
+        Self::new_in(
+            env::current_dir()?,
+            args,
+            env_t.map(PathBuf::from),
+            extra,
+            excluded,
+        )
     }
 
     pub(super) fn root(&self) -> &Path {
         &self.root
     }
 
-    pub(super) fn changed(&mut self) -> bool {
+    pub(super) fn changes(&mut self) -> Option<Vec<PathBuf>> {
         let now = Instant::now();
         if self.native.is_some()
             && self.pending.is_none()
             && !self.dirty.swap(false, Ordering::Relaxed)
             && now.duration_since(self.last_scan) < RESCAN
         {
-            return false;
+            return None;
         }
         self.last_scan = now;
         self.poll_at(now)
     }
 
-    fn new_in(base: PathBuf, args: &[OsString], env_t: Option<PathBuf>) -> io::Result<Self> {
-        let (root, ignored) = discover_root(&normalize(&base), args, env_t.as_deref())?;
+    // A native notification may still be in flight when Cargo exits. Compare
+    // against the inputs we accepted at build start, without consuming the edit.
+    pub(super) fn superseded(&mut self) -> bool {
+        let cur = scan(&self.root, &self.extra, &self.ignored);
+        if !differs(&self.baseline, &cur) {
+            return false;
+        }
+        self.pending = Some((cur, Instant::now()));
+        true
+    }
+
+    fn new_in(
+        base: PathBuf,
+        args: &[OsString],
+        env_t: Option<PathBuf>,
+        extra: &[PathBuf],
+        excluded: &[PathBuf],
+    ) -> io::Result<Self> {
+        let base = normalize(&base);
+        let (root, mut ignored) = discover_root(&base, args, env_t.as_deref())?;
+        ignored.extend(excluded.iter().map(|p| normalize(&base.join(p))));
+        // Broad asset watches such as `--watch .` must not observe our own
+        // redirected output. Unix hosts with fd symlinks expose its file path.
+        #[cfg(unix)]
+        for fd in ["/dev/fd/1", "/dev/fd/2"] {
+            if let Ok(path) = fs::canonicalize(fd)
+                && path.is_file()
+            {
+                ignored.insert(path);
+            }
+        }
+        let mut paths = HashSet::new();
+        for path in extra {
+            let full = normalize(&base.join(path));
+            if path.as_os_str().is_empty() || !(full.is_dir() || full.is_file()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "--watch needs an existing file or directory: {}",
+                        path.display()
+                    ),
+                ));
+            }
+            if !full.ancestors().any(|dir| ignored.contains(dir)) {
+                paths.insert(full);
+            }
+        }
         let dirty = Arc::new(AtomicBool::new(false));
-        let native = subscribe(&root, &ignored, dirty.clone()).ok();
-        let baseline = scan(&root, &ignored, SystemTime::now());
+        let native = subscribe(&root, &paths, &ignored, dirty.clone()).ok();
+        let baseline = scan(&root, &paths, &ignored);
         Ok(Self {
             root,
             ignored,
+            extra: paths,
             native,
             dirty,
             last_scan: Instant::now(),
@@ -66,25 +124,24 @@ impl Watcher {
         })
     }
 
-    fn poll_at(&mut self, now: Instant) -> bool {
-        let wall = SystemTime::now();
-
-        let cur = scan(&self.root, &self.ignored, wall);
+    fn poll_at(&mut self, now: Instant) -> Option<Vec<PathBuf>> {
+        let cur = scan(&self.root, &self.extra, &self.ignored);
         if !differs(&self.baseline, &cur) {
             self.pending = None;
-            return false;
+            return None;
         }
         match &mut self.pending {
             Some((snap, last)) if !differs(snap, &cur) => {
                 if now.saturating_duration_since(*last) >= DEBOUNCE {
                     self.pending = None;
+                    let changes = changed_paths(&self.baseline, &cur);
                     self.baseline = cur;
-                    return true;
+                    return Some(changes);
                 }
             }
             _ => self.pending = Some((cur, now)),
         }
-        false
+        None
     }
 }
 
@@ -93,6 +150,7 @@ impl Watcher {
 // and new top-level directories. If subscription fails, keep polling.
 fn subscribe(
     root: &Path,
+    extra: &HashSet<PathBuf>,
     ignored: &HashSet<PathBuf>,
     dirty: Arc<AtomicBool>,
 ) -> notify::Result<notify::RecommendedWatcher> {
@@ -113,6 +171,16 @@ fn subscribe(
             && !ignored.contains(&entry.path())
         {
             watcher.watch(&entry.path(), RecursiveMode::Recursive)?;
+        }
+    }
+    for path in extra {
+        // Watch a file's parent so an atomic rename doesn't detach the watch.
+        if path.is_file()
+            && let Some(parent) = path.parent()
+        {
+            watcher.watch(parent, RecursiveMode::NonRecursive)?;
+        } else if path != root {
+            watcher.watch(path, RecursiveMode::Recursive)?;
         }
     }
     Ok(watcher)
@@ -199,10 +267,21 @@ fn cargo_metadata(
     ))
 }
 
-fn scan(root: &Path, ignored: &HashSet<PathBuf>, wall: SystemTime) -> Snapshot {
+fn scan(root: &Path, extra: &HashSet<PathBuf>, ignored: &HashSet<PathBuf>) -> Snapshot {
+    let wall = SystemTime::now();
     let mut out = BTreeMap::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
+    let mut stack = Vec::new();
+    if !extra.contains(root) {
+        stack.push((root.to_path_buf(), false));
+    }
+    for path in extra {
+        if path.is_dir() {
+            stack.push((path.clone(), true));
+        } else {
+            record_file(&mut out, path.clone(), wall);
+        }
+    }
+    while let Some((dir, all_files)) = stack.pop() {
         if ignored.contains(&dir) {
             continue;
         }
@@ -215,39 +294,68 @@ fn scan(root: &Path, ignored: &HashSet<PathBuf>, wall: SystemTime) -> Snapshot {
             let (name, Ok(kind)) = (entry.file_name(), entry.file_type()) else {
                 continue;
             };
-            let Some(n) = name.to_str() else { continue };
-            let path = dir.join(&name);
+            let n = name.to_string_lossy();
+            let path = entry.path();
+            if ignored.contains(&path) || extra.contains(&path) {
+                continue;
+            }
             if kind.is_dir() {
-                if !skip_directory(n, has_toml) && !ignored.contains(&path) {
-                    stack.push(path);
+                if !skip_directory(&n, has_toml) {
+                    stack.push((path, all_files));
                 }
             } else if (kind.is_file() || kind.is_symlink())
                 && !n.starts_with('.')
-                && (n.ends_with(".rs") || n == "Cargo.toml" || (in_cargo && n == "config.toml"))
-                && let Ok(meta) = fs::metadata(&path)
-                && meta.is_file()
+                && ((all_files && n != "Cargo.lock")
+                    || n.ends_with(".rs")
+                    || n == "Cargo.toml"
+                    || (in_cargo && n == "config.toml"))
             {
-                let (len, mtime) = (meta.len(), meta.modified().ok());
-                let racy =
-                    mtime.is_none_or(|m| !matches!(wall.duration_since(m), Ok(d) if d > RACY));
-                let hash = (racy && len <= MAX_HASH)
-                    .then(|| hash_file(&path))
-                    .flatten();
-                out.insert(path, (len, mtime, hash));
+                record_file(&mut out, path, wall);
             }
         }
     }
     out
 }
 
+fn record_file(out: &mut Snapshot, path: PathBuf, wall: SystemTime) {
+    if let Ok(meta) = fs::metadata(&path)
+        && meta.is_file()
+    {
+        let (len, mtime) = (meta.len(), meta.modified().ok());
+        let racy = mtime.is_none_or(|m| !matches!(wall.duration_since(m), Ok(d) if d > RACY));
+        let hash = (racy && len <= MAX_HASH)
+            .then(|| hash_file(&path))
+            .flatten();
+        out.insert(path, (len, mtime, hash));
+    }
+}
+
+fn stamp_changed(a: &Stamp, b: &Stamp) -> bool {
+    a.0 != b.0 || a.1 != b.1 || matches!((a.2, b.2), (Some(x), Some(y)) if x != y)
+}
+
 fn differs(a: &Snapshot, b: &Snapshot) -> bool {
     a.len() != b.len()
-        || a.iter().zip(b.iter()).any(|((pa, fa), (pb, fb))| {
-            pa != pb
-                || fa.0 != fb.0
-                || fa.1 != fb.1
-                || matches!((fa.2, fb.2), (Some(x), Some(y)) if x != y)
-        })
+        || a.iter()
+            .zip(b)
+            .any(|((pa, fa), (pb, fb))| pa != pb || stamp_changed(fa, fb))
+}
+
+// Only materialize the paths once the batch settles. Include removed files.
+fn changed_paths(before: &Snapshot, after: &Snapshot) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = before
+        .iter()
+        .filter(|(path, old)| after.get(*path).is_none_or(|new| stamp_changed(old, new)))
+        .map(|(path, _)| path.clone())
+        .collect();
+    paths.extend(
+        after
+            .keys()
+            .filter(|path| !before.contains_key(*path))
+            .cloned(),
+    );
+    paths.sort_unstable();
+    paths
 }
 
 fn hash_file(path: &Path) -> Option<u64> {
@@ -296,7 +404,8 @@ mod tests {
         let p = d.path();
         pkg(p, "a");
         let args = ["--target-dir=cli-out", "--", "--manifest-path"].map(OsString::from);
-        let mut w = Watcher::new_in(p.to_path_buf(), &args, Some(p.join("env-out"))).unwrap();
+        let mut w =
+            Watcher::new_in(p.to_path_buf(), &args, Some(p.join("env-out")), &[], &[]).unwrap();
         let (t, s) = (Instant::now(), Duration::from_secs);
         for f in [
             ".git/x.rs",
@@ -310,23 +419,70 @@ mod tests {
         ] {
             put(&p.join(f), "x");
         }
-        assert!(!w.poll_at(t) && !w.poll_at(t + s(1)));
+        assert!(w.poll_at(t).is_none() && w.poll_at(t + s(1)).is_none());
         put(&p.join("src/main.rs"), "fn main() { /* 2 */ }\n");
-        assert!(!w.poll_at(t + s(2)));
+        assert!(w.poll_at(t + s(2)).is_none());
         put(&p.join("src/main.rs"), "fn main() { /* 3 */ }\n");
         assert!(
-            !w.poll_at(t + Duration::from_millis(2080))
-                && !w.poll_at(t + Duration::from_millis(2180))
+            w.poll_at(t + Duration::from_millis(2080)).is_none()
+                && w.poll_at(t + Duration::from_millis(2180)).is_none()
         );
-        assert!(w.poll_at(t + Duration::from_millis(2230)) && !w.poll_at(t + s(3)));
+        assert!(
+            w.poll_at(t + Duration::from_millis(2230)).is_some() && w.poll_at(t + s(3)).is_none()
+        );
         put(&p.join("src/.main.rs.tmp"), "fn main() { /* 4 */ }\n");
-        assert!(!w.poll_at(t + s(4)));
+        assert!(w.poll_at(t + s(4)).is_none());
         fs::rename(p.join("src/.main.rs.tmp"), p.join("src/main.rs")).unwrap();
-        assert!(!w.poll_at(t + s(4)) && w.poll_at(t + s(4) + DEBOUNCE));
+        assert!(w.poll_at(t + s(4)).is_none() && w.poll_at(t + s(4) + DEBOUNCE).is_some());
         put(&p.join("src/sub/mod.rs"), "pub fn hi() {}\n");
-        assert!(!w.poll_at(t + s(5)) && w.poll_at(t + s(5) + DEBOUNCE));
+        assert!(w.poll_at(t + s(5)).is_none() && w.poll_at(t + s(5) + DEBOUNCE).is_some());
         fs::remove_file(p.join("src/sub/mod.rs")).unwrap();
-        assert!(!w.poll_at(t + s(6)) && w.poll_at(t + s(6) + DEBOUNCE));
+        assert!(w.poll_at(t + s(6)).is_none() && w.poll_at(t + s(6) + DEBOUNCE).is_some());
+    }
+
+    #[test]
+    fn extra_paths_track_atomic_file_saves_and_coalesce_changes_during_builds() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let app = base.join("app");
+        pkg(&app, "app");
+        let theme = app.join("assets/theme.json");
+        let sibling = base.join("shared/src/lib.rs");
+        let template = base.join("template.txt");
+        put(&theme, "light");
+        put(&sibling, "pub fn first() {}");
+        put(&template, "old");
+        let extra = ["assets", "../shared/src", "../template.txt", "assets"].map(PathBuf::from);
+        let excluded = [PathBuf::from("assets/events.jsonl")];
+        let mut watcher = Watcher::new_in(app.clone(), &[], None, &extra, &excluded).unwrap();
+
+        put(&app.join("assets/events.jsonl"), "event");
+        put(&app.join("target/out.rs"), "generated");
+        put(&base.join("unrelated.txt"), "ignore");
+        put(&app.join("ignored.json"), "ignore");
+        assert!(!watcher.superseded());
+
+        put(&theme, "dark");
+        assert!(watcher.superseded());
+        assert_eq!(
+            watcher.poll_at(Instant::now() + DEBOUNCE),
+            Some(vec![theme.clone()])
+        );
+        assert!(!watcher.superseded());
+
+        put(&base.join("new"), "new template");
+        fs::rename(base.join("new"), &template).unwrap();
+        assert!(watcher.superseded());
+        // More edits between discard and debounce must land in the same next build.
+        put(&sibling, "pub fn second() {}");
+        fs::remove_file(&theme).unwrap();
+        let t = Instant::now();
+        assert!(watcher.poll_at(t).is_none());
+        assert_eq!(
+            watcher.poll_at(t + DEBOUNCE),
+            Some(vec![theme, sibling, template])
+        );
+        assert!(!watcher.superseded());
     }
 
     #[test]
@@ -349,19 +505,24 @@ mod tests {
             "-p".into(),
             "app".into(),
         ];
-        let mut w = Watcher::new_in(p.to_path_buf(), &args, None).unwrap();
+        let mut w = Watcher::new_in(p.to_path_buf(), &args, None, &[], &[]).unwrap();
         let (t, s) = (Instant::now(), Duration::from_secs);
         put(&p.join("cfg-out/debug/gen.rs"), "fn g() {}\n");
-        assert!(!w.poll_at(t) && !w.poll_at(t + s(1)));
+        assert!(w.poll_at(t).is_none() && w.poll_at(t + s(1)).is_none());
         put(&p.join("lib/src/main.rs"), "fn main() { /* 2 */ }\n");
-        assert!(!w.poll_at(t + s(2)) && w.poll_at(t + s(2) + DEBOUNCE));
+        assert!(w.poll_at(t + s(2)).is_none() && w.poll_at(t + s(2) + DEBOUNCE).is_some());
         put(
             &p.join(".cargo/config.toml"),
             "[build]\ntarget-dir=\"cfg-out\"\njobs=2\n",
         );
-        assert!(!w.poll_at(t + s(3)) && w.poll_at(t + s(3) + DEBOUNCE));
+        assert!(w.poll_at(t + s(3)).is_none() && w.poll_at(t + s(3) + DEBOUNCE).is_some());
         assert!(
-            Watcher::new(&["--manifest-path".into(), p.join("nope/Cargo.toml").into()]).is_err()
+            Watcher::with_paths(
+                &["--manifest-path".into(), p.join("nope/Cargo.toml").into()],
+                &[],
+                &[]
+            )
+            .is_err()
         );
     }
 }

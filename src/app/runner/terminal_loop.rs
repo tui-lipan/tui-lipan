@@ -452,6 +452,10 @@ impl<C: Component> AppRunner<C> {
                 panic_keyboard_enhancement.as_ref(),
                 resume_screen,
             )?;
+            #[cfg(feature = "dev-reload")]
+            if let Some(session) = &reload {
+                session.adopted_screen(self.surface.is_inline());
+            }
             self.core
                 .ctx
                 .env()
@@ -502,13 +506,11 @@ impl<C: Component> AppRunner<C> {
             let size = terminal.size()?;
             self.core.note_layout_host_size(size.width, size.height);
             #[cfg(feature = "dev-reload")]
-            let interaction = reload
-                .as_ref()
-                .and_then(|session| session.restore(&mut self));
+            let restore = reload.as_ref().map(|session| session.restore(&mut self));
             self.mount(self.content_bounds(size.width, size.height));
             #[cfg(feature = "dev-reload")]
-            if let Some(interaction) = interaction {
-                self.restore_reload_interaction(interaction);
+            if let Some(restore) = restore {
+                restore.finish(&mut self);
             }
 
             // Initial render.

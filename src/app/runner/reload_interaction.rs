@@ -19,6 +19,25 @@ struct Interaction {
     scroll: BTreeMap<String, Scroll>,
 }
 
+#[derive(Default, Serialize, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+enum FocusOutcome {
+    #[default]
+    None,
+    Restored,
+    Missing,
+    Incompatible,
+    Invalid,
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct InteractionReport {
+    focus: FocusOutcome,
+    scroll_restored: usize,
+    scroll_missing: usize,
+    scroll_incompatible: usize,
+}
+
 #[derive(Deserialize, Serialize)]
 struct Focus {
     key: String,
@@ -83,9 +102,11 @@ impl<C: Component> AppRunner<C> {
         serde_json::to_value(state).unwrap_or_default()
     }
 
-    pub(super) fn restore_reload_interaction(&mut self, state: Value) {
+    pub(super) fn restore_reload_interaction(&mut self, state: Value) -> InteractionReport {
+        let mut report = InteractionReport::default();
         let Ok(mut state) = serde_json::from_value::<Interaction>(state) else {
-            return;
+            report.focus = FocusOutcome::Invalid;
+            return report;
         };
         let mut keys = unique_keys(&self.core.tree);
         // Scrolling can materialize another keyed scroller or the focused
@@ -94,8 +115,11 @@ impl<C: Component> AppRunner<C> {
             let mut moved_window = false;
             state.scroll.retain(|key, scroll| {
                 let Some(id) = keys.get(key) else { return true };
-                if let Some(id) = *id {
-                    moved_window |= scroll.apply(self.core.tree.node_mut(id));
+                if let Some(moved) = id.and_then(|id| scroll.apply(self.core.tree.node_mut(id))) {
+                    report.scroll_restored += 1;
+                    moved_window |= moved;
+                } else {
+                    report.scroll_incompatible += 1;
                 }
                 false
             });
@@ -111,17 +135,25 @@ impl<C: Component> AppRunner<C> {
             keys = unique_keys(&self.core.tree);
         }
 
+        report.scroll_missing = state.scroll.len();
         let tree = &self.core.tree;
-        if let Some(focus) = state.focus
-            && let Some(&Some(id)) = keys.get(&focus.key)
-            && tree.node(id).is_focusable()
-            && format!("{:?}", tag_of_node(tree.node(id))) == focus.widget
-            && tree
-                .top_capturing_overlay()
-                .is_none_or(|root| tree.is_descendant(root.id, id))
-        {
-            self.set_focus(id);
+        if let Some(focus) = state.focus {
+            report.focus = match keys.get(&focus.key) {
+                None => FocusOutcome::Missing,
+                Some(&Some(id))
+                    if tree.node(id).is_focusable()
+                        && format!("{:?}", tag_of_node(tree.node(id))) == focus.widget
+                        && tree
+                            .top_capturing_overlay()
+                            .is_none_or(|root| tree.is_descendant(root.id, id)) =>
+                {
+                    self.set_focus(id);
+                    FocusOutcome::Restored
+                }
+                _ => FocusOutcome::Incompatible,
+            };
         }
+        report
     }
 }
 
@@ -169,24 +201,29 @@ impl Scroll {
     }
 
     /// Seed the next reconciliation without synthesizing input callbacks.
-    /// Return whether a virtualized child window may have changed.
-    fn apply(&self, node: &mut Node) -> bool {
+    /// For compatible targets, return whether a virtualized child window may have changed.
+    fn apply(&self, node: &mut Node) -> Option<bool> {
         match (self, &mut node.kind) {
             (Self::View { x, y }, NodeKind::ScrollView(view)) => {
-                if view.horizontal_reveal_range.is_none() {
+                let horizontal = view.horizontal_reveal_range.is_none();
+                let vertical = view.element_offset.is_none()
+                    && view.scroll_target.is_none()
+                    && view.element_scroll_request.is_none();
+                if horizontal {
                     view.h_offset = (*x).min(view.h_max_offset);
                 }
-                if view.element_offset.is_none()
-                    && view.scroll_target.is_none()
-                    && view.element_scroll_request.is_none()
-                {
+                if vertical {
                     let offset = (*y).min(view.max_offset);
                     if offset != view.offset {
                         view.offset = offset;
                         view.scroll_override = Some(offset);
                         view.scroll_handler_dirty = true;
-                        return true;
+                        return Some(true);
                     }
+                }
+                // A controlled view can override both saved axes.
+                if (!horizontal || *x == 0) && (!vertical || *y == 0) {
+                    return None;
                 }
             }
             (Self::List(rows), NodeKind::List(list)) if list.selected == rows.selected => {
@@ -215,9 +252,9 @@ impl Scroll {
                 area.scroll_override = *y;
                 area.h_scroll_override = *x;
             }
-            _ => {}
+            _ => return None,
         }
-        false
+        Some(false)
     }
 }
 
@@ -270,16 +307,23 @@ mod tests {
     }
 
     fn reloaded(state: Value, view: fn() -> Element) -> AppRunner<Screen> {
+        reloaded_with_report(state, view).0
+    }
+
+    fn reloaded_with_report(
+        state: Value,
+        view: fn() -> Element,
+    ) -> (AppRunner<Screen>, InteractionReport) {
         let mut runner = AppRunner::new(
             App::new().mouse(false).focus_policy(FocusPolicy::Auto),
             Screen(view),
             (),
         );
         runner.mount(BOUNDS);
-        runner.restore_reload_interaction(state);
+        let report = runner.restore_reload_interaction(state);
         let mut terminal = crate::backend::create_test_terminal(BOUNDS.w, BOUNDS.h).unwrap();
         runner.render(&mut terminal).unwrap();
-        runner
+        (runner, report)
     }
 
     fn buttons() -> Element {
@@ -293,7 +337,9 @@ mod tests {
         let mut old = scrolled(buttons);
         assert!(old.focus_key(&"button-13".into()));
         let state = old.runner.save_reload_interaction();
-        let new = reloaded(state.clone(), buttons);
+        let (new, report) = reloaded_with_report(state.clone(), buttons);
+        assert_eq!(report.focus, FocusOutcome::Restored);
+        assert_eq!(report.scroll_restored, 1);
         assert_eq!(
             new.focus.focused_key.as_ref().map(AsRef::as_ref),
             Some("button-13")
@@ -303,12 +349,14 @@ mod tests {
             new.capture_off_screen(BOUNDS).plain_text()
         );
 
-        let controlled = reloaded(state, || {
+        let (controlled, report) = reloaded_with_report(state, || {
             ScrollView::new()
                 .offset(2)
                 .children((0..100).map(|i| Text::new(format!("row-{i}")).into()))
                 .key("scroller")
         });
+        assert_eq!(report.focus, FocusOutcome::Missing);
+        assert_eq!(report.scroll_incompatible, 1);
         assert!(
             controlled
                 .capture_off_screen(BOUNDS)

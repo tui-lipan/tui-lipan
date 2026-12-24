@@ -62,8 +62,13 @@ loop. The supervisor gives each launch a private directory through
 processes that inherit the environment from joining the same session.
 
 The runner consumes `restore` before mounting, rebinds [interaction state](focus.md#development-reload)
-after layout and creates `ready` after the first frame. A `stop` marker requests shutdown without a checkpoint. A `failed` marker asks
-for a notification. A `reload` marker requests a checkpoint on the UI thread.
+after layout and creates `ready` after the first frame and listener setup.
+With a `report` marker the runner writes aggregate outcomes to `restore.json`
+before readiness. The supervisor only publishes known counts and status
+values in the [event stream](automation.md#inspect-a-development-reload).
+A `stop` marker requests shutdown without a checkpoint. A `failed` marker
+carries a short plain-text diagnostic. A `reload` marker requests a
+checkpoint on the UI thread.
 The runner publishes `saved` by rename only after a complete write, runs
 shutdown and drops its terminal guard. A rejected save removes the request
 and keeps the app running. Only a successful exit with a completed checkpoint
@@ -81,9 +86,12 @@ charge of its own terminal teardown.
 After a successful checkpoint the runner acknowledges with `held`, releases
 input modes and keeps the last frame visible. The next launch sees `resume`
 and repaints every cell in its first synchronized update. Switching to inline
-releases the screen before mounting. The supervisor restores the screen if
-the replacement fails to start. Ordinary exits and older supervisors keep
-the normal teardown path.
+releases the screen before mounting. A fullscreen guard records `adopted`
+on entry. Session teardown renames it to `released` after the guard drops.
+A leftover `adopted` marker signals an abrupt exit requiring supervisor
+cleanup. The supervisor preserves the previous executable and checkpoint
+until readiness and makes at most one recovery attempt. Ordinary exits and
+older supervisors keep the normal teardown path.
 
 Hosted, web, headless and test runners share the component API. They never
 join the native supervisor or read its environment.
