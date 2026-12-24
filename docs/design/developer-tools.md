@@ -17,6 +17,8 @@ The preview shows the current properties and theme. The copied expression
 leaves application state and message handling to the caller. Press `g` to read
 the widget's guide or `/` to search all the bundled guides offline.
 
+![A Table preview in the Dracula theme with editable properties and matching Rust builder code](/widget-explorer.png)
+
 ## Keeping the code and preview in sync
 
 The [catalog](../../crates/lipan-cli/src/playground/catalog.rs) describes the
