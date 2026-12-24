@@ -164,14 +164,10 @@ pub(crate) fn execute_exit_plan(
     policy: SurfaceTerminalPolicy,
     keyboard_enhancement: bool,
 ) {
-    // Stop key releases before the final terminal round trip. A release already on
-    // its way (e.g. Ctrl+C) must be drained while the tty still has echo off.
     let mut ops = Vec::new();
     if keyboard_enhancement {
         ops.push(TerminalOp::PopKeyboardEnhancement);
     }
-    ops.push(TerminalOp::DrainPendingInput);
-    ops.push(TerminalOp::DisableRawMode);
     ops.push(TerminalOp::ResetPointer);
     if policy.disable_auto_wrap {
         ops.push(TerminalOp::EnableAutoWrap);
@@ -183,6 +179,10 @@ pub(crate) fn execute_exit_plan(
     ops.push(TerminalOp::DisablePixelMouse);
     ops.push(TerminalOp::DisableMouseCapture);
     ops.push(TerminalOp::DisableFocusChange);
+    // Stop all reports before the final terminal round trip. Otherwise mouse
+    // motion can still reach the shell after the drain, with echo back on.
+    ops.push(TerminalOp::DrainPendingInput);
+    ops.push(TerminalOp::DisableRawMode);
     // A failed write must never prevent restoring the tty settings.
     for op in ops {
         let _ = executor.execute_op(op);
@@ -467,19 +467,33 @@ mod tests {
     }
 
     #[test]
-    fn exit_drains_key_releases_before_restoring_echo_even_if_the_pop_fails() {
-        for fail_on in [None, Some(TerminalOp::PopKeyboardEnhancement)] {
+    fn exit_stops_reports_then_drains_before_restoring_echo_even_on_write_failure() {
+        use TerminalOp::*;
+        for fail_on in [
+            None,
+            Some(PopKeyboardEnhancement),
+            Some(DisableMouseCapture),
+        ] {
             let mut executor = MockExecutor {
                 fail_on,
                 ..MockExecutor::default()
             };
             execute_exit_plan(&mut executor, fullscreen_policy(), true);
-            let mut ops = executor.ops.into_iter();
-            if fail_on.is_none() {
-                assert_eq!(ops.next(), Some(TerminalOp::PopKeyboardEnhancement));
+            let [stopped @ .., DrainPendingInput, DisableRawMode] = executor.ops.as_slice() else {
+                panic!(
+                    "expected drain then echo restoration at exit: {:?}",
+                    executor.ops
+                );
+            };
+            for op in [
+                PopKeyboardEnhancement,
+                DisableMouseCapture,
+                DisableFocusChange,
+            ] {
+                if Some(op) != fail_on {
+                    assert!(stopped.contains(&op), "{op:?} must precede the drain");
+                }
             }
-            assert_eq!(ops.next(), Some(TerminalOp::DrainPendingInput));
-            assert_eq!(ops.next(), Some(TerminalOp::DisableRawMode));
         }
     }
 
