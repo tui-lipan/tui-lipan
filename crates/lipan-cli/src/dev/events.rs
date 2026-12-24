@@ -1,4 +1,5 @@
-//! Optional machine-readable progress. Never serialize checkpoints, arguments or compiler output.
+//! Optional machine-readable progress. Keep raw compiler output, actions and checkpoint
+//! payloads out of persistent logs. Headless stdout includes a short compiler diagnostic.
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
 use std::io::{self, IsTerminal, Read, Write};
@@ -7,6 +8,7 @@ use std::time::Instant;
 
 pub(super) struct Events {
     file: Option<File>,
+    pub stdout: bool,
     start: Instant,
     attempt: u64,
     pub pid: Option<u32>,
@@ -36,6 +38,7 @@ impl Events {
             .transpose()?;
         Ok(Self {
             file,
+            stdout: false,
             start,
             attempt: 0,
             pid: None,
@@ -51,14 +54,14 @@ impl Events {
 
     pub fn build(&mut self, paths: &[PathBuf]) {
         self.attempt += 1;
-        if self.file.is_some() {
+        if self.file.is_some() || self.stdout {
             let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
             self.emit("build_started", json!({"paths": paths}));
         }
     }
 
     pub fn note(&mut self, event: &str) {
-        if self.file.is_some() {
+        if self.file.is_some() || self.stdout {
             self.emit(event, json!({}));
         }
     }
@@ -94,17 +97,28 @@ impl Events {
         self.emit(if recovered { "recovered" } else { "ready" }, details);
     }
 
-    fn emit(&mut self, event: &str, mut record: Value) {
-        let Some(file) = &mut self.file else { return };
+    pub(super) fn emit(&mut self, event: &str, mut record: Value) {
+        if self.file.is_none() && !self.stdout {
+            return;
+        }
+        record["version"] = json!(1);
         record["event"] = json!(event);
         record["attempt"] = json!(self.attempt);
         record["elapsed_ms"] = json!(self.start.elapsed().as_secs_f64() * 1000.);
         record["pid"] = json!(self.pid);
         let mut line = record.to_string();
         line.push('\n');
-        if file.write_all(line.as_bytes()).is_err() {
+        let result = if self.stdout {
+            io::stdout().lock().write_all(line.as_bytes())
+        } else if let Some(file) = &mut self.file {
+            file.write_all(line.as_bytes())
+        } else {
+            return;
+        };
+        if result.is_err() {
             // A full disk must not strand a live raw-mode child.
             self.file = None;
+            self.stdout = false;
             self.dropped = true;
         }
     }

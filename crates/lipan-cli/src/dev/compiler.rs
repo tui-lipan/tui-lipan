@@ -7,11 +7,11 @@ use std::time::Duration;
 
 pub(super) fn run(
     command: &mut Command,
-    app: Option<&mut super::AppProcess<'_>>,
+    cancel: Option<&mut dyn FnMut() -> io::Result<bool>>,
     progress: &mut dyn FnMut(&str),
 ) -> io::Result<Output> {
     command.stdin(Stdio::null());
-    let Some(app) = app else {
+    let Some(cancel) = cancel else {
         return run_foreground(command, progress);
     };
     // File-backed output cannot fill a pipe while the supervisor waits on both children.
@@ -30,7 +30,7 @@ pub(super) fn run(
         if let Some(status) = cargo.try_wait()? {
             break status;
         }
-        if app.try_wait()?.is_some() {
+        if cancel()? {
             // Cargo is still our unreaped child. Its private group includes rustc and build scripts.
             #[cfg(unix)]
             {
@@ -43,7 +43,7 @@ pub(super) fn run(
             cargo.wait()?;
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
-                "app exited during build",
+                "build cancelled",
             ));
         }
         std::thread::sleep(Duration::from_millis(10));

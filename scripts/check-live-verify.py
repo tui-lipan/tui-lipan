@@ -17,7 +17,7 @@ import tempfile
 
 pty = importlib.import_module("check-dev-reload")
 PACKAGE = "lipan-live-verify-smoke"
-SOURCE = pty.MAIN_RS.replace("Text::new(text)", 'Text::new(text).automation_id("counter")')
+SOURCE = pty.MAIN_RS.replace(".bg(COLOR)).into()", '.bg(COLOR)).automation_id("counter")')
 
 
 def edit_scenario(path, label):
@@ -87,11 +87,21 @@ def headless(lipan, app, env, args, scenario):
 
         main.write_text(SOURCE + '\ncompile_error!("broken edit");\n')
         expect("build_started")
-        expect("build_failed", pty.BUILD_TIMEOUT)
+        error = expect("build_failed", pty.BUILD_TIMEOUT)
+        assert "broken edit" in error["error"], error
         main.write_text(SOURCE.replace('"alpha"', '"beta"'))
         expect("build_started")
         expect("build_succeeded", pty.BUILD_TIMEOUT)
         verify(True)
+        edit_scenario(scenario, "stale")
+        data = json.loads(scenario.read_text())
+        data["steps"].insert(0, {"act": "sleep:600"})
+        scenario.write_text(json.dumps(data))
+        expect("verify_started")
+        edit_scenario(scenario, "beta")
+        expect("verify_superseded")
+        verify(True)
+        print("ok: a new save supersedes a pending failure", flush=True)
         proc.send_signal(signal.SIGINT)
         expect("stopped")
         tail, _ = proc.communicate(timeout=pty.UI_TIMEOUT)

@@ -9,7 +9,7 @@ pub(super) fn notify(dir: &Path, diagnostic: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn summary(diagnostic: &str) -> String {
+pub(super) fn summary(diagnostic: &str) -> String {
     // Drop compiler colors, OSC links and controls before looking for a
     // location. Do not copy excerpts from the user's source into the TUI.
     let mut lines = diagnostic.lines().filter_map(|line| {

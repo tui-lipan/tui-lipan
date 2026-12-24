@@ -29,6 +29,7 @@ pub(crate) fn enable_png(cargo: &mut Vec<OsString>) {
 pub(crate) struct Baselines {
     dir: PathBuf,
     update: bool,
+    artifacts: Option<PathBuf>,
 }
 
 pub(super) struct Update {
@@ -42,6 +43,14 @@ impl Baselines {
         Self {
             dir: dir.unwrap_or_else(|| file.with_added_extension("baselines")),
             update,
+            artifacts: None,
+        }
+    }
+
+    pub(crate) fn live(file: &Path, artifacts: &Path) -> Self {
+        Self {
+            artifacts: Some(artifacts.to_owned()),
+            ..Self::new(file, None, false)
         }
     }
 
@@ -89,7 +98,7 @@ impl Baselines {
         let artifacts = tempfile::Builder::new()
             .prefix("lipan-verify-")
             .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir()?;
+            .tempdir_in(self.artifacts.clone().unwrap_or_else(std::env::temp_dir))?;
         let diff = artifacts.path().join("diff.png");
         let outcome = baseline
             .as_ref()
