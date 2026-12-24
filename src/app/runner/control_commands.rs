@@ -300,10 +300,17 @@ impl<C: Component> AppRunner<C> {
                     )
                 }
             }
-            control::SnapshotFormat::Png => {
+            control::SnapshotFormat::Png | control::SnapshotFormat::PngBitmap => {
                 #[cfg(feature = "ui-snapshot-png")]
                 {
-                    _snapshot.to_png_default()
+                    if format == control::SnapshotFormat::PngBitmap {
+                        _snapshot.to_png(&crate::PngOptions {
+                            text_renderer: crate::PngTextRenderer::Bitmap,
+                            ..Default::default()
+                        })
+                    } else {
+                        _snapshot.to_png_default()
+                    }
                 }
                 #[cfg(not(feature = "ui-snapshot-png"))]
                 {

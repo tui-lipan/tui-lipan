@@ -23,7 +23,7 @@
 //! ```
 //!
 //! `hello` negotiates capabilities. Commands include `keys`, `snapshot`,
-//! `snapshot json`, `snapshot png`, `act <script>`, `inspect`, `trace <script>`, `highlight`, `cancel
+//! `snapshot json`, `snapshot png`, `snapshot png-bitmap`, `act <script>`, `inspect`, `trace <script>`, `highlight`, `cancel
 //! <request-id>`, and `quit`. PNG bytes are returned to the client; the server
 //! never accepts an output path.
 //!
@@ -494,6 +494,8 @@ pub(crate) enum SnapshotFormat {
     Json,
     /// PNG bytes returned in the reply.
     Png,
+    /// PNG rendered with the built-in bitmap font for baseline comparisons.
+    PngBitmap,
 }
 
 /// An automation ID, or `col,row` for whatever is at a cell, so that widgets without an ID can be
@@ -548,8 +550,9 @@ pub(crate) fn parse_command(line: &str) -> Result<ControlCommand, String> {
             "" | "md" | "markdown" => Ok(ControlCommand::Snapshot(SnapshotFormat::Markdown)),
             "json" => Ok(ControlCommand::Snapshot(SnapshotFormat::Json)),
             "png" => Ok(ControlCommand::Snapshot(SnapshotFormat::Png)),
+            "png-bitmap" => Ok(ControlCommand::Snapshot(SnapshotFormat::PngBitmap)),
             other => Err(format!(
-                "unknown snapshot format `{other}`; expected markdown, json, or png"
+                "unknown snapshot format `{other}`; expected markdown, json, png or png-bitmap"
             )),
         },
         // `cancel <id>` never reaches here - the transport answers it without the UI thread - but

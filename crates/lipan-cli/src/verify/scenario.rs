@@ -4,9 +4,9 @@ use std::path::Path;
 
 const MAX_BYTES: u64 = 1024 * 1024;
 
-pub(super) struct Scenario {
+pub(crate) struct Scenario {
     pub viewports: Vec<String>,
-    pub steps: Vec<Step>,
+    pub(super) steps: Vec<Step>,
 }
 
 pub(super) struct Step {
@@ -17,6 +17,7 @@ pub(super) struct Step {
 pub(super) enum Operation {
     Act(String),
     Expect(Value),
+    Screenshot(String),
 }
 
 fn read_input(path: &Path) -> Result<String, String> {
@@ -51,6 +52,12 @@ impl Scenario {
         Self::parse(&read_input(path)?)
     }
 
+    pub(crate) fn has_screenshots(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|s| matches!(s.operation, Operation::Screenshot(_)))
+    }
+
     fn parse(input: &str) -> Result<Self, String> {
         // Use the same duplicate-key policy for YAML and JSON. Source snippets
         // in parser errors could disclose recorded input.
@@ -82,7 +89,8 @@ impl Scenario {
             }
             _ => return Err("use viewport or a list of 1–16 viewports".into()),
         };
-        let steps = doc["steps"]
+        let mut screenshots = std::collections::HashSet::new();
+        let steps: Vec<Step> = doc["steps"]
             .as_array()
             .filter(|s| (1..=4096).contains(&s.len()))
             .ok_or("expected 1–4096 steps")?
@@ -90,6 +98,20 @@ impl Scenario {
             .enumerate()
             .map(|(i, s)| step(s).map_err(|e| format!("step {}: {e}", i + 1)))
             .collect::<Result<_, _>>()?;
+        for step in &steps {
+            if let Operation::Screenshot(id) = &step.operation
+                && !screenshots.insert(id)
+            {
+                return Err(format!("duplicate screenshot id {id}"));
+            }
+        }
+        if !screenshots.is_empty() {
+            for (index, size) in viewports.iter().enumerate() {
+                if viewports[..index].contains(size) {
+                    return Err("screenshot viewports must be unique".into());
+                }
+            }
+        }
         Ok(Self { viewports, steps })
     }
 }
@@ -116,12 +138,16 @@ fn step(value: &Value) -> Result<Step, String> {
     }
     if fields
         .keys()
-        .any(|k| !matches!(k.as_str(), "name" | "act" | "expect"))
+        .any(|k| !matches!(k.as_str(), "name" | "act" | "expect" | "screenshot"))
     {
-        return Err("expected only name, act or expect".into());
+        return Err("expected only name, act, expect or screenshot".into());
     }
-    let (label, operation) = match (fields.get("act"), fields.get("expect")) {
-        (Some(Value::String(script)), None) => {
+    let (label, operation) = match (
+        fields.get("act"),
+        fields.get("expect"),
+        fields.get("screenshot"),
+    ) {
+        (Some(Value::String(script)), None, None) => {
             if script.len() > 60 * 1024
                 || script.contains(['\n', '\r', '\0'])
                 || script.split(';').all(|s| s.trim().is_empty())
@@ -137,12 +163,25 @@ fn step(value: &Value) -> Result<Step, String> {
             }
             ("act", Operation::Act(script.clone()))
         }
-        (None, Some(expect @ Value::Object(_))) => {
+        (None, Some(expect @ Value::Object(_)), None) => {
             #[cfg(unix)]
             super::assertions::validate(expect)?;
             ("expect", Operation::Expect(expect.clone()))
         }
-        _ => return Err("provide exactly one act script or expect object".into()),
+        (None, None, Some(Value::String(id))) => {
+            if !(1..=64).contains(&id.len())
+                || !id.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_')
+                })
+            {
+                return Err(
+                    "screenshot needs 1–64 lowercase ASCII letters, digits, hyphens or underscores"
+                        .into(),
+                );
+            }
+            ("screenshot", Operation::Screenshot(id.clone()))
+        }
+        _ => return Err("provide exactly one act, expect or screenshot".into()),
     };
     let name = match fields.get("name") {
         None => label.to_owned(),
@@ -182,6 +221,11 @@ mod tests {
                 .contains("incomplete")
         );
         for step in [
+            r#"{"screenshot":"../outside"}"#,
+            r#"{"screenshot":"/absolute"}"#,
+            r#"{"screenshot":""}"#,
+            r#"{"screenshot":"draft","act":"key:a"}"#,
+            r#"{"screenshot":"draft"},{"screenshot":"draft"}"#,
             r#"{"act":"key:a","redacted":true}"#,
             r#"{"act":"key:a","expect":{}}"#,
             r#"{"act":"key:a","act":"key:b"}"#,

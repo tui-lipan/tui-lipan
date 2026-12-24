@@ -147,6 +147,12 @@ impl Session {
             .map_err(|_| "invalid semantic JSON snapshot".into())
     }
 
+    pub(super) fn screenshot(&mut self) -> Result<Vec<u8>, String> {
+        self.exchange("snapshot png-bitmap").map_err(|error| {
+            format!("{error}. Screenshots require tui-lipan with ui-snapshot-png and snapshot png-bitmap support")
+        })
+    }
+
     fn send(&mut self, command: &str) -> Result<String, String> {
         self.sequence += 1;
         let id = format!("verify-{}", self.sequence);

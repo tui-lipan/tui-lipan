@@ -2,9 +2,11 @@
 #[cfg(unix)]
 mod assertions;
 #[cfg_attr(not(unix), allow(dead_code))]
-mod scenario;
+pub(crate) mod scenario;
 #[cfg(unix)]
 mod session;
+#[cfg(unix)]
+pub(crate) mod visual;
 
 #[cfg(unix)]
 use scenario::Scenario;
@@ -29,11 +31,20 @@ fresh private working directory per viewport. Use absolute paths for fixtures.
   lipan replay --example todo --scenario actions.json
   lipan verify --example todo --scenario crates/lipan-cli/scenarios/todo.yaml --json
 
-Enables tui-lipan/ui-snapshot-json. For a renamed dependency, pass
---features alias/ui-snapshot-json.";
+Add a screenshot step (e.g. - screenshot: draft) to compare bitmap PNGs.
+  --baseline-dir DIR  Read PNGs here (default PATH.baselines)
+  --update-baselines  Accept screenshots after all viewports pass
+Screenshots may contain secrets. Review changes before committing.
+
+Enables tui-lipan/ui-snapshot-json and, for screenshots, ui-snapshot-png.
+For a renamed dependency pass --features alias/ui-snapshot-json.";
 
 struct Options {
     file: PathBuf,
+    #[cfg(unix)]
+    baseline_dir: Option<PathBuf>,
+    #[cfg(unix)]
+    update_baselines: bool,
     cargo: Vec<OsString>,
     app: Vec<OsString>,
 }
@@ -47,6 +58,8 @@ impl Options {
         };
         let mut cargo = Vec::new();
         let mut file = None;
+        let mut baseline_dir = None;
+        let mut update_baselines = false;
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             if arg == "--" {
@@ -58,12 +71,22 @@ impl Options {
             if arg == "--json" || arg == other {
                 return Err(format!("invalid option for this command. Use {flag} PATH"));
             }
-            if arg == flag {
+            if !record && arg == "--update-baselines" {
+                if update_baselines {
+                    return Err("use --update-baselines only once".into());
+                }
+                update_baselines = true;
+            } else if arg == flag || (!record && arg == "--baseline-dir") {
+                let (flag, dest) = if arg == flag {
+                    (flag, &mut file)
+                } else {
+                    ("--baseline-dir", &mut baseline_dir)
+                };
                 let path = args
                     .next()
                     .filter(|v| !v.is_empty() && !v.as_encoded_bytes().starts_with(b"-"))
                     .ok_or_else(|| format!("{flag} requires a path"))?;
-                if file.replace(PathBuf::from(path)).is_some() {
+                if dest.replace(PathBuf::from(path)).is_some() {
                     return Err(format!("use {flag} only once"));
                 }
             } else {
@@ -73,13 +96,17 @@ impl Options {
         let file = file.ok_or_else(|| format!("missing {flag} PATH"))?;
         if !cargo.iter().any(|arg| {
             arg.to_string_lossy()
-                .split([',', ' '])
+                .split([',', ' ', '='])
                 .any(|f| f.ends_with("/ui-snapshot-json"))
         }) {
             cargo.extend(["--features".into(), "tui-lipan/ui-snapshot-json".into()]);
         }
         Ok(Self {
             file,
+            #[cfg(unix)]
+            baseline_dir,
+            #[cfg(unix)]
+            update_baselines,
             cargo,
             app: args.cloned().collect(),
         })
@@ -172,42 +199,87 @@ fn verify(_: Options, _: bool) -> Result<bool, String> {
 }
 
 #[cfg(unix)]
-fn verify(options: Options, json: bool) -> Result<bool, String> {
+fn verify(mut options: Options, json: bool) -> Result<bool, String> {
     let scenario = Scenario::read(&options.file)?;
+    if scenario.has_screenshots() {
+        visual::enable_png(&mut options.cargo);
+    } else if options.baseline_dir.is_some() || options.update_baselines {
+        return Err("baseline options require a screenshot step".into());
+    }
     let exe = options.build()?;
+    let baselines = visual::Baselines::new(
+        &options.file,
+        options.baseline_dir,
+        options.update_baselines,
+    );
+    let report = run_scenario(
+        &exe,
+        &options.app,
+        &options.file,
+        &scenario,
+        &baselines,
+        json,
+    );
+    if json {
+        println!("{report}");
+    }
+    Ok(report["ok"] == true)
+}
+
+#[cfg(unix)]
+pub(crate) fn run_scenario(
+    exe: &std::path::Path,
+    args: &[OsString],
+    file: &std::path::Path,
+    scenario: &Scenario,
+    baselines: &visual::Baselines,
+    quiet: bool,
+) -> Value {
+    let mut updates = Vec::new();
     let mut runs = Vec::new();
     let mut success = true;
     for viewport in &scenario.viewports {
         let mut steps = Vec::new();
         let started = std::time::Instant::now();
-        if !json {
-            println!("\n  {viewport}  {}", options.file.display());
+        if !quiet {
+            println!("\n  {viewport}  {}", file.display());
         }
-        let mut report = |name: &str, result: Result<(), String>| {
+        let mut report = |name: &str, result: Result<(), String>, visual: Option<Value>| {
             let number = steps.len() + 1;
-            if !json {
+            if !quiet {
                 match &result {
                     Ok(()) => println!("  ✓ {name}"),
                     Err(error) => println!("  ✗ {name}  ·  step {number}\n    {error}"),
                 }
             }
-            steps.push(json!({"step":number,"name":name,"ok":result.is_ok(),"error":result.as_ref().err()}));
+            let mut entry = json!({"step":number,"name":name,"ok":result.is_ok(),"error":result.as_ref().err()});
+            if let Some(visual) = visual {
+                entry["visual"] = visual;
+            }
+            steps.push(entry);
             result
         };
-        let result = session::Session::start(&exe, &options.app, viewport).and_then(|mut app| {
+        let result = session::Session::start(exe, args, viewport).and_then(|mut app| {
             for step in &scenario.steps {
+                let mut visual = None;
                 let outcome = match &step.operation {
                     scenario::Operation::Act(script) => app.act(script),
                     scenario::Operation::Expect(expect) => {
                         app.snapshot().and_then(|ui| assertions::check(&ui, expect))
                     }
+                    scenario::Operation::Screenshot(id) => {
+                        let (result, details) =
+                            baselines.check(&mut app, id, viewport, &mut updates);
+                        visual = Some(details);
+                        result
+                    }
                 };
-                report(&step.name, outcome)?;
+                report(&step.name, outcome, visual)?;
             }
             app.finish()
         });
         let ms = started.elapsed().as_millis();
-        if !json {
+        if !quiet {
             match &result {
                 Ok(()) => println!("  {} steps passed  ·  {ms} ms", steps.len()),
                 Err(error) if steps.last().is_none_or(|step: &Value| step["ok"] == true) => {
@@ -219,10 +291,19 @@ fn verify(options: Options, json: bool) -> Result<bool, String> {
         success &= result.is_ok();
         runs.push(json!({"viewport":viewport,"ok":result.is_ok(),"error":result.err(),"elapsed_ms":ms,"steps":steps}));
     }
-    if json {
-        println!("{}", json!({"version":1,"ok":success,"runs":runs}));
+    let mut report = json!({"version":1,"ok":success});
+    if success
+        && !updates.is_empty()
+        && let Err(error) = visual::publish(updates, &mut runs, quiet)
+    {
+        report["ok"] = false.into();
+        report["error"] = error.clone().into();
+        if !quiet {
+            eprintln!("lipan: {error}");
+        }
     }
-    Ok(success)
+    report["runs"] = runs.into();
+    report
 }
 
 #[cfg(test)]

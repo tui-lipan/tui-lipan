@@ -238,46 +238,69 @@ fn compare_outcome(
         return Ok(BaselineOutcome::Match { ratio: 0.0 });
     }
 
-    let baseline = decode(&baseline_bytes, "baseline")?;
-    let current = decode(current_png, "current capture")?;
+    BaselineOutcome::compare_png(
+        &baseline_bytes,
+        current_png,
+        diff_path_for(baseline_path),
+        tolerance,
+    )
+}
 
-    if baseline.dimensions() != current.dimensions() {
-        return Ok(BaselineOutcome::SizeChanged {
-            baseline: baseline.dimensions(),
-            current: current.dimensions(),
-        });
+impl BaselineOutcome {
+    /// Compare two PNGs as RGB pixels, independently of environment update settings.
+    ///
+    /// A mismatch above `tolerance` (fraction of pixels, clamped to 0–1) writes a
+    /// highlighted PNG to `diff_path`, replacing any existing file there. Matching
+    /// images and size changes leave that path untouched. Pass a dedicated output
+    /// path separate from the baseline.
+    pub fn compare_png(
+        baseline_bytes: &[u8],
+        current_png: &[u8],
+        diff_path: impl AsRef<Path>,
+        tolerance: f64,
+    ) -> Result<Self> {
+        let tolerance = tolerance.clamp(0.0, 1.0);
+        let baseline = decode(baseline_bytes, "baseline")?;
+        let current = decode(current_png, "current capture")?;
+
+        if baseline.dimensions() != current.dimensions() {
+            return Ok(BaselineOutcome::SizeChanged {
+                baseline: baseline.dimensions(),
+                current: current.dimensions(),
+            });
+        }
+
+        let (changed_pixels, total_pixels) = count_differences(&baseline, &current);
+        let ratio = if total_pixels == 0 {
+            0.0
+        } else {
+            changed_pixels as f64 / total_pixels as f64
+        };
+
+        if ratio <= tolerance {
+            return Ok(BaselineOutcome::Match { ratio });
+        }
+
+        let diff_path = diff_path.as_ref().to_owned();
+        let diff = render_diff(&baseline, &current);
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(diff)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .map_err(|err| std::io::Error::other(err.to_string()))?;
+        crate::utils::atomic_file::write(&diff_path, encoded.get_ref())?;
+
+        Ok(BaselineOutcome::Changed {
+            ratio,
+            changed_pixels,
+            total_pixels,
+            diff_path,
+        })
     }
-
-    let (changed_pixels, total_pixels) = count_differences(&baseline, &current);
-    let ratio = if total_pixels == 0 {
-        0.0
-    } else {
-        changed_pixels as f64 / total_pixels as f64
-    };
-
-    if ratio <= tolerance {
-        return Ok(BaselineOutcome::Match { ratio });
-    }
-
-    let diff_path = diff_path_for(baseline_path);
-    let diff = render_diff(&baseline, &current);
-    let mut encoded = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgb8(diff)
-        .write_to(&mut encoded, image::ImageFormat::Png)
-        .map_err(|err| std::io::Error::other(err.to_string()))?;
-    crate::utils::atomic_file::write(&diff_path, encoded.get_ref())?;
-
-    Ok(BaselineOutcome::Changed {
-        ratio,
-        changed_pixels,
-        total_pixels,
-        diff_path,
-    })
 }
 
 /// Decode PNG bytes into an RGB image.
 fn decode(bytes: &[u8], what: &str) -> Result<RgbImage> {
-    image::load_from_memory(bytes)
+    image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .map(|image| image.to_rgb8())
         .map_err(|err| std::io::Error::other(format!("failed to decode {what} PNG: {err}")).into())
 }
