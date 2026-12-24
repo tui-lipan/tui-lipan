@@ -14,7 +14,7 @@ lipan run
 | --- | --- |
 | `lipan new <directory>` | Create a counter app that depends on the current tui-lipan series. An existing directory is left alone. |
 | `lipan dev [options] [-- app args]` | Rebuild a trusted native app on save. Successful builds restore opted-in component state, keyed focus and scrolling. Compiler errors leave the current app running. |
-| `lipan playground` | Try six live widget examples and see their builder code. Press `/` to search the bundled widget reference offline. |
+| `lipan playground` | Search 18 live widget examples, edit properties, preview themes and terminal sizes, and copy matching Rust builder code. Press `f` to search widgets, `t` for themes, `c` to copy, `g` for the active widget's docs, or `/` to search the bundled widget reference offline. |
 | `lipan doctor` | Report the Rust tools, terminal streams and color settings. |
 | `lipan check`, `lipan run` | Invoke Cargo in the current directory. Use them only in projects you trust. |
 

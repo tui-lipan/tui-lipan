@@ -27,8 +27,13 @@ const GUIDES: &[&str] = &[
 pub enum Page {
     #[default]
     Demo,
+    WidgetSearch,
+    ThemeSearch,
     Search,
-    Article(&'static str),
+    Article {
+        body: &'static str,
+        return_to_search: bool,
+    },
 }
 
 fn topics() -> impl Iterator<Item = SearchItem<&'static str>> {
@@ -45,6 +50,12 @@ fn topics() -> impl Iterator<Item = SearchItem<&'static str>> {
         })
 }
 
+pub fn article_for_widget(name: &str) -> Option<&'static str> {
+    topics()
+        .find(|item| item.label.eq_ignore_ascii_case(name))
+        .map(|item| item.value)
+}
+
 pub fn search(ctx: &Context<Playground>) -> Element {
     Frame::new()
         .border(true)
@@ -57,23 +68,30 @@ pub fn search(ctx: &Context<Playground>) -> Element {
                 // All topics are short, bundled headings. Keep even a rapid
                 // Enter on the current query as the guide grows past 100.
                 .sync_match_limit(usize::MAX)
+                .activate_on_click(true)
                 .items(topics())
                 .placeholder("Search widgets and guides")
-                .on_activate(
-                    ctx.link().callback(|event: SearchEvent<&'static str>| {
-                        Message::Read(event.item.value)
-                    }),
-                ),
+                .on_activate(ctx.link().callback(|event: SearchEvent<&'static str>| {
+                    Message::Read {
+                        body: event.item.value,
+                        return_to_search: true,
+                    }
+                })),
         )
         .into()
 }
 
-pub fn article(body: &'static str) -> Element {
+pub fn article(body: &'static str, return_to_search: bool) -> Element {
+    let footer = if return_to_search {
+        "Scroll to read · Esc search"
+    } else {
+        "Scroll to read · Esc playground"
+    };
     Frame::new()
         .border(true)
         .title(body.lines().next().unwrap_or("Widget reference"))
         .padding((0, 1))
-        .footer_left("Scroll to read · Esc search")
+        .footer_left(footer)
         .child(
             DocumentView::new(body.split_once('\n').map_or(body, |(_, text)| text.trim()))
                 .markdown()
