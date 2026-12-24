@@ -211,28 +211,17 @@ impl Component for HotReloadLab {
 
     fn init(&mut self, ctx: &mut Context<Self>) -> Update {
         let path = ctx.state.spec_path.clone();
-        let initial_hash = match load_spec_file(&path) {
-            Ok((spec, hash, io_duration, parse_duration, byte_len)) => {
-                ctx.state.spec = spec;
-                ctx.state.spec_revision = 1;
-                ctx.state.last_error = None;
-                ctx.state.last_timing = Some(ReloadTiming {
-                    io_duration,
-                    parse_duration,
-                    apply_duration: Duration::ZERO,
-                    byte_len,
-                });
-                Some(hash)
-            }
-            Err(err) => {
-                ctx.state.rejected_edits = ctx.state.rejected_edits.saturating_add(1);
-                ctx.state.last_error = Some(ReloadErrorBanner {
-                    message: err.to_string(),
+        let (initial_state, result) = load_spec_file(&path);
+        match result {
+            Ok(payload) => apply_reload_payload(&mut ctx.state, payload),
+            Err(error) => apply_reload_failure(
+                &mut ctx.state,
+                ReloadFailure {
+                    error,
                     transient_retries: 0,
-                });
-                None
-            }
-        };
+                },
+            ),
+        }
 
         if !ctx.state.watch_enabled {
             return Update::full();
@@ -245,7 +234,7 @@ impl Component for HotReloadLab {
         let cmd = ctx.link().command(move |link| {
             if let Err(err) = spawn_spec_watcher(
                 path,
-                initial_hash,
+                initial_state,
                 config,
                 stop_flag,
                 link.clone(),
@@ -333,17 +322,9 @@ impl Component for HotReloadLab {
                 ctx.state.interaction_count = ctx.state.interaction_count.saturating_add(1);
                 Update::render()
             }
-            Msg::ManualReload => match load_spec_file(&ctx.state.spec_path) {
-                Ok((spec, _hash, io_duration, parse_duration, byte_len)) => {
-                    apply_reload_payload(
-                        &mut ctx.state,
-                        ReloadPayload {
-                            spec,
-                            io_duration,
-                            parse_duration,
-                            byte_len,
-                        },
-                    );
+            Msg::ManualReload => match load_spec_file(&ctx.state.spec_path).1 {
+                Ok(payload) => {
+                    apply_reload_payload(&mut ctx.state, payload);
                     Update::full()
                 }
                 Err(error) => {

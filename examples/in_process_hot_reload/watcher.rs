@@ -67,21 +67,31 @@ pub fn watcher_backend_name() -> &'static str {
     }
 }
 
-/// Read, parse, and validate a spec file once, returning `(spec, hash, io_dur, parse_dur, bytes)`.
-pub fn load_spec_file(
-    path: &Path,
-) -> std::result::Result<(ViewSpec, u64, Duration, Duration, usize), SpecError> {
-    let io_start = Instant::now();
-    let raw = fs::read_to_string(path)
-        .map_err(|err| SpecError::io(format!("failed to read `{}`: {err}", path.display())))?;
-    let io_duration = io_start.elapsed();
+/// Identify the last result shown by the component, including failed reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FileState {
+    Contents(u64),
+    Unreadable(io::ErrorKind),
+}
 
-    let parse_start = Instant::now();
-    let hash = fingerprint(raw.as_bytes());
-    let byte_len = raw.len();
-    let spec = ViewSpec::parse_json(&raw)?;
-    let parse_duration = parse_start.elapsed();
-    Ok((spec, hash, io_duration, parse_duration, byte_len))
+fn read_spec(path: &Path) -> (FileState, io::Result<Vec<u8>>, Duration) {
+    let start = Instant::now();
+    let read = fs::read(path);
+    let elapsed = start.elapsed();
+    let state = match &read {
+        Ok(bytes) => FileState::Contents(fingerprint(bytes)),
+        Err(err) => FileState::Unreadable(err.kind()),
+    };
+    (state, read, elapsed)
+}
+
+/// Initial and manual loads report errors immediately, without a retry window.
+pub fn load_spec_file(path: &Path) -> (FileState, Result<ReloadPayload, SpecError>) {
+    let (state, read, duration) = read_spec(path);
+    let result = parse_spec(path, read, duration).map_err(|err| match err {
+        ReadFailure::Transient(error) | ReadFailure::Invalid(error) => error,
+    });
+    (state, result)
 }
 
 /// Stops the dedicated watcher thread when dropped with component state.
@@ -115,7 +125,7 @@ impl Drop for WatcherStopHandle {
 /// waking the native event loop immediately on `link.send_if_not_cancelled(...)`.
 pub fn spawn_spec_watcher<Msg, F>(
     path: PathBuf,
-    initial_hash: Option<u64>,
+    initial_state: FileState,
     config: WatchConfig,
     stop: Arc<AtomicBool>,
     link: CommandLink<Msg>,
@@ -128,156 +138,113 @@ where
     std::thread::Builder::new()
         .name("hot-reload-spec-watch".to_string())
         .spawn(move || {
-            run_watcher_loop(path, initial_hash, config, stop, link, map_msg);
+            run_watcher_loop(path, initial_state, config, stop, link, map_msg);
         })?;
     Ok(())
 }
 
-#[derive(Clone, Debug)]
-enum ReadAttempt {
-    Unchanged,
-    Loaded(Box<ReloadPayload>, u64),
+enum ReadFailure {
     Transient(SpecError),
-    Invalid(SpecError, u64),
+    Invalid(SpecError),
+}
+
+fn parse_spec(
+    path: &Path,
+    read: io::Result<Vec<u8>>,
+    io_duration: Duration,
+) -> Result<ReloadPayload, ReadFailure> {
+    let bytes = read.map_err(|err| {
+        let error = SpecError::io(format!("failed to read `{}`: {err}", path.display()));
+        if err.kind() == io::ErrorKind::NotFound {
+            ReadFailure::Transient(error)
+        } else {
+            ReadFailure::Invalid(error)
+        }
+    })?;
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Err(ReadFailure::Transient(SpecError::syntax(
+            "spec file is empty (mid-write truncation)",
+        )));
+    }
+
+    let start = Instant::now();
+    let text = std::str::from_utf8(&bytes).map_err(|err| {
+        ReadFailure::Invalid(SpecError::syntax(format!(
+            "spec file is not valid UTF-8: {err}"
+        )))
+    })?;
+    let spec = serde_json::from_str::<ViewSpec>(text).map_err(|err| {
+        if err.is_eof() {
+            ReadFailure::Transient(SpecError::syntax(format!(
+                "incomplete JSON (possible mid-write): {err}"
+            )))
+        } else {
+            ReadFailure::Invalid(SpecError::syntax(format!("invalid JSON: {err}")))
+        }
+    })?;
+    spec.validate().map_err(ReadFailure::Invalid)?;
+    Ok(ReloadPayload {
+        spec,
+        io_duration,
+        parse_duration: start.elapsed(),
+        byte_len: bytes.len(),
+    })
 }
 
 struct ReloadTracker {
-    last_applied_hash: Option<u64>,
-    last_reported_error_hash: Option<u64>,
+    last_reported: FileState,
     transient_since: Option<Instant>,
     transient_retries: u32,
 }
 
 impl ReloadTracker {
-    fn new(initial_hash: Option<u64>) -> Self {
+    fn new(initial: FileState) -> Self {
         Self {
-            last_applied_hash: initial_hash,
-            last_reported_error_hash: None,
+            last_reported: initial,
             transient_since: None,
             transient_retries: 0,
         }
     }
 
-    fn attempt_load(&mut self, path: &Path) -> ReadAttempt {
-        let io_start = Instant::now();
-        let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return ReadAttempt::Transient(SpecError::io(format!(
-                    "spec file `{}` temporarily missing during save",
-                    path.display()
-                )));
-            }
-            Err(err) => {
-                return ReadAttempt::Invalid(
-                    SpecError::io(format!("failed to read `{}`: {err}", path.display())),
-                    0,
-                );
-            }
-        };
-        let io_duration = io_start.elapsed();
-
-        if bytes.iter().all(|b| b.is_ascii_whitespace()) {
-            return ReadAttempt::Transient(SpecError::syntax(
-                "spec file is empty (mid-write truncation)",
-            ));
-        }
-
-        let hash = fingerprint(&bytes);
-        if self.last_applied_hash == Some(hash) && self.last_reported_error_hash.is_none() {
-            return ReadAttempt::Unchanged;
-        }
-
-        let parse_start = Instant::now();
-        let text = match std::str::from_utf8(&bytes) {
-            Ok(text) => text,
-            Err(err) => {
-                return ReadAttempt::Invalid(
-                    SpecError::syntax(format!("spec file is not valid UTF-8: {err}")),
-                    hash,
-                );
-            }
-        };
-
-        match serde_json::from_str::<ViewSpec>(text) {
-            Ok(spec) => match spec.validate() {
-                Ok(()) => ReadAttempt::Loaded(
-                    Box::new(ReloadPayload {
-                        spec,
-                        io_duration,
-                        parse_duration: parse_start.elapsed(),
-                        byte_len: bytes.len(),
-                    }),
-                    hash,
-                ),
-                Err(err) => ReadAttempt::Invalid(err, hash),
-            },
-            Err(err) if err.is_eof() => ReadAttempt::Transient(SpecError::syntax(format!(
-                "incomplete JSON (possible mid-write): {err}"
-            ))),
-            Err(err) => {
-                ReadAttempt::Invalid(SpecError::syntax(format!("invalid JSON: {err}")), hash)
-            }
-        }
-    }
-
     fn evaluate(&mut self, path: &Path, grace: Duration) -> (Option<WatchUpdate>, bool) {
-        match self.attempt_load(path) {
-            ReadAttempt::Unchanged => {
-                self.transient_since = None;
-                self.transient_retries = 0;
-                (None, false)
-            }
-            ReadAttempt::Loaded(payload, hash) => {
-                self.last_applied_hash = Some(hash);
-                self.last_reported_error_hash = None;
-                self.transient_since = None;
-                self.transient_retries = 0;
-                (Some(WatchUpdate::Applied(payload)), false)
-            }
-            ReadAttempt::Transient(err) => {
-                let now = Instant::now();
-                let started = *self.transient_since.get_or_insert(now);
-                self.transient_retries = self.transient_retries.saturating_add(1);
-                if now.saturating_duration_since(started) < grace {
-                    (None, true)
-                } else {
-                    let retries = self.transient_retries;
-                    self.transient_since = None;
-                    self.transient_retries = 0;
-                    self.last_reported_error_hash = Some(u64::MAX);
-                    (
-                        Some(WatchUpdate::Rejected(ReloadFailure {
-                            error: err,
-                            transient_retries: retries,
-                        })),
-                        false,
-                    )
+        let (state, read, duration) = read_spec(path);
+        // Remember only published results. Returning to the last good bytes
+        // after a rejection must apply them again to clear the error banner.
+        let update = if self.last_reported == state {
+            None
+        } else {
+            let update = match parse_spec(path, read, duration) {
+                Ok(payload) => WatchUpdate::Applied(Box::new(payload)),
+                Err(ReadFailure::Invalid(error)) => WatchUpdate::Rejected(ReloadFailure {
+                    error,
+                    transient_retries: 0,
+                }),
+                Err(ReadFailure::Transient(error)) => {
+                    let now = Instant::now();
+                    let started = *self.transient_since.get_or_insert(now);
+                    self.transient_retries = self.transient_retries.saturating_add(1);
+                    if now.saturating_duration_since(started) < grace {
+                        return (None, true);
+                    }
+                    WatchUpdate::Rejected(ReloadFailure {
+                        error,
+                        transient_retries: self.transient_retries,
+                    })
                 }
-            }
-            ReadAttempt::Invalid(err, hash) => {
-                self.transient_since = None;
-                self.transient_retries = 0;
-                if self.last_reported_error_hash == Some(hash) && hash != 0 {
-                    return (None, false);
-                }
-                self.last_reported_error_hash = Some(hash);
-                (
-                    Some(WatchUpdate::Rejected(ReloadFailure {
-                        error: err,
-                        transient_retries: 0,
-                    })),
-                    false,
-                )
-            }
-        }
+            };
+            self.last_reported = state;
+            Some(update)
+        };
+        self.transient_since = None;
+        self.transient_retries = 0;
+        (update, false)
     }
 }
 
 #[cfg(feature = "file-tree-watch")]
 fn run_watcher_loop<Msg, F>(
     path: PathBuf,
-    initial_hash: Option<u64>,
+    initial_state: FileState,
     config: WatchConfig,
     stop: Arc<AtomicBool>,
     link: CommandLink<Msg>,
@@ -293,18 +260,18 @@ fn run_watcher_loop<Msg, F>(
     let target_name = path.file_name().map(|name| name.to_os_string());
     let (tx, rx) = mpsc::channel();
     let Ok(mut watcher) = notify::recommended_watcher(tx) else {
-        run_poll_loop(path, initial_hash, config, stop, link, map_msg);
+        run_poll_loop(path, initial_state, config, stop, link, map_msg);
         return;
     };
     if watcher
         .watch(&watch_dir, RecursiveMode::NonRecursive)
         .is_err()
     {
-        run_poll_loop(path, initial_hash, config, stop, link, map_msg);
+        run_poll_loop(path, initial_state, config, stop, link, map_msg);
         return;
     }
 
-    let mut tracker = ReloadTracker::new(initial_hash);
+    let mut tracker = ReloadTracker::new(initial_state);
     let mut pending_due: Option<Instant> = None;
     let retry_step = config.debounce.max(Duration::from_millis(10));
 
@@ -387,7 +354,7 @@ fn run_watcher_loop<Msg, F>(
 #[cfg(not(feature = "file-tree-watch"))]
 fn run_watcher_loop<Msg, F>(
     path: PathBuf,
-    initial_hash: Option<u64>,
+    initial_state: FileState,
     config: WatchConfig,
     stop: Arc<AtomicBool>,
     link: CommandLink<Msg>,
@@ -396,12 +363,12 @@ fn run_watcher_loop<Msg, F>(
     Msg: Send + 'static,
     F: Fn(WatchUpdate) -> Msg + Send + 'static,
 {
-    run_poll_loop(path, initial_hash, config, stop, link, map_msg);
+    run_poll_loop(path, initial_state, config, stop, link, map_msg);
 }
 
 fn run_poll_loop<Msg, F>(
     path: PathBuf,
-    initial_hash: Option<u64>,
+    initial_state: FileState,
     config: WatchConfig,
     stop: Arc<AtomicBool>,
     link: CommandLink<Msg>,
@@ -411,9 +378,9 @@ fn run_poll_loop<Msg, F>(
     F: Fn(WatchUpdate) -> Msg + Send + 'static,
 {
     let interval = config.debounce.max(Duration::from_millis(15));
-    let mut tracker = ReloadTracker::new(initial_hash);
+    let mut tracker = ReloadTracker::new(initial_state);
 
-    // Check immediately against `initial_hash` so edits during startup are never skipped.
+    // Check immediately against `initial_state` so edits during startup are never skipped.
     let (initial_update, _) = tracker.evaluate(&path, config.transient_grace);
     if let Some(update) = initial_update
         && !link.send_if_not_cancelled(map_msg(update))

@@ -397,6 +397,64 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
 }
 
 #[test]
+fn watcher_reports_each_persistent_failure_once_until_recovery() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("view.json");
+    let mut backend = TestBackend::new_with_props(
+        HotReloadLab,
+        LabProps {
+            spec_path: path.clone(),
+            watch_config: WatchConfig {
+                debounce: Duration::ZERO,
+                transient_grace: Duration::ZERO,
+            },
+            watch_enabled: true,
+        },
+    );
+    backend.render();
+    let timeout = Duration::from_secs(2);
+    assert!(wait_until(&mut backend, timeout, |b| {
+        b.state().watcher_ready
+    }));
+    assert_eq!(backend.state().rejected_edits, 1, "missing at startup");
+
+    let valid = serde_json::to_string(&ViewSpec::default()).unwrap();
+    for (count, content) in [(2, ""), (3, "{")] {
+        write_atomic(&path, content);
+        assert!(wait_until(&mut backend, timeout, |b| {
+            b.state().rejected_edits >= count
+        }));
+        // Repeat the save for notify and leave it in place across multiple polls.
+        write_atomic(&path, content);
+        assert!(
+            !wait_until(&mut backend, Duration::from_millis(80), |b| {
+                b.state().rejected_edits > count
+            }),
+            "repeated rejection for {content:?}"
+        );
+    }
+
+    write_atomic(&path, &valid);
+    assert!(wait_until(&mut backend, timeout, |b| {
+        b.state().last_error.is_none()
+    }));
+    write_atomic(&path, "{");
+    assert!(wait_until(&mut backend, timeout, |b| {
+        b.state().rejected_edits >= 4
+    }));
+    write_atomic(&path, &valid);
+    assert!(wait_until(&mut backend, timeout, |b| {
+        b.state().last_error.is_none()
+    }));
+    assert_eq!(
+        backend.state().spec_revision,
+        2,
+        "restoring identical valid bytes must clear the error"
+    );
+    assert_eq!(backend.state().rejected_edits, 4);
+}
+
+#[test]
 fn watcher_catches_immediate_edit_without_readiness_sleep() {
     let dir = tempfile::tempdir().expect("tempdir");
     let spec_path = dir.path().join("race_spec.json");

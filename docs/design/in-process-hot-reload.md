@@ -46,6 +46,8 @@ cargo run --example in_process_hot_reload --features file-tree-watch -- --spec "
   version, fields, control order, colors and numeric bounds. The watcher
   retries missing, empty or incomplete files for 150 ms to tolerate partial
   writes. It sends a validated view or a diagnostic through `CommandLink`.
+  The watcher reports an unchanged failure once. Restoring the previous
+  valid file clears the error even if its contents match the last good view.
 - The [component](../../examples/in_process_hot_reload/app.rs) applies the new
   view on the UI thread. Stable widget keys preserve focus. The selected
   `ItemId` and the draft's `TextInput` stay in component state. The
