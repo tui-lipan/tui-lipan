@@ -73,6 +73,7 @@ pub(crate) fn reconcile_drag_source(
         focus,
         overlay_state,
     };
+    let prev_local_host_bounds = reconcile_ctx.overlay_state.push_local_host_clip(rect);
     let mut new_children = reconcile_single_child(
         &mut reconcile_ctx,
         SingleChildReconcile {
@@ -82,6 +83,7 @@ pub(crate) fn reconcile_drag_source(
             old_children,
         },
     );
+    reconcile_ctx.overlay_state.local_host_bounds = prev_local_host_bounds;
 
     let preview_child = if is_dragging && let Some(preview_el) = source.preview_element.as_deref() {
         let requested_w = requested_main_axis(preview_el, Axis::Horizontal, None);
@@ -115,6 +117,9 @@ pub(crate) fn reconcile_drag_source(
             reconcile_ctx.tree.is_valid(prev_id)
                 && can_reuse(reconcile_ctx.tree.node(prev_id), preview_el)
         });
+        // Drag previews float at the cursor rather than inside the DragSource's clip.
+        let prev_preview_host = reconcile_ctx.overlay_state.local_host_bounds;
+        reconcile_ctx.overlay_state.local_host_bounds = preview_rect;
         let preview_id = reconcile_element(
             &mut reconcile_ctx,
             ElementReconcile {
@@ -124,6 +129,7 @@ pub(crate) fn reconcile_drag_source(
                 rect: preview_rect,
             },
         );
+        reconcile_ctx.overlay_state.local_host_bounds = prev_preview_host;
         mark_subtree_inert(reconcile_ctx.tree, preview_id);
         new_children.push(preview_id);
         Some(preview_id)

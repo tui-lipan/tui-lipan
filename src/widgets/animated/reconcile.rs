@@ -163,6 +163,19 @@ pub(crate) fn reconcile_animated(
         animated.child.as_ref()
     };
 
+    let animated_clip = match &tree.node(id).kind {
+        NodeKind::Animated(node) if node.size_is_animating() => {
+            let assigned = tree.node(id).rect;
+            let (vw, vh) = node.visual_size_cells((assigned.w, assigned.h));
+            Rect {
+                w: vw,
+                h: vh,
+                ..assigned
+            }
+        }
+        _ => tree.node(id).rect,
+    };
+    let prev_local_host_bounds = overlay_state.push_local_host_clip(animated_clip);
     let new_children = reconcile_single_child(
         &mut ReconcileCtx {
             tree,
@@ -177,6 +190,7 @@ pub(crate) fn reconcile_animated(
             old_children,
         },
     );
+    overlay_state.local_host_bounds = prev_local_host_bounds;
 
     tree.node_mut(id).children = new_children;
     #[cfg(debug_assertions)]

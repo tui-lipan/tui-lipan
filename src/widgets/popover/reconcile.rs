@@ -4,7 +4,7 @@ use crate::layout::reconcile::{ElementReconcile, OverlayState, ReconcileCtx, rec
 use crate::overlay::OverlayScope;
 use crate::style::Rect;
 use crate::widgets::popover::TriggerSemantics;
-use crate::widgets::popover::layout::resolve_popover_rect;
+use crate::widgets::popover::layout::{resolve_local_popover_rect, resolve_popover_rect};
 use crate::widgets::popover::node::PopoverNode;
 
 pub(crate) fn reconcile_popover(
@@ -106,8 +106,20 @@ pub(crate) fn reconcile_popover(
         if let Some(content) = reuse_content.filter(|id| tree.is_valid(*id)) {
             crate::widgets::containers::exit_retention::revive(tree, content);
         }
-        let bounds = overlay_state.bounds;
-        let resolved = resolve_popover_rect(popover, anchor_trigger_rect, bounds);
+        let (bounds, resolved) = match popover.scope {
+            OverlayScope::RootPortal => (
+                overlay_state.bounds,
+                resolve_popover_rect(popover, anchor_trigger_rect, overlay_state.bounds),
+            ),
+            OverlayScope::Local => (
+                overlay_state.local_host_bounds,
+                resolve_local_popover_rect(
+                    popover,
+                    anchor_trigger_rect,
+                    overlay_state.local_host_bounds,
+                ),
+            ),
+        };
         if popover.scope == OverlayScope::RootPortal {
             let desired = overlay_state.popover_expand_bounds.map_or(resolved, |max| {
                 resolve_popover_rect(popover, anchor_trigger_rect, max)
@@ -117,6 +129,13 @@ pub(crate) fn reconcile_popover(
         }
 
         let prev_constraint_avail = overlay_state.constraint_avail.replace((bounds.w, bounds.h));
+        let prev_local_host_bounds = if popover.scope == OverlayScope::RootPortal {
+            Some(overlay_state.reset_local_host_bounds())
+        } else if resolved.is_empty() {
+            Some(overlay_state.push_local_host_clip(resolved))
+        } else {
+            None
+        };
         let content_id = reconcile_element(
             &mut ReconcileCtx {
                 tree,
@@ -131,6 +150,9 @@ pub(crate) fn reconcile_popover(
                 rect: resolved,
             },
         );
+        if let Some(prev) = prev_local_host_bounds {
+            overlay_state.local_host_bounds = prev;
+        }
         overlay_state.constraint_avail = prev_constraint_avail;
         new_children.push(content_id);
         if matches!(popover.scope, OverlayScope::Local) {
@@ -149,18 +171,18 @@ pub(crate) fn reconcile_popover(
 
     let trigger_rect = tree.node(new_children[0]).rect;
     let mut popover_rect = trigger_rect;
-    if let Some(content_rect) = content_rect {
-        let x1 = trigger_rect.x.min(content_rect.x);
-        let y1 = trigger_rect.y.min(content_rect.y);
-        let x2 = (trigger_rect.x.saturating_add(trigger_rect.w as i16))
-            .max(content_rect.x.saturating_add(content_rect.w as i16));
-        let y2 = (trigger_rect.y.saturating_add(trigger_rect.h as i16))
-            .max(content_rect.y.saturating_add(content_rect.h as i16));
+    if let Some(content_rect) = content_rect.filter(|rect| !rect.is_empty()) {
+        let x1 = i32::from(trigger_rect.x).min(i32::from(content_rect.x));
+        let y1 = i32::from(trigger_rect.y).min(i32::from(content_rect.y));
+        let x2 = (i32::from(trigger_rect.x) + i32::from(trigger_rect.w))
+            .max(i32::from(content_rect.x) + i32::from(content_rect.w));
+        let y2 = (i32::from(trigger_rect.y) + i32::from(trigger_rect.h))
+            .max(i32::from(content_rect.y) + i32::from(content_rect.h));
         popover_rect = Rect {
-            x: x1,
-            y: y1,
-            w: (x2.saturating_sub(x1)) as u16,
-            h: (y2.saturating_sub(y1)) as u16,
+            x: x1.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            y: y1.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            w: (x2 - x1).clamp(0, i32::from(u16::MAX)) as u16,
+            h: (y2 - y1).clamp(0, i32::from(u16::MAX)) as u16,
         };
     }
 

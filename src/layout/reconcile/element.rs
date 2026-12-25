@@ -421,6 +421,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
             };
 
             let inner = rect.inner(vs.props.border, vs.props.padding);
+            let prev_local_host_bounds = ctx.overlay_state.push_local_host_clip(inner);
             let new_children = reconcile_vstack(
                 ctx,
                 VStackReconcile {
@@ -430,6 +431,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
                     bounds: inner,
                 },
             );
+            ctx.overlay_state.local_host_bounds = prev_local_host_bounds;
 
             let node = ctx.tree.node_mut(id);
             node.children = new_children;
@@ -463,6 +465,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
             };
 
             let inner = rect.inner(hs.props.border, hs.props.padding);
+            let prev_local_host_bounds = ctx.overlay_state.push_local_host_clip(inner);
             let new_children = reconcile_hstack(
                 ctx,
                 HStackReconcile {
@@ -472,6 +475,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
                     bounds: inner,
                 },
             );
+            ctx.overlay_state.local_host_bounds = prev_local_host_bounds;
 
             let node = ctx.tree.node_mut(id);
             node.children = new_children;
@@ -493,6 +497,9 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
                 std::mem::take(&mut node.children)
             };
 
+            let prev_local_host_bounds = ctx
+                .overlay_state
+                .push_local_host_clip(rect.inner(grid.props.border, grid.props.padding));
             let new_children = reconcile_grid(
                 ctx,
                 GridReconcile {
@@ -502,6 +509,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
                     bounds: rect,
                 },
             );
+            ctx.overlay_state.local_host_bounds = prev_local_host_bounds;
 
             let node = ctx.tree.node_mut(id);
             node.children = new_children;

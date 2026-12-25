@@ -50,10 +50,10 @@ fn containing_scope(tree: &NodeTree, id: NodeId) -> Option<NodeId> {
 /// back out of.
 pub(crate) fn traversal_focusables(tree: &NodeTree, focused: Option<NodeId>) -> Vec<NodeId> {
     if let Some(scope) = focused.and_then(|id| containing_scope(tree, id)) {
-        return tree.focusables_in_subtree(scope);
+        return tree.focusables_in_subtree_for(scope, focused);
     }
 
-    let ring = tree.focusables();
+    let ring = tree.focusables_for(focused);
     if !ring.is_empty() {
         return ring;
     }
@@ -62,7 +62,7 @@ pub(crate) fn traversal_focusables(tree: &NodeTree, focused: Option<NodeId>) -> 
     // app is one pane). Containment has nothing to contain focus *relative to* yet,
     // so descend into panes rather than leaving Tab dead. Once focus lands inside,
     // the branch above takes over and that pane's ring applies.
-    tree.focusables_unrestricted()
+    tree.focusables_unrestricted_for(focused)
 }
 
 pub(crate) fn restore_focus(

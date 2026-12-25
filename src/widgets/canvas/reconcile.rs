@@ -89,6 +89,7 @@ pub(crate) fn reconcile_canvas(ctx: &mut ReconcileCtx<'_>, args: CanvasReconcile
         new_children.push(entry.id);
     }
 
+    let prev_local_host_bounds = ctx.overlay_state.push_local_host_clip(rect);
     for (item, reuse_id) in canvas.items.iter().zip(plan.iter().copied()) {
         let child_id = reconcile_element(
             ctx,
@@ -104,6 +105,7 @@ pub(crate) fn reconcile_canvas(ctx: &mut ReconcileCtx<'_>, args: CanvasReconcile
         }
         new_children.push(child_id);
     }
+    ctx.overlay_state.local_host_bounds = prev_local_host_bounds;
     exit_retention::store_retained(ctx.tree, id, retained);
 
     let node = ctx.tree.node_mut(id);

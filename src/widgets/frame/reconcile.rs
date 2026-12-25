@@ -128,6 +128,21 @@ pub(crate) fn reconcile_frame(
     let geometry = compute_frame_geometry(&frame.props, rect, join_overlap, has_parent);
     let content = geometry.content_rect;
     let header_rect = geometry.header_rect;
+    let mut frame_clip = content;
+    if let Some(header) = header_rect {
+        let x1 = frame_clip.x.min(header.x);
+        let y1 = frame_clip.y.min(header.y);
+        let x2 = (frame_clip.x.saturating_add(frame_clip.w as i16))
+            .max(header.x.saturating_add(header.w as i16));
+        let y2 = (frame_clip.y.saturating_add(frame_clip.h as i16))
+            .max(header.y.saturating_add(header.h as i16));
+        frame_clip = Rect {
+            x: x1,
+            y: y1,
+            w: x2.saturating_sub(x1).max(0) as u16,
+            h: y2.saturating_sub(y1).max(0) as u16,
+        };
+    }
 
     let reuse_header = frame.header.as_deref().and_then(|header| {
         old_children
@@ -145,6 +160,7 @@ pub(crate) fn reconcile_frame(
     new_children.clear();
 
     if let (Some(header), Some(rect)) = (frame.header.as_deref(), header_rect) {
+        let prev_local_host_bounds = overlay_state.push_local_host_clip(frame_clip);
         let header_id = reconcile_element(
             &mut ReconcileCtx {
                 tree,
@@ -159,6 +175,7 @@ pub(crate) fn reconcile_frame(
                 rect,
             },
         );
+        overlay_state.local_host_bounds = prev_local_host_bounds;
         new_children.push(header_id);
     }
 
@@ -193,6 +210,7 @@ pub(crate) fn reconcile_frame(
         let prev_constraint_avail = overlay_state
             .constraint_avail
             .replace((content.w, content.h));
+        let prev_local_host_bounds = overlay_state.push_local_host_clip(frame_clip);
         let child_id = reconcile_element(
             &mut ReconcileCtx {
                 tree,
@@ -207,6 +225,7 @@ pub(crate) fn reconcile_frame(
                 rect: child_rect,
             },
         );
+        overlay_state.local_host_bounds = prev_local_host_bounds;
         overlay_state.constraint_avail = prev_constraint_avail;
         new_children.push(child_id);
     }

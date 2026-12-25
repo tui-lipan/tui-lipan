@@ -2,6 +2,67 @@ use crate::layout::measure::min_size_constrained;
 use crate::style::Rect;
 
 pub fn resolve_popover_rect(popover: &super::Popover, trigger: Rect, bounds: Rect) -> Rect {
+    resolve_popover_rect_inner(popover, trigger, bounds, false)
+}
+
+/// Resolve the content rectangle for an `OverlayScope::Local` popover against its enclosing
+/// local host.
+///
+/// The content stays mounted whenever `open` is true:
+/// - If the host is empty, returns an empty rectangle (no paint, no hits).
+/// - If a trigger-anchored popover's trigger lies outside the host, places the content relative
+///   to the trigger without flipping or clamping so it scrolls away clipped by the host.
+/// - For root-trigger popovers (`!allow_cover_trigger`), shrinks horizontal placements into
+///   non-zero side space beside the trigger and returns an empty rectangle rather than clamping
+///   over the trigger's entire visible area where the unclamped placement did not overlap it.
+pub fn resolve_local_popover_rect(popover: &super::Popover, trigger: Rect, bounds: Rect) -> Rect {
+    if bounds.is_empty() {
+        return Rect {
+            x: bounds.x,
+            y: bounds.y,
+            w: 0,
+            h: 0,
+        };
+    }
+    resolve_popover_rect_inner(popover, trigger, bounds, true)
+}
+
+fn trigger_in_host(trigger: Rect, bounds: Rect) -> bool {
+    if bounds.is_empty() {
+        return false;
+    }
+    if !trigger.is_empty() {
+        return !trigger.intersection(&bounds).is_empty();
+    }
+    // A zero-width or zero-height trigger (e.g. a Spacer or caret anchor_area)
+    // counts as a point or segment inside the host.
+    let bx1 = i32::from(bounds.x);
+    let by1 = i32::from(bounds.y);
+    let bx2 = bx1 + i32::from(bounds.w);
+    let by2 = by1 + i32::from(bounds.h);
+    let tx1 = i32::from(trigger.x);
+    let ty1 = i32::from(trigger.y);
+    let tx2 = tx1 + i32::from(trigger.w);
+    let ty2 = ty1 + i32::from(trigger.h);
+    let x_in = if trigger.w == 0 {
+        tx1 >= bx1 && tx1 <= bx2
+    } else {
+        tx1 < bx2 && tx2 > bx1
+    };
+    let y_in = if trigger.h == 0 {
+        ty1 >= by1 && ty1 <= by2
+    } else {
+        ty1 < by2 && ty2 > by1
+    };
+    x_in && y_in
+}
+
+fn resolve_popover_rect_inner(
+    popover: &super::Popover,
+    trigger: Rect,
+    bounds: Rect,
+    local_host: bool,
+) -> Rect {
     let trigger = match (popover.anchor, popover.anchor_area) {
         (Some((x, y)), _) => Rect {
             x: x as i16,
@@ -28,6 +89,21 @@ pub fn resolve_popover_rect(popover: &super::Popover, trigger: Rect, bounds: Rec
     let mut placement = popover.placement;
     let mut offset_x = popover.offset.x as i32;
     let mut offset_y = popover.offset.y as i32;
+
+    // Trigger scrolled out of the local host: place relative to the trigger without flipping
+    // or clamping so the content stays mounted and scrolls away clipped by the host.
+    if local_host && popover.anchor.is_none() && !trigger_in_host(trigger, bounds) {
+        let pos = popover_position_for_placement(placement, trigger, width, height);
+        let x = pos.0 + offset_x;
+        let y = pos.1 + offset_y;
+        return Rect {
+            x: x.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+            y: y.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+            w: width,
+            h: height,
+        };
+    }
+
     let bounds_left = bounds.x as i32;
     let bounds_top = bounds.y as i32;
     let bounds_right = bounds.x as i32 + bounds.w as i32;
@@ -44,12 +120,23 @@ pub fn resolve_popover_rect(popover: &super::Popover, trigger: Rect, bounds: Rec
         let y2 = y + height as i32;
         let trigger_top = trigger.y as i32;
         let trigger_bottom = trigger.y as i32 + trigger.h as i32;
-        let above_space = trigger_top.saturating_sub(bounds_top);
-        let below_space = bounds_bottom.saturating_sub(trigger_bottom);
         let trigger_left = trigger.x as i32;
         let trigger_right = trigger.x as i32 + trigger.w as i32;
-        let left_space = trigger_left.saturating_sub(bounds_left);
-        let right_space = bounds_right.saturating_sub(trigger_right);
+        let (above_space, below_space, left_space, right_space) = if local_host {
+            (
+                trigger_top.saturating_sub(bounds_top).max(0),
+                bounds_bottom.saturating_sub(trigger_bottom).max(0),
+                trigger_left.saturating_sub(bounds_left).max(0),
+                bounds_right.saturating_sub(trigger_right).max(0),
+            )
+        } else {
+            (
+                trigger_top.saturating_sub(bounds_top),
+                bounds_bottom.saturating_sub(trigger_bottom),
+                trigger_left.saturating_sub(bounds_left),
+                bounds_right.saturating_sub(trigger_right),
+            )
+        };
         // A flip carries the gap to the other side, so both sides lose the same amount to it and
         // comparing the raw space on each side decides which one fits more. Horizontal flips keep
         // flipping on a tie, as they always did; only a clearly smaller side is refused.
@@ -97,21 +184,48 @@ pub fn resolve_popover_rect(popover: &super::Popover, trigger: Rect, bounds: Rec
     // slides over the point instead of shrinking into the space on one side of it.
     let slides_over_anchor = popover.anchor.is_some() && popover.clamp;
     if !slides_over_anchor
-        && let Some(available_height) = vertical_space_for_placement(placement, trigger, bounds)
-            // Keep the requested gap by shrinking the content, but never below one row.
-            .map(|space| {
-                space
-                    .saturating_sub(vertical_gap(placement, offset_y))
-                    .max(space.min(1))
-            })
+        && let Some(available_height) =
+            vertical_space_for_placement(placement, trigger, bounds, local_host)
+                // Keep the requested gap by shrinking the content, but never below one row.
+                .map(|space| {
+                    space
+                        .saturating_sub(vertical_gap(placement, offset_y))
+                        .max(space.min(1))
+                })
         && available_height < height
     {
         (width, height) = resolve_popover_size(popover, trigger, max_width, available_height);
         pos = popover_position_for_placement(placement, trigger, width, height);
     }
 
+    // In local scope, root-trigger horizontal placements shrink into the space beside the
+    // trigger instead of clamping over it. Submenus (`allow_cover_trigger`) keep their usable
+    // width and slide over their parent menu, just as they do in RootPortal.
+    if local_host
+        && !popover.allow_cover_trigger
+        && !slides_over_anchor
+        && let Some(available_width) = horizontal_space_for_placement(placement, trigger, bounds)
+            .map(|space| {
+                space
+                    .saturating_sub(horizontal_gap(placement, offset_x))
+                    .max(space.min(1))
+            })
+        && available_width > 0
+        && available_width < width
+    {
+        let capped_max_w = max_width.min(available_width);
+        (width, height) = resolve_popover_size(popover, trigger, capped_max_w, bounds.h);
+        pos = popover_position_for_placement(placement, trigger, width, height);
+    }
+
     let mut x = pos.0 + offset_x;
     let mut y = pos.1 + offset_y;
+    let unclamped_rect = Rect {
+        x: x.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+        y: y.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+        w: width,
+        h: height,
+    };
 
     if popover.clamp {
         let max_x = (bounds_right - width as i32).max(bounds_left);
@@ -120,12 +234,41 @@ pub fn resolve_popover_rect(popover: &super::Popover, trigger: Rect, bounds: Rec
         y = y.max(bounds_top).min(max_y);
     }
 
-    Rect {
-        x: x as i16,
-        y: y as i16,
+    let resolved = Rect {
+        x: x.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+        y: y.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
         w: width,
         h: height,
+    };
+
+    if local_host {
+        if resolved.is_empty() {
+            return Rect {
+                x: bounds.x,
+                y: bounds.y,
+                w: 0,
+                h: 0,
+            };
+        }
+        // Clamping to a tight local host must never cover a root trigger's entire visible
+        // area where the unclamped placement did not overlap it. Keep it mounted with an
+        // empty rect so state and focus survive with no paint and no hits.
+        if !popover.allow_cover_trigger
+            && popover.anchor.is_none()
+            && unclamped_rect.intersection(&trigger).is_empty()
+            && !resolved.intersection(&trigger).is_empty()
+            && resolved.intersection(&trigger) == trigger.intersection(&bounds)
+        {
+            return Rect {
+                x: bounds.x,
+                y: bounds.y,
+                w: 0,
+                h: 0,
+            };
+        }
     }
+
+    resolved
 }
 
 fn resolve_popover_size(
@@ -149,6 +292,7 @@ fn vertical_space_for_placement(
     placement: super::PopoverPlacement,
     trigger: Rect,
     bounds: Rect,
+    floor_zero: bool,
 ) -> Option<u16> {
     let bounds_top = bounds.y as i32;
     let bounds_bottom = bounds.y as i32 + bounds.h as i32;
@@ -158,11 +302,48 @@ fn vertical_space_for_placement(
     match placement {
         super::PopoverPlacement::AboveStart
         | super::PopoverPlacement::AboveCenter
-        | super::PopoverPlacement::AboveEnd => Some(trigger_top.saturating_sub(bounds_top) as u16),
+        | super::PopoverPlacement::AboveEnd => {
+            let diff = trigger_top.saturating_sub(bounds_top);
+            Some(if floor_zero {
+                diff.max(0) as u16
+            } else {
+                diff as u16
+            })
+        }
         super::PopoverPlacement::BelowStart
         | super::PopoverPlacement::BelowCenter
         | super::PopoverPlacement::BelowEnd => {
-            Some(bounds_bottom.saturating_sub(trigger_bottom) as u16)
+            let diff = bounds_bottom.saturating_sub(trigger_bottom);
+            Some(if floor_zero {
+                diff.max(0) as u16
+            } else {
+                diff as u16
+            })
+        }
+        _ => None,
+    }
+}
+
+fn horizontal_space_for_placement(
+    placement: super::PopoverPlacement,
+    trigger: Rect,
+    bounds: Rect,
+) -> Option<u16> {
+    let bounds_left = bounds.x as i32;
+    let bounds_right = bounds.x as i32 + bounds.w as i32;
+    let trigger_left = trigger.x as i32;
+    let trigger_right = trigger.x as i32 + trigger.w as i32;
+
+    match placement {
+        super::PopoverPlacement::LeftStart
+        | super::PopoverPlacement::LeftCenter
+        | super::PopoverPlacement::LeftEnd => {
+            Some(trigger_left.saturating_sub(bounds_left).max(0) as u16)
+        }
+        super::PopoverPlacement::RightStart
+        | super::PopoverPlacement::RightCenter
+        | super::PopoverPlacement::RightEnd => {
+            Some(bounds_right.saturating_sub(trigger_right).max(0) as u16)
         }
         _ => None,
     }
@@ -178,6 +359,21 @@ fn vertical_gap(placement: super::PopoverPlacement, offset_y: i32) -> u16 {
         super::PopoverPlacement::BelowStart
         | super::PopoverPlacement::BelowCenter
         | super::PopoverPlacement::BelowEnd => offset_y,
+        _ => 0,
+    };
+    u16::try_from(away.max(0)).unwrap_or(u16::MAX)
+}
+
+/// Columns an offset puts between a horizontal placement and its trigger; an offset toward the
+/// trigger reserves nothing.
+fn horizontal_gap(placement: super::PopoverPlacement, offset_x: i32) -> u16 {
+    let away = match placement {
+        super::PopoverPlacement::LeftStart
+        | super::PopoverPlacement::LeftCenter
+        | super::PopoverPlacement::LeftEnd => -offset_x,
+        super::PopoverPlacement::RightStart
+        | super::PopoverPlacement::RightCenter
+        | super::PopoverPlacement::RightEnd => offset_x,
         _ => 0,
     };
     u16::try_from(away.max(0)).unwrap_or(u16::MAX)
@@ -729,5 +925,165 @@ mod tests {
 
         assert_eq!(rect.y, 3);
         assert_eq!(rect.h, 5);
+    }
+
+    #[test]
+    fn root_portal_overhanging_triggers_match_main_placement() {
+        // Expected rects taken directly from da5b3b71's resolve_popover_rect.
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 30,
+            h: 10,
+        };
+        let cases: &[(&str, Rect, PopoverPlacement, bool, Rect)] = &[
+            (
+                "overhang top+bottom BelowStart flip",
+                Rect {
+                    x: 0,
+                    y: -3,
+                    w: 30,
+                    h: 40,
+                },
+                PopoverPlacement::BelowStart,
+                true,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+            (
+                "overhang bottom BelowStart no-flip",
+                Rect {
+                    x: 2,
+                    y: 8,
+                    w: 6,
+                    h: 6,
+                },
+                PopoverPlacement::BelowStart,
+                false,
+                Rect {
+                    x: 2,
+                    y: 7,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+            (
+                "overhang top AboveStart no-flip",
+                Rect {
+                    x: 2,
+                    y: -4,
+                    w: 6,
+                    h: 6,
+                },
+                PopoverPlacement::AboveStart,
+                false,
+                Rect {
+                    x: 2,
+                    y: 0,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+            (
+                "overhang left LeftStart flip",
+                Rect {
+                    x: -4,
+                    y: 2,
+                    w: 6,
+                    h: 1,
+                },
+                PopoverPlacement::LeftStart,
+                true,
+                Rect {
+                    x: 2,
+                    y: 2,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+            (
+                "overhang left LeftStart no-flip",
+                Rect {
+                    x: -4,
+                    y: 2,
+                    w: 6,
+                    h: 1,
+                },
+                PopoverPlacement::LeftStart,
+                false,
+                Rect {
+                    x: 0,
+                    y: 2,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+            (
+                "overhang right RightStart flip",
+                Rect {
+                    x: 28,
+                    y: 2,
+                    w: 6,
+                    h: 1,
+                },
+                PopoverPlacement::RightStart,
+                true,
+                Rect {
+                    x: 21,
+                    y: 2,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+            (
+                "overhang right RightStart no-flip",
+                Rect {
+                    x: 28,
+                    y: 2,
+                    w: 6,
+                    h: 1,
+                },
+                PopoverPlacement::RightStart,
+                false,
+                Rect {
+                    x: 23,
+                    y: 2,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+            (
+                "overhang left+right RightStart flip",
+                Rect {
+                    x: -5,
+                    y: 2,
+                    w: 40,
+                    h: 1,
+                },
+                PopoverPlacement::RightStart,
+                true,
+                Rect {
+                    x: 0,
+                    y: 2,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+        ];
+
+        for &(label, trigger, placement, auto_flip, expected) in cases {
+            let pop = Popover::new()
+                .content(Text::new("Popup01\nPopup02\nPopup03"))
+                .min_trigger_width(false)
+                .placement(placement)
+                .auto_flip(auto_flip)
+                .clamp(true);
+            let actual = resolve_popover_rect(&pop, trigger, bounds);
+            assert_eq!(actual, expected, "RootPortal case {label:?}");
+        }
     }
 }

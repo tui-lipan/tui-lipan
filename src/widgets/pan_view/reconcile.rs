@@ -114,6 +114,7 @@ pub(crate) fn reconcile_pan_view(ctx: &mut ReconcileCtx<'_>, args: PanViewReconc
             w: child_size.0,
             h: child_size.1,
         };
+        let prev_local_host_bounds = ctx.overlay_state.push_local_host_clip(rect);
         let child_id = reconcile_element(
             ctx,
             ElementReconcile {
@@ -123,6 +124,7 @@ pub(crate) fn reconcile_pan_view(ctx: &mut ReconcileCtx<'_>, args: PanViewReconc
                 rect: child_rect,
             },
         );
+        ctx.overlay_state.local_host_bounds = prev_local_host_bounds;
         ctx.tree.node_mut(id).children = vec![child_id];
     }
 

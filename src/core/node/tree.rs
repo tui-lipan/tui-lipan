@@ -1782,12 +1782,21 @@ impl NodeTree {
     /// the ring it defines: a pane's boundary node belongs to the *enclosing*
     /// ring, and including it here would let inside-the-pane cycling land on the
     /// boundary and leak out of the trap on the next step.
+    #[cfg(test)]
     pub(crate) fn focusables_in_subtree(&self, root: NodeId) -> Vec<NodeId> {
+        self.focusables_in_subtree_for(root, None)
+    }
+
+    pub(crate) fn focusables_in_subtree_for(
+        &self,
+        root: NodeId,
+        focused: Option<NodeId>,
+    ) -> Vec<NodeId> {
         if !self.is_valid(root) {
             return Vec::new();
         }
         let mut out = Vec::new();
-        self.collect_focusables(root, &mut out, CollectRoot::Yes, ScopeMode::Opaque);
+        self.collect_focusables(root, &mut out, CollectRoot::Yes, ScopeMode::Opaque, focused);
         out
     }
 
@@ -1797,12 +1806,22 @@ impl NodeTree {
     /// The overlay-side counterpart of [`Self::focusables_unrestricted`]: used
     /// as the safety valve when a capturing overlay's opaque ring is empty
     /// because every tab stop in it lives inside a pane.
-    pub(crate) fn focusables_in_subtree_unrestricted(&self, root: NodeId) -> Vec<NodeId> {
+    pub(crate) fn focusables_in_subtree_unrestricted_for(
+        &self,
+        root: NodeId,
+        focused: Option<NodeId>,
+    ) -> Vec<NodeId> {
         if !self.is_valid(root) {
             return Vec::new();
         }
         let mut out = Vec::new();
-        self.collect_focusables(root, &mut out, CollectRoot::Yes, ScopeMode::Transparent);
+        self.collect_focusables(
+            root,
+            &mut out,
+            CollectRoot::Yes,
+            ScopeMode::Transparent,
+            focused,
+        );
         out
     }
 
@@ -1823,8 +1842,32 @@ impl NodeTree {
             return Vec::new();
         }
         let mut out = Vec::new();
-        self.collect_focusables(self.root, &mut out, CollectRoot::Yes, ScopeMode::Opaque);
+        self.collect_focusables(
+            self.root,
+            &mut out,
+            CollectRoot::Yes,
+            ScopeMode::Opaque,
+            None,
+        );
         *self.cached_focusables.borrow_mut() = Some(out.clone());
+        out
+    }
+
+    pub(crate) fn focusables_for(&self, focused: Option<NodeId>) -> Vec<NodeId> {
+        if !self.is_inside_empty_local_popover_content(focused) {
+            return self.focusables();
+        }
+        if !self.is_valid(self.root) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        self.collect_focusables(
+            self.root,
+            &mut out,
+            CollectRoot::Yes,
+            ScopeMode::Opaque,
+            focused,
+        );
         out
     }
 
@@ -1834,6 +1877,10 @@ impl NodeTree {
     /// and stepping Tab when nothing is focused yet and [`Self::focusables`] is
     /// empty because every tab stop lives inside a pane.
     pub(crate) fn focusables_unrestricted(&self) -> Vec<NodeId> {
+        self.focusables_unrestricted_for(None)
+    }
+
+    pub(crate) fn focusables_unrestricted_for(&self, focused: Option<NodeId>) -> Vec<NodeId> {
         if !self.is_valid(self.root) {
             return Vec::new();
         }
@@ -1843,8 +1890,29 @@ impl NodeTree {
             &mut out,
             CollectRoot::Yes,
             ScopeMode::Transparent,
+            focused,
         );
         out
+    }
+
+    fn is_inside_empty_local_popover_content(&self, focused: Option<NodeId>) -> bool {
+        let Some(mut child) = focused.filter(|&id| self.is_valid(id)) else {
+            return false;
+        };
+        while let Some(parent) = self.node(child).parent {
+            if !self.is_valid(parent) {
+                break;
+            }
+            if let NodeKind::Popover(popover) = &self.node(parent).kind
+                && popover.scope == crate::overlay::OverlayScope::Local
+                && *popover.content == child
+                && self.node(child).rect.is_empty()
+            {
+                return true;
+            }
+            child = parent;
+        }
+        false
     }
 
     fn collect_focusables(
@@ -1853,6 +1921,7 @@ impl NodeTree {
         out: &mut Vec<NodeId>,
         root: CollectRoot,
         mode: ScopeMode,
+        focused: Option<NodeId>,
     ) {
         let node = self.node(id);
         if node.inert
@@ -1875,9 +1944,23 @@ impl NodeTree {
         if !(root == CollectRoot::Yes && is_contain) && node.is_tab_stop() {
             out.push(id);
         }
+        let skip_hidden_local_content = match &node.kind {
+            NodeKind::Popover(popover)
+                if popover.scope == crate::overlay::OverlayScope::Local
+                    && self.is_valid(*popover.content)
+                    && self.node(*popover.content).rect.is_empty()
+                    && !focused.is_some_and(|f| self.is_descendant(*popover.content, f)) =>
+            {
+                Some(*popover.content)
+            }
+            _ => None,
+        };
         for &child in &node.children {
+            if Some(child) == skip_hidden_local_content {
+                continue;
+            }
             if self.is_valid(child) {
-                self.collect_focusables(child, out, CollectRoot::No, mode);
+                self.collect_focusables(child, out, CollectRoot::No, mode, focused);
             }
         }
     }
