@@ -581,6 +581,32 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
             });
             send_key(&mut app, KeyCode::Char('v'));
         }
+
+        if matches!(
+            meta.id,
+            catalog::WidgetId::Popover
+                | catalog::WidgetId::Flowchart
+                | catalog::WidgetId::Chart
+                | catalog::WidgetId::Divider
+                | catalog::WidgetId::Splitter
+                | catalog::WidgetId::DatePicker
+        ) {
+            send_key(&mut app, KeyCode::Char('v'));
+            send_key(&mut app, KeyCode::Char('c'));
+            let toggled = app.capture_frame();
+            cases.push(Case {
+                name: format!("catalog_{}_toggled", meta.name.to_lowercase()),
+                w: stage_rect.w,
+                h: stage_rect.h,
+                code: copied
+                    .borrow()
+                    .last()
+                    .cloned()
+                    .expect("copied toggled code"),
+                expected_cells: extract_stage_cells(&toggled, stage_rect),
+            });
+            send_key(&mut app, KeyCode::Char('r'));
+        }
     }
 
     // Use the starter's default features so copied expressions work in a
@@ -634,6 +660,7 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
                      Rect {{ x: 0, y: 0, w: {w}, h: {h} }},\n\
                  );\n\
                  backend.render();\n\
+                 let _ = backend.pump();\n\
                  let actual = dump_cells(&backend.capture_frame());\n\
                  let expected = {expected:?};\n\
                  if actual != expected {{\n\
@@ -1063,4 +1090,187 @@ fn interactive_file_tree_tree_and_search_palette_reset_stay_in_sync() {
         .cloned()
         .expect("copied search palette");
     assert!(!palette_code.contains(".initial_query("), "{palette_code}");
+}
+
+#[test]
+fn added_widgets_render_at_80x24_stay_bounded_and_escape_focus() {
+    const ADDED: &[&str] = &[
+        "ComboBox",
+        "NumberInput",
+        "DatePicker",
+        "DateRangePicker",
+        "TimePicker",
+        "Form",
+        "HexArea",
+        "Hyperlink",
+        "Spinner",
+        "Divider",
+        "Splitter",
+        "Chart",
+        "Heatmap",
+        "LogView",
+        "Popover",
+        "DraggableTabBar",
+        "Flowchart",
+    ];
+
+    let mut app = TestBackend::new(Playground::new());
+    for (w, h) in [(48, 20), (80, 24)] {
+        app.set_viewport(Rect { x: 0, y: 0, w, h });
+        for name in ADDED {
+            app.state_mut().index = CATALOG
+                .iter()
+                .position(|widget| widget.name == *name)
+                .expect(name);
+            app.state_mut().theme_idx = 0;
+            app.state_mut().preview_size = PreviewSize::Auto;
+            app.render();
+            let _ = app.pump();
+            let bounds = app
+                .rect_of_key(&Key::from("preview-stage"))
+                .unwrap_or_default();
+            let frame = app.capture_frame().plain_text();
+            assert!(bounds.h >= 5, "{w}×{h} {name} {bounds:?}\n{frame}");
+            let prefix = format!("{name}::");
+            assert!(frame.contains(&prefix), "{w}×{h} {name}\n{frame}");
+        }
+    }
+
+    // Popover stays bounded in OverlayScope::Local without stealing focus,
+    // and ComboBox stays closed by default without stealing focus.
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        test_app(clipboard),
+        Playground::new(),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 34,
+        },
+    );
+    app.render();
+    send_key(&mut app, KeyCode::Char('s'));
+    send_key(&mut app, KeyCode::Char('s'));
+
+    for (query, expected_code, expected_text) in [
+        ("Popover", "OverlayScope::Local", "Inspect metrics"),
+        ("ComboBox", "ComboBox::new()", "Rust"),
+    ] {
+        send_key(&mut app, KeyCode::Char('f'));
+        type_text(&mut app, query);
+        send_key(&mut app, KeyCode::Enter);
+        assert!(
+            app.has_focus_within_key("widget-list"),
+            "{query} stole focus from widget-list"
+        );
+        assert!(
+            !app.has_focus_within_key("preview-stage"),
+            "{query} stole focus into preview-stage"
+        );
+        let stage = app
+            .rect_of_key(&Key::from("preview-stage"))
+            .expect("preview-stage rect");
+        assert_eq!((stage.w, stage.h), (40, 8));
+        let text = extract_stage_text(&app.capture_frame(), stage);
+        assert!(text.contains(expected_text), "{query} preview:\n{text}");
+        send_key(&mut app, KeyCode::Char('c'));
+        let payload = copied.borrow().last().cloned().expect("copied code");
+        assert!(payload.contains(expected_code), "{query} code:\n{payload}");
+    }
+
+    // Focusing into an interactive preview input and pressing Esc returns focus
+    // to widget-list rather than quitting the playground.
+    for name in [
+        "ComboBox",
+        "NumberInput",
+        "DatePicker",
+        "DateRangePicker",
+        "TimePicker",
+        "Form",
+        "HexArea",
+        "LogView",
+        "Popover",
+    ] {
+        send_key(&mut app, KeyCode::Char('f'));
+        type_text(&mut app, name);
+        send_key(&mut app, KeyCode::Enter);
+        // Tab from widget-list enters preview-stage.
+        send_key(&mut app, KeyCode::Tab);
+        assert!(
+            app.has_focus_within_key("preview-stage"),
+            "{name} should receive focus inside preview-stage"
+        );
+        send_key(&mut app, KeyCode::Esc);
+        assert!(
+            app.has_focus_within_key("widget-list"),
+            "Esc should return focus from {name} to widget-list"
+        );
+    }
+}
+
+#[test]
+fn emitted_code_skips_defaults_and_previews_are_deterministic() {
+    // Spinner omits default style (Dots) and gap (1), and advancing virtual time
+    // does not change its deterministic frame.
+    let spinner = WidgetConfig::default_for(catalog::WidgetId::Spinner);
+    let spinner_code = spinner.emit_widget_code();
+    assert!(!spinner_code.contains(".spinner_style("), "{spinner_code}");
+    assert!(!spinner_code.contains(".gap("), "{spinner_code}");
+
+    // NumberInput omits step when set to default 1.0, and omits false bools.
+    let mut num = WidgetConfig::default_for(catalog::WidgetId::NumberInput);
+    num.cycle_choice("step", -1);
+    let num_code = num.emit_widget_code();
+    assert!(!num_code.contains(".step("), "{num_code}");
+    assert!(!num_code.contains(".required("), "{num_code}");
+    assert!(!num_code.contains(".disabled("), "{num_code}");
+
+    // DatePicker omits Sunday week_start, false outside_days, and false border.
+    let dp = WidgetConfig::default_for(catalog::WidgetId::DatePicker);
+    let dp_code = dp.emit_widget_code();
+    assert!(!dp_code.contains(".week_start("), "{dp_code}");
+    assert!(!dp_code.contains(".show_outside_days("), "{dp_code}");
+    assert!(!dp_code.contains(".border("), "{dp_code}");
+
+    // Chart omits Line mode, true show_grid/show_legend, and false border.
+    let mut chart = WidgetConfig::default_for(catalog::WidgetId::Chart);
+    chart.cycle_choice("mode", -1);
+    let chart_code = chart.emit_widget_code();
+    assert!(!chart_code.contains(".mode("), "{chart_code}");
+    assert!(!chart_code.contains(".show_grid("), "{chart_code}");
+    assert!(!chart_code.contains(".show_legend("), "{chart_code}");
+    assert!(!chart_code.contains(".border("), "{chart_code}");
+
+    // HexArea omits default bytes_per_row(16), show_ascii(true), uppercase_hex(true).
+    let mut hex = WidgetConfig::default_for(catalog::WidgetId::HexArea);
+    hex.cycle_choice("bytes_per_row", 1);
+    let hex_code = hex.emit_widget_code();
+    assert!(!hex_code.contains(".bytes_per_row("), "{hex_code}");
+    assert!(!hex_code.contains(".show_ascii("), "{hex_code}");
+    assert!(!hex_code.contains(".uppercase_hex("), "{hex_code}");
+
+    // Deterministic rendering across time advances for Spinner and date/time pickers.
+    for name in ["Spinner", "DatePicker", "DateRangePicker", "TimePicker"] {
+        let mut app = TestBackend::new_with_viewport(
+            Playground::new(),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 34,
+            },
+        );
+        app.state_mut().index = CATALOG
+            .iter()
+            .position(|widget| widget.name == name)
+            .expect(name);
+        app.render();
+        let before = app.capture_frame().plain_text();
+        app.advance(std::time::Duration::from_secs(5));
+        app.render();
+        let after = app.capture_frame().plain_text();
+        assert_eq!(before, after, "{name} drifted after virtual time advance");
+    }
 }

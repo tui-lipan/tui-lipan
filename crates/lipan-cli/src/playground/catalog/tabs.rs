@@ -140,3 +140,161 @@ impl WidgetDemo for TabsDemo {
         code
     }
 }
+
+// ---------------------------------------------------------------------------
+// DraggableTabBar
+// ---------------------------------------------------------------------------
+
+const DRAGGABLE_TAB_VARIANTS: &[(&str, &str, tui_lipan::DraggableTabBarVariant)] = &[
+    (
+        "Bordered",
+        "tui_lipan::DraggableTabBarVariant::Bordered",
+        tui_lipan::DraggableTabBarVariant::Bordered,
+    ),
+    (
+        "FrameLine",
+        "tui_lipan::DraggableTabBarVariant::FrameLine",
+        tui_lipan::DraggableTabBarVariant::FrameLine,
+    ),
+];
+
+const DRAGGABLE_TAB_VARIANT_LABELS: &[&str] = &["Bordered", "FrameLine"];
+
+pub(super) const DRAGGABLE_TAB_BAR: WidgetMeta = WidgetMeta {
+    id: WidgetId::DraggableTabBar,
+    name: "DraggableTabBar",
+    category: "Tabs",
+    summary: "Reorderable editor tab strip with close buttons and variants",
+    keywords: "draggable tab bar tabs editor close reorder strip frameline",
+    create: || Box::new(DraggableTabBarDemo::default()),
+};
+
+#[derive(Debug)]
+struct DraggableTabBarDemo {
+    selected: usize,
+    variant_idx: usize,
+    show_close_buttons: bool,
+    border: bool,
+}
+
+impl Default for DraggableTabBarDemo {
+    fn default() -> Self {
+        Self {
+            selected: 0,
+            variant_idx: 0,
+            show_close_buttons: true,
+            border: true,
+        }
+    }
+}
+
+impl WidgetDemo for DraggableTabBarDemo {
+    fn prop_specs(&self) -> Vec<PropSpec> {
+        vec![
+            PropSpec {
+                id: "selected",
+                label: "Selected tab",
+                control: PropControl::Range {
+                    value: self.selected as i32,
+                    min: 0,
+                    max: 2,
+                    step: 1,
+                },
+            },
+            PropSpec {
+                id: "variant",
+                label: "Variant",
+                control: PropControl::Choice {
+                    selected: self.variant_idx,
+                    options: DRAGGABLE_TAB_VARIANT_LABELS,
+                },
+            },
+            PropSpec {
+                id: "show_close_buttons",
+                label: "Close buttons",
+                control: PropControl::Bool(self.show_close_buttons),
+            },
+            PropSpec {
+                id: "border",
+                label: "Border",
+                control: PropControl::Bool(self.border),
+            },
+        ]
+    }
+
+    fn set_bool(&mut self, prop_id: &str, value: bool) {
+        match prop_id {
+            "show_close_buttons" => self.show_close_buttons = value,
+            "border" => self.border = value,
+            _ => {}
+        }
+    }
+
+    fn set_range(&mut self, prop_id: &str, value: i32) {
+        if prop_id == "selected" {
+            self.selected = value.clamp(0, 2) as usize;
+        }
+    }
+
+    fn cycle_choice(&mut self, prop_id: &str, delta: isize) {
+        if prop_id == "variant" {
+            cycle_index(&mut self.variant_idx, delta, DRAGGABLE_TAB_VARIANTS.len());
+        }
+    }
+
+    fn toggle_primary_variant(&mut self) {
+        self.cycle_choice("variant", 1);
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn build_widget_element(&self, hooks: &PreviewHooks) -> Element {
+        let mut bar = DraggableTabBar::new().tabs([
+            DraggableTab::new("main.rs").closeable(true),
+            DraggableTab::new("lib.rs").closeable(true),
+            DraggableTab::new("Cargo.toml").closeable(true),
+        ]);
+        if self.selected != 0 {
+            bar = bar.selected(self.selected);
+        }
+        if self.variant_idx != 0 {
+            bar = bar.variant(DRAGGABLE_TAB_VARIANTS[self.variant_idx].2);
+        }
+        if !self.show_close_buttons {
+            bar = bar.show_close_buttons(false);
+        }
+        if self.border {
+            bar = bar.border(true);
+        }
+        if let Some(cb) = hooks.on_range.clone() {
+            bar = bar.on_select(Callback::new(move |e: TabsEvent| {
+                cb.emit(("selected", e.index as i32));
+            }));
+        }
+        bar.into()
+    }
+
+    fn emit_widget_code(&self) -> String {
+        let mut code = String::from(
+            "DraggableTabBar::new()\n    .tabs([\n        DraggableTab::new(\"main.rs\").closeable(true),\n        DraggableTab::new(\"lib.rs\").closeable(true),\n        DraggableTab::new(\"Cargo.toml\").closeable(true),\n    ])",
+        );
+        if self.selected != 0 {
+            code.push_str(&format!("\n    .selected({})", self.selected));
+        }
+        if self.variant_idx != 0 {
+            code.push_str(&format!(
+                "\n    .variant({})",
+                DRAGGABLE_TAB_VARIANTS[self.variant_idx].1
+            ));
+        }
+        if !self.show_close_buttons {
+            code.push_str("\n    .show_close_buttons(false)");
+        }
+        if self.border {
+            code.push_str("\n    .border(true)");
+        }
+        code
+    }
+}

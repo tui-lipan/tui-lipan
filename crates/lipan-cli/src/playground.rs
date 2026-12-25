@@ -115,6 +115,7 @@ pub enum Message {
     TogglePrimaryVariant,
     Step(i32),
     PreviewClicked,
+    EscapePreview,
     ResetProps,
     #[cfg(test)]
     UseStarterCommands,
@@ -244,6 +245,9 @@ impl Component for Playground {
             Message::PreviewClicked => {
                 ctx.toast().push(Toast::new("Button clicked"));
             }
+            Message::EscapePreview => {
+                restore_demo_focus(ctx);
+            }
             Message::Step(delta) => {
                 ctx.state.active_config_mut().step_primary_value(delta);
                 ctx.state.copy_notice = None;
@@ -371,6 +375,7 @@ impl Component for Playground {
                 link.callback(|(id, path, expanded)| Message::SetPathExpanded(id, path, expanded)),
             ),
             on_button_click: Some(link.callback(|_| Message::PreviewClicked)),
+            on_escape_preview: Some(link.callback(|_| Message::EscapePreview)),
         };
         let preview_element = build_preview_element(ctx.state.active_config(), theme, &hooks);
 

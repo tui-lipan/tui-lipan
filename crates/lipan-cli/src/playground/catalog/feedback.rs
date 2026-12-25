@@ -628,3 +628,160 @@ impl WidgetDemo for PaginationBarDemo {
         format!("{{\n{body}\n}}")
     }
 }
+
+// ---------------------------------------------------------------------------
+// Spinner
+// ---------------------------------------------------------------------------
+
+const SPINNER_STYLES: &[(&str, &str, SpinnerStyle)] = &[
+    ("Dots", "SpinnerStyle::Dots", SpinnerStyle::Dots),
+    ("Line", "SpinnerStyle::Line", SpinnerStyle::Line),
+    ("Circle", "SpinnerStyle::Circle", SpinnerStyle::Circle),
+    ("Arc", "SpinnerStyle::Arc", SpinnerStyle::Arc),
+    ("Braille", "SpinnerStyle::Braille", SpinnerStyle::Braille),
+    ("Bar", "SpinnerStyle::Bar", SpinnerStyle::Bar),
+    (
+        "ThreeDotFade",
+        "SpinnerStyle::ThreeDotFade",
+        SpinnerStyle::ThreeDotFade,
+    ),
+    ("Claude", "SpinnerStyle::Claude", SpinnerStyle::Claude),
+];
+
+const SPINNER_STYLE_LABELS: &[&str] = &[
+    "Dots",
+    "Line",
+    "Circle",
+    "Arc",
+    "Braille",
+    "Bar",
+    "ThreeDotFade",
+    "Claude",
+];
+
+pub(super) const SPINNER: WidgetMeta = WidgetMeta {
+    id: WidgetId::Spinner,
+    name: "Spinner",
+    category: "Feedback",
+    summary: "Activity indicator with preset glyph styles and optional label",
+    keywords: "spinner loading busy activity progress dots braille indicator",
+    create: || Box::new(SpinnerDemo::default()),
+};
+
+#[derive(Debug)]
+struct SpinnerDemo {
+    frame: usize,
+    style_idx: usize,
+    label: String,
+    gap: u8,
+}
+
+impl Default for SpinnerDemo {
+    fn default() -> Self {
+        Self {
+            frame: 0,
+            style_idx: 0,
+            label: "Building workspace...".to_owned(),
+            gap: 1,
+        }
+    }
+}
+
+impl WidgetDemo for SpinnerDemo {
+    fn prop_specs(&self) -> Vec<PropSpec> {
+        vec![
+            PropSpec {
+                id: "frame",
+                label: "Frame",
+                control: PropControl::Range {
+                    value: self.frame as i32,
+                    min: 0,
+                    max: 9,
+                    step: 1,
+                },
+            },
+            PropSpec {
+                id: "style",
+                label: "Style",
+                control: PropControl::Choice {
+                    selected: self.style_idx,
+                    options: SPINNER_STYLE_LABELS,
+                },
+            },
+            PropSpec {
+                id: "label",
+                label: "Label",
+                control: PropControl::Text(self.label.clone()),
+            },
+            PropSpec {
+                id: "gap",
+                label: "Gap",
+                control: PropControl::Range {
+                    value: i32::from(self.gap),
+                    min: 0,
+                    max: 3,
+                    step: 1,
+                },
+            },
+        ]
+    }
+
+    fn set_range(&mut self, prop_id: &str, value: i32) {
+        match prop_id {
+            "frame" => self.frame = value.clamp(0, 9) as usize,
+            "gap" => self.gap = value.clamp(0, 3) as u8,
+            _ => {}
+        }
+    }
+
+    fn cycle_choice(&mut self, prop_id: &str, delta: isize) {
+        if prop_id == "style" {
+            cycle_index(&mut self.style_idx, delta, SPINNER_STYLES.len());
+        }
+    }
+
+    fn set_text(&mut self, prop_id: &str, value: String) {
+        if prop_id == "label" {
+            self.label = value;
+        }
+    }
+
+    fn toggle_primary_variant(&mut self) {
+        self.cycle_choice("style", 1);
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn build_widget_element(&self, _hooks: &PreviewHooks) -> Element {
+        let mut spinner = Spinner::new().frame(self.frame);
+        if self.style_idx != 0 {
+            spinner = spinner.spinner_style(SPINNER_STYLES[self.style_idx].2);
+        }
+        if !self.label.is_empty() {
+            spinner = spinner.label(self.label.clone());
+        }
+        if self.gap != 1 {
+            spinner = spinner.gap(u16::from(self.gap));
+        }
+        spinner.into()
+    }
+
+    fn emit_widget_code(&self) -> String {
+        let mut code = format!("Spinner::new()\n    .frame({})", self.frame);
+        if self.style_idx != 0 {
+            code.push_str(&format!(
+                "\n    .spinner_style({})",
+                SPINNER_STYLES[self.style_idx].1
+            ));
+        }
+        if !self.label.is_empty() {
+            code.push_str(&format!("\n    .label({:?})", self.label));
+        }
+        if self.gap != 1 {
+            code.push_str(&format!("\n    .gap({})", self.gap));
+        }
+        code
+    }
+}

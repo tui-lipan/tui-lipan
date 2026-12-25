@@ -410,3 +410,301 @@ impl WidgetDemo for DocumentViewDemo {
         code
     }
 }
+
+// ---------------------------------------------------------------------------
+// Chart
+// ---------------------------------------------------------------------------
+
+const CHART_MODES: &[(&str, &str, ChartSeriesMode)] = &[
+    ("Line", "ChartSeriesMode::Line", ChartSeriesMode::Line),
+    (
+        "Braille",
+        "ChartSeriesMode::Braille",
+        ChartSeriesMode::Braille,
+    ),
+    ("Bars", "ChartSeriesMode::Bars", ChartSeriesMode::Bars),
+];
+
+const CHART_MODE_LABELS: &[&str] = &["Line", "Braille", "Bars"];
+
+pub(super) const CHART: WidgetMeta = WidgetMeta {
+    id: WidgetId::Chart,
+    name: "Chart",
+    category: "Display",
+    summary: "Multi-series plot with line, braille or bar modes, grid and legend",
+    keywords: "chart plot graph series line braille bars metrics telemetry",
+    create: || Box::new(ChartDemo::default()),
+};
+
+#[derive(Debug)]
+struct ChartDemo {
+    mode_idx: usize,
+    show_grid: bool,
+    show_legend: bool,
+    border: bool,
+}
+
+impl Default for ChartDemo {
+    fn default() -> Self {
+        Self {
+            mode_idx: 1,
+            show_grid: true,
+            show_legend: true,
+            border: false,
+        }
+    }
+}
+
+impl WidgetDemo for ChartDemo {
+    fn prop_specs(&self) -> Vec<PropSpec> {
+        vec![
+            PropSpec {
+                id: "mode",
+                label: "Series mode",
+                control: PropControl::Choice {
+                    selected: self.mode_idx,
+                    options: CHART_MODE_LABELS,
+                },
+            },
+            PropSpec {
+                id: "show_grid",
+                label: "Show grid",
+                control: PropControl::Bool(self.show_grid),
+            },
+            PropSpec {
+                id: "show_legend",
+                label: "Show legend",
+                control: PropControl::Bool(self.show_legend),
+            },
+            PropSpec {
+                id: "border",
+                label: "Border",
+                control: PropControl::Bool(self.border),
+            },
+        ]
+    }
+
+    fn set_bool(&mut self, prop_id: &str, value: bool) {
+        match prop_id {
+            "show_grid" => self.show_grid = value,
+            "show_legend" => self.show_legend = value,
+            "border" => self.border = value,
+            _ => {}
+        }
+    }
+
+    fn cycle_choice(&mut self, prop_id: &str, delta: isize) {
+        if prop_id == "mode" {
+            cycle_index(&mut self.mode_idx, delta, CHART_MODES.len());
+        }
+    }
+
+    fn toggle_primary_variant(&mut self) {
+        self.cycle_choice("mode", 1);
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn build_widget_element(&self, _hooks: &PreviewHooks) -> Element {
+        let mut p50 = ChartSeries::new("p50", [18.0, 22.0, 19.0, 26.0, 31.0, 28.0, 34.0])
+            .style(Style::new().fg(Color::Cyan));
+        let mut p95 = ChartSeries::new("p95", [42.0, 48.0, 44.0, 56.0, 62.0, 58.0, 68.0])
+            .style(Style::new().fg(Color::Yellow));
+        if self.mode_idx != 0 {
+            let mode = CHART_MODES[self.mode_idx].2;
+            p50 = p50.mode(mode);
+            p95 = p95.mode(mode);
+        }
+        let mut chart = Chart::new()
+            .series([p50, p95])
+            .y_axis(ChartAxis::new().precision(0))
+            .height(Length::Flex(1));
+        if !self.show_grid {
+            chart = chart.show_grid(false);
+        }
+        if !self.show_legend {
+            chart = chart.show_legend(false);
+        }
+        if self.border {
+            chart = chart.border(true);
+        }
+        chart.into()
+    }
+
+    fn emit_widget_code(&self) -> String {
+        let mode_line = if self.mode_idx != 0 {
+            format!("\n            .mode({})", CHART_MODES[self.mode_idx].1)
+        } else {
+            String::new()
+        };
+        let mut code = format!(
+            "Chart::new()\n    .series([\n        ChartSeries::new(\"p50\", [18.0, 22.0, 19.0, 26.0, 31.0, 28.0, 34.0])\n            .style(Style::new().fg(Color::Cyan)){mode_line},\n        ChartSeries::new(\"p95\", [42.0, 48.0, 44.0, 56.0, 62.0, 58.0, 68.0])\n            .style(Style::new().fg(Color::Yellow)){mode_line},\n    ])\n    .y_axis(ChartAxis::new().precision(0))\n    .height(Length::Flex(1))"
+        );
+        if !self.show_grid {
+            code.push_str("\n    .show_grid(false)");
+        }
+        if !self.show_legend {
+            code.push_str("\n    .show_legend(false)");
+        }
+        if self.border {
+            code.push_str("\n    .border(true)");
+        }
+        code
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Heatmap
+// ---------------------------------------------------------------------------
+
+const HEATMAP_CELL_MODE_LABELS: &[&str] = &["Background", "Glyph (▪)", "Foreground (●)"];
+
+fn heatmap_cell_mode_by_index(index: usize) -> (&'static str, tui_lipan::HeatmapCellMode) {
+    match index {
+        1 => (
+            "tui_lipan::HeatmapCellMode::Glyph(\"▪\".into())",
+            tui_lipan::HeatmapCellMode::Glyph("▪".into()),
+        ),
+        2 => (
+            "tui_lipan::HeatmapCellMode::GlyphForeground(\"●\".into())",
+            tui_lipan::HeatmapCellMode::GlyphForeground("●".into()),
+        ),
+        _ => (
+            "tui_lipan::HeatmapCellMode::Background",
+            tui_lipan::HeatmapCellMode::Background,
+        ),
+    }
+}
+
+pub(super) const HEATMAP: WidgetMeta = WidgetMeta {
+    id: WidgetId::Heatmap,
+    name: "Heatmap",
+    category: "Display",
+    summary: "2D color-graded matrix with labels, values and legend",
+    keywords: "heatmap matrix grid density color scale latency chart",
+    create: || Box::new(HeatmapDemo::default()),
+};
+
+#[derive(Debug)]
+struct HeatmapDemo {
+    show_values: bool,
+    show_legend: bool,
+    cell_mode_idx: usize,
+    border: bool,
+}
+
+impl Default for HeatmapDemo {
+    fn default() -> Self {
+        Self {
+            show_values: true,
+            show_legend: true,
+            cell_mode_idx: 0,
+            border: false,
+        }
+    }
+}
+
+impl WidgetDemo for HeatmapDemo {
+    fn prop_specs(&self) -> Vec<PropSpec> {
+        vec![
+            PropSpec {
+                id: "show_values",
+                label: "Show values",
+                control: PropControl::Bool(self.show_values),
+            },
+            PropSpec {
+                id: "show_legend",
+                label: "Show legend",
+                control: PropControl::Bool(self.show_legend),
+            },
+            PropSpec {
+                id: "cell_mode",
+                label: "Cell mode",
+                control: PropControl::Choice {
+                    selected: self.cell_mode_idx,
+                    options: HEATMAP_CELL_MODE_LABELS,
+                },
+            },
+            PropSpec {
+                id: "border",
+                label: "Border",
+                control: PropControl::Bool(self.border),
+            },
+        ]
+    }
+
+    fn set_bool(&mut self, prop_id: &str, value: bool) {
+        match prop_id {
+            "show_values" => self.show_values = value,
+            "show_legend" => self.show_legend = value,
+            "border" => self.border = value,
+            _ => {}
+        }
+    }
+
+    fn cycle_choice(&mut self, prop_id: &str, delta: isize) {
+        if prop_id == "cell_mode" {
+            cycle_index(
+                &mut self.cell_mode_idx,
+                delta,
+                HEATMAP_CELL_MODE_LABELS.len(),
+            );
+        }
+    }
+
+    fn toggle_primary_variant(&mut self) {
+        self.show_values = !self.show_values;
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn build_widget_element(&self, _hooks: &PreviewHooks) -> Element {
+        let mut heatmap = Heatmap::new([
+            [12.0, 28.0, 64.0, 41.0],
+            [18.0, 35.0, 82.0, 54.0],
+            [8.0, 14.0, 26.0, 19.0],
+        ])
+        .row_labels(["api", "db", "cdn"])
+        .column_labels(["00h", "06h", "12h", "18h"])
+        .precision(0);
+        if self.cell_mode_idx != 0 {
+            heatmap = heatmap.cell_mode(heatmap_cell_mode_by_index(self.cell_mode_idx).1);
+        }
+        if self.show_values {
+            heatmap = heatmap.show_values(true);
+        }
+        if self.show_legend {
+            heatmap = heatmap.show_legend(true);
+        }
+        if self.border {
+            heatmap = heatmap.border(true);
+        }
+        heatmap.into()
+    }
+
+    fn emit_widget_code(&self) -> String {
+        let mut code = String::from(
+            "Heatmap::new([\n    [12.0, 28.0, 64.0, 41.0],\n    [18.0, 35.0, 82.0, 54.0],\n    [8.0, 14.0, 26.0, 19.0],\n])\n.row_labels([\"api\", \"db\", \"cdn\"])\n.column_labels([\"00h\", \"06h\", \"12h\", \"18h\"])\n.precision(0)",
+        );
+        if self.cell_mode_idx != 0 {
+            code.push_str(&format!(
+                "\n.cell_mode({})",
+                heatmap_cell_mode_by_index(self.cell_mode_idx).0
+            ));
+        }
+        if self.show_values {
+            code.push_str("\n.show_values(true)");
+        }
+        if self.show_legend {
+            code.push_str("\n.show_legend(true)");
+        }
+        if self.border {
+            code.push_str("\n.border(true)");
+        }
+        code
+    }
+}

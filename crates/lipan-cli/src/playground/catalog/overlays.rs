@@ -775,3 +775,184 @@ impl WidgetDemo for SearchPaletteDemo {
         code
     }
 }
+
+// ---------------------------------------------------------------------------
+// Popover
+// ---------------------------------------------------------------------------
+
+const POPOVER_PLACEMENTS: &[(&str, &str, PopoverPlacement)] = &[
+    (
+        "BelowStart",
+        "PopoverPlacement::BelowStart",
+        PopoverPlacement::BelowStart,
+    ),
+    (
+        "BelowCenter",
+        "PopoverPlacement::BelowCenter",
+        PopoverPlacement::BelowCenter,
+    ),
+    (
+        "BelowEnd",
+        "PopoverPlacement::BelowEnd",
+        PopoverPlacement::BelowEnd,
+    ),
+    (
+        "RightStart",
+        "PopoverPlacement::RightStart",
+        PopoverPlacement::RightStart,
+    ),
+];
+
+const POPOVER_PLACEMENT_LABELS: &[&str] = &["BelowStart", "BelowCenter", "BelowEnd", "RightStart"];
+
+pub(super) const POPOVER: WidgetMeta = WidgetMeta {
+    id: WidgetId::Popover,
+    name: "Popover",
+    category: "Overlays",
+    summary: "Anchored popup card bounded with OverlayScope::Local",
+    keywords: "popover popup anchor dropdown floating card overlay local",
+    create: || Box::new(PopoverDemo::default()),
+};
+
+#[derive(Debug)]
+struct PopoverDemo {
+    open: bool,
+    placement_idx: usize,
+    offset_y: u8,
+    border_style_idx: usize,
+}
+
+impl Default for PopoverDemo {
+    fn default() -> Self {
+        Self {
+            open: true,
+            placement_idx: 0,
+            offset_y: 0,
+            border_style_idx: 1,
+        }
+    }
+}
+
+impl WidgetDemo for PopoverDemo {
+    fn prop_specs(&self) -> Vec<PropSpec> {
+        vec![
+            PropSpec {
+                id: "open",
+                label: "Open",
+                control: PropControl::Bool(self.open),
+            },
+            PropSpec {
+                id: "placement",
+                label: "Placement",
+                control: PropControl::Choice {
+                    selected: self.placement_idx,
+                    options: POPOVER_PLACEMENT_LABELS,
+                },
+            },
+            PropSpec {
+                id: "offset_y",
+                label: "Vertical offset",
+                control: PropControl::Range {
+                    value: i32::from(self.offset_y),
+                    min: 0,
+                    max: 2,
+                    step: 1,
+                },
+            },
+            PropSpec {
+                id: "border_style",
+                label: "Border style",
+                control: PropControl::Choice {
+                    selected: self.border_style_idx,
+                    options: BORDER_STYLE_LABELS,
+                },
+            },
+        ]
+    }
+
+    fn set_bool(&mut self, prop_id: &str, value: bool) {
+        if prop_id == "open" {
+            self.open = value;
+        }
+    }
+
+    fn set_range(&mut self, prop_id: &str, value: i32) {
+        if prop_id == "offset_y" {
+            self.offset_y = value.clamp(0, 2) as u8;
+        }
+    }
+
+    fn cycle_choice(&mut self, prop_id: &str, delta: isize) {
+        match prop_id {
+            "placement" => cycle_index(&mut self.placement_idx, delta, POPOVER_PLACEMENTS.len()),
+            "border_style" => cycle_index(&mut self.border_style_idx, delta, BORDER_STYLES.len()),
+            _ => {}
+        }
+    }
+
+    fn toggle_primary_variant(&mut self) {
+        self.open = !self.open;
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn build_widget_element(&self, hooks: &PreviewHooks) -> Element {
+        let mut trigger = Button::new("Actions ▾");
+        if let Some(cb) = hooks.on_bool.clone() {
+            let next = !self.open;
+            trigger = trigger.on_click(Callback::new(move |_| cb.emit(("open", next))));
+        }
+        let mut card = Frame::new().border(true).padding((0, 1)).child(
+            VStack::new()
+                .height(Length::Auto)
+                .child(Text::new("Inspect metrics"))
+                .child(Text::new("Export snapshot")),
+        );
+        if self.border_style_idx != 0 {
+            card = card.border_style(BORDER_STYLES[self.border_style_idx].2);
+        }
+        let mut popover = Popover::new()
+            .scope(OverlayScope::Local)
+            .trigger(trigger)
+            .content(card);
+        if self.open {
+            popover = popover.open(true);
+        }
+        if self.placement_idx != 0 {
+            popover = popover.placement(POPOVER_PLACEMENTS[self.placement_idx].2);
+        }
+        if self.offset_y != 0 {
+            popover = popover.offset((0, i16::from(self.offset_y)));
+        }
+        popover.into()
+    }
+
+    fn emit_widget_code(&self) -> String {
+        let border_line = if self.border_style_idx != 0 {
+            format!(
+                "\n            .border_style({})",
+                BORDER_STYLES[self.border_style_idx].1
+            )
+        } else {
+            String::new()
+        };
+        let mut code = format!(
+            "Popover::new()\n    .scope(OverlayScope::Local)\n    .trigger(Button::new(\"Actions ▾\"))\n    .content(\n        Frame::new()\n            .border(true){border_line}\n            .padding((0, 1))\n            .child(\n                VStack::new()\n                    .height(Length::Auto)\n                    .child(Text::new(\"Inspect metrics\"))\n                    .child(Text::new(\"Export snapshot\")),\n            ),\n    )"
+        );
+        if self.open {
+            code.push_str("\n    .open(true)");
+        }
+        if self.placement_idx != 0 {
+            code.push_str(&format!(
+                "\n    .placement({})",
+                POPOVER_PLACEMENTS[self.placement_idx].1
+            ));
+        }
+        if self.offset_y != 0 {
+            code.push_str(&format!("\n    .offset((0, {}))", self.offset_y));
+        }
+        code
+    }
+}

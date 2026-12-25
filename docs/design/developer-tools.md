@@ -6,8 +6,8 @@ widget at a cell and follow an input through to the frame it causes. Use
 
 ## Widget explorer
 
-Run `lipan playground` to explore 26 widgets across input, data, display,
-layout, feedback, tabs and overlays. Press `f`, type `Button` and press Enter.
+Run `lipan playground` to explore live widget examples across input, data,
+display, layout, feedback, tabs, overlays and diagrams. Press `f`, type `Button` and press Enter.
 Edit the label, press Esc to leave the field and press `v` to change the button variant.
 Press `t` to try a theme and `s` to constrain the preview size. The size label shows
 how much room the preview actually has when space is tight. Press `c` to copy
@@ -20,8 +20,8 @@ Try these interactions to see how the builder code changes as you edit.
 - Open `Select` or toggle several rows in `MultiSelect`.
 - Expand a branch in `Tree` or switch `FileTree` to changed files only.
   The sample workspace and Git changes live in memory.
-- Edit the title of a `Modal` or `CommandPalette`. Both use
-  `OverlayScope::Local` to stay inside the preview.
+- Edit the title or placement of `Modal`, `CommandPalette` or `Popover`. All
+  three use `OverlayScope::Local` to stay inside the preview.
 - Change the query and match mode in `SearchPalette`.
 
 Press Esc to leave a focused preview widget or property input before quitting.

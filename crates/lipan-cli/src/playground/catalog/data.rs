@@ -760,3 +760,131 @@ impl WidgetDemo for FileTreeDemo {
         code
     }
 }
+
+// ---------------------------------------------------------------------------
+// LogView
+// ---------------------------------------------------------------------------
+
+pub(super) const LOG_VIEW: WidgetMeta = WidgetMeta {
+    id: WidgetId::LogView,
+    name: "LogView",
+    category: "Data",
+    summary: "Filterable log stream with severity badges and selection",
+    keywords: "logview logs stream filter levels trace debug info warn error",
+    create: || Box::new(LogViewDemo::default()),
+};
+
+#[derive(Debug)]
+struct LogViewDemo {
+    filter: String,
+    show_level: bool,
+    case_sensitive: bool,
+    border: bool,
+}
+
+impl Default for LogViewDemo {
+    fn default() -> Self {
+        Self {
+            filter: String::new(),
+            show_level: true,
+            case_sensitive: false,
+            border: true,
+        }
+    }
+}
+
+fn log_view_sample_entries() -> [LogEntry; 5] {
+    [
+        LogEntry::new(LogLevel::Info, "Server listening on 127.0.0.1:8080"),
+        LogEntry::new(LogLevel::Debug, "Loaded 14 route handlers"),
+        LogEntry::new(LogLevel::Warn, "Cache miss ratio above 25%"),
+        LogEntry::new(LogLevel::Error, "Upstream timeout after 2500ms"),
+        LogEntry::new(LogLevel::Info, "Retry succeeded in 18ms"),
+    ]
+}
+
+impl WidgetDemo for LogViewDemo {
+    fn prop_specs(&self) -> Vec<PropSpec> {
+        vec![
+            PropSpec {
+                id: "filter",
+                label: "Filter",
+                control: PropControl::Text(self.filter.clone()),
+            },
+            PropSpec {
+                id: "show_level",
+                label: "Show level",
+                control: PropControl::Bool(self.show_level),
+            },
+            PropSpec {
+                id: "case_sensitive",
+                label: "Case sensitive",
+                control: PropControl::Bool(self.case_sensitive),
+            },
+            PropSpec {
+                id: "border",
+                label: "Border",
+                control: PropControl::Bool(self.border),
+            },
+        ]
+    }
+
+    fn set_bool(&mut self, prop_id: &str, value: bool) {
+        match prop_id {
+            "show_level" => self.show_level = value,
+            "case_sensitive" => self.case_sensitive = value,
+            "border" => self.border = value,
+            _ => {}
+        }
+    }
+
+    fn set_text(&mut self, prop_id: &str, value: String) {
+        if prop_id == "filter" {
+            self.filter = value;
+        }
+    }
+
+    fn toggle_primary_variant(&mut self) {
+        self.show_level = !self.show_level;
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn build_widget_element(&self, _hooks: &PreviewHooks) -> Element {
+        let mut logs = LogView::new().entries(log_view_sample_entries());
+        if !self.filter.is_empty() {
+            logs = logs.filter(self.filter.clone());
+        }
+        if !self.show_level {
+            logs = logs.show_level(false);
+        }
+        if !self.case_sensitive {
+            logs = logs.case_sensitive(false);
+        }
+        if self.border {
+            logs = logs.border(true);
+        }
+        logs.into()
+    }
+
+    fn emit_widget_code(&self) -> String {
+        let mut code = String::from(
+            "LogView::new()\n    .entries([\n        LogEntry::new(LogLevel::Info, \"Server listening on 127.0.0.1:8080\"),\n        LogEntry::new(LogLevel::Debug, \"Loaded 14 route handlers\"),\n        LogEntry::new(LogLevel::Warn, \"Cache miss ratio above 25%\"),\n        LogEntry::new(LogLevel::Error, \"Upstream timeout after 2500ms\"),\n        LogEntry::new(LogLevel::Info, \"Retry succeeded in 18ms\"),\n    ])",
+        );
+        if !self.filter.is_empty() {
+            code.push_str(&format!("\n    .filter({:?})", self.filter));
+        }
+        if !self.show_level {
+            code.push_str("\n    .show_level(false)");
+        }
+        if !self.case_sensitive {
+            code.push_str("\n    .case_sensitive(false)");
+        }
+        if self.border {
+            code.push_str("\n    .border(true)");
+        }
+        code
+    }
+}

@@ -1,4 +1,5 @@
 mod data;
+mod diagrams;
 mod display;
 mod feedback;
 mod input;
@@ -41,6 +42,23 @@ pub enum WidgetId {
     Modal,
     CommandPalette,
     SearchPalette,
+    ComboBox,
+    NumberInput,
+    DatePicker,
+    DateRangePicker,
+    TimePicker,
+    Form,
+    HexArea,
+    Hyperlink,
+    Spinner,
+    Divider,
+    Splitter,
+    Chart,
+    Heatmap,
+    LogView,
+    Popover,
+    DraggableTabBar,
+    Flowchart,
 }
 
 /// Static metadata used for the picker list, fuzzy search, and guide lookup.
@@ -81,6 +99,23 @@ pub const CATALOG: &[WidgetMeta] = &[
     overlays::MODAL,
     overlays::COMMAND_PALETTE,
     overlays::SEARCH_PALETTE,
+    input::COMBO_BOX,
+    input::NUMBER_INPUT,
+    input::DATE_PICKER,
+    input::DATE_RANGE_PICKER,
+    input::TIME_PICKER,
+    input::FORM,
+    input::HEX_AREA,
+    input::HYPERLINK,
+    feedback::SPINNER,
+    layout::DIVIDER,
+    layout::SPLITTER,
+    display::CHART,
+    display::HEATMAP,
+    data::LOG_VIEW,
+    overlays::POPOVER,
+    tabs::DRAGGABLE_TAB_BAR,
+    diagrams::FLOWCHART,
 ];
 
 /// Control widget to display for one editable property.
@@ -118,6 +153,7 @@ pub struct PreviewHooks {
     pub on_indices: Option<Callback<(&'static str, Vec<usize>)>>,
     pub on_path_toggle: Option<Callback<(&'static str, String, bool)>>,
     pub on_button_click: Option<Callback<()>>,
+    pub on_escape_preview: Option<Callback<()>>,
 }
 
 /// Per-widget state, property inspector spec, live preview and emitted code.
