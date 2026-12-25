@@ -3,7 +3,7 @@ use crate::app::input::focus::FocusDirection;
 use crate::clipboard::ClipboardHandle;
 use crate::core::component::Component;
 use crate::core::event::{KeyMods, MouseButton};
-use crate::core::node::OverlayRoot;
+use crate::core::node::{OverlayClick, OverlayRoot};
 
 use super::AppRunner;
 
@@ -15,77 +15,40 @@ impl<C: Component> AppRunner<C> {
         y: u16,
         mods: KeyMods,
     ) -> bool {
-        let overlays: Vec<_> = self.core.tree.overlay_roots().to_vec();
-        for overlay in overlays.iter().rev() {
-            if !self.core.tree.is_valid(overlay.id) {
-                continue;
+        let Some((overlay, action)) = self
+            .core
+            .tree
+            .overlay_click_at(button, x as i16, y as i16, mods)
+            .map(|(overlay, action)| (overlay.clone(), action))
+        else {
+            return false;
+        };
+        match action {
+            OverlayClick::Copy => {
+                if let Some(text) = overlay.copy_text.as_deref() {
+                    self.copy_overlay_text(&overlay, text);
+                }
             }
-            let rect = self.core.tree.node(overlay.id).rect;
-            let inside = rect.contains(x as i16, y as i16);
-
-            if inside {
-                if button == MouseButton::Right
-                    && let Some(text) = overlay.copy_text.as_deref()
-                {
-                    self.copy_overlay_text(overlay, text);
-                    return true;
-                }
-
-                if let (Some(text), Some(copy_zone)) =
-                    (overlay.copy_text.as_deref(), overlay.copy_zone)
-                    && button == MouseButton::Left
-                    && copy_zone.contains(x as i16, y as i16)
-                {
-                    self.copy_overlay_text(overlay, text);
-                    return true;
-                }
-
-                if button == MouseButton::Right && overlay.on_click.is_some() {
-                    return true;
-                }
-
-                if button == MouseButton::Left
-                    && let Some(callback) = &overlay.on_click
-                {
-                    if overlay.layer == crate::overlay::OverlayLayer::Toast
-                        && let Some(id) = overlay.overlay_id
-                    {
-                        self.core.ctx.toast().activate(id);
-                        return true;
-                    }
-                    if overlay.dismiss_policy.dismiss_on_click_inside()
-                        && !self.dismiss_overlay(overlay)
-                    {
-                        return true;
-                    }
-                    callback.emit(());
-                    return true;
-                }
-                if button == MouseButton::Left && overlay.dismiss_policy.dismiss_on_click_inside() {
-                    return self.dismiss_overlay(overlay);
-                }
-                if self
-                    .core
-                    .tree
-                    .overlay_allows_pointer_passthrough(overlay, x as i16, y as i16, button, mods)
-                {
-                    continue;
-                }
-                return false;
-            }
-
-            if matches!(button, MouseButton::Left | MouseButton::Right)
-                && overlay.dismiss_policy.dismiss_on_click_outside()
-            {
-                return self.dismiss_overlay(overlay);
-            }
-
-            if overlay.captures_focus {
-                return true;
-            }
+            OverlayClick::Activate => self.activate_overlay(&overlay),
+            OverlayClick::Dismiss => return self.dismiss_overlay(&overlay),
+            OverlayClick::Block => {}
         }
+        true
+    }
 
-        false
+    fn activate_overlay(&mut self, overlay: &OverlayRoot) {
+        if overlay.layer == crate::overlay::OverlayLayer::Toast
+            && let Some(id) = overlay.overlay_id
+        {
+            self.core.ctx.toast().activate(id);
+            return;
+        }
+        if overlay.dismiss_policy.dismiss_on_click_inside() && !self.dismiss_overlay(overlay) {
+            return;
+        }
+        if let Some(callback) = &overlay.on_click {
+            callback.emit(());
+        }
     }
 
     fn copy_overlay_text(&self, overlay: &OverlayRoot, text: &str) {

@@ -405,9 +405,11 @@ pub struct SemanticNode {
     pub clipped_bounds: Rect,
     /// Whether `clipped_bounds` has positive area.
     pub in_view: bool,
-    /// Whether a click at the center of `clipped_bounds` lands on something drawn over the node,
-    /// such as a dialog. Always `false` for a node that lists no actions, is disabled or is out of
-    /// view.
+    /// Whether a click at the center of `clipped_bounds` goes to something else: what is drawn
+    /// over the node, or an open popover or menu that a click elsewhere closes. Always `false` for
+    /// a node that lists no actions, is disabled or is out of view, and for the control that opened
+    /// the popover, which a click closes. The wheel, a hover and a drag can still reach a covered
+    /// node.
     pub covered: bool,
     /// Whether the node is enabled, in view, not covered and lists an action.
     pub actionable: bool,
@@ -759,17 +761,38 @@ pub(crate) fn project_table_semantics(
     }
 }
 
-/// Withdraw `actionable` from every node whose click would land on something above it.
+/// Withdraw `actionable` from every node whose click would go to something else.
 fn mark_covered(tree: &NodeTree, nodes: &mut [SemanticNode]) {
     for node in nodes {
         if node.actionable
             && let Some(runtime) = node.runtime_node
         {
             let (x, y) = click_point(node.clipped_bounds);
-            node.covered = tree.is_covered_at(runtime, x, y);
+            node.covered =
+                tree.is_covered_at(runtime, x, y) && !closes_own_popup(tree, node, runtime, x, y);
             node.actionable = !node.covered;
         }
         mark_covered(tree, &mut node.children);
+    }
+}
+
+/// Whether a click on an expanded control closes the popup it opened, which is what the click is
+/// for although the popup consumes it.
+fn closes_own_popup(tree: &NodeTree, node: &SemanticNode, runtime: NodeId, x: i16, y: i16) -> bool {
+    use crate::core::event::MouseButton;
+    if node.expanded != Some(true) || tree.is_drawn_over(runtime, x, y) {
+        return false;
+    }
+    let consumer = tree.overlay_consuming_click(runtime, MouseButton::Left, x, y);
+    let Some(popover) = consumer.and_then(|content| tree.node(content).parent) else {
+        return false;
+    };
+    match &tree.node(popover).kind {
+        NodeKind::Popover(popup) => {
+            popup.on_close.is_some()
+                && (runtime == popover || tree.is_descendant(*popup.trigger, runtime))
+        }
+        _ => false,
     }
 }
 

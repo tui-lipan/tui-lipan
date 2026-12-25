@@ -127,6 +127,8 @@ mod select_keeps_focus;
 mod selection_api_consistency;
 #[path = "suites/widget_behavior/semantic_layout.rs"]
 mod semantic_layout;
+#[path = "suites/widget_behavior/semantic_pointer.rs"]
+mod semantic_pointer;
 #[cfg(all(feature = "diff-view", feature = "ui-snapshot-json"))]
 #[path = "suites/widget_behavior/semantic_snapshots.rs"]
 mod semantic_snapshots;

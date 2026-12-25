@@ -3,7 +3,7 @@ use std::ops::{Deref, DerefMut};
 use crate::automation::PointerTarget;
 use crate::core::component::Component;
 use crate::core::element::Key;
-use crate::core::node::NodeId;
+use crate::core::node::{NodeId, PointerUse};
 use crate::runtime::RuntimeCore;
 use crate::style::Rect;
 
@@ -18,6 +18,8 @@ pub(crate) trait OperationHost {
         None
     }
     fn semantics(&self) -> crate::automation::SemanticTree;
+    /// Whether the event `pointer` sends to a cell in `node` would go to something else.
+    fn is_pointer_taken_from(&self, node: NodeId, pointer: PointerUse, cell: (i16, i16)) -> bool;
     fn current_pointer(&self) -> Option<(u16, u16)>;
     fn clock_mode(&self) -> crate::automation::ClockMode;
     fn send_key(&mut self, key: crate::core::event::KeyEvent) -> crate::Result<()>;
@@ -163,6 +165,7 @@ fn click(
     let point = point_for(
         host,
         selector,
+        PointerUse::Click(button),
         &[
             SemanticAction::Click,
             SemanticAction::Toggle,
@@ -185,7 +188,7 @@ fn hover(
     host: &mut impl OperationHost,
     selector: &PointerTarget,
 ) -> Result<(), crate::automation::AutomationError> {
-    let point = point_for(host, selector, &[])?;
+    let point = point_for(host, selector, PointerUse::Hover, &[])?;
     send_pointer_sequence(
         host,
         &[mouse_at(point, crate::core::event::MouseKind::Moved)],
@@ -201,7 +204,7 @@ fn scroll(
     use crate::core::event::MouseKind;
 
     let point = match selector {
-        Some(selector) => point_for(host, selector, &[SemanticAction::Scroll])?,
+        Some(selector) => point_for(host, selector, PointerUse::Wheel, &[SemanticAction::Scroll])?,
         None => host.current_pointer().unwrap_or((0, 0)),
     };
     let mut events = Vec::with_capacity(2);
@@ -224,8 +227,8 @@ fn drag(
     use crate::automation::SemanticAction;
     use crate::core::event::{MouseButton, MouseKind};
 
-    let from = point_for(host, from, &[SemanticAction::Drag])?;
-    let to = point_for(host, to, &[SemanticAction::Drag])?;
+    let from = point_for(host, from, PointerUse::DragStart, &[SemanticAction::Drag])?;
+    let to = point_for(host, to, PointerUse::DragEnd, &[SemanticAction::Drag])?;
     send_pointer_sequence(
         host,
         &[
@@ -439,6 +442,7 @@ fn one_match<'a>(
 fn point_for(
     host: &impl OperationHost,
     target: &PointerTarget,
+    pointer: PointerUse,
     accepted_actions: &[crate::automation::SemanticAction],
 ) -> Result<(u16, u16), crate::automation::AutomationError> {
     let semantics = host.semantics();
@@ -457,18 +461,18 @@ fn point_for(
     if !node.in_view {
         return Err(crate::automation::AutomationError::NotInView);
     }
-    if node.covered || !accepted_actions.is_empty() && !node.actionable {
-        return Err(crate::automation::AutomationError::NotActionable);
-    }
-    if !accepted_actions.is_empty()
-        && !node
-            .actions
-            .iter()
-            .any(|action| accepted_actions.contains(action))
-    {
-        return Err(crate::automation::AutomationError::NotActionable);
-    }
+    let accepted = accepted_actions.is_empty()
+        || node.enabled && node.actions.iter().any(|a| accepted_actions.contains(a));
     let (x, y) = crate::automation::click_point(node.clipped_bounds);
+    let taken = match pointer {
+        PointerUse::Click(crate::core::event::MouseButton::Left) => node.covered,
+        _ => node
+            .runtime_node
+            .is_some_and(|id| host.is_pointer_taken_from(id, pointer, (x, y))),
+    };
+    if taken || !accepted {
+        return Err(crate::automation::AutomationError::NotActionable);
+    }
     match (u16::try_from(x), u16::try_from(y)) {
         (Ok(x), Ok(y)) => Ok((x, y)),
         _ => Err(crate::automation::AutomationError::NotInView),
@@ -633,6 +637,10 @@ mod tests {
         }
 
         fn semantics(&self) -> crate::automation::SemanticTree {
+            unreachable!("this gesture test does not resolve selectors")
+        }
+
+        fn is_pointer_taken_from(&self, _: NodeId, _: super::PointerUse, _: (i16, i16)) -> bool {
             unreachable!("this gesture test does not resolve selectors")
         }
 

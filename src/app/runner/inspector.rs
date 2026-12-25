@@ -231,9 +231,10 @@ mod on {
                     let middle = |start: i16, size: u16| {
                         u16::try_from(i32::from(start) + i32::from(size / 2)).ok()
                     };
-                    let owner = middle(visible.x, visible.w)
+                    let centre = middle(visible.x, visible.w)
                         .zip(middle(visible.y, visible.h))
-                        .filter(|_| !visible.is_empty())
+                        .filter(|_| !visible.is_empty());
+                    let owner = centre
                         .map(|(x, y)| {
                             let app = self.app_content_root_node();
                             tree.as_plain_click(|| tree.inspect_at(app, x, y))
@@ -247,6 +248,10 @@ mod on {
                         .overlay
                         .or(owner.node)
                         .filter(|_| !on_top)
+                        .or_else(|| {
+                            let (x, y) = centre?;
+                            self.popup_consuming_click(id, x as i16, y as i16)
+                        })
                         .map(|id| self.widget_label(id));
                     let depth = nodes.len();
                     (self.describe(&nodes, path, depth, overlay), covered_by)
@@ -257,6 +262,18 @@ mod on {
                 covered_by.as_deref(),
                 &self.focus_path(),
             ))
+        }
+
+        /// The open popup a click on `id` would close instead, when the snapshot calls `id` covered.
+        #[cfg(all(feature = "ui-snapshot-json", any(unix, test)))]
+        fn popup_consuming_click(&self, id: NodeId, x: i16, y: i16) -> Option<NodeId> {
+            let tree = &self.core.tree;
+            let popup = tree.overlay_consuming_click(id, MouseButton::Left, x, y)?;
+            let semantics = self.core.semantic_tree(self.focus.focused);
+            let reachable = semantics
+                .nodes()
+                .any(|node| node.runtime_node == Some(id) && node.actionable);
+            (!reachable).then_some(popup)
         }
 
         /// Run `script` and describe where its last input went and what that took, once the
@@ -1272,7 +1289,11 @@ mod tests {
     }
 
     #[cfg(feature = "ui-snapshot-json")]
-    fn ask(backend: &mut TestBackend<Users>, command: &str, time: Duration) -> serde_json::Value {
+    fn ask<C: Component>(
+        backend: &mut TestBackend<C>,
+        command: &str,
+        time: Duration,
+    ) -> serde_json::Value {
         use crate::app::runner::control::{ControlReply, ControlRequest};
         let (reply, answer) = std::sync::mpsc::channel();
         backend.runner.handle_control(ControlRequest {
@@ -1286,6 +1307,51 @@ mod tests {
             ControlReply::Ok(payload) => serde_json::from_slice(&payload).unwrap(),
             ControlReply::Err { code, message } => serde_json::json!({ code: message }),
         }
+    }
+
+    #[cfg(feature = "ui-snapshot-json")]
+    #[test]
+    fn a_client_is_told_which_open_popup_takes_the_click() {
+        use crate::callback::Callback;
+        use crate::widgets::{Popover, Text};
+
+        struct Menu;
+        impl Component for Menu {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+
+            fn create_state(&self, _: &()) {}
+
+            fn update(&mut self, (): (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, _: &Context<Self>) -> Element {
+                let button = |id: &'static str| {
+                    let button = Button::new(id).on_click(Callback::new(|_| ()));
+                    button.key(id).automation_id(id)
+                };
+                let popover = Popover::new()
+                    .trigger(button("open"))
+                    .content(Text::new("Options"))
+                    .open(true)
+                    .on_close(Callback::new(|()| ()));
+                VStack::new()
+                    .child(popover)
+                    .child(ScrollView::new().height(Length::Px(10)))
+                    .child(button("other"))
+                    .into()
+            }
+        }
+
+        let mut backend = TestBackend::new_with_viewport(Menu, screen(24));
+        backend.render();
+        let time = Duration::from_secs(5);
+        let other = ask(&mut backend, "inspect #other", time);
+        assert_eq!(other["covered_by"], "Popover", "{other}");
+        let trigger = ask(&mut backend, "inspect #open", time);
+        assert!(trigger["covered_by"].is_null(), "{trigger}");
     }
 
     #[cfg(feature = "ui-snapshot-json")]

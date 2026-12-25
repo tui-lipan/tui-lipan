@@ -40,6 +40,27 @@ pub(crate) struct OverlayRoot {
     pub(crate) required_viewport_bottom: u16,
 }
 
+impl OverlayRoot {
+    /// Whether dismissing this overlay reaches anyone. One without an owner stays, and lets the
+    /// click that would have closed it through.
+    pub(crate) fn can_dismiss(&self) -> bool {
+        self.overlay_id.is_some() || self.on_dismiss.is_some()
+    }
+}
+
+/// What an overlay does with a press before the widgets below it see one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum OverlayClick {
+    /// Copy its text.
+    Copy,
+    /// Run its click action.
+    Activate,
+    /// Close.
+    Dismiss,
+    /// Swallow the press.
+    Block,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ScrollbarAxis {
     Vertical,

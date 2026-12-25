@@ -84,6 +84,15 @@ impl<C: Component> crate::session::OperationHost for HeadlessActionHost<'_, C> {
         self.runner.core.semantic_tree(self.runner.focus.focused)
     }
 
+    fn is_pointer_taken_from(
+        &self,
+        node: crate::core::node::NodeId,
+        pointer: crate::core::node::PointerUse,
+        cell: (i16, i16),
+    ) -> bool {
+        self.runner.is_pointer_taken_from(node, pointer, cell)
+    }
+
     fn current_pointer(&self) -> Option<(u16, u16)> {
         self.runner.mouse.last_mouse.get()
     }

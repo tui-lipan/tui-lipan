@@ -1,8 +1,9 @@
 use super::id::NodeId;
 use super::iter::NodeDfsIter;
 use super::kind::{NodeKind, SecondaryPress, WidgetNode};
-use super::overlay::{OverlayRoot, ScrollbarAxis, ScrollbarTarget, ScrollbarZone};
+use super::overlay::{OverlayClick, OverlayRoot, ScrollbarAxis, ScrollbarTarget, ScrollbarZone};
 use crate::core::element::Key;
+use crate::core::event::{KeyMods, MouseButton};
 use crate::style::{Edge, Rect, Theme};
 use crate::utils::arena::Arena;
 use crate::utils::scrollbar::ScrollbarMetrics;
@@ -1344,19 +1345,136 @@ impl NodeTree {
             .is_some_and(|root| !self.is_descendant(root.id, id))
     }
 
-    /// Whether a click at `(x, y)` lands on something drawn over `id` instead of on `id`, what is
-    /// inside it or what it is inside. Decoration that lets the pointer through covers nothing.
+    /// Whether a click at `(x, y)` goes to something other than `id`, what is inside it or what it
+    /// is inside: a layer above, or an overlay that a click elsewhere closes. Decoration that lets
+    /// the pointer through covers nothing.
     pub(crate) fn is_covered_at(&self, id: NodeId, x: i16, y: i16) -> bool {
-        self.as_plain_click(|| self.is_click_taken_from(id, x, y))
+        self.is_pointer_taken_from(id, PointerUse::Click(MouseButton::Left), x, y)
     }
 
-    fn is_click_taken_from(&self, id: NodeId, x: i16, y: i16) -> bool {
+    /// Whether a layer above `id` takes a click at `(x, y)`.
+    pub(crate) fn is_drawn_over(&self, id: NodeId, x: i16, y: i16) -> bool {
+        self.as_plain_click(|| self.is_taken_from(id, x, y, TestKind::Hit))
+    }
+
+    /// Whether `pointer` at `(x, y)` goes to something other than `id`, what is inside it or what
+    /// it is inside. Follows the hit test the dispatcher uses for that event.
+    pub(crate) fn is_pointer_taken_from(
+        &self,
+        id: NodeId,
+        pointer: PointerUse,
+        x: i16,
+        y: i16,
+    ) -> bool {
+        let taken = |kind| self.is_taken_from(id, x, y, kind);
+        match pointer {
+            // Pressing and releasing in place passes a click-through region.
+            PointerUse::Click(MouseButton::Left) => {
+                self.is_drawn_over(id, x, y)
+                    || self
+                        .overlay_consuming_click(id, MouseButton::Left, x, y)
+                        .is_some()
+            }
+            PointerUse::Click(button) => {
+                taken(TestKind::SecondaryHit(button, KeyMods::NONE))
+                    || self.overlay_consuming_click(id, button, x, y).is_some()
+            }
+            PointerUse::DragStart => {
+                taken(TestKind::Hit)
+                    || self
+                        .overlay_consuming_click(id, MouseButton::Left, x, y)
+                        .is_some()
+            }
+            PointerUse::DragEnd => taken(TestKind::Hit),
+            PointerUse::Wheel => taken(TestKind::Wheel),
+            PointerUse::Hover => {
+                let node = self.node(id);
+                let hover = || taken(TestKind::Hover);
+                let motion = || taken(TestKind::MouseMove);
+                match (node.is_hoverable(), node.has_on_mouse_move()) {
+                    (true, true) => hover() && motion(),
+                    (false, true) => motion(),
+                    _ => hover(),
+                }
+            }
+        }
+    }
+
+    /// The overlay above `id` that consumes a click at `(x, y)` meant for it.
+    pub(crate) fn overlay_consuming_click(
+        &self,
+        id: NodeId,
+        button: MouseButton,
+        x: i16,
+        y: i16,
+    ) -> Option<NodeId> {
+        let (overlay, action) = self.overlay_click_at(button, x, y, KeyMods::NONE)?;
+        let consumes = action != OverlayClick::Dismiss || overlay.can_dismiss();
+        let level = |id| self.overlay_roots.iter().position(|root| root.id == id);
+        let mut around = Some(id).filter(|id| self.is_valid(*id));
+        let mut own_level = None;
+        while let Some(id) = around.filter(|_| own_level.is_none()) {
+            own_level = level(id);
+            around = self.node(id).parent.filter(|id| self.is_valid(*id));
+        }
+        (consumes && level(overlay.id) > own_level).then_some(overlay.id)
+    }
+
+    /// What the overlays do with a press at `(x, y)` before any widget sees it, topmost first.
+    pub(crate) fn overlay_click_at(
+        &self,
+        button: MouseButton,
+        x: i16,
+        y: i16,
+        mods: KeyMods,
+    ) -> Option<(&OverlayRoot, OverlayClick)> {
+        let left = button == MouseButton::Left;
+        let right = button == MouseButton::Right;
+        if !left && !right {
+            return None;
+        }
+        for overlay in self.overlay_roots.iter().rev() {
+            if !self.is_valid(overlay.id) {
+                continue;
+            }
+            if !self.node(overlay.id).rect.contains(x, y) {
+                if overlay.dismiss_policy.dismiss_on_click_outside() {
+                    return Some((overlay, OverlayClick::Dismiss));
+                }
+                if overlay.captures_focus {
+                    return Some((overlay, OverlayClick::Block));
+                }
+                continue;
+            }
+            let in_copy_zone = overlay.copy_zone.is_some_and(|zone| zone.contains(x, y));
+            if overlay.copy_text.is_some() && (right || in_copy_zone) {
+                return Some((overlay, OverlayClick::Copy));
+            }
+            if overlay.on_click.is_some() {
+                let action = if left {
+                    OverlayClick::Activate
+                } else {
+                    OverlayClick::Block
+                };
+                return Some((overlay, action));
+            }
+            if left && overlay.dismiss_policy.dismiss_on_click_inside() {
+                return Some((overlay, OverlayClick::Dismiss));
+            }
+            if !self.overlay_allows_pointer_passthrough(overlay, x, y, button, mods) {
+                return None;
+            }
+        }
+        None
+    }
+
+    fn is_taken_from(&self, id: NodeId, x: i16, y: i16, kind: TestKind<'_>) -> bool {
         let is_overlay = |id: NodeId| self.overlay_roots.iter().any(|root| root.id == id);
         let mut inner = id;
         while !is_overlay(inner)
             && let Some(parent) = self.node(inner).parent.filter(|id| self.is_valid(*id))
         {
-            if self.is_covered_by_sibling(parent, inner, x, y) {
+            if self.is_taken_by_sibling(parent, inner, x, y, kind) {
                 return true;
             }
             inner = parent;
@@ -1367,14 +1485,19 @@ impl NodeTree {
             .take_while(|root| root.id != inner)
             .any(|root| {
                 self.overlay_captures_pointer(root, x, y)
-                    || self
-                        .depth_first_test(root.id, x, y, TestKind::Hit)
-                        .is_some()
+                    || self.depth_first_test(root.id, x, y, kind).is_some()
             })
     }
 
-    /// Whether `parent` hands a click at `(x, y)` to a child above `child`, or keeps it.
-    fn is_covered_by_sibling(&self, parent: NodeId, child: NodeId, x: i16, y: i16) -> bool {
+    /// Whether `parent` hands the pointer at `(x, y)` to a child above `child`, or keeps it.
+    fn is_taken_by_sibling(
+        &self,
+        parent: NodeId,
+        child: NodeId,
+        x: i16,
+        y: i16,
+        kind: TestKind<'_>,
+    ) -> bool {
         let node = self.node(parent);
         if let NodeKind::Splitter(splitter) = &node.kind
             && splitter.handle_at(x, y).is_some()
@@ -1388,14 +1511,13 @@ impl NodeTree {
             .take_while(|sibling| **sibling != child)
             .filter(|sibling| {
                 self.is_valid(**sibling)
-                    && !self.overlay_roots.iter().any(|root| root.id == **sibling)
                     && Self::node_hit_bounds(self.node(**sibling)).contains(x, y)
+                    && !kind.skips(&self.node(**sibling).kind)
+                    && !self.overlay_roots.iter().any(|root| root.id == **sibling)
             })
             .any(|sibling| {
-                (opaque && !self.node_passes_through_layer(*sibling, TestKind::Hit))
-                    || self
-                        .depth_first_test(*sibling, x, y, TestKind::Hit)
-                        .is_some()
+                (opaque && !self.node_passes_through_layer(*sibling, kind))
+                    || self.depth_first_test(*sibling, x, y, kind).is_some()
             })
     }
 
@@ -2679,6 +2801,19 @@ impl TestKind<'_> {
         matches!(self, Self::Wheel)
             && matches!(kind, NodeKind::MouseRegion(region) if region.enabled && region.wheel_passthrough)
     }
+}
+
+/// What a pointer operation does, which decides the hit test its events go through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PointerUse {
+    /// A press and release in place.
+    Click(MouseButton),
+    /// The press a left drag starts with.
+    DragStart,
+    /// The point a left drag is released at.
+    DragEnd,
+    Wheel,
+    Hover,
 }
 
 #[derive(Clone, Copy)]

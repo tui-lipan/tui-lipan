@@ -501,9 +501,11 @@ Each semantic node reports:
   checked state, hierarchy level and live politeness when applicable;
 - layout bounds and effective bounds after ancestor and viewport clipping;
 - `in_view`, which means the clipped bounds have positive area;
-- `covered`, which means a click at the centre would land on something drawn over
-  the node, such as a dialog. It is only worked out for nodes that are enabled,
-  in view and list an action;
+- `covered`, which means a click at the centre would go to something else. That is
+  a layer drawn over the node, such as a dialog or toast, or an open popover or
+  menu that takes the next click elsewhere, often to close. The control that opened
+  the popover is not covered, because a click on it closes the popover. `covered` is
+  only worked out for nodes that are enabled, in view and list an action;
 - `actionable`, which means the node is enabled, in view, not covered and lists
   at least one semantic action;
 - supported semantic actions and child nodes.
@@ -593,7 +595,15 @@ does not roll back successful earlier steps. Composite input preserves terminal
 event order. A click sends move, button down, and button up in that order.
 A click using a selector targets the centre of the node's clipped bounds. If
 something covers that point, the click fails with `NOT_ACTIONABLE` instead of
-pressing what is on top. Scroll, drag and hover do the same.
+pressing what is on top or closing a popup. Each operation follows the routing of
+its own event, so a covered node can still accept another one. A list under a
+`wheel_passthrough` region scrolls, and a control behind an open popover can be
+hovered. A drag fails under a `click_through` region that takes drags, although a
+click passes through it.
+
+While a toast that takes clicks is drawn over a control's centre, a click on the
+control fails, because it would only dismiss the toast. The control accepts clicks
+again once the toast is gone.
 
 A container, drag handle or document lists `Click` only where a click at its
 centre does something: it lands on a control, a scrollbar, a border tab or a

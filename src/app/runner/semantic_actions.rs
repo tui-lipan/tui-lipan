@@ -8,7 +8,7 @@ use crate::Result;
 use crate::automation::{SemanticAction, SemanticNode, SemanticRole, SemanticTree, click_point};
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton};
-use crate::core::node::{NodeId, NodeKind};
+use crate::core::node::{NodeId, NodeKind, PointerUse};
 use crate::host::{
     HostPointer, HostPointerKind, HostSemanticAction, HostSemanticActionKind,
     SemanticScrollDirection,
@@ -246,10 +246,13 @@ impl<C: Component> AppRunner<C> {
         input: &mut InputQueue<S>,
         dirty: &mut DirtyTracker,
     ) -> Result<()> {
-        if !node.in_view || node.covered {
+        let (x, y) = click_point(node.clipped_bounds);
+        let taken = node
+            .runtime_node
+            .is_some_and(|id| self.is_pointer_taken_from(id, PointerUse::Wheel, (x, y)));
+        if !node.in_view || taken {
             return Ok(());
         }
-        let (x, y) = click_point(node.clipped_bounds);
         let (Ok(col), Ok(row)) = (u16::try_from(x), u16::try_from(y)) else {
             return Ok(());
         };
@@ -261,6 +264,17 @@ impl<C: Component> AppRunner<C> {
         };
         self.handle_pointer(HostPointer::new(kind, col, row), input, dirty)?;
         Ok(())
+    }
+
+    /// Whether the event `pointer` sends to `cell` in `node` goes to something else.
+    pub(crate) fn is_pointer_taken_from(
+        &self,
+        node: NodeId,
+        pointer: PointerUse,
+        (x, y): (i16, i16),
+    ) -> bool {
+        let tree = &self.core.tree;
+        tree.is_valid(node) && tree.is_pointer_taken_from(node, pointer, x, y)
     }
 
     fn step_semantic_control(
