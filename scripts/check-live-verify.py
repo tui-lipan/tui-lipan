@@ -49,6 +49,12 @@ def check_report(report, ok, directory=False):
         assert [step["ok"] for step in run["steps"]] == [True, ok], run
         if not ok:
             assert "counter" in run["error"], run
+            failure = run["failure"]
+            assert failure["targets"][0]["nodes"][0]["automation_id"] == "counter", failure
+            command = failure["reproduce"]["command"]
+            assert f"--viewport {run['viewport']} " in command and PACKAGE in command, command
+            assert "dev-reload" not in command and "theme.txt" not in command, command
+            assert failure["reproduce"]["omitted"] == ["app arguments"], failure
 
 
 def headless(lipan, app, env, args, scenario):
@@ -146,6 +152,7 @@ def interactive(lipan, app, env, args, scenario, private):
 
         edit_scenario(scenario, "gamma")
         verify(2, False)
+        dev.wait("the report", lambda: (private / "stderr").read_text().count("Reproduce") == 2)
         dev.press(b"a")
         dev.expect("beta", 2, color, first)
         assert len(records("build_started")) == 1

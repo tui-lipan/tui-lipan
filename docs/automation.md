@@ -16,7 +16,8 @@ target/debug/lipan verify --example todo --scenario crates/lipan-cli/scenarios/t
 [The Todo scenario](../crates/lipan-cli/scenarios/todo.yaml) checks the width of
 the draft field, types a task, tabs to Add, presses Enter and checks the
 cleared draft. Try raising `min_width` to 40. At 80×24 the field has 24 cells.
-The CLI reports the failing step and still runs the 120×40 case.
+The CLI [explains the failing step](#read-a-failure) and still runs the
+120×40 case.
 
 To reproduce a problem in your own app, start in its Cargo project. Use
 synthetic data, quit normally and review the [recorded input](testing.md#record-native-input)
@@ -65,8 +66,56 @@ steps:
   and app arguments after `--`. The CLI enables `tui-lipan/ui-snapshot-json`.
   For a renamed dependency add `--features alias/ui-snapshot-json`.
 
-To find out why a step fails, run the scenario in the
-[interactive debugger](debugger.md) and inspect the app at that point.
+### Read a failure
+
+A failed run names the control the step pointed at, what surrounds it, what has
+focus and a command that reproduces it at that size.
+
+```text
+  ✗ The draft fits  ·  step 1
+    id "draft" (parent id none) · min_width expected at least 40, actual 24 · 24×3 visible of 24×3
+    Target    #draft is text-box #draft 43,2 24x3 focused
+              inside group 43,2 35x3 · group 43,2 35x20 · group 41,0 39x24
+              beside button #add 68,3 10x1
+    Reproduce echo continue | lipan debug --scenario todo.yaml --viewport 80x24 --example todo
+```
+
+Run the command in the same directory. It takes the steps up to the failure in
+the [debugger](debugger.md) and exits with status 1. To stay there and look
+around, leave out everything up to the `|`. After a crash the command also
+prints the app's stderr, which is not redacted.
+
+With `--json`, a failed run has the same facts in `failure`. Keys that do not
+apply are absent or `null`. Ignore unknown ones.
+
+| Key | Content |
+| --- | --- |
+| `version` | 1. It changes when a key goes away or changes its meaning |
+| `kind` | `assertion`, `action`, `screenshot`, `startup`, `shutdown`, `exited` when the app ended early or `unresponsive` when it stopped answering |
+| `code` | Why the app refused a request, such as `NO_MATCH`, `NOT_IN_VIEW` or `DEADLINE_EXCEEDED` |
+| `error`, `viewport` | The message and the starting size |
+| `step`, `name`, `operation` | The failed step and whether it is an `act`, `expect` or `screenshot` |
+| `expect`, `visual` | The assertion, or the [screenshot result](#compare-screenshots) |
+| `targets` | Up to four selectors of the step with `action`, `matches` and `nodes` |
+| `focused`, `screen` | The focused control and the size at the time of the failure |
+| `duplicate_ids` | Conflicting IDs when known after `DUPLICATE_AUTOMATION_ID` |
+| `reproduce` | `command` and what it has `omitted` |
+
+- A node has its `automation_id`, `role`, `bounds` and states, and
+  `clipped_bounds` when something cuts it off. A single match adds its nearest
+  `parents` and `neighbors`. A target that is missing lists similar `ids`.
+  Keys ending in `_omitted` count what the limits left out.
+- An `act` with several actions does not tell which one failed. The likely
+  targets come first. The snapshot shows the app after the failure, so a control
+  that appeared late can have a match.
+- Add `--features tui-lipan/devtools` for `devtools`, with what covers or clips
+  a target and, if the framework reports it, the `source` that built it.
+- Names, values, typed or compared text, app arguments and Cargo options other
+  than the choice of package, target, profile and features are left out.
+  Automation IDs, step names and paths are not, so keep secrets out of those.
+  `omitted` says what to add to the command.
+- The debugger looks at the app between steps. If a failure does not show up
+  there, check for timing differences. Try a `wait-for` before the step.
 
 ### Compare screenshots
 
@@ -131,8 +180,9 @@ never published. For `error` read the step error.
 
 Use `--json` on verify or replay to get one object on stdout. Build progress
 goes to stderr. Read `version` (1), `ok` and `runs`. Each run reports `viewport`,
-`ok`, `elapsed_ms`, `error` and `steps`. Steps report a one-based `step`, `name`,
-`ok` and `error`. A failure stops that viewport and sets a nonzero exit status.
+`ok`, `elapsed_ms`, `error`, `steps` and, if it failed, a [`failure`](#read-a-failure).
+Steps report a one-based `step`, `name`, `ok` and `error`. A failure stops that
+viewport and sets a nonzero exit status.
 A setup error before any runs has a top-level `error`. Keep names and IDs free
 of secrets. Diagnostics can include them.
 
@@ -159,7 +209,7 @@ lipan dev --example todo --verify crates/lipan-cli/scenarios/todo.yaml
 The interactive app owns the terminal. Each check starts a separate headless
 process per viewport with fresh state. Typing in the real app and restoring
 its draft during reload do not change the test inputs. A failure shows a
-notification and the build log contains the report. Edit the scenario to
+notification and the build log [explains it](#read-a-failure). Edit the scenario to
 correct an assertion without restarting the app. Add `--events-jsonl FILE`
 to follow [reload events](#inspect-a-development-reload), including state
 restoration and verification, from a second pane.

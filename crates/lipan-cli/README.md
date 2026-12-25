@@ -20,8 +20,9 @@ lipan run
 | `lipan describe TextArea [--json]` | Look up one widget, its builder options, callbacks and examples offline. |
 | `lipan doctor` | Report the Rust tools, terminal streams and color settings. |
 | `lipan check`, `lipan run` | Invoke Cargo in the current directory. Use them only in projects you trust. |
+| `lipan diagnose [--sweep 40..120:10x24] [--json]` | Check a trusted app for layout, focus and automation problems on Unix. |
 | `lipan record --output NEW.json` | Save ordinary input in a native fullscreen app. Use synthetic data. |
-| `lipan verify --scenario PATH [--json]` | Check actions, focus, values, geometry and PNG screenshots across terminal sizes on Unix. |
+| `lipan verify --scenario PATH [--json]` | Check actions, focus, values, geometry and PNG screenshots across terminal sizes on Unix. Inspect the first failure in each viewport. |
 | `lipan debug [--json]` | [Step through input](https://docs.tui-lipan.dev/debugger) and inspect focus, layout and history in a private Unix session. |
 | `lipan diff BEFORE.json AFTER.json [--json]` | Compare semantic snapshots offline. Add `--check` to fail on changes. |
 | `lipan replay --scenario PATH [--json]` | Run a recorded scenario through the same verifier. |

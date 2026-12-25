@@ -162,6 +162,7 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: "Components", link: "/components" },
+          { text: "UI Diagnostics", link: "/diagnose" },
           { text: "Testing", link: "/testing" },
           { text: "Automation", link: "/automation" },
           { text: "Semantic Diffs", link: "/semantic-diff" },

@@ -1,8 +1,12 @@
 //! Native recording and headless verification share one scenario format.
 #[cfg(unix)]
 pub(crate) mod assertions;
+#[cfg(unix)]
+pub(crate) mod failure;
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod scenario;
+#[cfg(unix)]
+pub(crate) mod selector;
 #[cfg(unix)]
 pub(crate) mod session;
 #[cfg(unix)]
@@ -220,10 +224,14 @@ fn verify(mut options: Options, json: bool) -> Result<bool, String> {
         options.baseline_dir,
         options.update_baselines,
     );
+    let launch = Launch {
+        exe: &exe,
+        args: &options.app,
+        cargo: &options.cargo,
+        file: &options.file,
+    };
     let report = run_scenario(
-        &exe,
-        &options.app,
-        &options.file,
+        &launch,
         &scenario,
         &baselines,
         json,
@@ -235,11 +243,18 @@ fn verify(mut options: Options, json: bool) -> Result<bool, String> {
     Ok(report["ok"] == true)
 }
 
+/// What to run, and the options that a failure report repeats.
+#[cfg(unix)]
+pub(crate) struct Launch<'a> {
+    pub exe: &'a std::path::Path,
+    pub args: &'a [OsString],
+    pub cargo: &'a [OsString],
+    pub file: &'a std::path::Path,
+}
+
 #[cfg(unix)]
 pub(crate) fn run_scenario(
-    exe: &std::path::Path,
-    args: &[OsString],
-    file: &std::path::Path,
+    launch: &Launch,
     scenario: &Scenario,
     baselines: &visual::Baselines,
     quiet: bool,
@@ -256,7 +271,7 @@ pub(crate) fn run_scenario(
         let mut steps = Vec::new();
         let started = std::time::Instant::now();
         if !quiet {
-            println!("\n  {viewport}  {}", file.display());
+            println!("\n  {viewport}  {}", launch.file.display());
         }
         let mut report = |name: &str, result: Result<(), String>, visual: Option<Value>| {
             let number = steps.len() + 1;
@@ -273,30 +288,61 @@ pub(crate) fn run_scenario(
             steps.push(entry);
             result
         };
-        let result = session::Session::start(exe, args, viewport, cancel, Stdio::null()).and_then(
-            |mut app| {
-                for step in &scenario.steps {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err("verification cancelled".into());
+        // A cancelled run has nothing to explain. Its report is discarded.
+        let mut failure = None;
+        let result =
+            session::Session::start(launch.exe, launch.args, viewport, cancel, Stdio::null())
+                .inspect_err(|error| failure = Some(failure::outside_steps("startup", error)))
+                .and_then(|mut app| {
+                    for (index, step) in scenario.steps.iter().enumerate() {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err("verification cancelled".into());
+                        }
+                        let mut visual = None;
+                        let mut seen = None;
+                        let mut outcome = match &step.operation {
+                            scenario::Operation::Act(script) => app.act(script),
+                            scenario::Operation::Expect(expect) => app
+                                .snapshot()
+                                .and_then(|ui| assertions::check(seen.insert(ui), expect)),
+                            scenario::Operation::Screenshot(id) => {
+                                let (result, details) =
+                                    baselines.check(&mut app, id, viewport, &mut updates);
+                                visual = Some(details);
+                                result
+                            }
+                        };
+                        if let Err(error) = outcome {
+                            if cancel.load(Ordering::Relaxed) {
+                                return Err("verification cancelled".into());
+                            }
+                            let (error, details) = failure::at_step(
+                                &mut app,
+                                index + 1,
+                                step,
+                                error,
+                                seen,
+                                visual.as_ref(),
+                            );
+                            failure = Some(details);
+                            outcome = Err(error);
+                        }
+                        report(&step.name, outcome, visual)?;
                     }
-                    let mut visual = None;
-                    let outcome = match &step.operation {
-                        scenario::Operation::Act(script) => app.act(script),
-                        scenario::Operation::Expect(expect) => {
-                            app.snapshot().and_then(|ui| assertions::check(&ui, expect))
-                        }
-                        scenario::Operation::Screenshot(id) => {
-                            let (result, details) =
-                                baselines.check(&mut app, id, viewport, &mut updates);
-                            visual = Some(details);
-                            result
-                        }
-                    };
-                    report(&step.name, outcome, visual)?;
-                }
-                app.finish()
-            },
-        );
+                    app.finish().inspect_err(|error| {
+                        failure = Some(failure::outside_steps("shutdown", error))
+                    })
+                });
+        let failure = failure
+            .filter(|_| !cancel.load(Ordering::Relaxed))
+            .map(|mut failure| {
+                let kind = failure["kind"].as_str().unwrap_or_default();
+                let dir = baselines.custom_dir().map(|dir| dir.as_os_str());
+                let command = failure::reproduce(launch, dir, viewport, kind);
+                failure["reproduce"] = command;
+                failure["viewport"] = viewport.as_str().into();
+                failure
+            });
         let ms = started.elapsed().as_millis();
         if !quiet {
             match &result {
@@ -306,9 +352,16 @@ pub(crate) fn run_scenario(
                 }
                 Err(_) => {}
             }
+            if let Some(failure) = &failure {
+                print!("{}", failure::text(failure));
+            }
         }
         success &= result.is_ok();
-        runs.push(json!({"viewport":viewport,"ok":result.is_ok(),"error":result.err(),"elapsed_ms":ms,"steps":steps}));
+        let mut run = json!({"viewport":viewport,"ok":result.is_ok(),"error":result.err(),"elapsed_ms":ms,"steps":steps});
+        if let Some(failure) = failure {
+            run["failure"] = failure;
+        }
+        runs.push(run);
     }
     let mut report = json!({"version":1,"ok":success});
     if success

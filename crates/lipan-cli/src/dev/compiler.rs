@@ -46,6 +46,7 @@ pub(super) fn run(
                 "build cancelled",
             ));
         }
+        progress("Building with Cargo");
         std::thread::sleep(Duration::from_millis(10));
     };
     let mut out = Output {

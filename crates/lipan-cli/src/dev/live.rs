@@ -2,7 +2,7 @@
 //! receives scripted input. One worker runs at a time, keeping only the latest request.
 use super::Watcher;
 use super::{Events, Supervisor, build, diagnostic};
-use crate::verify::{run_scenario, scenario::Scenario, visual};
+use crate::verify::{Launch, failure, run_scenario, scenario::Scenario, visual};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -144,6 +144,7 @@ type Suite = Vec<(PathBuf, Result<Scenario, String>)>;
 fn run(
     exe: PathBuf,
     args: Vec<OsString>,
+    cargo: Vec<OsString>,
     suite: Suite,
     cancel: &AtomicBool,
     artifacts: &Path,
@@ -157,7 +158,13 @@ fn run(
         let mut report = match scenario {
             Ok(scenario) => {
                 let baselines = visual::Baselines::live(&file, artifacts);
-                run_scenario(&exe, &args, &file, &scenario, &baselines, true, cancel)
+                let launch = Launch {
+                    exe: &exe,
+                    args: &args,
+                    cargo: &cargo,
+                    file: &file,
+                };
+                run_scenario(&launch, &scenario, &baselines, true, cancel)
             }
             Err(error) => json!({"ok":false,"runs":[],"error":error}),
         };
@@ -177,6 +184,7 @@ struct Task {
 pub(super) struct Live {
     cases: Cases,
     args: Vec<OsString>,
+    cargo: Vec<OsString>,
     suite: Suite,
     accepted: Option<PathBuf>,
     pending: bool,
@@ -213,6 +221,7 @@ impl Live {
         let mut live = Self {
             cases,
             args: args.to_vec(),
+            cargo: vec![],
             suite: vec![],
             accepted: None,
             pending: false,
@@ -235,6 +244,7 @@ impl Live {
         {
             visual::enable_png(cargo);
         }
+        self.cargo.clone_from(cargo);
         before != cargo.len()
     }
 
@@ -308,6 +318,7 @@ impl Live {
         {
             self.pending = false;
             let args = self.args.clone();
+            let cargo = self.cargo.clone();
             let suite = std::mem::take(&mut self.suite);
             let cancel = Arc::new(AtomicBool::new(false));
             let flag = cancel.clone();
@@ -317,7 +328,7 @@ impl Live {
                 let root = artifacts.path().to_owned();
                 let worker = thread::Builder::new()
                     .name("lipan-verify".into())
-                    .spawn(move || run(exe, args, suite, &flag, &root))?;
+                    .spawn(move || run(exe, args, cargo, suite, &flag, &root))?;
                 Ok(Task {
                     cancel,
                     worker,
@@ -377,14 +388,16 @@ fn publish(failed: &mut bool, report: Value, events: &mut Events, log: &Path, di
         )
     };
     if let Some(dir) = dir {
+        let details = explain(cases);
         if let Ok(mut file) = fs::OpenOptions::new().append(true).open(log) {
-            let _ = writeln!(file, "{report}");
+            let _ = writeln!(file, "{details}{report}");
         }
         if !io::stderr().is_terminal() {
             let _ = writeln!(
                 io::stderr(),
-                "lipan dev: {}",
-                message.replace(char::is_control, "")
+                "lipan dev: {}{}",
+                message.replace(char::is_control, ""),
+                details.trim_end()
             );
         }
         if *failed || report["ok"] != true {
@@ -393,6 +406,35 @@ fn publish(failed: &mut bool, report: Value, events: &mut Events, log: &Path, di
         }
     }
     events.emit("verify_finished", report);
+}
+
+/// Every failed run in words, each on its own lines.
+fn explain(cases: &[Value]) -> String {
+    let mut out = String::new();
+    for case in cases {
+        for run in case["runs"].as_array().into_iter().flatten() {
+            let failure = &run["failure"];
+            if failure.is_null() {
+                continue;
+            }
+            let field = |value: &Value| {
+                let text = value.as_str().unwrap_or_default();
+                text.replace(char::is_control, "")
+            };
+            let step = match failure["step"].as_u64() {
+                Some(step) => format!("  ·  step {step}  {}", field(&failure["name"])),
+                None => String::new(),
+            };
+            out += &format!(
+                "\n  {}  {}{step}\n    {}\n{}",
+                field(&run["viewport"]),
+                field(&case["path"]),
+                field(&failure["error"]),
+                failure::text(failure)
+            );
+        }
+    }
+    out
 }
 
 impl Supervisor {

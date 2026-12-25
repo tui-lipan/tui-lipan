@@ -3,12 +3,12 @@
 use serde_json::{Map, Value};
 
 pub(super) fn children(node: &Value) -> &[Value] {
-    node["children"].as_array().map_or(&[], Vec::as_slice)
+    crate::verify::selector::children(node)
 }
 
 /// The spelling action scripts use after `@`.
 pub(super) fn role(node: &Value) -> String {
-    node["role"].as_str().unwrap_or("unknown").replace('_', "-")
+    crate::verify::selector::role(node)
 }
 
 /// A node without its children and the lines of its text.
@@ -20,74 +20,8 @@ pub(super) fn brief(node: &Value) -> Value {
         .into()
 }
 
-fn matches(node: &Value, selector: &str) -> bool {
-    if let Some(id) = selector.strip_prefix('#') {
-        node["automation_id"] == id
-    } else if let Some(wanted) = selector.strip_prefix('@') {
-        match wanted.split_once('=') {
-            Some((wanted, name)) => role(node) == wanted && node["name"] == name,
-            None => role(node) == wanted,
-        }
-    } else if let Some(needle) = selector.strip_prefix("text~") {
-        // The same text as SemanticNode::searchable_text.
-        let parts = [&node["name"], &node["value"]["text"]];
-        let parts: Vec<_> = parts.into_iter().filter_map(Value::as_str).collect();
-        parts.join(" ").contains(needle)
-    } else {
-        selector == "focused" && node["focused"] == true
-    }
-}
-
-pub(super) fn is_selector(text: &str) -> bool {
-    text == "focused" || text.starts_with(['#', '@']) || text.starts_with("text~")
-}
-
-/// Every match in display order, each as the chain of nodes from the root to it.
-pub(super) fn find<'a>(root: &'a Value, selector: &str) -> Vec<Vec<&'a Value>> {
-    fn walk<'a>(
-        node: &'a Value,
-        selector: &str,
-        chain: &mut Vec<&'a Value>,
-        found: &mut Vec<Vec<&'a Value>>,
-    ) {
-        chain.push(node);
-        if matches(node, selector) {
-            found.push(chain.clone());
-        }
-        for child in children(node) {
-            walk(child, selector, chain, found);
-        }
-        chain.pop();
-    }
-    let mut found = Vec::new();
-    walk(root, selector, &mut Vec::new(), &mut found);
-    found
-}
-
-/// The innermost focused node. A combo box and its text box can both have focus.
-pub(super) fn focused(root: &Value) -> Option<&Value> {
-    find(root, "focused").pop()?.pop()
-}
-
-/// IDs to try instead of one that is missing, likely typing errors first.
-pub(super) fn similar(root: &Value, selector: &str) -> Vec<String> {
-    let mut ids = Vec::new();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        ids.extend(node["automation_id"].as_str().map(|id| format!("#{id}")));
-        stack.extend(children(node));
-    }
-    let shared = |id: &str| {
-        id.chars()
-            .zip(selector.chars())
-            .take_while(|(a, b)| a == b)
-            .count()
-    };
-    ids.sort_by(|a, b| shared(b).cmp(&shared(a)).then_with(|| a.cmp(b)));
-    ids.dedup();
-    ids.truncate(12);
-    ids
-}
+use crate::verify::selector::{actions, waits_for};
+pub(super) use crate::verify::selector::{find, focused, is_selector, similar};
 
 /// The widgets a script points at. Typed text is never a target.
 pub(super) fn targets(script: &str) -> Vec<&str> {
@@ -114,23 +48,8 @@ pub(super) fn targets(script: &str) -> Vec<&str> {
     found
 }
 
-fn actions(script: &str) -> impl Iterator<Item = (&str, &str)> {
-    script
-        .split(';')
-        .map(str::trim)
-        .filter(|action| !action.is_empty())
-        .map(|action| action.split_once(':').unwrap_or((action, "")))
-        .map(|(verb, arg)| (verb.trim(), arg.trim()))
-}
-
 fn types(verb: &str) -> bool {
     matches!(verb, "type" | "key" | "repeat")
-}
-
-/// The predicate and selector of `wait-for`. The timeout comes last.
-fn waits_for(arg: &str) -> Option<(&str, &str)> {
-    let (predicate, rest) = arg.split_once(',')?;
-    Some((predicate.trim(), rest.rsplit_once(',')?.0.trim()))
 }
 
 fn compares_text(predicate: &str) -> bool {

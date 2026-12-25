@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod debug;
 mod dev;
+mod diagnose;
 mod guide;
 mod playground;
 mod semantic_diff;
@@ -20,6 +21,7 @@ const HELP: &str =
 lipan dev [options]      Rebuild on save, keeping compatible app state
 lipan verify [options]   Check a YAML or JSON scenario headlessly (Unix)
 lipan debug [options]    Step through a scenario and inspect the UI (Unix)
+lipan diagnose [options] Diagnose layout and sweep viewports headlessly (Unix)
 lipan record [options]   Record a native interaction scenario
 lipan replay [options]   Replay a recording headlessly (Unix)
 lipan diff BEFORE AFTER  Compare two semantic JSON snapshots
@@ -34,6 +36,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let result = match args.as_slice() {
         [cmd, rest @ ..] if cmd == "debug" => return debug::run(rest),
+        [cmd, rest @ ..] if cmd == "diagnose" => return diagnose::run(rest),
         [cmd, rest @ ..] if cmd == "record" || cmd == "verify" || cmd == "replay" => {
             return verify::run(cmd == "record", rest);
         }
