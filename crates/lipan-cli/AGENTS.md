@@ -4,13 +4,15 @@
   the project. Write the [starter](src/starter.rs) and any [agent files](templates/)
   only after `cargo new` succeeds. Preserve existing destinations on failure.
 - Keep the emitted Rust builder code in the [playground](src/playground.rs)
-  ([catalog](src/playground/catalog.rs), [themes](src/playground/themes.rs)) in
+  ([catalog](src/playground/catalog/mod.rs), [themes](src/playground/themes.rs)) in
   sync with the live preview. `copied_builder_code_compiles_and_matches_preview_cells`
   compiles the copied code and checks cell-for-cell parity with the preview stage.
-  Keep overlay previews (`Modal`, `CommandPalette`) bounded with
-  `OverlayScope::Local` without stealing focus, keep `Select` closed by default,
-  and keep `FileTree` strictly in memory via `FileTreeEntrySource::provided` and
-  `FileTreeChangeSource::provided` with an absolute virtual POSIX root.
+  Keep overlay previews (`Modal`, `CommandPalette`, `Popover`) bounded with
+  `OverlayScope::Local` without stealing focus, keep `Select` and `ComboBox`
+  closed by default, keep `Spinner` and date/time pickers deterministic (fixed
+  frame and sample values), and keep `FileTree` strictly in memory via
+  `FileTreeEntrySource::provided` and `FileTreeChangeSource::provided` with an
+  absolute virtual POSIX root.
   The [guide](src/guide.rs) embeds [widget docs](../../docs/widgets/)
   at compile time through the `widgets` symlink, which `cargo package` turns into
   files. [build.rs](build.rs) covers checkouts without symlinks. The guide splits topics at level-two headings. Keep matching

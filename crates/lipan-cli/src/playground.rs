@@ -115,6 +115,7 @@ pub enum Message {
     TogglePrimaryVariant,
     Step(i32),
     PreviewClicked,
+    EscapePreview,
     ResetProps,
     #[cfg(test)]
     UseStarterCommands,
@@ -244,6 +245,9 @@ impl Component for Playground {
             Message::PreviewClicked => {
                 ctx.toast().push(Toast::new("Button clicked"));
             }
+            Message::EscapePreview => {
+                restore_demo_focus(ctx);
+            }
             Message::Step(delta) => {
                 ctx.state.active_config_mut().step_primary_value(delta);
                 ctx.state.copy_notice = None;
@@ -371,6 +375,7 @@ impl Component for Playground {
                 link.callback(|(id, path, expanded)| Message::SetPathExpanded(id, path, expanded)),
             ),
             on_button_click: Some(link.callback(|_| Message::PreviewClicked)),
+            on_escape_preview: Some(link.callback(|_| Message::EscapePreview)),
         };
         let preview_element = build_preview_element(ctx.state.active_config(), theme, &hooks);
 
@@ -482,8 +487,12 @@ impl Component for Playground {
                 Length::Flex(1),
             )
         } else {
-            let (preview, props, code) =
-                stacked_rows(viewport.h.saturating_sub(8), specs.len(), &source);
+            let (preview, props, code) = stacked_rows(
+                viewport.h.saturating_sub(8),
+                specs.len(),
+                &source,
+                ctx.state.active_config().preferred_preview_height(),
+            );
             (
                 workspace_w.saturating_sub(4),
                 preview,
@@ -593,8 +602,12 @@ impl Playground {
 
         // Four single-line labels and one outer frame.
         let inner_w = ctx.viewport().w.saturating_sub(4);
-        let (inner_h, props_rows, code_rows) =
-            stacked_rows(ctx.viewport().h.saturating_sub(6), specs.len(), source);
+        let (inner_h, props_rows, code_rows) = stacked_rows(
+            ctx.viewport().h.saturating_sub(6),
+            specs.len(),
+            source,
+            ctx.state.active_config().preferred_preview_height(),
+        );
         let (stage_el, size_note) =
             build_preview_stage(preview_element, ctx.state.preview_size, (inner_w, inner_h));
 
@@ -889,7 +902,7 @@ fn render_prop_control(
                 .min(f64::from(*min))
                 .max(f64::from(*max))
                 .step(f64::from(*step))
-                .show_value(inline)
+                .show_value(false)
                 .filled_track_style(accent)
                 .on_change(
                     link.callback(move |v: f64| Message::SetRange(prop_id, v.round() as i32)),
@@ -902,6 +915,7 @@ fn render_prop_control(
                     .gap(1)
                     .child(Text::new(spec.label).style(Style::new().dim()))
                     .child(slider)
+                    .child(Text::new(value.to_string()))
                     .into()
             } else {
                 VStack::new()
@@ -1002,11 +1016,33 @@ fn default_fixed_size(viewport: Rect) -> (u16, u16) {
 
 /// Split the usable rows between preview, properties and code. Reserve
 /// enough for a bordered preview before distributing space to the scrollers.
-fn stacked_rows(available: u16, properties: usize, source: &str) -> (u16, u16, u16) {
+/// When a widget requests a taller preview, borrow rows from the scrollable
+/// code pane (and then properties) down to small minimums.
+fn stacked_rows(
+    available: u16,
+    properties: usize,
+    source: &str,
+    preferred_preview: u16,
+) -> (u16, u16, u16) {
     let budget = available.saturating_sub(5).max(available.min(2));
-    let props = (properties.min(4) as u16).min(budget.div_ceil(2));
-    let code = (source.lines().count().clamp(3, 7) as u16).min(budget - props);
-    (available - props - code, props, code)
+    let mut props = (properties.min(4) as u16).min(budget.div_ceil(2));
+    let mut code = (source.lines().count().clamp(3, 7) as u16).min(budget - props);
+    let mut preview = available - props - code;
+
+    if preferred_preview > preview {
+        let min_props = (properties.min(2) as u16).min(props);
+        let min_code = 2.min(code);
+
+        let from_code = (preferred_preview - preview).min(code - min_code);
+        code -= from_code;
+        preview += from_code;
+
+        let from_props = (preferred_preview - preview).min(props - min_props);
+        props -= from_props;
+        preview += from_props;
+    }
+
+    (preview, props, code)
 }
 
 fn build_preview_stage(

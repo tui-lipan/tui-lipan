@@ -29,10 +29,11 @@ lipan check
 lipan run
 ```
 
-The playground opens a searchable widget explorer with 26 live examples
-(including `TextArea`, in-memory `FileTree`, `Tree`, `Select`, `MultiSelect`,
-`Modal`, `CommandPalette` and `SearchPalette`), editable properties, preview
-themes, terminal size controls and matching Rust builder code. Press `f` (or
+The playground opens a searchable widget explorer with live examples across
+input, data, display, layout, feedback, tabs, overlays and diagrams (including
+`Form`, `DatePicker`, `Chart`, `Heatmap`, `Flowchart`, `LogView`, in-memory
+`FileTree`, `Popover`, `Modal` and `CommandPalette`), editable properties,
+preview themes, terminal size controls and matching Rust builder code. Press `f` (or
 `Ctrl+K`) to search widgets by name, category or keyword, `1`–`6` or
 `Tab`/arrows to pick directly, `+`/`-` and `v` for quick adjustments, `r` to
 reset properties, `t` to pick a preview theme (`T` to cycle), `s` to cycle
