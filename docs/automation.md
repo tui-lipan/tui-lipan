@@ -121,12 +121,15 @@ apply are absent or `null`. Ignore unknown ones.
 
 Add a `screenshot` step where a color, border, cursor or clipped label matters.
 The [Todo visual scenario](../crates/lipan-cli/scenarios/todo-visual.yaml) checks
-the draft value before comparing the rendered screen at each size.
+the draft value before comparing the rendered screen at each size. Todo loads its
+first tasks in the background, so the scenario waits for them. Without the wait,
+a slow machine takes a different picture.
 
 ```yaml
 version: 1
 viewports: [80x24, 120x40]
 steps:
+  - act: 'wait-for:exists,text~2 todos,4000'
   - act: 'focus:#draft; type:buy milk'
   - expect: { id: draft, focused: true, value: 'buy milk' }
   - screenshot: draft
@@ -194,7 +197,7 @@ reach the network and files outside that directory. The CLI refuses restricted
 a ten-second timeout. Each control request has a five-second deadline.
 
 To check the whole flow locally on Unix, run
-`python3 -B scripts/check-scenarios.py target/debug/lipan` after building the CLI.
+`./scripts/check-cli scenarios` in the framework checkout.
 
 
 ## Verify on save
@@ -247,9 +250,8 @@ Keep the stream private. Test names, paths, IDs and diagnostics can identify
 project data. Use disposable fixtures even in headless mode. The code runs
 with the permissions of your account.
 
-Run `python3 -B scripts/check-live-verify.py target/debug/lipan` on Unix after
-building the CLI to exercise compile recovery, overlapping edits and
-interactive state preservation.
+Run `./scripts/check-cli live-verify` on Unix in the framework checkout to
+exercise compile recovery, overlapping edits and interactive state preservation.
 
 
 ## Inspect a development reload

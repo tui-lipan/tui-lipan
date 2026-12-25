@@ -2,112 +2,81 @@
 """Exercise record, replay and verify on Unix with the actual Todo app, then
 the failure reports of a throwaway app that crashes and hangs.
 
-cargo build -p lipan-cli
-python3 -B scripts/check-scenarios.py target/debug/lipan
+    cargo build -p lipan-cli
+    python3 -B scripts/check-scenarios.py target/debug/lipan
 """
 
-import importlib
 import json
-import os
 from pathlib import Path
-import subprocess
-import sys
-import tempfile
 
-pty = importlib.import_module("check-dev-reload")
-login = importlib.import_module("check-debug")
+import cli_smoke as common
+
 PACKAGE = "lipan-failure-smoke"
-
-
-def reproduce(lipan, failure, cwd, env):
-    """Run the printed command as a user would, with lipan on the PATH."""
-    path = f"{lipan.parent}{os.pathsep}{env['PATH']}"
-    result = subprocess.run(
-        ["sh", "-c", failure["reproduce"]["command"]], cwd=cwd, env=env | {"PATH": path},
-        capture_output=True, text=True, timeout=pty.BUILD_TIMEOUT,
-    )
-    assert result.returncode == 1, result
-    return result.stdout
-
-
-def failures(lipan, home):
-    app = home / "login app"
-    (app / "src").mkdir(parents=True)
-    (app / "Cargo.toml").write_text(pty.MANIFEST.replace(pty.PACKAGE, PACKAGE))
-    (app / "src/main.rs").write_text(login.MAIN_RS.replace(
-        'Msg::Crash => panic!("smoke crash"),',
-        """Msg::Crash if std::env::args().any(|arg| arg == "--hang") => {
+HANGS = common.LOGIN_RS.replace(
+    'Msg::Crash => panic!("smoke crash"),',
+    """Msg::Crash if std::env::args().any(|arg| arg == "--hang") => {
                 std::thread::sleep(std::time::Duration::from_secs(60));
             }
             Msg::Crash => panic!("smoke crash"),""",
-    ))
-    env = pty.private_env(home)
-    env["CARGO_TARGET_DIR"] = str(Path(os.getenv("CARGO_TARGET_DIR", pty.ROOT / "target")).resolve())
-    env.setdefault("CARGO_BUILD_JOBS", "4")
+)
+assert HANGS != common.LOGIN_RS
 
+
+def failures(lipan, app, env, home):
     def fail(name, steps, *args, text=False):
         case = home / f"{name}'s case.json"
         case.write_text(json.dumps({"version": 1, "steps": steps}))
-        result = subprocess.run(
+        shown = common.run(
             [lipan, "verify", *([] if text else ["--json"]), "--scenario", case,
              "--features", "tui-lipan/devtools", "--bin", PACKAGE, *args],
-            cwd=app, env=env, capture_output=True, text=True, timeout=pty.BUILD_TIMEOUT,
+            app, env, status=1,
         )
-        assert result.returncode == 1 and "hunter" not in result.stdout, result
-        assert "--hang" not in result.stdout, result
-        return result.stdout if text else json.loads(result.stdout)["runs"][0]["failure"]
+        assert "hunter" not in shown and "--hang" not in shown, shown
+        return shown if text else json.loads(shown)["runs"][0]["failure"]
 
-    try:
-        password = [
-            {"act": "focus:#password; type:hunter2"},
-            {"expect": {"id": "password", "value": "hunter3"}},
-        ]
-        failure = fail("password", password)
-        node = failure["targets"][0]["nodes"][0]
-        assert node["sensitivity"] == "masked" and node["focused"], failure
-        assert failure["expect"]["value"] == "(hidden)", failure
-        shown = fail("password", password, text=True)
-        assert "#password is text-box" in shown and "Reproduce" in shown, shown
+    password = [
+        {"act": "focus:#password; type:hunter2"},
+        {"expect": {"id": "password", "value": "hunter3"}},
+    ]
+    failure = fail("password", password)
+    node = failure["targets"][0]["nodes"][0]
+    assert node["sensitivity"] == "masked" and node["focused"], failure
+    assert failure["expect"]["value"] == "(hidden)", failure
+    shown = fail("password", password, text=True)
+    assert "#password is text-box" in shown and "Reproduce" in shown, shown
 
-        failure = fail("covered", [
-            {"act": "click:#help"}, {"act": "click:#user"},
-            {"expect": {"id": "user", "focused": True}},
-        ])
-        assert failure["step"] == 3 and "code" not in failure, failure
-        assert failure["targets"][0]["devtools"]["covered_by"] == "Modal", failure
-        failure = fail("missing", [{"act": "focus:#user; click:#hlep"}])
-        assert failure["code"] == "NO_MATCH", failure
-        assert failure["targets"][0]["selector"] == "#hlep", failure
-        assert failure["targets"][0]["ids"][0] == "#help", failure
-        assert failure["focused"]["automation_id"] == "user", failure
-        print("ok: reports name the target and what covers it, without typed text", flush=True)
+    failure = fail("covered", [
+        {"act": "click:#help"}, {"act": "click:#user"},
+        {"expect": {"id": "user", "focused": True}},
+    ])
+    assert failure["step"] == 3 and "code" not in failure, failure
+    assert failure["targets"][0]["devtools"]["covered_by"] == "Modal", failure
+    failure = fail("missing", [{"act": "focus:#user; click:#hlep"}])
+    assert failure["code"] == "NO_MATCH", failure
+    assert failure["targets"][0]["selector"] == "#hlep", failure
+    assert failure["targets"][0]["ids"][0] == "#help", failure
+    assert failure["focused"]["automation_id"] == "user", failure
+    print("ok: reports name the target and what covers it, without typed text", flush=True)
 
-        failure = fail("crash", [{"act": "click:#crash"}])
-        assert failure["kind"] == "exited" and "exited" in failure["error"], failure
-        assert "smoke crash" in reproduce(lipan, failure, app, env)
-        failure = fail("hang", [{"act": "click:#crash"}], "--", "--hang")
-        assert failure["kind"] == "unresponsive", failure
-        assert failure["reproduce"]["omitted"] == ["app arguments"], failure
-        print("ok: a crash and a hang are told apart and the crash command shows the panic", flush=True)
-    finally:
-        subprocess.run(["cargo", "clean", "--quiet", "-p", PACKAGE], cwd=app, env=env)
+    failure = fail("crash", [{"act": "click:#crash"}])
+    assert failure["kind"] == "exited" and "exited" in failure["error"], failure
+    assert "smoke crash" in common.reproduce(lipan, failure, app, env)
+    failure = fail("hang", [{"act": "click:#crash"}], "--", "--hang")
+    assert failure["kind"] == "unresponsive", failure
+    assert failure["reproduce"]["omitted"] == ["app arguments"], failure
+    print("ok: a crash and a hang are told apart and the crash command shows the panic", flush=True)
 
 
-def smoke(lipan, home):
-    env = pty.private_env(home)
-    env["CARGO_TARGET_DIR"] = str(Path(os.getenv("CARGO_TARGET_DIR", pty.ROOT / "target")).resolve())
-
+def smoke(lipan, env, home):
     def run(command, path, success=True, *extra):
-        result = subprocess.run(
+        data = json.loads(common.run(
             [lipan, command, "--scenario", path, "--json", "--example", "todo", *extra],
-            cwd=pty.ROOT, env=env, capture_output=True, timeout=pty.BUILD_TIMEOUT,
-        )
-        assert result.returncode == (0 if success else 1), result
-        data = json.loads(result.stdout)
+            common.ROOT, env, status=0 if success else 1,
+        ))
         assert data["ok"] is success, data
         return data
 
-    sample = pty.ROOT / "crates/lipan-cli/scenarios/todo.yaml"
+    sample = common.ROOT / "crates/lipan-cli/scenarios/todo.yaml"
     report = run("verify", sample)
     assert [r["viewport"] for r in report["runs"]] == ["80x24", "120x40"]
     assert all(len(r["steps"]) == 7 and "failure" not in r for r in report["runs"])
@@ -116,10 +85,10 @@ def smoke(lipan, home):
     recording = home / "input.json"
     debug = home / "debug.log"
     record_env = env | {"TUI_LIPAN_DEBUG": "1", "TUI_LIPAN_DEBUG_FILE": str(debug)}
-    app = pty.Dev(lipan, pty.ROOT, record_env, home / "record.log", command="record",
+    app = common.Dev(lipan, common.ROOT, record_env, home / "record.log", command="record",
                   args=["--output", recording, "--example", "todo"])
     try:
-        app.wait("Todo", lambda: "Todos" in app.screen.text(), pty.BUILD_TIMEOUT)
+        app.wait("Todo", lambda: "Todos" in app.screen.text(), common.BUILD_TIMEOUT)
         app.press(b"tea; milk")
         app.wait("draft", lambda: "tea; milk" in app.screen.text())
         app.press(b"\x11")  # Ctrl+Q
@@ -147,10 +116,10 @@ def smoke(lipan, home):
     # Keep sending input after the limit. The terminal must remain usable until
     # the user quits and the recorded portion must never pass as a complete run.
     overflow = home / "partial.json"
-    app = pty.Dev(lipan, pty.ROOT, env, home / "overflow.log", command="record",
+    app = common.Dev(lipan, common.ROOT, env, home / "overflow.log", command="record",
                   args=["--output", overflow, "--example", "todo"])
     try:
-        app.wait("Todo", lambda: "Todos" in app.screen.text(), pty.BUILD_TIMEOUT)
+        app.wait("Todo", lambda: "Todos" in app.screen.text(), common.BUILD_TIMEOUT)
         for _ in range(42):
             app.press(b"\x7f" * 100)
         app.press(b"still running")
@@ -176,22 +145,23 @@ def smoke(lipan, home):
     assert failure["targets"][0]["nodes"][0]["bounds"]["w"] == 24, failure
     assert failure["targets"][0]["nodes"][0]["neighbors"][0]["automation_id"] == "add", failure
     assert "failure" not in wide
-    shown = reproduce(lipan, failure, pty.ROOT, env)
+    shown = common.reproduce(lipan, failure, common.ROOT, env)
     assert "min_width" in shown and "120x40" not in shown, shown
     check.write_text('{"version":1,"steps":[{"act":"type:private"},{"redacted":true}]}')
     failure = run("replay", check, False)
     assert not failure["runs"] and "type:private" not in json.dumps(failure), failure
     print("ok: narrow failure is actionable and redacted steps block replay")
 
-    # Keep failures inside the disposable home. No environment flag should
-    # turn a verification pass into a baseline update.
-    env.update(TMPDIR=str(home), TUI_LIPAN_UPDATE_BASELINES="1")
+    # No environment flag should turn a verification pass into a baseline update.
+    env = env | {"TUI_LIPAN_UPDATE_BASELINES": "1"}
     visual = sample.with_name("todo-visual.yaml")
+    guide = common.ROOT / "docs/automation.md"
+    assert visual.read_text() in guide.read_text(), f"{guide.name} shows another {visual.name}"
     baseline_dir = home / "accepted"
     flags = ["--baseline-dir", baseline_dir]
 
     def shots(report):
-        return [r["steps"][2]["visual"] for r in report["runs"]]
+        return [r["steps"][3]["visual"] for r in report["runs"]]
 
     # A blank, highly compressible image could otherwise allocate hundreds
     # of MiB before the encoded response limit kicks in.
@@ -242,10 +212,13 @@ def smoke(lipan, home):
     print("ok: screenshot creation, replay, pixel/size diffs and explicit updates")
 
 
+def check(lipan, root):
+    home = root / "home"
+    env = common.private_env(home)
+    smoke(lipan, env, home)
+    with common.throwaway_app(root / "login app", PACKAGE, HANGS, env) as app:
+        failures(lipan, app, env, home)
+
+
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory).resolve()
-        for check in (smoke, failures):
-            home = root / check.__name__
-            home.mkdir(mode=0o700)
-            check(Path(sys.argv[1]).resolve(strict=True), home)
+    common.main(check)

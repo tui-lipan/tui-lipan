@@ -44,10 +44,23 @@ steps:
 
 ## Run the check
 
-Run `lipan verify --scenario scenarios/add.yaml --json`. A passing check exits
-zero and reports `ok: true` for both viewports. On failure, read the
-[report](automation.md#running-in-ci) for the viewport and first failed step.
+```sh
+lipan verify --scenario scenarios/add.yaml --json
+```
+
+A passing check exits zero and reports `ok: true` for both viewports.
 For async results, use [wait conditions](automation.md#wait-conditions).
+
+## Read a failed check
+
+In `scenarios/add.yaml`, change the expected result to `Count 2` and run the
+check again. It exits with 1. Each entry in `runs` with `ok: false` has a
+[`failure`](automation.md#read-a-failure) that names the `viewport`, the first
+failed `step` and the control it checked.
+
+Run the command in `failure.reproduce.command` from the same directory. It
+replays the steps at that size, stops at the same one and shows what `count`
+says instead. Restore `Count 1` and wait for the check to pass.
 
 ## Step through the scenario
 
@@ -62,6 +75,30 @@ printf '%s\n' 'step 2' 'inspect' 'inspect #count' 'continue' 'history' |
 Look for focus on `add` and `Count 1` on `count`. When a step fails, inspect
 the tree and history before restarting. Omit the pipe and `--json` to try
 commands interactively.
+
+## Compare before and after
+
+Save the UI before and after an action and list what the action changed.
+
+```sh
+out=$(mktemp -d)
+printf '%s\n' "snapshot $out/before.json" 'act focus:#add; key:Enter' "snapshot $out/after.json" |
+  lipan debug --json
+lipan diff "$out/before.json" "$out/after.json" --json
+```
+
+The last line is the [comparison](semantic-diff.md). Look for `count` going
+from `Count 0` to `Count 1` and focus moving to `add`. Any other change is a
+side effect to explain.
+
+## Sweep the widths
+
+```sh
+lipan diagnose --sweep 40..120:10x24 --json
+```
+
+Expect `ok: true` and an empty `summary.failing_viewports`. Otherwise read the
+[findings](diagnose.md#read-a-report) for the first width that fails.
 
 ## Check appearance
 

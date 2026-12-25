@@ -15,6 +15,8 @@ class DocumentationScope(unittest.TestCase):
     def test_rust_inputs_and_unrecognized_paths_need_full_ci(self):
         for path in (
             b"docs/widgets/input.md",
+            b"docs/agents.md",
+            b"docs/agent-checks.md",
             b"docs/macros.md",
             b"docs/keybindings.md",
             b"docs/perf.md",

@@ -5,14 +5,10 @@
     python3 -B scripts/check-diagnose.py target/debug/lipan
 """
 
-import importlib
 import json
-from pathlib import Path
-import subprocess
-import sys
-import tempfile
 
-common = importlib.import_module("check-dev-reload")
+import cli_smoke as common
+
 PACKAGE = "lipan-diagnose-smoke"
 
 # Below 30 columns two buttons cover each other. At 35, Save gets only
@@ -70,23 +66,14 @@ fn main() -> tui_lipan::Result<()> {
 """
 
 
-def exercise(cli, root):
-    (root / "src").mkdir()
-    (root / "src/main.rs").write_text(APP)
-    (root / "Cargo.toml").write_text(common.MANIFEST.replace(common.PACKAGE, PACKAGE))
-    home = root / "home"
-    home.mkdir(mode=0o700)
-    env = common.private_env(home) | {"TMPDIR": str(home)}
-    env.setdefault("CARGO_BUILD_JOBS", "2")
-
+def exercise(cli, app, env):
     def diagnose(*args, success):
-        p = subprocess.run(
+        stdout = common.run(
             [cli, "diagnose", "--json", "--features", "tui-lipan/devtools", *args],
-            cwd=root, env=env, text=True, capture_output=True, timeout=common.BUILD_TIMEOUT,
+            app, env, status=0 if success else 1,
         )
-        assert p.returncode == (0 if success else 1), (p.stdout, p.stderr)
-        assert "private-value" not in p.stdout
-        result = json.loads(p.stdout)
+        assert "private-value" not in stdout, stdout
+        result = json.loads(stdout)
         assert result["ok"] is success and result["version"] == 1, result
         return {run["viewport"]: run for run in result["runs"]}
 
@@ -99,16 +86,13 @@ def exercise(cli, root):
 
     duplicate = diagnose("--viewport", "12x12", success=False)["12x12"]
     assert duplicate["issues"][0]["code"] == "duplicate_automation_id", duplicate
-
     assert duplicate["issues"][0]["id"] == "save", duplicate
-    scenario = root / "save.yaml"
+    scenario = app / "save.yaml"
     scenario.write_text("version: 1\nviewport: 12x12\nsteps:\n  - expect: { id: save, min_width: 1 }\n")
-    failed = subprocess.run(
-        [cli, "verify", "--json", "--scenario", scenario], cwd=root,
-        env=env, text=True, capture_output=True, timeout=common.BUILD_TIMEOUT,
-    )
-    assert failed.returncode == 1, (failed.stdout, failed.stderr)
-    failure = json.loads(failed.stdout)["runs"][0]["failure"]
+    failed = json.loads(common.run(
+        [cli, "verify", "--json", "--scenario", scenario], app, env, status=1,
+    ))
+    failure = failed["runs"][0]["failure"]
     assert failure["code"] == "DUPLICATE_AUTOMATION_ID", failure
     assert failure["duplicate_ids"] == ["save"], failure
 
@@ -131,8 +115,11 @@ steps:
     print("ok: scenario state starts fresh, failing frame inspected and sweep continues")
 
 
+def check(cli, root):
+    env = common.private_env(root / "home")
+    with common.throwaway_app(root / "app", PACKAGE, APP, env) as app:
+        exercise(cli, app, env)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(f"usage: {sys.argv[0]} <path to lipan>")
-    with tempfile.TemporaryDirectory(prefix="lipan-check-") as directory:
-        exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())
+    common.main(check)

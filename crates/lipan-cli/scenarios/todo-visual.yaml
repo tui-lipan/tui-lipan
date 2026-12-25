@@ -1,6 +1,7 @@
 version: 1
 viewports: [80x24, 120x40]
 steps:
+  - act: 'wait-for:exists,text~2 todos,4000'
   - act: 'focus:#draft; type:buy milk'
   - expect: { id: draft, focused: true, value: 'buy milk' }
   - screenshot: draft
