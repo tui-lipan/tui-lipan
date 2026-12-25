@@ -9,6 +9,28 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+/// Open a file that terminal output named. Opening a pipe waits for a writer and opening a device
+/// can act on it, so nothing but a regular file is opened.
+pub(crate) fn open_regular(path: &std::path::Path) -> io::Result<File> {
+    let refused = || io::Error::other("not a regular file");
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(refused());
+    }
+    let mut options = File::options();
+    options.read(true);
+    // Another file can take the name in between. That must not block, and is refused as well.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(refused());
+    }
+    Ok(file)
+}
+
 /// Private directories belong to one process; handles keep their directory alive after pool drop.
 /// Stale cleanup never targets a directory whose recorded process might still be alive.
 fn snapshot_directory() -> io::Result<Arc<tempfile::TempDir>> {
@@ -278,17 +300,9 @@ impl SnapshotPool {
         len: usize,
         format: u32,
     ) -> io::Result<FilePixels> {
-        let mut options = File::options();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NONBLOCK);
-        }
-        let source = options.open(path)?;
-        let metadata = source.metadata()?;
-        if !metadata.is_file() || metadata.len() != len as u64 {
-            return Err(io::Error::other("invalid raw frame file length or type"));
+        let source = open_regular(path)?;
+        if source.metadata()?.len() != len as u64 {
+            return Err(io::Error::other("invalid raw frame file length"));
         }
         let mut file = self.destination(len)?;
         // Do not truncate an equal-size retired destination: tmpfs can overwrite its allocated
@@ -587,6 +601,36 @@ impl Drop for HostFile {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// Opening is already too much for a device or a pipe: it can act on the one and wakes whoever
+    /// waits on the other.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_is_refused_without_being_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.expect("run mkfifo").success());
+        let (opened, writer_opened) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn({
+            let path = path.clone();
+            // Returns once somebody opens the other end.
+            move || opened.send(File::options().write(true).open(path).is_ok())
+        });
+
+        let pool = Arc::new(SnapshotPool::new(1024));
+        let end = Instant::now() + Duration::from_millis(50);
+        let mut woken = false;
+        while !woken && Instant::now() < end {
+            assert!(pool.snapshot(&path, 4, 32).is_err());
+            woken = writer_opened.recv_timeout(Duration::from_millis(1)).is_ok();
+        }
+        if !woken {
+            drop(File::open(&path).unwrap());
+        }
+        writer.join().unwrap().ok();
+        assert!(!woken, "the pipe was opened");
+    }
 
     #[test]
     fn immutable_import_copy_fallback_and_host_descriptor_keep_original_pixels() {

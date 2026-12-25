@@ -245,8 +245,9 @@ described below.
 `GraphicsMediaPolicy::NONE` declines all three, so every picture arrives inline. Refusals are the
 protocol's own `EBADF`/`ENOTSUPP` reports, which is what makes a child fall back to `t=d` rather than
 lose the image. A `t=t` file must be in a temporary directory and have `tty-graphics-protocol` in
-its path. `t=s` names are resolved as shared-memory objects rather than paths. Both reads are capped
-by the same transmission budget as an inline payload.
+its path. Only regular files are opened, never a pipe or a device, and on Windows the path must be a
+full one on a drive letter, not on a network share. `t=s` names are resolved as shared-memory objects
+rather than paths. Both reads are capped by the same transmission budget as an inline payload.
 
 A path only means something on the machine that wrote it, so a pane attached from elsewhere should
 decline: a remote client reading `/tmp/...` from its own filesystem is the one failure mode here that
