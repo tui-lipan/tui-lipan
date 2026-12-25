@@ -1,6 +1,6 @@
 [package]
 name = "lipan-game"
-version = "0.60.0"
+version = "0.61.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MPL-2.0"
@@ -14,7 +14,7 @@ authors = ["Adam Mikołajczyk <adam@tui-lipan.dev>"]
 exclude = ["AGENTS.md"]
 
 [dependencies]
-tui-lipan = { path = "../..", version = "0.60.0", default-features = false }
+tui-lipan = { path = "../..", version = "0.61.0", default-features = false }
 
 [[example]]
 name = "night_ferry"

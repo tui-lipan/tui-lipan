@@ -80,7 +80,7 @@ fn main() -> ExitCode {
 /// The dependency `lipan new` adds. `scripts/check-install-snippets.py` keeps
 /// it on the current release series, like the install snippets in the docs.
 const DEPENDENCY: &str = r#"
-tui-lipan = "0.60"
+tui-lipan = "0.61"
 "#;
 
 fn new_app(args: &[std::ffi::OsString]) -> io::Result<()> {

@@ -1,6 +1,6 @@
 [package]
 name = "lipan-media"
-version = "0.60.0"
+version = "0.61.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MPL-2.0"
@@ -15,10 +15,10 @@ exclude = ["AGENTS.md"]
 
 [dependencies]
 thiserror = "2.0.21"
-tui-lipan = { path = "../..", version = "0.60.0", default-features = false }
+tui-lipan = { path = "../..", version = "0.61.0", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tui-lipan = { path = "../..", version = "0.60.0", default-features = false, features = ["image"] }
+tui-lipan = { path = "../..", version = "0.61.0", default-features = false, features = ["image"] }
 png = "0.18"
 serde_json = "1.0.157"
 
