@@ -4,7 +4,7 @@
   the project. Write the [starter](src/starter.rs) and any [agent files](templates/)
   only after `cargo new` succeeds. Preserve existing destinations on failure.
 - Keep the emitted Rust builder code in the [playground](src/playground.rs)
-  ([catalog](src/playground/catalog.rs), [themes](src/playground/themes.rs)) in
+  ([catalog](src/playground/catalog/mod.rs), [themes](src/playground/themes.rs)) in
   sync with the live preview. `copied_builder_code_compiles_and_matches_preview_cells`
   compiles the copied code and checks cell-for-cell parity with the preview stage.
   Keep overlay previews (`Modal`, `CommandPalette`) bounded with

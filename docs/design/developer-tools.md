@@ -100,7 +100,7 @@ Signatures, defaults, payloads and feature gates come from the Rust source throu
 
 ## Keeping the code and preview in sync
 
-The [catalog](../../crates/lipan-cli/src/playground/catalog.rs) describes the
+The [catalog](../../crates/lipan-cli/src/playground/catalog/mod.rs) describes the
 editable controls and builds both the preview and the Rust expression.
 The [playground tests](../../crates/lipan-cli/src/playground/tests.rs)
 capture copies with a private clipboard provider. They compile the snippets
