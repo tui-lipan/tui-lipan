@@ -356,6 +356,35 @@ fn a_stack_cut_off_on_its_left_draws_its_tabs_where_they_click() {
     }
 }
 
+#[test]
+fn a_named_group_of_controls_takes_no_click_meant_for_one_of_them() {
+    let mut app = show(|_, report| {
+        let tools = HStack::new()
+            .child(button("Cut", report))
+            .child(button("Paste", report));
+        let tools = Element::from(tools).semantic_role(SemanticRole::Toolbar);
+        let only = Frame::new()
+            .border(false)
+            .width(Length::Px(8))
+            .height(Length::Px(1))
+            .child(button("Save", report));
+        let only = Element::from(only).semantic_role(SemanticRole::Button);
+        VStack::new()
+            .child(tools.automation_id("tools"))
+            .child(only.automation_id("only"))
+            .into()
+    });
+    assert_eq!(app.id("tools").actions, [SemanticAction::Focus]);
+    assert!(refused(app.click("tools")));
+    app.run(AutomationStep::focus(Selector::id("tools")))
+        .unwrap();
+    assert_eq!(app.press(KeyCode::Enter), ["Cut"]);
+
+    let click = app.click("only");
+    let lands = app.id("only").actions.contains(&SemanticAction::Click);
+    assert!(lands && click.unwrap() == ["Save"]);
+}
+
 /// Containers the pointer reaches for a wheel, a drag or their border list `click` exactly where
 /// a click at their center does something, whoever ends up handling it.
 #[test]

@@ -622,7 +622,9 @@ click there reaches the child. Overlays, per-cell hit areas such as
 `MouseRegion::capture_click`, and scrollable scrollbars that take the press
 are respected: if the centre falls outside the child's
 accepted area, the wrapper is not clickable, and automation does not search
-for another point. Containers with several children never inherit `Click`.
+for another point. Containers with several children never inherit `Click`, also not
+when you give them a role such as `Toolbar`. `focus:` on such a group moves to its
+first control.
 
 After each operation, the engine drains ready framework effects, command
 messages, component messages, and timers due at the current logical time to a

@@ -995,7 +995,14 @@ fn project_node(
     let (derived_selected, derived_expanded, checked) = states_for_node(node);
     let selected = node.semantic_selected.or(derived_selected);
     let expanded = node.semantic_expanded.or(derived_expanded);
-    let runtime_node = resolve_semantic_actions(node, id, expanded, &children, &mut actions);
+    let runtime_node = resolve_semantic_actions(
+        tree,
+        node,
+        clipped_bounds,
+        expanded,
+        &children,
+        &mut actions,
+    );
     if (click_depends_on_point(node) && click_has_effect(tree, id, clipped_bounds))
         || click_reaches_only_child(tree, id, &actions, clipped_bounds, &children)
     {
@@ -1546,8 +1553,9 @@ fn wraps_one_control(tree: &NodeTree, node: &SemanticNode) -> bool {
 }
 
 fn resolve_semantic_actions(
+    tree: &NodeTree,
     node: &Node,
-    id: NodeId,
+    clipped_bounds: Rect,
     expanded: Option<bool>,
     children: &[SemanticNode],
     actions: &mut Vec<SemanticAction>,
@@ -1580,9 +1588,20 @@ fn resolve_semantic_actions(
         && let Some(target) = children.iter().find_map(first_action_target)
     {
         *actions = target.actions.clone();
+        // The pointer goes to the centre, where a toolbar may have a gap or another button.
+        let (x, y) = click_point(clipped_bounds);
+        let lands = || {
+            matches!(
+                (click_landing(tree, node.id, x, y), target.runtime_node),
+                (Some(ClickLanding::Node(hit)), Some(target)) if tree.is_descendant(target, hit)
+            )
+        };
+        if clipped_bounds.contains(x, y) && !lands() {
+            actions.retain(|action| *action == SemanticAction::Focus);
+        }
         return target.runtime_node;
     }
-    Some(id)
+    Some(node.id)
 }
 
 /// Whether a pointer click on this node lands on its only child, which accepts it.
