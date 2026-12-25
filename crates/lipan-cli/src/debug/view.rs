@@ -84,6 +84,10 @@ fn write_reply(out: &mut String, reply: &Value) {
             }
         }
         "save" => write_saved(out, reply),
+        "snapshot" => {
+            let path = reply["path"].as_str().unwrap_or_default();
+            line(out, 1, format_args!("✓ Saved semantic snapshot to {path}"));
+        }
         "png" => {
             let path = reply["path"].as_str().unwrap_or_default();
             line(

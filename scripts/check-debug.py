@@ -255,6 +255,9 @@ def crash(lipan, app, env, home):
                   "--features", "tui-lipan/devtools,tui-lipan/ui-snapshot-png")
     try:
         assert debug.started["devtools"] and debug.started["png"], debug.started
+        before = home / "before.json"
+        after = home / "after.json"
+        debug(f"snapshot {before}")
         debug.step("act focus:#password")
         secret = debug.step("act type:hunter2")
         assert secret["redacted"] and "act" not in secret, secret
@@ -262,6 +265,16 @@ def crash(lipan, app, env, home):
         assert "act" in debug.step("act focus:#user")
         assert "act" in debug.step("act type:ada")
         assert debug("inspect #password")["node"]["value"]["sensitivity"] == "masked"
+        result = debug(f"snapshot {after}")
+        assert result["schema"] == "tui-lipan.semantic/2" and Path(result["path"]) == after
+        assert after.stat().st_mode & 0o077 == 0 and "hunter2" not in after.read_text()
+        debug(f"snapshot {before}", ok=False)
+        change = subprocess.run(
+            [lipan, "diff", before, after, "--json"], cwd=home, env=env,
+            capture_output=True, check=True, timeout=pty.UI_TIMEOUT,
+        )
+        assert b"hunter2" not in change.stdout and b"ada" in change.stdout
+        assert json.loads(change.stdout)["ok"]
         waited = debug.step("act wait-for:value=hunter2,#password,50", ok=False)
         assert waited["redacted"], waited
         # The prompt is gone again by the time anyone could look.

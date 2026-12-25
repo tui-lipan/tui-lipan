@@ -14,6 +14,7 @@ description: >-
 | Inspect a running example or reproduce a known sequence | Environment snapshot below |
 | Design a screen before wiring state | A kept `Sketch` |
 | Check behavior or prevent visual drift | `TestBackend` assertions or a PNG baseline |
+| Compare two interaction states | [Semantic diff](../../../docs/semantic-diff.md) of two debugger snapshots |
 | Demonstrate a flow | A recording |
 | Reproduce input or check UI state at several sizes | [Record and verify scenarios](../../../docs/automation.md#verify-and-replay-scenarios) |
 | Recheck scenarios as you edit | [Verify on save](../../../docs/automation.md#verify-on-save) |

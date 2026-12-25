@@ -25,8 +25,8 @@ for the commands, or write one command per line to stdin.
   lipan debug --example todo --scenario crates/lipan-cli/scenarios/todo.yaml
   printf 'continue\\ntree\\n' | lipan debug --scenario repro.json --json
 
-The app starts with a fresh private home and working directory. Only save and
-png write files outside it, each to a new private file that you name.
+The app starts with a fresh private home and working directory. Only save,
+snapshot and png write outside it, each to a new private file that you name.
 Without a terminal on stdin, a failed command sets a nonzero exit status.
 
 Enables tui-lipan/ui-snapshot-json. Add --features tui-lipan/devtools for trace

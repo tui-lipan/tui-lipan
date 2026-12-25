@@ -56,6 +56,7 @@ lipan> save tea.json
 | `history [STEP]` | Show the steps so far and what changed. |
 | `drop STEP` | Leave a step out of the saved file. The app keeps its effects. |
 | `save NEW.json` | Write the steps to a new scenario file. |
+| `snapshot NEW.json` | Save the current [semantic tree](automation.md#snapshot-formats) for comparison with [`lipan diff`](semantic-diff.md). |
 | `png NEW.png` | Write the screen to a new image. |
 | `log` | Show the end of the app's stderr, such as a panic message. |
 | `restart` | Start a fresh app at the first step, with no history. |
@@ -156,7 +157,7 @@ directory with a fresh HOME, but it can still reach the network and other
 files. The debugger controls only the app it started. It has no option to
 attach to a socket and refuses a restricted [MCP session](automation.md#live-mcp).
 The debugger removes its child process and temporary files on normal exit.
-Use `save` and `png` to keep a scenario or image.
+Use `save`, `snapshot` or `png` to keep a scenario, semantic tree or image.
 Copy the images of a failed screenshot step before you quit.
 
 - Values of masked and [sensitive](automation.md#semantic-tree) controls are

@@ -164,6 +164,7 @@ export default defineConfig({
           { text: "Components", link: "/components" },
           { text: "Testing", link: "/testing" },
           { text: "Automation", link: "/automation" },
+          { text: "Semantic Diffs", link: "/semantic-diff" },
           { text: "Interactive Debugger", link: "/debugger" },
           { text: "UI Macros", link: "/macros" },
           { text: "Events & Callbacks", link: "/events" },
