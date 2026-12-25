@@ -136,6 +136,10 @@ impl WidgetDemo for FlowchartDemo {
         self.cycle_choice("direction", 1);
     }
 
+    fn preferred_preview_height(&self) -> u16 {
+        7
+    }
+
     fn reset(&mut self) {
         *self = Self::default();
     }

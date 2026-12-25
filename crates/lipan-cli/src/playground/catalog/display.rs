@@ -503,6 +503,10 @@ impl WidgetDemo for ChartDemo {
         self.cycle_choice("mode", 1);
     }
 
+    fn preferred_preview_height(&self) -> u16 {
+        8
+    }
+
     fn reset(&mut self) {
         *self = Self::default();
     }

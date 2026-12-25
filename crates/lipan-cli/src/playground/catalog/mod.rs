@@ -167,6 +167,9 @@ pub(super) trait WidgetDemo: Debug {
     fn set_text(&mut self, _prop_id: &str, _value: String) {}
     fn toggle_primary_variant(&mut self) {}
     fn collapse_transient_overlays(&mut self) {}
+    fn preferred_preview_height(&self) -> u16 {
+        5
+    }
     fn reset(&mut self);
     fn build_widget_element(&self, hooks: &PreviewHooks) -> Element;
     fn emit_widget_code(&self) -> String;
@@ -193,6 +196,11 @@ impl WidgetConfig {
 
     pub fn collapse_transient_overlays(&mut self) {
         self.demo.collapse_transient_overlays();
+    }
+
+    /// Preferred inner row count for the preview stage in stacked/compact layouts.
+    pub fn preferred_preview_height(&self) -> u16 {
+        self.demo.preferred_preview_height()
     }
 
     /// Reset properties to their defaults while advancing any monotonic reset

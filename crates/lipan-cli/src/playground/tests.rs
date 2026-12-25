@@ -1133,8 +1133,77 @@ fn added_widgets_render_at_80x24_stay_bounded_and_escape_focus() {
             assert!(bounds.h >= 5, "{w}×{h} {name} {bounds:?}\n{frame}");
             let prefix = format!("{name}::");
             assert!(frame.contains(&prefix), "{w}×{h} {name}\n{frame}");
+
+            // Compact/stacked integer sliders must render whole integers, never `.0`.
+            if matches!(
+                *name,
+                "DatePicker" | "NumberInput" | "TimePicker" | "ComboBox"
+            ) {
+                for bad in ["10.0", "40.0", "9.0", "30.0", "0.0"] {
+                    assert!(
+                        !frame.contains(&format!(" {bad}")),
+                        "{w}×{h} {name} rendered float slider value {bad}:\n{frame}"
+                    );
+                }
+            }
+            if w == 80 && matches!(*name, "DatePicker" | "DateRangePicker") {
+                let stage_text = extract_stage_text(&app.capture_frame(), bounds);
+                assert!(
+                    stage_text.contains("29 30"),
+                    "80×24 {name} clipped last week of June:\n{stage_text}"
+                );
+            }
         }
     }
+
+    // Bordered DatePicker at 80×24 also keeps the full month (including day 30) on screen,
+    // and TimePicker exposes separate Hour and Minute controls.
+    app.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 80,
+        h: 24,
+    });
+    app.state_mut().index = CATALOG
+        .iter()
+        .position(|widget| widget.name == "DatePicker")
+        .unwrap();
+    app.state_mut().preview_size = PreviewSize::Auto;
+    app.render();
+    send_key(&mut app, KeyCode::Char('v'));
+    app.dispatch(Message::SetRange("day", 30)).unwrap();
+    app.render();
+    let dp_stage = app.rect_of_key(&Key::from("preview-stage")).unwrap();
+    let dp_text = extract_stage_text(&app.capture_frame(), dp_stage);
+    assert!(
+        dp_text.contains("29 30"),
+        "80×24 bordered DatePicker clipped last week:\n{dp_text}"
+    );
+
+    app.state_mut().index = CATALOG
+        .iter()
+        .position(|widget| widget.name == "TimePicker")
+        .unwrap();
+    app.render();
+    let tp_frame = app.capture_frame().plain_text();
+    assert!(
+        tp_frame.contains("Hour")
+            && tp_frame.contains("Minute")
+            && !tp_frame.contains("Minute of day"),
+        "TimePicker should show separate Hour and Minute sliders:\n{tp_frame}"
+    );
+    app.dispatch(Message::SetRange("hour", 14)).unwrap();
+    app.dispatch(Message::SetRange("minute", 45)).unwrap();
+    app.render();
+    let tp_updated = app.capture_frame().plain_text();
+    assert!(tp_updated.contains("14:45"), "{tp_updated}");
+    assert!(
+        app.state()
+            .current_code()
+            .contains("TimeOfDay::new(14, 45)"),
+        "{}",
+        app.state().current_code()
+    );
 
     // Popover stays bounded in OverlayScope::Local without stealing focus,
     // and ComboBox stays closed by default without stealing focus.

@@ -1680,6 +1680,10 @@ impl WidgetDemo for DatePickerDemo {
         self.border = !self.border;
     }
 
+    fn preferred_preview_height(&self) -> u16 {
+        if self.border { 12 } else { 10 }
+    }
+
     fn reset(&mut self) {
         *self = Self::default();
     }
@@ -1832,6 +1836,10 @@ impl WidgetDemo for DateRangePickerDemo {
         self.stacked = !self.stacked;
     }
 
+    fn preferred_preview_height(&self) -> u16 {
+        12
+    }
+
     fn reset(&mut self) {
         *self = Self::default();
     }
@@ -1901,7 +1909,8 @@ pub(super) const TIME_PICKER: WidgetMeta = WidgetMeta {
 
 #[derive(Debug)]
 struct TimePickerDemo {
-    minutes: u16,
+    hour: u8,
+    minute: u8,
     step_idx: usize,
     disabled: bool,
 }
@@ -1909,7 +1918,8 @@ struct TimePickerDemo {
 impl Default for TimePickerDemo {
     fn default() -> Self {
         Self {
-            minutes: 9 * 60 + 30,
+            hour: 9,
+            minute: 30,
             step_idx: 2,
             disabled: false,
         }
@@ -1918,15 +1928,26 @@ impl Default for TimePickerDemo {
 
 impl WidgetDemo for TimePickerDemo {
     fn prop_specs(&self) -> Vec<PropSpec> {
+        let minute_step = i32::from(TIME_STEPS[self.step_idx].1);
         vec![
             PropSpec {
-                id: "minutes",
-                label: "Minute of day",
+                id: "hour",
+                label: "Hour",
                 control: PropControl::Range {
-                    value: i32::from(self.minutes),
+                    value: i32::from(self.hour),
                     min: 0,
-                    max: 1425,
-                    step: 15,
+                    max: 23,
+                    step: 1,
+                },
+            },
+            PropSpec {
+                id: "minute",
+                label: "Minute",
+                control: PropControl::Range {
+                    value: i32::from(self.minute),
+                    min: 0,
+                    max: 59,
+                    step: minute_step,
                 },
             },
             PropSpec {
@@ -1952,8 +1973,15 @@ impl WidgetDemo for TimePickerDemo {
     }
 
     fn set_range(&mut self, prop_id: &str, value: i32) {
-        if prop_id == "minutes" {
-            self.minutes = value.clamp(0, 1439) as u16;
+        match prop_id {
+            "hour" => self.hour = value.clamp(0, 23) as u8,
+            "minute" => self.minute = value.clamp(0, 59) as u8,
+            "time_of_day" => {
+                let total = value.clamp(0, 1439) as u16;
+                self.hour = (total / 60) as u8;
+                self.minute = (total % 60) as u8;
+            }
+            _ => {}
         }
     }
 
@@ -1972,11 +2000,9 @@ impl WidgetDemo for TimePickerDemo {
     }
 
     fn build_widget_element(&self, hooks: &PreviewHooks) -> Element {
-        let hour = (self.minutes / 60) as u8;
-        let minute = (self.minutes % 60) as u8;
         let mut picker = TimePicker::new();
-        if self.minutes != 0 {
-            picker = picker.value(tui_lipan::TimeOfDay::new(hour, minute).unwrap());
+        if self.hour != 0 || self.minute != 0 {
+            picker = picker.value(tui_lipan::TimeOfDay::new(self.hour, self.minute).unwrap());
         }
         if self.step_idx != 0 {
             picker = picker.step(TIME_STEPS[self.step_idx].1);
@@ -1986,7 +2012,10 @@ impl WidgetDemo for TimePickerDemo {
         }
         let on_change = match hooks.on_range.clone() {
             Some(cb) => Callback::new(move |t: tui_lipan::TimeOfDay| {
-                cb.emit(("minutes", i32::from(t.hour()) * 60 + i32::from(t.minute())));
+                cb.emit((
+                    "time_of_day",
+                    i32::from(t.hour()) * 60 + i32::from(t.minute()),
+                ));
             }),
             None => Callback::new(|_| {}),
         };
@@ -1994,12 +2023,11 @@ impl WidgetDemo for TimePickerDemo {
     }
 
     fn emit_widget_code(&self) -> String {
-        let hour = self.minutes / 60;
-        let minute = self.minutes % 60;
         let mut code = String::from("TimePicker::new()");
-        if self.minutes != 0 {
+        if self.hour != 0 || self.minute != 0 {
             code.push_str(&format!(
-                "\n    .value(tui_lipan::TimeOfDay::new({hour}, {minute}).unwrap())"
+                "\n    .value(tui_lipan::TimeOfDay::new({}, {}).unwrap())",
+                self.hour, self.minute
             ));
         }
         if self.step_idx != 0 {

@@ -848,6 +848,10 @@ impl WidgetDemo for LogViewDemo {
         self.show_level = !self.show_level;
     }
 
+    fn preferred_preview_height(&self) -> u16 {
+        7
+    }
+
     fn reset(&mut self) {
         *self = Self::default();
     }
