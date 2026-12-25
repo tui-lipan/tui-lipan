@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::core::component::{Component, Context, Update};
 use crate::core::element::{Element, IntoElement, Key};
+use crate::overlay::OverlayScope;
 use crate::style::{BorderStyle, Length, Padding, Style};
 use crate::widgets::hover_reveal::{HoverDelay, HoverReveal, RevealStep};
 use crate::widgets::popover::TriggerSemantics;
@@ -92,6 +93,7 @@ impl From<&Arc<str>> for TooltipContent {
 #[derive(Clone)]
 pub struct TooltipConfig {
     pub(crate) animation: Option<VisibilityAnimation>,
+    pub(crate) scope: OverlayScope,
     pub(crate) delay: Duration,
     skip_delay: Duration,
     warmup_group: Option<Arc<str>>,
@@ -118,6 +120,7 @@ impl TooltipConfig {
     pub fn new() -> Self {
         Self {
             animation: None,
+            scope: OverlayScope::RootPortal,
             delay: Duration::ZERO,
             skip_delay: DEFAULT_TOOLTIP_SKIP_DELAY,
             warmup_group: None,
@@ -138,6 +141,15 @@ impl TooltipConfig {
     /// Root-portal scope only; the trigger remains active while content closes.
     pub fn animation(mut self, animation: impl Into<Option<VisibilityAnimation>>) -> Self {
         self.animation = animation.into();
+        self
+    }
+
+    /// Set overlay scope (`OverlayScope::RootPortal` by default, or `OverlayScope::Local`).
+    ///
+    /// Local scope keeps the tooltip inside its nearest local host, clipped and flipped there,
+    /// without entering the root overlay pipeline.
+    pub fn scope(mut self, scope: OverlayScope) -> Self {
+        self.scope = scope;
         self
     }
 
@@ -251,6 +263,7 @@ impl TooltipConfig {
             .child(body);
         let mut popover = Popover::new()
             .animation(self.animation.clone())
+            .scope(self.scope)
             .trigger(trigger)
             .content(content)
             .open(open)
@@ -349,6 +362,11 @@ impl Tooltip {
         /// Animate popup content using shared visibility timing and effects.
         /// Root-portal scope only; the trigger remains active while content closes.
         animation(animation: impl Into<Option<VisibilityAnimation>>);
+        /// Set overlay scope (`OverlayScope::RootPortal` by default, or `OverlayScope::Local`).
+        ///
+        /// Local scope keeps the tooltip inside its nearest local host, clipped and flipped there,
+        /// without entering the root overlay pipeline.
+        scope(scope: OverlayScope);
         /// Wait this long after the pointer enters the trigger before showing the tooltip.
         ///
         /// Zero (the default) shows it at once. Leaving the trigger before the delay elapses
@@ -863,5 +881,297 @@ impl Component for TooltipComponent {
 impl From<Tooltip> for Element {
     fn from(tooltip: Tooltip) -> Self {
         crate::child(TooltipComponent::new, TooltipProps::from(tooltip))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::event::{KeyCode, KeyEvent, KeyMods};
+    use crate::style::Rect;
+    use crate::test_backend::TestBackend;
+    use crate::widgets::{Button, HStack, Spacer, VStack};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct DemoProps {
+        scope: OverlayScope,
+        open: Option<bool>,
+        bottom_right: bool,
+    }
+
+    struct TooltipHostDemo;
+
+    impl Component for TooltipHostDemo {
+        type Properties = DemoProps;
+        type State = ();
+        type Message = ();
+
+        fn create_state(&self, _: &DemoProps) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let mut tip = Tooltip::new("Save file")
+                .scope(ctx.props.scope)
+                .border(true)
+                .placement(PopoverPlacement::BelowStart)
+                .child(Button::new("Save").key("tip-trigger"));
+            if let Some(open) = ctx.props.open {
+                tip = tip.open(open);
+            }
+            let host_body: Element = if ctx.props.bottom_right {
+                HStack::new()
+                    .align(crate::style::Align::End)
+                    .child(Spacer::new())
+                    .child(tip)
+                    .into()
+            } else {
+                tip.into()
+            };
+            VStack::new()
+                .child(Button::new("Outside").key("outside-btn"))
+                .child(
+                    HStack::new()
+                        .height(Length::Px(8))
+                        .child(Spacer::new().width(Length::Px(8)))
+                        .child(
+                            Frame::new()
+                                .border(true)
+                                .width(Length::Px(22))
+                                .height(Length::Px(8))
+                                .child(host_body)
+                                .key("tip-host"),
+                        )
+                        .child(Spacer::new()),
+                )
+                .child(Spacer::new())
+                .into()
+        }
+    }
+
+    #[test]
+    fn tooltip_scope_defaults_to_root_portal() {
+        assert_eq!(TooltipConfig::new().scope, OverlayScope::RootPortal);
+        assert_eq!(
+            Tooltip::new("Hint").scope(OverlayScope::Local).config.scope,
+            OverlayScope::Local
+        );
+    }
+
+    #[test]
+    fn local_tooltip_flips_inside_host_without_stealing_focus_and_follows_trigger() {
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 80,
+            h: 24,
+        };
+        // 1. Controlled open at bottom-right of 22×8 host: flips above trigger inside host,
+        //    leaves focus on the external button, and paints nothing outside host.
+        let mut backend = TestBackend::new_with_props(
+            TooltipHostDemo,
+            DemoProps {
+                scope: OverlayScope::Local,
+                open: Some(true),
+                bottom_right: true,
+            },
+        );
+        backend.set_viewport(viewport);
+        backend.render();
+        assert!(backend.focus_key(&Key::from("outside-btn")));
+        backend.render();
+        assert_eq!(
+            backend.focused_key(),
+            Some(&Key::from("outside-btn")),
+            "local tooltip must not steal focus"
+        );
+        let host = backend.rect_of_key(&Key::from("tip-host")).unwrap();
+        let frame = backend.capture_frame();
+        let mut inside_text = String::new();
+        let mut outside_text = String::new();
+        for y in 0..viewport.h {
+            for x in 0..viewport.w {
+                let sym =
+                    &frame.cells[usize::from(y) * usize::from(viewport.w) + usize::from(x)].symbol;
+                if host.contains(x as i16, y as i16) {
+                    inside_text.push_str(sym);
+                } else {
+                    outside_text.push_str(sym);
+                }
+            }
+            inside_text.push('\n');
+            outside_text.push('\n');
+        }
+        assert!(
+            inside_text.contains("Save file"),
+            "local tooltip should flip inside host:\n{inside_text}"
+        );
+        assert!(
+            !outside_text.contains("Save file"),
+            "local tooltip must not paint outside host:\n{outside_text}"
+        );
+
+        // 2. Auto mode (open = None): closed while outside button is focused, opens when trigger
+        //    gains focus, closes when focus moves away.
+        let mut auto_backend = TestBackend::new_with_props(
+            TooltipHostDemo,
+            DemoProps {
+                scope: OverlayScope::Local,
+                open: None,
+                bottom_right: false,
+            },
+        );
+        auto_backend.set_viewport(viewport);
+        auto_backend.render();
+        assert!(auto_backend.focus_key(&Key::from("outside-btn")));
+        auto_backend.render();
+        assert!(
+            !auto_backend
+                .capture_frame()
+                .plain_text()
+                .contains("Save file")
+        );
+
+        assert!(auto_backend.focus_key(&Key::from("tip-trigger")));
+        auto_backend.render();
+        assert!(
+            auto_backend
+                .capture_frame()
+                .plain_text()
+                .contains("Save file")
+        );
+
+        auto_backend
+            .send_key(KeyEvent::new(KeyCode::Tab, KeyMods::SHIFT))
+            .unwrap();
+        auto_backend.render();
+        assert!(
+            !auto_backend
+                .capture_frame()
+                .plain_text()
+                .contains("Save file")
+        );
+
+        // 3. Default RootPortal still paints outside the tight host below the bottom-right trigger.
+        let mut portal = TestBackend::new_with_props(
+            TooltipHostDemo,
+            DemoProps {
+                scope: OverlayScope::RootPortal,
+                open: Some(true),
+                bottom_right: true,
+            },
+        );
+        portal.set_viewport(viewport);
+        portal.render();
+        let host = portal.rect_of_key(&Key::from("tip-host")).unwrap();
+        let frame = portal.capture_frame();
+        let mut below_host = String::new();
+        for y in (host.y as u16 + host.h)..viewport.h {
+            for x in 0..viewport.w {
+                below_host.push_str(
+                    &frame.cells[usize::from(y) * usize::from(viewport.w) + usize::from(x)].symbol,
+                );
+            }
+            below_host.push('\n');
+        }
+        assert!(
+            below_host.contains("Save file"),
+            "default RootPortal tooltip should still open below the host in root viewport:\n{below_host}"
+        );
+    }
+
+    #[test]
+    fn local_tooltip_inside_root_modal_renders_on_first_frame_and_reopen() {
+        use crate::style::Rect;
+        use crate::test_backend::TestBackend;
+        use crate::widgets::{Button, Frame, HStack, Modal, Spacer, VStack};
+
+        struct State {
+            dialog_open: bool,
+        }
+        enum Msg {
+            SetOpen(bool),
+        }
+        struct ModalTipDemo;
+
+        impl Component for ModalTipDemo {
+            type Properties = ();
+            type State = State;
+            type Message = Msg;
+
+            fn create_state(&self, _: &()) -> State {
+                State { dialog_open: true }
+            }
+            fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+                match msg {
+                    Msg::SetOpen(open) => {
+                        ctx.state.dialog_open = open;
+                        Update::render()
+                    }
+                }
+            }
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let overlay: Element = if ctx.state.dialog_open {
+                    Modal::new()
+                        .width(Length::Px(32))
+                        .height(Length::Px(10))
+                        .padding(0)
+                        .child(
+                            HStack::new()
+                                .align(crate::style::Align::End)
+                                .child(Spacer::new())
+                                .child(
+                                    Tooltip::new("DialogTip")
+                                        .scope(OverlayScope::Local)
+                                        .open(true)
+                                        .border(true)
+                                        .placement(PopoverPlacement::BelowStart)
+                                        .child(Button::new("Info")),
+                                ),
+                        )
+                        .into()
+                } else {
+                    Spacer::new().into()
+                };
+                VStack::new()
+                    .child(
+                        HStack::new()
+                            .height(Length::Px(4))
+                            .child(
+                                Frame::new()
+                                    .border(true)
+                                    .width(Length::Px(14))
+                                    .height(Length::Px(4))
+                                    .child(overlay),
+                            )
+                            .child(Spacer::new()),
+                    )
+                    .child(Spacer::new())
+                    .into()
+            }
+        }
+
+        let mut backend = TestBackend::new(ModalTipDemo);
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 80,
+            h: 24,
+        });
+        backend.render();
+        let frame1 = backend.capture_frame().plain_text();
+        assert!(
+            frame1.contains("DialogTip"),
+            "first frame inside Modal missing DialogTip:\n{frame1}"
+        );
+        backend.render();
+        assert_eq!(frame1, backend.capture_frame().plain_text());
+
+        backend.dispatch(Msg::SetOpen(false)).unwrap();
+        backend.render();
+        backend.dispatch(Msg::SetOpen(true)).unwrap();
+        backend.render();
+        assert_eq!(frame1, backend.capture_frame().plain_text());
     }
 }

@@ -3636,6 +3636,7 @@
     {"name": "show_on_focus", "description": "Enable or disable automatic display while the trigger has focus.", "parameters": [{"name": "show_on_focus", "type": "bool"}], "default": "true"},
     {"name": "config", "description": "Replace the timing, surface and placement with a shared `TooltipConfig`.", "parameters": [{"name": "config", "type": "TooltipConfig"}], "default": "TooltipConfig::new()"},
     {"name": "animation", "description": "Animate popup content using shared visibility timing and effects. Root-portal scope only; the trigger remains active while content closes.", "parameters": [{"name": "animation", "type": "impl Into<Option<VisibilityAnimation>>"}], "default": "None"},
+    {"name": "scope", "description": "Set overlay scope (`OverlayScope::RootPortal` by default, or `OverlayScope::Local`).", "parameters": [{"name": "scope", "type": "OverlayScope"}], "default": "OverlayScope::RootPortal"},
     {"name": "delay", "description": "Wait this long after the pointer enters the trigger before showing the tooltip.", "parameters": [{"name": "delay", "type": "Duration"}], "default": "Duration::ZERO"},
     {"name": "skip_delay", "description": "Skip `delay` when another delayed tooltip closed less than this long ago.", "parameters": [{"name": "skip_delay", "type": "Duration"}], "default": "DEFAULT_TOOLTIP_SKIP_DELAY"},
     {"name": "warmup_group", "description": "Warm up only with tooltips in the same group; see `TooltipConfig::warmup_group`.", "parameters": [{"name": "group", "type": "impl Into<Arc<str>>"}], "default": "None"},
@@ -3656,7 +3657,7 @@
    "examples": [
     {"name": "showcase", "path": "examples/showcase.rs"}
    ],
-   "types": ["TooltipContent", "IntoElement", "TooltipConfig", "VisibilityAnimation", "Style", "BorderStyle", "Padding", "Length", "PopoverPlacement", "PopoverOffset"]
+   "types": ["TooltipContent", "IntoElement", "TooltipConfig", "VisibilityAnimation", "OverlayScope", "Style", "BorderStyle", "Padding", "Length", "PopoverPlacement", "PopoverOffset"]
   },
   "Accordion": {
    "source": "src/widgets/accordion/mod.rs",
@@ -3914,6 +3915,7 @@
     {"name": "items", "description": "Replace all flat menu items.", "parameters": [{"name": "items", "type": "impl IntoIterator<Item = impl Into<ListItem>>"}], "default": "Vec::new()"},
     {"name": "entries", "description": "Set structured menu entries with support for cascading submenus, separators, icons, radio checkmarks, details, disabled rows, and destructive actions.", "parameters": [{"name": "entries", "type": "impl IntoIterator<Item = impl Into<ContextMenuEntry>>"}], "default": "None"},
     {"name": "open", "description": "Set open state.", "parameters": [{"name": "open", "type": "bool"}], "default": "false"},
+    {"name": "scope", "description": "Set overlay scope (`OverlayScope::RootPortal` by default, or `OverlayScope::Local`).", "parameters": [{"name": "scope", "type": "OverlayScope"}], "default": "OverlayScope::RootPortal"},
     {"name": "placement", "description": "Set popover placement.", "parameters": [{"name": "placement", "type": "PopoverPlacement"}], "default": "PopoverPlacement::BelowStart"},
     {"name": "offset", "description": "Set popover offset.", "parameters": [{"name": "offset", "type": "impl Into<PopoverOffset>"}], "default": "PopoverOffset::ZERO"},
     {"name": "clamp", "description": "Clamp popover to the viewport bounds.", "parameters": [{"name": "clamp", "type": "bool"}], "default": "true"},
@@ -3978,7 +3980,7 @@
    "examples": [
     {"name": "showcase", "path": "examples/showcase.rs"}
    ],
-   "types": ["IntoElement", "VisibilityAnimation", "ListItem", "ContextMenuEntry", "PopoverPlacement", "PopoverOffset", "Length", "BorderStyle", "Padding", "Style", "StyleSlot", "CheckPlacement", "ScrollbarConfig", "Callback"]
+   "types": ["IntoElement", "VisibilityAnimation", "ListItem", "ContextMenuEntry", "OverlayScope", "PopoverPlacement", "PopoverOffset", "Length", "BorderStyle", "Padding", "Style", "StyleSlot", "CheckPlacement", "ScrollbarConfig", "Callback"]
   },
   "Tabs": {
    "source": "src/widgets/tabs/mod.rs",
@@ -10970,6 +10972,7 @@
    ],
    "builders": [
     {"name": "animation", "description": "Animate popup content using shared visibility timing and effects. Root-portal scope only; the trigger remains active while content closes.", "parameters": [{"name": "animation", "type": "impl Into<Option<VisibilityAnimation>>"}]},
+    {"name": "scope", "description": "Set overlay scope (`OverlayScope::RootPortal` by default, or `OverlayScope::Local`).", "parameters": [{"name": "scope", "type": "OverlayScope"}]},
     {"name": "delay", "description": "Wait this long after the pointer enters the trigger before showing the tooltip.", "parameters": [{"name": "delay", "type": "Duration"}]},
     {"name": "skip_delay", "description": "Skip `delay` when another delayed tooltip closed less than this long ago.", "parameters": [{"name": "skip_delay", "type": "Duration"}]},
     {"name": "warmup_group", "description": "Warm up only with tooltips in the same group.", "parameters": [{"name": "group", "type": "impl Into<Arc<str>>"}]},
