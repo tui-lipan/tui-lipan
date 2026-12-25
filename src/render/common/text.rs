@@ -241,6 +241,24 @@ pub(crate) fn truncate_spans<'a>(spans: Vec<Span<'a>>, max_width: u16) -> Vec<Sp
     out
 }
 
+/// Leave out the first `cells` columns. A wide character cut in half leaves a blank.
+pub(crate) fn skip_cells<'a>(spans: Vec<Span<'a>>, cells: usize) -> Vec<Span<'a>> {
+    let width = |spans: &[Span<'_>]| -> usize {
+        let widths = spans.iter().map(|s| UnicodeWidthStr::width(&*s.content));
+        widths.sum()
+    };
+    if cells == 0 {
+        return spans;
+    }
+    let left = width(&spans).saturating_sub(cells);
+    let mut rest = truncate_spans_start(spans, u16::try_from(left).unwrap_or(u16::MAX));
+    if width(&rest) < left {
+        let style = rest.first().map(|span| span.style).unwrap_or_default();
+        rest.insert(0, Span::styled(" ", style));
+    }
+    rest
+}
+
 pub(crate) fn truncate_spans_start<'a>(spans: Vec<Span<'a>>, max_width: u16) -> Vec<Span<'a>> {
     let max_width = max_width as usize;
     if max_width == 0 {

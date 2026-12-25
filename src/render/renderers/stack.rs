@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use crate::render::primitives::Block;
+use crate::render::primitives::{Block, Borders};
 
 use crate::render::common::{
     apply_effect_style_clipped, border_horizontal_char, border_tabs_title_line,
-    calculate_visible_borders, clear_fg_preserve_bg_clipped, fill_rect_clipped_style,
+    calculate_visible_borders, clear_fg_preserve_bg_clipped, fill_rect_clipped_style, skip_cells,
     style_paints_bg, style_uses_backdrop_bg, to_cell_style_with_terminal_bg,
 };
 use crate::style::{Color, Rect, RichText, Style};
@@ -80,6 +80,11 @@ pub(crate) fn render_vstack(
                     line.spans.insert(0, sep_span);
                     line.spans.insert(0, prefix_span);
                 }
+
+                // A stack cut off on its left still draws each tab where a click finds it.
+                let title_x = i32::from(rrect.x) + i32::from(borders.contains(Borders::LEFT));
+                let hidden = title_x - (i32::from(rect.x) + 1);
+                line.spans = skip_cells(line.spans, usize::try_from(hidden).unwrap_or(0));
 
                 block = block.title(line);
             }

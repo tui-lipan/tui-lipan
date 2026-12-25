@@ -327,6 +327,35 @@ fn border_tabs_are_named_tabs_that_click_like_the_mouse() {
         .unwrap();
 }
 
+#[test]
+fn a_stack_cut_off_on_its_left_draws_its_tabs_where_they_click() {
+    let row = |cut: i16| {
+        let app = show(move |log, report| {
+            let area = Rect {
+                x: -cut,
+                y: 0,
+                w: 32,
+                h: 3,
+            };
+            let stack = tabbed_stack(log, report).tab_titles(["Files", "日本", "Rest"]);
+            Canvas::new().child_at(area, stack).into()
+        });
+        let row = app.app.snapshot().frame.to_fixed_grid_lines()[0].clone();
+        let tabs = app.app.snapshot().semantics.nodes();
+        let tabs = tabs.filter(|node| node.role == SemanticRole::Tab);
+        let bounds: Vec<_> = tabs.map(|tab| tab.bounds.x + cut).collect();
+        (row, bounds)
+    };
+    // One character per cell: a wide one is followed by a blank, which is what its half shows.
+    let (whole, places) = row(0);
+    for cut in 1..=20 {
+        let (shown, moved) = row(cut);
+        let rest: String = whole.chars().skip(cut as usize).collect();
+        assert_eq!(shown.trim_end(), rest.trim_end(), "{cut}");
+        assert_eq!(moved, places);
+    }
+}
+
 /// Containers the pointer reaches for a wheel, a drag or their border list `click` exactly where
 /// a click at their center does something, whoever ends up handling it.
 #[test]
