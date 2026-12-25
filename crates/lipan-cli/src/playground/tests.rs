@@ -582,20 +582,12 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
             send_key(&mut app, KeyCode::Char('v'));
         }
 
-        if meta.id.feature().is_some()
-            || meta.category == "Diagrams"
-            || matches!(
-                meta.id,
-                catalog::WidgetId::Popover
-                    | catalog::WidgetId::Tooltip
-                    | catalog::WidgetId::ContextMenu
-                    | catalog::WidgetId::Chart
-                    | catalog::WidgetId::Divider
-                    | catalog::WidgetId::Splitter
-                    | catalog::WidgetId::DatePicker
-            )
-        {
-            send_key(&mut app, KeyCode::Char('v'));
+        // A demo can expose a toggle, a multi-way choice, or no variant.
+        // Include every variant reached by a single shortcut without keeping
+        // a second list of supported widgets here.
+        let original = app.state().current_code();
+        send_key(&mut app, KeyCode::Char('v'));
+        if app.state().current_code() != original {
             send_key(&mut app, KeyCode::Char('c'));
             let toggled = app.capture_frame();
             cases.push(Case {
@@ -756,28 +748,24 @@ fn shortcuts_respect_modifiers_and_preview_editing() {
 }
 
 #[test]
-fn find_every_diagram_and_gated_widget_with_its_required_feature() {
+fn find_every_renderable_widget_with_its_required_feature() {
     let api: serde_json::Value = serde_json::from_str(include_str!("../widgets/api.json")).unwrap();
     let mut app = TestBackend::new(Playground::new());
     app.render();
-    for (name, widget) in api["widgets"].as_object().unwrap() {
+    let widgets = api["widgets"].as_object().unwrap();
+    let helpers = ["TerminalPty", "TerminalScreen"];
+    assert_eq!(CATALOG.len() + helpers.len(), widgets.len());
+    for (name, widget) in widgets {
         // These terminal helpers are not renderable widgets.
-        if matches!(name.as_str(), "TerminalPty" | "TerminalScreen") {
+        if helpers.contains(&name.as_str()) {
             continue;
         }
         let feature = widget["features"][0].as_str();
-        if feature.is_none()
-            && !widget["guide"]
-                .as_str()
-                .unwrap_or_default()
-                .starts_with("widgets/diagrams.md")
-        {
-            continue;
-        }
         send_key(&mut app, KeyCode::Char('f'));
         type_text(&mut app, name);
         send_key(&mut app, KeyCode::Enter);
         assert_eq!(CATALOG[app.state().index].name, name);
+        assert_eq!(CATALOG[app.state().index].id.feature(), feature, "{name}");
         let code = app.state().current_code();
         if let Some(feature) = feature {
             assert!(
@@ -794,6 +782,24 @@ fn find_every_diagram_and_gated_widget_with_its_required_feature() {
             );
         }
     }
+}
+
+#[test]
+fn recorder_counts_the_chosen_key_and_escape_returns_to_the_picker() {
+    let mut app = TestBackend::new(Playground::new());
+    let index = CATALOG
+        .iter()
+        .position(|meta| meta.name == "KeyCapture")
+        .unwrap();
+    app.dispatch(Message::SelectWidget(index)).unwrap();
+    send_key(&mut app, KeyCode::Char('v'));
+    assert!(app.focus_key(&"recorder".into()));
+    send_key(&mut app, KeyCode::F(2));
+    assert!(app.capture_frame().plain_text().contains("Press F3 · 0"));
+    send_key(&mut app, KeyCode::F(3));
+    assert!(app.capture_frame().plain_text().contains("Press F3 · 1"));
+    send_key(&mut app, KeyCode::Esc);
+    assert!(app.has_focus_within_key("widget-list"));
 }
 
 #[test]

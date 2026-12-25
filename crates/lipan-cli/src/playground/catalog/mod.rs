@@ -1,4 +1,6 @@
 mod choice;
+mod composition;
+mod containers;
 mod data;
 mod diagrams;
 mod display;
@@ -75,6 +77,30 @@ pub enum WidgetId {
     DiffView,
     Terminal,
     ManagedTerminal,
+    EffectScope,
+    Animated,
+    MouseRegion,
+    ThemeProvider,
+    ContextProvider,
+    AsciiCanvas,
+    CustomWidget,
+    DragSource,
+    DropTarget,
+    KeyCapture,
+    Field,
+    Toast,
+    VStack,
+    HStack,
+    ZStack,
+    Canvas,
+    Grid,
+    Flow,
+    ScrollView,
+    Scrollbar,
+    PanView,
+    Center,
+    CenterPin,
+    Spacer,
 }
 
 impl WidgetId {
@@ -159,6 +185,30 @@ pub const CATALOG: &[WidgetMeta] = &[
     gated::DIFF_VIEW,
     gated::TERMINAL,
     gated::MANAGED_TERMINAL,
+    composition::EFFECT_SCOPE,
+    composition::ANIMATED,
+    composition::MOUSE_REGION,
+    composition::THEME_PROVIDER,
+    composition::CONTEXT_PROVIDER,
+    composition::ASCII_CANVAS,
+    composition::CUSTOM_WIDGET,
+    composition::DRAG_SOURCE,
+    composition::DROP_TARGET,
+    composition::KEY_CAPTURE,
+    composition::FIELD,
+    composition::TOAST,
+    containers::VSTACK,
+    containers::HSTACK,
+    containers::ZSTACK,
+    containers::CANVAS,
+    containers::GRID,
+    containers::FLOW,
+    containers::SCROLL_VIEW,
+    containers::SCROLLBAR,
+    containers::PAN_VIEW,
+    containers::CENTER,
+    containers::CENTER_PIN,
+    containers::SPACER,
 ];
 
 /// Control widget to display for one editable property.

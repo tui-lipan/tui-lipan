@@ -68,6 +68,8 @@ pub fn article_for_widget(name: &str) -> Option<&'static str> {
         "ClassDiagram" | "StateDiagram" | "ErDiagram" => {
             "ClassDiagram, StateDiagram, and ErDiagram"
         }
+        "VStack" | "HStack" => "VStack / HStack",
+        "Toast" => "Toast Notifications",
         "Terminal" => "Terminal (Low-Level)",
         _ => name,
     };
