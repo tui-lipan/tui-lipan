@@ -109,10 +109,12 @@ fn a_covered_control_is_marked_and_never_clicks_what_covers_it() {
         ("control", 0, true),
         ("plain panel", 1, true),
         ("see-through panel", 2, false),
+        ("click-through panel", 3, false),
     ] {
         let mut app = show(move |_, report| {
             let top = match layer {
                 0 => button("Cover", report),
+                3 => MouseRegion::new().click_through(true).into(),
                 _ => Text::new("Notice").into(),
             };
             let layers = ZStack::new()

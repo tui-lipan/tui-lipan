@@ -1274,9 +1274,8 @@ impl NodeTree {
                     if !self.is_valid(*child) || !self.node(*child).rect.contains(x, y) {
                         return false;
                     }
-                    let skips_layer = passthrough
-                        || (self.skip_click_through
-                            && self.node(*child).is_click_through_mouse_region());
+                    let skips_layer =
+                        passthrough || self.node_passes_through_layer(*child, TestKind::Hit);
                     !skips_layer
                         || *child == current
                         || self.depth_first_test(*child, x, y, TestKind::Hit).is_some()
@@ -2207,7 +2206,8 @@ impl NodeTree {
             return false;
         }
         match kind {
-            TestKind::Hit => self.skip_click_through,
+            // A region that takes no left drag has no use for a press.
+            TestKind::Hit => self.skip_click_through || !node.has_on_click(),
             TestKind::SecondaryHit(button, mods) => !node.kind.has_secondary_click(button, mods),
             TestKind::Hover => !node.is_hoverable(),
             TestKind::Pointer => !crate::app::pointer::has_pointer_target(node),
