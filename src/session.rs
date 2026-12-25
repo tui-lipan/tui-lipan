@@ -3,6 +3,7 @@ use std::ops::{Deref, DerefMut};
 use crate::automation::PointerTarget;
 use crate::core::component::Component;
 use crate::core::element::Key;
+use crate::core::event::MouseButton;
 use crate::core::node::{NodeId, PointerUse};
 use crate::runtime::RuntimeCore;
 use crate::style::Rect;
@@ -18,8 +19,14 @@ pub(crate) trait OperationHost {
         None
     }
     fn semantics(&self) -> crate::automation::SemanticTree;
-    /// Whether the event `pointer` sends to a cell in `node` would go to something else.
-    fn is_pointer_taken_from(&self, node: NodeId, pointer: PointerUse, cell: (i16, i16)) -> bool;
+    /// Whether the event `pointer` sends to a cell in `node` does what it does there, instead of
+    /// going to something else. A left click is `covered` or not instead.
+    fn is_reached_by(
+        &self,
+        node: &crate::automation::SemanticNode,
+        pointer: PointerUse,
+        cell: (i16, i16),
+    ) -> bool;
     fn current_pointer(&self) -> Option<(u16, u16)>;
     fn clock_mode(&self) -> crate::automation::ClockMode;
     fn send_key(&mut self, key: crate::core::event::KeyEvent) -> crate::Result<()>;
@@ -225,7 +232,7 @@ fn drag(
     to: &PointerTarget,
 ) -> Result<(), crate::automation::AutomationError> {
     use crate::automation::SemanticAction;
-    use crate::core::event::{MouseButton, MouseKind};
+    use crate::core::event::MouseKind;
 
     let from = point_for(host, from, PointerUse::DragStart, &[SemanticAction::Drag])?;
     let to = point_for(host, to, PointerUse::DragEnd, &[SemanticAction::Drag])?;
@@ -461,16 +468,19 @@ fn point_for(
     if !node.in_view {
         return Err(crate::automation::AutomationError::NotInView);
     }
+    // A node does not list what its context menu does.
     let accepted = accepted_actions.is_empty()
-        || node.enabled && node.actions.iter().any(|a| accepted_actions.contains(a));
+        || node.enabled
+            && (matches!(
+                pointer,
+                PointerUse::Click(MouseButton::Right | MouseButton::Middle)
+            ) || node.actions.iter().any(|a| accepted_actions.contains(a)));
     let (x, y) = crate::automation::click_point(node.clipped_bounds);
-    let taken = match pointer {
-        PointerUse::Click(crate::core::event::MouseButton::Left) => node.covered,
-        _ => node
-            .runtime_node
-            .is_some_and(|id| host.is_pointer_taken_from(id, pointer, (x, y))),
+    let reached = match pointer {
+        PointerUse::Click(MouseButton::Left) => !node.covered,
+        _ => host.is_reached_by(node, pointer, (x, y)),
     };
-    if taken || !accepted {
+    if !reached || !accepted {
         return Err(crate::automation::AutomationError::NotActionable);
     }
     match (u16::try_from(x), u16::try_from(y)) {
@@ -640,7 +650,12 @@ mod tests {
             unreachable!("this gesture test does not resolve selectors")
         }
 
-        fn is_pointer_taken_from(&self, _: NodeId, _: super::PointerUse, _: (i16, i16)) -> bool {
+        fn is_reached_by(
+            &self,
+            _: &crate::automation::SemanticNode,
+            _: super::PointerUse,
+            _: (i16, i16),
+        ) -> bool {
             unreachable!("this gesture test does not resolve selectors")
         }
 

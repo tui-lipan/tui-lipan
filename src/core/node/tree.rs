@@ -1390,8 +1390,29 @@ impl NodeTree {
     }
 
     /// Whether a layer above `id` takes a click at `(x, y)`.
-    pub(crate) fn is_drawn_over(&self, id: NodeId, x: i16, y: i16) -> bool {
-        self.as_plain_click(|| self.is_taken_from(id, x, y, TestKind::Hit))
+    pub(crate) fn is_drawn_over(&self, id: NodeId, button: MouseButton, x: i16, y: i16) -> bool {
+        if button == MouseButton::Left {
+            // Pressing and releasing in place passes a click-through region.
+            return self.as_plain_click(|| self.is_taken_from(id, x, y, TestKind::Hit));
+        }
+        self.is_taken_from(id, x, y, TestKind::SecondaryHit(button, KeyMods::NONE))
+    }
+
+    /// The node that opens a context menu when `(x, y)` is clicked.
+    pub(crate) fn context_menu_target(&self, x: i16, y: i16) -> Option<NodeId> {
+        let mut target = self.secondary_hit_test(x, y, MouseButton::Right, KeyMods::NONE);
+        while let Some(id) = target {
+            let node = self.node(id);
+            let opens = match &node.kind {
+                NodeKind::MouseRegion(region) => region.on_context_menu.is_some(),
+                kind => kind.has_secondary_click(MouseButton::Right, KeyMods::NONE),
+            };
+            if opens {
+                break;
+            }
+            target = node.parent.filter(|id| self.is_valid(*id));
+        }
+        target
     }
 
     /// Whether `pointer` at `(x, y)` goes to something other than `id`, what is inside it or what
@@ -1405,15 +1426,8 @@ impl NodeTree {
     ) -> bool {
         let taken = |kind| self.is_taken_from(id, x, y, kind);
         match pointer {
-            // Pressing and releasing in place passes a click-through region.
-            PointerUse::Click(MouseButton::Left) => {
-                self.is_drawn_over(id, x, y)
-                    || self
-                        .overlay_consuming_click(id, MouseButton::Left, x, y)
-                        .is_some()
-            }
             PointerUse::Click(button) => {
-                taken(TestKind::SecondaryHit(button, KeyMods::NONE))
+                self.is_drawn_over(id, button, x, y)
                     || self.overlay_consuming_click(id, button, x, y).is_some()
             }
             PointerUse::DragStart => {

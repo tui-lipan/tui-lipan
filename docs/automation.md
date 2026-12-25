@@ -503,9 +503,11 @@ Each semantic node reports:
 - `in_view`, which means the clipped bounds have positive area;
 - `covered`, which means a click at the centre would go to something else. That is
   a layer drawn over the node, such as a dialog or toast, or an open popover or
-  menu that takes the next click elsewhere, often to close. The control that opened
-  the popover is not covered, because a click on it closes the popover. `covered` is
-  only worked out for nodes that are enabled, in view and list an action;
+  menu that takes the next click elsewhere, often to close. A node is not covered
+  if the click lands on the control that opened the popover, because that closes it.
+  The popover and what wraps it are such nodes too. If its trigger holds several
+  controls, none of them counts as the one that opened it. `covered` is only worked
+  out for nodes that are enabled, in view and list an action;
 - `actionable`, which means the node is enabled, in view, not covered and lists
   at least one semantic action;
 - supported semantic actions and child nodes.
@@ -599,10 +601,11 @@ pressing what is on top or closing a popup. Each operation follows the routing o
 its own event, so a covered node can still accept another one. A list under a
 `wheel_passthrough` region scrolls, and a control behind an open popover can be
 hovered. A drag fails under a `click_through` region that takes drags, although a
-click passes through it.
+click passes through it. No action stands for a right or middle click, so these work
+on any enabled node where something takes them.
 
 While a toast that takes clicks is drawn over a control's centre, a click on the
-control fails, because it would only dismiss the toast. The control accepts clicks
+control fails, because it would go to the toast. The control accepts clicks
 again once the toast is gone.
 
 A container, drag handle or document lists `Click` only where a click at its
@@ -622,9 +625,9 @@ click there reaches the child. Overlays, per-cell hit areas such as
 `MouseRegion::capture_click`, and scrollable scrollbars that take the press
 are respected: if the centre falls outside the child's
 accepted area, the wrapper is not clickable, and automation does not search
-for another point. Containers with several children never inherit `Click`, also not
-when you give them a role such as `Toolbar`. `focus:` on such a group moves to its
-first control.
+for another point. Containers with several children do not inherit `Click`. One with
+a role of its own, such as `Toolbar`, lists it only if its centre lies on its first
+control. `focus:` on such a group moves to that control.
 
 After each operation, the engine drains ready framework effects, command
 messages, component messages, and timers due at the current logical time to a

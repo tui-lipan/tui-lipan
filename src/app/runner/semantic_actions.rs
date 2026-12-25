@@ -247,10 +247,7 @@ impl<C: Component> AppRunner<C> {
         dirty: &mut DirtyTracker,
     ) -> Result<()> {
         let (x, y) = click_point(node.clipped_bounds);
-        let taken = node
-            .runtime_node
-            .is_some_and(|id| self.is_pointer_taken_from(id, PointerUse::Wheel, (x, y)));
-        if !node.in_view || taken {
+        if !node.in_view || !self.is_reached_by(node, PointerUse::Wheel, (x, y)) {
             return Ok(());
         }
         let (Ok(col), Ok(row)) = (u16::try_from(x), u16::try_from(y)) else {
@@ -266,15 +263,29 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    /// Whether the event `pointer` sends to `cell` in `node` goes to something else.
-    pub(crate) fn is_pointer_taken_from(
+    /// Whether the event `pointer` sends to `cell` in `node` does what it does there, instead of
+    /// going to something else.
+    pub(crate) fn is_reached_by(
         &self,
-        node: NodeId,
+        node: &SemanticNode,
         pointer: PointerUse,
         (x, y): (i16, i16),
     ) -> bool {
         let tree = &self.core.tree;
-        tree.is_valid(node) && tree.is_pointer_taken_from(node, pointer, x, y)
+        let Some(id) = node.pointer_node.filter(|id| tree.is_valid(*id)) else {
+            return true;
+        };
+        let taken = tree.is_pointer_taken_from(id, pointer, x, y);
+        match pointer {
+            PointerUse::Click(button) if button != MouseButton::Left => {
+                let lands = || {
+                    tree.secondary_hit_test(x, y, button, KeyMods::NONE)
+                        .is_some()
+                };
+                button == MouseButton::Right && node.right_click_closes || !taken && lands()
+            }
+            _ => !taken,
+        }
     }
 
     fn step_semantic_control(

@@ -344,15 +344,13 @@ impl<C: Component> crate::session::OperationHost for AutomationEngine<C> {
         self.committed.semantics.clone()
     }
 
-    fn is_pointer_taken_from(
+    fn is_reached_by(
         &self,
-        node: crate::core::node::NodeId,
+        node: &crate::automation::SemanticNode,
         pointer: crate::core::node::PointerUse,
         cell: (i16, i16),
     ) -> bool {
-        self.backend
-            .runner
-            .is_pointer_taken_from(node, pointer, cell)
+        self.backend.runner.is_reached_by(node, pointer, cell)
     }
 
     fn current_pointer(&self) -> Option<(u16, u16)> {

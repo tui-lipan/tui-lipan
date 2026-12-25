@@ -6,7 +6,8 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::OnceLock;
 
 use crate::core::element::FieldParts;
-use crate::core::node::{Node, NodeId, NodeKind, NodeTree, WidgetNode};
+use crate::core::event::{KeyMods, MouseButton};
+use crate::core::node::{Node, NodeId, NodeKind, NodeTree, OverlayClick, WidgetNode};
 use crate::style::Rect;
 use crate::widgets::TabEdge;
 use crate::widgets::internal::TriggerSemantics;
@@ -407,9 +408,9 @@ pub struct SemanticNode {
     pub in_view: bool,
     /// Whether a click at the center of `clipped_bounds` goes to something else: what is drawn
     /// over the node, or an open popover or menu that a click elsewhere closes. Always `false` for
-    /// a node that lists no actions, is disabled or is out of view, and for the control that opened
-    /// the popover, which a click closes. The wheel, a hover and a drag can still reach a covered
-    /// node.
+    /// a node that lists no actions, is disabled or is out of view, and where the click lands on the
+    /// control that opened the popover, which closes it. The wheel, a hover and a drag can still
+    /// reach a covered node.
     pub covered: bool,
     /// Whether the node is enabled, in view, not covered and lists an action.
     pub actionable: bool,
@@ -422,7 +423,16 @@ pub struct SemanticNode {
     /// `None` for application content. A higher index is stacked above a lower one, which is how
     /// a point selector picks the topmost node under a cell.
     pub overlay_order: Option<u64>,
+    /// The node that takes the focus and the value, which is a control inside a group or picker
+    /// that stands for it.
     pub(crate) runtime_node: Option<NodeId>,
+    /// The node that `bounds` belong to, which is where the pointer goes.
+    pub(crate) pointer_node: Option<NodeId>,
+    /// The open popover that this control opened.
+    pub(crate) opened: Option<NodeId>,
+    /// Whether a right click closes the popup that a click here opens. For a left click `covered`
+    /// says so.
+    pub(crate) right_click_closes: bool,
     /// Whether `name` was taken from something inside the node, which has reasons of its own to
     /// stay private.
     pub(crate) name_is_borrowed: bool,
@@ -704,7 +714,9 @@ fn project_tree(
         }
     }
     name_picker_parts(tree, &mut children);
-    mark_covered(tree, &mut children);
+    let mut openers = Vec::new();
+    find_openers(&children, &mut openers);
+    mark_covered(tree, &openers, &mut children);
     if let Some((message, live)) = announcement {
         let id = synthetic_semantic_id(
             tree.root,
@@ -733,6 +745,7 @@ fn project_tree(
         );
         node.live = *live;
         node.runtime_node = None;
+        node.pointer_node = None;
         children.push(node);
     }
 
@@ -769,44 +782,99 @@ fn project_tree(
             children,
             overlay_order: None,
             runtime_node: None,
+            pointer_node: None,
+            opened: None,
+            right_click_closes: false,
             name_is_borrowed: false,
         },
     }
 }
 
-/// Withdraw `actionable` from every node whose click would go to something else.
-fn mark_covered(tree: &NodeTree, nodes: &mut [SemanticNode]) {
+/// Collect each open popover with the node that opened it.
+fn find_openers(nodes: &[SemanticNode], openers: &mut Vec<(NodeId, NodeId)>) {
     for node in nodes {
-        if node.actionable
-            && let Some(runtime) = node.runtime_node
-        {
-            let (x, y) = click_point(node.clipped_bounds);
-            node.covered =
-                tree.is_covered_at(runtime, x, y) && !closes_own_popup(tree, node, runtime, x, y);
-            node.actionable = !node.covered;
-        }
-        mark_covered(tree, &mut node.children);
+        openers.extend(node.opened.zip(node.pointer_node));
+        find_openers(&node.children, openers);
     }
 }
 
-/// Whether a click on an expanded control closes the popup it opened, which is what the click is
-/// for although the popup consumes it.
-fn closes_own_popup(tree: &NodeTree, node: &SemanticNode, runtime: NodeId, x: i16, y: i16) -> bool {
-    use crate::core::event::MouseButton;
-    if node.expanded != Some(true) || tree.is_drawn_over(runtime, x, y) {
-        return false;
+/// Withdraw `actionable` from every node whose click would go to something else.
+fn mark_covered(tree: &NodeTree, openers: &[(NodeId, NodeId)], nodes: &mut [SemanticNode]) {
+    for node in nodes {
+        if node.enabled
+            && node.in_view
+            && let Some(id) = node.pointer_node
+        {
+            let (x, y) = click_point(node.clipped_bounds);
+            let closes = |button| closes_own_popup(tree, openers, id, button, x, y);
+            if node.actionable {
+                node.covered = tree.is_covered_at(id, x, y) && !closes(MouseButton::Left);
+                node.actionable = !node.covered;
+            }
+            node.right_click_closes = closes(MouseButton::Right);
+        }
+        mark_covered(tree, openers, &mut node.children);
     }
-    let consumer = tree.overlay_consuming_click(runtime, MouseButton::Left, x, y);
-    let Some(popover) = consumer.and_then(|content| tree.node(content).parent) else {
+}
+
+/// Whether a click at `(x, y)` in `id` closes the popup that a click there opens. That is what the
+/// click is for, although the popup consumes it.
+fn closes_own_popup(
+    tree: &NodeTree,
+    openers: &[(NodeId, NodeId)],
+    id: NodeId,
+    button: MouseButton,
+    x: i16,
+    y: i16,
+) -> bool {
+    let Some((overlay, OverlayClick::Dismiss)) = tree.overlay_click_at(button, x, y, KeyMods::NONE)
+    else {
         return false;
     };
-    match &tree.node(popover).kind {
-        NodeKind::Popover(popup) => {
-            popup.on_close.is_some()
-                && (runtime == popover || tree.is_descendant(*popup.trigger, runtime))
-        }
-        _ => false,
+    let Some(popover) = tree.node(overlay.id).parent.filter(|id| tree.is_valid(*id)) else {
+        return false;
+    };
+    let NodeKind::Popover(popup) = &tree.node(popover).kind else {
+        return false;
+    };
+    if tree.overlay_consuming_click(id, button, x, y) != Some(overlay.id)
+        || tree.is_drawn_over(id, button, x, y)
+    {
+        return false;
     }
+    let opener = openers.iter().find(|(opened, _)| *opened == popover);
+    let opener = opener.map(|(_, opener)| *opener);
+    // A clickable region that holds nothing but the popover opens it as well, unless the click
+    // missed the control inside that does.
+    let missed = opener.is_some_and(|opener| !tree.node(opener).rect.contains(x, y));
+    let around = |target| !missed && holds_only(tree, target, popover);
+    if let Some(ClickLanding::Node(target)) = click_landing(tree, id, x, y) {
+        let region = matches!(&tree.node(target).kind, NodeKind::MouseRegion(region) if region_takes_click(region));
+        if opener.is_some_and(|opener| tree.is_descendant(opener, target))
+            || region && around(target)
+        {
+            return true;
+        }
+    }
+    button == MouseButton::Right
+        && tree
+            .context_menu_target(x, y)
+            .is_some_and(|target| tree.is_descendant(*popup.trigger, target) || around(target))
+}
+
+/// Whether `outer` lays out `inner` and nothing beside it.
+fn holds_only(tree: &NodeTree, outer: NodeId, inner: NodeId) -> bool {
+    let mut around = tree.node(inner).parent;
+    while let Some(id) = around.filter(|id| tree.is_valid(*id)) {
+        if tree.node(id).children.len() != 1 {
+            return false;
+        }
+        if id == outer {
+            return true;
+        }
+        around = tree.node(id).parent;
+    }
+    false
 }
 
 /// The empty placeholder left behind when `root` is a portal's hoisted content.
@@ -1035,6 +1103,8 @@ fn project_node(
     let in_view = clipped_bounds.w > 0 && clipped_bounds.h > 0;
     let actionable = enabled && in_view && !actions.is_empty();
 
+    let opened =
+        expanded == Some(true) && matches!(&node.kind, NodeKind::Popover(popup) if popup.open);
     let mut projected = SemanticNode {
         table: match &node.kind {
             NodeKind::Table(t) => Some(Box::new(SemanticTable::for_table(t))),
@@ -1069,6 +1139,9 @@ fn project_node(
         children,
         overlay_order,
         runtime_node,
+        pointer_node: Some(id),
+        opened: opened.then_some(id),
+        right_click_closes: false,
         name_is_borrowed,
     };
     label_wrapped_control(tree, node, &mut projected);
@@ -1362,22 +1435,33 @@ fn describe_trigger(
         control = &mut control.children[0];
     }
     sensitive |= is_sensitive(control);
-    let Some(owner) = control.runtime_node.filter(|id| tree.is_valid(*id)) else {
+    let Some(owner) = control.pointer_node.filter(|id| tree.is_valid(*id)) else {
         return;
     };
-    // A frame that opens a menu from its title does so whatever its centre does.
-    let clickable = tree.node(owner).has_on_click();
     match popup.trigger_semantics {
         TriggerSemantics::Expands => {
-            // A list, table or text field has its own use, so a popup beside it, such as a
-            // context menu or cell editor, is not what the control opens.
-            let opens = match control.role {
-                SemanticRole::Button | SemanticRole::Link => true,
-                SemanticRole::Group | SemanticRole::Generic | SemanticRole::Text => clickable,
-                _ => false,
-            };
-            if opens && node.semantic_expanded.is_none() && control.expanded.is_none() {
+            if node.semantic_expanded.is_some() {
+                return;
+            }
+            if control.expanded.is_none() && opens_popups(tree, control) {
                 control.expanded = Some(popup.open);
+            }
+            if !popup.open {
+                return;
+            }
+            if control.expanded == Some(true) {
+                control.opened = Some(node.id);
+                return;
+            }
+            // A label beside the only button does not make it another one. What reports a state of
+            // its own, such as a section header, opens something else.
+            let mut inputs = Vec::new();
+            outermost_inputs(tree, control, &mut inputs);
+            if let [only] = &mut inputs[..]
+                && only.expanded.is_none()
+                && opens_popups(tree, only)
+            {
+                only.opened = Some(node.id);
             }
         }
         TriggerSemantics::Describes => {
@@ -1398,6 +1482,35 @@ fn describe_trigger(
             });
         }
         TriggerSemantics::Picker | TriggerSemantics::Unrelated => {}
+    }
+}
+
+/// Whether a popup on a control is what it opens. A list, table or text field has its own use, so a
+/// popup beside it, such as a context menu or cell editor, is something else.
+fn opens_popups(tree: &NodeTree, control: &SemanticNode) -> bool {
+    match control.role {
+        SemanticRole::Button | SemanticRole::Link => true,
+        // A frame that opens a menu from its title does so whatever its centre does.
+        SemanticRole::Group | SemanticRole::Generic | SemanticRole::Text => control
+            .pointer_node
+            .is_some_and(|id| tree.is_valid(id) && tree.node(id).has_on_click()),
+        _ => false,
+    }
+}
+
+/// Collect what takes input in `node`, without what is inside those controls.
+fn outermost_inputs<'a>(
+    tree: &NodeTree,
+    node: &'a mut SemanticNode,
+    inputs: &mut Vec<&'a mut SemanticNode>,
+) {
+    let own = node.pointer_node.filter(|id| tree.is_valid(*id));
+    if own.is_some_and(|id| takes_input(tree.node(id))) {
+        inputs.push(node);
+        return;
+    }
+    for child in &mut node.children {
+        outermost_inputs(tree, child, inputs);
     }
 }
 
@@ -1554,7 +1667,7 @@ fn holds_one_child(tree: &NodeTree, runtime: &Node, node: &SemanticNode) -> bool
 
 /// Whether a node only lays out one child: no name, input or state of its own.
 fn wraps_one_control(tree: &NodeTree, node: &SemanticNode) -> bool {
-    let Some(id) = node.runtime_node.filter(|id| tree.is_valid(*id)) else {
+    let Some(id) = node.pointer_node.filter(|id| tree.is_valid(*id)) else {
         return false;
     };
     let runtime = tree.node(id);
@@ -1638,8 +1751,13 @@ fn click_reaches_only_child(
     if actions.contains(&SemanticAction::Click) {
         return false;
     }
-    let [child] = children else {
-        return false;
+    let child = match (&tree.node(id).kind, children) {
+        // What the popover opens is not laid out in it.
+        (NodeKind::Popover(popup), [child, ..]) if child.pointer_node == Some(*popup.trigger) => {
+            child
+        }
+        (_, [child]) => child,
+        _ => return false,
     };
     if !child.enabled || !child.actions.contains(&SemanticAction::Click) {
         return false;
@@ -1672,7 +1790,8 @@ enum ClickLanding {
 fn click_landing(tree: &NodeTree, id: NodeId, x: i16, y: i16) -> Option<ClickLanding> {
     tree.as_plain_click(|| {
         // Where nothing covers `id`, a hit inside it is the one the whole tree gives.
-        let around = || (!tree.is_covered_at(id, x, y)).then(|| tree.hit_test(x, y));
+        let around =
+            || (!tree.is_drawn_over(id, MouseButton::Left, x, y)).then(|| tree.hit_test(x, y));
         let hit = tree.hit_test_within(id, x, y).or_else(|| around()?);
         resolve_click_landing(tree, hit, x, y)
     })
@@ -2111,6 +2230,9 @@ fn synthetic_node(
         children,
         overlay_order,
         runtime_node: Some(runtime_node),
+        pointer_node: Some(runtime_node),
+        opened: None,
+        right_click_closes: false,
         name_is_borrowed: false,
     }
 }

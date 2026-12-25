@@ -272,7 +272,7 @@ mod on {
             let semantics = self.core.semantic_tree(self.focus.focused);
             let reachable = semantics
                 .nodes()
-                .any(|node| node.runtime_node == Some(id) && node.actionable);
+                .any(|node| node.pointer_node == Some(id) && node.actionable);
             (!reachable).then_some(popup)
         }
 
