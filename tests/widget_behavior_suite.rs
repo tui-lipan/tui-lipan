@@ -125,6 +125,8 @@ mod select_button_padding_render;
 mod select_keeps_focus;
 #[path = "suites/widget_behavior/selection_api_consistency.rs"]
 mod selection_api_consistency;
+#[path = "suites/widget_behavior/semantic_layout.rs"]
+mod semantic_layout;
 #[cfg(all(feature = "diff-view", feature = "ui-snapshot-json"))]
 #[path = "suites/widget_behavior/semantic_snapshots.rs"]
 mod semantic_snapshots;
