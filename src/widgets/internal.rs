@@ -69,7 +69,7 @@ pub(crate) use super::image::{
 };
 pub(crate) use super::input::{InputGeometry, InputNode, measure_input, reconcile_input};
 pub(crate) use super::key_capture::{KeyCaptureNode, measure_key_capture, reconcile_key_capture};
-pub(crate) use super::list::{ListNode, reconcile_list};
+pub(crate) use super::list::ListNode;
 pub(crate) use super::mouse_region::{
     MouseRegionNode, measure_mouse_region, reconcile_mouse_region,
 };
@@ -104,7 +104,7 @@ pub(crate) use super::status_bar_layout::{
     StatusBarLayoutNode, StatusBarLayoutReconcile, measure_status_bar_layout,
     reconcile_status_bar_layout,
 };
-pub(crate) use super::table::{TableNode, measure_table, reconcile_table};
+pub(crate) use super::table::TableNode;
 pub(crate) use super::tabs::{TabsNode, measure_tabs, reconcile_tabs};
 #[cfg(feature = "terminal")]
 pub(crate) use super::terminal::{

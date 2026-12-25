@@ -309,6 +309,7 @@ Source: `src/widgets/list/mod.rs` (`List`).
 
 | Field | Default initializer |
 |---|---|
+| `dispatch` | `&node::LIST_DISPATCH` |
 | `composed_row` | `None` |
 | `items` | `ListItems::default()` |
 | `identity` | `Default::default()` |
@@ -896,6 +897,7 @@ Source: `src/widgets/table/mod.rs` (`Table`).
 
 | Field | Default initializer |
 |---|---|
+| `dispatch` | `&node::TABLE_DISPATCH` |
 | `grid` | `grid::Grid::default()` |
 | `rows` | `TableRows::default()` |
 | `placeholder` | `None` |

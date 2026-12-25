@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::event::MouseEvent;
-use crate::core::node::SecondaryPress;
+use crate::core::node::{Node, NodeId, NodeTree, SecondaryPress};
 use crate::core::node::{ScrollbarZone, ScrollbarZonesParams, WidgetNode, compute_scrollbar_zones};
+use crate::render::tree::{RenderOffset, RenderState};
 use crate::style::{
     BorderStyle, Padding, Rect, ScrollbarVariant, Style, StyleSlot, Theme, ThemeRole,
 };
@@ -21,9 +22,32 @@ pub(crate) struct AwaitedRow {
     pub previous: Option<usize>,
 }
 
+/// Layout and paint entry points for `Table`, bound like
+/// [`ListDispatch`](crate::widgets::list::node::ListDispatch).
+pub(crate) struct TableDispatch {
+    pub(crate) measure: fn(&Table) -> (u16, u16),
+    pub(crate) reconcile: fn(&mut NodeTree, NodeId, &Table, Rect) -> NodeId,
+    pub(crate) paint: fn(
+        &mut RenderState<'_, '_, '_>,
+        &Node,
+        &TableNode,
+        Rect,
+        crate::render::layout::Rect,
+        Option<Rect>,
+        RenderOffset,
+    ),
+}
+
+pub(super) static TABLE_DISPATCH: TableDispatch = TableDispatch {
+    measure: super::layout::measure_table,
+    reconcile: super::reconcile::reconcile_table,
+    paint: crate::render::renderers::table::render_table_node,
+};
+
 /// A table node.
 #[derive(Clone)]
 pub struct TableNode {
+    pub(crate) dispatch: &'static TableDispatch,
     pub(crate) grid: super::grid::Grid,
     pub(crate) rows: super::TableRows,
     pub(crate) on_load: Option<Callback<super::TablePageRequest>>,
@@ -114,6 +138,7 @@ impl TableNode {
     ) -> Self {
         let selected = value.grid.resolve(&value.rows, value.selected);
         Self {
+            dispatch: value.dispatch,
             grid: value.grid,
             rows: value.rows,
             on_load: value.on_load,

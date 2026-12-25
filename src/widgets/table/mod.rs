@@ -321,6 +321,7 @@ pub enum ColumnWidth {
 /// A table widget.
 #[derive(Clone)]
 pub struct Table {
+    pub(crate) dispatch: &'static node::TableDispatch,
     pub(crate) grid: grid::Grid,
     pub(crate) rows: TableRows,
     pub(crate) placeholder: Option<std::rc::Rc<TableRow>>,
@@ -387,6 +388,7 @@ pub struct Table {
 impl Default for Table {
     fn default() -> Self {
         Self {
+            dispatch: &node::TABLE_DISPATCH,
             grid: grid::Grid::default(),
             rows: TableRows::default(),
             placeholder: None,
@@ -985,9 +987,7 @@ pub use pages::{TablePageRequest, TablePages};
 mod reconcile;
 mod shared;
 
-pub(crate) use layout::measure_table;
 pub(crate) use node::TableNode;
-pub(crate) use reconcile::reconcile_table;
 pub(crate) use shared::{
     TableBorderLineKind, distribute_extra_width, shrink_widths_to_fit, table_border_glyphs,
     table_border_line, table_fixed_chars, table_render_width,

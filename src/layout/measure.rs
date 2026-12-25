@@ -576,13 +576,13 @@ fn min_size_unconstrained_constrained(
         ElementKind::HexArea(h) => measure_hex_area(h),
         #[cfg(feature = "image")]
         ElementKind::Image(i) => measure_image_constrained(i, max_w, max_h),
-        ElementKind::List(l) => crate::widgets::list::layout::measure_list_constrained(l, max_w),
+        ElementKind::List(l) => (l.dispatch.measure)(l, max_w),
         ElementKind::TextArea(t) => (t.dispatch.measure)(t),
         #[cfg(feature = "terminal")]
         ElementKind::Terminal(t) => measure_terminal(t),
         ElementKind::Popover(p) => min_size_constrained(p.trigger.as_ref(), max_w, max_h),
         ElementKind::Portal(_) => (0, 0),
-        ElementKind::Table(t) => crate::widgets::internal::measure_table(t),
+        ElementKind::Table(t) => (t.dispatch.measure)(t),
         ElementKind::Tabs(t) => measure_tabs(t),
         ElementKind::DraggableTabBar(t) => measure_draggable_tab_bar(t),
         ElementKind::Component(_) => (0, 0),

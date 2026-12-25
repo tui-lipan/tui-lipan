@@ -20,11 +20,13 @@ component still displays only a label.
 
 The check also inspects the unstripped symbols. The flowchart control must
 contain its renderer, and the `TextArea` editor control must contain its
-renderer and key handler. Non-diagram builds must omit the specialized diagram
+renderer and key handler. The collections control must contain the `List` and
+`Table` renderers. Non-diagram builds must omit the specialized diagram
 renderers and document diagram rasterizer, and non-editor builds must omit the
-`TextArea` renderer, reconciler, key handler and Vim dispatcher. If a toolchain
-starts inlining or renaming these functions, inspect the controls before
-interpreting a missing symbol as savings.
+`TextArea` renderer, reconciler, key handler and Vim dispatcher. Builds without
+collections must omit `List` and `Table` measurement, reconciliation and
+rendering. If a toolchain starts inlining or renaming these functions,
+inspect the controls before interpreting a missing symbol as savings.
 
 For comparisons use the same probe source, probe lockfile, compiler, target,
 linker and flags on both revisions. The probe has its own ignored Cargo.lock.
@@ -102,6 +104,37 @@ the same. The editor control grew by 9,136 bytes (+0.2%). Dispatch happens
 outside line and cell loops and needs no extra heap allocation. These
 measurements cover binary size only. Check editor frame times separately
 when tuning hot paths.
+
+## Dropping unused `List` and `Table` code
+
+Linux x86-64 GNU, Rust 1.96.1, release optimization, ThinLTO, one codegen
+unit and abort on panic. The starting revision was `2c38ad42` (0.61.1).
+The two columns use identical probe source, probe lockfile, flags, checkout
+path and dependency versions.
+
+| Probe | Before (bytes) | After (bytes) | Saved |
+| --- | ---: | ---: | ---: |
+| Label, default features off | 4,871,176 | 4,708,136 | 3.3% |
+| Label, default features | 5,318,872 | 5,156,024 | 3.1% |
+| Label, only `terminal` | 5,245,720 | 5,083,160 | 3.1% |
+| One flowchart, default features off | 5,055,864 | 4,893,240 | 3.2% |
+| One `TextArea`, default features off | 5,314,760 | 5,152,008 | 3.1% |
+| One `List` and one `Table`, default features off (control) | 4,930,344 | 4,931,256 | -0.02% |
+
+`List` and `Table` bind measurement, reconciliation and painting through static
+tables, following the `TextArea` pattern. Only a few shared calls reached this
+code. Selection, hit testing and scroll helpers are small and are still called
+directly, so they remain in every build.
+
+The trade-off is one pointer in each boxed `List`, `Table` and their nodes.
+The sizes of `Element` and `Node` stay the same. Calls through the tables occur
+per widget, outside row and cell loops.
+
+The [performance gate](../perf.md#regression-gate) passed on Rust 1.101.0.
+Across 32 interactions, `hold_arrow_in_list` and `type_in_prompt` each
+allocated 256 bytes more than the committed baseline. Allocation counts,
+frame counts, damaged cells and virtual wait times stayed the same in both
+workloads. Machine load made the wall-clock comparison inconclusive.
 
 ## Rozi case study
 

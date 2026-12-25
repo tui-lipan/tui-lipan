@@ -31,7 +31,6 @@ use crate::render::image_target::ImageTarget;
 use crate::render::renderers::document_view::{DocumentViewContentOverride, DocumentViewRenderCtx};
 #[cfg(feature = "image")]
 use crate::render::renderers::image::ImagePaintState;
-use crate::render::renderers::list::render_list_content_only;
 #[cfg(feature = "terminal")]
 use crate::render::renderers::terminal::render_terminal_content_only;
 use crate::render::renderers::text_area::TextAreaContentOverride;
@@ -2133,7 +2132,7 @@ fn paint_scroll_surface(
             }
             NodeKind::List(list) => {
                 let offset_override = list.offset.saturating_sub(usize::from(px_y > 0));
-                render_list_content_only(
+                (list.dispatch.paint_content_only)(
                     &mut state,
                     ps.node,
                     node,
