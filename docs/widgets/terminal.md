@@ -1813,6 +1813,12 @@ and no direct terminal attachment. Hold an exclusive input lease until the reade
 protocol. Keep pumping the application while waiting. The first scroll is a single tick; later
 scrolls are sized from how far one tick moved the transcript.
 
+Applications may answer slowly. The reader waits up to 2.5 seconds for the first page and adapts
+later waits to the answers it has seen. When the transcript stops moving, it scrolls down one tick
+to confirm the top before reporting `complete: true`. Do not time answers in the owner: call
+`expects_output` when output arrives, before observing it, and treat it as unrelated activity only
+if that returns `false`.
+
 Call `interrupt` on human input, resize, application activity, or unexpected output. Queue the input
 and resize until restoration finishes, then release the lease. Never resize the application to
 collect history. A `RestoreUnproven` error contains no reconstructed text.

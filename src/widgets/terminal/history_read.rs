@@ -88,6 +88,9 @@ enum Phase {
     Probe,
     UndoProbe,
     Harvest,
+    /// An upward scroll went unanswered: scroll back down one tick to tell the transcript's top
+    /// from an application that has not answered yet.
+    ConfirmTop,
     Restore,
     Cancelled,
     Finished,
@@ -115,6 +118,10 @@ pub struct AltScreenHistoryReader {
     /// The last action sent was an upward scroll whose response may still be in flight.
     pending_up: bool,
     changed: bool,
+    /// When the last action was first answered. Meaningful only while `changed`.
+    answered_at: Instant,
+    /// The longest the application has taken to answer an action.
+    slowest: Duration,
     pages: usize,
     /// The transcript's first row, once a page proved it.
     band_top: Option<usize>,
@@ -129,7 +136,11 @@ pub struct AltScreenHistoryReader {
 }
 
 const QUIET: Duration = Duration::from_millis(60);
+/// How long an application known to answer promptly is given to answer an action.
 const RESPONSE: Duration = Duration::from_millis(600);
+/// How long one is given when nothing yet shows how fast it answers, or its silence decides
+/// whether the read is complete.
+const MAX_RESPONSE: Duration = Duration::from_millis(2500);
 const TRAVERSAL: Duration = Duration::from_secs(10);
 const RESTORATION: Duration = Duration::from_secs(3);
 const MAX_PAGES: usize = 256;
@@ -172,6 +183,8 @@ impl AltScreenHistoryReader {
             restore_at: None,
             pending_up: false,
             changed: false,
+            answered_at: now,
+            slowest: Duration::ZERO,
             pages: 0,
             band_top: None,
             ticks: 1,
@@ -196,6 +209,16 @@ impl AltScreenHistoryReader {
         if !matches!(self.phase, Phase::Probe | Phase::UndoProbe) {
             // Keep `action_at`: an upward scroll still in flight must settle before release.
             self.phase = Phase::Restore;
+        }
+    }
+
+    /// Whether output arriving now can be the application's answer to a returned scroll, however
+    /// late. When `false`, output is activity the read did not cause, and the owner should call
+    /// [`interrupt`](Self::interrupt). Call this before observing the output.
+    pub fn expects_output(&self, now: Instant) -> bool {
+        match self.phase {
+            Phase::Settle | Phase::Cancelled | Phase::Finished => false,
+            _ => !self.changed || now.saturating_duration_since(self.answered_at) < RESPONSE,
         }
     }
 
@@ -228,6 +251,12 @@ impl AltScreenHistoryReader {
         let rows = without_scrollbars(&frame);
         if rows != self.observed_rows {
             self.changed_at = now;
+            if !self.changed && !matches!(self.phase, Phase::Settle) {
+                self.answered_at = now;
+                self.slowest = self
+                    .slowest
+                    .max(now.saturating_duration_since(self.action_at));
+            }
             self.changed = true;
         }
         if frame.synchronized != self.observed.synchronized {
@@ -268,6 +297,7 @@ impl AltScreenHistoryReader {
             Phase::Probe => self.probe(now),
             Phase::UndoProbe => self.undo_probe(now),
             Phase::Harvest => self.harvest(now),
+            Phase::ConfirmTop => self.confirm_top(now),
             Phase::Restore => self.restore_step(now),
             _ => HistoryReadStep::Wait,
         }
@@ -299,7 +329,12 @@ impl AltScreenHistoryReader {
     }
 
     fn action_settled(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.action_at) >= RESPONSE
+        let allowed = match self.phase {
+            Phase::Harvest if self.pages == 0 => MAX_RESPONSE,
+            Phase::ConfirmTop => MAX_RESPONSE,
+            _ => (self.slowest * 3).clamp(RESPONSE, MAX_RESPONSE),
+        };
+        now.saturating_duration_since(self.action_at) >= allowed
     }
 
     fn harvest(&mut self, now: Instant) -> HistoryReadStep {
@@ -310,9 +345,31 @@ impl AltScreenHistoryReader {
             if self.pages == 0 {
                 return self.restore(HistoryReadError::Unavailable, now);
             }
-            // The transcript stopped moving: its top has been read.
+            self.up_ticks = self.up_ticks.saturating_sub(1);
+            return self.scroll(Phase::ConfirmTop, false, 1, now);
+        }
+        self.merge_page(now)
+    }
+
+    /// The transcript stopped moving. Above the bottom a downward tick always moves it, and is
+    /// answered after any scroll still in flight, so the answer shows whether the top was read.
+    fn confirm_top(&mut self, now: Instant) -> HistoryReadStep {
+        if !self.changed || self.observed_rows == self.page {
+            if !self.action_settled(now) {
+                return HistoryReadStep::Wait;
+            }
+            self.complete = false;
             return self.start_restore(now);
         }
+        if align(&self.page, &self.observed_rows, self.band_top).is_some() {
+            // Older rows appeared: the unanswered scroll was only late.
+            return self.merge_page(now);
+        }
+        self.start_restore(now)
+    }
+
+    /// Add the older rows on the observed page to the content, then scroll further up.
+    fn merge_page(&mut self, now: Instant) -> HistoryReadStep {
         let Some(alignment) = align(&self.page, &self.observed_rows, self.band_top) else {
             return self.stop_early(HistoryReadError::AmbiguousOverlap, now);
         };
@@ -1027,6 +1084,107 @@ mod tests {
         }
         assert_eq!(result, Err(HistoryReadError::Unavailable));
         assert_eq!(app.offset, 0);
+    }
+
+    /// Drive an application that answers each scroll `delay` after it is sent, one at a time.
+    fn drive_delayed(
+        app: &mut App,
+        delay: impl Fn(usize) -> Duration,
+    ) -> Result<HistoryRead, HistoryReadError> {
+        let mut now = Instant::now();
+        let mut reader = AltScreenHistoryReader::new(app.frame(), now).unwrap();
+        let mut in_flight = VecDeque::new();
+        let mut free_at = now;
+        let mut sent = 0;
+        let mut finished: Option<Result<HistoryRead, HistoryReadError>> = None;
+        for _ in 0..4000 {
+            now += Duration::from_millis(20);
+            while let Some(&(at, up, ticks)) = in_flight.front()
+                && at <= now
+            {
+                in_flight.pop_front();
+                let before = app.offset;
+                app.wheel(up, ticks);
+                if finished.is_none() && app.offset != before {
+                    assert!(reader.expects_output(now), "a late answer looks unrelated");
+                }
+            }
+            if let Some(result) = &finished {
+                if in_flight.is_empty() {
+                    return result.clone();
+                }
+                continue;
+            }
+            let (up, ticks) = match reader.observe(app.frame(), now) {
+                HistoryReadStep::Wait => continue,
+                HistoryReadStep::ScrollUp(ticks) => (true, ticks),
+                HistoryReadStep::ScrollDown(ticks) => (false, ticks),
+                HistoryReadStep::Finished(result) => {
+                    finished = Some(result);
+                    continue;
+                }
+            };
+            free_at = free_at.max(now) + delay(sent);
+            in_flight.push_back((free_at, up, ticks));
+            sent += 1;
+        }
+        panic!("reader did not terminate")
+    }
+
+    #[test]
+    fn an_application_slow_to_answer_is_still_read() {
+        for millis in [100, 700, 1000, 1500] {
+            let mut app = App::new(20, 3);
+            let read = drive_delayed(&mut app, |_| Duration::from_millis(millis)).unwrap();
+            assert_eq!(app.offset, 0, "{millis} ms");
+            assert!(transcript(&app).ends_with(&read.text), "{millis} ms");
+            if millis <= 1000 {
+                assert!(read.complete, "{millis} ms");
+                assert_eq!(read.text, transcript(&app), "{millis} ms");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stall_while_reading_never_passes_for_the_top() {
+        for stalled in 1..8 {
+            for millis in [700, 1500, 4000] {
+                let mut app = App::new(60, 3);
+                let result = drive_delayed(&mut app, |sent| {
+                    Duration::from_millis(if sent == stalled { millis } else { 40 })
+                });
+                assert_eq!(app.offset, 0, "scroll {stalled}, {millis} ms");
+                if let Ok(read) = result {
+                    assert!(transcript(&app).ends_with(&read.text));
+                    assert_eq!(
+                        read.complete,
+                        read.text == transcript(&app),
+                        "scroll {stalled}, {millis} ms"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_output_that_can_answer_a_scroll_is_expected() {
+        let mut app = App::new(60, 3);
+        let mut now = Instant::now();
+        let mut reader = AltScreenHistoryReader::new(app.frame(), now).unwrap();
+        assert!(!reader.expects_output(now), "nothing was sent yet");
+        now += QUIET;
+        reader.observe(app.frame(), now);
+        now += RESPONSE;
+        assert_eq!(
+            reader.observe(app.frame(), now),
+            HistoryReadStep::ScrollUp(1)
+        );
+        now += Duration::from_secs(2);
+        assert!(reader.expects_output(now), "the scroll is unanswered");
+        app.wheel(true, 1);
+        assert_eq!(reader.observe(app.frame(), now), HistoryReadStep::Wait);
+        assert!(reader.expects_output(now + QUIET));
+        assert!(!reader.expects_output(now + RESPONSE), "still redrawing");
     }
 
     #[test]
