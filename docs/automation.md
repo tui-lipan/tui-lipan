@@ -602,7 +602,8 @@ its own event, so a covered node can still accept another one. A list under a
 `wheel_passthrough` region scrolls, and a control behind an open popover can be
 hovered. A drag fails under a `click_through` region that takes drags, although a
 click passes through it. No action stands for a right or middle click, so these work
-on any enabled node where something takes them.
+on any enabled node where something in or around it takes them. A right click on a
+copyable toast copies it.
 
 While a toast that takes clicks is drawn over a control's centre, a click on the
 control fails, because it would go to the toast. The control accepts clicks

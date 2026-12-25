@@ -7,8 +7,9 @@ use std::time::Duration;
 use tui_lipan::core::event::MouseButton;
 use tui_lipan::prelude::*;
 use tui_lipan::{
-    AutomationOptions, AutomationScrollDirection, AutomationSession, AutomationStep, ContextMenu,
-    DragPayload, FrameLabel, Selector, SemanticNode, SemanticRole,
+    AutomationOptions, AutomationScrollDirection, AutomationSession, AutomationStep,
+    ClipboardConfig, ClipboardError, ClipboardProvider, ContextMenu, DragPayload, FrameLabel,
+    Selector, SemanticNode, SemanticRole,
 };
 
 type Log = Rc<RefCell<Vec<&'static str>>>;
@@ -357,6 +358,82 @@ fn a_group_is_not_covered_by_the_controls_in_it() {
         let on = centre(&app, "bar");
         app.execute_script(&format!("{script}:{on}")).unwrap();
         assert_eq!(selected, *log.borrow());
+    }
+}
+
+struct Copies(Log);
+
+impl ClipboardProvider for Copies {
+    fn read_clipboard_text(&mut self) -> std::result::Result<String, ClipboardError> {
+        Ok(String::new())
+    }
+
+    fn write_clipboard_text(&mut self, _: &str) -> std::result::Result<(), ClipboardError> {
+        self.0.borrow_mut().push("copied");
+        Ok(())
+    }
+}
+
+/// A right click copies a toast before any widget sees it.
+#[test]
+fn a_right_click_by_selector_copies_a_toast_that_allows_it() {
+    for copyable in [true, false] {
+        for clickable in [true, false] {
+            for dismiss in [true, false] {
+                let session = || {
+                    let toast = Toast::new("Saved the whole file").duration(60.0);
+                    let toast = toast.copyable(copyable).dismiss_on_click(dismiss);
+                    let toast = if clickable {
+                        toast.on_click(Callback::new(|()| ()))
+                    } else {
+                        toast
+                    };
+                    let view = |log: &Log| {
+                        let region = MouseRegion::new().on_context_menu(say(log, "menu"));
+                        Element::from(region.child(fill())).automation_id("under")
+                    };
+                    let log = Log::default();
+                    let root = Screen {
+                        view: Rc::new(view),
+                        toast: Some(toast),
+                        log: Rc::clone(&log),
+                    };
+                    let app = App::new().clipboard_provider(Copies(Rc::clone(&log)));
+                    let app = app.clipboard_config(ClipboardConfig {
+                        enable_osc52: false,
+                        ..ClipboardConfig::default()
+                    });
+                    // The toast fills the screen, so it lies over the centre of the control.
+                    let options = AutomationOptions::default().viewport(26, 6);
+                    let mut app = AutomationSession::with_app(app, root, (), options).unwrap();
+                    app.execute(AutomationStep::advance(Duration::from_secs(1)))
+                        .unwrap();
+                    (app, log)
+                };
+                let case = (copyable, clickable, dismiss);
+                let copied: &[&str] = if copyable { &["copied"] } else { &[] };
+
+                let (mut app, log) = session();
+                let alert = Selector::role(SemanticRole::Alert);
+                let click = AutomationStep::click_button(alert, MouseButton::Right);
+                assert_eq!(app.execute(click).is_ok(), copyable, "{case:?}");
+                assert_eq!(*log.borrow(), copied, "{case:?}");
+
+                // The real click under the toast does the same, so the control there is refused.
+                let (mut app, log) = session();
+                let on = centre(&app, "under");
+                app.execute_script(&format!("rclick:{on}")).unwrap();
+                let real = log.take();
+                if copyable {
+                    assert_eq!(real, copied, "{case:?}");
+                }
+                let (mut app, log) = session();
+                let under = AutomationStep::click_button(Selector::id("under"), MouseButton::Right);
+                let reached = real.contains(&"menu");
+                assert_eq!(app.execute(under).is_ok(), reached, "{case:?}");
+                assert_eq!(log.borrow().contains(&"menu"), reached, "{case:?}");
+            }
+        }
     }
 }
 

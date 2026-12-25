@@ -8,7 +8,7 @@ use crate::Result;
 use crate::automation::{SemanticAction, SemanticNode, SemanticRole, SemanticTree, click_point};
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton};
-use crate::core::node::{NodeId, NodeKind, PointerUse};
+use crate::core::node::{NodeId, NodeKind, OverlayClick, PointerUse};
 use crate::host::{
     HostPointer, HostPointerKind, HostSemanticAction, HostSemanticActionKind,
     SemanticScrollDirection,
@@ -278,11 +278,21 @@ impl<C: Component> AppRunner<C> {
         let taken = tree.is_pointer_taken_from(id, pointer, x, y);
         match pointer {
             PointerUse::Click(button) if button != MouseButton::Left => {
+                // What the click finds can also lie under `node`, which then has no part in it.
                 let lands = || {
-                    tree.secondary_hit_test(x, y, button, KeyMods::NONE)
-                        .is_some()
+                    let hit = tree.secondary_hit_test(x, y, button, KeyMods::NONE);
+                    hit.is_some_and(|hit| {
+                        tree.is_descendant(id, hit) || tree.is_descendant(hit, id)
+                    })
                 };
-                button == MouseButton::Right && node.right_click_closes || !taken && lands()
+                // A toast is copied before the hit test.
+                let copies = || {
+                    let click = tree.overlay_click_at(button, x, y, KeyMods::NONE);
+                    matches!(click, Some((overlay, OverlayClick::Copy))
+                        if tree.is_descendant(overlay.id, id))
+                };
+                button == MouseButton::Right && node.right_click_closes
+                    || !taken && (lands() || copies())
             }
             _ => !taken,
         }
