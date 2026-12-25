@@ -131,8 +131,8 @@ impl GraphicsRelayPolicy {
 }
 
 /// A `t=t` file is deleted once read, so a sender must not be able to aim that at an arbitrary
-/// path. This is the reference implementation's rule: the file lives somewhere temporary, or says
-/// in its own name what it is for.
+/// path. This is the reference implementation's rule: the file lives somewhere temporary and says
+/// in its path what it is for.
 const TEMP_FILE_MARKER: &str = "tty-graphics-protocol";
 
 /// Read the pixels a command named, consuming the source when the medium says to.
@@ -190,10 +190,8 @@ pub(super) fn acquire<T>(
         GraphicsMedium::Direct => Err("EINVAL:not an out-of-band medium"),
         GraphicsMedium::File => read_file(&decode_path(name)?, offset, limit, budget, false, read),
         GraphicsMedium::TempFile => {
-            let path = decode_path(name)?;
-            if !is_claimable_temp_file(&path) {
-                return Err("EINVAL:temporary file not named correctly");
-            }
+            let path = claimable_temp_file(&decode_path(name)?)
+                .ok_or("EINVAL:temporary file not named correctly")?;
             read_file(&path, offset, limit, budget, true, read)
         }
         GraphicsMedium::SharedMemory => shared_memory::read(name, offset, limit, budget, read),
@@ -207,7 +205,7 @@ pub(super) fn discard(medium: GraphicsMedium, name: &[u8]) {
         GraphicsMedium::Direct | GraphicsMedium::File => {}
         GraphicsMedium::TempFile => {
             if let Ok(path) = decode_path(name)
-                && is_claimable_temp_file(&path)
+                && let Some(path) = claimable_temp_file(&path)
             {
                 let _ = fs::remove_file(path);
             }
@@ -237,13 +235,17 @@ pub(super) fn decode_path(name: &[u8]) -> Result<PathBuf, &'static str> {
         .map_err(|_| "EINVAL:path is not valid UTF-8")
 }
 
-/// Whether deleting this path after reading it is something the sender is entitled to ask for.
-fn is_claimable_temp_file(path: &Path) -> bool {
-    if path.to_string_lossy().contains(TEMP_FILE_MARKER) {
-        return true;
-    }
-    let temp = std::env::temp_dir();
-    path.starts_with(&temp) || path.starts_with("/tmp") || path.starts_with("/dev/shm")
+/// The file to read and delete for this path, if the sender is entitled to ask for that. Its
+/// directory is resolved first, because `..` or a symlink can lead out of the temporary one.
+fn claimable_temp_file(path: &Path) -> Option<PathBuf> {
+    let resolved = fs::canonicalize(path.parent()?)
+        .ok()?
+        .join(path.file_name()?);
+    let temporary = [std::env::temp_dir(), "/tmp".into(), "/dev/shm".into()]
+        .iter()
+        .filter_map(|dir| fs::canonicalize(dir).ok())
+        .any(|dir| resolved.starts_with(dir));
+    (temporary && resolved.to_string_lossy().contains(TEMP_FILE_MARKER)).then_some(resolved)
 }
 
 fn read_file<T>(
@@ -254,8 +256,12 @@ fn read_file<T>(
     consume: bool,
     read: impl FnOnce(Window) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
-    let result = fs::File::open(path)
-        .map_err(|_| "EBADF:cannot open file")
+    // Opening a pipe waits for a writer and opening a device can act on it, so look first.
+    let regular = fs::metadata(path).is_ok_and(|source| source.is_file());
+    let result = regular
+        .then(|| fs::File::open(path).ok())
+        .flatten()
+        .ok_or("EBADF:cannot open file")
         .and_then(|file| read_source(file, offset, limit, budget))
         .and_then(read);
     // The sender handed the file over, so it is this terminal's to clean up whether or not the
@@ -501,6 +507,73 @@ mod tests {
         assert!(error.contains("named correctly"));
         assert!(path.exists(), "a refused path must not be deleted");
         fs::remove_file(&path).ok();
+    }
+
+    /// The name comes from whatever a child prints, so only a file that is in a temporary directory
+    /// and says what it is for may be deleted.
+    #[test]
+    fn a_consuming_name_never_deletes_anything_but_a_marked_temporary_file() {
+        let temp = std::env::temp_dir();
+        let outside = tempfile::Builder::new()
+            .prefix("media-outside-")
+            .tempdir_in(std::env::current_dir().expect("cwd"))
+            .expect("directory outside the temporary one");
+        let dir = tempfile::tempdir_in(&temp).expect("temporary directory");
+        let marked = outside.path().join("tty-graphics-protocol-notes");
+        let unmarked = dir.path().join("notes");
+        fs::write(&marked, b"pixels").expect("write");
+        fs::write(&unmarked, b"pixels").expect("write");
+
+        let mut names = vec![marked.clone(), unmarked.clone()];
+        #[cfg(unix)]
+        {
+            // macOS links its temporary directory, and `..` climbs from where a link leads.
+            let temp = fs::canonicalize(&temp).expect("temporary directory");
+            let mut climbing = temp.clone();
+            climbing.extend(temp.components().skip(1).map(|_| ".."));
+            climbing.push(marked.strip_prefix("/").expect("absolute path"));
+            assert!(climbing.exists(), "{climbing:?} must lead to the file");
+            names.push(climbing);
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(outside.path(), &link).expect("symlink");
+            names.push(link.join("tty-graphics-protocol-notes"));
+        }
+        for path in names {
+            let name = path.to_string_lossy().into_owned().into_bytes();
+            assert!(
+                load(GraphicsMedium::TempFile, &name, 0, 0, 1024).is_err(),
+                "{path:?} was read"
+            );
+            discard(GraphicsMedium::TempFile, &name);
+            assert!(
+                marked.exists() && unmarked.exists(),
+                "{path:?} deleted a file"
+            );
+        }
+    }
+
+    /// Opening a pipe waits for a writer, which would freeze the pane that printed its name.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_is_refused_without_waiting_for_a_writer() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("tty-graphics-protocol-pipe");
+        let name = path.as_os_str().as_bytes().to_vec();
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.expect("run mkfifo").success());
+
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for medium in [GraphicsMedium::File, GraphicsMedium::TempFile] {
+                let _ = done.send(load(medium, &name, 0, 0, 1024).is_err());
+            }
+        });
+        for _ in 0..2 {
+            let refused = finished.recv_timeout(std::time::Duration::from_secs(10));
+            assert_eq!(refused, Ok(true), "the pipe was opened");
+        }
     }
 
     #[test]
