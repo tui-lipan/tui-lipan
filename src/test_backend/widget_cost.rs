@@ -130,7 +130,7 @@ fn widening_a_badge_reuses_its_focusable_child() {
 }
 
 #[test]
-fn a_precision_change_reuses_the_gradient_track_and_matches_a_fresh_mount() {
+fn a_precision_change_reuses_the_bar_node_and_matches_a_fresh_mount() {
     let bar = |digits| {
         ProgressBar::new(0.1234)
             .show_percentage(true)
@@ -138,7 +138,7 @@ fn a_precision_change_reuses_the_gradient_track_and_matches_a_fresh_mount() {
             .precision(digits)
     };
     let mut backend = mount(bar(0), 30);
-    let track = |b: &TestBackend<Subject>| {
+    let bar_node = |b: &TestBackend<Subject>| {
         b.runner
             .core
             .tree
@@ -147,13 +147,13 @@ fn a_precision_change_reuses_the_gradient_track_and_matches_a_fresh_mount() {
             .unwrap()
             .id
     };
-    let original = track(&backend);
+    let original = bar_node(&backend);
     assert!(backend.capture_frame().plain_text().contains("12%"));
     backend.dispatch(bar(2)).unwrap();
     let actual = backend.capture_frame();
     assert!(actual.plain_text().contains("12.34%"));
     assert_eq!(actual.cells, mount(bar(2), 30).capture_frame().cells);
-    assert_eq!(track(&backend), original);
+    assert_eq!(bar_node(&backend), original);
 }
 
 #[test]
