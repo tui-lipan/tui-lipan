@@ -230,9 +230,25 @@ pub(super) fn decode_path(name: &[u8]) -> Result<PathBuf, &'static str> {
     if name.is_empty() {
         return Err("EINVAL:missing path");
     }
-    std::str::from_utf8(name)
+    let path = std::str::from_utf8(name)
         .map(PathBuf::from)
-        .map_err(|_| "EINVAL:path is not valid UTF-8")
+        .map_err(|_| "EINVAL:path is not valid UTF-8")?;
+    #[cfg(windows)]
+    if !on_a_drive(&path) {
+        return Err("EINVAL:path is not on a drive");
+    }
+    Ok(path)
+}
+
+/// Whether this is a full path on a drive letter. Windows connects to a pipe or a network host
+/// just to look a path up, and signs in to the host with the user's account, so those are refused
+/// by their spelling alone.
+#[cfg(windows)]
+fn on_a_drive(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    path.is_absolute()
+        && matches!(path.components().next(), Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
 }
 
 /// The file to read and delete for this path, if the sender is entitled to ask for that. Its
@@ -256,12 +272,8 @@ fn read_file<T>(
     consume: bool,
     read: impl FnOnce(Window) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
-    // Opening a pipe waits for a writer and opening a device can act on it, so look first.
-    let regular = fs::metadata(path).is_ok_and(|source| source.is_file());
-    let result = regular
-        .then(|| fs::File::open(path).ok())
-        .flatten()
-        .ok_or("EBADF:cannot open file")
+    let result = crate::backend::file_frame::open_regular(path)
+        .map_err(|_| "EBADF:cannot open file")
         .and_then(|file| read_source(file, offset, limit, budget))
         .and_then(read);
     // The sender handed the file over, so it is this terminal's to clean up whether or not the
@@ -573,6 +585,28 @@ mod tests {
         for _ in 0..2 {
             let refused = finished.recv_timeout(std::time::Duration::from_secs(10));
             assert_eq!(refused, Ok(true), "the pipe was opened");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_off_a_drive_are_refused_before_anything_looks_them_up() {
+        for path in [r"C:\dir\image", "C:/dir/image", r"\\?\C:\dir\image"] {
+            assert!(decode_path(path.as_bytes()).is_ok(), "{path}");
+        }
+        for path in [
+            r"\\.\pipe\name",
+            r"\\?\pipe\name",
+            r"\\localhost\pipe\name",
+            "//localhost/pipe/name",
+            r"\\host\share\image",
+            r"\\?\UNC\host\share\image",
+            r"\\.\C:",
+            "CONIN$",
+            r"C:image",
+            r"\dir\image",
+        ] {
+            assert!(decode_path(path.as_bytes()).is_err(), "{path}");
         }
     }
 

@@ -333,6 +333,9 @@ jobs:
       - name: Exercise Native PTY, client reconnect and image replay
         run: cargo test --all-features --lib widgets::terminal::pty::native_tests
 
+      - name: Refuse image paths that name a pipe, a device or a network host
+        run: cargo test --all-features --lib widgets::terminal::graphics_media::tests::windows_
+
       - name: Run Windows PTY credit tests
         run: cargo test --all-features --lib widgets::terminal::pty::windows_tests
 
