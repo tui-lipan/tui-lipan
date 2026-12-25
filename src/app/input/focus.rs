@@ -354,11 +354,12 @@ fn first_focusable(tree: &NodeTree) -> Option<NodeId> {
         if node.is_focusable() {
             candidates.push(id);
         }
+        let skip_hidden_local_content = tree.hidden_local_popover_content(id, None);
         stack.extend(
             node.children
                 .iter()
                 .copied()
-                .filter(|child| tree.is_valid(*child)),
+                .filter(|child| Some(*child) != skip_hidden_local_content && tree.is_valid(*child)),
         );
     }
     candidates

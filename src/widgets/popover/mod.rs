@@ -2330,4 +2330,250 @@ mod tests {
             "Tab from already-focused hidden content should advance to the next control"
         );
     }
+
+    #[test]
+    fn local_popover_on_trigger_overhanging_both_top_and_bottom_stays_visible() {
+        use super::layout::resolve_popover_rect;
+        use crate::core::component::{Component, Context, Update};
+        use crate::core::element::Key;
+        use crate::style::Rect;
+        use crate::test_backend::TestBackend;
+        use crate::widgets::{Frame, ScrollView, Text};
+
+        struct TallTriggerDemo;
+
+        impl Component for TallTriggerDemo {
+            type Properties = PopoverPlacement;
+            type State = ();
+            type Message = ();
+
+            fn create_state(&self, _: &PopoverPlacement) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let trigger_text = (0..30)
+                    .map(|i| format!("line {i:02}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let pop = Popover::new()
+                    .scope(OverlayScope::Local)
+                    .open(true)
+                    .placement(ctx.props)
+                    .trigger(Text::new(trigger_text).key("tall-trigger"))
+                    .content(Frame::new().child(Text::new("Popup")).key("tall-popup"));
+                ScrollView::new().offset(3).child(pop).into()
+            }
+        }
+
+        // Exact da5b3b71 reference rects for the same 30-line trigger at y=-3 in a 29x8 host
+        // (ScrollView content_rect on a 30x8 viewport reserves 1 col for its scrollbar).
+        let host = Rect {
+            x: 0,
+            y: 0,
+            w: 29,
+            h: 8,
+        };
+        let trigger = Rect {
+            x: 0,
+            y: -3,
+            w: 7,
+            h: 30,
+        };
+        let content_el: Element = Frame::new().child(Text::new("Popup")).into();
+        let main_below = resolve_popover_rect(
+            &Popover::new()
+                .placement(PopoverPlacement::BelowStart)
+                .content(content_el.clone()),
+            trigger,
+            host,
+        );
+        let main_above = resolve_popover_rect(
+            &Popover::new()
+                .placement(PopoverPlacement::AboveStart)
+                .content(content_el),
+            trigger,
+            host,
+        );
+        assert_eq!(
+            main_below,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 7,
+                h: 3,
+            }
+        );
+        assert_eq!(
+            main_above,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 7,
+                h: 3,
+            }
+        );
+
+        // Local scope floors side spaces at 0 so BelowStart/BelowEnd stay below (clamped to
+        // the bottom edge, y = 8 - 3 = 5) while AboveStart stays at the top edge (y = 0,
+        // identical to da5b3b71). None of them may shrink to height 0 and disappear.
+        for (placement, expected) in [
+            (
+                PopoverPlacement::BelowStart,
+                Rect {
+                    x: 0,
+                    y: 5,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+            (
+                PopoverPlacement::AboveStart,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+            (
+                PopoverPlacement::BelowEnd,
+                Rect {
+                    x: 0,
+                    y: 5,
+                    w: 7,
+                    h: 3,
+                },
+            ),
+        ] {
+            let mut backend = TestBackend::new_with_props(TallTriggerDemo, placement);
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 30,
+                h: 8,
+            });
+            backend.render();
+
+            let rect = backend
+                .rect_of_key(&Key::from("tall-popup"))
+                .unwrap_or_else(|| panic!("popup missing for {placement:?}"));
+            assert_eq!(
+                rect, expected,
+                "overhanging tall trigger must keep {placement:?} popup visible"
+            );
+            let frame = backend.capture_frame().plain_text();
+            assert!(
+                frame.contains("Popup"),
+                "popup text must paint for {placement:?}:\n{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn auto_focus_skips_hidden_local_popover_content() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use crate::app::{App, FocusPolicy};
+        use crate::callback::Callback;
+        use crate::core::component::{Component, Context, Update};
+        use crate::core::element::Key;
+        use crate::core::event::{KeyCode, KeyEvent, KeyMods};
+        use crate::style::Rect;
+        use crate::test_backend::TestBackend;
+        use crate::widgets::{Button, HStack, Spacer, Text, VStack};
+
+        #[derive(Clone, PartialEq)]
+        struct Props {
+            tab_stop: bool,
+            clicks: Rc<Cell<usize>>,
+        }
+
+        struct AutoFocusHiddenDemo;
+
+        impl Component for AutoFocusHiddenDemo {
+            type Properties = Props;
+            type State = u16;
+            type Message = u16;
+
+            fn create_state(&self, _: &Props) -> u16 {
+                1
+            }
+            fn update(&mut self, height: u16, ctx: &mut Context<Self>) -> Update {
+                ctx.state = height;
+                Update::full()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let clicks = Rc::clone(&ctx.props.clicks);
+                let pop = Popover::new()
+                    .scope(OverlayScope::Local)
+                    .open(true)
+                    .placement(PopoverPlacement::BelowStart)
+                    .trigger(Text::new("Trigger"))
+                    .content(
+                        Button::new("HiddenAuto")
+                            .tab_stop(ctx.props.tab_stop)
+                            .on_click(Callback::new(move |_| {
+                                clicks.set(clicks.get() + 1);
+                            }))
+                            .key("hidden-auto"),
+                    );
+                VStack::new()
+                    .child(HStack::new().height(Length::Px(ctx.state)).child(pop))
+                    .child(Spacer::new())
+                    .into()
+            }
+        }
+
+        for tab_stop in [true, false] {
+            let clicks = Rc::new(Cell::new(0));
+            let mut backend = TestBackend::new_with_app_and_viewport(
+                App::new().focus_policy(FocusPolicy::Auto),
+                AutoFocusHiddenDemo,
+                Props {
+                    tab_stop,
+                    clicks: Rc::clone(&clicks),
+                },
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 30,
+                    h: 8,
+                },
+            );
+            backend.render();
+
+            assert_eq!(
+                backend.focused_key(),
+                None,
+                "FocusPolicy::Auto must not focus hidden local popover content (tab_stop={tab_stop})"
+            );
+            backend
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            assert_eq!(
+                clicks.get(),
+                0,
+                "Enter must not activate hidden local popover content (tab_stop={tab_stop})"
+            );
+
+            // Once the host has room and the popup is visible, Auto focus picks it up.
+            backend.dispatch(5).unwrap();
+            backend.render();
+            assert_eq!(
+                backend.focused_key(),
+                Some(&Key::from("hidden-auto")),
+                "visible local popover content should receive Auto focus (tab_stop={tab_stop})"
+            );
+            backend
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            assert_eq!(clicks.get(), 1);
+        }
+    }
 }

@@ -1915,6 +1915,21 @@ impl NodeTree {
         false
     }
 
+    pub(crate) fn hidden_local_popover_content(
+        &self,
+        id: NodeId,
+        focused: Option<NodeId>,
+    ) -> Option<NodeId> {
+        let NodeKind::Popover(popover) = &self.node(id).kind else {
+            return None;
+        };
+        (popover.scope == crate::overlay::OverlayScope::Local
+            && self.is_valid(*popover.content)
+            && self.node(*popover.content).rect.is_empty()
+            && !focused.is_some_and(|f| self.is_descendant(*popover.content, f)))
+        .then_some(*popover.content)
+    }
+
     fn collect_focusables(
         &self,
         id: NodeId,
@@ -1944,17 +1959,7 @@ impl NodeTree {
         if !(root == CollectRoot::Yes && is_contain) && node.is_tab_stop() {
             out.push(id);
         }
-        let skip_hidden_local_content = match &node.kind {
-            NodeKind::Popover(popover)
-                if popover.scope == crate::overlay::OverlayScope::Local
-                    && self.is_valid(*popover.content)
-                    && self.node(*popover.content).rect.is_empty()
-                    && !focused.is_some_and(|f| self.is_descendant(*popover.content, f)) =>
-            {
-                Some(*popover.content)
-            }
-            _ => None,
-        };
+        let skip_hidden_local_content = self.hidden_local_popover_content(id, focused);
         for &child in &node.children {
             if Some(child) == skip_hidden_local_content {
                 continue;

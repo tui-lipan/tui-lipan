@@ -193,6 +193,10 @@ fn resolve_popover_rect_inner(
                         .max(space.min(1))
                 })
         && available_height < height
+        && !(local_host
+            && available_height == 0
+            && i32::from(trigger.y) < bounds_top
+            && i32::from(trigger.y) + i32::from(trigger.h) > bounds_bottom)
     {
         (width, height) = resolve_popover_size(popover, trigger, max_width, available_height);
         pos = popover_position_for_placement(placement, trigger, width, height);
