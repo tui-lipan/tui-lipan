@@ -15,7 +15,7 @@ lipan run
 | `lipan new --agent <directory>` | Create the counter with an AGENTS.md guide, automation IDs and a two-size verification scenario. |
 | `lipan new <directory>` | Create a counter app that depends on the current tui-lipan series. An existing directory is left alone. |
 | `lipan dev [options] [-- app args]` | Rebuild a trusted native app on save. Successful builds restore opted-in component state, keyed focus and scrolling. Compiler errors leave the current app running. |
-| `lipan playground` | Search live widget examples across input, data, display, layout, feedback, tabs, overlays and diagrams, edit properties, preview themes and terminal sizes, and copy matching Rust builder code. Press `f` to search widgets, `t` for themes, `c` to copy, `g` for the active widget's docs, or `/` to search the bundled widget reference offline. |
+| `lipan playground` | Search all renderable widgets, edit properties, try themes and terminal sizes, and copy Rust builder code with any required Cargo feature named in a comment. Press `f` to search widgets, `t` for themes, `c` to copy, `g` for the active widget's docs, or `/` to search the bundled widget reference offline. |
 | `lipan widgets [--json]` | List widgets from the bundled catalog without opening a terminal UI. |
 | `lipan describe TextArea [--json]` | Look up one widget, its builder options, callbacks and examples offline. |
 | `lipan doctor` | Report the Rust tools, terminal streams and color settings. |
