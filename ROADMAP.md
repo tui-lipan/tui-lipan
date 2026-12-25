@@ -18,8 +18,7 @@ across terminals, web, embedded hosts and headless tests.
 - **[Binary size](docs/design/binary-size.md).** Track stripped release sizes and
   reduce how much code applications keep for widgets they never construct.
 - **[Developer tools](docs/design/developer-tools.md).** Extend the searchable
-  playground to remaining indexed widgets, including overlays once local scoping
-  is available on `Tooltip` and `ContextMenu`.
+  playground to remaining feature-gated and diagram widgets.
 
 ## Later
 

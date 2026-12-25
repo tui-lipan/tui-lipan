@@ -585,6 +585,8 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
         if matches!(
             meta.id,
             catalog::WidgetId::Popover
+                | catalog::WidgetId::Tooltip
+                | catalog::WidgetId::ContextMenu
                 | catalog::WidgetId::Flowchart
                 | catalog::WidgetId::Chart
                 | catalog::WidgetId::Divider
@@ -1112,6 +1114,8 @@ fn added_widgets_render_at_80x24_stay_bounded_and_escape_focus() {
         "Popover",
         "DraggableTabBar",
         "Flowchart",
+        "Tooltip",
+        "ContextMenu",
     ];
 
     let mut app = TestBackend::new(Playground::new());
@@ -1200,7 +1204,8 @@ fn added_widgets_render_at_80x24_stay_bounded_and_escape_focus() {
     assert!(
         app.state()
             .current_code()
-            .contains("TimeOfDay::new(14, 45)"),
+            .contains("TimeOfDay::new(14, 45)")
+            && !app.state().current_code().contains("tui_lipan::TimeOfDay"),
         "{}",
         app.state().current_code()
     );
@@ -1225,6 +1230,8 @@ fn added_widgets_render_at_80x24_stay_bounded_and_escape_focus() {
 
     for (query, expected_code, expected_text) in [
         ("Popover", "OverlayScope::Local", "Inspect metrics"),
+        ("Tooltip", "OverlayScope::Local", "Save workspace"),
+        ("ContextMenu", "OverlayScope::Local", "Rename"),
         ("ComboBox", "ComboBox::new()", "Rust"),
     ] {
         send_key(&mut app, KeyCode::Char('f'));
@@ -1261,6 +1268,8 @@ fn added_widgets_render_at_80x24_stay_bounded_and_escape_focus() {
         "HexArea",
         "LogView",
         "Popover",
+        "Tooltip",
+        "ContextMenu",
     ] {
         send_key(&mut app, KeyCode::Char('f'));
         type_text(&mut app, name);
@@ -1277,6 +1286,36 @@ fn added_widgets_render_at_80x24_stay_bounded_and_escape_focus() {
             "Esc should return focus from {name} to widget-list"
         );
     }
+
+    // ContextMenu preview: submenu opens inside the bounded stage, Esc closes the
+    // submenu first, then Esc closes the menu and returns focus to widget-list.
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "ContextMenu");
+    send_key(&mut app, KeyCode::Enter);
+    let stage = app
+        .rect_of_key(&Key::from("preview-stage"))
+        .expect("preview-stage rect");
+    // Tab 1 enters trigger button; Tab 2 enters the open menu list.
+    send_key(&mut app, KeyCode::Tab);
+    send_key(&mut app, KeyCode::Tab);
+    send_key(&mut app, KeyCode::Down);
+    send_key(&mut app, KeyCode::Right);
+    let with_sub = extract_stage_text(&app.capture_frame(), stage);
+    assert!(
+        with_sub.contains("JSON") && with_sub.contains("CSV"),
+        "ContextMenu submenu should appear inside stage:\n{with_sub}"
+    );
+    send_key(&mut app, KeyCode::Esc);
+    let after_sub_esc = extract_stage_text(&app.capture_frame(), stage);
+    assert!(
+        !after_sub_esc.contains("JSON") && after_sub_esc.contains("Rename"),
+        "First Esc should close only the submenu:\n{after_sub_esc}"
+    );
+    send_key(&mut app, KeyCode::Esc);
+    assert!(
+        app.has_focus_within_key("widget-list"),
+        "Second Esc should close ContextMenu and return focus to widget-list"
+    );
 }
 
 #[test]

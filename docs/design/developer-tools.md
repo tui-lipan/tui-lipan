@@ -20,8 +20,9 @@ Try these interactions to see how the builder code changes as you edit.
 - Open `Select` or toggle several rows in `MultiSelect`.
 - Expand a branch in `Tree` or switch `FileTree` to changed files only.
   The sample workspace and Git changes live in memory.
-- Edit the title or placement of `Modal`, `CommandPalette` or `Popover`. All
-  three use `OverlayScope::Local` to stay inside the preview.
+- Edit the title, text or placement of `Modal`, `CommandPalette`, `Popover`,
+  `Tooltip` or `ContextMenu`. All five use `OverlayScope::Local` to stay inside
+  the preview.
 - Change the query and match mode in `SearchPalette`.
 
 Press Esc to leave a focused preview widget or property input before quitting.
