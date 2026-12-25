@@ -1159,6 +1159,20 @@ mod tests {
     }
 
     #[test]
+    fn printed_text_cannot_delete_a_file_outside_the_temporary_directory() {
+        let outside = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let path = outside.path().join("tty-graphics-protocol-notes");
+        std::fs::write(&path, b"notes").unwrap();
+        for action in ["a=T", "a=t", "a=q"] {
+            let mut screen = TerminalScreen::new(4, 8, 0);
+            screen.process_bytes(
+                format!("\x1b_G{action},f=24,s=1,v=1,t=t,i=5;{}\x1b\\", named(&path)).as_bytes(),
+            );
+            assert!(path.exists(), "{action} deleted the file");
+        }
+    }
+
+    #[test]
     fn a_metadata_only_screen_still_relays_a_file_frame() {
         let pixels: Vec<u8> = (50u8..62).collect();
         let path = scratch_file("metadata", &pixels);
