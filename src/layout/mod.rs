@@ -100,6 +100,52 @@ mod tests {
     }
 
     #[test]
+    fn paint_changes_reuse_grid_and_row_tracks_but_resizing_moves_the_spacer() {
+        use crate::widgets::Grid;
+        use std::rc::Rc;
+
+        let mut tree = NodeTree::new();
+        let mut layout = |width, color| {
+            let row = HStack::new()
+                .child(Text::new("A").style(Style::new().fg(color)))
+                .child(Spacer::new().key("gap"))
+                .child(Text::new("B"))
+                .key("row");
+            let root = Grid::new()
+                .columns([Length::Flex(1), Length::Px(4)])
+                .child(row)
+                .child(Text::new("tail"))
+                .key("grid");
+            let bounds = Rect {
+                x: 0,
+                y: 0,
+                w: width,
+                h: 2,
+            };
+            LayoutEngine::reconcile_with_focus(&mut tree, &root, bounds, None);
+            let NodeKind::Grid(grid) = &tree.node(find_by_key(&tree, "grid")).kind else {
+                panic!("missing grid");
+            };
+            let NodeKind::HStack(row) = &tree.node(find_by_key(&tree, "row")).kind else {
+                panic!("missing row");
+            };
+            assert_eq!(tree.node(find_by_key(&tree, "gap")).rect.w, width - 6);
+            (
+                grid.layout_cache.as_ref().unwrap().child_rects.clone(),
+                row.layout_cache.as_ref().unwrap().child_rects.clone(),
+            )
+        };
+
+        // Hold the original arrays so a new allocation cannot reuse their addresses.
+        let (grid, row) = layout(20, Color::Red);
+        let (restyled_grid, restyled_row) = layout(20, Color::Blue);
+        assert!(Rc::ptr_eq(&grid, &restyled_grid));
+        assert!(Rc::ptr_eq(&row, &restyled_row));
+        layout(9, Color::Blue);
+        layout(20, Color::Blue);
+    }
+
+    #[test]
     fn theme_provider_root_reuses_realized_child_node() {
         let mut tree = NodeTree::new();
         let bounds = Rect {

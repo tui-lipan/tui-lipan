@@ -231,9 +231,9 @@ fn auto_fit_repositions_collisions_and_clamps_spans_when_columns_disappear() {
 
 #[test]
 fn detached_drag_reports_editor_viewport_instead_of_track_height() {
-    use std::{cell::Cell, rc::Rc};
+    use std::{cell::RefCell, rc::Rc};
     use tui_lipan::core::event::MouseButton;
-    let observed = Rc::new(Cell::new(None));
+    let observed = Rc::new(RefCell::new(Vec::new()));
     let record = observed.clone();
     let area = TextArea::new(
         (0..40)
@@ -245,12 +245,12 @@ fn detached_drag_reports_editor_viewport_instead_of_track_height() {
     .border(false)
     .scrollbar(false)
     .on_scroll(Callback::new(move |event: tui_lipan::ScrollEvent| {
-        record.set(Some((
+        record.borrow_mut().push((
             event.offset,
             event.metrics.visible,
             event.metrics.max_offset,
             event.source_line,
-        )));
+        ));
     }));
     let mut ui = TestBackend::new(Scene(
         HStack::new()
@@ -272,7 +272,8 @@ fn detached_drag_reports_editor_viewport_instead_of_track_height() {
         kind: MouseKind::Down(MouseButton::Left),
     })
     .unwrap();
-    assert_eq!(observed.get(), Some((28, 12, 28, Some(28))));
+    // A track seek jumps directly to its target without reporting intermediate rows.
+    assert_eq!(*observed.borrow(), [(28, 12, 28, Some(28))]);
 }
 
 #[test]
@@ -288,4 +289,30 @@ fn explicit_cells_in_one_column_share_the_full_auto_fit_width() {
         assert_eq!(rect(&ui, "one").w, width, "{frame}");
         assert_eq!(rect(&ui, "two").w, width, "{frame}");
     }
+}
+
+#[test]
+fn replacing_a_mouse_region_delivers_each_move_once_to_the_current_handler() {
+    use std::{cell::RefCell, rc::Rc};
+    let hits = Rc::new(RefCell::new(Vec::new()));
+    let region = |name| {
+        let hits = hits.clone();
+        MouseRegion::new()
+            .on_mouse_move(Callback::new(move |_| hits.borrow_mut().push(name)))
+            .child(Text::new("target"))
+            .key("target")
+    };
+    let mut ui = TestBackend::new(Scene(region("before")));
+    for (x, name) in [(0, "before"), (1, "after")] {
+        ui.component_mut().0 = region(name);
+        ui.render();
+        ui.send_mouse(MouseEvent {
+            x,
+            y: 0,
+            mods: KeyMods::NONE,
+            kind: MouseKind::Moved,
+        })
+        .unwrap();
+    }
+    assert_eq!(*hits.borrow(), ["before", "after"]);
 }

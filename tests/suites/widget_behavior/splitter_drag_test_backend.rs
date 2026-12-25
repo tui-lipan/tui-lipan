@@ -18,7 +18,7 @@ enum Msg {
 #[derive(Default)]
 struct ResizeState {
     live_events: usize,
-    committed: bool,
+    commits: usize,
 }
 
 impl Component for BorderSplitter {
@@ -38,7 +38,7 @@ impl Component for BorderSplitter {
             }
             Msg::Resized(event) => {
                 assert_eq!(event.weights.len(), 2);
-                ctx.state.committed = true;
+                ctx.state.commits += 1;
             }
         }
         Update::none()
@@ -114,8 +114,8 @@ fn border_riding_splitter_drag_works_through_child_hit_and_test_backend() {
     );
     backend.render();
 
-    assert!(backend.state().live_events > 0);
-    assert!(!backend.state().committed);
+    assert_eq!(backend.state().live_events, 1);
+    assert_eq!(backend.state().commits, 0);
 
     let frame = backend.capture_frame();
     assert_eq!(frame.cell(12, 2).symbol, "│");
@@ -124,7 +124,7 @@ fn border_riding_splitter_drag_works_through_child_hit_and_test_backend() {
             .send_mouse(mouse(12, 2, MouseKind::Up(MouseButton::Left)))
             .unwrap()
     );
-    assert!(backend.state().committed);
+    assert_eq!(backend.state().commits, 1);
 }
 
 struct ResponsiveSplit;
