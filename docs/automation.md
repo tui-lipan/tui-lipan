@@ -927,7 +927,8 @@ the action. The policy grants are cumulative.
 | `focus` | `SemanticAction::Focus` | Move keyboard focus to one of these controls |
 
 Only `focus` moves focus. Text is literal, with line feeds and tabs allowed
-only for TextArea. An action goes directly to the approved control. A wrapper
+only for TextArea. An action goes directly to the approved control, so a toast over
+it or an open popup that only a click would close does not stop it. A wrapper
 cannot delegate its grant to a child. Inspect again to see the result of the
 app's update. A successful dispatch does not guarantee a business operation
 succeeded.

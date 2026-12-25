@@ -95,7 +95,9 @@ impl Target<'_> {
     fn resolve(&self, tree: &NodeTree, action: SemanticAction) -> Option<NodeId> {
         let node = self.node;
         if self.redacted
-            || !node.actionable
+            // Nothing here goes through the pointer, so `covered` does not matter.
+            || !node.enabled
+            || !node.in_view
             || !self.grants.contains(&action)
             || !node.actions.contains(&action)
         {
