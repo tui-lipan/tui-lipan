@@ -14001,6 +14001,56 @@ fn control_highlight_by_key_reports_the_widget_rect() {
 }
 
 #[test]
+fn control_highlight_by_id_marks_the_widget_that_replaced_an_exiting_one() {
+    struct Pages;
+
+    impl Component for Pages {
+        type Message = ();
+        type Properties = ();
+        type State = usize;
+
+        fn create_state(&self, _: &()) -> usize {
+            0
+        }
+
+        fn update(&mut self, (): (), ctx: &mut Context<Self>) -> Update {
+            ctx.state += 1;
+            Update::full()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let page = Text::new(["Old", "Successor"][ctx.state]).automation_id("page");
+            let exit = crate::ExitAnimation::new(500);
+            let page = crate::Animated::new(page).auto_exit(exit);
+            VStack::new()
+                .child(Element::from(page).key(ctx.state.to_string()))
+                .into()
+        }
+    }
+
+    let mut backend = crate::TestBackend::new_with_viewport(
+        Pages,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 8,
+        },
+    );
+    backend.render();
+    backend.dispatch(()).unwrap();
+    backend.render();
+    let runner = &mut backend.runner;
+    let is_page = |node: &&crate::core::node::Node| node.automation_id == Some("page".into());
+    assert_eq!(runner.core.tree.iter().filter(is_page).count(), 2);
+    let tree = runner.core.semantic_tree(None);
+    let has_id = |node: &&crate::SemanticNode| node.automation_id == Some("page".into());
+    let live = tree.nodes().find(has_id).unwrap().bounds;
+    control_exchange(runner, "highlight page").unwrap();
+    assert_eq!(runner.highlight().map(|mark| mark.rect), Some(live));
+}
+
+#[test]
 fn control_highlight_by_cell_picks_the_smallest_widget() {
     let mut runner = control_runner();
     // The button is a small leaf inside a full-width stack; an inspector should
