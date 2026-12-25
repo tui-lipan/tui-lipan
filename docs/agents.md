@@ -18,8 +18,9 @@ lipan check
 The agent starter includes project instructions, automation IDs and a
 two-size scenario. Run `cargo test` or, on Unix,
 `lipan verify --scenario scenarios/add.yaml --json`.
-[Check the starter app](agent-checks.md) also covers a plain `lipan new`
-project and older CLIs without `--agent`.
+[Check the starter app](agent-checks.md) walks through every check, including
+how to read a failure. It also covers a plain `lipan new` project and older
+CLIs without `--agent`.
 
 For existing apps, check `cargo tree -p tui-lipan --depth 0`, enabled
 features and `lipan --help`. Match the nearest screen and the version in

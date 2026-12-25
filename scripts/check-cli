@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+#
+# Everything the CI Agent workflow job checks. Builds lipan once, then runs every script that drives
+# it from outside, in private directories. Runs all of them and reports the failures together.
+# Add a script here, never to the workflow. Pass names such as `debug` to run only those.
+
+set -uo pipefail
+
+cd "$(dirname "$0")/.." || exit 1
+
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+export PYTHONDONTWRITEBYTECODE=1
+# These would move the executable or rebuild what the scripts share. They drop them too.
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_BUILD_TARGET
+
+scripts=("$@")
+if [[ "$#" -eq 0 ]]; then
+    scripts=(agent-workflow scenarios debug diagnose live-verify dev-reload)
+fi
+
+failed=()
+times=()
+
+check() {
+    local name=$1
+    shift
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+        printf '::group::%s\n' "$name"
+    else
+        printf '==> %s\n' "$name"
+    fi
+    local start=$SECONDS
+    "$@" 2>&1
+    local status=$?
+    times+=("$(printf '%4ds  %s' "$((SECONDS - start))" "$name")")
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+        printf '::endgroup::\n'
+        if [[ "$status" -ne 0 ]]; then
+            printf '::error::%s failed. Its log has the reason.\n' "$name"
+        fi
+    fi
+    if [[ "$status" -ne 0 ]]; then
+        failed+=("$name")
+    fi
+    return "$status"
+}
+
+check "Build lipan" cargo build -p lipan-cli || exit 1
+for name in "${scripts[@]}"; do
+    check "check-$name.py" python3 "scripts/check-$name.py" "$CARGO_TARGET_DIR/debug/lipan"
+done
+
+printf '\n'
+printf '%s\n' "${times[@]}"
+
+if [[ "${#failed[@]}" -ne 0 ]]; then
+    printf '\ncheck-cli: failed:\n' >&2
+    printf '  - %s\n' "${failed[@]}" >&2
+    exit 1
+fi

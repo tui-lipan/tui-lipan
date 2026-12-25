@@ -2,46 +2,20 @@
 """Smoke test `lipan dev` end to end on a private Unix PTY.
 
     cargo build -p lipan-cli
-    python3 scripts/check-dev-reload.py target/debug/lipan
+    python3 -B scripts/check-dev-reload.py target/debug/lipan
 
 Edits a throwaway app and checks that it is rebuilt in the background, survives a
 compile error and keeps its state across reloads. The first run compiles tui-lipan.
 """
 
-import codecs
-import fcntl
 import json
-import os
-from pathlib import Path
-import pty
-import re
-import select
-import signal
-import struct
+import socket
 import subprocess
-import sys
-import tempfile
-import termios
-import time
 
-ROOT = Path(__file__).resolve().parents[1]
+import cli_smoke as common
+from cli_smoke import BUILD_TIMEOUT, Dev
+
 PACKAGE = "lipan-dev-reload-smoke"
-ROWS, COLS = 24, 80
-BUILD_TIMEOUT = 300
-UI_TIMEOUT = 15
-
-MANIFEST = f"""\
-[package]
-name = "{PACKAGE}"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[workspace]
-
-[dependencies]
-tui-lipan = {{ path = {json.dumps(str(ROOT), ensure_ascii=False)}, default-features = false, features = ["dev-reload"] }}
-"""
 
 # While `hold` exists, a rebuild stays in progress. This lets the test use the old
 # app during a build without racing the compiler. The limit only stops leaked builds.
@@ -63,290 +37,6 @@ fn main() {
 }
 """
 
-MAIN_RS = """\
-use std::path::Path;
-use tui_lipan::prelude::*;
-
-const LABEL: &str = "alpha";
-const COLOR: Color = Color::Rgb(10, 20, 30);
-const STEP: u32 = 1;
-
-struct Smoke {
-    asset: String,
-}
-
-impl Component for Smoke {
-    type Properties = ();
-    type State = u32;
-    type Message = ();
-
-    fn create_state(&self, _: &()) -> u32 {
-        0
-    }
-
-    fn save_reload_state(&self, ctx: &Context<Self>) -> Option<Vec<u8>> {
-        Some(ctx.state.to_le_bytes().to_vec())
-    }
-
-    fn restore_reload_state(&mut self, ctx: &mut Context<Self>, bytes: &[u8]) -> bool {
-        let Ok(bytes) = bytes.try_into() else {
-            return false;
-        };
-        ctx.state = u32::from_le_bytes(bytes);
-        true
-    }
-
-    fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
-        Update::none()
-    }
-
-    fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
-        match key.code {
-            KeyCode::Char('a') => {
-                ctx.state += STEP;
-                KeyUpdate::handled(Update::render())
-            }
-            KeyCode::Char('q') => {
-                ctx.quit();
-                KeyUpdate::handled(Update::none())
-            }
-            _ => KeyUpdate::unhandled(Update::none()),
-        }
-    }
-
-    fn view(&self, ctx: &Context<Self>) -> Element {
-        let pid = std::process::id();
-        let body = format!("{LABEL} count={} pid={pid}.\\nold footer", ctx.state);
-        let text = format!("{body}\\n{}", self.asset);
-        Text::new(text).style(Style::new().bg(COLOR)).into()
-    }
-}
-
-fn main() -> tui_lipan::Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    let asset = std::fs::read_to_string(args.next().unwrap()).unwrap();
-    if Path::new(&args.next().unwrap()).exists() {
-        eprintln!("fallback blocked by flag");
-        std::process::exit(43);
-    }
-    App::new().mount(Smoke { asset }).run()
-}
-"""
-
-
-class Screen:
-    """The few sequences needed to read text back from diffed frames."""
-
-    TOKEN = re.compile(
-        r"\x1b\[(?P<args>[0-?]*)[ -/]*(?P<final>[@-~])"
-        r"|\x1b[\]PX^_].*?(?:\x07|\x1b\\)"
-        r"|\x1b[ -/]*[0-OQ-WYZ\\`-~]"
-        r"|(?P<char>[^\x1b])",
-        re.DOTALL,
-    )
-
-    def __init__(self, reply=None):
-        self.reply = reply
-        self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode
-        self.pending = ""
-        self.bg = None
-        self.transitions = []
-        self.clear()
-
-    def clear(self):
-        self.cells = [[(" ", None)] * COLS for _ in range(ROWS)]
-        self.row = self.col = 0
-
-    def feed(self, data):
-        self.pending += self.decode(data)
-        end = 0
-        while token := self.TOKEN.match(self.pending, end):
-            end = token.end()
-            if token["char"]:
-                self.put(token["char"])
-            elif token["final"]:
-                self.control(token["args"], token["final"])
-        self.pending = self.pending[end:]
-
-    def put(self, char):
-        if char == "\r":
-            self.col = 0
-        elif char == "\n":
-            self.row = min(self.row + 1, ROWS - 1)
-        elif char >= " " and self.col < COLS:
-            self.cells[self.row][self.col] = (char, self.bg)
-            self.col += 1
-
-    def control(self, args, final):
-        if self.reply and not args and final == "c":
-            self.reply(b"\x1b[?62;1;6c")
-        elif final == "m":
-            self.style([int(value or 0) for value in re.split("[;:]", args)])
-        elif args == "?1049" and final in "hl":
-            self.transitions.append("enter" if final == "h" else "leave")
-            self.clear()
-        elif not re.fullmatch(r"[\d;]*", args):
-            return
-        else:
-            values = [int(value or 0) for value in args.split(";")]
-            count = max(values[0], 1)
-            if final == "H":
-                column = values[1] if len(values) > 1 else 1
-                self.row = min(count, ROWS) - 1
-                self.col = min(max(column, 1), COLS) - 1
-            elif final == "A":
-                self.row = max(self.row - count, 0)
-            elif final in "BE":
-                self.row = min(self.row + count, ROWS - 1)
-                if final == "E":
-                    self.col = 0
-            elif final == "C":
-                self.col = min(self.col + count, COLS - 1)
-            elif final == "D":
-                self.col = max(self.col - count, 0)
-            elif final == "G":
-                self.col = min(count, COLS) - 1
-            elif final in "JK":
-                self.erase(values[0], whole_screen=final == "J")
-
-    def style(self, codes):
-        while codes:
-            code = codes.pop(0)
-            if code in (0, 49):
-                self.bg = None
-            elif code in (38, 48) and codes:
-                size = 3 if codes.pop(0) == 2 else 1
-                color, codes = tuple(codes[:size]), codes[size:]
-                if code == 48:
-                    self.bg = color
-
-    def erase(self, mode, whole_screen):
-        for row in range(ROWS) if whole_screen else [self.row]:
-            for col in range(COLS):
-                here, cursor = (row, col), (self.row, self.col)
-                if mode >= 2 or (here >= cursor if mode == 0 else here <= cursor):
-                    self.cells[row][col] = (" ", self.bg)
-
-    def text(self):
-        return "\n".join("".join(char for char, _ in row).rstrip() for row in self.cells)
-
-    def app(self):
-        """Return (label, count, pid, background) once the app's line is complete."""
-        for row in self.cells:
-            line = "".join(char for char, _ in row)
-            if found := re.search(r"(\w+) count=(\d+) pid=(\d+)\.", line):
-                return found[1], int(found[2]), int(found[3]), row[found.start()][1]
-        return None
-
-
-def controlling_tty():
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-
-
-def session_of(pid):
-    try:
-        return os.getsid(pid)
-    except ProcessLookupError:
-        return None
-
-
-class Dev:
-    def __init__(self, lipan, app, env, errors, interactive=False, args=(), command="dev"):
-        self.screen = Screen()
-        self.output = bytearray()
-        self.errors = errors
-        self.pids = set()
-        self.master, self.slave = pty.openpty()
-        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-        self.modes = termios.tcgetattr(self.slave)
-        with errors.open("wb") as stderr:
-            self.process = subprocess.Popen(
-                [lipan, command, *args], cwd=app, env=env,
-                stdin=self.slave, stdout=self.slave, stderr=self.slave if interactive else stderr,
-                start_new_session=True, preexec_fn=controlling_tty,
-            )
-
-    def read(self):
-        if select.select([self.master], [], [], 0.05)[0]:
-            data = os.read(self.master, 65536)
-            self.output.extend(data)
-            self.screen.feed(data)
-            if app := self.screen.app():
-                self.pids.add(app[2])
-
-    def log(self):
-        output = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", self.output)
-        return (output + self.errors.read_bytes()).decode(errors="replace")
-
-    def fail(self, reason):
-        raise AssertionError(
-            f"{reason}\n--- screen ---\n{self.screen.text().rstrip()}"
-            f"\n--- stderr ---\n{self.errors.read_text(errors='replace')[-4000:]}"
-        )
-
-    def wait(self, what, ready, timeout=UI_TIMEOUT):
-        deadline = time.monotonic() + timeout
-        while not ready():
-            if self.process.poll() is not None:
-                self.fail(f"lipan dev exited with {self.process.returncode}, expected {what}")
-            if time.monotonic() > deadline:
-                self.fail(f"timed out waiting for {what}")
-            self.read()
-
-    def expect(self, label, count, color, pid):
-        self.wait(
-            f"{label} count={count} on {color} from pid {pid}",
-            lambda: self.screen.app() == (label, count, pid, color),
-        )
-
-    def started(self, label, count, color, replaces=None):
-        """Wait for a build and a new process, then check its state promptly."""
-        def ready():
-            app = self.screen.app()
-            return app is not None and app[0] == label and app[2] != replaces
-
-        self.wait(f"a new process showing {label}", ready, BUILD_TIMEOUT)
-        pid = self.screen.app()[2]
-        self.expect(label, count, color, pid)
-        if self.screen.transitions != ["enter"]:
-            self.fail(f"alternate screen switched during reload: {self.screen.transitions}")
-        return pid
-
-    def press(self, key):
-        os.write(self.master, key)
-
-    def expect_exit(self, success, timeout=UI_TIMEOUT, screens=1):
-        deadline = time.monotonic() + timeout
-        while self.process.poll() is None:
-            if time.monotonic() > deadline:
-                self.fail("lipan dev did not exit after the app quit")
-            self.read()
-        # A fast exit can leave the final terminal commands queued on the PTY.
-        while select.select([self.master], [], [], 0)[0]:
-            self.read()
-        if (self.process.returncode == 0) != success:
-            self.fail(f"lipan dev exited with {self.process.returncode}")
-        if self.screen.transitions != ["enter", "leave"] * screens:
-            self.fail(f"unexpected alternate screen transitions: {self.screen.transitions}")
-        assert termios.tcgetattr(self.slave) == self.modes, "TTY modes were not restored"
-        leaked = [pid for pid in self.pids if session_of(pid) == self.process.pid]
-        assert not leaked, f"app processes outlived lipan dev: {leaked}"
-
-    def close(self):
-        # Match on the private session so a recycled PID is never signalled.
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            if self.process.poll() is None:
-                os.killpg(self.process.pid, sig)
-                try:
-                    self.process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
-        for pid in self.pids:
-            if session_of(pid) == self.process.pid:
-                os.kill(pid, signal.SIGKILL)
-        os.close(self.slave)
-        os.close(self.master)
-
 
 def smoke(lipan, app, env, private):
     main = app / "src/main.rs"
@@ -358,7 +48,7 @@ def smoke(lipan, app, env, private):
         for old, new in changes:
             assert source.count(old) == 1, old
             source = source.replace(old, new)
-        main.write_text(source)
+        common.save(main, source)
 
     asset, flag = private / "theme.txt", private / "broken"
     asset.write_text("day mode")
@@ -369,7 +59,7 @@ def smoke(lipan, app, env, private):
     def launch(interactive=False):
         args = ["--events-jsonl", events, "--watch", asset, "--explain-restore",
                 "--", asset, flag]
-        return Dev(lipan, app, env, private / "stderr", interactive, args)
+        return Dev(lipan, app, env, private / "stderr.log", interactive, args)
 
     def records():
         # A writer may still be appending the last line.
@@ -382,7 +72,6 @@ def smoke(lipan, app, env, private):
         if event != "recovered":
             assert records()[-1]["event"] == event
         # The listener must already be reachable on receipt of the ready event.
-        import socket
         with socket.socket(socket.AF_UNIX) as sock:
             sock.settimeout(5)
             sock.connect(str(control))
@@ -408,18 +97,22 @@ def smoke(lipan, app, env, private):
         dev.press(b"a")
         dev.expect("alpha", 2, dark, first)
         dev.wait("the original footer", lambda: "old footer" in dev.screen.text())
-        edit(('"obsolete"', '"intermediate"'))
-        edit(('"intermediate"', '"beta"'))
+        # However far apart, all saves during one build make one more build.
+        names = ["obsolete", "one", "two", "three", "four", "beta"]
+        for old, new in zip(names, names[1:]):
+            edit((f'"{old}"', f'"{new}"'))
+        common.save(asset, "dusk mode")
         hold.unlink()
         second = dev.started("beta", 2, green, replaces=first)
         ready(second)
         assert dev.output.count(b"\x1b[c") == 1, "repeated a silent startup probe"
         rows = records()
         assert rows[-1]["restore"]["restored"] == 1
-        assert rows[-1]["attempt"] == 3
-        assert [row["event"] for row in rows if row["attempt"] == 2] == [
-            "build_started", "superseded"
-        ]
+        assert rows[-1]["attempt"] == 3, rows
+        outdated = [row["event"] for row in rows if row["attempt"] == 2]
+        assert outdated == ["build_started", "superseded"], rows
+        final = next(row for row in rows if row["attempt"] == 3)
+        assert set(final["paths"]) == {str(main), str(asset)}, final
         dev.wait("the old footer to clear", lambda: "old footer" not in dev.screen.text())
         print("ok: style and content reloaded in the background with state", flush=True)
 
@@ -459,9 +152,7 @@ def smoke(lipan, app, env, private):
         print("ok: logic reloaded with state after the failure", flush=True)
 
         ready(third)
-        tmp = private / "temp"
-        tmp.write_text("night mode")
-        tmp.replace(asset)
+        common.save(asset, "night mode")
         fourth = dev.started("gamma", 13, green, replaces=third)
         ready(fourth)
         dev.wait("changed theme", lambda: "night mode" in dev.screen.text())
@@ -506,10 +197,11 @@ def smoke(lipan, app, env, private):
         dev.expect("delta", 10, green, original)
         good = main.read_text()
         broken = 'fn main() { eprintln!("early exit"); std::process::exit(42); }\n'
-        main.write_text(broken)
+        common.save(main, broken)
         restored = dev.started("delta", 10, green, replaces=original)
         ready(restored, "recovered")
         assert records()[-1]["restore"]["restored"] == 1
+        # In place, as some editors save. A build of a half-written file may fail first.
         main.write_text(good.replace('"delta"', '"fixed"'))
         fixed = dev.started("fixed", 10, green, replaces=restored)
         ready(fixed)
@@ -519,7 +211,7 @@ def smoke(lipan, app, env, private):
 
         # Exit while the new runner owns raw mode, bypassing TerminalGuard.
         # Recovery must reset the console before starting the good app again.
-        main.write_text(good.replace("    fn view(", """
+        common.save(main, good.replace("    fn view(", """
     fn init(&mut self, _: &mut Context<Self>) -> Update {
         std::process::exit(44);
     }
@@ -533,7 +225,7 @@ def smoke(lipan, app, env, private):
         dev.press(b"a")
         dev.expect("fixed", 20, green, recovered)
         flag.touch()
-        main.write_text(broken)
+        common.save(main, broken)
         dev.expect_exit(success=False, timeout=BUILD_TIMEOUT, screens=2)
         primary = dev.output.rsplit(b"\x1b[?1049l", 1)[-1]
         assert b"early exit" in primary and b"fallback blocked" in primary, primary
@@ -546,55 +238,15 @@ def smoke(lipan, app, env, private):
         dev.close()
 
 
-def private_env(home):
-    """Keep the toolchain, but hide user config, live sessions and capture hooks."""
-    env = {
-        name: value for name, value in os.environ.items()
-        if not name.startswith(("TUI_LIPAN_", "LIPAN_", "ROZI"))
-        and name not in ("NO_COLOR", "TMUX", "STY", "TERM_PROGRAM", "DISPLAY", "WAYLAND_DISPLAY")
-    }
-    # Reuse compiled dependencies between runs, as tests/AGENTS.md asks.
-    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
-    return env | {
-        "HOME": str(home),
-        "XDG_CONFIG_HOME": str(home),
-        "XDG_CACHE_HOME": str(home),
-        "XDG_STATE_HOME": str(home),
-        "XDG_DATA_HOME": str(home),
-        "XDG_RUNTIME_DIR": str(home),
-        "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
-        "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
-        "CARGO_TARGET_DIR": str(target / "dev-reload-smoke"),
-        "TERM": "xterm-256color",
-        "COLORTERM": "truecolor",
-    }
-
-
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(f"usage: {sys.argv[0]} <path to lipan>")
-    lipan = Path(sys.argv[1]).resolve(strict=True)
-    # Unwind through the cleanup below when a CI job or `timeout` stops the script.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    # The space checks that no path goes through a shell or is split on whitespace.
-    with tempfile.TemporaryDirectory(prefix="lipan dev ") as directory:
-        private = Path(directory).resolve()
-        app, home = private / "app", private / "home"
-        (app / "src").mkdir(parents=True)
-        home.mkdir(mode=0o700)
-        (app / "Cargo.toml").write_text(MANIFEST)
+def check(lipan, private):
+    env = common.private_env(private / "home")
+    with common.throwaway_app(private / "app", PACKAGE, common.COUNTER_RS, env) as app:
         gate = json.dumps(str(private), ensure_ascii=False)
         (app / "build.rs").write_text(BUILD_RS.replace("GATE", gate))
-        (app / "src/main.rs").write_text(MAIN_RS)
-        env = private_env(home)
         # Compile dependencies with visible progress before taking over the PTY.
         subprocess.run(["cargo", "build"], cwd=app, env=env, check=True)
-        try:
-            smoke(lipan, app, env, private)
-        finally:
-            subprocess.run(["cargo", "clean", "--quiet", "-p", PACKAGE], cwd=app, env=env)
-    print("dev reload smoke passed")
+        smoke(lipan, app, env, private)
 
 
 if __name__ == "__main__":
-    main()
+    common.main(check)

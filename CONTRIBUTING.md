@@ -13,6 +13,8 @@ Before opening a PR:
 - [ ] `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps` passes
       (catches broken intra-doc links, which the other lints do not)
 - [ ] `cargo test --workspace --all-features` passes
+- [ ] `./scripts/check-cli` passes if you changed `lipan-cli`, its starter or the agent guides
+      (see [Agent workflow](#agent-workflow))
 - [ ] The PR summary calls out user-visible and breaking changes with migration steps
 - [ ] Docs in `docs/` are updated if the behavior or API surface changed
 - [ ] If you added a new widget, all checklist steps in
@@ -29,8 +31,29 @@ automatically - keep its checklist.
 For prose and docs site changes, CI runs `./scripts/check-format --docs-only`
 and skips the Rust jobs. The docs site build, DCO and PR description checks
 keep their usual triggers. [Path selection](scripts/ci_scope.py) keeps full
-CI for Markdown used by Rust, including widget guides and crate READMEs.
+CI for Markdown used by Rust or by the [agent workflow](#agent-workflow), including widget
+guides and crate READMEs.
 Mixed changes, pushes to `main` and manual CI runs also get the full suite.
+
+## Agent workflow
+
+Coding agents follow [the agent guide](docs/agents.md) and
+[the starter checks](docs/agent-checks.md) literally, so CI does too. On Linux, run
+the same job locally with
+
+```bash
+./scripts/check-cli
+```
+
+It builds `lipan` and takes a few minutes the first time. `./scripts/check-cli debug`
+runs only `scripts/check-debug.py`. The scripts use private directories and share
+[cli_smoke.py](scripts/cli_smoke.py). The full run is only checked on Linux. Some
+process checks read `/proc`, so do not expect it to pass on macOS.
+
+`check-agent-workflow.py` creates an app with `lipan new --agent` and runs the
+`sh` blocks of both pages word for word. It rejects blocks in other shells or
+without a language. When you add a block or change what a command prints, update
+what the script expects in the same commit.
 
 ## Visual baselines
 

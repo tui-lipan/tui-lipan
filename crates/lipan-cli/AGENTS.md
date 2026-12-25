@@ -26,9 +26,9 @@
 Run `cargo test -p lipan-cli` for destination safety, playground interactions
 and the [starter](src/starter.rs) against the workspace framework.
 
-When changing the starter or its dependency, run `cargo build -p lipan-cli`.
-In a temporary directory outside the workspace, run `lipan new counter` and
-`lipan new --agent agent-counter`. Run `lipan check` and `cargo test` in both apps.
-On Unix also run `lipan verify --scenario scenarios/add.yaml --json` in
-`agent-counter`. This checks the [quick start](../../docs/quick-start.md#try-the-cli)
-against the published dependency and keeps Cargo from editing this workspace.
+When changing the starter, its dependency or the agent guides, run
+`./scripts/check-cli agent-workflow` on Linux. It creates an app with `lipan new --agent`
+outside the workspace and follows [the starter checks](../../docs/agent-checks.md) against
+this checkout. Before a release, also run `lipan new counter` and `lipan check` in a
+temporary directory to check the [quick start](../../docs/quick-start.md#try-the-cli)
+against the published dependency.

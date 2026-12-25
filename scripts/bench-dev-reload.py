@@ -2,7 +2,6 @@
 """Measure lipan dev saves through a complete replacement frame on a private Unix PTY."""
 
 import argparse
-import importlib
 import json
 import math
 from pathlib import Path
@@ -13,7 +12,8 @@ import sys
 import tempfile
 import time
 
-smoke = importlib.import_module("check-dev-reload")
+import cli_smoke as smoke
+
 DRAFT = "sample"
 PACKAGE = "lipan-reload-bench"
 
@@ -62,7 +62,7 @@ def run(lipan, samples, private, env, app, reply):
     main.write_text(source)
     events = private / "events.jsonl"
     launch = time.monotonic()
-    dev = smoke.Dev(lipan, app, env, private / "stderr", args=["--events-jsonl", events])
+    dev = smoke.Dev(lipan, app, env, private / "stderr.log", args=["--events-jsonl", events])
     origin = time.monotonic()
     try:
         dev.screen = Screen(dev.press if reply else None)
@@ -119,22 +119,19 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     with tempfile.TemporaryDirectory(prefix="lipan-bench-") as directory:
         private = Path(directory).resolve()
-        home, app = private / "home", private / "app"
-        home.mkdir(mode=0o700)
-        (app / "src").mkdir(parents=True)
-        manifest = smoke.MANIFEST.replace(smoke.PACKAGE, PACKAGE)
-        (app / "Cargo.toml").write_text(manifest + 'serde_json = "1"\n')
-        env = smoke.private_env(home)
-        target = Path(env["CARGO_TARGET_DIR"]).with_name(PACKAGE)
+        env = smoke.private_env(private / "home")
+        # Measure the profile and incremental state of an ordinary project.
+        del env["CARGO_PROFILE_DEV_DEBUG"]
+        target = Path(env["CARGO_TARGET_DIR"]) / PACKAGE
         env["CARGO_TARGET_DIR"] = str(target)
         print("PTY: " + ("DA1 replies" if args.reply else "silent"))
         print(f"profile: dev, viewport: {smoke.COLS}x{smoke.ROWS}, target: {target}", flush=True)
         for tool in ("rustc", "cargo"):
             subprocess.run([tool, "--version"], env=env, check=True)
-        try:
+        with smoke.throwaway_app(private / "app", PACKAGE, "", env) as app:
+            with (app / "Cargo.toml").open("a") as manifest:
+                manifest.write('serde_json = "1"\n')
             run(lipan, args.samples, private, env, app, args.reply)
-        finally:
-            subprocess.run(["cargo", "clean", "--quiet", "-p", PACKAGE], cwd=app, env=env)
 
 
 if __name__ == "__main__":

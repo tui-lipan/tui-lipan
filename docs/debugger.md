@@ -172,5 +172,5 @@ Copy the images of a failed screenshot step before you quit.
   visible, so keep private data out of them.
 - `log` and `png` are not redacted. They hold whatever the app prints or draws.
 
-To check the whole flow on Unix, run
-`python3 -B scripts/check-debug.py target/debug/lipan` after building the CLI.
+To check the whole flow, run `./scripts/check-cli debug` in the framework
+checkout on Linux. It reads `/proc`, so it does not work on macOS.

@@ -5,11 +5,18 @@ import subprocess
 
 
 def documentation(path: str) -> bool:
-    # Rust includes these pages in the CLI, benchmarks, or contract tests.
+    # Rust includes these pages in the CLI, benchmarks, or contract tests, and
+    # check-agent-workflow.py runs or checks the commands in the CLI guides.
     if path.startswith("docs/widgets/") or path in {
+        "docs/agent-checks.md",
+        "docs/agents.md",
+        "docs/automation.md",
+        "docs/debugger.md",
+        "docs/diagnose.md",
         "docs/keybindings.md",
         "docs/macros.md",
         "docs/perf.md",
+        "docs/semantic-diff.md",
         "docs/text-editing.md",
     }:
         return False

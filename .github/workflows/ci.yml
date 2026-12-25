@@ -201,6 +201,29 @@ jobs:
       - name: Run example tests
         run: cargo test --examples --all-features
 
+  # Follows the agent guides in a generated app and drives the CLI from outside: over pipes, on a
+  # private PTY and through rebuilds. The runner prints a time per script and keeps going after a
+  # failure, so one log has every failure.
+  agent-workflow:
+    needs: changes
+    if: *run_rust
+    name: Agent workflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run the documented workflow and the CLI smokes
+        run: ./scripts/check-cli
+
   # Exact counts against a committed baseline, so runner speed cannot fail it. Elapsed time is
   # compared on demand instead. See docs/perf.md#regression-gate.
   performance:
