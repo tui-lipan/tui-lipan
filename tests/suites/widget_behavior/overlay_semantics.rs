@@ -1,7 +1,7 @@
 use tui_lipan::prelude::*;
 use tui_lipan::{
-    AutomationOptions, AutomationSession, AutomationStep, ItemDescription, OverlayScope, Selector,
-    SemanticNode, SemanticRole,
+    AutomationOptions, AutomationSession, AutomationStep, FrameLabel, ItemDescription,
+    OverlayScope, Selector, SemanticNode, SemanticRole,
 };
 
 struct Toolbar;
@@ -209,6 +209,31 @@ fn only_a_control_that_opens_the_popup_reports_expanded() {
     assert_eq!(only(SemanticRole::List, list).expanded, None);
     let button = menu(Button::new("Options").disabled(true).into());
     assert_eq!(only(SemanticRole::Button, button).expanded, Some(false));
+}
+
+#[test]
+fn a_clickable_area_that_opens_a_popover_reports_expanded_on_itself() {
+    let click = || Callback::new(|_| ());
+    let title = FrameLabel::new("Menu").on_click(Callback::new(|_| ()));
+    let frame = Frame::new().title(title).child(Text::new("Body"));
+    let region = MouseRegion::new()
+        .on_click(click())
+        .child(Text::new("Body"));
+    let drag = MouseRegion::new()
+        .on_drag(Callback::new(|_| ()))
+        .child(Text::new("Body"));
+    for (what, trigger, expanded) in [
+        ("clickable title", Element::from(frame), Some(false)),
+        ("clickable region", region.into(), Some(false)),
+        ("drag handle", drag.into(), None),
+    ] {
+        let popover = Popover::new()
+            .trigger(trigger.automation_id("trigger"))
+            .content(Text::new("Options"))
+            .open(false);
+        let app = session(tui_lipan::Mockup::new(move || popover.clone().into()));
+        assert_eq!(node(&app, "trigger").expanded, expanded, "{what}");
+    }
 }
 
 struct Palettes {

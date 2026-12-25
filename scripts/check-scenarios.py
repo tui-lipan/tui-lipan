@@ -44,11 +44,9 @@ def failures(lipan, app, env, home):
     shown = fail("password", password, text=True)
     assert "#password is text-box" in shown and "Reproduce" in shown, shown
 
-    failure = fail("covered", [
-        {"act": "click:#help"}, {"act": "click:#user"},
-        {"expect": {"id": "user", "focused": True}},
-    ])
-    assert failure["step"] == 3 and "code" not in failure, failure
+    failure = fail("covered", [{"act": "click:#help"}, {"act": "click:#user"}])
+    assert failure["step"] == 2 and failure["code"] == "NOT_ACTIONABLE", failure
+    assert failure["targets"][0]["nodes"][0]["covered"] is True, failure
     assert failure["targets"][0]["devtools"]["covered_by"] == "Modal", failure
     failure = fail("missing", [{"act": "focus:#user; click:#hlep"}])
     assert failure["code"] == "NO_MATCH", failure

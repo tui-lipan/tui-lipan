@@ -215,6 +215,9 @@ fn summary(node: &Value) -> String {
     } else if node["clipped_bounds"] != node["bounds"] {
         let _ = write!(out, "  clipped to {}", rect(&node["clipped_bounds"]));
     }
+    if node["covered"] == true {
+        out.push_str("  covered");
+    }
     out
 }
 

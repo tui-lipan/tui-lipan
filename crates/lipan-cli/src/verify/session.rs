@@ -387,7 +387,10 @@ fn read_reply(mut socket: impl BufRead, id: &str) -> Result<Vec<u8>, ReplyError>
     let (code, message) = match code {
         "NO_MATCH" => ("NO_MATCH", "no widget matches the selector"),
         "AMBIGUOUS_MATCH" => ("AMBIGUOUS_MATCH", "multiple widgets match the selector"),
-        "NOT_ACTIONABLE" => ("NOT_ACTIONABLE", "target does not support this action"),
+        "NOT_ACTIONABLE" => (
+            "NOT_ACTIONABLE",
+            "target cannot do this now; see its enabled, actions and covered",
+        ),
         "NOT_IN_VIEW" => ("NOT_IN_VIEW", "target is outside the viewport"),
         "DEADLINE_EXCEEDED" => ("DEADLINE_EXCEEDED", "action or wait timed out"),
         "SNAPSHOT_ERROR" if duplicate_id.is_some() => {

@@ -11,7 +11,6 @@ use crate::core::event::KeyMods;
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree};
 use crate::style::{Rect, ScrollbarVariant};
 use crate::widgets::table::table_header_reserved_height;
-use unicode_width::UnicodeWidthStr;
 
 #[cfg(feature = "diff-view")]
 fn diff_context_separator_click_from_source_line(
@@ -849,7 +848,7 @@ pub(crate) fn gather_hit_actions(
         _ => None,
     };
 
-    let border_tabs_change = gather_border_tabs_change(tree, node, x_i16, y_i16);
+    let border_tabs_change = gather_border_tabs_change(node, x_i16, y_i16);
     let frame_label_click = match &node.kind {
         NodeKind::Frame(props) => {
             crate::widgets::internal::frame_label_click_at(props, node.rect, x_i16, y_i16)
@@ -956,69 +955,28 @@ pub(crate) fn gather_hit_actions(
     }
 }
 
-pub(crate) fn gather_border_tabs_change(
-    _tree: &NodeTree,
-    node: &Node,
-    x: i16,
-    y: i16,
-) -> Option<TabsChange> {
+/// The tab a `VStack` or `Frame` draws in its border at `(x, y)`.
+pub(crate) fn border_tab_at(node: &Node, x: i16, y: i16) -> Option<usize> {
     match &node.kind {
-        NodeKind::VStack(node_stack) => node_stack.on_tab_change.clone().and_then(|cb| {
-            if !node_stack.props.border || node_stack.tab_titles.is_empty() {
-                return None;
-            }
-
-            let title_w = node.rect.w.saturating_sub(2);
-            if title_w == 0 {
-                return None;
-            }
-
-            let title_rect = Rect {
-                x: node.rect.x.saturating_add(1),
-                y: node.rect.y,
-                w: title_w,
-                h: 1,
-            };
-
-            if !title_rect.contains(x, y) {
-                return None;
-            }
-
-            let len = node_stack.tab_titles.len();
-            let active = node_stack.active_tab.min(len.saturating_sub(1));
-
-            let mut col = (x as i32).saturating_sub(title_rect.x as i32) as usize;
-            if let Some(prefix) = &node_stack.title_prefix {
-                let prefix_w = UnicodeWidthStr::width(prefix.as_ref());
-                // Subtract prefix and the separator frame character (1 char).
-                col = col.saturating_sub(prefix_w).saturating_sub(1);
-            }
-
-            let idx = crate::widgets::VStack::border_index_at_col(
-                &node_stack.tab_titles,
-                active,
-                node_stack.tab_variant,
-                col,
-            )?;
-            Some(TabsChange {
-                cb,
-                next: idx,
-                selected: Some(active),
-            })
-        }),
-        NodeKind::Frame(props) => props.on_tab_change.clone().and_then(|cb| {
-            let idx = crate::widgets::internal::frame_border_tab_at(props, node.rect, x, y)?;
-            let active = props
-                .active_tab
-                .min(props.tab_titles.len().saturating_sub(1));
-            Some(TabsChange {
-                cb,
-                next: idx,
-                selected: Some(active),
-            })
-        }),
+        NodeKind::VStack(stack) => stack.border_tab_at(node.rect, x, y),
+        NodeKind::Frame(frame) => {
+            crate::widgets::internal::frame_border_tab_at(frame, node.rect, x, y)
+        }
         _ => None,
     }
+}
+
+pub(crate) fn gather_border_tabs_change(node: &Node, x: i16, y: i16) -> Option<TabsChange> {
+    let (on_tab_change, tab_titles, active_tab) = match &node.kind {
+        NodeKind::VStack(stack) => (&stack.on_tab_change, &stack.tab_titles, stack.active_tab),
+        NodeKind::Frame(frame) => (&frame.on_tab_change, &frame.tab_titles, frame.active_tab),
+        _ => return None,
+    };
+    Some(TabsChange {
+        cb: on_tab_change.clone()?,
+        next: border_tab_at(node, x, y)?,
+        selected: Some(active_tab.min(tab_titles.len().saturating_sub(1))),
+    })
 }
 
 pub(crate) fn gather_text_area_change(
@@ -1216,7 +1174,7 @@ mod tests {
             None,
         );
 
-        let change = super::gather_border_tabs_change(&tree, tree.node(tree.root), 6, 0)
+        let change = super::gather_border_tabs_change(tree.node(tree.root), 6, 0)
             .expect("clicking the first rendered tab should gather a tab change");
         assert_eq!(change.next, 0);
     }
@@ -1247,11 +1205,11 @@ mod tests {
 
         let node = tree.node(tree.root);
         // Bottom border of a 5-row frame.
-        let change = super::gather_border_tabs_change(&tree, node, 2, 4)
+        let change = super::gather_border_tabs_change(node, 2, 4)
             .expect("clicking the footer tab strip should gather a tab change");
         assert_eq!(change.next, 0);
         // The top border carries no tabs now, so a click there is inert.
-        assert!(super::gather_border_tabs_change(&tree, node, 2, 0).is_none());
+        assert!(super::gather_border_tabs_change(node, 2, 0).is_none());
     }
 
     #[test]

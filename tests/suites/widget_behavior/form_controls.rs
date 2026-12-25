@@ -626,6 +626,10 @@ fn a_field_group_has_the_label_unless_one_control_takes_it() {
     let field = |control: Element| Element::from(Field::new("Label").child(control));
     let named = Element::from(town()).semantic_name("Town");
     let combo = ComboBox::new().choices([Choice::new("a", "Paris")]);
+    let drop = || DropTarget::new().on_drop(Callback::new(|_| ()));
+    let clickable = MouseRegion::new()
+        .on_click(Callback::new(|_| ()))
+        .child(Button::new("Open"));
     for (field, name) in [
         (field(Input::new("a").into()), None),
         (field(town().into()), None),
@@ -638,6 +642,10 @@ fn a_field_group_has_the_label_unless_one_control_takes_it() {
         (field(Memo::new(1).build(town)), None),
         (field(component(|| Input::new("a").into())), None),
         (field(town().into()).semantic_name("Trip"), Some("Trip")),
+        // The area a pointer acts on has the label, and only there.
+        (field(drop().child(Text::new("here")).into()), None),
+        (field(drop().child(Input::new("a")).into()), None),
+        (field(clickable.into()), None),
         // The control goes by another name.
         (field(named.clone()), Some("Label")),
         (
@@ -661,8 +669,19 @@ fn a_field_group_has_the_label_unless_one_control_takes_it() {
         .unwrap();
         let group = app.discover(&Selector::id("field"));
         assert_eq!(group[0].role, SemanticRole::Group);
-        assert_eq!(group[0].name.as_deref(), name, "{group:?}");
-        // The label is never lost.
+        assert_eq!(
+            group[0].name.as_deref(),
+            name,
+            "{:#?}",
+            app.snapshot().semantics
+        );
+        // The label is never lost, nor said twice.
+        if name.is_none() {
+            let nodes = app.snapshot().semantics.nodes();
+            let labelled = nodes.filter(|node| node.name.as_deref() == Some("Label"));
+            let own = labelled.filter(|node| node.role != SemanticRole::Text);
+            assert!(own.count() <= 1);
+        }
         let label = Selector::text_contains("Label");
         assert!(name == Some("Trip") || app.discover(&label).len() > 1);
     }

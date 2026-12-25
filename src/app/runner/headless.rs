@@ -84,6 +84,15 @@ impl<C: Component> crate::session::OperationHost for HeadlessActionHost<'_, C> {
         self.runner.core.semantic_tree(self.runner.focus.focused)
     }
 
+    fn is_reached_by(
+        &self,
+        node: &crate::automation::SemanticNode,
+        pointer: crate::core::node::PointerUse,
+        cell: (i16, i16),
+    ) -> bool {
+        self.runner.is_reached_by(node, pointer, cell)
+    }
+
     fn current_pointer(&self) -> Option<(u16, u16)> {
         self.runner.mouse.last_mouse.get()
     }
@@ -117,7 +126,7 @@ impl<C: Component> crate::session::OperationHost for HeadlessActionHost<'_, C> {
     }
 
     fn focus_node(&mut self, node: NodeId) -> Result<bool> {
-        if !self.runner.core.tree.node(node).is_focusable() {
+        if !self.runner.core.tree.can_take_focus(node) {
             return Ok(false);
         }
         self.runner.move_focus(node);

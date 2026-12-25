@@ -8,7 +8,7 @@ use crate::Result;
 use crate::automation::{SemanticAction, SemanticNode, SemanticRole, SemanticTree, click_point};
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton};
-use crate::core::node::{NodeId, NodeKind};
+use crate::core::node::{NodeId, NodeKind, OverlayClick, PointerUse};
 use crate::host::{
     HostPointer, HostPointerKind, HostSemanticAction, HostSemanticActionKind,
     SemanticScrollDirection,
@@ -34,8 +34,7 @@ impl<C: Component> AppRunner<C> {
         match action.kind {
             HostSemanticActionKind::Focus => {
                 if let Some(runtime_id) = node.runtime_node
-                    && self.core.tree.is_valid(runtime_id)
-                    && self.core.tree.node(runtime_id).is_focusable()
+                    && self.core.tree.can_take_focus(runtime_id)
                 {
                     self.focus_semantic_node(runtime_id, dirty);
                 }
@@ -123,6 +122,7 @@ impl<C: Component> AppRunner<C> {
         dirty: &mut DirtyTracker,
     ) -> Result<()> {
         if node.in_view
+            && !node.covered
             && let (Ok(col), Ok(row)) = {
                 let (x, y) = click_point(node.clipped_bounds);
                 (u16::try_from(x), u16::try_from(y))
@@ -146,8 +146,7 @@ impl<C: Component> AppRunner<C> {
             return Ok(());
         }
         if let Some(runtime_id) = node.runtime_node
-            && self.core.tree.is_valid(runtime_id)
-            && self.core.tree.node(runtime_id).is_focusable()
+            && self.core.tree.can_take_focus(runtime_id)
         {
             self.focus_semantic_node(runtime_id, dirty);
             let code = if node.role == SemanticRole::Checkbox {
@@ -160,7 +159,7 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    /// Do what a click on a row, header or tab does when it is scrolled out of view.
+    /// Do what a click on a row, header or tab does when it is scrolled out of view or covered.
     fn click_hidden_item(
         &mut self,
         tree: &SemanticTree,
@@ -247,10 +246,10 @@ impl<C: Component> AppRunner<C> {
         input: &mut InputQueue<S>,
         dirty: &mut DirtyTracker,
     ) -> Result<()> {
-        if !node.in_view {
+        let (x, y) = click_point(node.clipped_bounds);
+        if !node.in_view || !self.is_reached_by(node, PointerUse::Wheel, (x, y)) {
             return Ok(());
         }
-        let (x, y) = click_point(node.clipped_bounds);
         let (Ok(col), Ok(row)) = (u16::try_from(x), u16::try_from(y)) else {
             return Ok(());
         };
@@ -262,6 +261,41 @@ impl<C: Component> AppRunner<C> {
         };
         self.handle_pointer(HostPointer::new(kind, col, row), input, dirty)?;
         Ok(())
+    }
+
+    /// Whether the event `pointer` sends to `cell` in `node` does what it does there, instead of
+    /// going to something else.
+    pub(crate) fn is_reached_by(
+        &self,
+        node: &SemanticNode,
+        pointer: PointerUse,
+        (x, y): (i16, i16),
+    ) -> bool {
+        let tree = &self.core.tree;
+        let Some(id) = node.pointer_node.filter(|id| tree.is_valid(*id)) else {
+            return true;
+        };
+        let taken = tree.is_pointer_taken_from(id, pointer, x, y);
+        match pointer {
+            PointerUse::Click(button) if button != MouseButton::Left => {
+                // What the click finds can also lie under `node`, which then has no part in it.
+                let lands = || {
+                    let hit = tree.secondary_hit_test(x, y, button, KeyMods::NONE);
+                    hit.is_some_and(|hit| {
+                        tree.is_descendant(id, hit) || tree.is_descendant(hit, id)
+                    })
+                };
+                // A toast is copied before the hit test.
+                let copies = || {
+                    let click = tree.overlay_click_at(button, x, y, KeyMods::NONE);
+                    matches!(click, Some((overlay, OverlayClick::Copy))
+                        if tree.is_descendant(overlay.id, id))
+                };
+                button == MouseButton::Right && node.right_click_closes
+                    || !taken && (lands() || copies())
+            }
+            _ => !taken,
+        }
     }
 
     fn step_semantic_control(

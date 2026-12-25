@@ -158,6 +158,10 @@ fn validate_node<'a>(
             format!("{label}: semantic node {key:?} must be a boolean")
         })?;
     }
+    // Snapshots from 0.60 and earlier have no `covered`.
+    check(obj.get("covered").is_none_or(Value::is_boolean), || {
+        format!("{label}: semantic node \"covered\" must be a boolean")
+    })?;
     for key in ["selected", "expanded"] {
         check(
             matches!(obj.get(key), Some(Value::Null | Value::Bool(_))),

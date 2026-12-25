@@ -16,7 +16,8 @@ pub(crate) use gather::find_mouse_region_modifier_capture;
 #[cfg(feature = "terminal")]
 pub(crate) use gather::{ancestor_mouse_region_captures_mods, mods_contain};
 pub(crate) use gather::{
-    find_ancestor_on_click, gather_hit_actions, gather_text_area_change, resolve_left_click_target,
+    border_tab_at, find_ancestor_on_click, gather_hit_actions, gather_text_area_change,
+    resolve_left_click_target,
 };
 pub(crate) use hover::{
     clear_mouse_hover_state, document_hint_hover_state, emit_mouse_region_hover_changes,

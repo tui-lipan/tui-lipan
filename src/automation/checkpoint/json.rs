@@ -119,6 +119,7 @@ fn node(out: &mut String, node: &SemanticNode, sensitive: bool) {
         rect(o.key("bounds"), node.bounds);
         rect(o.key("clipped_bounds"), node.clipped_bounds);
         o.plain("in_view", Some(node.in_view));
+        o.plain("covered", Some(node.covered));
         o.plain("actionable", Some(node.actionable));
         o.array("actions", &node.actions, |out, action| {
             string(out, &enum_name(action));

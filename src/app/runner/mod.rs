@@ -1516,7 +1516,8 @@ impl<C: Component> AppRunner<C> {
         self.core
             .tree
             .iter()
-            .find(|node| node.automation_id.as_ref() == Some(automation_id))
+            // An exiting widget may share its ID with the one that takes its place.
+            .find(|node| !node.inert && node.automation_id.as_ref() == Some(automation_id))
             .map(|node| node.rect)
     }
 

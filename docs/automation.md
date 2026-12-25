@@ -405,12 +405,13 @@ carries the gutter text painted beside it as `marker`, such as `12 +`.
 A focusable splitter exposes a separator with increment and decrement actions.
 Its focused value announces the active handle and adjacent pane sizes. During
 keyboard pickup the source reports “Picked up” and the selected target reports
-“Insert before” or “Insert after” as a polite live update. Give each wrapper
-an explicit semantic name. Drag payloads stay private. Actionable toast alerts
-expose Click for the lifetime of the action.
+“Insert before” or “Insert after” as a polite live update. Each takes the first
+name in its content for the duration of the drag and skips sensitive content. Set
+`semantic_name` to choose another. Drag payloads stay private. Actionable toast alerts expose Click for
+the lifetime of the action.
 
-Sliders, progress bars and number inputs report a `SemanticRange`. Its `value` is
-`None` while the control is empty, and `min` or `max` is `None` without that limit.
+Sliders, progress bars, number inputs and linked scrollbars report a
+`SemanticRange`. Its `value` is `None` while the control is empty, and `min` or `max` is `None` without that limit.
 A [number input](widgets/input.md#numberinput) is a `SpinButton`, `@spin-button` in
 scripts. Its `value` and `text` follow the draft, while `range.value` is the committed
 number. `Increment` and `Decrement` act like Up and Down: they stop at a limit and
@@ -470,17 +471,23 @@ projection carries them onto the hoisted root and omits the placeholder: a
 invisible `Dialog` beside a `Group` that holds the real thing. A declaration on
 the content itself always wins over the one on the portal.
 
-A tab strip exposes a `TabList` with `Tab` children for documents. A draggable
+A tab strip exposes a `TabList` with `Tab` children for documents. Tabs in a
+`VStack` or `Frame` border are `Tab` nodes in a plain `Group`, so `@tab-list`
+finds only the widget. One that does not fit stays listed without `Click`. A draggable
 action exposes a `Button` with no selection state. Disabled items carry no
 actions even when selected. The strip owns keyboard focus. Accordion headers
 report their effective expansion, and a closing body's retained paint is
-excluded from the semantic tree. Collection `ItemId` values remain separate
+excluded from the semantic tree. So is a control that is playing its exit
+animation. Its automation ID is free for a successor at once. Collection `ItemId` values remain separate
 from automation IDs.
 
 An `Image` uses nonblank alt text as its accessible name unless the app sets
 `semantic_name` explicitly. The source path or bytes are never used as a name.
 A [document preview](widgets/display.md#image-links-and-previews) keeps its
 clickable label in the document text.
+
+A `ManagedTerminal` describes a process that is not running: “Starting”, “Exited
+with code 3” or “Stopped by an error”.
 
 Each semantic node reports:
 
@@ -494,8 +501,15 @@ Each semantic node reports:
   checked state, hierarchy level and live politeness when applicable;
 - layout bounds and effective bounds after ancestor and viewport clipping;
 - `in_view`, which means the clipped bounds have positive area;
-- `actionable`, which means the node is enabled and supports at least one
-  semantic action;
+- `covered`, which means a click at the centre would go to something else. That is
+  a layer drawn over the node, such as a dialog or toast, or an open popover or
+  menu that takes the next click elsewhere, often to close. A node is not covered
+  if the click lands on the control that opened the popover, because that closes it.
+  The popover and what wraps it are such nodes too. If its trigger holds several
+  controls, none of them counts as the one that opened it. `covered` is only worked
+  out for nodes that are enabled, in view and list an action;
+- `actionable`, which means the node is enabled, in view, not covered and lists
+  at least one semantic action;
 - supported semantic actions and child nodes.
 
 For MultiSelect rows, `checked` reports membership and `selected` identifies
@@ -581,7 +595,29 @@ AutomationStep::checkpoint("editor")
 One UI thread performs every operation. A sequence stops at the first error and
 does not roll back successful earlier steps. Composite input preserves terminal
 event order. A click sends move, button down, and button up in that order.
-A click using a selector targets the centre of the node's clipped bounds.
+A click using a selector targets the centre of the node's clipped bounds. If
+something covers that point, the click fails with `NOT_ACTIONABLE` instead of
+pressing what is on top or closing a popup. Each operation follows the routing of
+its own event, so a covered node can still accept another one. A list under a
+`wheel_passthrough` region scrolls, and a control behind an open popover can be
+hovered. A drag fails under a `click_through` region that takes drags, although a
+click passes through it. No action stands for a right or middle click, so these work
+on any enabled node where something in or around it takes them. A right click on a
+copyable toast copies it.
+
+While a toast that takes clicks is drawn over a control's centre, a click on the
+control fails, because it would go to the toast. The control accepts clicks
+again once the toast is gone.
+
+A container, drag handle or document lists `Click` only where a click at its
+centre does something: it lands on a control, a scrollbar, a border tab or a
+clickable label, runs a callback, moves focus, or reaches an `on_click` around it.
+Clicking any other one fails with `NOT_ACTIONABLE`. Earlier versions reported
+success although nothing happened.
+
+`focus:` works like Tab. It reaches a control that is scrolled away, covered or
+has no area. It fails behind an overlay that captures focus.
+
 A node with no click behavior of its own, such as a `DragSource`, `DropTarget`, `PanView`, or
 single-child `Frame`, still supports `Click` when its only child accepts clicks
 and pointer hit-testing routes that exact point into the child, because a real
@@ -590,7 +626,9 @@ click there reaches the child. Overlays, per-cell hit areas such as
 `MouseRegion::capture_click`, and scrollable scrollbars that take the press
 are respected: if the centre falls outside the child's
 accepted area, the wrapper is not clickable, and automation does not search
-for another point. Containers with several children never inherit `Click`.
+for another point. Containers with several children do not inherit `Click`. One with
+a role of its own, such as `Toolbar`, lists it only if its centre lies on its first
+control. `focus:` on such a group moves to that control.
 
 After each operation, the engine drains ready framework effects, command
 messages, component messages, and timers due at the current logical time to a
@@ -704,7 +742,7 @@ has every key, with `null` for what does not apply:
 | `live` | `off`, `polite` or `assertive` |
 | `focused`, `enabled`, `read_only`, `invalid`, `busy`, `modal` | Boolean |
 | `selected`, `expanded`, `checked`, `level` | `checked` is `true`, `false` or `mixed` as a string |
-| `bounds`, `clipped_bounds`, `in_view`, `actionable`, `actions`, `overlay_order` | Layout and interaction |
+| `bounds`, `clipped_bounds`, `in_view`, `covered`, `actionable`, `actions`, `overlay_order` | Layout and interaction |
 | `truncated` | Which of `name`, `description`, `value` and `text` were cut |
 | `children` | Child nodes |
 
@@ -871,7 +909,8 @@ App::new().mcp(policy).mount(component).run()?;
 generation and a flat list of controls. Each grant exposes only its own ID.
 Unlisted IDs, unnamed internal children, announcements and other UI stay
 private. Use `.expose` for read-only access. The caller sees the accessible
-name, role, public value, state and available actions. A masked control or
+name, role, public value, state and available actions. A name that a control takes
+from its content during a keyboard drag is left out. A masked control or
 one marked `.sensitive_value(true)` reports only its ID and `redacted: true`.
 It accepts no actions and its semantic descendants are omitted. A modal keeps
 these protections when it moves into an overlay. A `semantic_hidden()` modal
@@ -892,7 +931,8 @@ the action. The policy grants are cumulative.
 | `focus` | `SemanticAction::Focus` | Move keyboard focus to one of these controls |
 
 Only `focus` moves focus. Text is literal, with line feeds and tabs allowed
-only for TextArea. An action goes directly to the approved control. A wrapper
+only for TextArea. An action goes directly to the approved control, so a toast over
+it or an open popup that only a click would close does not stop it. A wrapper
 cannot delegate its grant to a child. Inspect again to see the result of the
 app's update. A successful dispatch does not guarantee a business operation
 succeeded.
@@ -942,7 +982,7 @@ Automation errors distinguish at least:
 - no match;
 - ambiguous match;
 - duplicate automation ID;
-- target not actionable or not in view;
+- target not actionable, covered or not in view;
 - wait timeout;
 - unsupported operation or artifact format;
 - protocol limit, deadline, or cancellation;

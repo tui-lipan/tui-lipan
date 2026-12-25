@@ -79,6 +79,10 @@ and choosing the body in the next view. The strip alone never swaps children.
 Bind the same action to keys or use `Tabs` for keyboard navigation.
 Use [Frame](#frame) for bottom tabs, grouped labels or decorations.
 
+Scripts and assistive technology see one `Tab` per title in the border of either
+widget. Click a tab with `click:@tab=Logs`. A tab that does not fit
+in the border stays listed but offers no click.
+
 ```rust
 fn panel(active: usize, changed: Callback<TabsEvent>, body: Element) -> VStack {
     VStack::new()
@@ -188,6 +192,9 @@ Each layer can still size its content inside that rectangle.
 Scrollbar zones follow the same layering policy as ordinary pointer targets: an interactive
 upper layer occludes a lower scrollbar, while a paint-only layer lets it through when
 `passthrough` is enabled.
+
+A control under an opaque layer reports `covered` in a semantic snapshot, and a
+scripted click on it is refused instead of landing on the layer.
 
 For decorative overlays, set `ZStack::passthrough(true)` so a non-interactive
 foreground layer does not block the content below it:
@@ -692,7 +699,8 @@ overflows, so it stays aligned with its neighbours. Dragging the thumb, clicking
 scrolling the wheel over it move the view along the scrollbar's axis.
 
 It keeps its place in the layout but paints nothing and lets pointer input through while the view
-is missing, fits, or does not scroll along that axis.
+is missing, fits, or does not scroll along that axis. While it does scroll, its semantic node has a
+`range` from 0 to the last offset, with the first visible row, item or column as the value.
 
 Where several views share a key, the nearest one is used: the search widens one ancestor of the
 scrollbar at a time and takes the shallowest match, so a repeated component can reuse one key.
@@ -756,7 +764,7 @@ to resume manual panning. For controlled views, `PanMetrics::reveal_offset((x, y
 returns the signed target before bounds are applied. [Diagram keyboard navigation](diagrams.md#keyboard-navigation)
 automatically pans only the nearest enclosing view.
 
-**Wheel panning**: the mouse wheel pans vertically and shift+wheel horizontally, each tick moving one `key_step` in that axis, so wheel and keyboard panning share one step size and the horizontal step stays wider for the same reason. With the default `clamp(true)`, a tick that cannot move the viewport is left unhandled and bubbles to an ancestor, so a `PanView` sitting inside a scrolling page releases the wheel once it reaches its edge. An unclamped free canvas has no edge and therefore keeps consuming the wheel, which is what an infinite surface should do; bound it with `.free_pan_margin(...)` if you want it to release. Set `.wheel_to_pan(false)` to opt out entirely. With the default `clamp(true)`, offsets stay within `0..=max` for each axis. Use `.clamp(false)` for free-canvas previews where the child can be pulled past the viewport edges; add `.free_pan_margin(...)` when you want that free movement bounded instead of infinite. The child rect is translated by the negative offset and clipped to the viewport, so child hit-testing stays aligned with visible content.
+**Wheel panning**: the mouse wheel pans vertically and shift+wheel horizontally, each tick moving one `key_step` in that axis, so wheel and keyboard panning share one step size and the horizontal step stays wider for the same reason. With the default `clamp(true)`, a tick that cannot move the viewport is left unhandled and bubbles to an ancestor, so a `PanView` sitting inside a scrolling page releases the wheel once it reaches its edge. Scripts can `scroll` it by ID while the wheel can move it. An unclamped free canvas has no edge and therefore keeps consuming the wheel, which is what an infinite surface should do; bound it with `.free_pan_margin(...)` if you want it to release. Set `.wheel_to_pan(false)` to opt out entirely. With the default `clamp(true)`, offsets stay within `0..=max` for each axis. Use `.clamp(false)` for free-canvas previews where the child can be pulled past the viewport edges; add `.free_pan_margin(...)` when you want that free movement bounded instead of infinite. The child rect is translated by the negative offset and clipped to the viewport, so child hit-testing stays aligned with visible content.
 
 When the `image` feature is enabled, input-driven PanView movement temporarily renders image children as lightweight placeholder frames while movement stabilizes. This mirrors image handling during layout changes and keeps pan interaction responsive for expensive image protocols.
 

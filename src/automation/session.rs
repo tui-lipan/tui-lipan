@@ -344,6 +344,15 @@ impl<C: Component> crate::session::OperationHost for AutomationEngine<C> {
         self.committed.semantics.clone()
     }
 
+    fn is_reached_by(
+        &self,
+        node: &crate::automation::SemanticNode,
+        pointer: crate::core::node::PointerUse,
+        cell: (i16, i16),
+    ) -> bool {
+        self.backend.runner.is_reached_by(node, pointer, cell)
+    }
+
     fn current_pointer(&self) -> Option<(u16, u16)> {
         self.backend.runner.mouse.last_mouse.get()
     }
@@ -361,7 +370,7 @@ impl<C: Component> crate::session::OperationHost for AutomationEngine<C> {
     }
 
     fn focus_node(&mut self, node: crate::core::node::NodeId) -> crate::Result<bool> {
-        if !self.backend.runner.core.tree.node(node).is_focusable() {
+        if !self.backend.runner.core.tree.can_take_focus(node) {
             return Ok(false);
         }
         self.backend.set_focused(node);

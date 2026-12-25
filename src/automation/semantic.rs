@@ -6,8 +6,10 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::OnceLock;
 
 use crate::core::element::FieldParts;
-use crate::core::node::{Node, NodeId, NodeKind, NodeTree, WidgetNode};
+use crate::core::event::{KeyMods, MouseButton};
+use crate::core::node::{Node, NodeId, NodeKind, NodeTree, OverlayClick, WidgetNode};
 use crate::style::Rect;
+use crate::widgets::TabEdge;
 use crate::widgets::internal::TriggerSemantics;
 use crate::widgets::item_ids::{identity_hash, repeated_identities};
 
@@ -404,7 +406,13 @@ pub struct SemanticNode {
     pub clipped_bounds: Rect,
     /// Whether `clipped_bounds` has positive area.
     pub in_view: bool,
-    /// Whether the node is enabled and supports an action target.
+    /// Whether a click at the center of `clipped_bounds` goes to something else: what is drawn
+    /// over the node, or an open popover or menu that a click elsewhere closes. Always `false` for
+    /// a node that lists no actions, is disabled or is out of view, and where the click lands on the
+    /// control that opened the popover, which closes it. The wheel, a hover and a drag can still
+    /// reach a covered node.
+    pub covered: bool,
+    /// Whether the node is enabled, in view, not covered and lists an action.
     pub actionable: bool,
     /// Supported operations.
     pub actions: Vec<SemanticAction>,
@@ -415,7 +423,19 @@ pub struct SemanticNode {
     /// `None` for application content. A higher index is stacked above a lower one, which is how
     /// a point selector picks the topmost node under a cell.
     pub overlay_order: Option<u64>,
+    /// The node that takes the focus and the value, which is a control inside a group or picker
+    /// that stands for it.
     pub(crate) runtime_node: Option<NodeId>,
+    /// The node that `bounds` belong to, which is where the pointer goes.
+    pub(crate) pointer_node: Option<NodeId>,
+    /// The open popover that this control opened.
+    pub(crate) opened: Option<NodeId>,
+    /// Whether a right click closes the popup that a click here opens. For a left click `covered`
+    /// says so.
+    pub(crate) right_click_closes: bool,
+    /// Whether `name` was taken from something inside the node, which has reasons of its own to
+    /// stay private.
+    pub(crate) name_is_borrowed: bool,
 }
 
 impl SemanticNode {
@@ -599,6 +619,19 @@ pub(crate) fn project_table_semantics(
     announcement: Option<&(String, SemanticLive)>,
     windowed: bool,
 ) -> SemanticTree {
+    tree.remembering_children(|| {
+        project_tree(tree, viewport, focused, generation, announcement, windowed)
+    })
+}
+
+fn project_tree(
+    tree: &NodeTree,
+    viewport: Rect,
+    focused: Option<NodeId>,
+    generation: u64,
+    announcement: Option<&(String, SemanticLive)>,
+    windowed: bool,
+) -> SemanticTree {
     let mut seen = HashSet::new();
     let mut used_ids = HashSet::new();
     used_ids.insert(SemanticNodeId::ROOT.raw());
@@ -681,6 +714,9 @@ pub(crate) fn project_table_semantics(
         }
     }
     name_picker_parts(tree, &mut children);
+    let mut openers = Vec::new();
+    find_openers(&children, &mut openers);
+    mark_covered(tree, &openers, &mut children);
     if let Some((message, live)) = announcement {
         let id = synthetic_semantic_id(
             tree.root,
@@ -709,6 +745,7 @@ pub(crate) fn project_table_semantics(
         );
         node.live = *live;
         node.runtime_node = None;
+        node.pointer_node = None;
         children.push(node);
     }
 
@@ -739,13 +776,105 @@ pub(crate) fn project_table_semantics(
             bounds: viewport,
             clipped_bounds: viewport,
             in_view: viewport.w > 0 && viewport.h > 0,
+            covered: false,
             actionable: false,
             actions: Vec::new(),
             children,
             overlay_order: None,
             runtime_node: None,
+            pointer_node: None,
+            opened: None,
+            right_click_closes: false,
+            name_is_borrowed: false,
         },
     }
+}
+
+/// Collect each open popover with the node that opened it.
+fn find_openers(nodes: &[SemanticNode], openers: &mut Vec<(NodeId, NodeId)>) {
+    for node in nodes {
+        openers.extend(node.opened.zip(node.pointer_node));
+        find_openers(&node.children, openers);
+    }
+}
+
+/// Withdraw `actionable` from every node whose click would go to something else.
+fn mark_covered(tree: &NodeTree, openers: &[(NodeId, NodeId)], nodes: &mut [SemanticNode]) {
+    for node in nodes {
+        if node.enabled
+            && node.in_view
+            && let Some(id) = node.pointer_node
+        {
+            let (x, y) = click_point(node.clipped_bounds);
+            let closes = |button| closes_own_popup(tree, openers, id, button, x, y);
+            if node.actionable {
+                node.covered = tree.is_covered_at(id, x, y) && !closes(MouseButton::Left);
+                node.actionable = !node.covered;
+            }
+            node.right_click_closes = closes(MouseButton::Right);
+        }
+        mark_covered(tree, openers, &mut node.children);
+    }
+}
+
+/// Whether a click at `(x, y)` in `id` closes the popup that a click there opens. That is what the
+/// click is for, although the popup consumes it.
+fn closes_own_popup(
+    tree: &NodeTree,
+    openers: &[(NodeId, NodeId)],
+    id: NodeId,
+    button: MouseButton,
+    x: i16,
+    y: i16,
+) -> bool {
+    let Some((overlay, OverlayClick::Dismiss)) = tree.overlay_click_at(button, x, y, KeyMods::NONE)
+    else {
+        return false;
+    };
+    let Some(popover) = tree.node(overlay.id).parent.filter(|id| tree.is_valid(*id)) else {
+        return false;
+    };
+    let NodeKind::Popover(popup) = &tree.node(popover).kind else {
+        return false;
+    };
+    if tree.overlay_consuming_click(id, button, x, y) != Some(overlay.id)
+        || tree.is_drawn_over(id, button, x, y)
+    {
+        return false;
+    }
+    let opener = openers.iter().find(|(opened, _)| *opened == popover);
+    let opener = opener.map(|(_, opener)| *opener);
+    // A clickable region that holds nothing but the popover opens it as well, unless the click
+    // missed the control inside that does.
+    let missed = opener.is_some_and(|opener| !tree.node(opener).rect.contains(x, y));
+    let around = |target| !missed && holds_only(tree, target, popover);
+    if let Some(ClickLanding::Node(target)) = click_landing(tree, id, x, y) {
+        let region = matches!(&tree.node(target).kind, NodeKind::MouseRegion(region) if region_takes_click(region));
+        if opener.is_some_and(|opener| tree.is_descendant(opener, target))
+            || region && around(target)
+        {
+            return true;
+        }
+    }
+    button == MouseButton::Right
+        && tree
+            .context_menu_target(x, y)
+            .is_some_and(|target| tree.is_descendant(*popup.trigger, target) || around(target))
+}
+
+/// Whether `outer` lays out `inner` and nothing beside it.
+fn holds_only(tree: &NodeTree, outer: NodeId, inner: NodeId) -> bool {
+    let mut around = tree.node(inner).parent;
+    while let Some(id) = around.filter(|id| tree.is_valid(*id)) {
+        if tree.node(id).children.len() != 1 {
+            return false;
+        }
+        if id == outer {
+            return true;
+        }
+        around = tree.node(id).parent;
+    }
+    false
 }
 
 /// The empty placeholder left behind when `root` is a portal's hoisted content.
@@ -783,6 +912,7 @@ fn inherit_portal_semantics(node: &mut SemanticNode, root: &Node, placeholder: &
         && let Some(name) = &placeholder.semantic_name
     {
         node.name = Some(name.to_string());
+        node.name_is_borrowed = false;
     }
     if root.automation_id.is_none()
         && let Some(automation_id) = &placeholder.automation_id
@@ -819,7 +949,8 @@ fn project_node(
         return None;
     }
     let node = tree.node(id);
-    if node.semantic_hidden {
+    // An inert subtree takes no more input. It is only finishing its exit animation.
+    if node.semantic_hidden || node.inert {
         return None;
     }
     // Whether this node or anything around it is marked sensitive.
@@ -897,12 +1028,26 @@ fn project_node(
     }
     let role = node.semantic_role.unwrap_or_else(|| role_for_node(node));
     let detail = node.semantic_detail.as_deref();
-    let name = node
+    let own_name = node
         .semantic_name
         .as_ref()
         .or_else(|| detail?.name.as_ref())
         .map(ToString::to_string)
         .or_else(|| name_for_node(node));
+    let borrowed_name = || {
+        let takes_part = match &node.kind {
+            NodeKind::DragSource(source) => source.keyboard_dragging,
+            NodeKind::DropTarget(target) => target.keyboard_insertion.is_some(),
+            _ => false,
+        };
+        // "Picked up" and "Insert before" are read out on their own, so say what of. At rest the
+        // content speaks for itself, and a second node with its name would only make selectors
+        // ambiguous.
+        takes_part.then(|| first_name(&children)).flatten()
+    };
+    let borrowed_name = own_name.is_none().then(borrowed_name).flatten();
+    let name_is_borrowed = borrowed_name.is_some();
+    let name = own_name.or(borrowed_name);
     let description = detail
         .and_then(|detail| detail.description.as_deref())
         .map(str::to_owned)
@@ -915,7 +1060,7 @@ fn project_node(
         (
             value_for_node(node),
             text_for_node(node),
-            range_for_node(node),
+            range_for_node(tree, node),
         )
     };
     let live = node.semantic_live.unwrap_or_else(|| match &node.kind {
@@ -931,9 +1076,21 @@ fn project_node(
     let (derived_selected, derived_expanded, checked) = states_for_node(node);
     let selected = node.semantic_selected.or(derived_selected);
     let expanded = node.semantic_expanded.or(derived_expanded);
-    let runtime_node = resolve_semantic_actions(node, id, expanded, &children, &mut actions);
-    if click_reaches_only_child(tree, id, &actions, clipped_bounds, &children) {
+    let runtime_node = resolve_semantic_actions(
+        tree,
+        node,
+        clipped_bounds,
+        expanded,
+        &children,
+        &mut actions,
+    );
+    if (click_depends_on_point(node) && click_has_effect(tree, id, clipped_bounds))
+        || click_reaches_only_child(tree, id, &actions, clipped_bounds, &children)
+    {
         actions.push(SemanticAction::Click);
+    }
+    if matches!(node.kind, NodeKind::PanView(_)) && wheel_pans(tree, id) {
+        actions.push(SemanticAction::Scroll);
     }
     if role == SemanticRole::ComboBox
         && let NodeKind::Popover(popup) = &node.kind
@@ -946,6 +1103,8 @@ fn project_node(
     let in_view = clipped_bounds.w > 0 && clipped_bounds.h > 0;
     let actionable = enabled && in_view && !actions.is_empty();
 
+    let opened =
+        expanded == Some(true) && matches!(&node.kind, NodeKind::Popover(popup) if popup.open);
     let mut projected = SemanticNode {
         table: match &node.kind {
             NodeKind::Table(t) => Some(Box::new(SemanticTable::for_table(t))),
@@ -974,17 +1133,140 @@ fn project_node(
         bounds: node.rect,
         clipped_bounds,
         in_view,
+        covered: false,
         actionable,
         actions,
         children,
         overlay_order,
         runtime_node,
+        pointer_node: Some(id),
+        opened: opened.then_some(id),
+        right_click_closes: false,
+        name_is_borrowed,
     };
     label_wrapped_control(tree, node, &mut projected);
     if let Some(parts) = detail.and_then(|detail| detail.field) {
         relate_field_parts(tree, node, parts, &mut projected, sensitive);
     }
+    // Added last, so a tab strip never changes how the content around it is named.
+    if let Some((tabs, edge)) = border_tabs(node, clipped_bounds, viewport, overlay_order, used_ids)
+    {
+        let index = match edge {
+            TabEdge::Top => 0,
+            TabEdge::Bottom => projected.children.len(),
+        };
+        projected.children.insert(index, tabs);
+    }
     Some(projected)
+}
+
+/// The first name in reading order, passing over sensitive content. Never a value, which may be
+/// private.
+fn first_name(nodes: &[SemanticNode]) -> Option<String> {
+    nodes
+        .iter()
+        .filter(|node| !is_sensitive(node))
+        .find_map(|node| node.name.clone().or_else(|| first_name(&node.children)))
+}
+
+/// The tab strip a `VStack` or `Frame` draws in its border.
+fn border_tabs(
+    node: &Node,
+    clip: Rect,
+    viewport: Rect,
+    overlay_order: Option<u64>,
+    used_ids: &mut HashSet<u64>,
+) -> Option<(SemanticNode, TabEdge)> {
+    let (strip, tabs, name, titles, active, clickable, edge) = match &node.kind {
+        NodeKind::VStack(stack) => {
+            let (strip, tabs) = stack.border_tabs(node.rect)?;
+            (
+                strip,
+                tabs,
+                stack.title_prefix.as_deref().map(str::trim),
+                &stack.tab_titles,
+                stack.active_tab,
+                stack.on_tab_change.is_some(),
+                TabEdge::Top,
+            )
+        }
+        NodeKind::Frame(frame) => {
+            let (strip, tabs) = crate::widgets::internal::frame_border_tabs(frame, node.rect)?;
+            (
+                strip,
+                tabs,
+                None,
+                &frame.tab_titles,
+                frame.active_tab,
+                frame.on_tab_change.is_some(),
+                frame.tab_edge,
+            )
+        }
+        _ => return None,
+    };
+    let active = active.min(titles.len().saturating_sub(1));
+    let children = titles
+        .iter()
+        .zip(tabs)
+        .enumerate()
+        .map(|(index, (title, bounds))| {
+            let id = synthetic_semantic_id(
+                node.id,
+                SYNTHETIC_TAB,
+                ItemKey::At(index),
+                ItemKey::At(0),
+                used_ids,
+            );
+            let mut tab = synthetic_node(
+                id,
+                SemanticRole::Tab,
+                Some(title.plain_content().trim().to_owned()),
+                Some(index == active),
+                bounds,
+                clip,
+                viewport,
+                true,
+                Vec::new(),
+                node.id,
+                overlay_order,
+                Vec::new(),
+            );
+            // A tab cut off by the border, a label or the viewport may leave nothing to click.
+            let (x, y) = click_point(tab.clipped_bounds);
+            if clickable
+                && tab.in_view
+                && crate::app::input::mouse::border_tab_at(node, x, y) == Some(index)
+            {
+                tab.actions.push(SemanticAction::Click);
+                tab.actionable = true;
+            }
+            tab
+        })
+        .collect();
+    let id = synthetic_semantic_id(
+        node.id,
+        SYNTHETIC_BORDER_TABS,
+        ItemKey::At(0),
+        ItemKey::At(0),
+        used_ids,
+    );
+    let name = name.filter(|name| !name.is_empty()).map(str::to_owned);
+    let list = synthetic_node(
+        id,
+        // Not a `TabList`, which scripts take to mean the one `Tabs` widget on screen.
+        SemanticRole::Group,
+        name,
+        None,
+        strip,
+        clip,
+        viewport,
+        true,
+        Vec::new(),
+        node.id,
+        overlay_order,
+        children,
+    );
+    Some((list, edge))
 }
 
 /// The error an input paints in its own row, as a live text.
@@ -1076,7 +1358,10 @@ fn one_control_named(tree: &NodeTree, mut node: &SemanticNode, name: Option<&str
     // A group can stand in for a control inside it, which does not make it one.
     let own = |id: &NodeId| tree.is_valid(*id) && realized_semantic_id(*id) == node.id;
     let runtime = node.runtime_node.filter(own);
-    let interactive = runtime.is_some_and(|id| takes_input(tree.node(id)));
+    let interactive = runtime.is_some_and(|id| {
+        let node = tree.node(id);
+        node.is_focusable() || node.has_on_click()
+    });
     node.name.as_deref() == name && (!groups || interactive)
 }
 
@@ -1150,21 +1435,33 @@ fn describe_trigger(
         control = &mut control.children[0];
     }
     sensitive |= is_sensitive(control);
-    let Some(owner) = control.runtime_node.filter(|id| tree.is_valid(*id)) else {
+    let Some(owner) = control.pointer_node.filter(|id| tree.is_valid(*id)) else {
         return;
     };
-    let clickable = supports_semantic_click(tree.node(owner));
     match popup.trigger_semantics {
         TriggerSemantics::Expands => {
-            // A list, table or text field has its own use, so a popup beside it, such as a
-            // context menu or cell editor, is not what the control opens.
-            let opens = match control.role {
-                SemanticRole::Button | SemanticRole::Link => true,
-                SemanticRole::Group | SemanticRole::Generic | SemanticRole::Text => clickable,
-                _ => false,
-            };
-            if opens && node.semantic_expanded.is_none() && control.expanded.is_none() {
+            if node.semantic_expanded.is_some() {
+                return;
+            }
+            if control.expanded.is_none() && opens_popups(tree, control) {
                 control.expanded = Some(popup.open);
+            }
+            if !popup.open {
+                return;
+            }
+            if control.expanded == Some(true) {
+                control.opened = Some(node.id);
+                return;
+            }
+            // A label beside the only button does not make it another one. What reports a state of
+            // its own, such as a section header, opens something else.
+            let mut inputs = Vec::new();
+            outermost_inputs(tree, control, &mut inputs);
+            if let [only] = &mut inputs[..]
+                && only.expanded.is_none()
+                && opens_popups(tree, only)
+            {
+                only.opened = Some(node.id);
             }
         }
         TriggerSemantics::Describes => {
@@ -1185,6 +1482,35 @@ fn describe_trigger(
             });
         }
         TriggerSemantics::Picker | TriggerSemantics::Unrelated => {}
+    }
+}
+
+/// Whether a popup on a control is what it opens. A list, table or text field has its own use, so a
+/// popup beside it, such as a context menu or cell editor, is something else.
+fn opens_popups(tree: &NodeTree, control: &SemanticNode) -> bool {
+    match control.role {
+        SemanticRole::Button | SemanticRole::Link => true,
+        // A frame that opens a menu from its title does so whatever its centre does.
+        SemanticRole::Group | SemanticRole::Generic | SemanticRole::Text => control
+            .pointer_node
+            .is_some_and(|id| tree.is_valid(id) && tree.node(id).has_on_click()),
+        _ => false,
+    }
+}
+
+/// Collect what takes input in `node`, without what is inside those controls.
+fn outermost_inputs<'a>(
+    tree: &NodeTree,
+    node: &'a mut SemanticNode,
+    inputs: &mut Vec<&'a mut SemanticNode>,
+) {
+    let own = node.pointer_node.filter(|id| tree.is_valid(*id));
+    if own.is_some_and(|id| takes_input(tree.node(id))) {
+        inputs.push(node);
+        return;
+    }
+    for child in &mut node.children {
+        outermost_inputs(tree, child, inputs);
     }
 }
 
@@ -1301,6 +1627,7 @@ fn label_wrapped_control(tree: &NodeTree, wrapper: &Node, node: &mut SemanticNod
             .filter(|parent| parent.semantic_role == Some(SemanticRole::ComboBox));
         if picker.unwrap_or(owner).semantic_name.is_none() {
             control.name = Some(name.to_string());
+            control.name_is_borrowed = false;
         }
     }
     if let Some(text) = &detail.description {
@@ -1322,7 +1649,9 @@ fn join_descriptions(first: &str, second: Option<&str>) -> String {
 }
 
 fn takes_input(node: &Node) -> bool {
-    node.is_focusable() || supports_semantic_click(node)
+    node.is_focusable()
+        || supports_semantic_click(node)
+        || matches!(&node.kind, NodeKind::MouseRegion(region) if region_takes_click(region))
 }
 
 /// Whether the first child is the only one a node lays out. The other child of a popover is the
@@ -1338,7 +1667,7 @@ fn holds_one_child(tree: &NodeTree, runtime: &Node, node: &SemanticNode) -> bool
 
 /// Whether a node only lays out one child: no name, input or state of its own.
 fn wraps_one_control(tree: &NodeTree, node: &SemanticNode) -> bool {
-    let Some(id) = node.runtime_node.filter(|id| tree.is_valid(*id)) else {
+    let Some(id) = node.pointer_node.filter(|id| tree.is_valid(*id)) else {
         return false;
     };
     let runtime = tree.node(id);
@@ -1350,8 +1679,9 @@ fn wraps_one_control(tree: &NodeTree, node: &SemanticNode) -> bool {
 }
 
 fn resolve_semantic_actions(
+    tree: &NodeTree,
     node: &Node,
-    id: NodeId,
+    clipped_bounds: Rect,
     expanded: Option<bool>,
     children: &[SemanticNode],
     actions: &mut Vec<SemanticAction>,
@@ -1384,9 +1714,20 @@ fn resolve_semantic_actions(
         && let Some(target) = children.iter().find_map(first_action_target)
     {
         *actions = target.actions.clone();
+        // The pointer goes to the centre, where a toolbar may have a gap or another button.
+        let (x, y) = click_point(clipped_bounds);
+        let lands = || {
+            matches!(
+                (click_landing(tree, node.id, x, y), target.runtime_node),
+                (Some(ClickLanding::Node(hit)), Some(target)) if tree.is_descendant(target, hit)
+            )
+        };
+        if clipped_bounds.contains(x, y) && !lands() {
+            actions.retain(|action| *action == SemanticAction::Focus);
+        }
         return target.runtime_node;
     }
-    Some(id)
+    Some(node.id)
 }
 
 /// Whether a pointer click on this node lands on its only child, which accepts it.
@@ -1410,8 +1751,13 @@ fn click_reaches_only_child(
     if actions.contains(&SemanticAction::Click) {
         return false;
     }
-    let [child] = children else {
-        return false;
+    let child = match (&tree.node(id).kind, children) {
+        // What the popover opens is not laid out in it.
+        (NodeKind::Popover(popup), [child, ..]) if child.pointer_node == Some(*popup.trigger) => {
+            child
+        }
+        (_, [child]) => child,
+        _ => return false,
     };
     if !child.enabled || !child.actions.contains(&SemanticAction::Click) {
         return false;
@@ -1427,29 +1773,149 @@ fn click_reaches_only_child(
     let Some(child_runtime) = child.runtime_node.filter(|runtime| *runtime != id) else {
         return false;
     };
-    let (Some(hit), Ok(px), Ok(py)) = (tree.hit_test(x, y), u16::try_from(x), u16::try_from(y))
-    else {
-        return false;
-    };
+    matches!(
+        click_landing(tree, id, x, y),
+        Some(ClickLanding::Node(target)) if tree.is_descendant(child_runtime, target)
+    )
+}
+
+/// What a left press at a cell acts on.
+enum ClickLanding {
+    Scrollbar(NodeId),
+    Node(NodeId),
+}
+
+/// Route a plain left click at `(x, y)` in `id` the way the pointer dispatcher does, apart from
+/// what is drawn over `id`: that makes it `covered` and leaves its actions alone.
+fn click_landing(tree: &NodeTree, id: NodeId, x: i16, y: i16) -> Option<ClickLanding> {
+    tree.as_plain_click(|| {
+        // Where nothing covers `id`, a hit inside it is the one the whole tree gives.
+        let around =
+            || (!tree.is_drawn_over(id, MouseButton::Left, x, y)).then(|| tree.hit_test(x, y));
+        let hit = tree.hit_test_within(id, x, y).or_else(|| around()?);
+        resolve_click_landing(tree, hit, x, y)
+    })
+}
+
+fn resolve_click_landing(
+    tree: &NodeTree,
+    hit: Option<NodeId>,
+    x: i16,
+    y: i16,
+) -> Option<ClickLanding> {
+    let (px, py) = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
     // A scrollbar that can start a drag consumes the press before any widget click. One with
     // nothing to scroll lets the click fall through, so only a usable scrollbar blocks it.
     if let Some(scrollbar) = tree.scrollbar_target_at(x, y)
         && crate::app::input::scrollbar::start_drag(tree, scrollbar.id, scrollbar.axis, px, py)
             .is_some()
     {
-        return false;
+        return Some(ClickLanding::Scrollbar(scrollbar.id));
     }
     // Dispatch then lets an ancestor `MouseRegion::capture_click` take the click from the
     // deepest hit, so check the final target a real left click resolves to. Automation
     // clicks carry no modifiers.
     let target = crate::app::input::mouse::resolve_left_click_target(
         tree,
-        hit,
+        hit?,
         px,
         py,
         crate::core::event::KeyMods::NONE,
     );
-    tree.is_descendant(child_runtime, target)
+    Some(ClickLanding::Node(target))
+}
+
+/// Widgets the pointer reaches for something other than a click: a wheel, a drag, or tabs and
+/// labels in the border. Only the cell under the pointer says whether a click does anything.
+fn click_depends_on_point(node: &Node) -> bool {
+    node.has_on_click()
+        && matches!(
+            node.kind,
+            NodeKind::ScrollView(_)
+                | NodeKind::PanView(_)
+                | NodeKind::Splitter(_)
+                | NodeKind::DragSource(_)
+                | NodeKind::DropTarget(_)
+                | NodeKind::MouseRegion(_)
+                | NodeKind::DocumentView(_)
+                | NodeKind::VStack(_)
+                | NodeKind::Frame(_)
+        )
+}
+
+/// Whether a region runs a callback of its own for a press and release in place. Its drag
+/// callbacks wait for the pointer to move.
+fn region_takes_click(region: &crate::widgets::internal::MouseRegionNode) -> bool {
+    region.enabled
+        && !region.click_through
+        && (region.on_click.is_some()
+            || region.on_mouse_down.is_some()
+            || region.on_mouse_up.is_some())
+}
+
+/// Whether a click at `(x, y)` in a document reaches a callback, its own or one around it.
+fn document_takes_click(tree: &NodeTree, id: NodeId, x: i16, y: i16) -> bool {
+    use crate::app::input::mouse;
+    let (Ok(px), Ok(py)) = (u16::try_from(x), u16::try_from(y)) else {
+        return false;
+    };
+    let actions = mouse::gather_hit_actions(tree, id, px, py, crate::core::event::KeyMods::NONE);
+    #[cfg(feature = "diff-view")]
+    if actions.diff_context_separator_click.is_some()
+        || actions.diff_line_click.is_some()
+        || actions.diff_line_range_start.is_some()
+    {
+        return true;
+    }
+    actions.document_click.is_some()
+        || matches!(&tree.node(id).kind, NodeKind::DocumentView(doc) if doc.passthrough_clicks)
+            && mouse::find_ancestor_on_click(tree, id).is_some()
+}
+
+/// Whether a click at the center of a widget's visible part changes anything: a scrollbar or
+/// border tab under it, a control inside, focus, or a clickable region around it.
+fn click_has_effect(tree: &NodeTree, id: NodeId, clipped_bounds: Rect) -> bool {
+    use crate::app::input::{focus, mouse};
+    let (x, y) = click_point(clipped_bounds);
+    if !clipped_bounds.contains(x, y) {
+        return false;
+    }
+    // Whether something else covers the region is reported on its own.
+    if let NodeKind::MouseRegion(region) = &tree.node(id).kind
+        && region_takes_click(region)
+        && let (Ok(px), Ok(py)) = (u16::try_from(x), u16::try_from(y))
+        && mouse::mouse_region_accepts_point(region, tree.node(id).rect, px, py)
+    {
+        return true;
+    }
+    let target = match click_landing(tree, id, x, y) {
+        Some(ClickLanding::Scrollbar(scrollbar)) => return tree.is_descendant(id, scrollbar),
+        Some(ClickLanding::Node(target)) => target,
+        None => return false,
+    };
+    if !tree.is_descendant(id, target) && !tree.is_descendant(target, id) {
+        return false;
+    }
+    let node = tree.node(target);
+    if let NodeKind::Splitter(splitter) = &node.kind {
+        // A press takes no focus here. It picks the handle the arrow keys resize.
+        return node.is_focusable() && splitter.handle_rects.len() > 1;
+    }
+    let takes_focus = tree.allows_pointer_focus(target)
+        && !focus::in_excluded_scope(tree, target)
+        && focus::pointer_focus_target(tree, target).is_some();
+    takes_focus
+        || match &node.kind {
+            NodeKind::ScrollView(_) | NodeKind::PanView(_) => false,
+            NodeKind::DragSource(_) | NodeKind::DropTarget(_) => {
+                mouse::find_ancestor_on_click(tree, target).is_some()
+            }
+            NodeKind::MouseRegion(region) => region_takes_click(region),
+            NodeKind::DocumentView(_) => document_takes_click(tree, target, x, y),
+            NodeKind::VStack(_) => mouse::border_tab_at(node, x, y).is_some(),
+            NodeKind::Frame(frame) => frame.has_clickable_chrome_at(node.rect, x, y),
+            _ => supports_semantic_click(node),
+        }
 }
 
 /// The cell a pointer operation on `bounds` targets: its center.
@@ -1472,6 +1938,7 @@ const SYNTHETIC_TAB: u8 = 6;
 const SYNTHETIC_ANNOUNCEMENT: u8 = 7;
 const SYNTHETIC_INPUT_ERROR: u8 = 9;
 const NODE_ITEM: u8 = 10;
+const SYNTHETIC_BORDER_TABS: u8 = 11;
 
 #[allow(clippy::too_many_arguments)]
 fn synthetic_semantic_children(
@@ -1757,11 +2224,16 @@ fn synthetic_node(
         bounds,
         clipped_bounds,
         in_view,
+        covered: false,
         actionable: enabled && in_view && !actions.is_empty(),
         actions,
         children,
         overlay_order,
         runtime_node: Some(runtime_node),
+        pointer_node: Some(runtime_node),
+        opened: None,
+        right_click_closes: false,
+        name_is_borrowed: false,
     }
 }
 
@@ -1796,7 +2268,9 @@ fn role_for_node(node: &Node) -> SemanticRole {
         #[cfg(feature = "big-text")]
         NodeKind::BigText(_) => SemanticRole::Heading,
         NodeKind::Button(_) => SemanticRole::Button,
-        NodeKind::Input(_) if range_for_node(node).is_some() => SemanticRole::SpinButton,
+        NodeKind::Input(input) if input.mask.is_none() && node.numeric_range().is_some() => {
+            SemanticRole::SpinButton
+        }
         NodeKind::Input(_) => SemanticRole::TextBox,
         NodeKind::TextArea(_) => SemanticRole::TextArea,
         NodeKind::HexArea(_) => SemanticRole::HexArea,
@@ -1939,8 +2413,18 @@ fn is_invalid_node(node: &Node) -> bool {
     }
 }
 
-fn range_for_node(node: &Node) -> Option<SemanticRange> {
+fn range_for_node(tree: &NodeTree, node: &Node) -> Option<SemanticRange> {
     match &node.kind {
+        NodeKind::Scrollbar(scrollbar) => {
+            let (view, metrics) = tree.linked_scrollbar(node.id)?;
+            let offset = tree.node(view).scroll_offset(scrollbar.axis);
+            Some(SemanticRange::new(
+                Some(offset.min(metrics.max_offset) as f64),
+                0.0,
+                metrics.max_offset as f64,
+                None,
+            ))
+        }
         NodeKind::Slider(slider) => Some(SemanticRange::new(
             Some(slider.value),
             slider.min,
@@ -2447,6 +2931,15 @@ fn states_for_node(node: &Node) -> (Option<bool>, Option<bool>, Option<SemanticC
     }
 }
 
+/// Whether a wheel tick up or down moves a `PanView`.
+fn wheel_pans(tree: &NodeTree, id: NodeId) -> bool {
+    use crate::app::input::handlers::pan_view::can_scroll;
+    use crate::widgets::internal::ScrollAction;
+    [ScrollAction::LineUp(1), ScrollAction::LineDown(1)]
+        .into_iter()
+        .any(|tick| can_scroll(tree, id, tick))
+}
+
 fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
     let mut actions = Vec::new();
     if supports_semantic_click(node) {
@@ -2542,7 +3035,7 @@ fn supports_semantic_click(node: &Node) -> bool {
         }
         // A track scrolls its view; it is not a control of its own.
         NodeKind::Scrollbar(_) => false,
-        _ => node.has_on_click(),
+        _ => node.has_on_click() && !click_depends_on_point(node),
     }
 }
 
@@ -2684,6 +3177,47 @@ mod tests {
         fn view(&self, _: &Context<Self>) -> Element {
             Text::new("body").into()
         }
+    }
+
+    /// Finding out what covers each control must not go through all of its siblings.
+    #[test]
+    fn a_long_list_of_controls_costs_no_more_per_control() {
+        struct Rows(usize);
+        impl Component for Rows {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, (): (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                let button = |row: usize| Button::new(row.to_string());
+                let row = |row| Element::from(button(row).on_click(Callback::new(|_| ())));
+                VStack::new().children((0..self.0).map(row)).into()
+            }
+        }
+        let backend = |rows: usize| {
+            let bounds = Rect {
+                x: 0,
+                y: 0,
+                w: 10,
+                h: rows as u16,
+            };
+            let mut backend = crate::TestBackend::new_with_viewport(Rows(rows), bounds);
+            backend.render();
+            backend
+        };
+        let (few, many) = (backend(1_000), backend(4_000));
+        let time = |backend: &crate::TestBackend<Rows>| {
+            let start = web_time::Instant::now();
+            std::hint::black_box(backend.semantics());
+            start.elapsed()
+        };
+        // Four times the rows took 13 times as long with a scan. A busy machine can spoil a
+        // measurement, so one good one is enough.
+        let linear = (0..20).any(|_| time(&many) < time(&few) * 8);
+        assert!(linear, "{:?} {:?}", time(&few), time(&many));
     }
 
     #[test]

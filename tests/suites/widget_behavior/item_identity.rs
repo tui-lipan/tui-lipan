@@ -129,6 +129,46 @@ impl Shown {
 }
 
 #[test]
+fn activating_a_covered_control_never_presses_what_covers_it() {
+    fn button(name: &'static str, report: &Report) -> Element {
+        let report = report.clone();
+        Button::new(name)
+            .on_click(Callback::new(move |_| report.emit(name.into())))
+            .into()
+    }
+    fn named(shown: &Shown, name: &str) -> SemanticNode {
+        let tree = shown.tree();
+        let mut nodes = tree.nodes();
+        nodes
+            .find(|node| node.name.as_deref() == Some(name))
+            .unwrap()
+            .clone()
+    }
+    let mut shown = Shown::new(|_, report| {
+        ZStack::new()
+            .child(button("Under", &report))
+            .child(button("Cover", &report))
+            .into()
+    });
+    let under = named(&shown, "Under");
+    assert!(under.covered);
+    // A screen reader does not aim, so it still reaches the control it names.
+    assert_eq!(shown.activate(under.id), ["Under"]);
+
+    let mut shown = Shown::new(|_, report| {
+        VStack::new()
+            .child(button("Under", &report))
+            .child(Modal::new().child(button("Close", &report)))
+            .into()
+    });
+    let (under, close) = (named(&shown, "Under"), named(&shown, "Close"));
+    assert!(under.covered && close.focused);
+    assert!(shown.activate(under.id).is_empty());
+    assert!(named(&shown, "Close").focused);
+    assert_eq!(shown.activate(close.id), ["Close"]);
+}
+
+#[test]
 fn filtering_a_palette_changes_the_selected_id_only_with_the_selected_item() {
     let mut shown = Shown::new(|_, report| {
         SearchPalette::new()

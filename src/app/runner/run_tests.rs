@@ -13823,6 +13823,193 @@ fn control_mcp_local_approval_is_single_use_and_origin_follows_each_message() {
     assert_eq!(runner.core.ctx.state, [false, false, true, false]);
 }
 
+/// A client acts on the control directly, so what a click would hit first does not matter. Only an
+/// overlay that keeps the focus shuts out what is behind it.
+#[cfg(all(unix, feature = "mcp"))]
+#[test]
+fn control_mcp_acts_beside_an_open_popup_but_not_behind_one_that_keeps_focus() {
+    use crate::{InputEvent, McpPolicy, Popover, SemanticAction, Toast};
+
+    struct Search {
+        keeps_focus: Option<bool>,
+        toast: bool,
+        log: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Component for Search {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+            if self.toast {
+                ctx.toast()
+                    .push(Toast::new("Saved the file").duration(60.0));
+            }
+            Update::full()
+        }
+
+        fn update(&mut self, (): (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            let [typed, pressed, closed] = [0; 3].map(|_| Rc::clone(&self.log));
+            let input = Input::new("").on_change(Callback::new(move |event: InputEvent| {
+                typed.borrow_mut().push(event.value.to_string());
+            }));
+            let popover = Popover::new()
+                .trigger(input.automation_id("q"))
+                .content(Text::new("suggestion"))
+                .open(self.keeps_focus.is_some())
+                .capture_focus(self.keeps_focus == Some(true))
+                .on_close(Callback::new(move |_| {
+                    closed.borrow_mut().push("closed".into())
+                }));
+            let other = Button::new("Other")
+                .width(Length::Flex(1))
+                .on_click(Callback::new(move |_| {
+                    pressed.borrow_mut().push("pressed".into())
+                }));
+            VStack::new()
+                .child(popover)
+                .child(Spacer::new().height(Length::Flex(1)))
+                .child(Element::from(other).automation_id("other"))
+                .child(Spacer::new().height(Length::Px(2)))
+                .into()
+        }
+    }
+
+    let set_text = r#"mcp act {"id":"q","action":"set_text","text":"lipan"}"#;
+    let focus = r#"mcp act {"id":"q","action":"focus"}"#;
+    let click = r#"mcp act {"id":"other","action":"click"}"#;
+    for (keeps_focus, toast) in [
+        (None, false),
+        (Some(false), false),
+        (None, true),
+        (Some(true), false),
+    ] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let root = Search {
+            keeps_focus,
+            toast,
+            log: Rc::clone(&log),
+        };
+        // The button is as wide as the screen and the toast lies over its centre.
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 9,
+        };
+        let mut runner = AppRunner::new(App::new(), root, ());
+        runner.mount(bounds);
+        runner.lay_out(bounds);
+        let covered = |runner: &AppRunner<Search>| {
+            let tree = runner.core.semantic_tree(None);
+            let is_other = |node: &&crate::SemanticNode| node.automation_id == Some("other".into());
+            tree.nodes().find(is_other).unwrap().covered
+        };
+        assert_eq!(covered(&runner), keeps_focus.is_some() || toast);
+        let grants = [SemanticAction::SetValue, SemanticAction::Focus];
+        let policy = grants
+            .into_iter()
+            .fold(McpPolicy::new(), |policy, grant| policy.allow("q", grant));
+        runner.mcp = Some(policy.allow("other", SemanticAction::Click));
+
+        let shut_out = keeps_focus == Some(true);
+        let listed = control_exchange(&mut runner, "mcp inspect").unwrap();
+        for action in ["set_text", "focus", "click"] {
+            let action = format!("\"{action}\"");
+            assert_eq!(!listed.contains(&action), shut_out, "{action}: {listed}");
+        }
+        let answers = [set_text, focus, click].map(|act| control_exchange(&mut runner, act));
+        let expected: &[&str] = if shut_out { &[] } else { &["lipan", "pressed"] };
+        assert_eq!(*log.borrow(), expected, "{answers:?}");
+        for answer in answers {
+            assert_eq!(answer.is_err(), shut_out, "{answer:?}");
+        }
+    }
+}
+
+/// "Picked up" says what of, which must not carry private text out of the content it names.
+#[cfg(all(unix, feature = "mcp", feature = "ui-snapshot-json"))]
+#[test]
+fn control_never_moves_private_content_into_the_name_of_what_is_dragged() {
+    use crate::{DragPayload, DragSource, DropTarget, McpPolicy};
+
+    struct Vault;
+    impl Component for Vault {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, (): (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let secret = |text| Element::from(VStack::new().child(Text::new(text)));
+            let card = DragSource::new()
+                .focusable(true)
+                .on_drag_start(|_| Some(Box::new(1_u32) as Box<dyn DragPayload>))
+                .child(secret("ACCT-4417").sensitive_value(true));
+            let safe = VStack::new()
+                .child(secret("PIN-9999").sensitive_value(true))
+                .child(Text::new("Unlisted"));
+            let target = DropTarget::new().on_drop(Callback::new(|_| ()));
+            VStack::new()
+                .child(Element::from(card).automation_id("card"))
+                .child(Element::from(target.child(safe)).automation_id("safe"))
+                .into()
+        }
+    }
+
+    let bounds = Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 8,
+    };
+    let mut runner = AppRunner::new(App::new().focus_policy(FocusPolicy::Auto), Vault, ());
+    runner.mount(bounds);
+    runner.lay_out(bounds);
+    let written = |runner: &mut AppRunner<Vault>| {
+        ["snapshot json", "snapshot"].map(|command| {
+            let text = control_exchange(runner, command).unwrap();
+            ["ACCT-4417", "PIN-9999", "Picked up"].map(|part| text.matches(part).count())
+        })
+    };
+    let at_rest = written(&mut runner);
+    control_exchange(&mut runner, "act focus:#card;key:space").unwrap();
+
+    let tree = runner.core.semantic_tree(runner.focus.focused);
+    let said = |id: &'static str| {
+        let has_id = |node: &&crate::SemanticNode| node.automation_id == Some(id.into());
+        let node = tree.nodes().find(has_id).unwrap();
+        let value = node.value.as_ref().and_then(|value| value.text.clone());
+        (node.name.clone(), value.unwrap())
+    };
+    assert_eq!(said("card"), (None, "Picked up".to_owned()));
+    let unlisted = Some("Unlisted".to_owned());
+    assert_eq!(said("safe"), (unlisted, "Insert before".to_owned()));
+
+    // Each private text is still written only where it is drawn.
+    for (rest, drag) in at_rest.into_iter().zip(written(&mut runner)) {
+        assert!(rest[0] > 0 && rest[2] == 0 && drag[2] > 0);
+        assert_eq!(rest[..2], drag[..2]);
+    }
+
+    runner.mcp = Some(McpPolicy::new().expose("card").expose("safe"));
+    let listed = control_exchange(&mut runner, "mcp inspect").unwrap();
+    for (value, private) in [("Picked up", "ACCT-4417"), ("Insert before", "Unlisted")] {
+        assert!(listed.contains(value), "{listed}");
+        assert!(!listed.contains(private), "{listed}");
+    }
+    assert!(!listed.contains("PIN-9999"), "{listed}");
+}
+
 #[test]
 fn control_ping_answers_pong() {
     let mut runner = control_runner();
@@ -13922,6 +14109,56 @@ fn control_highlight_by_key_reports_the_widget_rect() {
     let rect = control_exchange(&mut runner, "highlight go").expect("highlight");
     assert!(rect.contains('x'), "should report a rect, got {rect}");
     assert!(runner.highlight().is_some());
+}
+
+#[test]
+fn control_highlight_by_id_marks_the_widget_that_replaced_an_exiting_one() {
+    struct Pages;
+
+    impl Component for Pages {
+        type Message = ();
+        type Properties = ();
+        type State = usize;
+
+        fn create_state(&self, _: &()) -> usize {
+            0
+        }
+
+        fn update(&mut self, (): (), ctx: &mut Context<Self>) -> Update {
+            ctx.state += 1;
+            Update::full()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let page = Text::new(["Old", "Successor"][ctx.state]).automation_id("page");
+            let exit = crate::ExitAnimation::new(500);
+            let page = crate::Animated::new(page).auto_exit(exit);
+            VStack::new()
+                .child(Element::from(page).key(ctx.state.to_string()))
+                .into()
+        }
+    }
+
+    let mut backend = crate::TestBackend::new_with_viewport(
+        Pages,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 8,
+        },
+    );
+    backend.render();
+    backend.dispatch(()).unwrap();
+    backend.render();
+    let runner = &mut backend.runner;
+    let is_page = |node: &&crate::core::node::Node| node.automation_id == Some("page".into());
+    assert_eq!(runner.core.tree.iter().filter(is_page).count(), 2);
+    let tree = runner.core.semantic_tree(None);
+    let has_id = |node: &&crate::SemanticNode| node.automation_id == Some("page".into());
+    let live = tree.nodes().find(has_id).unwrap().bounds;
+    control_exchange(runner, "highlight page").unwrap();
+    assert_eq!(runner.highlight().map(|mark| mark.rect), Some(live));
 }
 
 #[test]

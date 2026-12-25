@@ -149,6 +149,11 @@ single-sided bars omit the empty side lane. Set `reserve_center_space(true)` to
 keep an empty center slot in the spacing model for compatibility; it does not
 imply equal-third lanes.
 
+In a semantic snapshot a bar with center content, priorities or a reserved center
+is a polite live `Status`. A plain left and right bar is a `Group`, so its clock or
+cursor position is not read out on every change. Give the bar an `automation_id`
+to target either one.
+
 Setting only a background on the bar or a slot preserves the surrounding theme
 for child widgets.
 
