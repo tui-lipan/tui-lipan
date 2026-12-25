@@ -119,8 +119,9 @@ fn execute_focus(
             let Some(node) = semantic.runtime_node else {
                 return Err(AutomationError::NotActionable);
             };
+            // The keyboard reaches a control that is clipped, covered or has no area, such as a
+            // `KeyCapture`, so none of those stop it here.
             if !semantic.enabled
-                || !semantic.actionable
                 || !semantic.actions.contains(&SemanticAction::Focus)
                 || !host.focus_node(node)?
             {
@@ -456,7 +457,7 @@ fn point_for(
     if !node.in_view {
         return Err(crate::automation::AutomationError::NotInView);
     }
-    if !accepted_actions.is_empty() && (!node.enabled || !node.actionable) {
+    if node.covered || !accepted_actions.is_empty() && !node.actionable {
         return Err(crate::automation::AutomationError::NotActionable);
     }
     if !accepted_actions.is_empty()

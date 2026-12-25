@@ -379,8 +379,11 @@ pub enum AutomationError {
         #[doc(hidden)]
         matches_len: usize,
     },
-    /// The matching node cannot perform the requested operation.
-    #[error("matching semantic node is not actionable for this operation")]
+    /// The matching node cannot perform the requested operation: it is disabled, does not list the
+    /// action, or something covers it.
+    #[error(
+        "matching semantic node is not actionable for this operation; check its `enabled`, `actions` and `covered`"
+    )]
     NotActionable,
     /// The matching node is outside the current viewport.
     #[error("matching semantic node is outside the current viewport")]

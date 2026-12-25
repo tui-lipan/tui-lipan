@@ -79,6 +79,10 @@ and choosing the body in the next view. The strip alone never swaps children.
 Bind the same action to keys or use `Tabs` for keyboard navigation.
 Use [Frame](#frame) for bottom tabs, grouped labels or decorations.
 
+Scripts and assistive technology see the strip of either widget as a `TabList` with
+one `Tab` per title. Click a tab with `click:@tab=Logs`. A tab that does not fit
+in the border stays listed but offers no click.
+
 ```rust
 fn panel(active: usize, changed: Callback<TabsEvent>, body: Element) -> VStack {
     VStack::new()
@@ -188,6 +192,9 @@ Each layer can still size its content inside that rectangle.
 Scrollbar zones follow the same layering policy as ordinary pointer targets: an interactive
 upper layer occludes a lower scrollbar, while a paint-only layer lets it through when
 `passthrough` is enabled.
+
+A control under an opaque layer reports `covered` in a semantic snapshot, and a
+scripted click on it is refused instead of landing on the layer.
 
 For decorative overlays, set `ZStack::passthrough(true)` so a non-interactive
 foreground layer does not block the content below it:
@@ -692,7 +699,8 @@ overflows, so it stays aligned with its neighbours. Dragging the thumb, clicking
 scrolling the wheel over it move the view along the scrollbar's axis.
 
 It keeps its place in the layout but paints nothing and lets pointer input through while the view
-is missing, fits, or does not scroll along that axis.
+is missing, fits, or does not scroll along that axis. While it does scroll, its semantic node has a
+`range` from 0 to the last offset, with the first visible row, item or column as the value.
 
 Where several views share a key, the nearest one is used: the search widens one ancestor of the
 scrollbar at a time and takes the shallowest match, so a repeated component can reuse one key.

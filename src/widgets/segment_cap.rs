@@ -149,7 +149,7 @@ pub(crate) fn segment_cap(
         } else {
             ContrastPolicy::Off
         };
-        Text::new(String::from(glyph))
+        let cap = Text::new(String::from(glyph))
             .style(
                 Style::new()
                     .fg(badge_bg)
@@ -157,7 +157,9 @@ pub(crate) fn segment_cap(
                     .contrast_policy(contrast),
             )
             .width(Length::Px(1))
-            .height(Length::Px(1))
+            .height(Length::Px(1));
+        // Decoration, often a private-use glyph no reader can say.
+        Element::from(cap).semantic_hidden()
     };
 
     let mut row = HStack::new().width(Length::Auto).height(Length::Auto);

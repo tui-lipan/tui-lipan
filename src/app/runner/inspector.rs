@@ -221,7 +221,7 @@ mod on {
                         .iter()
                         .find(|node| {
                             let id = node.automation_id.as_ref();
-                            id.is_some_and(|id| id.as_ref() == name.as_str())
+                            !node.inert && id.is_some_and(|id| id.as_ref() == name.as_str())
                         })
                         .map(|node| node.id)
                         .ok_or(format!("no widget with automation ID `{name}` is rendered"))?;

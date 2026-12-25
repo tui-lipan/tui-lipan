@@ -721,6 +721,31 @@ pub(crate) fn frame_border_tab_at(props: &FrameNode, rect: Rect, x: i16, y: i16)
     crate::widgets::VStack::border_index_at_col(&props.tab_titles, active, props.tab_variant, col)
 }
 
+/// The border tab strip of `props` and the visible cells of each tab in it.
+pub(crate) fn frame_border_tabs(props: &FrameNode, rect: Rect) -> Option<(Rect, Vec<Rect>)> {
+    if !props.has_border() || !draws_tabs(props) {
+        return None;
+    }
+    let geometry = compute_frame_geometry(props, rect, props.join_overlap, true);
+    let strip = layout_frame_chrome(props, &geometry).tab_strip?;
+    let strip = Rect {
+        x: i16::try_from(strip.x).ok()?,
+        y: i16::try_from(strip.y).ok()?,
+        w: u16::try_from(strip.width).unwrap_or(u16::MAX),
+        h: 1,
+    };
+    let active = props
+        .active_tab
+        .min(props.tab_titles.len().saturating_sub(1));
+    let tabs = crate::widgets::VStack::border_tab_rects(
+        strip,
+        &props.tab_titles,
+        active,
+        props.tab_variant,
+    );
+    Some((strip, tabs))
+}
+
 /// Resolve the clickable border-label target and callback at `(x, y)` for `props`.
 pub(crate) fn frame_label_click_at(
     props: &FrameNode,

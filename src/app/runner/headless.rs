@@ -117,7 +117,7 @@ impl<C: Component> crate::session::OperationHost for HeadlessActionHost<'_, C> {
     }
 
     fn focus_node(&mut self, node: NodeId) -> Result<bool> {
-        if !self.runner.core.tree.node(node).is_focusable() {
+        if !self.runner.core.tree.can_take_focus(node) {
             return Ok(false);
         }
         self.runner.move_focus(node);

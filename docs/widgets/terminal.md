@@ -58,6 +58,10 @@ let terminal = ManagedTerminal::new()
     .initial_size(120, 40);
 ```
 
+In a semantic snapshot the terminal's `description` says when its process is not
+running: “Starting”, “Exited with code 3” or “Stopped by an error”. The text of an
+error can quote a path or command line, so only `on_status` receives it.
+
 `initial_size(cols, rows)` sizes both the initial PTY and screen. Viewport
 changes take over once measured. The first resize of a burst starts a timer.
 When it fires the latest size applies, even during a continuous drag. Set

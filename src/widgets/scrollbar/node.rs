@@ -87,6 +87,22 @@ impl From<ScrollbarNode> for NodeKind {
 }
 
 impl Node {
+    /// First row, item or column a scrollable widget shows along `axis`.
+    pub(crate) fn scroll_offset(&self, axis: ScrollbarAxis) -> usize {
+        let vertical = axis == ScrollbarAxis::Vertical;
+        match &self.kind {
+            NodeKind::ScrollView(view) if vertical => usize::from(view.scroll_offset),
+            NodeKind::ScrollView(view) => view.h_offset,
+            NodeKind::List(list) if vertical => list.offset,
+            NodeKind::Table(table) if vertical => table.offset,
+            NodeKind::TextArea(area) if vertical => area.scroll_offset,
+            NodeKind::TextArea(area) => area.h_scroll_offset,
+            NodeKind::DocumentView(doc) if vertical => doc.scroll_offset,
+            NodeKind::DocumentView(doc) => doc.h_scroll_offset,
+            _ => 0,
+        }
+    }
+
     /// Resolve the target viewport independently of where its track is drawn.
     /// Built-in and detached tracks use the same range, including gutters,
     /// header gaps, visual lines and variable row heights.

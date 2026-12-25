@@ -211,6 +211,10 @@ in the source's overlay and focus scope. They add no tab stops. The same
 Changing the destination emits leave before over. Changing only the insertion
 side emits over again. A successful drop emits drop then leave.
 
+During a keyboard drag a screen reader hears the source and the chosen destination
+by the first name in their content. Set `semantic_name` on a wrapper to choose
+another one, or when its content has none.
+
 For sortable lists, wrap each item in a target. Both `DragOverEvent` and
 `DropEvent` expose `.insertion(axis)`. Use `tui_lipan::DragSlotAxis::Vertical`
 for rows or `Horizontal` for columns. A pointer chooses the nearer half of
@@ -312,6 +316,9 @@ KeyCapture::new()
     .on_key(ctx.link().key_handler(|key| Some(Msg::Recorded(KeyBinding::from_key_event(key)))))
     .key("recorder")
 ```
+
+Give it a `semantic_name` to announce what it records. Scripts can focus it by
+`automation_id` even though it has no area to click.
 
 ---
 

@@ -34,8 +34,7 @@ impl<C: Component> AppRunner<C> {
         match action.kind {
             HostSemanticActionKind::Focus => {
                 if let Some(runtime_id) = node.runtime_node
-                    && self.core.tree.is_valid(runtime_id)
-                    && self.core.tree.node(runtime_id).is_focusable()
+                    && self.core.tree.can_take_focus(runtime_id)
                 {
                     self.focus_semantic_node(runtime_id, dirty);
                 }
@@ -123,6 +122,7 @@ impl<C: Component> AppRunner<C> {
         dirty: &mut DirtyTracker,
     ) -> Result<()> {
         if node.in_view
+            && !node.covered
             && let (Ok(col), Ok(row)) = {
                 let (x, y) = click_point(node.clipped_bounds);
                 (u16::try_from(x), u16::try_from(y))
@@ -146,8 +146,7 @@ impl<C: Component> AppRunner<C> {
             return Ok(());
         }
         if let Some(runtime_id) = node.runtime_node
-            && self.core.tree.is_valid(runtime_id)
-            && self.core.tree.node(runtime_id).is_focusable()
+            && self.core.tree.can_take_focus(runtime_id)
         {
             self.focus_semantic_node(runtime_id, dirty);
             let code = if node.role == SemanticRole::Checkbox {
@@ -160,7 +159,7 @@ impl<C: Component> AppRunner<C> {
         Ok(())
     }
 
-    /// Do what a click on a row, header or tab does when it is scrolled out of view.
+    /// Do what a click on a row, header or tab does when it is scrolled out of view or covered.
     fn click_hidden_item(
         &mut self,
         tree: &SemanticTree,
@@ -247,7 +246,7 @@ impl<C: Component> AppRunner<C> {
         input: &mut InputQueue<S>,
         dirty: &mut DirtyTracker,
     ) -> Result<()> {
-        if !node.in_view {
+        if !node.in_view || node.covered {
             return Ok(());
         }
         let (x, y) = click_point(node.clipped_bounds);

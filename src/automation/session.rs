@@ -361,7 +361,7 @@ impl<C: Component> crate::session::OperationHost for AutomationEngine<C> {
     }
 
     fn focus_node(&mut self, node: crate::core::node::NodeId) -> crate::Result<bool> {
-        if !self.backend.runner.core.tree.node(node).is_focusable() {
+        if !self.backend.runner.core.tree.can_take_focus(node) {
             return Ok(false);
         }
         self.backend.set_focused(node);

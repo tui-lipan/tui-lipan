@@ -1319,6 +1319,69 @@ impl NodeTree {
             .find(|root| root.captures_focus)
     }
 
+    /// Whether focus can move to `id` now. An overlay that captures focus hands it straight back
+    /// to its own content, so nothing behind one can take it.
+    pub(crate) fn can_take_focus(&self, id: NodeId) -> bool {
+        self.is_valid(id) && self.node(id).is_focusable() && !self.is_behind_capturing_overlay(id)
+    }
+
+    /// Whether an overlay that captures focus is open and `id` is not in it.
+    pub(crate) fn is_behind_capturing_overlay(&self, id: NodeId) -> bool {
+        self.top_capturing_overlay()
+            .is_some_and(|root| !self.is_descendant(root.id, id))
+    }
+
+    /// Whether a click at `(x, y)` lands on something drawn over `id` instead of on `id`, what is
+    /// inside it or what it is inside. Decoration that lets the pointer through covers nothing.
+    pub(crate) fn is_covered_at(&self, id: NodeId, x: i16, y: i16) -> bool {
+        let is_overlay = |id: NodeId| self.overlay_roots.iter().any(|root| root.id == id);
+        let mut inner = id;
+        while !is_overlay(inner)
+            && let Some(parent) = self.node(inner).parent.filter(|id| self.is_valid(*id))
+        {
+            if self.is_covered_by_sibling(parent, inner, x, y) {
+                return true;
+            }
+            inner = parent;
+        }
+        self.overlay_roots
+            .iter()
+            .rev()
+            .take_while(|root| root.id != inner)
+            .any(|root| {
+                self.overlay_captures_pointer(root, x, y)
+                    || self
+                        .depth_first_test(root.id, x, y, TestKind::Hit)
+                        .is_some()
+            })
+    }
+
+    /// Whether `parent` hands a click at `(x, y)` to a child above `child`, or keeps it.
+    fn is_covered_by_sibling(&self, parent: NodeId, child: NodeId, x: i16, y: i16) -> bool {
+        let node = self.node(parent);
+        if let NodeKind::Splitter(splitter) = &node.kind
+            && splitter.handle_at(x, y).is_some()
+        {
+            return true;
+        }
+        let opaque = layered_container_passthrough(&node.kind) == Some(false);
+        node.children
+            .iter()
+            .rev()
+            .take_while(|sibling| **sibling != child)
+            .filter(|sibling| {
+                self.is_valid(**sibling)
+                    && !self.overlay_roots.iter().any(|root| root.id == **sibling)
+                    && Self::node_hit_bounds(self.node(**sibling)).contains(x, y)
+            })
+            .any(|sibling| {
+                (opaque && !self.node_passes_through_layer(*sibling, TestKind::Hit))
+                    || self
+                        .depth_first_test(*sibling, x, y, TestKind::Hit)
+                        .is_some()
+            })
+    }
+
     fn test_overlays(&self, x: i16, y: i16, kind: TestKind<'_>) -> OverlayRouting {
         for root in self.overlay_roots.iter().rev() {
             if let Some(hit) = self.depth_first_test(root.id, x, y, kind) {
@@ -2116,14 +2179,15 @@ impl NodeTree {
     ///
     /// Automation IDs are global to the realized tree, unlike reconciliation
     /// keys. Overlay traversal may reach one node twice, so IDs are checked only
-    /// once per realized node.
+    /// once per realized node. As with focus keys, a subtree retained for its exit
+    /// animation does not count: its successor may reuse its IDs.
     pub(crate) fn duplicate_automation_id(&self) -> Option<crate::automation::AutomationId> {
         use rustc_hash::{FxHashMap, FxHashSet};
 
         let mut seen_nodes: FxHashSet<NodeId> = FxHashSet::default();
         let mut seen: FxHashMap<&crate::automation::AutomationId, NodeId> = FxHashMap::default();
         for node in self.iter_with_overlays() {
-            if !seen_nodes.insert(node.id) {
+            if node.inert || !seen_nodes.insert(node.id) {
                 continue;
             }
             let Some(automation_id) = node.automation_id.as_ref() else {

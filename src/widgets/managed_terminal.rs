@@ -751,11 +751,26 @@ impl Component for ManagedTerminal {
             }
         }
 
-        terminal.into()
+        let terminal = Element::from(terminal);
+        match ctx.state.status.as_ref().and_then(Self::spoken_status) {
+            Some(status) => terminal.semantic_description(status),
+            None => terminal,
+        }
     }
 }
 
 impl ManagedTerminal {
+    /// What the screen alone does not say about the process behind it.
+    fn spoken_status(status: &ManagedTerminalStatus) -> Option<String> {
+        match status {
+            ManagedTerminalStatus::Ready => None,
+            ManagedTerminalStatus::Starting => Some("Starting".to_owned()),
+            ManagedTerminalStatus::Exited(code) => Some(format!("Exited with code {code}")),
+            // The message may quote a path or the command line, so only `on_status` gets it.
+            ManagedTerminalStatus::Error(_) => Some("Stopped by an error".to_owned()),
+        }
+    }
+
     fn screen(props: &ManagedTerminalProps, cols: u16, rows: u16) -> Rc<RefCell<TerminalScreen>> {
         let mut screen = TerminalScreen::new(rows, cols, props.scrollback);
         screen.set_prompt_redraw_on_resize(cfg!(unix));
@@ -1008,6 +1023,16 @@ mod tests {
         }
     }
 
+    /// What the terminal node says about its process, besides the screen.
+    #[cfg(unix)]
+    fn spoken(backend: &crate::TestBackend<ManagedTerminal>) -> Option<String> {
+        let tree = backend.runner.core.semantic_tree(None);
+        let terminal = tree
+            .nodes()
+            .find(|node| node.role == crate::automation::SemanticRole::Terminal);
+        terminal.unwrap().description.clone()
+    }
+
     #[cfg(unix)]
     #[test]
     fn all_a_program_wrote_is_shown_when_it_has_exited() {
@@ -1076,6 +1101,7 @@ mod tests {
             .arg("printf 'first run'; exit 7");
         control.start();
         wait_until(&mut backend, |state| state.status == Some(Exited(7)));
+        assert_eq!(spoken(&backend).as_deref(), Some("Exited with code 7"));
         assert!(
             backend
                 .capture_frame()
@@ -1221,6 +1247,7 @@ mod tests {
         backend.dispatch(Restart).unwrap();
         let _handoff = fail_writes(&mut backend);
         assert_eq!(statuses.borrow().last(), Some(&Ready));
+        assert_eq!(spoken(&backend), None);
         backend.advance(IO_FAILURE_GRACE);
         backend.pump().unwrap();
         assert!(
@@ -1233,6 +1260,7 @@ mod tests {
             frame.contains("kept") && !frame.contains("Terminal error"),
             "{frame}"
         );
+        assert_eq!(spoken(&backend).as_deref(), Some("Stopped by an error"));
     }
 
     #[cfg(unix)]

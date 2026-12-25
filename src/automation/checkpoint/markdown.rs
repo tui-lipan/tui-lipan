@@ -46,11 +46,11 @@ fn node(out: &mut String, node: &SemanticNode, depth: usize, sensitive: bool) {
     if node.clipped_bounds != node.bounds {
         let _ = write!(out, " clipped_bounds=`{}`", rect(node.clipped_bounds));
     }
-    let _ = write!(
-        out,
-        " in_view={} actionable={}",
-        node.in_view, node.actionable
-    );
+    let _ = write!(out, " in_view={}", node.in_view);
+    if node.covered {
+        out.push_str(" covered=true");
+    }
+    let _ = write!(out, " actionable={}", node.actionable);
     if !node.actions.is_empty() {
         let actions: Vec<_> = node.actions.iter().map(enum_name).collect();
         let _ = write!(out, " actions={}", actions.join(","));

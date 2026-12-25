@@ -6,7 +6,8 @@ use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind};
 use crate::layout::axis::Axis;
 use crate::style::{
-    Align, BorderStyle, Justify, LayoutConstraints, Length, Padding, RichText, Style, StyleSlot,
+    Align, BorderStyle, Justify, LayoutConstraints, Length, Padding, Rect, RichText, Style,
+    StyleSlot,
 };
 use crate::widgets::TabsEvent;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -417,41 +418,59 @@ impl VStack {
         self
     }
 
+    /// First column and width of every border tab, laid out from column 0.
+    pub(crate) fn border_tab_spans(
+        tab_titles: &[RichText],
+        active_tab: usize,
+        tab_variant: TabVariant,
+    ) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let mut x = 0usize;
+        tab_titles.iter().enumerate().map(move |(index, title)| {
+            let (left, right) = if index == active_tab {
+                tab_variant.active_padding_width()
+            } else {
+                tab_variant.inactive_padding_width()
+            };
+            let start = x;
+            let width = title.width().saturating_add(left).saturating_add(right);
+            x = start
+                .saturating_add(width)
+                .saturating_add(tab_variant.separator_width());
+            (start, width)
+        })
+    }
+
+    /// The cells of each border tab that fit in `strip`. A tab past its end has no width.
+    pub(crate) fn border_tab_rects(
+        strip: Rect,
+        tab_titles: &[RichText],
+        active_tab: usize,
+        tab_variant: TabVariant,
+    ) -> Vec<Rect> {
+        let strip_w = usize::from(strip.w);
+        Self::border_tab_spans(tab_titles, active_tab, tab_variant)
+            .map(|(start, width)| {
+                let start = start.min(strip_w);
+                Rect {
+                    x: strip
+                        .x
+                        .saturating_add(i16::try_from(start).unwrap_or(i16::MAX)),
+                    // Both are at most `strip.w`.
+                    w: width.min(strip_w - start) as u16,
+                    ..strip
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn border_index_at_col(
         tab_titles: &[RichText],
         active_tab: usize,
         tab_variant: TabVariant,
         col: usize,
     ) -> Option<usize> {
-        let mut x = 0usize;
-
-        for (i, title) in tab_titles.iter().enumerate() {
-            let title_w = title.width();
-
-            let (pad_l, pad_r) = if i == active_tab {
-                tab_variant.active_padding_width()
-            } else {
-                tab_variant.inactive_padding_width()
-            };
-
-            let w = title_w.saturating_add(pad_l).saturating_add(pad_r);
-
-            if col < x.saturating_add(w) {
-                return Some(i);
-            }
-            x = x.saturating_add(w);
-
-            // Add separator width if not the last tab.
-            if i + 1 < tab_titles.len() {
-                let sep_w = tab_variant.separator_width();
-                if col < x.saturating_add(sep_w) {
-                    return None; // Click on separator.
-                }
-                x = x.saturating_add(sep_w);
-            }
-        }
-
-        None
+        Self::border_tab_spans(tab_titles, active_tab, tab_variant)
+            .position(|(start, width)| (start..start.saturating_add(width)).contains(&col))
     }
 }
 
