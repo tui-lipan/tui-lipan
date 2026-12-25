@@ -24,6 +24,9 @@ preview starts a shell.
 Try these interactions to see how the builder code changes as you edit.
 
 - Change the root label and layout direction of a `Graph`.
+- Enter a URL in `QrCode`. If the full symbol won't fit, enlarge the preview.
+  The copied `fit_within` uses the preview dimensions. In a resizable app,
+  update that budget when the space available to the QR code changes.
 - Edit the text in `BigText` and cycle the font with `v`.
 - Switch `DiffView` between unified and split views.
 - Type in `TextArea` and switch between absolute and relative line numbers.

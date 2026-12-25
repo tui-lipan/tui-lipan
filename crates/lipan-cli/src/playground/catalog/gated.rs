@@ -1,7 +1,7 @@
 use tui_lipan::prelude::*;
 
 use super::choice::ChoiceDemo;
-use super::{WidgetId, WidgetMeta};
+use super::{PreviewHooks, PropControl, PropSpec, WidgetDemo, WidgetId, WidgetMeta};
 
 pub(super) const BIG_TEXT: WidgetMeta = WidgetMeta {
     id: WidgetId::BigText,
@@ -83,33 +83,103 @@ pub(super) const QR_CODE: WidgetMeta = WidgetMeta {
     category: "Display",
     summary: "QR payload and colors. Allow 29×15 cells for the sample",
     keywords: "qr-code barcode scan encode",
-    create: || {
-        ChoiceDemo::boxed(
-            ("Payload", "tui-lipan"),
-            "Colors",
-            &["Normal", "Inverted"],
-            &[false, true],
-            15,
-            |data, inverted| {
-                let qr = QrCode::new(data).fallback(Text::new("Payload too long"));
-                if inverted {
-                    qr.invert().into()
-                } else {
-                    qr.into()
-                }
-            },
-            |data, inverted| {
-                let mut code = format!(
-                    "QrCode::new({data:?})\n    .fallback(Text::new(\"Payload too long\"))"
-                );
-                if inverted {
-                    code.push_str("\n    .invert()");
-                }
-                code
-            },
-        )
-    },
+    create: || Box::new(QrDemo::default()),
 };
+
+#[derive(Debug)]
+struct QrDemo {
+    payload: String,
+    inverted: bool,
+}
+
+impl Default for QrDemo {
+    fn default() -> Self {
+        Self {
+            payload: "tui-lipan".into(),
+            inverted: false,
+        }
+    }
+}
+
+const QR_FALLBACK: &str = "QR won't fit. Enlarge the view or shorten the payload.";
+
+impl WidgetDemo for QrDemo {
+    fn prop_specs(&self) -> Vec<PropSpec> {
+        vec![
+            PropSpec {
+                id: "text",
+                label: "Payload",
+                control: PropControl::Text(self.payload.clone()),
+            },
+            PropSpec {
+                id: "variant",
+                label: "Colors",
+                control: PropControl::Choice {
+                    selected: usize::from(self.inverted),
+                    options: &["Normal", "Inverted"],
+                },
+            },
+        ]
+    }
+
+    fn set_text(&mut self, id: &str, value: String) {
+        if id == "text" {
+            self.payload = value;
+        }
+    }
+
+    fn cycle_choice(&mut self, id: &str, delta: isize) {
+        if id == "variant" && delta % 2 != 0 {
+            self.toggle_primary_variant();
+        }
+    }
+
+    fn toggle_primary_variant(&mut self) {
+        self.inverted = !self.inverted;
+    }
+
+    fn preferred_preview_height(&self) -> u16 {
+        QrCode::new(self.payload.as_str())
+            .size()
+            .map_or(15, |(_, h)| h)
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn build_widget_element(&self, hooks: &PreviewHooks) -> Element {
+        let qr = QrCode::new(self.payload.as_str())
+            .fit_within(hooks.stage_size)
+            .fallback(Text::new(QR_FALLBACK));
+        if self.inverted {
+            qr.invert().into()
+        } else {
+            qr.into()
+        }
+    }
+
+    fn emit_widget_code(&self) -> String {
+        self.code((29, 15))
+    }
+
+    fn emit_for_stage(&self, size: (u16, u16)) -> Option<String> {
+        Some(self.code(size))
+    }
+}
+
+impl QrDemo {
+    fn code(&self, size: (u16, u16)) -> String {
+        let mut code = format!(
+            "QrCode::new({:?})\n    .fit_within({size:?})\n    .fallback(Text::new({QR_FALLBACK:?}))",
+            self.payload
+        );
+        if self.inverted {
+            code.push_str("\n    .invert()");
+        }
+        code
+    }
+}
 
 pub(super) const DIFF_VIEW: WidgetMeta = WidgetMeta {
     id: WidgetId::DiffView,

@@ -2,7 +2,7 @@ use tui_lipan::prelude::*;
 
 use super::{PreviewHooks, PropControl, PropSpec, WidgetDemo, cycle_index};
 
-/// Read-only examples with one editable label and a choice of variants.
+/// Examples with one editable label and a choice of variants.
 /// Keep the variant typed so the preview and copied snippet use the same value.
 #[derive(Debug)]
 pub(super) struct ChoiceDemo<T: 'static> {
@@ -13,6 +13,7 @@ pub(super) struct ChoiceDemo<T: 'static> {
     labels: &'static [&'static str],
     values: &'static [T],
     selected: usize,
+    reset_generation: u64,
     height: u16,
     build: fn(&str, T) -> Element,
     emit: fn(&str, T) -> String,
@@ -36,6 +37,7 @@ impl<T: Copy + std::fmt::Debug + 'static> ChoiceDemo<T> {
             labels,
             values,
             selected: 0,
+            reset_generation: 0,
             height,
             build,
             emit,
@@ -85,10 +87,17 @@ impl<T: Copy + std::fmt::Debug> WidgetDemo for ChoiceDemo<T> {
     fn reset(&mut self) {
         self.text = self.initial.to_owned();
         self.selected = 0;
+        // Remount local state such as the recorder count and pan position.
+        self.reset_generation += 1;
     }
 
     fn build_widget_element(&self, _hooks: &PreviewHooks) -> Element {
-        (self.build)(&self.text, self.values[self.selected])
+        let element = (self.build)(&self.text, self.values[self.selected]);
+        if self.reset_generation == 0 {
+            element
+        } else {
+            element.key(format!("sample-{}", self.reset_generation))
+        }
     }
 
     fn emit_widget_code(&self) -> String {

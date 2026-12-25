@@ -32,6 +32,16 @@ impl PreviewSize {
         }
     }
 
+    fn fit(self, available: (u16, u16)) -> (u16, u16) {
+        match self {
+            Self::Auto => available,
+            Self::Fixed { w, h } => (
+                w.min(available.0.saturating_sub(2)),
+                h.min(available.1.saturating_sub(2)),
+            ),
+        }
+    }
+
     fn next_preset(self) -> Self {
         let idx = SIZE_PRESETS
             .iter()
@@ -89,6 +99,97 @@ impl State {
 
     fn current_code(&self) -> String {
         emit_builder_code(self.active_config(), self.active_theme())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PreviewLayout {
+    roomy: bool,
+    sidebar_width: u16,
+    slim: bool,
+    preview_w: u16,
+    preview_h: u16,
+    props_rows: Option<u16>,
+    code_height: Length,
+}
+
+impl State {
+    // The preview and Copy must use the same cell budget, including the outline
+    // around fixed presets. The fit argument never changes the source line count.
+    fn preview_layout(&self, viewport: Rect, properties: usize) -> (PreviewLayout, String) {
+        let source = self.current_code();
+        let layout = self.layout(viewport, properties, &source);
+        let source = catalog::code_for_stage(
+            self.active_config(),
+            self.active_theme(),
+            self.preview_size.fit((layout.preview_w, layout.preview_h)),
+        )
+        .unwrap_or(source);
+        (layout, source)
+    }
+
+    fn layout(&self, viewport: Rect, properties: usize, source: &str) -> PreviewLayout {
+        let preferred = self.active_config().preferred_preview_height();
+        if is_compact(viewport) {
+            // Four single-line labels and one outer frame.
+            let (preview_h, props, code) =
+                stacked_rows(viewport.h.saturating_sub(6), properties, source, preferred);
+            return PreviewLayout {
+                roomy: false,
+                sidebar_width: 0,
+                slim: false,
+                preview_w: viewport.w.saturating_sub(4),
+                preview_h,
+                props_rows: Some(props),
+                code_height: Length::Px(code),
+            };
+        }
+        // The tallest property pane needs 16 rows including borders. Leave
+        // three for code, two for its border and three for toolbars and gap.
+        let roomy = viewport.w >= 108 && viewport.h >= 24;
+        let sidebar_width = if roomy { 24 } else { 22 };
+        // Toolbar and shortcuts occupy one row each. The preview, property
+        // and code frames share the rest, including their borders.
+        let workspace_w = viewport.w.saturating_sub(sidebar_width + 3);
+        let auto = self.preview_size == PreviewSize::Auto;
+        // With two rows each for properties and code, a framed stack uses
+        // twelve rows outside the stage. Reuse compact controls to save three.
+        let slim = auto && !roomy && preferred > viewport.h.saturating_sub(12);
+        let (preview_w, preview_h, props_rows, code_height) = if roomy {
+            // Leave a one-cell gap around the 34-column property pane and code.
+            let mut top = (u32::from(viewport.h.saturating_sub(3)) * 3 / 5) as u16;
+            if auto {
+                top = top.max(preferred + 2).min(viewport.h - 7);
+            }
+            (
+                workspace_w.saturating_sub(35 + 4),
+                top - 2,
+                None,
+                Length::Flex(1),
+            )
+        } else {
+            let (preview, props, code) = stacked_rows(
+                viewport.h.saturating_sub(if slim { 5 } else { 8 }),
+                properties,
+                source,
+                preferred,
+            );
+            (
+                workspace_w.saturating_sub(4),
+                preview,
+                Some(props),
+                Length::Px(if slim { code } else { code + 2 }),
+            )
+        };
+        PreviewLayout {
+            roomy,
+            sidebar_width,
+            slim,
+            preview_w,
+            preview_h,
+            props_rows,
+            code_height,
+        }
     }
 }
 
@@ -262,7 +363,9 @@ impl Component for Playground {
                 ctx.state.copy_notice = None;
             }
             Message::CopyCode => {
-                let code = ctx.state.current_code();
+                let (_, code) = ctx
+                    .state
+                    .preview_layout(ctx.viewport(), ctx.state.active_config().prop_specs().len());
                 let line_count = code.lines().count();
                 match ctx.clipboard().copy(&code) {
                     Ok(()) => {
@@ -353,9 +456,7 @@ impl Component for Playground {
 
         let viewport = ctx.viewport();
         let compact = is_compact(viewport);
-        // The tallest property pane needs 16 rows including borders. Leave
-        // three for code, two for its border and three for toolbars and gap.
-        let roomy = viewport.w >= 108 && viewport.h >= 24;
+
         let accent = Style::new().fg(Color::Rgb(92, 220, 192));
         let code_style = Style::new().fg(Color::Rgb(255, 195, 120));
         let muted = Style::new().dim();
@@ -363,10 +464,20 @@ impl Component for Playground {
 
         let meta = CATALOG[ctx.state.index];
         let theme = ctx.state.active_theme();
-        let source = ctx.state.current_code();
         let specs = ctx.state.active_config().prop_specs();
+        let (layout, source) = ctx.state.preview_layout(viewport, specs.len());
+        let PreviewLayout {
+            roomy,
+            sidebar_width,
+            slim,
+            preview_w,
+            preview_h,
+            props_rows,
+            code_height,
+        } = layout;
 
         let hooks = PreviewHooks {
+            stage_size: ctx.state.preview_size.fit((preview_w, preview_h)),
             on_range: Some(link.callback(|(id, value)| Message::SetRange(id, value))),
             on_bool: Some(link.callback(|(id, value)| Message::SetBool(id, value))),
             on_text: Some(link.callback(|(id, value)| Message::SetText(id, value))),
@@ -385,6 +496,7 @@ impl Component for Playground {
                 meta,
                 theme,
                 preview_element,
+                layout,
                 &specs,
                 &source,
                 accent,
@@ -444,7 +556,7 @@ impl Component for Playground {
         }
 
         // Left sidebar: scrollable widget list.
-        let sidebar_width = if roomy { 24 } else { 22 };
+
         let menu = List::new()
             .items(CATALOG.iter().map(|entry| ListItem::new(entry.name)))
             .selected(ctx.state.index)
@@ -474,40 +586,6 @@ impl Component for Playground {
             .padding((0, 0))
             .child(menu);
 
-        // Toolbar and shortcuts occupy one row each. The preview, property
-        // and code frames share the rest, including their borders.
-        let workspace_w = viewport.w.saturating_sub(sidebar_width + 3);
-        let preferred = ctx.state.active_config().preferred_preview_height();
-        let auto = ctx.state.preview_size == PreviewSize::Auto;
-        // With two rows each for properties and code, a framed stack uses
-        // twelve rows outside the stage. Reuse compact controls to save three.
-        let slim = auto && !roomy && preferred > viewport.h.saturating_sub(12);
-        let (preview_w, preview_h, props_rows, code_height) = if roomy {
-            // Leave a one-cell gap around the 34-column property pane and code.
-            let mut top = (u32::from(viewport.h.saturating_sub(3)) * 3 / 5) as u16;
-            if auto {
-                top = top.max(preferred + 2).min(viewport.h - 7);
-            }
-            (
-                workspace_w.saturating_sub(35 + 4),
-                top - 2,
-                None,
-                Length::Flex(1),
-            )
-        } else {
-            let (preview, props, code) = stacked_rows(
-                viewport.h.saturating_sub(if slim { 5 } else { 8 }),
-                specs.len(),
-                &source,
-                preferred,
-            );
-            (
-                workspace_w.saturating_sub(4),
-                preview,
-                Some(props),
-                Length::Px(if slim { code } else { code + 2 }),
-            )
-        };
         let (stage_el, size_note) = build_preview_stage(
             preview_element,
             ctx.state.preview_size,
@@ -603,6 +681,7 @@ impl Playground {
         meta: catalog::WidgetMeta,
         theme: ThemeEntry,
         preview_element: Element,
+        layout: PreviewLayout,
         specs: &[PropSpec],
         source: &str,
         accent: Style,
@@ -618,16 +697,12 @@ impl Playground {
             toolbar = toolbar.child(child);
         }
 
-        // Four single-line labels and one outer frame.
-        let inner_w = ctx.viewport().w.saturating_sub(4);
-        let (inner_h, props_rows, code_rows) = stacked_rows(
-            ctx.viewport().h.saturating_sub(6),
-            specs.len(),
-            source,
-            ctx.state.active_config().preferred_preview_height(),
+        let props_rows = layout.props_rows.unwrap_or_default();
+        let (stage_el, size_note) = build_preview_stage(
+            preview_element,
+            ctx.state.preview_size,
+            (layout.preview_w, layout.preview_h),
         );
-        let (stage_el, size_note) =
-            build_preview_stage(preview_element, ctx.state.preview_size, (inner_w, inner_h));
 
         let code_header = ctx
             .state
@@ -648,7 +723,7 @@ impl Playground {
             .child(Text::new(code_header).height(Length::Px(1)).style(muted))
             .child(
                 code_scroll(source, code_style)
-                    .height(Length::Px(code_rows))
+                    .height(layout.code_height)
                     .key(format!("code-scroll-{}", meta.name))
                     .automation_id("code-scroll"),
             );
@@ -1080,10 +1155,7 @@ fn build_preview_stage(
             (stage, "Auto".to_owned())
         }
         PreviewSize::Fixed { w, h } => {
-            let max_w = available.0.saturating_sub(2);
-            let max_h = available.1.saturating_sub(2);
-            let eff_w = w.min(max_w);
-            let eff_h = h.min(max_h);
+            let (eff_w, eff_h) = preview_size.fit(available);
             let label = if eff_w == w && eff_h == h {
                 format!("{w}×{h}")
             } else {

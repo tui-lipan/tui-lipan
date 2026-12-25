@@ -498,7 +498,7 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
     // app doesn't have. Match its registry before comparing every palette cell.
     app.dispatch(Message::UseStarterCommands).unwrap();
     app.render();
-    // Use fixed 40x8 preview stage so every widget fits cleanly and deterministically.
+    // The fixed 40×8 stage also exercises the QR fallback in copied code.
     send_key(&mut app, KeyCode::Char('s'));
     send_key(&mut app, KeyCode::Char('s'));
 
@@ -516,6 +516,9 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
             .rect_of_key(&Key::from("preview-stage"))
             .expect("preview-stage rect");
         let frame = app.capture_frame();
+        if meta.id == catalog::WidgetId::QrCode {
+            assert!(code.contains(".fit_within((40, 8))"), "{code}");
+        }
         cases.push(Case {
             name: format!("catalog_{}", meta.name.to_lowercase()),
             w: stage_rect.w,
@@ -800,6 +803,103 @@ fn recorder_counts_the_chosen_key_and_escape_returns_to_the_picker() {
     assert!(app.capture_frame().plain_text().contains("Press F3 · 1"));
     send_key(&mut app, KeyCode::Esc);
     assert!(app.has_focus_within_key("widget-list"));
+    send_key(&mut app, KeyCode::Char('r'));
+    assert!(app.capture_frame().plain_text().contains("Press F2 · 0"));
+}
+
+fn wide_preview(name: &str) -> TestBackend<Playground> {
+    let mut app = TestBackend::new_with_viewport(
+        Playground::new(),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 24,
+        },
+    );
+    let index = CATALOG.iter().position(|meta| meta.name == name).unwrap();
+    app.dispatch(Message::SelectWidget(index)).unwrap();
+    app.render();
+    app
+}
+
+fn preview_text(app: &TestBackend<Playground>) -> String {
+    let stage = app.rect_of_key(&"preview-stage".into()).unwrap();
+    extract_stage_text(&app.capture_frame(), stage)
+}
+
+#[test]
+fn flow_preview_wraps_and_obeys_the_row_limit() {
+    let mut app = wide_preview("Flow");
+    let two = preview_text(&app);
+    send_key(&mut app, KeyCode::Char('v'));
+    let one = preview_text(&app);
+    assert!(
+        two.contains("input") && !one.contains("input"),
+        "{two}\n{one}"
+    );
+    assert!(one.contains('+'), "{one}");
+}
+
+#[test]
+fn pan_preview_keeps_wheel_movement_across_a_render() {
+    let mut app = wide_preview("PanView");
+    let stage = app.rect_of_key(&"preview-stage".into()).unwrap();
+    let before = preview_text(&app);
+    assert!(
+        before.contains("Market") && !before.contains("Harbor"),
+        "{before}"
+    );
+    assert!(
+        app.send_mouse(MouseEvent {
+            kind: tui_lipan::core::event::MouseKind::ScrollDown,
+            x: stage.x as u16 + 1,
+            y: stage.y as u16,
+            mods: KeyMods::SHIFT,
+        })
+        .unwrap()
+    );
+    app.render();
+    let after = preview_text(&app);
+    assert!(!after.contains("Market"), "{after}");
+    send_key(&mut app, KeyCode::Char('r'));
+    assert_eq!(preview_text(&app), before);
+}
+
+#[test]
+fn qr_preview_shows_a_fallback_instead_of_a_partial_symbol() {
+    let mut app = wide_preview("QrCode");
+    app.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 80,
+        h: 24,
+    });
+    app.render();
+    assert!(preview_text(&app).contains('█'));
+    app.dispatch(Message::SetText(
+        "text",
+        "https://example.com/products/featured".into(),
+    ))
+    .unwrap();
+    app.render();
+    let too_large = preview_text(&app);
+    assert!(
+        !too_large.contains('█') && too_large.contains("QR"),
+        "{too_large}"
+    );
+    app.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 120,
+        h: 36,
+    });
+    app.render();
+    assert!(preview_text(&app).contains('█'));
+    send_key(&mut app, KeyCode::Char('r'));
+    send_key(&mut app, KeyCode::Char('s'));
+    let small = preview_text(&app);
+    assert!(!small.contains('█') && small.contains("QR"), "{small}");
 }
 
 #[test]

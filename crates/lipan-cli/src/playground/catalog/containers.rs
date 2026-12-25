@@ -214,28 +214,34 @@ pub(super) const FLOW: WidgetMeta = WidgetMeta {
             &[2, 1, 3],
             5,
             |first, rows| {
-                Flow::new()
-                    .width(Length::Px(20))
-                    .gap(1)
-                    .max_rows(rows)
-                    .children(
-                        [
-                            first, "terminal", "layout", "input", "themes", "widgets", "docs",
-                        ]
-                        .into_iter()
-                        .map(|tag| Text::new(tag).into()),
+                HStack::new()
+                    .child(
+                        Flow::new()
+                            .width(Length::Px(20))
+                            .gap(1)
+                            .max_rows(rows)
+                            .children(
+                                [
+                                    first, "terminal", "layout", "input", "themes", "widgets",
+                                    "docs",
+                                ]
+                                .into_iter()
+                                .map(|tag| Text::new(tag).into()),
+                            ),
                     )
                     .into()
             },
             |first, rows| {
                 format!(
-                    r#"Flow::new()
-    .width(Length::Px(20))
-    .gap(1)
-    .max_rows({rows})
-    .children([{first:?}, "terminal", "layout", "input",
-        "themes", "widgets", "docs"]
-        .into_iter().map(|tag| Text::new(tag).into()))"#
+                    r#"HStack::new().child(
+    Flow::new()
+        .width(Length::Px(20))
+        .gap(1)
+        .max_rows({rows})
+        .children([{first:?}, "terminal", "layout", "input",
+            "themes", "widgets", "docs"]
+            .into_iter().map(|tag| Text::new(tag).into()))
+)"#
                 )
             },
         )
@@ -320,28 +326,31 @@ pub(super) const PAN_VIEW: WidgetMeta = WidgetMeta {
     name: "PanView",
     category: "Layout",
     summary: "Drag a wide route through a narrow viewport",
-    keywords: "pan scroll viewport offset horizontal",
+    keywords: "pan scroll viewport width horizontal",
     create: || {
         ChoiceDemo::boxed(
             ("Destination", "Harbor"),
-            "Column",
-            &["32", "16", "0"],
-            &[32, 16, 0],
+            "Width",
+            &["22", "16", "32"],
+            &[22, 16, 32],
             3,
-            |destination, x| {
-                PanView::new()
-                    .width(Length::Px(22))
-                    .offset((x, 0))
-                    .child(Text::new(route(destination)))
+            |destination, width| {
+                HStack::new()
+                    .child(
+                        PanView::new()
+                            .width(Length::Px(width))
+                            .child(Text::new(route(destination))),
+                    )
                     .into()
             },
-            |destination, x| {
+            |destination, width| {
                 let route = route(destination);
                 format!(
-                    r#"PanView::new()
-    .width(Length::Px(22))
-    .offset(({x}, 0))
-    .child(Text::new({route:?}))"#
+                    r#"HStack::new().child(
+    PanView::new()
+        .width(Length::Px({width}))
+        .child(Text::new({route:?}))
+)"#
                 )
             },
         )
