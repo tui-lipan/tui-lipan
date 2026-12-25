@@ -29,9 +29,8 @@ def failures(lipan, app, env, home):
         shown = common.run(
             [lipan, "verify", *([] if text else ["--json"]), "--scenario", case,
              "--features", "tui-lipan/devtools", "--bin", PACKAGE, *args],
-            app, env, status=1,
+            app, env, status=1, hides=("hunter", "***", "--hang"),
         )
-        assert "hunter" not in shown and "--hang" not in shown, shown
         return shown if text else json.loads(shown)["runs"][0]["failure"]
 
     password = [
@@ -71,7 +70,7 @@ def smoke(lipan, env, home):
     def run(command, path, success=True, *extra):
         data = json.loads(common.run(
             [lipan, command, "--scenario", path, "--json", "--example", "todo", *extra],
-            common.ROOT, env, status=0 if success else 1,
+            common.ROOT, env, status=0 if success else 1, hides=("type:private",),
         ))
         assert data["ok"] is success, data
         return data
@@ -149,7 +148,7 @@ def smoke(lipan, env, home):
     assert "min_width" in shown and "120x40" not in shown, shown
     check.write_text('{"version":1,"steps":[{"act":"type:private"},{"redacted":true}]}')
     failure = run("replay", check, False)
-    assert not failure["runs"] and "type:private" not in json.dumps(failure), failure
+    assert not failure["runs"] and "step 2: recording contains private" in failure["error"], failure
     print("ok: narrow failure is actionable and redacted steps block replay")
 
     # No environment flag should turn a verification pass into a baseline update.

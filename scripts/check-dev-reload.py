@@ -97,22 +97,22 @@ def smoke(lipan, app, env, private):
         dev.press(b"a")
         dev.expect("alpha", 2, dark, first)
         dev.wait("the original footer", lambda: "old footer" in dev.screen.text())
-        edit(('"obsolete"', '"intermediate"'))
-        edit(('"intermediate"', '"beta"'))
+        # However far apart, all saves during one build make one more build.
+        names = ["obsolete", "one", "two", "three", "four", "beta"]
+        for old, new in zip(names, names[1:]):
+            edit((f'"{old}"', f'"{new}"'))
+        common.save(asset, "dusk mode")
         hold.unlink()
         second = dev.started("beta", 2, green, replaces=first)
         ready(second)
         assert dev.output.count(b"\x1b[c") == 1, "repeated a silent startup probe"
         rows = records()
         assert rows[-1]["restore"]["restored"] == 1
-        # The two saves during the build count as one unless this machine was
-        # too busy to make them within the debounce. No outdated build may finish.
-        last = rows[-1]["attempt"]
-        assert last in (3, 4), rows
-        for attempt in range(2, last):
-            assert [row["event"] for row in rows if row["attempt"] == attempt] == [
-                "build_started", "superseded"
-            ], rows
+        assert rows[-1]["attempt"] == 3, rows
+        outdated = [row["event"] for row in rows if row["attempt"] == 2]
+        assert outdated == ["build_started", "superseded"], rows
+        final = next(row for row in rows if row["attempt"] == 3)
+        assert set(final["paths"]) == {str(main), str(asset)}, final
         dev.wait("the old footer to clear", lambda: "old footer" not in dev.screen.text())
         print("ok: style and content reloaded in the background with state", flush=True)
 
@@ -201,7 +201,8 @@ def smoke(lipan, app, env, private):
         restored = dev.started("delta", 10, green, replaces=original)
         ready(restored, "recovered")
         assert records()[-1]["restore"]["restored"] == 1
-        common.save(main, good.replace('"delta"', '"fixed"'))
+        # In place, as some editors save. A build of a half-written file may fail first.
+        main.write_text(good.replace('"delta"', '"fixed"'))
         fixed = dev.started("fixed", 10, green, replaces=restored)
         ready(fixed)
         # Three startup probes plus the two drains on handoff.

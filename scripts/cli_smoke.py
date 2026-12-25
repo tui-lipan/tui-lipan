@@ -336,6 +336,14 @@ def session_of(pid):
         return None
 
 
+def stop(kill, pid, sig=signal.SIGKILL):
+    """Signal a process or group that may have exited in the meantime."""
+    try:
+        kill(pid, sig)
+    except ProcessLookupError:
+        pass
+
+
 class Dev:
     def __init__(self, lipan, app, env, errors, interactive=False, args=(), command="dev"):
         self.screen = Screen()
@@ -432,16 +440,23 @@ class Dev:
         # Match on the private session so a recycled PID is never signalled.
         for sig in (signal.SIGTERM, signal.SIGKILL):
             if self.process.poll() is None:
-                os.killpg(self.process.pid, sig)
+                stop(os.killpg, self.process.pid, sig)
                 try:
                     self.process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     pass
         for pid in self.pids:
             if session_of(pid) == self.process.pid:
-                os.kill(pid, signal.SIGKILL)
+                stop(os.kill, pid)
         os.close(self.slave)
         os.close(self.master)
+
+
+def changes_builds(name):
+    """Whether a Cargo variable of the caller moves or rebuilds what we compile."""
+    return name in (
+        "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_TARGET",
+    ) or (name.startswith("CARGO_TARGET_") and name.endswith("_RUSTFLAGS"))
 
 
 def private_env(home):
@@ -453,6 +468,7 @@ def private_env(home):
     env = {
         name: value for name, value in os.environ.items()
         if not name.startswith(("TUI_LIPAN_", "LIPAN_", "ROZI", "XDG_", "LC_", "CARGO_TERM_"))
+        and not changes_builds(name)
         and name not in ("NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR", "TMUX", "STY",
                          "TERM_PROGRAM", "DISPLAY", "WAYLAND_DISPLAY")
     }
@@ -503,9 +519,10 @@ def clean(package, cwd, env):
     subprocess.run(["cargo", "clean", "--quiet", "-p", package], cwd=cwd, env=env)
 
 
-def run(command, cwd, env, status=0, timeout=BUILD_TIMEOUT, text=None):
+def run(command, cwd, env, status=0, timeout=BUILD_TIMEOUT, text=None, hides=()):
     """Run a command to its end with `text` on stdin and return its stdout. Any
-    other exit status, or a timeout, fails with everything it printed."""
+    other exit status, a timeout, or a string of `hides` in either stream fails
+    with everything it printed."""
     process = subprocess.Popen(
         command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True, start_new_session=True,
@@ -514,16 +531,18 @@ def run(command, cwd, env, status=0, timeout=BUILD_TIMEOUT, text=None):
         stdout, stderr = process.communicate(text, timeout)
         ended = f"exited with {process.returncode}"
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
+        stop(os.killpg, process.pid)
         stdout, stderr = process.communicate()
         ended = f"did not finish in {timeout}s"
     except BaseException:
-        os.killpg(process.pid, signal.SIGKILL)
+        stop(os.killpg, process.pid)
         process.communicate()
         raise
-    if ended != f"exited with {status}":
+    shown = [text for text in hides if text in stdout or text in stderr]
+    if ended != f"exited with {status}" or shown:
         raise AssertionError(
             f"{' '.join(map(str, command))}\n{ended}, expected exit status {status}"
+            f"{f' and no {shown}' if shown else ''}"
             f"\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr[-8000:]}"
         )
     return stdout
@@ -584,7 +603,4 @@ def main(check):
             raise
         finally:
             for pid in processes(root):
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                stop(os.kill, pid)

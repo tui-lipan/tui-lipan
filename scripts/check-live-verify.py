@@ -111,11 +111,11 @@ def headless(lipan, app, env, args, scenario):
         print("ok: fixed build passes the edited scenario and SIGINT ends the watch", flush=True)
     finally:
         if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGTERM)
+            smoke.stop(os.killpg, proc.pid, signal.SIGTERM)
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
+                smoke.stop(os.killpg, proc.pid)
                 proc.wait()
         proc.stdout.close()
 

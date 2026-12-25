@@ -196,7 +196,7 @@ reach the network and files outside that directory. The CLI refuses restricted
 [MCP sessions](#live-mcp) and never attaches to an existing app. Startup has
 a ten-second timeout. Each control request has a five-second deadline.
 
-To check the whole flow locally on Unix, run
+To check the whole flow locally on Linux, run
 `./scripts/check-cli scenarios` in the framework checkout.
 
 
@@ -250,7 +250,7 @@ Keep the stream private. Test names, paths, IDs and diagnostics can identify
 project data. Use disposable fixtures even in headless mode. The code runs
 with the permissions of your account.
 
-Run `./scripts/check-cli live-verify` on Unix in the framework checkout to
+Run `./scripts/check-cli live-verify` on Linux in the framework checkout to
 exercise compile recovery, overlapping edits and interactive state preservation.
 
 

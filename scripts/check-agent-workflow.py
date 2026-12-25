@@ -29,29 +29,62 @@ PAGES = [CHECKS, GUIDE, *(DOCS / f"{name}.md" for name in (
 ELSEWHERE = {
     "cargo run": "needs a terminal",
     "cargo snap": "an alias of this checkout",
+    "lipan debug --features tui-lipan/devtools": "check-debug.py",
+    "lipan debug --scenario PATH --viewport WxH": "check-debug.py",
+    "lipan dev": "check-dev-reload.py",
     "lipan dev --verify scenarios/ --json": "check-live-verify.py",
+    "lipan playground": "needs a terminal",
+    "lipan record --output repro.json": "check-scenarios.py",
+    "lipan replay --scenario repro.json": "check-scenarios.py",
     "lipan verify --scenario scenarios/add.yaml --update-baselines": "check-scenarios.py",
 }
 
 
+def parse(page):
+    """The prose of a page, and its fenced blocks as (heading, first line, body)."""
+    prose, fences, heading, mark = [], [], None, None
+    for line in page.read_text().splitlines(keepends=True):
+        fence = re.match(r"\s*(```+|~~~+)", line)
+        if mark is None and fence:
+            mark = fence[1]
+            fences.append((heading, line.rstrip("\n"), []))
+        elif mark is None:
+            prose.append(line)
+            if line.startswith("## "):
+                heading = line[3:].strip()
+        elif fence and line.strip() == mark:
+            mark = None
+        else:
+            fences[-1][2].append(line)
+    assert mark is None, f"{page.name} does not close a block"
+    return "".join(prose), [(heading, start, "".join(body)) for heading, start, body in fences]
+
+
 def blocks(page, language="sh"):
-    """The fenced blocks of a page by the heading above them."""
-    found, heading = {}, None
-    pattern = r"^## ([^\n]+)$|^```(\w+)\n(.*?)^```$"
-    for part in re.finditer(pattern, page.read_text(), re.MULTILINE | re.DOTALL):
-        if part[1]:
-            heading = part[1]
-        elif part[2] == language:
+    """The fenced blocks of a starter page by the heading above them."""
+    found = {}
+    for heading, start, body in parse(page)[1]:
+        # Nothing runs the blocks of another shell, or ones without a language.
+        assert start in ("```sh", "```yaml"), f"{page.name}: use ```sh or ```yaml, not {start!r}"
+        if start == f"```{language}":
             assert heading not in found, f"two {language} blocks under {heading!r} in {page.name}"
-            found[heading] = part[3]
+            found[heading] = body
     return found
 
 
+def spans(page):
+    """The code in backticks within a page's prose."""
+    return [" ".join(text.split()) for text in re.findall(r"`([^`]+)`", parse(page)[0])]
+
+
 def inline(page):
-    """Commands in backticks within a page's prose."""
-    prose = re.sub(r"^```.*?^```$", "", page.read_text(), flags=re.MULTILINE | re.DOTALL)
-    code = (" ".join(text.split()) for text in re.findall(r"`([^`]+)`", prose))
-    return {text for text in code if re.match(r"(lipan|cargo) \S", text)}
+    return {text for text in spans(page) if re.match(r"(lipan|cargo) \S", text)}
+
+
+def commands(script):
+    """The separate commands of a script, each on one line."""
+    for part in re.split(r"[\n|]", script.replace("\\\n", " ")):
+        yield " ".join(part.split())
 
 
 class Shell:
@@ -64,34 +97,37 @@ class Shell:
         self.ran = set()
 
     def __call__(self, command, status=0):
-        self.ran.add(command.strip())
+        # Prose leaves out the temporary directory.
+        self.ran.update(commands(re.sub(r'"\$\w+/([^"]+)"', r"\1", command)))
         return common.run(["sh", "-euc", command], self.cwd, self.env, status)
 
 
 def options(sh):
     """Every documented lipan command and option has to exist."""
-    commands = set(re.findall(r"^lipan (\w+)", sh("lipan --help"), re.MULTILINE))
-    assert {"new", "verify", "debug", "diagnose", "diff"} <= commands, commands
+    known = set(re.findall(r"^lipan ([\w-]+)", sh("lipan --help"), re.MULTILINE))
+    assert {"new", "verify", "debug", "diagnose", "diff"} <= known, known
     help_for = {}
     checked = 0
     for page in PAGES:
         path = str(page.relative_to(common.ROOT))
         assert not documentation(path), f"ci_scope.py skips this script for changes to {path}"
-        text = page.read_text().replace("\\\n", " ")
-        for command, rest in re.findall(r"\blipan ([a-z]+)\b([^`|\n]*)", text):
-            flags = set(re.findall(r"(?<!\S)--[a-z][a-z-]*", rest.split(" -- ")[0]))
-            if command not in commands:
-                # Prose such as "lipan has" is not a command, unless it takes options.
-                assert not flags, f"{page.name}: no command `lipan {command}`"
+        code = [*spans(page), *(body for _, _, body in parse(page)[1])]
+        for line in (line for script in code for line in commands(script)):
+            if not (found := re.search(r"(?<![\w-])lipan (?!-)(\S+)(.*)", line)):
                 continue
-            # Options of Cargo pass through.
-            flags -= {"--help", "--example", "--features", "--bin"}
-            if flags:
-                if command not in help_for:
-                    help_for[command] = sh(f"lipan {command} --help")
-                known = set(re.findall(r"--[a-z][a-z-]*", help_for[command]))
-                assert flags <= known, f"{page.name}: `lipan {command}` has no {flags - known}"
-                checked += len(flags)
+            command, rest = found[1], found[2].split(" -- ")[0]
+            assert command in known, f"{page.name}: no command {command!r} in `{line}`"
+            flags = set(re.findall(r"(?<!\S)--[^\s=]+", rest)) - {"--help"}
+            if not flags:
+                continue
+            if command not in help_for:
+                text = sh(f"lipan {command} --help")
+                help_for[command] = set(re.findall(r"--[a-z][a-z0-9-]*", text))
+                if "[cargo build options]" in text:
+                    help_for[command] |= {"--example", "--features", "--bin"}
+            unknown = flags - help_for[command]
+            assert not unknown, f"{page.name}: `lipan {command}` has no {unknown}"
+            checked += len(flags)
     assert checked > 20, f"found only {checked} documented options"
     print("ok: every documented lipan command and option exists", flush=True)
 
@@ -109,7 +145,7 @@ def create(sh, root):
     written, documented = (app / SCENARIO).read_text(), blocks(CHECKS, "yaml")
     assert documented == {"Check the counter on Unix": written}, (documented, written)
     capture = blocks(CHECKS)["Inspect without a terminal"]
-    assert capture in guide, f"{GUIDE.name} should capture a frame with\n{capture}"
+    assert list(blocks(GUIDE).values()) == [capture], f"{GUIDE.name} should only run\n{capture}"
 
     # Keep the version, so that Cargo rejects a requirement this checkout does not meet.
     manifest = app / "Cargo.toml"
@@ -194,7 +230,7 @@ def swept(shown):
     sizes = [f"{width}x24" for width in range(40, 121, 10)]
     assert report["version"] == 1 and report["ok"] is True, report
     assert [run["viewport"] for run in report["runs"]] == sizes, report
-    assert not any(run["issues"] for run in report["runs"]), report
+    assert all(run["ok"] is True and run["issues"] == [] for run in report["runs"]), report
     assert report["summary"]["passing_viewports"] == sizes, report
     assert report["summary"]["failing_viewports"] == [], report
 
@@ -288,7 +324,9 @@ def check(lipan, root):
             print(f"ok: {heading}", flush=True)
         break_things(sh, app)
 
-        mentioned = inline(CHECKS) | inline(GUIDE)
+        assert '"name":"Input"' in sh("lipan widgets --json").replace(" ", "")
+        assert "TextArea" in sh("lipan describe TextArea --json")
+        mentioned = inline(CHECKS) | inline(GUIDE) | inline(DOCS / "agents.md")
         unknown = {
             command for command in mentioned - ELSEWHERE.keys()
             if not command.endswith("--help")

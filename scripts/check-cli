@@ -11,6 +11,8 @@ cd "$(dirname "$0")/.." || exit 1
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 export PYTHONDONTWRITEBYTECODE=1
+# These would move the executable or rebuild what the scripts share. They drop them too.
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS CARGO_BUILD_TARGET
 
 scripts=("$@")
 if [[ "$#" -eq 0 ]]; then

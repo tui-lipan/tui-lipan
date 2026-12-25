@@ -38,7 +38,7 @@ Mixed changes, pushes to `main` and manual CI runs also get the full suite.
 ## Agent workflow
 
 Coding agents follow [the agent guide](docs/agents.md) and
-[the starter checks](docs/agent-checks.md) literally, so CI does too. On Unix, run
+[the starter checks](docs/agent-checks.md) literally, so CI does too. On Linux, run
 the same job locally with
 
 ```bash
@@ -47,11 +47,13 @@ the same job locally with
 
 It builds `lipan` and takes a few minutes the first time. `./scripts/check-cli debug`
 runs only `scripts/check-debug.py`. The scripts use private directories and share
-[cli_smoke.py](scripts/cli_smoke.py).
+[cli_smoke.py](scripts/cli_smoke.py). The full run is only checked on Linux. Some
+process checks read `/proc`, so do not expect it to pass on macOS.
 
 `check-agent-workflow.py` creates an app with `lipan new --agent` and runs the
-`sh` blocks of both pages word for word. When you add a block or change what a
-command prints, update what the script expects in the same commit.
+`sh` blocks of both pages word for word. It rejects blocks in other shells or
+without a language. When you add a block or change what a command prints, update
+what the script expects in the same commit.
 
 ## Visual baselines
 

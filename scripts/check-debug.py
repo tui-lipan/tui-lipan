@@ -21,6 +21,8 @@ import time
 import cli_smoke as common
 
 PACKAGE = "lipan-debug-smoke"
+# The password, and mask characters that would give away its length.
+PRIVATE = ("hunter2", "***")
 TODO = common.ROOT / "crates/lipan-cli/scenarios/todo.yaml"
 
 
@@ -39,6 +41,7 @@ class Debug:
                 stdout=subprocess.PIPE, stderr=stderr, start_new_session=True,
             )
         self.pending = b""
+        self.transcript = b""
         self.started = self.reply("start", common.BUILD_TIMEOUT)
 
     def reply(self, command, timeout=common.UI_TIMEOUT):
@@ -48,6 +51,7 @@ class Debug:
             chunk = os.read(self.process.stdout.fileno(), 1 << 20)
             assert chunk, f"no reply to {command}"
             self.pending += chunk
+            self.transcript += chunk
         line, self.pending = self.pending.split(b"\n", 1)
         reply = json.loads(line)
         assert reply["command"] == command, reply
@@ -65,12 +69,30 @@ class Debug:
 
     def close(self):
         if self.process.poll() is None:
-            os.killpg(self.process.pid, signal.SIGKILL)
+            common.stop(os.killpg, self.process.pid)
         self.process.communicate()
 
 
 def changes(step):
     return {c["id"]: c["fields"] for c in step["changes"] if c["change"] == "changed" and c["id"]}
+
+
+def nodes(node):
+    yield node
+    for child in node["children"]:
+        yield from nodes(child)
+
+
+def compare(lipan, home, env, before, after):
+    """Diff two snapshots with and without --check."""
+    command = [lipan, "diff", before, after, "--json"]
+    report = json.loads(common.run(command, home, env, hides=PRIVATE))
+    assert report["version"] == 1 and report["ok"] is True, report
+    checked = common.run([*command, "--check"], home, env, 1 if report["changed"] else 0,
+                         hides=PRIVATE)
+    assert json.loads(checked) == report, checked
+    counts = {kind: count for kind, count in report["summary"].items() if count}
+    return report["changed"], counts, report["changes"]
 
 
 def scenario(lipan, env, home):
@@ -136,6 +158,40 @@ def scenario(lipan, env, home):
     print("ok: the saved steps replay without the dropped ones", flush=True)
 
 
+def compare_snapshots(lipan, home, env, before, after):
+    changed, counts, listed = compare(lipan, home, env, before, after)
+    assert changed is True and counts == {"total": 2, "changed": 2}, (counts, listed)
+    fields = changes({"changes": listed})
+    assert set(fields) == {"user", "password"}, listed
+    assert fields["user"]["value"] == {"before": "", "after": "ada"}, listed
+    assert fields["password"] == {"focused": {"before": True, "after": False}}, listed
+    assert compare(lipan, home, env, after, after) == (False, {}, [])
+
+    # A file from elsewhere can hold the raw value. It counts as a change, unread.
+    def edited(name, change):
+        snapshot = json.loads(after.read_text())
+        form, = (n for n in nodes(snapshot["root"])
+                 if "password" in [child["automation_id"] for child in n["children"]])
+        change(form, next(n for n in form["children"] if n["automation_id"] == "password"))
+        path = home / name
+        path.write_text(json.dumps(snapshot))
+        return path
+
+    raw = edited("raw.json", lambda _, field: field["value"].update(text="hunter2"))
+    changed, counts, listed = compare(lipan, home, env, after, raw)
+    assert changed is True and counts == {"total": 1, "changed": 1, "redacted": 1}, (counts, listed)
+    entry, = listed
+    hidden = {"before": "(redacted)", "after": "(redacted)"}
+    assert entry["id"] == "password" and entry["redacted"] is True, entry
+    assert entry["fields"] == {"value": hidden}, entry
+    gone = edited("gone.json", lambda form, field: form["children"].remove(field))
+    changed, counts, listed = compare(lipan, home, env, raw, gone)
+    assert changed is True and counts["removed"] == counts["redacted"] == 1, (counts, listed)
+    entry, = (entry for entry in listed if entry["change"] == "removed")
+    assert entry["id"] == "password" and entry["redacted"] is True, entry
+    print("ok: a diff lists every change, hides private values and sets its status", flush=True)
+
+
 def crash(lipan, app, env, home):
     waiting = home / "waiting"
     debug = Debug(lipan, app, env, "--bin", PACKAGE,
@@ -145,30 +201,42 @@ def crash(lipan, app, env, home):
         assert debug.started["devtools"] and debug.started["png"], debug.started
         before = home / "before.json"
         after = home / "after.json"
-        debug(f"snapshot {before}")
+        typed = home / "typed.json"
+        views = ("inspect #password", "tree #password", "tree")
         debug.step("act focus:#password")
+        debug(f"snapshot {before}")
+        empty = [debug(view) for view in views]
         secret = debug.step("act type:hunter2")
-        assert secret["redacted"] and "act" not in secret, secret
+        assert secret["redacted"] and secret["changes"] == [] and "act" not in secret, secret
+        # Nothing may tell a typed password from an empty field, not even its length.
+        assert [debug(view) for view in views] == empty, empty
+        field = empty[0]["node"]
+        assert field["value"] == {"sensitivity": "masked", "text": None}, field
+        assert field["text"] is None, field
+        debug(f"snapshot {typed}")
+        assert json.loads(typed.read_text())["root"] == json.loads(before.read_text())["root"]
         debug.step("expect { id: password, value: hunter2 }", ok=False)
         assert "act" in debug.step("act focus:#user")
         assert "act" in debug.step("act type:ada")
-        assert debug("inspect #password")["node"]["value"]["sensitivity"] == "masked"
         result = debug(f"snapshot {after}")
         assert result["schema"] == "tui-lipan.semantic/2" and Path(result["path"]) == after
-        assert after.stat().st_mode & 0o077 == 0 and "hunter2" not in after.read_text()
+        assert after.stat().st_mode & 0o077 == 0
+        assert not any(secret in after.read_text() for secret in PRIVATE), after.read_text()
         debug(f"snapshot {before}", ok=False)
-        change = common.run([lipan, "diff", before, after, "--json"], home, env)
-        assert "hunter2" not in change and "ada" in change, change
-        assert json.loads(change)["ok"], change
+        compare_snapshots(lipan, home, env, before, after)
         waited = debug.step("act wait-for:value=hunter2,#password,50", ok=False)
         assert waited["redacted"], waited
         # The prompt is gone again by the time anyone could look.
         assert debug.step("act click:#unlock; focus:#prompt; type:hunter2; key:Enter")["redacted"]
         assert debug("tree #user")["nodes"]
-        assert "hunter2" not in json.dumps([debug("history"), debug("tree")])
+        debug("history")
+        debug("tree")
 
         assert debug.step("trace click:#help")["trace"]["target"], "no trace"
-        assert debug("inspect #crash")["devtools"]["widget"]
+        found = debug("inspect #crash")["devtools"]
+        line = common.LOGIN_RS.split('.automation_id("crash")')[0].count("\n") + 1
+        assert found["widget"] == "Button", found
+        assert (found["source"]["file"], found["source"]["line"]) == ("src/main.rs", line), found
         assert "\x1b[31mhelp" in debug("log")["log"]
         image = home / "screen.png"
         debug(f"png {image}")
@@ -177,7 +245,11 @@ def crash(lipan, app, env, home):
         saved = home / "private.json"
         result = debug(f"save {saved}")
         assert result["redacted"] == [2, 3, 6, 7] and result["traced"] == [8], result
-        assert "hunter2" not in saved.read_text()
+        errors = (home / "debug.log").read_text()
+        for secret in PRIVATE:
+            assert secret not in saved.read_text(), saved.read_text()
+            assert secret not in debug.transcript.decode(), debug.transcript.decode()
+            assert secret not in errors, errors
         print("ok: private input stays out of replies and saved files", flush=True)
 
         debug("restart")
@@ -195,15 +267,17 @@ def crash(lipan, app, env, home):
 
         # A long wait must not hold up the exit or leave the app running.
         waiting.unlink()
-        started = time.monotonic()
         debug.process.stdin.write(b"act click:#help; sleep:4500\n")
         debug.process.stdin.flush()
+        deadline = time.monotonic() + common.UI_TIMEOUT
         while not waiting.exists():
-            assert time.monotonic() - started < 4, "the action did not start"
+            assert time.monotonic() < deadline, "the action did not start"
             time.sleep(0.01)
+        signalled = time.monotonic()
         debug.process.send_signal(signal.SIGTERM)
         assert debug.process.wait(common.UI_TIMEOUT) == 130
-        assert time.monotonic() - started < 4.5, "waited for the action to end"
+        took = time.monotonic() - signalled
+        assert took < 2.5, f"took {took:.1f}s to stop"
         assert not app_processes(home), "the app outlived lipan debug"
         assert not list(home.glob("tmp/.tmp*")), "left private files behind"
         print("ok: a signal ends a wait and removes the app and its files", flush=True)
@@ -240,7 +314,7 @@ def terminal(lipan, env, home):
         assert piped.returncode == 1 and b"panicked" not in errors, errors
     finally:
         if piped.poll() is None:
-            os.killpg(piped.pid, signal.SIGKILL)
+            common.stop(os.killpg, piped.pid)
             piped.wait()
     print("ok: the prompt, Ctrl+D and a closed pipe end cleanly", flush=True)
 
