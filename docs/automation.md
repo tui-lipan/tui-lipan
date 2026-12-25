@@ -406,8 +406,8 @@ A focusable splitter exposes a separator with increment and decrement actions.
 Its focused value announces the active handle and adjacent pane sizes. During
 keyboard pickup the source reports “Picked up” and the selected target reports
 “Insert before” or “Insert after” as a polite live update. Each takes the first
-name in its content for the duration of the drag. Set `semantic_name` to choose
-another. Drag payloads stay private. Actionable toast alerts expose Click for
+name in its content for the duration of the drag and skips sensitive content. Set
+`semantic_name` to choose another. Drag payloads stay private. Actionable toast alerts expose Click for
 the lifetime of the action.
 
 Sliders, progress bars, number inputs and linked scrollbars report a
@@ -893,7 +893,8 @@ App::new().mcp(policy).mount(component).run()?;
 generation and a flat list of controls. Each grant exposes only its own ID.
 Unlisted IDs, unnamed internal children, announcements and other UI stay
 private. Use `.expose` for read-only access. The caller sees the accessible
-name, role, public value, state and available actions. A masked control or
+name, role, public value, state and available actions. A name that a control takes
+from its content during a keyboard drag is left out. A masked control or
 one marked `.sensitive_value(true)` reports only its ID and `redacted: true`.
 It accepts no actions and its semantic descendants are omitted. A modal keeps
 these protections when it moves into an overlay. A `semantic_hidden()` modal

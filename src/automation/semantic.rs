@@ -421,6 +421,9 @@ pub struct SemanticNode {
     /// a point selector picks the topmost node under a cell.
     pub overlay_order: Option<u64>,
     pub(crate) runtime_node: Option<NodeId>,
+    /// Whether `name` was taken from something inside the node, which has reasons of its own to
+    /// stay private.
+    pub(crate) name_is_borrowed: bool,
 }
 
 impl SemanticNode {
@@ -751,6 +754,7 @@ pub(crate) fn project_table_semantics(
             children,
             overlay_order: None,
             runtime_node: None,
+            name_is_borrowed: false,
         },
     }
 }
@@ -804,6 +808,7 @@ fn inherit_portal_semantics(node: &mut SemanticNode, root: &Node, placeholder: &
         && let Some(name) = &placeholder.semantic_name
     {
         node.name = Some(name.to_string());
+        node.name_is_borrowed = false;
     }
     if root.automation_id.is_none()
         && let Some(automation_id) = &placeholder.automation_id
@@ -919,23 +924,26 @@ fn project_node(
     }
     let role = node.semantic_role.unwrap_or_else(|| role_for_node(node));
     let detail = node.semantic_detail.as_deref();
-    let name = node
+    let own_name = node
         .semantic_name
         .as_ref()
         .or_else(|| detail?.name.as_ref())
         .map(ToString::to_string)
-        .or_else(|| name_for_node(node))
-        .or_else(|| {
-            let takes_part = match &node.kind {
-                NodeKind::DragSource(source) => source.keyboard_dragging,
-                NodeKind::DropTarget(target) => target.keyboard_insertion.is_some(),
-                _ => false,
-            };
-            // "Picked up" and "Insert before" are read out on their own, so say what of. At rest
-            // the content speaks for itself, and a second node with its name would only make
-            // selectors ambiguous.
-            takes_part.then(|| first_name(&children)).flatten()
-        });
+        .or_else(|| name_for_node(node));
+    let borrowed_name = || {
+        let takes_part = match &node.kind {
+            NodeKind::DragSource(source) => source.keyboard_dragging,
+            NodeKind::DropTarget(target) => target.keyboard_insertion.is_some(),
+            _ => false,
+        };
+        // "Picked up" and "Insert before" are read out on their own, so say what of. At rest the
+        // content speaks for itself, and a second node with its name would only make selectors
+        // ambiguous.
+        takes_part.then(|| first_name(&children)).flatten()
+    };
+    let borrowed_name = own_name.is_none().then(borrowed_name).flatten();
+    let name_is_borrowed = borrowed_name.is_some();
+    let name = own_name.or(borrowed_name);
     let description = detail
         .and_then(|detail| detail.description.as_deref())
         .map(str::to_owned)
@@ -1018,6 +1026,7 @@ fn project_node(
         children,
         overlay_order,
         runtime_node,
+        name_is_borrowed,
     };
     label_wrapped_control(tree, node, &mut projected);
     if let Some(parts) = detail.and_then(|detail| detail.field) {
@@ -1035,10 +1044,12 @@ fn project_node(
     Some(projected)
 }
 
-/// The first name in reading order. Never a value, which may be private.
+/// The first name in reading order, passing over sensitive content. Never a value, which may be
+/// private.
 fn first_name(nodes: &[SemanticNode]) -> Option<String> {
     nodes
         .iter()
+        .filter(|node| !is_sensitive(node))
         .find_map(|node| node.name.clone().or_else(|| first_name(&node.children)))
 }
 
@@ -1456,6 +1467,7 @@ fn label_wrapped_control(tree: &NodeTree, wrapper: &Node, node: &mut SemanticNod
             .filter(|parent| parent.semantic_role == Some(SemanticRole::ComboBox));
         if picker.unwrap_or(owner).semantic_name.is_none() {
             control.name = Some(name.to_string());
+            control.name_is_borrowed = false;
         }
     }
     if let Some(text) = &detail.description {
@@ -2040,6 +2052,7 @@ fn synthetic_node(
         children,
         overlay_order,
         runtime_node: Some(runtime_node),
+        name_is_borrowed: false,
     }
 }
 

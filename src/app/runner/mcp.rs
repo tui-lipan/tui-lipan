@@ -73,11 +73,18 @@ fn collect<'a>(node: &'a SemanticNode, policy: &'a McpPolicy, out: &mut Vec<Targ
 }
 
 impl Target<'_> {
+    /// The control's own name. One it borrows from its content belongs to a child that the policy
+    /// may not list.
+    fn name(&self) -> Option<&str> {
+        let name = self.node.name.as_deref();
+        name.filter(|_| !self.node.name_is_borrowed)
+    }
+
     fn matches(&self, action: &Action) -> bool {
         !self.redacted
             && match (&action.id, &action.name) {
                 (Some(id), None) => self.id.as_ref() == id,
-                (None, Some(name)) => !name.is_empty() && self.node.name.as_ref() == Some(name),
+                (None, Some(name)) => !name.is_empty() && self.name() == Some(name),
                 _ => false,
             }
     }
@@ -155,7 +162,7 @@ impl Target<'_> {
         }
         match policy.approve(&McpRequest {
             id: self.id,
-            name: self.node.name.as_deref(),
+            name: self.name(),
             role: self.node.role,
             action,
             text: args.text.as_deref(),
@@ -181,7 +188,7 @@ impl Target<'_> {
             .collect();
         json!({
             "id": self.id.as_ref(), "role": format!("{:?}", node.role),
-            "name": node.name, "value": node.value.as_ref().and_then(|v| v.text.as_ref()),
+            "name": self.name(), "value": node.value.as_ref().and_then(|v| v.text.as_ref()),
             "enabled": node.enabled, "focused": node.focused, "in_view": node.in_view,
             "checked": node.checked.map(|c| format!("{c:?}")),
             "selected": node.selected, "expanded": node.expanded, "actions": actions,

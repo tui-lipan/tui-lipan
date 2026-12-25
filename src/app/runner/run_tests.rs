@@ -13823,6 +13823,82 @@ fn control_mcp_local_approval_is_single_use_and_origin_follows_each_message() {
     assert_eq!(runner.core.ctx.state, [false, false, true, false]);
 }
 
+/// "Picked up" says what of, which must not carry private text out of the content it names.
+#[cfg(all(unix, feature = "mcp", feature = "ui-snapshot-json"))]
+#[test]
+fn control_never_moves_private_content_into_the_name_of_what_is_dragged() {
+    use crate::{DragPayload, DragSource, DropTarget, McpPolicy};
+
+    struct Vault;
+    impl Component for Vault {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, (): (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let secret = |text| Element::from(VStack::new().child(Text::new(text)));
+            let card = DragSource::new()
+                .focusable(true)
+                .on_drag_start(|_| Some(Box::new(1_u32) as Box<dyn DragPayload>))
+                .child(secret("ACCT-4417").sensitive_value(true));
+            let safe = VStack::new()
+                .child(secret("PIN-9999").sensitive_value(true))
+                .child(Text::new("Unlisted"));
+            let target = DropTarget::new().on_drop(Callback::new(|_| ()));
+            VStack::new()
+                .child(Element::from(card).automation_id("card"))
+                .child(Element::from(target.child(safe)).automation_id("safe"))
+                .into()
+        }
+    }
+
+    let bounds = Rect {
+        x: 0,
+        y: 0,
+        w: 40,
+        h: 8,
+    };
+    let mut runner = AppRunner::new(App::new().focus_policy(FocusPolicy::Auto), Vault, ());
+    runner.mount(bounds);
+    runner.lay_out(bounds);
+    let written = |runner: &mut AppRunner<Vault>| {
+        ["snapshot json", "snapshot"].map(|command| {
+            let text = control_exchange(runner, command).unwrap();
+            ["ACCT-4417", "PIN-9999", "Picked up"].map(|part| text.matches(part).count())
+        })
+    };
+    let at_rest = written(&mut runner);
+    control_exchange(&mut runner, "act focus:#card;key:space").unwrap();
+
+    let tree = runner.core.semantic_tree(runner.focus.focused);
+    let said = |id: &'static str| {
+        let has_id = |node: &&crate::SemanticNode| node.automation_id == Some(id.into());
+        let node = tree.nodes().find(has_id).unwrap();
+        let value = node.value.as_ref().and_then(|value| value.text.clone());
+        (node.name.clone(), value.unwrap())
+    };
+    assert_eq!(said("card"), (None, "Picked up".to_owned()));
+    let unlisted = Some("Unlisted".to_owned());
+    assert_eq!(said("safe"), (unlisted, "Insert before".to_owned()));
+
+    // Each private text is still written only where it is drawn.
+    for (rest, drag) in at_rest.into_iter().zip(written(&mut runner)) {
+        assert!(rest[0] > 0 && rest[2] == 0 && drag[2] > 0);
+        assert_eq!(rest[..2], drag[..2]);
+    }
+
+    runner.mcp = Some(McpPolicy::new().expose("card").expose("safe"));
+    let listed = control_exchange(&mut runner, "mcp inspect").unwrap();
+    for (value, private) in [("Picked up", "ACCT-4417"), ("Insert before", "Unlisted")] {
+        assert!(listed.contains(value), "{listed}");
+        assert!(!listed.contains(private), "{listed}");
+    }
+    assert!(!listed.contains("PIN-9999"), "{listed}");
+}
+
 #[test]
 fn control_ping_answers_pong() {
     let mut runner = control_runner();
