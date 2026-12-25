@@ -582,17 +582,19 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
             send_key(&mut app, KeyCode::Char('v'));
         }
 
-        if matches!(
-            meta.id,
-            catalog::WidgetId::Popover
-                | catalog::WidgetId::Tooltip
-                | catalog::WidgetId::ContextMenu
-                | catalog::WidgetId::Flowchart
-                | catalog::WidgetId::Chart
-                | catalog::WidgetId::Divider
-                | catalog::WidgetId::Splitter
-                | catalog::WidgetId::DatePicker
-        ) {
+        if meta.id.feature().is_some()
+            || meta.category == "Diagrams"
+            || matches!(
+                meta.id,
+                catalog::WidgetId::Popover
+                    | catalog::WidgetId::Tooltip
+                    | catalog::WidgetId::ContextMenu
+                    | catalog::WidgetId::Chart
+                    | catalog::WidgetId::Divider
+                    | catalog::WidgetId::Splitter
+                    | catalog::WidgetId::DatePicker
+            )
+        {
             send_key(&mut app, KeyCode::Char('v'));
             send_key(&mut app, KeyCode::Char('c'));
             let toggled = app.capture_frame();
@@ -629,6 +631,16 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
         "[package]\nname = \"playground-code-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\ntui-lipan = {{ path = {:?} }}\n",
         workspace_root.display().to_string()
     );
+    // Keep the default snippets honest even when the CLI itself enables more
+    // features. Compile the optional examples separately with their listed gates.
+    let features: std::collections::BTreeSet<_> = CATALOG
+        .iter()
+        .filter_map(|meta| meta.id.feature().map(|name| format!("tui-lipan/{name}")))
+        .collect();
+    let probe_manifest = format!(
+        "{probe_manifest}\n[features]\ngated = {:?}\n",
+        features.into_iter().collect::<Vec<_>>()
+    );
     write_if_changed(&probe_crate.join("Cargo.toml"), &probe_manifest);
 
     let mut main_rs = String::from(
@@ -653,10 +665,15 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
     );
 
     for (i, case) in cases.iter().enumerate() {
+        let gate = if case.code.starts_with("// tui-lipan feature: ") {
+            "#[cfg(feature = \"gated\")]"
+        } else {
+            "#[cfg(not(feature = \"gated\"))]"
+        };
         let fn_name = format!("build_{i}");
         main_rs.push_str(&format!(
-            "    fn {fn_name}() -> Element {{\n        ({code}).into()\n    }}\n\
-             {{\n\
+            "    {gate}\n    fn {fn_name}() -> Element {{\n        ({code}).into()\n    }}\n\
+             {gate}\n    {{\n\
                  let mut backend = TestBackend::new_with_viewport(\n\
                      Snippet({fn_name}),\n\
                      Rect {{ x: 0, y: 0, w: {w}, h: {h} }},\n\
@@ -687,21 +704,25 @@ fn copied_builder_code_compiles_and_matches_preview_cells() {
     write_if_changed(&probe_crate.join("src/main.rs"), &main_rs);
 
     let jobs = std::env::var("CARGO_BUILD_JOBS").unwrap_or_else(|_| "2".to_owned());
-    let output = Command::new("cargo")
-        .args(["run", "--quiet", "--manifest-path"])
-        .arg(probe_crate.join("Cargo.toml"))
-        .env("CARGO_TARGET_DIR", &probe_target)
-        .env("CARGO_BUILD_JOBS", jobs)
-        .env("CARGO_PROFILE_DEV_DEBUG", "0")
-        .output()
-        .expect("run playground code probe");
+    for flags in [&[][..], &["--features", "gated"][..]] {
+        let output = Command::new("cargo")
+            .args(["run", "--quiet"])
+            .args(flags)
+            .arg("--manifest-path")
+            .arg(probe_crate.join("Cargo.toml"))
+            .env("CARGO_TARGET_DIR", &probe_target)
+            .env("CARGO_BUILD_JOBS", &jobs)
+            .env("CARGO_PROFILE_DEV_DEBUG", "0")
+            .output()
+            .expect("run playground code probe");
 
-    assert!(
-        output.status.success(),
-        "emitted builder code probe failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+        assert!(
+            output.status.success(),
+            "emitted builder code probe failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[test]
@@ -732,6 +753,79 @@ fn shortcuts_respect_modifiers_and_preview_editing() {
     app.send_key(KeyEvent::new(KeyCode::Char('c'), KeyMods::CTRL))
         .unwrap();
     assert!(copied.borrow().is_empty());
+}
+
+#[test]
+fn find_every_diagram_and_gated_widget_with_its_required_feature() {
+    let api: serde_json::Value = serde_json::from_str(include_str!("../widgets/api.json")).unwrap();
+    let mut app = TestBackend::new(Playground::new());
+    app.render();
+    for (name, widget) in api["widgets"].as_object().unwrap() {
+        // These terminal helpers are not renderable widgets.
+        if matches!(name.as_str(), "TerminalPty" | "TerminalScreen") {
+            continue;
+        }
+        let feature = widget["features"][0].as_str();
+        if feature.is_none()
+            && !widget["guide"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("widgets/diagrams.md")
+        {
+            continue;
+        }
+        send_key(&mut app, KeyCode::Char('f'));
+        type_text(&mut app, name);
+        send_key(&mut app, KeyCode::Enter);
+        assert_eq!(CATALOG[app.state().index].name, name);
+        let code = app.state().current_code();
+        if let Some(feature) = feature {
+            assert!(
+                code.starts_with(&format!("// tui-lipan feature: {feature}\n")),
+                "{code}"
+            );
+        }
+        if name == "ManagedTerminal" {
+            assert!(code.contains(".auto_start(false)"));
+            assert!(
+                app.capture_frame()
+                    .plain_text()
+                    .contains("Waiting for launch")
+            );
+        }
+    }
+}
+
+#[test]
+fn auto_stage_fits_tall_samples_without_hiding_controls() {
+    let mut app = TestBackend::new(Playground::new());
+    for w in [80, 120] {
+        app.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w,
+            h: 24,
+        });
+        for (name, needed) in [("ClassDiagram", 14), ("ErDiagram", 14), ("QrCode", 15)] {
+            app.state_mut().index = CATALOG
+                .iter()
+                .position(|widget| widget.name == name)
+                .unwrap();
+            app.render();
+            let stage = app.rect_of_key(&Key::from("preview-stage")).unwrap();
+            let text = app.capture_frame().plain_text();
+            assert!(
+                stage.h >= needed && stage.w >= 29,
+                "{name} {stage:?}\n{text}"
+            );
+            assert!(text.contains(&format!("{name}::new(")), "{text}");
+            assert!(app.focus_key(&Key::from("prop-variant")), "{text}");
+            app.render();
+            let source = app.state().current_code();
+            send_key(&mut app, KeyCode::Enter);
+            assert_ne!(source, app.state().current_code(), "{name}");
+        }
+    }
 }
 
 #[test]

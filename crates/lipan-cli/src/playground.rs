@@ -477,9 +477,17 @@ impl Component for Playground {
         // Toolbar and shortcuts occupy one row each. The preview, property
         // and code frames share the rest, including their borders.
         let workspace_w = viewport.w.saturating_sub(sidebar_width + 3);
+        let preferred = ctx.state.active_config().preferred_preview_height();
+        let auto = ctx.state.preview_size == PreviewSize::Auto;
+        // With two rows each for properties and code, a framed stack uses
+        // twelve rows outside the stage. Reuse compact controls to save three.
+        let slim = auto && !roomy && preferred > viewport.h.saturating_sub(12);
         let (preview_w, preview_h, props_rows, code_height) = if roomy {
             // Leave a one-cell gap around the 34-column property pane and code.
-            let top = (u32::from(viewport.h.saturating_sub(3)) * 3 / 5) as u16;
+            let mut top = (u32::from(viewport.h.saturating_sub(3)) * 3 / 5) as u16;
+            if auto {
+                top = top.max(preferred + 2).min(viewport.h - 7);
+            }
             (
                 workspace_w.saturating_sub(35 + 4),
                 top - 2,
@@ -488,16 +496,16 @@ impl Component for Playground {
             )
         } else {
             let (preview, props, code) = stacked_rows(
-                viewport.h.saturating_sub(8),
+                viewport.h.saturating_sub(if slim { 5 } else { 8 }),
                 specs.len(),
                 &source,
-                ctx.state.active_config().preferred_preview_height(),
+                preferred,
             );
             (
                 workspace_w.saturating_sub(4),
                 preview,
                 Some(props),
-                Length::Px(code + 2),
+                Length::Px(if slim { code } else { code + 2 }),
             )
         };
         let (stage_el, size_note) = build_preview_stage(
@@ -515,35 +523,45 @@ impl Component for Playground {
             .padding((0, 1))
             .child(stage_el);
 
-        // Properties pane.
-        let props_panel = build_props_panel(
-            ctx,
-            &specs,
-            theme,
-            ctx.state.preview_size,
-            accent,
-            props_rows,
-        );
+        let props_panel = if slim && let Some(rows) = props_rows {
+            inline_props(ctx, &specs, accent, rows)
+        } else {
+            build_props_panel(
+                ctx,
+                &specs,
+                theme,
+                ctx.state.preview_size,
+                accent,
+                props_rows,
+            )
+        };
 
-        // Builder code pane.
-        let code_footer_left = ctx
-            .state
-            .copy_notice
-            .clone()
-            .unwrap_or_else(|| meta.summary.to_owned());
-
-        let code_frame = Frame::new()
-            .height(code_height)
-            .title("Builder Code")
-            .footer_left(code_footer_left)
-            .footer_right("c copy")
-            .border(true)
-            .padding((0, 1))
-            .child(
-                code_scroll(&source, code_style)
-                    .key(format!("code-scroll-{}", meta.name))
-                    .automation_id("code-scroll"),
-            );
+        let code = code_scroll(&source, code_style)
+            .height(if slim { code_height } else { Length::Flex(1) })
+            .key(format!("code-scroll-{}", meta.name))
+            .automation_id("code-scroll");
+        let notice = ctx.state.copy_notice.as_deref();
+        let code_frame: Element = if slim {
+            VStack::new()
+                .height(Length::Auto)
+                .child(
+                    Text::new(notice.unwrap_or("Builder (c copy)"))
+                        .height(Length::Px(1))
+                        .style(muted),
+                )
+                .child(code)
+                .into()
+        } else {
+            Frame::new()
+                .height(code_height)
+                .title("Builder Code")
+                .footer_left(notice.unwrap_or(meta.summary).to_owned())
+                .footer_right("c copy")
+                .border(true)
+                .padding((0, 1))
+                .child(code)
+                .into()
+        };
 
         let workspace = if roomy {
             let top = HStack::new()

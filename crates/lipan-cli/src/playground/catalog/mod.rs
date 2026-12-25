@@ -1,7 +1,9 @@
+mod choice;
 mod data;
 mod diagrams;
 mod display;
 mod feedback;
+mod gated;
 mod input;
 mod layout;
 mod overlays;
@@ -61,6 +63,31 @@ pub enum WidgetId {
     Flowchart,
     Tooltip,
     ContextMenu,
+    Graph,
+    SequenceDiagram,
+    ClassDiagram,
+    StateDiagram,
+    ErDiagram,
+    GanttDiagram,
+    BigText,
+    Image,
+    QrCode,
+    DiffView,
+    Terminal,
+    ManagedTerminal,
+}
+
+impl WidgetId {
+    pub fn feature(self) -> Option<&'static str> {
+        match self {
+            Self::BigText => Some("big-text"),
+            Self::Image => Some("image"),
+            Self::QrCode => Some("qr-code"),
+            Self::DiffView => Some("diff-view"),
+            Self::Terminal | Self::ManagedTerminal => Some("terminal"),
+            _ => None,
+        }
+    }
 }
 
 /// Static metadata used for the picker list, fuzzy search, and guide lookup.
@@ -120,6 +147,18 @@ pub const CATALOG: &[WidgetMeta] = &[
     diagrams::FLOWCHART,
     overlays::TOOLTIP,
     overlays::CONTEXT_MENU,
+    diagrams::GRAPH,
+    diagrams::SEQUENCE,
+    diagrams::CLASS,
+    diagrams::STATE,
+    diagrams::ER,
+    diagrams::GANTT,
+    gated::BIG_TEXT,
+    gated::IMAGE,
+    gated::QR_CODE,
+    gated::DIFF_VIEW,
+    gated::TERMINAL,
+    gated::MANAGED_TERMINAL,
 ];
 
 /// Control widget to display for one editable property.
@@ -313,7 +352,14 @@ pub fn build_preview_element(
 
 /// Emit standalone Rust builder code matching [`build_preview_element`] cell-for-cell.
 pub fn emit_builder_code(config: &WidgetConfig, theme: ThemeEntry) -> String {
-    let inner = config.emit_widget_code();
+    let body = themed_code(config.emit_widget_code(), theme);
+    match config.id.feature() {
+        Some(feature) => format!("// tui-lipan feature: {feature}\n{body}"),
+        None => body,
+    }
+}
+
+fn themed_code(inner: String, theme: ThemeEntry) -> String {
     if theme.is_default() {
         return inner;
     }
