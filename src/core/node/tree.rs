@@ -397,6 +397,8 @@ pub(crate) struct NodeTree {
     /// Opted-in bars tracked during reconciliation, avoiding drag-time tree discovery.
     tab_drop_bar_ids: Vec<NodeId>,
     cached_tab_drop_areas: RefCell<Option<TabDropAreas>>,
+    /// Which parents lay their children out apart, while one projection asks about every node.
+    children_apart: RefCell<Option<FxHashMap<NodeId, bool>>>,
     /// Last frame's "scrolled to bottom" for keyed `ScrollView`s. Survives node-id
     /// churn when layout reparents the same logical timeline (same `Element::key`).
     pub(crate) scroll_was_at_bottom_by_key: FxHashMap<Key, bool>,
@@ -495,6 +497,7 @@ impl NodeTree {
             cached_focusables: RefCell::new(None),
             tab_drop_bar_ids: Vec::new(),
             cached_tab_drop_areas: RefCell::new(None),
+            children_apart: RefCell::new(None),
             scroll_was_at_bottom_by_key: FxHashMap::default(),
             remembered_scroll_anchor_by_key: FxHashMap::default(),
             scroll_input_offset_by_key: FxHashMap::default(),
@@ -522,6 +525,40 @@ impl NodeTree {
         let result = test();
         self.skip_click_through.set(previous);
         result
+    }
+
+    /// Run `ask`, which tests many nodes of one layout, without going through all the children of a
+    /// parent again for each of them.
+    pub(crate) fn remembering_children<R>(&self, ask: impl FnOnce() -> R) -> R {
+        let previous = self.children_apart.replace(Some(FxHashMap::default()));
+        let result = ask();
+        self.children_apart.replace(previous);
+        result
+    }
+
+    /// Whether the children of `parent` follow one another along an axis without overlapping, as in
+    /// a stack or list. No child can then cover another.
+    fn are_children_apart(&self, parent: NodeId) -> bool {
+        if let Some(known) = &*self.children_apart.borrow()
+            && let Some(apart) = known.get(&parent)
+        {
+            return *apart;
+        }
+        let bounds = self.node(parent).children.iter().filter_map(|child| {
+            let shown = self.is_valid(*child).then(|| self.node(*child))?;
+            Some(Self::node_hit_bounds(shown)).filter(|bounds| !bounds.is_empty())
+        });
+        let follows = |start: fn(Rect) -> i16, size: fn(Rect) -> u16| {
+            bounds
+                .clone()
+                .zip(bounds.clone().skip(1))
+                .all(|(a, b)| i32::from(start(a)) + i32::from(size(a)) <= i32::from(start(b)))
+        };
+        let apart = follows(|r| r.y, |r| r.h) || follows(|r| r.x, |r| r.w);
+        if let Some(known) = &mut *self.children_apart.borrow_mut() {
+            known.insert(parent, apart);
+        }
+        apart
     }
 
     /// Record the host dimensions and report a change since the preceding layout.
@@ -1503,6 +1540,10 @@ impl NodeTree {
             && splitter.handle_at(x, y).is_some()
         {
             return true;
+        }
+        // Going through a few siblings is cheaper than comparing them all.
+        if node.children.len() > 8 && self.are_children_apart(parent) {
+            return false;
         }
         let opaque = layered_container_passthrough(&node.kind) == Some(false);
         node.children

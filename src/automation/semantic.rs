@@ -609,6 +609,19 @@ pub(crate) fn project_table_semantics(
     announcement: Option<&(String, SemanticLive)>,
     windowed: bool,
 ) -> SemanticTree {
+    tree.remembering_children(|| {
+        project_tree(tree, viewport, focused, generation, announcement, windowed)
+    })
+}
+
+fn project_tree(
+    tree: &NodeTree,
+    viewport: Rect,
+    focused: Option<NodeId>,
+    generation: u64,
+    announcement: Option<&(String, SemanticLive)>,
+    windowed: bool,
+) -> SemanticTree {
     let mut seen = HashSet::new();
     let mut used_ids = HashSet::new();
     used_ids.insert(SemanticNodeId::ROOT.raw());
@@ -1658,11 +1671,9 @@ enum ClickLanding {
 /// what is drawn over `id`: that makes it `covered` and leaves its actions alone.
 fn click_landing(tree: &NodeTree, id: NodeId, x: i16, y: i16) -> Option<ClickLanding> {
     tree.as_plain_click(|| {
-        let hit = if tree.is_covered_at(id, x, y) {
-            tree.hit_test_within(id, x, y)
-        } else {
-            tree.hit_test(x, y)
-        };
+        // Where nothing covers `id`, a hit inside it is the one the whole tree gives.
+        let around = || (!tree.is_covered_at(id, x, y)).then(|| tree.hit_test(x, y));
+        let hit = tree.hit_test_within(id, x, y).or_else(|| around()?);
         resolve_click_landing(tree, hit, x, y)
     })
 }
@@ -3044,6 +3055,47 @@ mod tests {
         fn view(&self, _: &Context<Self>) -> Element {
             Text::new("body").into()
         }
+    }
+
+    /// Finding out what covers each control must not go through all of its siblings.
+    #[test]
+    fn a_long_list_of_controls_costs_no_more_per_control() {
+        struct Rows(usize);
+        impl Component for Rows {
+            type Message = ();
+            type Properties = ();
+            type State = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, (): (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                let button = |row: usize| Button::new(row.to_string());
+                let row = |row| Element::from(button(row).on_click(Callback::new(|_| ())));
+                VStack::new().children((0..self.0).map(row)).into()
+            }
+        }
+        let backend = |rows: usize| {
+            let bounds = Rect {
+                x: 0,
+                y: 0,
+                w: 10,
+                h: rows as u16,
+            };
+            let mut backend = crate::TestBackend::new_with_viewport(Rows(rows), bounds);
+            backend.render();
+            backend
+        };
+        let (few, many) = (backend(1_000), backend(4_000));
+        let time = |backend: &crate::TestBackend<Rows>| {
+            let start = web_time::Instant::now();
+            std::hint::black_box(backend.semantics());
+            start.elapsed()
+        };
+        // Four times the rows took 13 times as long with a scan. A busy machine can spoil a
+        // measurement, so one good one is enough.
+        let linear = (0..20).any(|_| time(&many) < time(&few) * 8);
+        assert!(linear, "{:?} {:?}", time(&few), time(&many));
     }
 
     #[test]

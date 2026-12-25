@@ -385,6 +385,29 @@ fn a_named_group_of_controls_takes_no_click_meant_for_one_of_them() {
     assert!(lands && click.unwrap() == ["Save"]);
 }
 
+#[test]
+fn a_control_among_many_is_covered_only_where_another_overlaps_it() {
+    let mut app = show(|_, report| {
+        let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+        let mut canvas = Canvas::new().passthrough(true);
+        for (row, name) in names.into_iter().enumerate() {
+            // The last one is back on the first row.
+            let area = Rect {
+                x: 0,
+                y: (row % 9) as i16,
+                w: 9,
+                h: 1,
+            };
+            canvas = canvas.child_at(area, button(name, report));
+        }
+        canvas.into()
+    });
+    assert!(app.id("a").covered && refused(app.click("a")));
+    for name in ["b", "i", "j"] {
+        assert_eq!(app.click(name).unwrap(), [name]);
+    }
+}
+
 /// Containers the pointer reaches for a wheel, a drag or their border list `click` exactly where
 /// a click at their center does something, whoever ends up handling it.
 #[test]
