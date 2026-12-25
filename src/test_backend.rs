@@ -1177,6 +1177,9 @@ impl<C: Component> crate::session::OperationHost for TestBackend<C> {
 }
 
 #[cfg(test)]
+mod widget_cost;
+
+#[cfg(test)]
 mod tests {
     use crate::app::focus_service;
     use std::cell::{Cell, RefCell};

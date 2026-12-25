@@ -288,6 +288,27 @@ fn sessions_reorder_around_home_but_cannot_cross_it() {
 }
 
 #[test]
+fn repeated_drag_reports_commit_a_single_reorder() {
+    for mode in [DragReorderMode::Live, DragReorderMode::OnDrop] {
+        let mut backend = backend(Scenario::Reorder(mode), 1);
+        let from = column(&mut backend, 0, "Alpha");
+        let to = column_past_midpoint(&mut backend, 0, "Beta");
+        backend
+            .send_mouse(mouse(from, 0, MouseKind::Down(MouseButton::Left)))
+            .unwrap();
+        for _ in 0..12 {
+            backend
+                .send_mouse(mouse(to, 0, MouseKind::Drag(MouseButton::Left)))
+                .unwrap();
+        }
+        backend
+            .send_mouse(mouse(to, 0, MouseKind::Up(MouseButton::Left)))
+            .unwrap();
+        assert_eq!(backend.state().reorders, [(1, 2)], "{mode:?}");
+    }
+}
+
+#[test]
 fn an_interior_fixed_tab_separates_reorder_runs() {
     for mode in [DragReorderMode::Live, DragReorderMode::OnDrop] {
         let mut backend = backend(Scenario::Interior(mode), 1);

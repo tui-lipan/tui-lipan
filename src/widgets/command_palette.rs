@@ -122,10 +122,18 @@ impl Component for CommandPaletteComponent {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static ENTRY_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn build_palette_entries(
     registry: &CommandRegistry,
     show_disabled: bool,
 ) -> Vec<SearchEntry<CommandId>> {
+    #[cfg(test)]
+    ENTRY_BUILDS.set(ENTRY_BUILDS.get() + 1);
+
     let mut commands: Vec<CommandEntry> = registry.entries();
     commands.sort_by(|left, right| {
         let left_category = left.category.as_deref().unwrap_or("General");
@@ -401,6 +409,39 @@ impl From<CommandPalette> for Element {
 mod tests {
     use super::*;
     use crate::core::element::ElementKind;
+
+    #[test]
+    fn command_palette_rebuilds_entries_only_when_the_registry_changes() {
+        struct Commands;
+        impl Component for Commands {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                CommandPalette::new().into()
+            }
+        }
+
+        let mut backend = crate::TestBackend::new(Commands);
+        let registry = backend.runner.core.ctx.command_registry();
+        let register = |name| registry.register(CommandEntry::builder("save").label(name).build());
+        register("Save");
+        backend.render();
+        let builds = || ENTRY_BUILDS.get();
+        let before = builds();
+        assert!(backend.capture_frame().plain_text().contains("Save"));
+        backend.render();
+        assert_eq!(builds(), before);
+        register("Write");
+        backend.render();
+        assert_eq!(builds(), before + 1);
+        let frame = backend.capture_frame().plain_text();
+        assert!(frame.contains("Write") && !frame.contains("Save"));
+    }
 
     #[test]
     fn spotlight_forwards_to_modal_portal() {
