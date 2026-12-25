@@ -261,9 +261,9 @@ fn dispatch_with_click_through_skipped<C: Component, T: MouseDispatchCtx<C>>(
     mouse: MouseEvent,
 ) -> bool {
     let prev = ctx.tree().skip_click_through();
-    ctx.tree_mut().set_skip_click_through(true);
+    ctx.tree().set_skip_click_through(true);
     let dirty = dispatch_mouse_inner(ctx, mouse);
-    ctx.tree_mut().set_skip_click_through(prev);
+    ctx.tree().set_skip_click_through(prev);
     dirty
 }
 
@@ -273,11 +273,11 @@ fn dispatch_deferred_click_through<C: Component, T: MouseDispatchCtx<C>>(
     up_mouse: MouseEvent,
 ) -> bool {
     let prev = ctx.tree().skip_click_through();
-    ctx.tree_mut().set_skip_click_through(true);
+    ctx.tree().set_skip_click_through(true);
     let down_dirty = dispatch_mouse_inner(ctx, down_mouse);
     ctx.notify_focus_change();
     let up_dirty = dispatch_mouse_inner(ctx, up_mouse);
-    ctx.tree_mut().set_skip_click_through(prev);
+    ctx.tree().set_skip_click_through(prev);
     down_dirty || up_dirty
 }
 
@@ -366,11 +366,11 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
     if matches!(mouse.kind, MouseKind::Up(button) if button != MouseButton::Right) {
         let prev = ctx.tree().skip_click_through();
         if is_up {
-            ctx.tree_mut().set_skip_click_through(true);
+            ctx.tree().set_skip_click_through(true);
         }
         let forwarded = ctx.forward_terminal_mouse(mouse);
         if is_up {
-            ctx.tree_mut().set_skip_click_through(prev);
+            ctx.tree().set_skip_click_through(prev);
         }
         if forwarded {
             return true;
@@ -427,11 +427,11 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
     // so skip click-through regions when matching the release against the target below.
     let prev_skip = ctx.tree().skip_click_through();
     if is_up && !prev_skip {
-        ctx.tree_mut().set_skip_click_through(true);
+        ctx.tree().set_skip_click_through(true);
     }
     let result = dispatch_left_button_event(ctx, mouse, adjusted_mouse, x, y, hover_dirty);
     if is_up && !prev_skip {
-        ctx.tree_mut().set_skip_click_through(prev_skip);
+        ctx.tree().set_skip_click_through(prev_skip);
     }
     result
 }

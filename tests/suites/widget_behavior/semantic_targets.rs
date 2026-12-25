@@ -110,11 +110,16 @@ fn a_covered_control_is_marked_and_never_clicks_what_covers_it() {
         ("plain panel", 1, true),
         ("see-through panel", 2, false),
         ("click-through panel", 3, false),
+        ("click-through drag handle", 4, false),
     ] {
         let mut app = show(move |_, report| {
             let top = match layer {
                 0 => button("Cover", report),
                 3 => MouseRegion::new().click_through(true).into(),
+                4 => MouseRegion::new()
+                    .on_drag(Callback::new(|_| ()))
+                    .click_through(true)
+                    .into(),
                 _ => Text::new("Notice").into(),
             };
             let layers = ZStack::new()
@@ -165,6 +170,22 @@ fn a_covered_control_is_marked_and_never_clicks_what_covers_it() {
     ));
     assert!(app.id("Close").focused);
     assert_eq!(app.click("Close").unwrap(), ["Close"]);
+
+    // Being covered says nothing about what a container can do.
+    let mut app = show(|log, report| {
+        let card = Element::from(DragSource::new().child(button("Open", report)));
+        let page = VStack::new().child(card.automation_id("card"));
+        match log.last() {
+            Some(_) => page.child(Modal::new().child(Text::new("Sure?"))).into(),
+            None => page.into(),
+        }
+    });
+    let before = app.id("card");
+    assert!(before.actionable && before.actions.contains(&SemanticAction::Click));
+    app.click("card").unwrap();
+    let after = app.id("card");
+    assert!(after.covered && !after.actionable);
+    assert_eq!(after.actions, before.actions);
 }
 
 #[test]
@@ -248,14 +269,14 @@ fn border_tabs_are_named_tabs_that_click_like_the_mouse() {
         let panel = app.id("panel");
         let order: Vec<_> = panel.children.iter().map(|child| child.role).collect();
         let expected = match which {
-            2 => [SemanticRole::Button, SemanticRole::TabList],
-            _ => [SemanticRole::TabList, SemanticRole::Button],
+            2 => [SemanticRole::Button, SemanticRole::Group],
+            _ => [SemanticRole::Group, SemanticRole::Button],
         };
         assert_eq!(order, expected);
         let strip = panel
             .children
             .iter()
-            .find(|child| child.role == SemanticRole::TabList)
+            .find(|child| child.role == SemanticRole::Group)
             .unwrap();
         assert_eq!(strip.name.as_deref(), (which == 0).then_some("Dock"));
 
@@ -293,6 +314,17 @@ fn border_tabs_are_named_tabs_that_click_like_the_mouse() {
         assert!(app.click_cell(x, 0).is_empty());
     }
     assert_eq!(app.click_cell(8, 0), ["0"]);
+
+    // `@tab-list` still means the one `Tabs` widget.
+    let mut app = show(|log, report| {
+        let tabs = Tabs::new().tabs([Tab::new("Home")]).focusable(true);
+        VStack::new()
+            .child(tabs)
+            .child(tabbed_stack(log, report))
+            .into()
+    });
+    app.run(AutomationStep::focus(Selector::role(SemanticRole::TabList)))
+        .unwrap();
 }
 
 /// Containers the pointer reaches for a wheel, a drag or their border list `click` exactly where
@@ -321,6 +353,9 @@ fn containers_list_click_only_where_a_click_does_something() {
     fn target() -> DropTarget {
         DropTarget::new().on_drop(Callback::new(|_| ()))
     }
+    fn draggable() -> MouseRegion {
+        MouseRegion::new().on_drag(Callback::new(|_| ()))
+    }
     fn split(panes: usize) -> Splitter {
         Splitter::vertical().children((0..panes).map(|_| text("pane")))
     }
@@ -328,7 +363,7 @@ fn containers_list_click_only_where_a_click_does_something() {
         element.into().automation_id("it")
     }
     type Case = (&'static str, bool, fn(&Callback<String>) -> Element);
-    let cases: [Case; 23] = [
+    let cases: [Case; 32] = [
         ("rows", false, |_| {
             marked(ScrollView::new().children(rows(30)))
         }),
@@ -392,6 +427,44 @@ fn containers_list_click_only_where_a_click_does_something() {
                     .child(text("Map")),
             )
         }),
+        ("clickable region", true, |report| {
+            marked(region(report, text("Card")))
+        }),
+        ("region with a hole in the middle", false, |report| {
+            let report = report.clone();
+            let edge = MouseRegion::new()
+                .on_click(Callback::new(move |_| report.emit("edge".into())))
+                .hit_test(|x, _| x == 0);
+            marked(edge.child(text("Card")))
+        }),
+        ("draggable region", false, |_| {
+            marked(draggable().child(text("Handle")))
+        }),
+        ("draggable region around a button", true, |report| {
+            marked(draggable().child(button("Mid", report)))
+        }),
+        (
+            "click-through region over a clickable row",
+            true,
+            |report| {
+                let handle = draggable().click_through(true).child(text("Handle"));
+                region(report, marked(handle))
+            },
+        ),
+        ("document to read", false, |_| {
+            marked(DocumentView::new("a\nb\nc").focusable(false))
+        }),
+        ("document in a clickable row", false, |report| {
+            let document = DocumentView::new("a\nb\nc").focusable(false);
+            region(report, marked(document))
+        }),
+        ("document that passes clicks on", true, |report| {
+            let document = DocumentView::new("a\nb\nc").focusable(false);
+            region(report, marked(document.passthrough_clicks(true)))
+        }),
+        ("focusable document", true, |_| {
+            marked(DocumentView::new("a\nb\nc"))
+        }),
         ("tabbed frame", false, |report| {
             let tabs = tabbed_frame(&[], report, TabEdge::Top);
             marked(tabs.child(text("a")).child(text("b")))
@@ -445,6 +518,32 @@ fn containers_list_click_only_where_a_click_does_something() {
             Ok(again) => assert!(listed && again == reported, "{what}: {again:?}"),
             error => assert!(!listed && refused(error), "{what}"),
         }
+    }
+}
+
+/// `PanView` lists `scroll` exactly where a wheel tick moves it.
+#[test]
+fn a_pan_view_scrolls_by_id_while_the_wheel_can_move_it() {
+    for (what, rows, wheel, scrolls) in [
+        ("tall map", 40, true, true),
+        ("map that fits", 2, true, false),
+        ("map without the wheel", 40, false, false),
+    ] {
+        let mut app = show(move |_, _| {
+            let rows = (0..rows).map(|row| Text::new(format!("row {row}")).into());
+            let map = VStack::new()
+                .height(Length::Auto)
+                .children(rows.collect::<Vec<Element>>());
+            Element::from(PanView::new().wheel_to_pan(wheel).child(map)).automation_id("map")
+        });
+        let listed = app.id("map").actions.contains(&SemanticAction::Scroll);
+        assert_eq!(listed, scrolls, "{what}");
+        let before = app.app.snapshot().frame.plain_text();
+        let down = AutomationScrollDirection::Down;
+        let scrolled = app.run(AutomationStep::scroll(Some(Selector::id("map")), down));
+        assert_eq!(scrolled.is_ok(), scrolls, "{what}");
+        let after = app.app.snapshot().frame.plain_text();
+        assert_eq!(before != after, scrolls, "{what}:\n{after}");
     }
 }
 

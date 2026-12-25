@@ -415,7 +415,7 @@ pub(crate) struct NodeTree {
     active_theme_stack: Vec<Rc<Theme>>,
     /// Set during deferred click-through delivery so hit testing skips enabled `click_through`
     /// `MouseRegion`s as if they were absent.
-    skip_click_through: bool,
+    skip_click_through: std::cell::Cell<bool>,
     #[cfg(feature = "diff-view")]
     diff_line_range_preview: Option<DiffLineRangePreview>,
 }
@@ -500,18 +500,27 @@ impl NodeTree {
             pan_input_offset_by_key: FxHashMap::default(),
             offscreen_doc_restore_stack: Vec::new(),
             active_theme_stack: vec![default_active_theme()],
-            skip_click_through: false,
+            skip_click_through: std::cell::Cell::new(false),
             #[cfg(feature = "diff-view")]
             diff_line_range_preview: None,
         }
     }
 
     pub(crate) fn skip_click_through(&self) -> bool {
-        self.skip_click_through
+        self.skip_click_through.get()
     }
 
-    pub(crate) fn set_skip_click_through(&mut self, skip: bool) {
-        self.skip_click_through = skip;
+    pub(crate) fn set_skip_click_through(&self, skip: bool) {
+        self.skip_click_through.set(skip);
+    }
+
+    /// Run `test` as a press released in place sees the tree. A `click_through` region hands that
+    /// press to whatever lies beneath, so hit testing passes over it.
+    pub(crate) fn as_plain_click<R>(&self, test: impl FnOnce() -> R) -> R {
+        let previous = self.skip_click_through.replace(true);
+        let result = test();
+        self.skip_click_through.set(previous);
+        result
     }
 
     /// Record the host dimensions and report a change since the preceding layout.
@@ -1318,6 +1327,11 @@ impl NodeTree {
             .find(|root| root.captures_focus)
     }
 
+    /// What a click at `(x, y)` lands on in `id`, whatever is drawn over it.
+    pub(crate) fn hit_test_within(&self, id: NodeId, x: i16, y: i16) -> Option<NodeId> {
+        self.depth_first_test(id, x, y, TestKind::Hit)
+    }
+
     /// Whether focus can move to `id` now. An overlay that captures focus hands it straight back
     /// to its own content, so nothing behind one can take it.
     pub(crate) fn can_take_focus(&self, id: NodeId) -> bool {
@@ -1333,6 +1347,10 @@ impl NodeTree {
     /// Whether a click at `(x, y)` lands on something drawn over `id` instead of on `id`, what is
     /// inside it or what it is inside. Decoration that lets the pointer through covers nothing.
     pub(crate) fn is_covered_at(&self, id: NodeId, x: i16, y: i16) -> bool {
+        self.as_plain_click(|| self.is_click_taken_from(id, x, y))
+    }
+
+    fn is_click_taken_from(&self, id: NodeId, x: i16, y: i16) -> bool {
         let is_overlay = |id: NodeId| self.overlay_roots.iter().any(|root| root.id == id);
         let mut inner = id;
         while !is_overlay(inner)
@@ -2207,7 +2225,7 @@ impl NodeTree {
         }
         match kind {
             // A region that takes no left drag has no use for a press.
-            TestKind::Hit => self.skip_click_through || !node.has_on_click(),
+            TestKind::Hit => self.skip_click_through() || !node.has_on_click(),
             TestKind::SecondaryHit(button, mods) => !node.kind.has_secondary_click(button, mods),
             TestKind::Hover => !node.is_hoverable(),
             TestKind::Pointer => !crate::app::pointer::has_pointer_target(node),
@@ -2332,7 +2350,7 @@ impl NodeTree {
             let node = self.node(done.id);
             let is_match = match kind {
                 TestKind::Hit => {
-                    !(self.skip_click_through && node.is_click_through_mouse_region())
+                    !(self.skip_click_through() && node.is_click_through_mouse_region())
                         && node.matches_hit_test(x, y, true)
                 }
                 TestKind::Wheel | TestKind::DropTarget(_) => {

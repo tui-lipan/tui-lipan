@@ -234,7 +234,10 @@ mod on {
                     let owner = middle(visible.x, visible.w)
                         .zip(middle(visible.y, visible.h))
                         .filter(|_| !visible.is_empty())
-                        .map(|(x, y)| tree.inspect_at(self.app_content_root_node(), x, y))
+                        .map(|(x, y)| {
+                            let app = self.app_content_root_node();
+                            tree.as_plain_click(|| tree.inspect_at(app, x, y))
+                        })
                         .unwrap_or_default();
                     let on_top = owner
                         .node

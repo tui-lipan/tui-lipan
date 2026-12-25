@@ -970,6 +970,9 @@ fn project_node(
     {
         actions.push(SemanticAction::Click);
     }
+    if matches!(node.kind, NodeKind::PanView(_)) && wheel_pans(tree, id) {
+        actions.push(SemanticAction::Scroll);
+    }
     if role == SemanticRole::ComboBox
         && let NodeKind::Popover(popup) = &node.kind
         && popup.trigger_semantics == TriggerSemantics::Picker
@@ -1123,7 +1126,8 @@ fn border_tabs(
     let name = name.filter(|name| !name.is_empty()).map(str::to_owned);
     let list = synthetic_node(
         id,
-        SemanticRole::TabList,
+        // Not a `TabList`, which scripts take to mean the one `Tabs` widget on screen.
+        SemanticRole::Group,
         name,
         None,
         strip,
@@ -1579,7 +1583,7 @@ fn click_reaches_only_child(
         return false;
     };
     matches!(
-        click_landing(tree, x, y),
+        click_landing(tree, id, x, y),
         Some(ClickLanding::Node(target)) if tree.is_descendant(child_runtime, target)
     )
 }
@@ -1590,8 +1594,25 @@ enum ClickLanding {
     Node(NodeId),
 }
 
-/// Route a plain left click at `(x, y)` the way the pointer dispatcher does.
-fn click_landing(tree: &NodeTree, x: i16, y: i16) -> Option<ClickLanding> {
+/// Route a plain left click at `(x, y)` in `id` the way the pointer dispatcher does, apart from
+/// what is drawn over `id`: that makes it `covered` and leaves its actions alone.
+fn click_landing(tree: &NodeTree, id: NodeId, x: i16, y: i16) -> Option<ClickLanding> {
+    tree.as_plain_click(|| {
+        let hit = if tree.is_covered_at(id, x, y) {
+            tree.hit_test_within(id, x, y)
+        } else {
+            tree.hit_test(x, y)
+        };
+        resolve_click_landing(tree, hit, x, y)
+    })
+}
+
+fn resolve_click_landing(
+    tree: &NodeTree,
+    hit: Option<NodeId>,
+    x: i16,
+    y: i16,
+) -> Option<ClickLanding> {
     let (px, py) = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
     // A scrollbar that can start a drag consumes the press before any widget click. One with
     // nothing to scroll lets the click fall through, so only a usable scrollbar blocks it.
@@ -1606,7 +1627,7 @@ fn click_landing(tree: &NodeTree, x: i16, y: i16) -> Option<ClickLanding> {
     // clicks carry no modifiers.
     let target = crate::app::input::mouse::resolve_left_click_target(
         tree,
-        tree.hit_test(x, y)?,
+        hit?,
         px,
         py,
         crate::core::event::KeyMods::NONE,
@@ -1614,7 +1635,7 @@ fn click_landing(tree: &NodeTree, x: i16, y: i16) -> Option<ClickLanding> {
     Some(ClickLanding::Node(target))
 }
 
-/// Containers the pointer reaches for something other than a click: a wheel, a drag, or tabs and
+/// Widgets the pointer reaches for something other than a click: a wheel, a drag, or tabs and
 /// labels in the border. Only the cell under the pointer says whether a click does anything.
 fn click_depends_on_point(node: &Node) -> bool {
     node.has_on_click()
@@ -1625,12 +1646,43 @@ fn click_depends_on_point(node: &Node) -> bool {
                 | NodeKind::Splitter(_)
                 | NodeKind::DragSource(_)
                 | NodeKind::DropTarget(_)
+                | NodeKind::MouseRegion(_)
+                | NodeKind::DocumentView(_)
                 | NodeKind::VStack(_)
                 | NodeKind::Frame(_)
         )
 }
 
-/// Whether a click at the center of a container's visible part changes anything: a scrollbar or
+/// Whether a region runs a callback of its own for a press and release in place. Its drag
+/// callbacks wait for the pointer to move.
+fn region_takes_click(region: &crate::widgets::internal::MouseRegionNode) -> bool {
+    region.enabled
+        && !region.click_through
+        && (region.on_click.is_some()
+            || region.on_mouse_down.is_some()
+            || region.on_mouse_up.is_some())
+}
+
+/// Whether a click at `(x, y)` in a document reaches a callback, its own or one around it.
+fn document_takes_click(tree: &NodeTree, id: NodeId, x: i16, y: i16) -> bool {
+    use crate::app::input::mouse;
+    let (Ok(px), Ok(py)) = (u16::try_from(x), u16::try_from(y)) else {
+        return false;
+    };
+    let actions = mouse::gather_hit_actions(tree, id, px, py, crate::core::event::KeyMods::NONE);
+    #[cfg(feature = "diff-view")]
+    if actions.diff_context_separator_click.is_some()
+        || actions.diff_line_click.is_some()
+        || actions.diff_line_range_start.is_some()
+    {
+        return true;
+    }
+    actions.document_click.is_some()
+        || matches!(&tree.node(id).kind, NodeKind::DocumentView(doc) if doc.passthrough_clicks)
+            && mouse::find_ancestor_on_click(tree, id).is_some()
+}
+
+/// Whether a click at the center of a widget's visible part changes anything: a scrollbar or
 /// border tab under it, a control inside, focus, or a clickable region around it.
 fn click_has_effect(tree: &NodeTree, id: NodeId, clipped_bounds: Rect) -> bool {
     use crate::app::input::{focus, mouse};
@@ -1638,7 +1690,15 @@ fn click_has_effect(tree: &NodeTree, id: NodeId, clipped_bounds: Rect) -> bool {
     if !clipped_bounds.contains(x, y) {
         return false;
     }
-    let target = match click_landing(tree, x, y) {
+    // Whether something else covers the region is reported on its own.
+    if let NodeKind::MouseRegion(region) = &tree.node(id).kind
+        && region_takes_click(region)
+        && let (Ok(px), Ok(py)) = (u16::try_from(x), u16::try_from(y))
+        && mouse::mouse_region_accepts_point(region, tree.node(id).rect, px, py)
+    {
+        return true;
+    }
+    let target = match click_landing(tree, id, x, y) {
         Some(ClickLanding::Scrollbar(scrollbar)) => return tree.is_descendant(id, scrollbar),
         Some(ClickLanding::Node(target)) => target,
         None => return false,
@@ -1660,6 +1720,8 @@ fn click_has_effect(tree: &NodeTree, id: NodeId, clipped_bounds: Rect) -> bool {
             NodeKind::DragSource(_) | NodeKind::DropTarget(_) => {
                 mouse::find_ancestor_on_click(tree, target).is_some()
             }
+            NodeKind::MouseRegion(region) => region_takes_click(region),
+            NodeKind::DocumentView(_) => document_takes_click(tree, target, x, y),
             NodeKind::VStack(_) => mouse::border_tab_at(node, x, y).is_some(),
             NodeKind::Frame(frame) => frame.has_clickable_chrome_at(node.rect, x, y),
             _ => supports_semantic_click(node),
@@ -2673,6 +2735,15 @@ fn states_for_node(node: &Node) -> (Option<bool>, Option<bool>, Option<SemanticC
         NodeKind::Table(table) => (table.selected.map(|_| true), None, None),
         _ => (None, None, None),
     }
+}
+
+/// Whether a wheel tick up or down moves a `PanView`.
+fn wheel_pans(tree: &NodeTree, id: NodeId) -> bool {
+    use crate::app::input::handlers::pan_view::can_scroll;
+    use crate::widgets::internal::ScrollAction;
+    [ScrollAction::LineUp(1), ScrollAction::LineDown(1)]
+        .into_iter()
+        .any(|tick| can_scroll(tree, id, tick))
 }
 
 fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
