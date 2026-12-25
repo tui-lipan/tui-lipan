@@ -672,7 +672,7 @@ fn clipping_unchanged(before: &Value, after: &Value) -> bool {
 }
 
 fn diff_fields(before_ctx: NodeCtx<'_>, after_ctx: NodeCtx<'_>) -> (Map<String, Value>, bool) {
-    const STATES: [&str; 17] = [
+    const STATES: [&str; 18] = [
         "role",
         "name",
         "live",
@@ -687,6 +687,7 @@ fn diff_fields(before_ctx: NodeCtx<'_>, after_ctx: NodeCtx<'_>) -> (Map<String, 
         "checked",
         "level",
         "in_view",
+        "covered",
         "bounds",
         "actionable",
         "overlay_order",
@@ -710,6 +711,12 @@ fn diff_fields(before_ctx: NodeCtx<'_>, after_ctx: NodeCtx<'_>) -> (Map<String, 
     };
 
     for key in STATES {
+        if key == "covered" {
+            // Snapshots from 0.60 and earlier have no such key.
+            let covered = |node: &Value| Value::Bool(node[key] == true);
+            add(key, covered(before), covered(after), false);
+            continue;
+        }
         if before[key] != after[key] {
             let (old, new) = changed_text(&before[key], &after[key]);
             add(key, old, new, false);

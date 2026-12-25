@@ -297,6 +297,7 @@ fn details(node: &Value) -> Value {
         kept[key] = node[key].clone();
     }
     for key in [
+        "covered",
         "read_only",
         "busy",
         "modal",
@@ -643,6 +644,9 @@ fn show(node: &Value) -> String {
     } else if node["clipped_bounds"].is_object() {
         text += &format!(" clipped to {}", place(&node["clipped_bounds"]));
     }
+    if node["covered"] == true {
+        text += " covered";
+    }
     if node["enabled"] == false {
         text += " disabled";
     }
@@ -746,6 +750,8 @@ mod tests {
         assert_eq!(node["neighbors"].as_array().unwrap().len(), 4);
         assert_eq!(node["neighbors_omitted"], 45);
 
+        assert!(node.get("covered").is_none() && !show(node).contains("covered"));
+
         let buttons = look("@button=hunter2");
         assert_eq!(buttons["matches"], 49);
         assert_eq!(buttons["nodes"].as_array().unwrap().len(), MAX_MATCHES);
@@ -755,6 +761,28 @@ mod tests {
         for report in [draft, buttons] {
             assert!(!report.to_string().contains("hunter2"), "{report}");
         }
+    }
+
+    #[test]
+    fn a_refused_click_says_that_its_target_is_covered() {
+        let mut save = node("button", Some("save"), vec![]);
+        save["covered"] = true.into();
+        save["actionable"] = false.into();
+        save["clipped_bounds"]["h"] = 0.into();
+        let root = node("group", None, vec![save]);
+        let target = Target {
+            action: "click".into(),
+            selector: "#save".into(),
+        };
+        let found = find(&root, "#save");
+        assert!(suspect(Some("NOT_ACTIONABLE"), &target, &found));
+        let report = describe(Some(&root), &target, Some(&found));
+        let save = &report["nodes"][0];
+        assert_eq!(save["covered"], true);
+        assert_eq!(
+            show(save),
+            "button #save 0,0 1x1 clipped to 0,0 1x0 covered"
+        );
     }
 
     #[test]

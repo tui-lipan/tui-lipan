@@ -452,6 +452,41 @@ mod tests {
     }
 
     #[test]
+    fn covering_a_control_is_a_change_but_an_older_snapshot_is_not() {
+        let snapshot = |covered: Value| {
+            let mut save = semantic_node("button", Some("save"), Some("Save"), vec![]);
+            save["covered"] = covered;
+            if save["covered"].is_null() {
+                save.as_object_mut().unwrap().remove("covered");
+            }
+            semantic_snapshot(1, vec![save])
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        let names = ["old", "clear", "covered", "bad"].map(path);
+        let values = [Value::Null, json!(false), json!(true), json!("yes")];
+        for (name, covered) in names.iter().zip(values) {
+            fs::write(name, snapshot(covered).to_string()).unwrap();
+        }
+        let [old, clear, covered, bad] = &names;
+        let diff = |before: &str, after: &str| {
+            let (code, raw, _) = run_cli(&[before, after, "--json", "--check"]);
+            (code, serde_json::from_str::<Value>(&raw).unwrap())
+        };
+        for (before, after) in [(old, clear), (clear, old), (old, old)] {
+            let (code, report) = diff(before, after);
+            assert_eq!(code, ExitCode::SUCCESS, "{report}");
+        }
+        for before in [old, clear] {
+            let (code, report) = diff(before, covered);
+            assert_eq!(code, ExitCode::from(1));
+            let change = &report["changes"][0]["fields"]["covered"];
+            assert_eq!(*change, json!({"before": false, "after": true}), "{report}");
+        }
+        assert_eq!(diff(clear, bad).0, ExitCode::from(2));
+    }
+
+    #[test]
     fn focus_value_text_layout_visibility_and_action_state_changes_are_reported() {
         let mut before_btn = semantic_node("button", Some("submit"), Some("Submit"), vec![]);
         before_btn["focused"] = json!(true);
