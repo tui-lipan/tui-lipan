@@ -2320,6 +2320,53 @@ mod tests {
     }
 
     #[test]
+    fn a_host_scrolls_a_list_under_a_layer_that_lets_the_wheel_through() {
+        use crate::host::{
+            HostProfile, HostSemanticAction, HostSemanticActionKind, HostedApp, PixelSize,
+            SemanticScrollDirection,
+        };
+
+        for (passes, expected) in [(true, 1), (false, 0)] {
+            let scrolled = Rc::new(std::cell::Cell::new(0));
+            let heard = Rc::clone(&scrolled);
+            let root = crate::Mockup::new(move || {
+                let heard = Rc::clone(&heard);
+                let rows = (0..40).map(|row| Element::from(Text::new(row.to_string())));
+                let list = ScrollView::new()
+                    .scroll_wheel(true)
+                    .on_scroll_to(Callback::new(move |_| heard.set(heard.get() + 1)))
+                    .children(rows);
+                let layer = MouseRegion::new()
+                    .wheel_passthrough(passes)
+                    .on_click(Callback::new(|_| ()))
+                    .child(Text::new("").height(Length::Flex(1)));
+                ZStack::new()
+                    .child(Element::from(list).automation_id("list"))
+                    .child(layer)
+                    .into()
+            });
+            let size = PixelSize {
+                width: 10,
+                height: 20,
+            };
+            let mut app =
+                HostedApp::new(App::new(), root, (), HostProfile::new(20, 8, size), ()).unwrap();
+            app.advance().unwrap();
+            let tree = app.semantics();
+            let has_id = |node: &&crate::SemanticNode| node.automation_id == Some("list".into());
+            let list = tree.nodes().find(has_id).unwrap();
+            // A click would land on the layer either way.
+            assert!(list.covered);
+            app.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+                list.id,
+                HostSemanticActionKind::Scroll(SemanticScrollDirection::Down),
+            )));
+            app.advance().unwrap();
+            assert_eq!(scrolled.get(), expected);
+        }
+    }
+
+    #[test]
     fn window_service_requests_gate_panes_and_mount_boxed_hosted_apps() {
         use std::cell::RefCell;
 
