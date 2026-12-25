@@ -1242,7 +1242,10 @@ fn one_control_named(tree: &NodeTree, mut node: &SemanticNode, name: Option<&str
     // A group can stand in for a control inside it, which does not make it one.
     let own = |id: &NodeId| tree.is_valid(*id) && realized_semantic_id(*id) == node.id;
     let runtime = node.runtime_node.filter(own);
-    let interactive = runtime.is_some_and(|id| takes_input(tree.node(id)));
+    let interactive = runtime.is_some_and(|id| {
+        let node = tree.node(id);
+        node.is_focusable() || node.has_on_click()
+    });
     node.name.as_deref() == name && (!groups || interactive)
 }
 
@@ -1319,7 +1322,8 @@ fn describe_trigger(
     let Some(owner) = control.runtime_node.filter(|id| tree.is_valid(*id)) else {
         return;
     };
-    let clickable = supports_semantic_click(tree.node(owner));
+    // A frame that opens a menu from its title does so whatever its centre does.
+    let clickable = tree.node(owner).has_on_click();
     match popup.trigger_semantics {
         TriggerSemantics::Expands => {
             // A list, table or text field has its own use, so a popup beside it, such as a
@@ -1489,7 +1493,9 @@ fn join_descriptions(first: &str, second: Option<&str>) -> String {
 }
 
 fn takes_input(node: &Node) -> bool {
-    node.is_focusable() || supports_semantic_click(node)
+    node.is_focusable()
+        || supports_semantic_click(node)
+        || matches!(&node.kind, NodeKind::MouseRegion(region) if region_takes_click(region))
 }
 
 /// Whether the first child is the only one a node lays out. The other child of a popover is the
