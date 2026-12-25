@@ -908,3 +908,40 @@ fn next_closed_selection(
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::KeyMods;
+    use std::cell::Cell;
+
+    #[test]
+    fn typeahead_wraps_once_and_stops_at_the_first_match() {
+        struct Counted(Vec<ListItem>, Cell<usize>);
+        impl AsRef<[ListItem]> for Counted {
+            fn as_ref(&self) -> &[ListItem] {
+                self.1.set(self.1.get() + 1);
+                &self.0
+            }
+        }
+        let items = Counted(
+            (0..256_u64)
+                .map(|i| ListItem::new(if i == 0 { "Blue" } else { "Red" }).id(i))
+                .collect(),
+            Cell::new(0),
+        );
+        let find = |c| {
+            items.1.set(0);
+            typeahead(
+                &items,
+                Some(254),
+                KeyEvent::new(KeyCode::Char(c), KeyMods::NONE),
+            )
+        };
+        // Include the two length queries in the slice access budget.
+        assert_eq!(find('b'), Some(0));
+        assert!(items.1.get() <= 4);
+        assert_eq!(find('z'), None);
+        assert!(items.1.get() <= items.0.len() + 2);
+    }
+}
