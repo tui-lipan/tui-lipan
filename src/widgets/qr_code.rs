@@ -462,4 +462,40 @@ mod tests {
         assert_eq!(qr.dark, Color::White);
         assert_eq!(qr.light, Color::Black);
     }
+
+    #[test]
+    fn footprint_and_fallback_stay_bounded_on_extreme_quiet_zone_and_overflow() {
+        use crate::core::element::ElementKind;
+
+        let saturated = QrCode::new("https://tui-lipan.dev").quiet_zone(u16::MAX);
+        let modules = saturated.module_count().expect("encodes");
+        let expected_total = usize::from(modules) + usize::from(MAX_QUIET_ZONE) * 2;
+        let expected_rows = expected_total.div_ceil(2);
+        assert_eq!(
+            saturated.size(),
+            Some((expected_total as u16, expected_rows as u16))
+        );
+
+        let element = Element::from(saturated);
+        match &element.kind {
+            ElementKind::Text(text) => {
+                assert_eq!(text.spans.len(), 1);
+                let content = text.spans[0].content.as_ref();
+                let lines: Vec<&str> = content.lines().collect();
+                assert_eq!(lines.len(), expected_rows);
+                assert!(
+                    lines
+                        .iter()
+                        .all(|line| line.chars().count() == expected_total)
+                );
+            }
+            _ => panic!("expected bounded Text symbol"),
+        }
+
+        let out_of_budget = Element::from(QrCode::new("https://tui-lipan.dev").fit_within((4, 4)));
+        assert!(matches!(out_of_budget.kind, ElementKind::Spacer(_)));
+
+        let oversized = Element::from(QrCode::new("x".repeat(8000)));
+        assert!(matches!(oversized.kind, ElementKind::Spacer(_)));
+    }
 }

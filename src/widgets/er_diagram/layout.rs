@@ -149,4 +149,92 @@ mod tests {
         assert!(entity.rows.len() > 2);
         assert!(entity.rows.iter().all(|row| row.chars().count() <= 10));
     }
+
+    #[test]
+    fn dense_cyclic_er_relations_keep_edge_routes_bounded_and_within_canvas() {
+        use crate::widgets::common::simple_diagram::assert_simple_diagram_bounds;
+
+        let diagram = ErDiagram::new()
+            .entities([
+                ErEntity::new("Tenant").attribute(ErAttribute::new("uuid", "id").pk()),
+                ErEntity::new("User").attribute(ErAttribute::new("uuid", "tenant_id").fk()),
+                ErEntity::new("Team").attribute(ErAttribute::new("uuid", "id").pk()),
+                ErEntity::new("Project").attribute(ErAttribute::new("varchar", "slug").uk()),
+                ErEntity::new("Issue").attribute(ErAttribute::new("int", "number").pk()),
+                ErEntity::new("Comment").attribute(ErAttribute::new("uuid", "issue_id").fk()),
+                ErEntity::new("Audit").attribute(ErAttribute::new("uuid", "actor_id").fk()),
+                ErEntity::new("Webhook").attribute(ErAttribute::new("varchar", "url")),
+            ])
+            .relation(
+                "Tenant",
+                "User",
+                ErCardinality::ExactlyOne,
+                ErCardinality::OneOrMore,
+                Some("employs".into()),
+            )
+            .relation(
+                "Tenant",
+                "Team",
+                ErCardinality::ExactlyOne,
+                ErCardinality::ZeroOrMore,
+                Some("groups".into()),
+            )
+            .relation(
+                "User",
+                "Project",
+                ErCardinality::ZeroOrOne,
+                ErCardinality::ZeroOrMore,
+                Some("leads".into()),
+            )
+            .relation(
+                "Team",
+                "Project",
+                ErCardinality::OneOrMore,
+                ErCardinality::ZeroOrMore,
+                Some("owns".into()),
+            )
+            .relation(
+                "Project",
+                "Issue",
+                ErCardinality::ExactlyOne,
+                ErCardinality::ZeroOrMore,
+                Some("tracks".into()),
+            )
+            .relation(
+                "Issue",
+                "Comment",
+                ErCardinality::ExactlyOne,
+                ErCardinality::ZeroOrMore,
+                Some("discusses".into()),
+            )
+            .relation(
+                "Comment",
+                "Audit",
+                ErCardinality::ZeroOrOne,
+                ErCardinality::OneOrMore,
+                Some("logs".into()),
+            )
+            .relation(
+                "Project",
+                "Webhook",
+                ErCardinality::ExactlyOne,
+                ErCardinality::ZeroOrMore,
+                Some("notifies".into()),
+            )
+            .relation(
+                "Audit",
+                "User",
+                ErCardinality::ZeroOrMore,
+                ErCardinality::ExactlyOne,
+                Some("blames".into()),
+            );
+
+        let output = build_er_diagram_output(&diagram);
+        let repeat = build_er_diagram_output(&diagram);
+        assert_eq!((output.width, output.height), (repeat.width, repeat.height));
+        assert_simple_diagram_bounds(&output, 8, 9);
+        for (edge, repeat_edge) in output.edges.iter().zip(repeat.edges.iter()) {
+            assert_eq!(edge.cells.len(), repeat_edge.cells.len());
+        }
+    }
 }

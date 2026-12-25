@@ -113,3 +113,54 @@ pub(super) fn reconcile_element(
 
     id
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::callback::Callback;
+    use crate::style::{Color, Padding, Style};
+    use crate::widgets::graph::GraphNodePath;
+
+    #[test]
+    fn layout_reuses_output_across_presentation_updates_until_shape_changes() {
+        let root = GraphNode::new("root")
+            .child(GraphNode::new("left").child(GraphNode::new("leaf-a")))
+            .child(GraphNode::new("right").child(GraphNode::new("leaf-b")));
+        let base = Graph::new().root(root.clone());
+        let mut node = GraphRenderNode::from(base.clone());
+        let first = Arc::clone(&node.output);
+
+        let restyled = base
+            .clone()
+            .node_style(Style::new().fg(Color::Cyan))
+            .node_hover_style(Style::new().bg(Color::Blue))
+            .node_focus_style(Style::new().bold())
+            .edge_style(Style::new().fg(Color::Green))
+            .focus_path(GraphNodePath::from(vec![0]))
+            .padding(Padding::from(1))
+            .border(true)
+            .on_node_click(Callback::new(|_| {}));
+        reconcile_graph(&restyled, &mut node);
+        assert!(Arc::ptr_eq(&first, &node.output));
+        assert_eq!(node.focused_path, Some(GraphNodePath::from(vec![0])));
+
+        let spaced = restyled.clone().gap_x(6);
+        reconcile_graph(&spaced, &mut node);
+        assert!(!Arc::ptr_eq(&first, &node.output));
+        let second = Arc::clone(&node.output);
+
+        let renamed = spaced.root(
+            GraphNode::new("root")
+                .child(GraphNode::new("left-renamed").child(GraphNode::new("leaf-a")))
+                .child(GraphNode::new("right").child(GraphNode::new("leaf-b"))),
+        );
+        reconcile_graph(&renamed, &mut node);
+        assert!(!Arc::ptr_eq(&second, &node.output));
+        assert!(
+            node.output
+                .nodes
+                .iter()
+                .any(|item| item.label.as_ref() == "left-renamed")
+        );
+    }
+}

@@ -20,6 +20,8 @@ mod data_semantics;
 mod diagrams;
 #[path = "suites/widget_behavior/disabled_focus.rs"]
 mod disabled_focus;
+#[path = "suites/widget_behavior/display_evidence.rs"]
+mod display_evidence;
 #[cfg(feature = "markdown")]
 #[path = "suites/widget_behavior/document_tooltips.rs"]
 mod document_tooltips;

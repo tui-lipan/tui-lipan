@@ -136,4 +136,57 @@ mod tests {
         assert!(state.rows.len() > 3);
         assert!(state.rows.iter().all(|row| row.chars().count() <= 12));
     }
+
+    #[test]
+    fn cyclic_state_layout_is_bounded_and_focus_moves_reuse_output() {
+        use std::sync::Arc;
+
+        use crate::core::event::{KeyCode, KeyEvent, KeyMods};
+        use crate::core::node::{NodeKind, NodeTree};
+        use crate::style::Rect;
+        use crate::widgets::common::simple_diagram::assert_simple_diagram_bounds;
+        use crate::widgets::internal::StateDiagramNode;
+
+        let diagram = StateDiagram::new()
+            .start_to("idle")
+            .state("idle")
+            .state("queued")
+            .state("running")
+            .choice("check")
+            .state("retrying")
+            .transition("idle", "queued", Some("enqueue".into()))
+            .transition("queued", "running", Some("start".into()))
+            .transition("running", "check", Some("done".into()))
+            .transition("check", "retrying", Some("fail".into()))
+            .transition("retrying", "queued", Some("retry".into()))
+            .end_from("check")
+            .focusable(true);
+
+        let node = StateDiagramNode::from(diagram);
+        let first_output = Arc::clone(&node.output);
+        assert_simple_diagram_bounds(&first_output, node.states.len(), node.edges.len());
+
+        let mut tree = NodeTree::new();
+        let id = tree.alloc();
+        tree.node_mut(id).rect = Rect {
+            x: 0,
+            y: 0,
+            w: first_output.width,
+            h: first_output.height,
+        };
+        tree.node_mut(id).kind = NodeKind::StateDiagram(Box::new(node));
+
+        for code in [KeyCode::Right, KeyCode::Right, KeyCode::Down, KeyCode::Home] {
+            assert!(crate::app::input::handlers::diagram::handle_key(
+                &mut tree,
+                id,
+                KeyEvent::new(code, KeyMods::NONE),
+            ));
+        }
+
+        let NodeKind::StateDiagram(after) = &tree.node(id).kind else {
+            panic!("expected StateDiagram node");
+        };
+        assert!(Arc::ptr_eq(&first_output, &after.output));
+    }
 }

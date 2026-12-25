@@ -116,3 +116,112 @@ pub(super) fn reconcile_element(
 
     id
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::callback::Callback;
+    use crate::style::{Color, Style};
+    use crate::widgets::sequence_diagram::{SequenceDiagramTheme, SequenceMessage};
+
+    fn long_trace(steps: usize) -> SequenceDiagram {
+        let mut diagram = SequenceDiagram::new()
+            .participant("Client")
+            .participant("Gateway")
+            .participant("Store")
+            .autonumber(true)
+            .max_label_cells(Some(24));
+        let long_label = format!("request payload {}", "x".repeat(80));
+        for i in 0..steps {
+            diagram = match i % 3 {
+                0 => diagram.message(SequenceMessage::sync(
+                    "Client",
+                    "Gateway",
+                    long_label.clone(),
+                )),
+                1 => diagram.self_msg("Gateway", long_label.clone()),
+                _ => diagram.message(SequenceMessage::reply(
+                    "Store",
+                    "Client",
+                    long_label.clone(),
+                )),
+            };
+        }
+        diagram
+    }
+
+    #[test]
+    fn long_trace_bounds_labels_and_reuses_layout_until_width_or_steps_change() {
+        let base = long_trace(200);
+        let mut node = SequenceDiagramNode::default();
+        assert!(reconcile_sequence_diagram_with_width(
+            &base,
+            &mut node,
+            Some(80)
+        ));
+        let first = Arc::clone(&node.output);
+
+        let (intrinsic_w, _) = super::super::measure_sequence_diagram(&base);
+        assert!(
+            intrinsic_w <= 100,
+            "max_label_cells should cap intrinsic width for 96-char labels, got {intrinsic_w}"
+        );
+        assert_eq!(first.participants.len(), 3);
+        assert_eq!(first.lifelines.len(), 3);
+        assert_eq!(first.messages.len(), 200);
+        assert!(
+            first.height <= 200 * 4 + 24,
+            "unexpected height {}",
+            first.height
+        );
+        for message in &first.messages {
+            let right = message
+                .label_rect
+                .x
+                .saturating_add(message.label_rect.w as i16);
+            assert!(right <= first.width as i16);
+            if matches!(message.path, super::super::SequenceItemPath::SelfMessage(_)) {
+                assert!(message.label_rect.w <= 24);
+            } else {
+                assert!(message.label_rect.w <= message.line_rect.w);
+            }
+        }
+
+        assert!(!reconcile_sequence_diagram_with_width(
+            &base,
+            &mut node,
+            Some(80)
+        ));
+        assert!(Arc::ptr_eq(&first, &node.output));
+
+        let restyled = base
+            .clone()
+            .style(Style::new().fg(Color::Cyan))
+            .theme(SequenceDiagramTheme::ascii())
+            .on_item_click(Callback::new(|_| {}));
+        assert!(reconcile_sequence_diagram_with_width(
+            &restyled,
+            &mut node,
+            Some(80)
+        ));
+        assert!(Arc::ptr_eq(&first, &node.output));
+
+        assert!(reconcile_sequence_diagram_with_width(
+            &restyled,
+            &mut node,
+            Some(104)
+        ));
+        assert!(!Arc::ptr_eq(&first, &node.output));
+        assert_eq!(node.output_content_width, Some(104));
+        let widened = Arc::clone(&node.output);
+
+        let extended = restyled.message(SequenceMessage::sync("Client", "Store", "final"));
+        assert!(reconcile_sequence_diagram_with_width(
+            &extended,
+            &mut node,
+            Some(104)
+        ));
+        assert!(!Arc::ptr_eq(&widened, &node.output));
+        assert_eq!(node.output.messages.len(), 201);
+    }
+}
