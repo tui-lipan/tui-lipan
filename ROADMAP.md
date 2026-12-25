@@ -41,6 +41,6 @@ These ideas are open for discussion and carry no commitment.
 
 ## Contribute
 
-Pick an **Open** case in the [widget coverage inventory](tests/widget-coverage.md)
-or [propose a use case](CONTRIBUTING.md#filing-issues). See
+Use the [widget coverage inventory](tests/widget-coverage.md) to find a test
+to extend, or [propose a use case](CONTRIBUTING.md#filing-issues). See
 [GitHub Releases](https://github.com/tui-lipan/tui-lipan/releases) for shipped work.

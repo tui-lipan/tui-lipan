@@ -2,7 +2,9 @@
 
 The [widget coverage inventory](https://github.com/tui-lipan/tui-lipan/blob/main/tests/widget-coverage.md)
 lists reviewed update, interaction, accessibility, cost and documentation checks
-for every widget in the [index](widgets/index.md). It also names open cases.
+for every widget in the [index](widgets/index.md). Each link describes one scenario. A cost check might bound the number of
+callbacks or verify that a layout is reused. See the [performance gate](perf.md#regression-gate)
+for allocation and frame budgets.
 Run `python3 scripts/check-widget-coverage.py Grid` to locate the exact tests
 for a widget. Omit the name to check all references without running Cargo.
 
