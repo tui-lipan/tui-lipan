@@ -42,6 +42,7 @@ pub(crate) fn reconcile_drop_target(
         std::mem::take(&mut node.children)
     };
 
+    let prev_local_host_bounds = overlay_state.push_local_host_clip(rect);
     let new_children = reconcile_single_child(
         &mut ReconcileCtx {
             tree,
@@ -56,6 +57,7 @@ pub(crate) fn reconcile_drop_target(
             old_children,
         },
     );
+    overlay_state.local_host_bounds = prev_local_host_bounds;
 
     let node = tree.node_mut(id);
     node.children = new_children;

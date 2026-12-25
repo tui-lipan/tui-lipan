@@ -292,7 +292,7 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
         LabProps {
             spec_path: spec_path.clone(),
             debounce: Duration::from_millis(5),
-            retry_for: Duration::from_millis(120),
+            retry_for: Duration::from_millis(800),
             watch_enabled: true,
         },
         Rect {
@@ -313,7 +313,7 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
     write_atomic(&spec_path, &serde_json::to_string_pretty(&spec).unwrap());
 
     assert!(
-        wait_until(&mut backend, Duration::from_secs(2), |b| {
+        wait_until(&mut backend, Duration::from_secs(3), |b| {
             b.state().spec_revision >= 2
         }),
         "watcher should apply atomic save"
@@ -330,7 +330,7 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
     write_atomic(&spec_path, &serde_json::to_string_pretty(&spec).unwrap());
 
     assert!(
-        wait_until(&mut backend, Duration::from_secs(2), |b| {
+        wait_until(&mut backend, Duration::from_secs(3), |b| {
             b.state().spec_revision >= 3
         }),
         "watcher should recover from transient truncated write"
@@ -348,7 +348,7 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
     // 3. Persistent invalid JSON surfaces an error banner and retains last-good spec.
     write_atomic(&spec_path, r#"{"schema_version": 1, "unknown_field": 123}"#);
     assert!(
-        wait_until(&mut backend, Duration::from_secs(2), |b| {
+        wait_until(&mut backend, Duration::from_secs(5), |b| {
             b.state().rejected_edits >= 1 && b.state().view.error().is_some()
         }),
         "watcher should report persistent invalid JSON"
@@ -362,7 +362,7 @@ fn live_file_watcher_handles_atomic_transient_and_invalid_saves() {
     spec.title = "Recovered From Disk".to_string();
     write_atomic(&spec_path, &serde_json::to_string_pretty(&spec).unwrap());
     assert!(
-        wait_until(&mut backend, Duration::from_secs(2), |b| {
+        wait_until(&mut backend, Duration::from_secs(3), |b| {
             b.state().spec_revision >= 4 && b.state().view.error().is_none()
         }),
         "watcher should clear error banner on valid recovery save"

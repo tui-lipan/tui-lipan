@@ -134,11 +134,15 @@ pub(crate) fn click_target_is_active(
 /// a pane, the ring descends through panes rather than leaving the overlay a
 /// keyboard dead end (the overlay trap outranks pane containment).
 pub(crate) fn overlay_ring(tree: &NodeTree, overlay_id: NodeId) -> Vec<NodeId> {
-    let ring = tree.focusables_in_subtree(overlay_id);
+    overlay_ring_for(tree, overlay_id, None)
+}
+
+fn overlay_ring_for(tree: &NodeTree, overlay_id: NodeId, focused: Option<NodeId>) -> Vec<NodeId> {
+    let ring = tree.focusables_in_subtree_for(overlay_id, focused);
     if !ring.is_empty() {
         return ring;
     }
-    tree.focusables_in_subtree_unrestricted(overlay_id)
+    tree.focusables_in_subtree_unrestricted_for(overlay_id, focused)
 }
 
 /// Whether the top capturing overlay exists and nothing in it can take a key.
@@ -307,7 +311,7 @@ pub(crate) fn overlay_step(
         return true;
     }
 
-    let focusables = overlay_ring(tree, overlay.id);
+    let focusables = overlay_ring_for(tree, overlay.id, *refs.focused);
     let Some(target) = focus::ring_step(tree, &focusables, *refs.focused, direction) else {
         return true;
     };

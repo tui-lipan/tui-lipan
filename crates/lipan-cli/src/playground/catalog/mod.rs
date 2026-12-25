@@ -59,6 +59,8 @@ pub enum WidgetId {
     Popover,
     DraggableTabBar,
     Flowchart,
+    Tooltip,
+    ContextMenu,
 }
 
 /// Static metadata used for the picker list, fuzzy search, and guide lookup.
@@ -116,6 +118,8 @@ pub const CATALOG: &[WidgetMeta] = &[
     overlays::POPOVER,
     tabs::DRAGGABLE_TAB_BAR,
     diagrams::FLOWCHART,
+    overlays::TOOLTIP,
+    overlays::CONTEXT_MENU,
 ];
 
 /// Control widget to display for one editable property.

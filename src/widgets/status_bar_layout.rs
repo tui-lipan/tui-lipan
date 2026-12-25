@@ -253,6 +253,7 @@ pub(crate) fn reconcile_status_bar_layout(
     let mut new_children = old_children;
     new_children.clear();
 
+    let prev_local_host_bounds = ctx.overlay_state.push_local_host_clip(inner);
     for (element, reuse, child_rect) in [
         (left, reuse_left, left_rect),
         (center, reuse_center, center_rect),
@@ -269,6 +270,7 @@ pub(crate) fn reconcile_status_bar_layout(
         );
         new_children.push(child_id);
     }
+    ctx.overlay_state.local_host_bounds = prev_local_host_bounds;
 
     ctx.tree.node_mut(id).children = new_children;
     id

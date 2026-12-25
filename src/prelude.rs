@@ -118,8 +118,8 @@ pub use crate::widgets::{
     SplitterResizeEvent, StateDiagram, StatusBar, Tab, Table, TableCell, TableCellEvent,
     TableColumn, TableEvent, TableHeaderEvent, TableResizeEvent, TableRow, TableRowEvent,
     TableSort, TableSortDirection, Tabs, TabsEvent, Text, TextArea, TextAreaEvent,
-    TextAreaLineNumberMode, ThemeProvider, TimePicker, Toast, Tooltip, TooltipConfig, Tree,
-    TreeEvent, TreeExpansionMode, TreeNode, TreeToggleEvent, VStack, ZStack,
+    TextAreaLineNumberMode, ThemeProvider, TimeOfDay, TimePicker, Toast, Tooltip, TooltipConfig,
+    Tree, TreeEvent, TreeExpansionMode, TreeNode, TreeToggleEvent, VStack, ZStack,
 };
 pub use crate::widgets::{Choice, RadioEvent, SelectEvent};
 

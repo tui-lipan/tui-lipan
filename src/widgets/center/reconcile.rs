@@ -42,6 +42,7 @@ pub(crate) fn reconcile_center(
     });
 
     let prev_constraint_avail = overlay_state.constraint_avail.replace((rect.w, rect.h));
+    let prev_local_host_bounds = overlay_state.push_local_host_clip(rect);
     let new_children = reconcile_single_child(
         &mut ReconcileCtx {
             tree,
@@ -56,6 +57,7 @@ pub(crate) fn reconcile_center(
             old_children,
         },
     );
+    overlay_state.local_host_bounds = prev_local_host_bounds;
     overlay_state.constraint_avail = prev_constraint_avail;
 
     // A local modal's foreground must only occlude the backdrop inside

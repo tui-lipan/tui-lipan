@@ -64,6 +64,7 @@ pub(crate) fn reconcile_flow(
         .overlay_state
         .constraint_avail
         .replace((inner.w, inner.h));
+    let prev_local_host_bounds = ctx.overlay_state.push_local_host_clip(inner);
     for ((child, reuse_id), child_rect) in children
         .into_iter()
         .zip(plan)
@@ -80,6 +81,7 @@ pub(crate) fn reconcile_flow(
         );
         new_children.push(child_id);
     }
+    ctx.overlay_state.local_host_bounds = prev_local_host_bounds;
     ctx.overlay_state.constraint_avail = prev_constraint_avail;
 
     let node = ctx.tree.node_mut(id);

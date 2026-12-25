@@ -981,6 +981,11 @@ pub(crate) fn reconcile_scroll_view(
         std::mem::take(&mut node.children)
     };
 
+    let sv_clip = match &tree.node(id).kind {
+        NodeKind::ScrollView(node) => node.content_viewport_rect(rect),
+        _ => inner,
+    };
+    let prev_local_host_bounds = overlay_state.push_local_host_clip(sv_clip);
     let mut new_children = reconcile_visible_scroll_children(
         tree,
         &sv.children,
@@ -997,6 +1002,7 @@ pub(crate) fn reconcile_scroll_view(
             overlay_state,
         },
     );
+    overlay_state.local_host_bounds = prev_local_host_bounds;
 
     // Pre-reconcile `content_layout` can underestimate row height when nested
     // widgets (notably `DocumentView` with auto height) gain lines only after
@@ -1166,6 +1172,11 @@ pub(crate) fn reconcile_scroll_view(
                 &mut offscreen_doc_selections,
                 &mut visible_doc_restores,
             );
+            let reflow_clip = match &tree.node(id).kind {
+                NodeKind::ScrollView(node) => node.content_viewport_rect(rect),
+                _ => inner,
+            };
+            let prev_local_host_bounds = overlay_state.push_local_host_clip(reflow_clip);
             new_children = reconcile_visible_scroll_children(
                 tree,
                 &sv.children,
@@ -1182,6 +1193,7 @@ pub(crate) fn reconcile_scroll_view(
                     overlay_state,
                 },
             );
+            overlay_state.local_host_bounds = prev_local_host_bounds;
         }
     }
 

@@ -2002,7 +2002,7 @@ impl WidgetDemo for TimePickerDemo {
     fn build_widget_element(&self, hooks: &PreviewHooks) -> Element {
         let mut picker = TimePicker::new();
         if self.hour != 0 || self.minute != 0 {
-            picker = picker.value(tui_lipan::TimeOfDay::new(self.hour, self.minute).unwrap());
+            picker = picker.value(TimeOfDay::new(self.hour, self.minute).unwrap());
         }
         if self.step_idx != 0 {
             picker = picker.step(TIME_STEPS[self.step_idx].1);
@@ -2011,7 +2011,7 @@ impl WidgetDemo for TimePickerDemo {
             picker = picker.disabled(true);
         }
         let on_change = match hooks.on_range.clone() {
-            Some(cb) => Callback::new(move |t: tui_lipan::TimeOfDay| {
+            Some(cb) => Callback::new(move |t: TimeOfDay| {
                 cb.emit((
                     "time_of_day",
                     i32::from(t.hour()) * 60 + i32::from(t.minute()),
@@ -2026,7 +2026,7 @@ impl WidgetDemo for TimePickerDemo {
         let mut code = String::from("TimePicker::new()");
         if self.hour != 0 || self.minute != 0 {
             code.push_str(&format!(
-                "\n    .value(tui_lipan::TimeOfDay::new({}, {}).unwrap())",
+                "\n    .value(TimeOfDay::new({}, {}).unwrap())",
                 self.hour, self.minute
             ));
         }

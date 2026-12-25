@@ -956,3 +956,351 @@ impl WidgetDemo for PopoverDemo {
         code
     }
 }
+
+// ---------------------------------------------------------------------------
+// Tooltip
+// ---------------------------------------------------------------------------
+
+pub(super) const TOOLTIP: WidgetMeta = WidgetMeta {
+    id: WidgetId::Tooltip,
+    name: "Tooltip",
+    category: "Overlays",
+    summary: "Hover or focus help card bounded with OverlayScope::Local",
+    keywords: "tooltip help hint hover focus popup overlay local",
+    create: || Box::new(TooltipDemo::default()),
+};
+
+#[derive(Debug)]
+struct TooltipDemo {
+    open: bool,
+    text: String,
+    placement_idx: usize,
+    border: bool,
+    border_style_idx: usize,
+}
+
+impl Default for TooltipDemo {
+    fn default() -> Self {
+        Self {
+            open: true,
+            text: "Save workspace (Ctrl+S)".to_owned(),
+            placement_idx: 0,
+            border: true,
+            border_style_idx: 1,
+        }
+    }
+}
+
+impl WidgetDemo for TooltipDemo {
+    fn prop_specs(&self) -> Vec<PropSpec> {
+        let mut specs = vec![
+            PropSpec {
+                id: "open",
+                label: "Open",
+                control: PropControl::Bool(self.open),
+            },
+            PropSpec {
+                id: "text",
+                label: "Text",
+                control: PropControl::Text(self.text.clone()),
+            },
+            PropSpec {
+                id: "placement",
+                label: "Placement",
+                control: PropControl::Choice {
+                    selected: self.placement_idx,
+                    options: POPOVER_PLACEMENT_LABELS,
+                },
+            },
+            PropSpec {
+                id: "border",
+                label: "Border",
+                control: PropControl::Bool(self.border),
+            },
+        ];
+        if self.border {
+            specs.push(PropSpec {
+                id: "border_style",
+                label: "Border style",
+                control: PropControl::Choice {
+                    selected: self.border_style_idx,
+                    options: BORDER_STYLE_LABELS,
+                },
+            });
+        }
+        specs
+    }
+
+    fn set_bool(&mut self, prop_id: &str, value: bool) {
+        match prop_id {
+            "open" => self.open = value,
+            "border" => self.border = value,
+            _ => {}
+        }
+    }
+
+    fn cycle_choice(&mut self, prop_id: &str, delta: isize) {
+        match prop_id {
+            "placement" => cycle_index(&mut self.placement_idx, delta, POPOVER_PLACEMENTS.len()),
+            "border_style" => cycle_index(&mut self.border_style_idx, delta, BORDER_STYLES.len()),
+            _ => {}
+        }
+    }
+
+    fn set_text(&mut self, prop_id: &str, value: String) {
+        if prop_id == "text" {
+            self.text = value;
+        }
+    }
+
+    fn toggle_primary_variant(&mut self) {
+        self.open = !self.open;
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn build_widget_element(&self, hooks: &PreviewHooks) -> Element {
+        let mut trigger = Button::new("Save");
+        if let Some(cb) = hooks.on_button_click.clone() {
+            trigger = trigger.on_click(Callback::new(move |_| cb.emit(())));
+        }
+        let mut tooltip = Tooltip::new(self.text.clone())
+            .scope(OverlayScope::Local)
+            .child(trigger);
+        if self.open {
+            tooltip = tooltip.open(true);
+        }
+        if self.placement_idx != 0 {
+            tooltip = tooltip.placement(POPOVER_PLACEMENTS[self.placement_idx].2);
+        }
+        if self.border {
+            tooltip = tooltip.border(true).padding((0, 1));
+            if self.border_style_idx != 0 {
+                tooltip = tooltip.border_style(BORDER_STYLES[self.border_style_idx].2);
+            }
+        }
+        tooltip.into()
+    }
+
+    fn emit_widget_code(&self) -> String {
+        let mut code = format!(
+            "Tooltip::new({:?})\n    .scope(OverlayScope::Local)\n    .child(Button::new(\"Save\"))",
+            self.text
+        );
+        if self.open {
+            code.push_str("\n    .open(true)");
+        }
+        if self.placement_idx != 0 {
+            code.push_str(&format!(
+                "\n    .placement({})",
+                POPOVER_PLACEMENTS[self.placement_idx].1
+            ));
+        }
+        if self.border {
+            code.push_str("\n    .border(true)\n    .padding((0, 1))");
+            if self.border_style_idx != 0 {
+                code.push_str(&format!(
+                    "\n    .border_style({})",
+                    BORDER_STYLES[self.border_style_idx].1
+                ));
+            }
+        }
+        code
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ContextMenu
+// ---------------------------------------------------------------------------
+
+const CONTEXT_MENU_PLACEMENTS: &[(&str, &str, PopoverPlacement)] = &[
+    (
+        "BelowStart",
+        "PopoverPlacement::BelowStart",
+        PopoverPlacement::BelowStart,
+    ),
+    (
+        "BelowEnd",
+        "PopoverPlacement::BelowEnd",
+        PopoverPlacement::BelowEnd,
+    ),
+    (
+        "RightStart",
+        "PopoverPlacement::RightStart",
+        PopoverPlacement::RightStart,
+    ),
+];
+
+const CONTEXT_MENU_PLACEMENT_LABELS: &[&str] = &["BelowStart", "BelowEnd", "RightStart"];
+
+pub(super) const CONTEXT_MENU: WidgetMeta = WidgetMeta {
+    id: WidgetId::ContextMenu,
+    name: "ContextMenu",
+    category: "Overlays",
+    summary: "Action menu and submenus bounded with OverlayScope::Local",
+    keywords: "context menu popup dropdown actions submenu overlay local",
+    create: || Box::new(ContextMenuDemo::default()),
+};
+
+#[derive(Debug)]
+struct ContextMenuDemo {
+    open: bool,
+    structured: bool,
+    placement_idx: usize,
+    border_style_idx: usize,
+}
+
+impl Default for ContextMenuDemo {
+    fn default() -> Self {
+        Self {
+            open: true,
+            structured: true,
+            placement_idx: 0,
+            border_style_idx: 1,
+        }
+    }
+}
+
+impl WidgetDemo for ContextMenuDemo {
+    fn prop_specs(&self) -> Vec<PropSpec> {
+        vec![
+            PropSpec {
+                id: "open",
+                label: "Open",
+                control: PropControl::Bool(self.open),
+            },
+            PropSpec {
+                id: "structured",
+                label: "Structured entries",
+                control: PropControl::Bool(self.structured),
+            },
+            PropSpec {
+                id: "placement",
+                label: "Placement",
+                control: PropControl::Choice {
+                    selected: self.placement_idx,
+                    options: CONTEXT_MENU_PLACEMENT_LABELS,
+                },
+            },
+            PropSpec {
+                id: "border_style",
+                label: "Border style",
+                control: PropControl::Choice {
+                    selected: self.border_style_idx,
+                    options: BORDER_STYLE_LABELS,
+                },
+            },
+        ]
+    }
+
+    fn set_bool(&mut self, prop_id: &str, value: bool) {
+        match prop_id {
+            "open" => self.open = value,
+            "structured" => self.structured = value,
+            _ => {}
+        }
+    }
+
+    fn cycle_choice(&mut self, prop_id: &str, delta: isize) {
+        match prop_id {
+            "placement" => cycle_index(
+                &mut self.placement_idx,
+                delta,
+                CONTEXT_MENU_PLACEMENTS.len(),
+            ),
+            "border_style" => cycle_index(&mut self.border_style_idx, delta, BORDER_STYLES.len()),
+            _ => {}
+        }
+    }
+
+    fn toggle_primary_variant(&mut self) {
+        self.structured = !self.structured;
+    }
+
+    fn preferred_preview_height(&self) -> u16 {
+        7
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn build_widget_element(&self, hooks: &PreviewHooks) -> Element {
+        let mut trigger = Button::new("File ▾");
+        if let Some(cb) = hooks.on_bool.clone() {
+            let next = !self.open;
+            trigger = trigger.on_click(Callback::new(move |_| cb.emit(("open", next))));
+        }
+        let mut menu = ContextMenu::new(trigger).scope(OverlayScope::Local);
+        if self.structured {
+            menu = menu.entries([
+                ContextMenuEntry::action("rename", "Rename").detail("F2"),
+                ContextMenuEntry::submenu(
+                    "export",
+                    "Export",
+                    [
+                        ContextMenuEntry::action("export-json", "JSON"),
+                        ContextMenuEntry::action("export-csv", "CSV"),
+                    ],
+                ),
+                ContextMenuEntry::separator(),
+                ContextMenuEntry::action("delete", "Delete").destructive(true),
+            ]);
+        } else {
+            menu = menu.items(["Rename", "Duplicate", "Archive", "Delete"]);
+        }
+        if self.open {
+            menu = menu.open(true);
+        }
+        if self.placement_idx != 0 {
+            menu = menu.placement(CONTEXT_MENU_PLACEMENTS[self.placement_idx].2);
+        }
+        if self.border_style_idx != 0 {
+            menu = menu.border_style(BORDER_STYLES[self.border_style_idx].2);
+        }
+        if hooks.on_bool.is_some() || hooks.on_escape_preview.is_some() {
+            let on_bool = hooks.on_bool.clone();
+            let on_escape = hooks.on_escape_preview.clone();
+            menu = menu.on_close(Callback::new(move |()| {
+                if let Some(cb) = &on_bool {
+                    cb.emit(("open", false));
+                }
+                if let Some(cb) = &on_escape {
+                    cb.emit(());
+                }
+            }));
+        }
+        menu.into()
+    }
+
+    fn emit_widget_code(&self) -> String {
+        let mut code = String::from(
+            "ContextMenu::new(Button::new(\"File ▾\"))\n    .scope(OverlayScope::Local)",
+        );
+        if self.structured {
+            code.push_str(
+                "\n    .entries([\n        ContextMenuEntry::action(\"rename\", \"Rename\").detail(\"F2\"),\n        ContextMenuEntry::submenu(\n            \"export\",\n            \"Export\",\n            [\n                ContextMenuEntry::action(\"export-json\", \"JSON\"),\n                ContextMenuEntry::action(\"export-csv\", \"CSV\"),\n            ],\n        ),\n        ContextMenuEntry::separator(),\n        ContextMenuEntry::action(\"delete\", \"Delete\").destructive(true),\n    ])",
+            );
+        } else {
+            code.push_str("\n    .items([\"Rename\", \"Duplicate\", \"Archive\", \"Delete\"])");
+        }
+        if self.open {
+            code.push_str("\n    .open(true)");
+        }
+        if self.placement_idx != 0 {
+            code.push_str(&format!(
+                "\n    .placement({})",
+                CONTEXT_MENU_PLACEMENTS[self.placement_idx].1
+            ));
+        }
+        if self.border_style_idx != 0 {
+            code.push_str(&format!(
+                "\n    .border_style({})",
+                BORDER_STYLES[self.border_style_idx].1
+            ));
+        }
+        code
+    }
+}

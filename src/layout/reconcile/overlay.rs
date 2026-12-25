@@ -221,6 +221,7 @@ pub(crate) fn reconcile_portal(
         .saturating_add((bounds.h.saturating_sub(reserved_h) / 2) as i16);
 
     let prev_constraint_avail = overlay_state.constraint_avail.replace((bounds.w, bounds.h));
+    let prev_local_host_bounds = overlay_state.reset_local_host_bounds();
     let content_id = reconcile_element(
         &mut ReconcileCtx {
             tree,
@@ -235,6 +236,7 @@ pub(crate) fn reconcile_portal(
             rect: content_rect,
         },
     );
+    overlay_state.local_host_bounds = prev_local_host_bounds;
     overlay_state.constraint_avail = prev_constraint_avail;
 
     let node = tree.node_mut(id);
@@ -310,6 +312,7 @@ pub(crate) fn reconcile_overlay_entries(ctx: &mut ReconcileCtx<'_>, overlays: &[
         let prev_constraint_avail = overlay_state
             .constraint_avail
             .replace((overlay_bounds.w, overlay_bounds.h));
+        let prev_local_host_bounds = overlay_state.reset_local_host_bounds();
         let id = reconcile_element(
             &mut ReconcileCtx {
                 tree,
@@ -324,6 +327,7 @@ pub(crate) fn reconcile_overlay_entries(ctx: &mut ReconcileCtx<'_>, overlays: &[
                 rect,
             },
         );
+        overlay_state.local_host_bounds = prev_local_host_bounds;
         overlay_state.constraint_avail = prev_constraint_avail;
         overlay_state.sized_root = false;
 

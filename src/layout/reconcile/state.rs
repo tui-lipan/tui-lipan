@@ -168,6 +168,11 @@ pub(crate) struct OverlayState {
     /// Accumulated constraints from transparent wrappers surrounding the element currently being
     /// reconciled. Cleared before descending into non-wrapper children.
     pub(crate) wrapper_constraints: Option<crate::style::EffectiveLayoutConstraints>,
+    /// Clipping bounds of the nearest enclosing local host for `OverlayScope::Local` popovers.
+    /// Starts at `bounds`, resets to `bounds` when entering a root-portal overlay (`Portal`,
+    /// `OverlayScope::RootPortal` `Popover` content, or overlay entries), and narrows as
+    /// reconciliation descends through clipping containers.
+    pub(crate) local_host_bounds: Rect,
     /// The terminal area changed size since the last layout. Everything moved because of that,
     /// so nothing animates the move.
     pub(crate) resized: bool,
@@ -189,8 +194,23 @@ impl OverlayState {
             sized_root: false,
             constraint_avail: None,
             wrapper_constraints: None,
+            local_host_bounds: bounds,
             resized: false,
         }
+    }
+
+    /// Narrow `local_host_bounds` by `clip` and return the previous bounds to restore.
+    pub(crate) fn push_local_host_clip(&mut self, clip: Rect) -> Rect {
+        let prev = self.local_host_bounds;
+        self.local_host_bounds = prev.intersection(&clip);
+        prev
+    }
+
+    /// Reset `local_host_bounds` to the root overlay viewport and return the previous bounds.
+    pub(crate) fn reset_local_host_bounds(&mut self) -> Rect {
+        let prev = self.local_host_bounds;
+        self.local_host_bounds = self.bounds;
+        prev
     }
 
     pub(crate) fn next_order(&mut self) -> u64 {

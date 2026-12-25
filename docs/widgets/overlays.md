@@ -374,7 +374,7 @@ inherit ScrollView clipping from the overlay's declaration site.
 | `anchor` | `Option<(u16, u16)>` | Absolute content-coordinate anchor instead of trigger rect. With `clamp`, a popover too tall for either side of the point slides over it instead of shrinking |
 | `anchor_area` | `impl Into<Option<Rect>>` | Place against this area of the trigger (relative to its top-left corner) instead of the whole trigger; follows the trigger as it moves. `anchor` wins |
 
-`Popover` renders through the root overlay pipeline by default, so it appears above normal in-tree content and captures focus while open. Auto-focus and trapping remain active under `FocusPolicy::Manual`. Use `.capture_focus(false)` for passive root-portal overlays, such as autocomplete suggestions, that must render above the tree while the trigger retains keyboard focus. Use `.scope(OverlayScope::Local)` when the content should stay inside parent stacking order. Use `.auto_focus(false)` for a capturing popover that must suspend focus while retaining its trap.
+`Popover` renders through the root overlay pipeline by default, so it appears above normal in-tree content and captures focus while open. Auto-focus and trapping remain active under `FocusPolicy::Manual`. Use `.capture_focus(false)` for passive root-portal overlays, such as autocomplete suggestions, that must render above the tree while the trigger retains keyboard focus. Use `.scope(OverlayScope::Local)` when the content should stay inside parent stacking order; in local scope `max_width(Length::Percent(..))` and automatic shrinking resolve against the enclosing local host, content stays mounted while `open` is true, hides with an empty rectangle rather than covering its trigger's entire visible area when the host has no room beside it, and scrolls away clipped by the host when the trigger scrolls out of view. Use `.auto_focus(false)` for a capturing popover that must suspend focus while retaining its trap.
 
 With `.capture_pointer(false)` and `.capture_focus(false)`, unhandled clicks inside
 passive content continue through lower overlays before reaching background controls.
@@ -457,6 +457,7 @@ let cards = TooltipConfig::new()
 | Prop | Type | Description |
 |------|------|-------------|
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | Opt-in popup animation, forwarded to Popover |
+| `scope` | `OverlayScope` | `RootPortal` (default) or `Local`. Local scope keeps the tooltip inside its nearest local host, clipped and flipped there, without entering the root overlay pipeline |
 | `content` | `impl Into<TooltipContent>` | **Constructor** - a string, or any element for rich content |
 | `child` | `Element` | The element to add tooltip to |
 | `open` | `bool` | Controlled open state; overrides automatic behavior |
@@ -477,7 +478,7 @@ let cards = TooltipConfig::new()
 | `auto_flip` | `bool` | Flip when out of bounds |
 | `config` | `TooltipConfig` | Replace all of the timing, surface and placement props above at once |
 
-`TooltipConfig` holds the timing, surface and placement props (`animation` through `auto_flip`)
+`TooltipConfig` holds the timing, scope, surface and placement props (`animation` through `auto_flip`)
 with the same builders. Build one for the app and pass it to every `Tooltip` with `.config(...)`
 and to widgets that show tooltips for parts of themselves, such as
 [`DocumentView::tooltips`](display.md#tooltips), so they all open and look alike.
@@ -1169,6 +1170,7 @@ The last call to `entries` or `items` chooses the mode.
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
 | `animation` | `impl Into<Option<VisibilityAnimation>>` | `None` | Opt-in popup animation, forwarded to Popover |
+| `scope` | `OverlayScope` | `RootPortal` | `RootPortal` (default) or `Local`. Local scope keeps the menu and its submenus clipped and flipped inside the nearest local host without capturing focus; `Esc` still dismisses while focus is inside the menu except inside a `Modal` that closes on `Esc` (which closes the modal first — use `RootPortal` there or `.dismiss_on_escape(false)` on the `Modal`), and outside-click dismissal is left to the caller via `open` |
 | `trigger` | `impl IntoElement` | **Constructor** | The element that owns the menu |
 | `items` | `impl IntoIterator<Item = impl Into<ListItem>>` | `[]` | Flat menu items |
 | `entries` | `impl IntoIterator<Item = impl Into<ContextMenuEntry>>` | `None` | Structured menu entries with actions, submenus, separators, and headers |

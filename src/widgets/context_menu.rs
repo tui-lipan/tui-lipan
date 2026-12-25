@@ -8,6 +8,7 @@ use crate::animation::VisibilityAnimation;
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::{Element, IntoElement};
 use crate::core::event::KeyCode;
+use crate::overlay::OverlayScope;
 use crate::style::{
     BorderStyle, Length, Padding, RowStylePolicy, ScrollbarConfig, Span, Style, StyleSlot,
 };
@@ -282,6 +283,7 @@ pub struct ContextMenu {
     items: Vec<ListItem>,
     entries: Option<Vec<ContextMenuEntry>>,
     open: bool,
+    scope: OverlayScope,
     pub(crate) animation: Option<VisibilityAnimation>,
     on_select: Option<Callback<usize>>,
     on_action: Option<Callback<Arc<str>>>,
@@ -346,6 +348,7 @@ impl ContextMenu {
             items: Vec::new(),
             entries: None,
             open: false,
+            scope: OverlayScope::RootPortal,
             animation: None,
             on_select: None,
             on_action: None,
@@ -416,6 +419,19 @@ impl ContextMenu {
     /// Set open state.
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
+        self
+    }
+
+    /// Set overlay scope (`OverlayScope::RootPortal` by default, or `OverlayScope::Local`).
+    ///
+    /// Local scope keeps the menu and its submenus inside the nearest local host, clipped and
+    /// flipped there, without capturing focus from the rest of the app. Outside-click dismissal
+    /// is left to the enclosing app through [`Self::open`]; `Esc` still closes the menu when
+    /// focus is inside it, except inside a [`Modal`](crate::widgets::Modal) that closes on
+    /// `Esc` (which handles `Esc` before controls inside it — use `OverlayScope::RootPortal`
+    /// there, or `.dismiss_on_escape(false)` on the `Modal`).
+    pub fn scope(mut self, scope: OverlayScope) -> Self {
+        self.scope = scope;
         self
     }
 
@@ -833,6 +849,7 @@ impl From<ContextMenu> for Element {
                 MenuStackProps {
                     entries: Rc::new(entries),
                     cfg: Rc::new(cfg),
+                    scope: menu.scope,
                     on_action: menu.on_action,
                     on_close: Some(on_close.clone()),
                 },
@@ -887,6 +904,18 @@ impl From<ContextMenu> for Element {
                         },
                     ));
             }
+            if menu.scope == OverlayScope::Local
+                && let Some(close_cb) = menu.on_close.clone()
+            {
+                list = list.on_key(KeyHandler::new(move |key| {
+                    if key.code == KeyCode::Esc && key.mods.is_empty() {
+                        close_cb.emit(());
+                        true
+                    } else {
+                        false
+                    }
+                }));
+            }
             let close_on_chrome = on_close.clone();
             crate::widgets::MouseRegion::new()
                 .on_context_menu(Callback::new(move |_| close_on_chrome.emit(())))
@@ -896,6 +925,7 @@ impl From<ContextMenu> for Element {
 
         Popover::new()
             .animation(menu.animation)
+            .scope(menu.scope)
             .trigger(menu.trigger)
             .content(content)
             .open(menu.open)
@@ -1001,6 +1031,7 @@ struct MenuRenderConfig {
 struct MenuStackProps {
     entries: Rc<Vec<ContextMenuEntry>>,
     cfg: Rc<MenuRenderConfig>,
+    scope: OverlayScope,
     on_action: Option<Callback<Arc<str>>>,
     on_close: Option<Callback<()>>,
 }
@@ -1009,6 +1040,7 @@ impl PartialEq for MenuStackProps {
     fn eq(&self, other: &Self) -> bool {
         self.entries == other.entries
             && Rc::ptr_eq(&self.cfg, &other.cfg)
+            && self.scope == other.scope
             && self.on_action == other.on_action
             && self.on_close == other.on_close
     }
@@ -1596,6 +1628,8 @@ fn render_menu_level(
     };
 
     Popover::new()
+        .scope(ctx.props.scope)
+        .allow_cover_trigger(true)
         .trigger(list_el)
         .content(child_el)
         .open(submenu_open)
@@ -2024,4 +2058,675 @@ pub(crate) fn emit_mouse_context_menu(
     }
     callback.emit(mouse);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::component::{Component, Context, Update};
+    use crate::core::element::Key;
+    use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton, MouseEvent, MouseKind};
+    use crate::style::Rect;
+    use crate::test_backend::TestBackend;
+    use crate::widgets::{Button, Frame, HStack, Spacer, VStack};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct MenuDemoProps {
+        scope: OverlayScope,
+        structured: bool,
+        bottom_right: bool,
+    }
+
+    struct MenuDemoState {
+        open: bool,
+        closed_count: usize,
+        last_action: Option<String>,
+        last_select: Option<usize>,
+    }
+
+    enum MenuDemoMsg {
+        Action(Arc<str>),
+        Select(usize),
+        Close,
+    }
+
+    struct ContextMenuHostDemo;
+
+    impl Component for ContextMenuHostDemo {
+        type Properties = MenuDemoProps;
+        type State = MenuDemoState;
+        type Message = MenuDemoMsg;
+
+        fn create_state(&self, _: &MenuDemoProps) -> MenuDemoState {
+            MenuDemoState {
+                open: true,
+                closed_count: 0,
+                last_action: None,
+                last_select: None,
+            }
+        }
+
+        fn update(&mut self, msg: MenuDemoMsg, ctx: &mut Context<Self>) -> Update {
+            match msg {
+                MenuDemoMsg::Action(id) => ctx.state.last_action = Some(id.to_string()),
+                MenuDemoMsg::Select(idx) => ctx.state.last_select = Some(idx),
+                MenuDemoMsg::Close => {
+                    ctx.state.open = false;
+                    ctx.state.closed_count += 1;
+                }
+            }
+            Update::render()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let trigger = Button::new("Menu").key("menu-trigger");
+            let mut menu = ContextMenu::new(trigger)
+                .scope(ctx.props.scope)
+                .open(ctx.state.open)
+                .min_width(14)
+                .on_close(ctx.link().callback(|_| MenuDemoMsg::Close));
+            if ctx.props.structured {
+                menu = menu
+                    .entries([
+                        ContextMenuEntry::action("rename", "Rename"),
+                        ContextMenuEntry::submenu(
+                            "export",
+                            "Export",
+                            [
+                                ContextMenuEntry::action("export-json", "JSON"),
+                                ContextMenuEntry::action("export-csv", "CSV"),
+                            ],
+                        ),
+                    ])
+                    .on_action(ctx.link().callback(MenuDemoMsg::Action));
+            } else {
+                menu = menu
+                    .items(["Copy", "Paste"])
+                    .width(Length::Px(12))
+                    .on_select(ctx.link().callback(MenuDemoMsg::Select));
+            }
+            let host_body: Element = if ctx.props.bottom_right {
+                HStack::new()
+                    .align(crate::style::Align::End)
+                    .child(Spacer::new())
+                    .child(menu)
+                    .into()
+            } else {
+                menu.into()
+            };
+            VStack::new()
+                .child(Button::new("Outside").key("outside-btn"))
+                .child(
+                    HStack::new()
+                        .height(Length::Px(9))
+                        .child(Spacer::new().width(Length::Px(8)))
+                        .child(
+                            Frame::new()
+                                .border(true)
+                                .width(Length::Px(26))
+                                .height(Length::Px(9))
+                                .child(host_body)
+                                .key("menu-host"),
+                        )
+                        .child(Spacer::new()),
+                )
+                .child(Spacer::new())
+                .into()
+        }
+    }
+
+    fn split_host_text(
+        frame: &crate::CapturedFrame,
+        viewport: Rect,
+        host: Rect,
+    ) -> (String, String) {
+        let mut inside = String::new();
+        let mut outside = String::new();
+        for y in 0..viewport.h {
+            for x in 0..viewport.w {
+                let sym =
+                    &frame.cells[usize::from(y) * usize::from(viewport.w) + usize::from(x)].symbol;
+                if host.contains(x as i16, y as i16) {
+                    inside.push_str(sym);
+                } else {
+                    outside.push_str(sym);
+                }
+            }
+            inside.push('\n');
+            outside.push('\n');
+        }
+        (inside, outside)
+    }
+
+    #[test]
+    fn context_menu_scope_defaults_to_root_portal() {
+        let menu = ContextMenu::new(Button::new("Trigger"));
+        assert_eq!(menu.scope, OverlayScope::RootPortal);
+        assert_eq!(menu.scope(OverlayScope::Local).scope, OverlayScope::Local);
+    }
+
+    #[test]
+    fn local_structured_context_menu_bounds_submenus_preserves_focus_and_navigates() {
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 80,
+            h: 24,
+        };
+        let mut backend = TestBackend::new_with_props(
+            ContextMenuHostDemo,
+            MenuDemoProps {
+                scope: OverlayScope::Local,
+                structured: true,
+                bottom_right: true,
+            },
+        );
+        backend.set_viewport(viewport);
+        backend.render();
+
+        // Focus stays outside until the user focuses the local menu.
+        assert!(backend.focus_key(&Key::from("outside-btn")));
+        backend.render();
+        assert_eq!(
+            backend.focused_key(),
+            Some(&Key::from("outside-btn")),
+            "local context menu must not steal focus"
+        );
+
+        let host = backend.rect_of_key(&Key::from("menu-host")).unwrap();
+        let (inside, outside) = split_host_text(&backend.capture_frame(), viewport, host);
+        assert!(inside.contains("Rename"), "menu inside host:\n{inside}");
+        assert!(
+            !outside.contains("Rename"),
+            "menu leaked outside:\n{outside}"
+        );
+
+        // Focus the root menu list, move to Export, open nested submenu with Right.
+        assert!(backend.focus_key(&Key::from(level_key(0))));
+        backend.render();
+        backend
+            .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
+            .unwrap();
+        backend
+            .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
+            .unwrap();
+        backend.render();
+        assert_eq!(backend.focused_key(), Some(&Key::from(level_key(1))));
+
+        // Nested submenu must also stay inside the local host (flipping left when near right edge).
+        let (inside_sub, outside_sub) = split_host_text(&backend.capture_frame(), viewport, host);
+        assert!(
+            inside_sub.contains("JSON"),
+            "nested local submenu should stay inside host:\n{inside_sub}"
+        );
+        assert!(
+            !outside_sub.contains("JSON"),
+            "nested local submenu leaked outside host:\n{outside_sub}"
+        );
+
+        // Esc closes only the deepest submenu first, returning focus to level 0.
+        backend
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+            .unwrap();
+        backend.render();
+        assert!(backend.state().open, "first Esc should close only submenu");
+        assert_eq!(backend.focused_key(), Some(&Key::from(level_key(0))));
+        assert!(!backend.capture_frame().plain_text().contains("JSON"));
+
+        // Reopen submenu and activate CSV via Down + Enter -> emits on_action and on_close.
+        backend
+            .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
+            .unwrap();
+        backend.render();
+        backend
+            .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
+            .unwrap();
+        backend
+            .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+            .unwrap();
+        backend.render();
+        assert_eq!(backend.state().last_action.as_deref(), Some("export-csv"));
+        assert!(!backend.state().open);
+        assert_eq!(backend.state().closed_count, 1);
+    }
+
+    #[test]
+    fn local_flat_context_menu_dismisses_on_esc_when_focused_and_root_portal_unchanged() {
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 80,
+            h: 24,
+        };
+        // 1. Flat Local menu: stays inside host, does not steal focus, Esc closes when focused.
+        let mut local = TestBackend::new_with_props(
+            ContextMenuHostDemo,
+            MenuDemoProps {
+                scope: OverlayScope::Local,
+                structured: false,
+                bottom_right: true,
+            },
+        );
+        local.set_viewport(viewport);
+        local.render();
+        assert!(local.focus_key(&Key::from("outside-btn")));
+        local.render();
+        assert_eq!(local.focused_key(), Some(&Key::from("outside-btn")));
+
+        let host = local.rect_of_key(&Key::from("menu-host")).unwrap();
+        let (inside, outside) = split_host_text(&local.capture_frame(), viewport, host);
+        assert!(inside.contains("Copy"), "flat local menu inside:\n{inside}");
+        assert!(
+            !outside.contains("Copy"),
+            "flat local menu leaked:\n{outside}"
+        );
+
+        // Tab from outside-btn -> menu-trigger -> flat menu list, then Esc dismisses.
+        local.focus_next();
+        local.focus_next();
+        local.render();
+        local
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+            .unwrap();
+        local.render();
+        assert!(
+            !local.state().open,
+            "Esc inside flat local menu should close"
+        );
+        assert_eq!(local.state().closed_count, 1);
+
+        // 2. Default RootPortal: captures focus, paints outside tight host, dismisses on outside click.
+        let mut portal = TestBackend::new_with_props(
+            ContextMenuHostDemo,
+            MenuDemoProps {
+                scope: OverlayScope::RootPortal,
+                structured: false,
+                bottom_right: true,
+            },
+        );
+        portal.set_viewport(viewport);
+        portal.render();
+        let host = portal.rect_of_key(&Key::from("menu-host")).unwrap();
+        let (_, outside) = split_host_text(&portal.capture_frame(), viewport, host);
+        assert!(
+            outside.contains("Copy"),
+            "default RootPortal context menu should still render outside host:\n{outside}"
+        );
+        portal
+            .send_mouse(MouseEvent {
+                x: 0,
+                y: 0,
+                kind: MouseKind::Down(MouseButton::Left),
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+        portal.render();
+        assert!(
+            !portal.state().open,
+            "RootPortal outside click should still dismiss"
+        );
+    }
+
+    #[test]
+    fn local_context_menu_submenu_slides_over_parent_in_narrow_host() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use crate::core::component::{Component, Context, Update};
+        use crate::core::element::Key;
+        use crate::core::event::{KeyCode, KeyEvent, KeyMods};
+        use crate::style::Rect;
+        use crate::test_backend::TestBackend;
+        use crate::widgets::{Button, Frame, HStack, Spacer, VStack};
+
+        #[derive(Clone, PartialEq)]
+        struct NarrowProps {
+            host_w: u16,
+            activated: Rc<RefCell<Vec<String>>>,
+        }
+
+        struct NarrowMenuDemo;
+
+        impl Component for NarrowMenuDemo {
+            type Properties = NarrowProps;
+            type State = ();
+            type Message = ();
+
+            fn create_state(&self, _: &NarrowProps) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let activated = Rc::clone(&ctx.props.activated);
+                let menu = ContextMenu::new(Button::new("File"))
+                    .scope(OverlayScope::Local)
+                    .open(true)
+                    .entries([
+                        ContextMenuEntry::action("rename", "Rename"),
+                        ContextMenuEntry::submenu(
+                            "export",
+                            "Export",
+                            [
+                                ContextMenuEntry::action("export-json", "JSON"),
+                                ContextMenuEntry::action("export-csv", "CSV"),
+                            ],
+                        ),
+                    ])
+                    .on_action(Callback::new(move |id: Arc<str>| {
+                        activated.borrow_mut().push(id.to_string());
+                    }));
+                VStack::new()
+                    .child(
+                        HStack::new()
+                            .height(Length::Px(9))
+                            .child(
+                                Frame::new()
+                                    .border(true)
+                                    .width(Length::Px(ctx.props.host_w))
+                                    .height(Length::Px(9))
+                                    .child(menu)
+                                    .key("narrow-host"),
+                            )
+                            .child(Spacer::new()),
+                    )
+                    .child(Spacer::new())
+                    .into()
+            }
+        }
+
+        for host_w in [18u16, 20u16] {
+            let activated = Rc::new(RefCell::new(Vec::new()));
+            let mut backend = TestBackend::new_with_props(
+                NarrowMenuDemo,
+                NarrowProps {
+                    host_w,
+                    activated: Rc::clone(&activated),
+                },
+            );
+            backend.set_viewport(Rect {
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 12,
+            });
+            backend.render();
+
+            assert!(backend.focus_key(&Key::from(level_key(0))));
+            backend.render();
+            backend
+                .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            backend
+                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+
+            let host_inner = backend
+                .rect_of_key(&Key::from("narrow-host"))
+                .unwrap()
+                .inner(true, Padding::default());
+            let sub_rect = backend
+                .rect_of_key(&Key::from(level_key(1)))
+                .expect("submenu must stay mounted in narrow host");
+            assert!(
+                sub_rect.w >= 6 && host_inner.contains_rect(&sub_rect),
+                "host_w={host_w}: submenu must slide over parent with usable width: sub={sub_rect:?}, host={host_inner:?}"
+            );
+            assert!(
+                backend.focused().is_some(),
+                "host_w={host_w}: focus must land on the mounted submenu"
+            );
+            let frame = backend.capture_frame().plain_text();
+            assert!(
+                frame.contains("JSON") && frame.contains("CSV"),
+                "host_w={host_w}: submenu items must be readable:\n{frame}"
+            );
+
+            backend
+                .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            assert_eq!(backend.focused_key(), Some(&Key::from(level_key(0))));
+
+            backend
+                .send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            backend
+                .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            backend
+                .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+                .unwrap();
+            backend.render();
+            assert_eq!(activated.borrow().as_slice(), &["export-csv"]);
+        }
+    }
+
+    #[test]
+    fn context_menu_esc_inside_modal_matches_scope_and_dismiss_on_escape() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use crate::core::component::{Component, Context, Update};
+        use crate::core::element::Key;
+        use crate::core::event::{KeyCode, KeyEvent, KeyMods};
+        use crate::style::Rect;
+        use crate::test_backend::TestBackend;
+        use crate::widgets::{Button, Modal};
+
+        #[derive(Clone, PartialEq)]
+        struct ModalMenuProps {
+            scope: OverlayScope,
+            modal_dismiss_on_esc: bool,
+            modal_closes: Rc<Cell<usize>>,
+            menu_closes: Rc<Cell<usize>>,
+        }
+
+        struct ModalMenuDemo;
+
+        impl Component for ModalMenuDemo {
+            type Properties = ModalMenuProps;
+            type State = ();
+            type Message = ();
+
+            fn create_state(&self, _: &ModalMenuProps) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let modal_closes = Rc::clone(&ctx.props.modal_closes);
+                let menu_closes = Rc::clone(&ctx.props.menu_closes);
+                let menu = ContextMenu::new(Button::new("Act"))
+                    .scope(ctx.props.scope)
+                    .open(true)
+                    .entries([ContextMenuEntry::action("a", "Action A")])
+                    .on_close(Callback::new(move |()| {
+                        menu_closes.set(menu_closes.get() + 1);
+                    }));
+                Modal::new()
+                    .width(Length::Px(32))
+                    .height(Length::Px(10))
+                    .dismiss_on_escape(ctx.props.modal_dismiss_on_esc)
+                    .on_close(Callback::new(move |()| {
+                        modal_closes.set(modal_closes.get() + 1);
+                    }))
+                    .child(menu)
+                    .into()
+            }
+        }
+
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 60,
+            h: 20,
+        };
+
+        // 1. Local ContextMenu inside a Modal with default dismiss_on_escape(true):
+        //    Modal handles Esc before controls inside it.
+        let modal_closes = Rc::new(Cell::new(0));
+        let menu_closes = Rc::new(Cell::new(0));
+        let mut local_in_esc_modal = TestBackend::new_with_props(
+            ModalMenuDemo,
+            ModalMenuProps {
+                scope: OverlayScope::Local,
+                modal_dismiss_on_esc: true,
+                modal_closes: Rc::clone(&modal_closes),
+                menu_closes: Rc::clone(&menu_closes),
+            },
+        );
+        local_in_esc_modal.set_viewport(viewport);
+        local_in_esc_modal.render();
+        assert!(local_in_esc_modal.focus_key(&Key::from(level_key(0))));
+        local_in_esc_modal.render();
+        local_in_esc_modal
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+            .unwrap();
+        assert_eq!(modal_closes.get(), 1);
+        assert_eq!(menu_closes.get(), 0);
+
+        // 2. RootPortal ContextMenu inside the same Modal: Esc closes only the menu.
+        let modal_closes = Rc::new(Cell::new(0));
+        let menu_closes = Rc::new(Cell::new(0));
+        let mut portal_in_esc_modal = TestBackend::new_with_props(
+            ModalMenuDemo,
+            ModalMenuProps {
+                scope: OverlayScope::RootPortal,
+                modal_dismiss_on_esc: true,
+                modal_closes: Rc::clone(&modal_closes),
+                menu_closes: Rc::clone(&menu_closes),
+            },
+        );
+        portal_in_esc_modal.set_viewport(viewport);
+        portal_in_esc_modal.render();
+        portal_in_esc_modal
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+            .unwrap();
+        assert_eq!(modal_closes.get(), 0);
+        assert_eq!(menu_closes.get(), 1);
+
+        // 3. Local ContextMenu inside a Modal with dismiss_on_escape(false): Esc closes only the menu.
+        let modal_closes = Rc::new(Cell::new(0));
+        let menu_closes = Rc::new(Cell::new(0));
+        let mut local_in_no_esc_modal = TestBackend::new_with_props(
+            ModalMenuDemo,
+            ModalMenuProps {
+                scope: OverlayScope::Local,
+                modal_dismiss_on_esc: false,
+                modal_closes: Rc::clone(&modal_closes),
+                menu_closes: Rc::clone(&menu_closes),
+            },
+        );
+        local_in_no_esc_modal.set_viewport(viewport);
+        local_in_no_esc_modal.render();
+        assert!(local_in_no_esc_modal.focus_key(&Key::from(level_key(0))));
+        local_in_no_esc_modal.render();
+        local_in_no_esc_modal
+            .send_key(KeyEvent::new(KeyCode::Esc, KeyMods::NONE))
+            .unwrap();
+        assert_eq!(modal_closes.get(), 0);
+        assert_eq!(menu_closes.get(), 1);
+    }
+
+    #[test]
+    fn local_context_menu_inside_root_modal_renders_on_first_frame_and_reopen() {
+        use crate::core::component::{Component, Context, Update};
+        use crate::style::Rect;
+        use crate::test_backend::TestBackend;
+        use crate::widgets::{Button, Frame, HStack, Modal, Spacer, VStack};
+
+        struct State {
+            dialog_open: bool,
+        }
+        enum Msg {
+            SetOpen(bool),
+        }
+        struct ModalMenuDemo;
+
+        impl Component for ModalMenuDemo {
+            type Properties = ();
+            type State = State;
+            type Message = Msg;
+
+            fn create_state(&self, _: &()) -> State {
+                State { dialog_open: true }
+            }
+            fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+                match msg {
+                    Msg::SetOpen(open) => {
+                        ctx.state.dialog_open = open;
+                        Update::render()
+                    }
+                }
+            }
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let overlay: Element = if ctx.state.dialog_open {
+                    Modal::new()
+                        .width(Length::Px(32))
+                        .height(Length::Px(10))
+                        .padding(0)
+                        .child(
+                            HStack::new()
+                                .align(crate::style::Align::End)
+                                .child(Spacer::new())
+                                .child(
+                                    ContextMenu::new(Button::new("Act"))
+                                        .scope(OverlayScope::Local)
+                                        .open(true)
+                                        .placement(PopoverPlacement::BelowStart)
+                                        .entries([
+                                            ContextMenuEntry::action("a", "DialogAction"),
+                                            ContextMenuEntry::action("b", "SecondAction"),
+                                        ]),
+                                ),
+                        )
+                        .into()
+                } else {
+                    Spacer::new().into()
+                };
+                VStack::new()
+                    .child(
+                        HStack::new()
+                            .height(Length::Px(4))
+                            .child(
+                                Frame::new()
+                                    .border(true)
+                                    .width(Length::Px(14))
+                                    .height(Length::Px(4))
+                                    .child(overlay),
+                            )
+                            .child(Spacer::new()),
+                    )
+                    .child(Spacer::new())
+                    .into()
+            }
+        }
+
+        let mut backend = TestBackend::new(ModalMenuDemo);
+        backend.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 80,
+            h: 24,
+        });
+        backend.render();
+        let frame1 = backend.capture_frame().plain_text();
+        assert!(
+            frame1.contains("DialogAction"),
+            "first frame inside Modal missing DialogAction:\n{frame1}"
+        );
+        backend.render();
+        assert_eq!(frame1, backend.capture_frame().plain_text());
+
+        backend.dispatch(Msg::SetOpen(false)).unwrap();
+        backend.render();
+        backend.dispatch(Msg::SetOpen(true)).unwrap();
+        backend.render();
+        assert_eq!(frame1, backend.capture_frame().plain_text());
+    }
 }

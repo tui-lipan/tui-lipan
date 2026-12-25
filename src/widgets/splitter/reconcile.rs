@@ -73,6 +73,14 @@ pub(crate) fn reconcile_splitter(
     });
     let layout = layout_splitter(splitter, &weights, rect);
 
+    let mut splitter_clip = rect;
+    if matches!(splitter.handle_mode, super::SplitterHandleMode::Border) {
+        splitter_clip.x = splitter_clip.x.saturating_sub(1);
+        splitter_clip.w = splitter_clip.w.saturating_add(1);
+        splitter_clip.y = splitter_clip.y.saturating_sub(1);
+        splitter_clip.h = splitter_clip.h.saturating_add(1);
+    }
+    let prev_local_host_bounds = ctx.overlay_state.push_local_host_clip(splitter_clip);
     for (child, (reuse_id, child_rect)) in splitter
         .children
         .iter()
@@ -89,6 +97,7 @@ pub(crate) fn reconcile_splitter(
         );
         old_children.push(child_id);
     }
+    ctx.overlay_state.local_host_bounds = prev_local_host_bounds;
 
     let node = ctx.tree.node_mut(parent);
     node.rect = rect;

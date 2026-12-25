@@ -754,6 +754,7 @@ Source: `src/widgets/popover/mod.rs` (`Popover`).
 | `auto_focus` | `true` |
 | `close_on_escape` | `true` |
 | `preserve_selection` | `false` |
+| `allow_cover_trigger` | `false` |
 
 ## HexArea
 
@@ -1629,6 +1630,7 @@ Source: `src/widgets/context_menu.rs` (`ContextMenu`).
 | `items` | `Vec::new()` |
 | `entries` | `None` |
 | `open` | `false` |
+| `scope` | `OverlayScope::RootPortal` |
 | `animation` | `None` |
 | `on_select` | `None` |
 | `on_action` | `None` |

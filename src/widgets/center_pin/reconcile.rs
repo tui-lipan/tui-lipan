@@ -101,6 +101,8 @@ pub(crate) fn reconcile_center_pin(
     // Render order: top → center → bottom so that center paints over the top
     // zone and bottom over the center in the unlikely case of overflow.
 
+    let prev_local_host_bounds = overlay_state.push_local_host_clip(rect);
+
     if let Some(top) = cp.top.as_deref() {
         let child_id = reconcile_element(
             &mut ReconcileCtx {
@@ -154,6 +156,8 @@ pub(crate) fn reconcile_center_pin(
         );
         new_children.push(child_id);
     }
+
+    overlay_state.local_host_bounds = prev_local_host_bounds;
 
     let node = tree.node_mut(id);
     node.children = new_children;
