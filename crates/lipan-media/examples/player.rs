@@ -19,12 +19,17 @@ enum Action {
     Forward,
     Rewind,
     Loop,
+    Nudge(bool),
+    MarkStart,
+    LoopFromMark,
+    ClearRegion,
     Mute,
     Presented,
 }
 
 struct Display {
     status: String,
+    region: String,
     progress: f64,
     frame: Option<VideoFrame>,
     label: &'static str,
@@ -43,6 +48,11 @@ fn clock(time: Duration) -> String {
     format!("{:02}:{:02}", time.as_secs() / 60, time.as_secs() % 60)
 }
 
+/// Millisecond times for placing the ends of a region.
+fn precise(time: Duration) -> String {
+    format!("{}.{:03}", clock(time), time.subsec_millis())
+}
+
 fn playback(
     path: PathBuf,
     track: Option<PathBuf>,
@@ -51,6 +61,8 @@ fn playback(
 ) -> std::result::Result<(), MediaError> {
     let mut player = MediaPlayer::open(path)?;
     let mut muted = true;
+    let mut mark = Duration::ZERO;
+    let mut note = String::new();
     let mix = match track {
         Some(track) => AudioMix::new(60).track(track, 40),
         None => AudioMix::new(100),
@@ -69,11 +81,16 @@ fn playback(
                 status: format!(
                     "{:?}  {} / {}  {}  {}",
                     player.state(),
-                    clock(player.position()),
+                    precise(player.position()),
                     clock(player.duration()),
                     if muted { "Muted" } else { "Sound" },
                     if player.looping() { "Loop" } else { "Once" }
                 ),
+                region: match player.loop_region() {
+                    _ if !note.is_empty() => note.clone(),
+                    Some(r) => format!("A–B {}–{} • X clear", precise(r.start), precise(r.end)),
+                    None => "A start • B loop to here • ,/. step".into(),
+                },
                 progress: player.position().as_secs_f64() / player.duration().as_secs_f64(),
                 frame: player.frame().cloned(),
                 label: if player.has_video() {
@@ -91,10 +108,15 @@ fn playback(
         }
         let step = Duration::from_secs(5);
         let interval = Duration::from_millis(if player.needs_tick() { 32 } else { 250 });
+        // One sampled picture, for placing the ends of a region.
+        let picture = Duration::from_secs(1) / 24;
         let mut action = actions.recv_timeout(interval);
         if matches!(action, Ok(Action::Presented)) {
             ready = true;
             action = actions.recv_timeout(interval);
+        }
+        if !matches!(action, Err(_) | Ok(Action::Presented)) {
+            note.clear();
         }
         match action {
             Err(RecvTimeoutError::Disconnected) => break,
@@ -102,7 +124,30 @@ fn playback(
             Ok(Action::Toggle) if player.state() == PlaybackState::Playing => player.pause(),
             Ok(Action::Toggle) => player.play()?,
             Ok(Action::Loop) => player.set_looping(!player.looping()),
-            Ok(Action::Rewind) => player.seek(Duration::ZERO)?,
+            Ok(Action::Rewind) => {
+                player.seek(player.loop_region().map_or(Duration::ZERO, |r| r.start))?;
+            }
+            Ok(Action::Nudge(forward)) => {
+                player.pause();
+                let position = player.position();
+                player.seek(if forward {
+                    position.saturating_add(picture)
+                } else {
+                    position.saturating_sub(picture)
+                })?;
+            }
+            Ok(Action::MarkStart) => {
+                mark = player.position();
+                player.set_loop_region(None)?;
+                note = format!("A {} • B loop to here • ,/. step", precise(mark));
+            }
+            Ok(Action::LoopFromMark) => {
+                match player.set_loop_region(Some(mark..player.position())) {
+                    Err(MediaError::InvalidRegion) => note = "B must follow A by 250 ms".into(),
+                    result => result?,
+                }
+            }
+            Ok(Action::ClearRegion) => player.set_loop_region(None)?,
             Ok(Action::Back) => player.seek(player.position().saturating_sub(step))?,
             Ok(Action::Forward) => player.seek(player.position().saturating_add(step))?,
             Ok(Action::Mute) => {
@@ -143,6 +188,7 @@ impl Component for Player {
     fn update(&mut self, msg: Message, ctx: &mut Context<Self>) -> Update {
         ctx.state.display = Some(msg.unwrap_or_else(|error| Display {
             status: error.to_string(),
+            region: String::new(),
             progress: 0.0,
             frame: None,
             label: "Playback failed",
@@ -168,6 +214,11 @@ impl Component for Player {
             KeyCode::Right => Action::Forward,
             KeyCode::Home => Action::Rewind,
             KeyCode::Char('l') => Action::Loop,
+            KeyCode::Char(',') => Action::Nudge(false),
+            KeyCode::Char('.') => Action::Nudge(true),
+            KeyCode::Char('a') => Action::MarkStart,
+            KeyCode::Char('b') => Action::LoopFromMark,
+            KeyCode::Char('x') => Action::ClearRegion,
             KeyCode::Char('m') => Action::Mute,
             _ => return KeyUpdate::unhandled(Update::none()),
         };
@@ -186,7 +237,7 @@ impl Component for Player {
         let mut body = VStack::new()
             .child(
                 VideoView::new(display.frame.as_ref())
-                    .size(area.w, area.h.saturating_sub(if compact { 4 } else { 3 }))
+                    .size(area.w, area.h.saturating_sub(if compact { 5 } else { 4 }))
                     .alt(display.label)
                     .cells(ctx.state.cells)
                     .automation_id("picture"),
@@ -202,7 +253,7 @@ impl Component for Player {
                 "Space play/pause • ←/→ seek • L loop • M mute • C cells • Q quit",
             ));
         }
-        body.into()
+        body.child(Text::new(display.region.clone())).into()
     }
 }
 

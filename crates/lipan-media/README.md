@@ -23,7 +23,9 @@ other local files. Streams, URLs and live inputs are outside this API.
 
 The player starts **muted**. Space pauses or resumes. Left and Right seek
 five seconds, Home rewinds, L toggles repeat, M toggles sound at 30% volume,
-C switches the picture to colored text, and Q or Escape exits. With a second
+C switches the picture to colored text, and Q or Escape exits. To repeat a part,
+press A at its start and B at its end. X clears the region, Home returns to its
+start, and comma and period pause and step by one picture. With a second
 file the example gives the primary soundtrack 60% and the second 40%.
 
 ## Use in a component
@@ -93,6 +95,8 @@ and carry elapsed time across loops. The UI can keep its own refresh rate.
   It discards queued pictures, requests a fresh preview when paused, and seeks
   every audible track when playing. `set_looping(true)` restarts all tracks at
   the primary boundary.
+- `set_loop_region(Some(start..end))` repeats part of the file. See
+  [Repeat a region](#repeat-a-region).
 - Audio is opt-in. `set_audio(None)` mutes. Set a new mix to change the levels
   while playing. Gains are linear percentages capped at 100. Their sum can
   clip, so leave headroom. `AudioMix::new(0)` omits the original soundtrack.
@@ -108,6 +112,42 @@ Audio device buffering, decoder startup and process restarts can produce a
 short offset or gap at a seek, mix change or loop. This is a preview player
 without device-clock synchronization. On wasm supply frames from the host
 and handle transport and audio there.
+
+## Repeat a region
+
+```rust,no_run
+# use lipan_media::{MediaError, MediaPlayer};
+# use std::time::Duration;
+# fn preview(player: &mut MediaPlayer) -> Result<(), MediaError> {
+let region = Duration::from_millis(12_340)..Duration::from_millis(15_200);
+player.set_loop_region(Some(region))?;
+player.play()
+# }
+```
+
+Reaching the end jumps to the start, with or without `set_looping`. If the
+position is outside the region it moves to the start right away. A paused
+player then shows that picture, also right after `open` or `stop`. Keep ticking
+while `needs_tick()` is true. You can still seek anywhere. Playing from before
+the region leads into it, and playing from its end or later continues to the
+end of the file. `None` clears the region and playback carries on.
+
+- Both ends are clamped to the file. The start is kept exactly, and the length is
+  rounded down to a millisecond. A shortfall below a microsecond is forgiven,
+  so six steps of `Duration::from_secs(1) / 24` make 250 ms. `loop_region()`
+  returns the result. Less than 250 ms gives `MediaError::InvalidRegion` and
+  keeps the previous region.
+- The end is exclusive. No picture or sound from the end onward is used. The
+  picture changes on the first tick after a boundary, on the 24 fps grid
+  that starts at the region. Late ticks don't add up over repeated passes.
+- In regions up to one minute, all soundtracks repeat sample for sample
+  without a gap in one FFmpeg process, using up to about 23 MB. Longer regions
+  and a lead-in restart the mix at the boundary, with the short gap described
+  above. The wall clock and the audio device can drift slowly in a long
+  session. A seek or pause and play aligns them again.
+- A second video decoder waits at the start during the last second of each
+  pass, so the first picture is normally ready at the jump. On a slow machine or
+  with short regions the placeholder can show briefly.
 
 ## Headless checks
 
