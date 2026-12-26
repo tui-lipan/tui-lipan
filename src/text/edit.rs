@@ -6,8 +6,12 @@ use crate::widgets::TextAreaSentinel;
 /// Inline image and custom sentinel metadata attached to a [`TextEdit`] so undo and redo restore
 /// the exact metadata for that history transition even when multiple history positions share
 /// identical text.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct EditMetadata {
+    // Replacing a sparse multi-cursor edit during sentinel remapping also
+    // replaces the history entry which would normally restore these points.
+    pub(crate) secondary_before: crate::text::editor::cursors::Secondary,
+    pub(crate) secondary_after: crate::text::editor::cursors::Secondary,
     pub(crate) images_before: Option<Vec<ImageContent>>,
     pub(crate) images_after: Option<Vec<ImageContent>>,
     pub(crate) sentinels_before: Option<Vec<TextAreaSentinel>>,

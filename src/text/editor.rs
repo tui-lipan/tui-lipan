@@ -54,6 +54,7 @@ struct PendingEditTransaction {
     pre_text: String,
     pre_cursor: usize,
     pre_anchor: Option<usize>,
+    pre_secondary: cursors::Secondary,
     /// Copy-on-write pre-edit record captured only when needed for sentinel remapping.
     pre_record: Option<EditHistory>,
     pre_generation: u64,
@@ -234,6 +235,7 @@ impl TextEditor {
                 },
                 pre_cursor: self.core.cursor,
                 pre_anchor: self.core.anchor,
+                pre_secondary: self.core.secondary.clone(),
                 pre_record,
                 pre_generation: 0,
                 bound: Some((handle.clone(), base_generation)),
@@ -251,6 +253,7 @@ impl TextEditor {
                 },
                 pre_cursor: self.core.cursor,
                 pre_anchor: self.core.anchor,
+                pre_secondary: self.core.secondary.clone(),
                 pre_record,
                 pre_generation,
                 bound: None,
@@ -285,6 +288,13 @@ impl TextEditor {
         let pre_text = pre.pre_text.clone();
         let pre_cursor = pre.pre_cursor;
         let pre_anchor = pre.pre_anchor;
+        let mut metadata = metadata;
+        if pre.pre_secondary.is_some() {
+            // Sentinel renumbering preserves UTF-8 byte lengths.
+            let metadata = metadata.get_or_insert_default();
+            metadata.secondary_before = pre.pre_secondary.clone();
+            metadata.secondary_after = self.core.secondary.clone();
+        }
 
         self.core.text = pre_text;
         self.core.cursor = pre_cursor;

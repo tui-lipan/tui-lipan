@@ -394,7 +394,6 @@ pub(crate) fn handle_key(
                 config: ctx.clipboard_config,
             };
             let vim_layout = VimLayoutCtx {
-                wrap,
                 visual_lines: visual_lines.as_deref(),
                 sentinel: sentinel.as_ref(),
                 tab_stop,

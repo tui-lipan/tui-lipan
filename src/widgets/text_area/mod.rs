@@ -573,6 +573,12 @@ impl TextArea {
         self
     }
 
+    fn secondary_cursors(&self) -> &[usize] {
+        self.bound_history
+            .as_ref()
+            .map_or(&[], |h| h.secondary_cursors())
+    }
+
     /// Show line numbers.
     pub fn line_numbers(mut self, show: bool) -> Self {
         self.line_numbers = show;
@@ -1594,6 +1600,9 @@ impl crate::layout::hash::LayoutHash for TextArea {
         self.read_only.hash(hasher);
         if self.wrap && !self.read_only {
             self.cursor.hash(hasher);
+            if !self.secondary_cursors().is_empty() {
+                self.secondary_cursors().hash(hasher);
+            }
         }
 
         for s in &self.sentinels {

@@ -17874,3 +17874,61 @@ fn motion_from_starts_a_remounted_wrapper_where_its_predecessor_was() {
     );
     assert_eq!(node.current_size_w, Some(10.0));
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn text_area_local_edit_rebinds_secondary_cursors_restored_by_undo() {
+    use super::pass::{Pass, Turn};
+
+    struct Editor;
+    impl Component for Editor {
+        type Message = TextAreaEvent;
+        type Properties = ();
+        type State = TextEditor;
+
+        fn create_state(&self, _: &()) -> TextEditor {
+            let mut editor = TextEditor::new("ab");
+            editor.set_secondary_cursors([1]);
+            editor
+        }
+
+        fn update(&mut self, event: TextAreaEvent, ctx: &mut Context<Self>) -> Update {
+            event.apply_to(&mut ctx.state);
+            ctx.text_area_edit("editor", &ctx.state)
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            TextArea::bound(&ctx.state)
+                .width(Length::Percent(100))
+                .on_change(ctx.link().callback(std::convert::identity))
+                .key("editor")
+        }
+    }
+
+    let mut runner = AppRunner::new(App::new().mouse(false), Editor, ());
+    init_runner(
+        &mut runner,
+        Editor,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 4,
+        },
+    );
+    runner.set_focus(node_id_by_key(&runner.core.tree, "editor"));
+    let mut terminal = crate::backend::create_test_terminal(12, 4).unwrap();
+    runner.render_paint_only(&mut terminal).unwrap();
+    let mut turn = Turn::new(Duration::from_millis(16));
+    for (event, text) in [
+        (key(KeyCode::Delete), ""),
+        (ctrl_char('z'), "ab"),
+        (key(KeyCode::Char('x')), "xaxb"),
+    ] {
+        let mut pass = Pass::new();
+        assert!(runner.press_key(event, &mut pass.dirty).handled);
+        runner.process_pending_messages(&mut pass.dirty).unwrap();
+        runner.draw_pass(&mut terminal, &pass, &mut turn).unwrap();
+        assert_eq!(runner.core.ctx.state.text(), text);
+    }
+}

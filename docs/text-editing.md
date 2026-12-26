@@ -368,8 +368,8 @@ Msg::Changed(event) => {
 
 This returns a render request. For simple single-row edits, the runtime can
 refresh the focused editor and its caret immediately. The next layout rebuilds
-the owning view before using the retained tree. Wrapping, selection, visible
-scrollbars and views that read caret metrics use normal reconciliation.
+the owning view before using the retained tree. Wrapping, selection, secondary cursors,
+visible scrollbars and views that read caret metrics use normal reconciliation.
 
 Return `Update::render()` whenever other output depends on the edit. Examples
 include an autocomplete popup, a character count, and a shortcut callback that
@@ -511,7 +511,8 @@ source, so editing a selection across a fold also changes hidden text.
 Use `TextEditor::set_secondary_cursors` to replace the extra byte offsets.
 They clamp to UTF-8 boundaries and exclude duplicates and the primary cursor.
 Adding them clears the primary selection. Focused editable areas show extra
-cursors as reversed cells. Inspect `secondary_cursors()` after applying a
+cursors as reversed cells. A secondary cursor at the end of a full wrapped
+line gets a continuation row. Inspect `secondary_cursors()` after applying a
 `TextAreaEvent` with `apply_to` to receive the updated positions.
 
 Typing, inserting a string, default text paste, Backspace and Delete operate

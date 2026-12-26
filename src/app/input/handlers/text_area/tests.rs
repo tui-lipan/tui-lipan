@@ -1441,7 +1441,6 @@ fn vim_modes_bubble_unhandled_non_char_editor_keys() {
                 key_event,
                 action,
                 &super::vim::VimLayoutCtx {
-                    wrap: false,
                     visual_lines: None,
                     sentinel: None,
                     tab_stop: 8,
@@ -1472,7 +1471,6 @@ fn vim_normal_supported_arrow_motion_still_handles() {
         key(KeyCode::Left),
         Action::MoveLeft,
         &super::vim::VimLayoutCtx {
-            wrap: false,
             visual_lines: None,
             sentinel: None,
             tab_stop: 8,
@@ -4663,7 +4661,6 @@ fn vim_vertical_nav_accounts_for_inline_virtual_text() {
         key(KeyCode::Char('j')),
         Action::None,
         &super::vim::VimLayoutCtx {
-            wrap: true,
             visual_lines: Some(&lines),
             sentinel: None,
             tab_stop: 8,

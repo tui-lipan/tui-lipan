@@ -1,11 +1,12 @@
 use tui_lipan::prelude::*;
-use tui_lipan::{TestBackend, TextAreaPreset, TextEditEvent, TextPosition};
+use tui_lipan::{TestBackend, TextAreaPreset, TextAreaSentinel, TextEditEvent, TextPosition};
 
 struct Source;
 
 enum Msg {
     Edit(TextEditEvent),
     Change(TextAreaEvent),
+    Sentinels(Vec<TextAreaSentinel>),
 }
 
 struct State {
@@ -14,6 +15,8 @@ struct State {
     preset: TextAreaPreset,
     folds: Vec<std::ops::Range<usize>>,
     reject: bool,
+    vim: bool,
+    sentinels: Vec<TextAreaSentinel>,
 }
 
 impl Component for Source {
@@ -30,6 +33,8 @@ impl Component for Source {
             preset: TextAreaPreset::Code,
             folds: vec![],
             reject: false,
+            vim: false,
+            sentinels: vec![],
         }
     }
 
@@ -42,6 +47,9 @@ impl Component for Source {
                 folded_lines: ctx.state.folds.clone(),
                 tab_width: 2,
                 line_comment: "//",
+                vim_motions: ctx.state.vim,
+                sentinels: ctx.state.sentinels.clone(),
+                on_sentinels_change: ctx.link().callback(Msg::Sentinels),
                 on_edit: ctx.link().callback(Msg::Edit),
                 on_change: ctx.link().callback(Msg::Change),
                 key: "code",
@@ -57,6 +65,7 @@ impl Component for Source {
 
     fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
         match msg {
+            Msg::Sentinels(next) => ctx.state.sentinels = next,
             Msg::Edit(event) => ctx.state.edits.push(event),
             Msg::Change(_) if ctx.state.reject => {}
             Msg::Change(event) => event.apply_to(&mut ctx.state.editor),
@@ -295,4 +304,96 @@ fn rejected_change_keeps_cursors_and_history_until_an_edit_is_accepted() {
     press(&mut app, KeyCode::Left, KeyMods::NONE);
     assert!(app.state().editor.secondary_cursors().is_empty());
     assert!(!app.capture_frame().plain_text().contains('β'));
+}
+
+#[test]
+fn sentinel_deletion_restores_metadata_and_both_cursors_as_one_edit() {
+    let mut app = TestBackend::new(Source);
+    let (text, after) = tui_lipan::insert_sentinel(
+        "abc",
+        1,
+        &mut app.state_mut().sentinels,
+        TextAreaSentinel::new("@user"),
+    );
+    let mut editor = TextEditor::new(text.clone());
+    editor.set_cursor(after);
+    editor.set_secondary_cursors([text.len()]);
+    app.state_mut().editor = editor;
+    app.render();
+    app.focus_key(&"code".into());
+
+    let assert_deleted = |state: &State| {
+        assert_eq!(state.editor.text(), "ab");
+        assert_eq!(state.editor.cursor(), 1);
+        assert_eq!(state.editor.secondary_cursors(), &[2]);
+        assert!(state.sentinels.is_empty());
+    };
+    press(&mut app, KeyCode::Backspace, KeyMods::NONE);
+    assert_deleted(app.state());
+    press(&mut app, KeyCode::Char('z'), KeyMods::CTRL);
+    assert_eq!(app.state().editor.text(), text);
+    assert_eq!(app.state().editor.cursor(), after);
+    assert_eq!(app.state().editor.secondary_cursors(), &[text.len()]);
+    assert_eq!(app.state().sentinels.len(), 1);
+    press(&mut app, KeyCode::Char('y'), KeyMods::CTRL);
+    assert_deleted(app.state());
+}
+
+#[test]
+fn secondary_cursors_have_space_at_full_row_ends() {
+    for (wrap, width, x, y) in [(false, 5, 4, 1), (true, 4, 0, 2)] {
+        let view = tui_lipan::Mockup::new(move || {
+            let mut editor = TextEditor::new("x\nabcd\nefgh");
+            editor.set_secondary_cursors([6, 11]);
+            TextArea::bound(&editor)
+                .wrap(wrap)
+                .scrollbar(false)
+                .height(Length::Auto)
+                .on_change(Callback::new(|_| {}))
+                .key("code")
+        });
+        let mut app = TestBackend::new_with_viewport(
+            view,
+            Rect {
+                x: 0,
+                y: 0,
+                w: width,
+                h: 6,
+            },
+        );
+        app.render();
+        app.focus_key(&"code".into());
+        app.render();
+        let frame = app.capture_frame();
+        assert!(frame.cell(x, y).modifiers.reverse, "wrap={wrap}");
+        assert!(
+            frame
+                .cell(x, y + if wrap { 2 } else { 1 })
+                .modifiers
+                .reverse
+        );
+    }
+}
+
+#[test]
+fn unwrapped_vim_motions_skip_folded_bodies_in_normal_and_visual_mode() {
+    let mut app = TestBackend::new(Source);
+    app.state_mut().vim = true;
+    app.state_mut().folds.push(0..2);
+    app.state_mut().editor = TextEditor::new("head\nsecret\ntail");
+    app.render();
+    app.focus_key(&"code".into());
+    for (key, cursor) in [
+        (KeyCode::Down, 12),
+        (KeyCode::Char('k'), 0),
+        (KeyCode::Char('j'), 12),
+        (KeyCode::Up, 0),
+    ] {
+        press(&mut app, key, KeyMods::NONE);
+        assert_eq!(app.state().editor.cursor(), cursor);
+        assert!(!app.capture_frame().plain_text().contains("secret"));
+    }
+    press(&mut app, KeyCode::Char('v'), KeyMods::NONE);
+    press(&mut app, KeyCode::Char('j'), KeyMods::NONE);
+    assert_eq!(app.state().editor.selected_text(), Some("head\nsecret\n"));
 }

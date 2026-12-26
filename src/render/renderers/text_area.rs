@@ -1765,35 +1765,77 @@ pub(crate) fn render_text_area(
         // The host owns the primary caret. Paint additional insertion points
         // in the cells themselves so all backends can display them.
         if is_focused && !disabled && !read_only && !secondary.is_empty() && !placeholder_active {
-            let first = secondary.partition_point(|&c| c < vline.start);
-            let end = secondary.partition_point(|&c| c <= vline.end);
-            for &byte in &secondary[first..end] {
+            // Work in this row's byte window. The unwrapped virtual-text
+            // path scrolls a full paragraph, so bound that window here.
+            let mut start = visible_byte_start;
+            let mut end = visible_byte_end;
+            let mut hints =
+                inline_virtual_insertions_for_line(value, virtual_texts, vline.start, vline.end);
+            hints.retain(|hint| hint.anchor != 0 || vline.starts_with_virtual_text);
+            if !wrap && has_virtual_text {
+                let byte_at = |col| {
+                    vline.start
+                        + util::byte_at_col_sentinel_tabs_virtual(
+                            vline.text,
+                            col,
+                            sentinel.as_ref(),
+                            tab_stop,
+                            &hints,
+                        )
+                };
+                start = byte_at(h_scroll_start);
+                end = byte_at(h_scroll_start.saturating_add(content_width));
+            }
+            let first = secondary.partition_point(|&c| c < start);
+            let mut prev = start;
+            let mut col = if !wrap && has_virtual_text {
+                str_visual_width_with_tabs(
+                    &value[vline.start..start],
+                    sentinel.as_ref(),
+                    0,
+                    tab_stop,
+                )
+            } else {
+                visible_start_col
+            };
+            let mut virtual_width = 0usize;
+            let mut hints = hints.iter().peekable();
+            let origin = if wrap {
+                visible_start_col
+            } else {
+                h_scroll_start
+            };
+            let caret_width = content_rect_width
+                .saturating_add(crate::widgets::text_area_cursor_reserve(wrap, read_only));
+            let clip = crate::render::layout::Rect {
+                width: caret_width,
+                ..content_rect
+            }
+            .intersection(rrect);
+            for &byte in secondary[first..].iter().take_while(|&&byte| byte <= end) {
                 if !value.is_char_boundary(byte)
                     || !visual_line_contains_cursor(&visual_lines, visual_idx, byte)
                 {
                     continue;
                 }
-                let start = value[..vline.start].rfind('\n').map_or(0, |i| i + 1);
-                let end = value[start..].find('\n').map_or(value.len(), |i| start + i);
-                let insertions =
-                    inline_virtual_insertions_for_line(value, virtual_texts, start, end);
-                let col = visual_col_with_virtual(
-                    &value[start..byte],
-                    0,
-                    tab_stop,
+                col = col.saturating_add(str_visual_width_with_tabs(
+                    &value[prev..byte],
                     sentinel.as_ref(),
-                    &insertions,
-                );
-                let Some(col) = col.checked_sub(if wrap {
-                    vline.visual_start_col
-                } else {
-                    h_scroll_start
-                }) else {
+                    col,
+                    tab_stop,
+                ));
+                prev = byte;
+                while let Some(hint) = hints.next_if(|hint| hint.anchor <= byte - vline.start) {
+                    virtual_width = virtual_width.saturating_add(hint.width);
+                }
+                let Some(offset) = col.saturating_add(virtual_width).checked_sub(origin) else {
                     continue;
                 };
-                let x = usize::from(content_rect.x) + col;
-                if x >= usize::from(clipped_content.x)
-                    && x < usize::from(clipped_content.x) + usize::from(clipped_content.width)
+                let x = usize::from(content_rect.x).saturating_add(offset);
+                if x >= usize::from(clip.x) + usize::from(clip.width) {
+                    break;
+                }
+                if x >= usize::from(clip.x)
                     && let Some(cell) = f.buffer_mut().cell_mut((x as u16, content_rect.y))
                 {
                     cell.modifier

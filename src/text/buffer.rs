@@ -83,6 +83,7 @@ impl StagedMetadata {
             images_after: self.images.clone(),
             sentinels_before: self.sentinels_before.clone(),
             sentinels_after: self.sentinels.clone(),
+            ..Default::default()
         }
     }
 }
@@ -573,7 +574,13 @@ impl TextBufferCore {
         };
         match group {
             EditGroup::Single(edit) => {
-                self.secondary = None;
+                self.secondary = edit.metadata.as_ref().and_then(|meta| {
+                    if undo {
+                        meta.secondary_before.clone()
+                    } else {
+                        meta.secondary_after.clone()
+                    }
+                });
                 self.last_restored_metadata = if undo {
                     edit.undo_on(&mut self.text, &mut self.cursor, &mut self.anchor)
                 } else {
@@ -825,7 +832,10 @@ impl TextBufferCore {
     // ── Edit recording ───────────────────────────────────────────────────
 
     pub(super) fn record_edit(&mut self, edit: TextEdit) -> &TextEditEvent {
-        self.secondary = None;
+        self.secondary = edit
+            .metadata
+            .as_ref()
+            .and_then(|meta| meta.secondary_after.clone());
         let event = self.last_edit.insert(TextEditEvent::from(&edit));
         self.last_restored_metadata =
             edit.apply_to(&mut self.text, &mut self.cursor, &mut self.anchor);

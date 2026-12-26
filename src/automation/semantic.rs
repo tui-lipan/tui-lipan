@@ -3292,6 +3292,7 @@ mod tests {
                 .read_only(true)
                 .scrollbar(false)
                 .folded_lines(std::iter::once(0..2))
+                .scroll_offset(0)
                 .cursor(18)
                 .into()
         });

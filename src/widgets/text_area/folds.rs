@@ -49,10 +49,7 @@ impl TextArea {
         let mut folds = self.folded_lines.clone();
         let mut from = 0;
         let mut line = 0;
-        let mut cursors = self
-            .bound_history
-            .as_ref()
-            .map_or_else(Vec::new, |h| h.secondary_cursors().to_vec());
+        let mut cursors = self.secondary_cursors().to_vec();
         cursors.insert(cursors.partition_point(|&c| c < self.cursor), self.cursor);
         let mut cursors = cursors
             .into_iter()
