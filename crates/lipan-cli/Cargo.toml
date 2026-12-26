@@ -19,7 +19,9 @@ name = "lipan"
 path = "src/main.rs"
 
 [dependencies]
-tui-lipan = { path = "../..", version = "0.61.1", default-features = false, features = ["clipboard", "markdown", "ui-snapshot-png"] }
+tui-lipan = { path = "../..", version = "0.61.1", default-features = false, features = [
+    "big-text", "clipboard", "diff-view", "image", "markdown", "qr-code", "terminal", "ui-snapshot-png",
+] }
 serde_json = "1.0.157"
 serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 notify = "9.0.1"

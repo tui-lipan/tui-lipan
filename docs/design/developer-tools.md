@@ -6,16 +6,29 @@ widget at a cell and follow an input through to the frame it causes. Use
 
 ## Widget explorer
 
-Run `lipan playground` to explore live widget examples across input, data,
-display, layout, feedback, tabs, overlays and diagrams. Press `f`, type `Button` and press Enter.
+Run `lipan playground` to explore the [widget index](../widgets/index.md).
+Press `f`, type `Button` and press Enter.
 Edit the label, press Esc to leave the field and press `v` to change the button variant.
 Press `t` to try a theme and `s` to constrain the preview size. The size label shows
 how much room the preview actually has when space is tight. Press `c` to copy
 the builder expression. Paste it into a Rust view with
 `use tui_lipan::prelude::*;` in scope.
 
+The CLI includes the optional widget features. Enable the feature named at
+the top of the copied snippet in your app. For example, `QrCode` needs
+`qr-code`. The two terminal helpers `TerminalPty` and `TerminalScreen` have
+reference entries in `lipan describe` and the bundled guides. Use `Terminal`
+to preview output or `ManagedTerminal` to edit the idle placeholder. Neither
+preview starts a shell.
+
 Try these interactions to see how the builder code changes as you edit.
 
+- Change the root label and layout direction of a `Graph`.
+- Enter a URL in `QrCode`. If the full symbol won't fit, enlarge the preview.
+  The copied `fit_within` uses the preview dimensions. In a resizable app,
+  update that budget when the space available to the QR code changes.
+- Edit the text in `BigText` and cycle the font with `v`.
+- Switch `DiffView` between unified and split views.
 - Type in `TextArea` and switch between absolute and relative line numbers.
 - Open `Select` or toggle several rows in `MultiSelect`.
 - Expand a branch in `Tree` or switch `FileTree` to changed files only.

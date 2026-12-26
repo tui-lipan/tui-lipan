@@ -29,11 +29,12 @@ lipan check
 lipan run
 ```
 
-The playground opens a searchable widget explorer with live examples across
-input, data, display, layout, feedback, tabs, overlays and diagrams (including
-`Form`, `DatePicker`, `Chart`, `Heatmap`, `Flowchart`, `LogView`, in-memory
-`FileTree`, `Popover`, `Modal` and `CommandPalette`), editable properties,
-preview themes, terminal size controls and matching Rust builder code. Press `f` (or
+The playground has an editable preview for every renderable widget in the
+[index](widgets/index.md), including diagrams and widgets behind Cargo features.
+When a preview requires a feature, the copied code names it in a comment.
+Enable that feature on your `tui-lipan` dependency before pasting the example.
+
+Press `f` (or
 `Ctrl+K`) to search widgets by name, category or keyword, `1`–`6` or
 `Tab`/arrows to pick directly, `+`/`-` and `v` for quick adjustments, `r` to
 reset properties, `t` to pick a preview theme (`T` to cycle), `s` to cycle

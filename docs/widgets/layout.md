@@ -37,6 +37,24 @@ fn log_view(offset: usize, scrolled: Callback<usize>, content: Element) -> Scrol
 
 ---
 
+## ThemeProvider
+
+Wrap a child in `ThemeProvider::new(theme).child(child)` to change the theme
+for that subtree. Siblings keep the surrounding theme. Explicit widget styles
+still take precedence. For example, try a dark preview inside a light settings
+screen. See [scoped themes](../styling.md#themeprovider-widget).
+
+## ContextProvider
+
+Use `ContextProvider::new(value).child(child)` to make a value available to
+descendant components. Read it in a descendant view with
+`ctx.use_context::<T>()`. The nearest provider of that type wins. The result
+is `None` if no ancestor provides it.
+
+Choose a distinct type for each setting. A wrapper such as `struct Region(String)`
+distinguishes a region from other strings. Values must implement `Clone` and
+`PartialEq` and have a `'static` lifetime. See [context methods](../components.md#context-methods).
+
 ## VStack / HStack
 
 Vertical/Horizontal stack containers. They default to `gap: 0`, `width: Flex(1)`, and

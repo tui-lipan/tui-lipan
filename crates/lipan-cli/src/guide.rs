@@ -63,6 +63,16 @@ fn topics(
 }
 
 pub fn article_for_widget(name: &str) -> Option<&'static str> {
+    // A few guide headings qualify the name or cover several related widgets.
+    let name = match name {
+        "ClassDiagram" | "StateDiagram" | "ErDiagram" => {
+            "ClassDiagram, StateDiagram, and ErDiagram"
+        }
+        "VStack" | "HStack" => "VStack / HStack",
+        "Toast" => "Toast Notifications",
+        "Terminal" => "Terminal (Low-Level)",
+        _ => name,
+    };
     // The index has category headings called Input and Tabs too.
     topics(&GUIDES[1..])
         .find(|item| item.label.eq_ignore_ascii_case(name))

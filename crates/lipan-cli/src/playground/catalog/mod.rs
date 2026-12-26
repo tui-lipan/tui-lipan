@@ -1,7 +1,11 @@
+mod choice;
+mod composition;
+mod containers;
 mod data;
 mod diagrams;
 mod display;
 mod feedback;
+mod gated;
 mod input;
 mod layout;
 mod overlays;
@@ -61,6 +65,55 @@ pub enum WidgetId {
     Flowchart,
     Tooltip,
     ContextMenu,
+    Graph,
+    SequenceDiagram,
+    ClassDiagram,
+    StateDiagram,
+    ErDiagram,
+    GanttDiagram,
+    BigText,
+    Image,
+    QrCode,
+    DiffView,
+    Terminal,
+    ManagedTerminal,
+    EffectScope,
+    Animated,
+    MouseRegion,
+    ThemeProvider,
+    ContextProvider,
+    AsciiCanvas,
+    CustomWidget,
+    DragSource,
+    DropTarget,
+    KeyCapture,
+    Field,
+    Toast,
+    VStack,
+    HStack,
+    ZStack,
+    Canvas,
+    Grid,
+    Flow,
+    ScrollView,
+    Scrollbar,
+    PanView,
+    Center,
+    CenterPin,
+    Spacer,
+}
+
+impl WidgetId {
+    pub fn feature(self) -> Option<&'static str> {
+        match self {
+            Self::BigText => Some("big-text"),
+            Self::Image => Some("image"),
+            Self::QrCode => Some("qr-code"),
+            Self::DiffView => Some("diff-view"),
+            Self::Terminal | Self::ManagedTerminal => Some("terminal"),
+            _ => None,
+        }
+    }
 }
 
 /// Static metadata used for the picker list, fuzzy search, and guide lookup.
@@ -120,6 +173,42 @@ pub const CATALOG: &[WidgetMeta] = &[
     diagrams::FLOWCHART,
     overlays::TOOLTIP,
     overlays::CONTEXT_MENU,
+    diagrams::GRAPH,
+    diagrams::SEQUENCE,
+    diagrams::CLASS,
+    diagrams::STATE,
+    diagrams::ER,
+    diagrams::GANTT,
+    gated::BIG_TEXT,
+    gated::IMAGE,
+    gated::QR_CODE,
+    gated::DIFF_VIEW,
+    gated::TERMINAL,
+    gated::MANAGED_TERMINAL,
+    composition::EFFECT_SCOPE,
+    composition::ANIMATED,
+    composition::MOUSE_REGION,
+    composition::THEME_PROVIDER,
+    composition::CONTEXT_PROVIDER,
+    composition::ASCII_CANVAS,
+    composition::CUSTOM_WIDGET,
+    composition::DRAG_SOURCE,
+    composition::DROP_TARGET,
+    composition::KEY_CAPTURE,
+    composition::FIELD,
+    composition::TOAST,
+    containers::VSTACK,
+    containers::HSTACK,
+    containers::ZSTACK,
+    containers::CANVAS,
+    containers::GRID,
+    containers::FLOW,
+    containers::SCROLL_VIEW,
+    containers::SCROLLBAR,
+    containers::PAN_VIEW,
+    containers::CENTER,
+    containers::CENTER_PIN,
+    containers::SPACER,
 ];
 
 /// Control widget to display for one editable property.
@@ -151,6 +240,7 @@ pub struct PropSpec {
 /// dragging directly in the preview keeps property state in sync.
 #[derive(Default)]
 pub struct PreviewHooks {
+    pub stage_size: (u16, u16),
     pub on_range: Option<Callback<(&'static str, i32)>>,
     pub on_bool: Option<Callback<(&'static str, bool)>>,
     pub on_text: Option<Callback<(&'static str, String)>>,
@@ -177,6 +267,10 @@ pub(super) trait WidgetDemo: Debug {
     fn reset(&mut self);
     fn build_widget_element(&self, hooks: &PreviewHooks) -> Element;
     fn emit_widget_code(&self) -> String;
+    /// Substitute the actual size after layout without changing the snippet's line count.
+    fn emit_for_stage(&self, _size: (u16, u16)) -> Option<String> {
+        None
+    }
 }
 
 /// Mutable live property state for the active widget.
@@ -313,7 +407,29 @@ pub fn build_preview_element(
 
 /// Emit standalone Rust builder code matching [`build_preview_element`] cell-for-cell.
 pub fn emit_builder_code(config: &WidgetConfig, theme: ThemeEntry) -> String {
-    let inner = config.emit_widget_code();
+    wrap_code(config.id, theme, config.emit_widget_code())
+}
+
+pub fn code_for_stage(
+    config: &WidgetConfig,
+    theme: ThemeEntry,
+    size: (u16, u16),
+) -> Option<String> {
+    config
+        .demo
+        .emit_for_stage(size)
+        .map(|code| wrap_code(config.id, theme, code))
+}
+
+fn wrap_code(id: WidgetId, theme: ThemeEntry, code: String) -> String {
+    let body = themed_code(code, theme);
+    match id.feature() {
+        Some(feature) => format!("// tui-lipan feature: {feature}\n{body}"),
+        None => body,
+    }
+}
+
+fn themed_code(inner: String, theme: ThemeEntry) -> String {
     if theme.is_default() {
         return inner;
     }

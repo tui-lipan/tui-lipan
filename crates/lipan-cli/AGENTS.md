@@ -5,7 +5,10 @@
   only after `cargo new` succeeds. Preserve existing destinations on failure.
 - Keep the emitted Rust builder code in the [playground](src/playground.rs)
   ([catalog](src/playground/catalog/mod.rs), [themes](src/playground/themes.rs)) in
-  sync with the live preview. `copied_builder_code_compiles_and_matches_preview_cells`
+  sync with the live preview. Add a preview for every renderable widget in the
+  [index](../../docs/widgets/index.md). Keep terminal previews offline and
+  process-free. Use static content for `Terminal` and `.auto_start(false)` for
+  `ManagedTerminal`. `copied_builder_code_compiles_and_matches_preview_cells`
   compiles the copied code and checks cell-for-cell parity with the preview stage.
   Keep overlay previews (`Modal`, `CommandPalette`, `Popover`, `Tooltip`,
   `ContextMenu`) bounded with `OverlayScope::Local` without stealing focus, keep
