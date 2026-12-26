@@ -962,8 +962,8 @@ impl From<Frame> for Element {
                     .as_deref()
                     .is_some_and(crate::widgets::scroll_child_height_depends_on_width));
 
-        let geometry = measure_frame(&value, None, None);
-        let (_, chrome_h) = measure_frame_chrome(&value);
+        // Flexible frames never read this. Layout measures their content at its real width.
+        let natural = std::cell::LazyCell::new(|| measure_frame(&value, None, None).outer_size());
 
         let min_w = if is_flex_w {
             value
@@ -972,12 +972,12 @@ impl From<Frame> for Element {
                 .horizontal()
                 .saturating_add(value.props.decoration_border_content_inset().horizontal())
         } else {
-            geometry.outer_size().0
+            natural.0
         };
         let min_h = if is_flex_h || auto_h_depends_on_width {
-            chrome_h
+            measure_frame_chrome(&value).1
         } else {
-            geometry.outer_size().1
+            natural.1
         };
 
         let mut layout = LayoutConstraints::default()
