@@ -55,10 +55,10 @@ def exercise(program: str, example: str) -> None:
             expect(b"Greeting card")
             os.write(tty, b"\tBob\r")
             expect(b"Hello, Bob!")
-            os.write(tty, b"\t \t\r")
+            os.write(tty, b"\t \t\x1b[C\t\x1b[C\t\r")
             # The terminal diff can skip the unchanged first letter.
-            expect(b"ELLO")
-            os.write(tty, b"\t\t\t\r")
+            expect(b"I, BOB!!")
+            os.write(tty, b"\t\t\t\t\t\r")
             expect(b"\x1b[?1049l")
             _, status = os.waitpid(pid, 0)
             pid = 0

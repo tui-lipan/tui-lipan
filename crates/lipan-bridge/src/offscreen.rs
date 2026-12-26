@@ -84,15 +84,30 @@ fn frame(snapshot: &AutomationSnapshot) -> Value {
                 SemanticRole::Button => "button",
                 SemanticRole::Checkbox => "checkbox",
                 SemanticRole::TextBox => "textbox",
+                SemanticRole::Slider => "slider",
+                SemanticRole::TabList => "tablist",
                 _ => return None,
             };
             let bounds = node.clipped_bounds;
-            Some(json!({
+            let mut control = json!({
                 "id": id.as_ref(), "role": role, "name": node.name,
                 "enabled": node.enabled, "focused": node.focused,
                 "checked": node.checked.map(|state| state == SemanticChecked::True),
                 "x": bounds.x, "y": bounds.y, "width": bounds.w, "height": bounds.h,
-            }))
+            });
+            match node.role {
+                SemanticRole::Slider => control["value"] = json!(node.range.and_then(|r| r.value)),
+                SemanticRole::TabList => {
+                    control["value"] = json!(
+                        node.children
+                            .iter()
+                            .find(|tab| tab.selected == Some(true))
+                            .and_then(|tab| tab.name.as_deref())
+                    );
+                }
+                _ => {}
+            }
+            Some(control)
         })
         .collect();
     json!({

@@ -29,7 +29,7 @@ _Handler: TypeAlias = Callable[..., Effect]
 
 @dataclass(frozen=True)
 class Element:
-    """Build elements with column, row, text, button, checkbox and input_field."""
+    """Build elements with the stack, text and control functions."""
 
     _props: dict[str, object]
     _children: tuple[Element, ...] = ()
@@ -80,6 +80,56 @@ def checkbox(
     )
 
 
+def tabs(
+    id: str,
+    label: str,
+    items: list[str] | tuple[str, ...],
+    selected: str,
+    on_select: Callable[[str], Effect],
+    *,
+    disabled: bool = False,
+) -> Element:
+    """Select by unique tab label, independent of display order."""
+    return Element(
+        {
+            "kind": "tabs",
+            "id": id,
+            "label": label,
+            "items": items,
+            "selected": selected,
+            "disabled": disabled,
+        },
+        _handlers={"select": on_select},
+    )
+
+
+def slider(
+    id: str,
+    label: str,
+    value: float,
+    on_change: Callable[[float], Effect],
+    *,
+    min: float = 0,
+    max: float = 100,
+    step: float = 1,
+    disabled: bool = False,
+) -> Element:
+    """Adjust a numeric value within an inclusive range."""
+    return Element(
+        {
+            "kind": "slider",
+            "id": id,
+            "label": label,
+            "value": value,
+            "min": min,
+            "max": max,
+            "step": step,
+            "disabled": disabled,
+        },
+        _handlers={"slide": on_change},
+    )
+
+
 def input_field(
     id: str,
     label: str,
@@ -112,7 +162,7 @@ def input_field(
 @dataclass(frozen=True)
 class Control:
     id: str
-    role: Literal["button", "checkbox", "textbox"]
+    role: Literal["button", "checkbox", "textbox", "slider", "tablist"]
     name: str
     enabled: bool
     focused: bool
@@ -121,6 +171,7 @@ class Control:
     y: int
     width: int
     height: int
+    value: str | float | None = None
 
 
 @dataclass(frozen=True)

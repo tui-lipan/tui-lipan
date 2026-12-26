@@ -27,8 +27,10 @@ node examples/counter.mjs
 ```
 
 In the greeting card, press Tab to focus Name, type a name and press Enter.
-Tab to Uppercase and press Space. Activate Greet by mouse or keyboard. Quit
-with the Quit button or Ctrl+Q. See [Python](examples/greeting.py) and
+Tab to Uppercase and press Space. Tab again and use Left or Right to pick
+a greeting. On the slider, use the arrows to change the number of exclamation
+marks. Activate Greet by mouse or keyboard. Quit with the Quit button or
+Ctrl+Q. See [Python](examples/greeting.py) and
 [TypeScript](examples/greeting.mts) for the complete apps.
 
 The native launcher owns the terminal. It starts the given program directly.
@@ -92,7 +94,7 @@ launcher above.
 ### Builders and events
 
 Python takes children as positional arguments and options as keywords.
-Node takes an array of children and a final options object. The three
+Node takes an array of children and a final options object. All interactive
 controls accept `disabled`. Give each a nonempty accessible label and a
 stable ID unique across the view, up to 128 ASCII letters, digits or
 characters from `-_.:/`. The ID is used for reconciliation, focus, callbacks
@@ -105,10 +107,23 @@ and automation. Keep it with the item when a list changes order.
 | `text(value)` | `text(value)` | Optional `bold` and RGB hex `color`, such as `"#6ee7cf"`. |
 | `button(id, label, on_press)` | `button(id, label, onPress)` | Click, Enter or Space calls the handler with no arguments. |
 | `checkbox(id, label, checked, on_toggle)` | `checkbox(id, label, checked, onToggle)` | Handler receives the new boolean. |
+| `tabs(id, label, items, selected, on_select)` | `tabs(id, label, items, selected, onSelect)` | Handler receives the selected tab label. Left and Right move between tabs. Home and End select the first and last. |
+| `slider(id, label, value, on_change)` | `slider(id, label, value, onChange)` | Handler receives a number. The arrow keys adjust by `step` (default 1). Home and End move to `min` and `max` (defaults 0 and 100). |
 | `input_field(id, label, value, on_change)` | `inputField(id, label, value, onChange)` | Single-line editor. Change and optional `on_submit` / `onSubmit` handlers receive the complete string. Options include `placeholder` and `masked`. The label supplies the accessible name. Add visible text separately. |
 
-Inputs and checkboxes are controlled. Store the new value in the handler and
-pass it back on the next view. The runtime keeps the input caret and selection.
+Inputs, checkboxes, tabs and sliders are controlled. Store the new value in
+the handler and pass it back on the next view.
+
+- Give `tabs` a list of unique, nonblank strings. The `label` names the strip
+  for accessibility. Each item doubles as its identity, so reordering keeps
+  the selection with the same label. If you remove the selected item, pass
+  another item as `selected` in the same update. Render the content for that
+  selection separately.
+- A slider shows its label and value. Use finite numbers, a positive step
+  and a value within the inclusive range. The minimum must be less than the
+  maximum. Fractional steps work in both bindings.
+
+The runtime keeps the input caret and selection.
 Masking hides displayed characters. The application and bridge still exchange
 the full value. Keep those pipes private and treat captures as sensitive.
 
@@ -132,6 +147,9 @@ the last frame and sets `closed` on an offscreen session.
   `ansi` (styled rows), and `controls`. Use `frame.control(id)` for the
   accessible name, role, enabled, focused and checked states, and clipped
   cell bounds (`x`, `y`, `width`, `height`) from the committed semantic tree.
+  For `tablist` and `slider`, `control.value` gives the selected label and
+  numeric value respectively. Other roles leave it unset (`None` in Python,
+  `undefined` in Node). Input contents never appear in this field.
 
 Rust uses [AutomationSession](../../docs/automation.md) for offscreen input and
 capture. Offscreen sizes range from 1 × 1 through 1024 × 256 cells. Both modes
@@ -159,7 +177,11 @@ python3 tests/native.py  # Unix, requires Python and Node, uses disposable PTYs
 ```
 
 The Cargo tests check the executable protocol without requiring language tools.
-With TypeScript and mypy available, check the typed consumers separately.
+The Python, JavaScript and TypeScript tests all run the [same mixer
+scenario](tests/mixer.json) against the offscreen binary. It checks focus
+after a disabled slider becomes enabled, tab selection across item removal,
+fractional steps, bounds, resizing and a mouse click. With TypeScript and
+mypy available, check the typed consumers separately.
 
 ```sh
 tsc --strict --noEmit --module NodeNext --target ES2022 examples/greeting.mts tests/session.mts

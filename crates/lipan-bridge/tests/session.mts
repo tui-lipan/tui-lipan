@@ -1,7 +1,8 @@
 import {
   type Component, type Frame, Session, button, checkbox, column, focus,
-  inputField, quit, render, row, text,
+  inputField, quit, render, row, slider, tabs, text,
 } from "../node/lipan.mjs";
+import scenario from "./mixer.json" with { type: "json" };
 
 function check(ok: boolean, message: string) {
   if (!ok) throw new Error(message);
@@ -48,4 +49,32 @@ try {
   check(session.closed, "Quit did not close the session");
 } finally {
   await session.close();
+}
+
+const channels = ["Master", "音楽", "Voice"] as const;
+let channel: string = channels[0];
+let gain = 0;
+const mixer = await Session.open(() => column([
+  tabs("channel", "Channel", channel === "Master" ? channels : channels.slice(1), channel, (name) => {
+    channel = name;
+    return focus("gain");
+  }),
+  slider("gain", "Gain", gain, (value) => { gain = value; }, {
+    min: -1, max: 1, step: 0.25, disabled: channel === "Master",
+  }),
+  button("quit", "Quit", quit),
+]), 32, 5);
+try {
+  for (const step of scenario.steps) {
+    if (step.width !== undefined) await mixer.resize(step.width, 5);
+    else if (step.click !== undefined) await mixer.click(step.click);
+    else await mixer.key(step.key);
+    const { frame } = mixer;
+    check(frame.control(step.focus).focused, "unexpected mixer focus");
+    check(frame.control("channel").value === step.selected, "stale channel selection");
+    check(frame.control("gain").value === step.gain, "wrong slider value");
+    check(frame.control("gain").enabled === (step.selected !== "Master"), "gain availability");
+  }
+} finally {
+  await mixer.close();
 }

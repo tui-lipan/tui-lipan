@@ -1,0 +1,18 @@
+{
+  "events": ["音楽", -0.25, 1, 0, "Voice", -1],
+  "steps": [
+    { "key": "tab",       "focus": "channel", "selected": "Master", "gain": 0 },
+    { "key": "tab",       "focus": "quit",    "selected": "Master", "gain": 0 },
+    { "key": "shift+tab", "focus": "channel", "selected": "Master", "gain": 0 },
+    { "key": "right",     "focus": "gain",    "selected": "音楽",   "gain": 0 },
+    { "key": "left",      "focus": "gain",    "selected": "音楽",   "gain": -0.25 },
+    { "width": 8,         "focus": "gain",    "selected": "音楽",   "gain": -0.25 },
+    { "width": 32,        "focus": "gain",    "selected": "音楽",   "gain": -0.25 },
+    { "key": "end",       "focus": "gain",    "selected": "音楽",   "gain": 1 },
+    { "key": "right",     "focus": "gain",    "selected": "音楽",   "gain": 1 },
+    { "click": "gain",    "focus": "gain",    "selected": "音楽",   "gain": 0 },
+    { "key": "shift+tab", "focus": "channel", "selected": "音楽",   "gain": 0 },
+    { "key": "right",     "focus": "gain",    "selected": "Voice",  "gain": 0 },
+    { "key": "home",      "focus": "gain",    "selected": "Voice",  "gain": -1 }
+  ]
+}
