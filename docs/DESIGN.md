@@ -405,6 +405,11 @@ Component dispatch and command replies wake the same task. It drains queued mess
 The task holds a weak reference to its terminal. Dropping the terminal disconnects the wake
 hook and schedules the task's final poll so late replies cannot update the page.
 
+The [React and Solid adapters](web-backend.md#react-and-solid) use this same
+wake path. Each mounted component owns its own xterm and WASM handle. A prop
+update can send a message through that handle. A different handle constructor
+or unmount disconnects the resize observer and releases both resources.
+
 ### Hosted runtime state
 
 Several `HostedApp` instances can share a UI thread. The runner owns input, focus, IME state,
