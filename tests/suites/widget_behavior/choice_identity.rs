@@ -3,6 +3,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use tui_lipan::core::event::{MouseButton, MouseKind};
+use tui_lipan::host::{
+    HostEvent, HostProfile, HostSemanticAction, HostSemanticActionKind, HostedApp, PixelSize,
+    PresentOutcome, Wait,
+};
 use tui_lipan::prelude::*;
 use tui_lipan::{
     AutomationSession, Choice, ChoiceEvent, ComboBoxCustomValue, Mockup, SemanticChecked,
@@ -148,39 +152,62 @@ fn multi_click_and_space_keep_filtered_checks_and_enforce_the_same_limit() {
 
 #[test]
 fn disabled_selection_is_visible_but_enter_and_click_cannot_activate_a_neighbor() {
-    for composed in [false, true] {
+    for mode in ["plain", "composed", "rendered"] {
         let (activate, activated) = capture();
         let (select, moves) = capture::<ChoiceEvent>();
         let mut row = ListItem::new("locked").id("locked").disabled(true);
-        if composed {
+        if mode == "composed" {
             row = row.content(Text::new("locked"));
         }
-        let mut app = screen(
-            List::new()
-                .items([
-                    ListItem::new("first").id("a"),
-                    row,
-                    ListItem::new("last").id("b"),
-                ])
-                .selected_id(ItemId::from("locked"))
-                .selected(0)
-                .selection_symbol(Some("> "))
-                .on_activate_id(activate)
-                .on_select_id(select)
-                .into(),
-        );
-        if !composed {
-            assert!(app.capture_frame().plain_text().contains("> locked"));
+        let list = List::new()
+            .items([
+                ListItem::new("first").id("a"),
+                row,
+                ListItem::new("last").id("b"),
+            ])
+            .selected_id(ItemId::from("locked"))
+            .selected(0)
+            .selection_symbol(Some("> "))
+            .on_activate_id(activate)
+            .on_select_id(select);
+        let element = if mode == "rendered" {
+            list.render_rows(|row| {
+                let prefix = if row.selected { "> " } else { "  " };
+                HStack::new()
+                    .child(Text::new(prefix))
+                    .child(Text::from_spans(row.label().iter().cloned()))
+                    .into()
+            })
+        } else {
+            list.into()
+        };
+        let mut app = screen(element);
+        if mode != "composed" {
+            assert!(
+                app.capture_frame().plain_text().contains("> locked"),
+                "{mode}"
+            );
         }
         press(&mut app, KeyCode::Enter);
         click(&mut app, 2, 1);
-        assert!(activated.borrow().is_empty() && moves.borrow().is_empty());
+        assert!(
+            activated.borrow().is_empty() && moves.borrow().is_empty(),
+            "{mode}"
+        );
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Up);
         let moves = moves.borrow();
-        assert_eq!(moves.len(), 2);
-        assert_eq!((moves[0].id.clone(), moves[0].index), (Some("b".into()), 2));
-        assert_eq!((moves[1].id.clone(), moves[1].index), (Some("a".into()), 0));
+        assert_eq!(moves.len(), 2, "{mode}");
+        assert_eq!(
+            (moves[0].id.clone(), moves[0].index),
+            (Some("b".into()), 2),
+            "{mode}"
+        );
+        assert_eq!(
+            (moves[1].id.clone(), moves[1].index),
+            (Some("a".into()), 0),
+            "{mode}"
+        );
     }
 }
 
@@ -540,4 +567,245 @@ fn combo_home_end_and_arrows_skip_disabled_external_results_from_empty_cursor() 
             .collect::<Vec<_>>(),
         [2, 0, 2, 0]
     );
+}
+
+#[derive(Clone)]
+enum RenderedListMsg {
+    Select(ChoiceEvent),
+    Activate(ChoiceEvent),
+}
+
+struct RenderedListState {
+    rows: Vec<ListItem>,
+    selected: Option<ItemId>,
+    selects: Vec<ChoiceEvent>,
+    activations: Vec<ChoiceEvent>,
+}
+
+struct RenderedListApp;
+
+impl Component for RenderedListApp {
+    type Message = RenderedListMsg;
+    type Properties = ();
+    type State = RenderedListState;
+
+    fn create_state(&self, _: &()) -> Self::State {
+        RenderedListState {
+            rows: vec![
+                ListItem::new("Alpha").id("a"),
+                ListItem::new("Beta").id("b"),
+                ListItem::new("Gamma").id("c"),
+            ],
+            selected: Some("b".into()),
+            selects: Vec::new(),
+            activations: Vec::new(),
+        }
+    }
+
+    fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            RenderedListMsg::Select(event) => {
+                ctx.state.selected = event.id.clone();
+                ctx.state.selects.push(event);
+            }
+            RenderedListMsg::Activate(event) => ctx.state.activations.push(event),
+        }
+        Update::full()
+    }
+
+    fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+        let rows = match key.code {
+            KeyCode::F(5) => vec![
+                ListItem::new("Zero").id("z"),
+                ListItem::new("Gamma").id("c"),
+                ListItem::new("Beta").id("b"),
+                ListItem::new("Alpha").id("a"),
+            ],
+            KeyCode::F(6) => vec![
+                ListItem::new("Dup A").id("dup"),
+                ListItem::new("Dup B").id("dup"),
+                ListItem::new("No ID"),
+                ListItem::new("Beta").id("b"),
+            ],
+            _ => return KeyUpdate::unhandled(Update::none()),
+        };
+        ctx.state.rows = rows;
+        KeyUpdate::handled(Update::full())
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        List::new()
+            .items(ctx.state.rows.iter().cloned())
+            .selected(0)
+            .selected_id(ctx.state.selected.clone())
+            .on_select_id(ctx.link().callback(RenderedListMsg::Select))
+            .on_activate_id(ctx.link().callback(RenderedListMsg::Activate))
+            .render_rows(|row| {
+                let prefix = if row.selected {
+                    "> "
+                } else if row.disabled() {
+                    "x "
+                } else {
+                    "  "
+                };
+                HStack::new()
+                    .child(Text::new(prefix))
+                    .child(Text::from_spans(row.label().iter().cloned()).style(row.style))
+                    .into()
+            })
+    }
+}
+
+#[test]
+fn render_rows_tracks_selection_focus_and_callbacks_across_data_updates() {
+    let mut app = TestBackend::new_with_viewport(
+        RenderedListApp,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 30,
+            h: 8,
+        },
+    );
+    app.render();
+    app.focus_next();
+    app.render();
+    let focused_id = app.focused().expect("rendered list focuses");
+
+    let text = app.capture_frame().plain_text();
+    assert!(text.contains("> Beta"), "{text}");
+    assert!(!text.contains("> Alpha"), "{text}");
+
+    // Real data update: prepend and reorder rows while keeping "b" selected.
+    press(&mut app, KeyCode::F(5));
+    assert_eq!(app.focused(), Some(focused_id));
+    let text = app.capture_frame().plain_text();
+    assert!(text.contains("> Beta"), "{text}");
+    assert!(!text.contains("> Zero"), "{text}");
+
+    // Keyboard routing moves from "b" (index 2) to "a" (index 3) and activates "a".
+    press(&mut app, KeyCode::Down);
+    let last_select = app.state().selects.last().expect("select event");
+    assert_eq!(
+        (last_select.id.clone(), last_select.index),
+        (Some("a".into()), 3)
+    );
+    press(&mut app, KeyCode::Enter);
+    let last_activate = app.state().activations.last().expect("activate event");
+    assert_eq!(
+        (last_activate.id.clone(), last_activate.index),
+        (Some("a".into()), 3)
+    );
+
+    // Mouse click selects and activates row 0 ("z").
+    click(&mut app, 2, 0);
+    assert_eq!(app.state().selected, Some("z".into()));
+    let last_activate = app.state().activations.last().expect("click activate");
+    assert_eq!(
+        (last_activate.id.clone(), last_activate.index),
+        (Some("z".into()), 0)
+    );
+
+    // Removing the selected item while introducing duplicate and unidentified rows
+    // clears selection instead of falling back, and disables ambiguous/unidentified rows.
+    let activations_before = app.state().activations.len();
+    let selects_before = app.state().selects.len();
+    press(&mut app, KeyCode::F(6));
+    assert_eq!(app.focused(), Some(focused_id));
+    let text = app.capture_frame().plain_text();
+    assert!(!text.contains("> "), "{text}");
+    assert!(text.contains("x Dup A"), "{text}");
+    assert!(text.contains("x Dup B"), "{text}");
+    assert!(text.contains("x No ID"), "{text}");
+
+    // Enter with missing selected ID and clicks on disabled/ambiguous rows do nothing.
+    press(&mut app, KeyCode::Enter);
+    click(&mut app, 2, 0);
+    click(&mut app, 2, 1);
+    click(&mut app, 2, 2);
+    assert_eq!(app.state().activations.len(), activations_before);
+    assert_eq!(app.state().selects.len(), selects_before);
+
+    // Down from empty selection skips disabled duplicate/unidentified rows and lands on "b".
+    press(&mut app, KeyCode::Down);
+    let last_select = app.state().selects.last().expect("seeded select event");
+    assert_eq!(
+        (last_select.id.clone(), last_select.index),
+        (Some("b".into()), 3)
+    );
+}
+
+#[test]
+fn render_rows_semantics_follow_id_selection_and_reject_ambiguous_rows() {
+    let cell = PixelSize {
+        width: 10,
+        height: 20,
+    };
+    let app = App::new().focus_policy(FocusPolicy::Auto);
+    let mut hosted =
+        HostedApp::new(app, RenderedListApp, (), HostProfile::new(30, 8, cell), ()).unwrap();
+    let pump = |hosted: &mut HostedApp<RenderedListApp>| {
+        while hosted.advance().unwrap() == Wait::Now {
+            if let Some(frame) = hosted.frame().unwrap() {
+                let generation = frame.generation;
+                hosted.presented(generation, PresentOutcome::Presented);
+            }
+        }
+    };
+    pump(&mut hosted);
+
+    let find = |hosted: &HostedApp<RenderedListApp>, name: &str| {
+        hosted
+            .semantics()
+            .nodes()
+            .find(|node| node.role == SemanticRole::ListItem && node.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("missing ListItem {name:?}"))
+            .clone()
+    };
+
+    let beta_before = find(&hosted, "Beta");
+    let gamma_before = find(&hosted, "Gamma");
+    assert_eq!(beta_before.selected, Some(true));
+    assert_eq!(find(&hosted, "Alpha").selected, Some(false));
+
+    // Reorder rows and verify "Beta" keeps its semantic ID and selected state at its new bounds.
+    hosted.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(5), KeyMods::NONE)));
+    pump(&mut hosted);
+    let beta_after = find(&hosted, "Beta");
+    assert_eq!(beta_after.id, beta_before.id);
+    assert_ne!(beta_after.bounds, beta_before.bounds);
+    assert_eq!(beta_after.selected, Some(true));
+    assert_eq!(find(&hosted, "Zero").selected, Some(false));
+
+    // Activating "Gamma" via its preserved semantic ID updates the selection.
+    let gamma_after = find(&hosted, "Gamma");
+    assert_eq!(gamma_after.id, gamma_before.id);
+    hosted.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+        gamma_after.id,
+        HostSemanticActionKind::Activate,
+    )));
+    pump(&mut hosted);
+    assert_eq!(find(&hosted, "Gamma").selected, Some(true));
+    assert_eq!(find(&hosted, "Beta").selected, Some(false));
+
+    // Duplicate/unidentified rows are exposed as disabled and ignore semantic activation.
+    hosted.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::F(6), KeyMods::NONE)));
+    pump(&mut hosted);
+    assert!(
+        hosted
+            .semantics()
+            .nodes()
+            .filter(|node| node.role == SemanticRole::ListItem)
+            .all(|node| node.selected == Some(false))
+    );
+    let dup_a = find(&hosted, "Dup A");
+    let no_id = find(&hosted, "No ID");
+    assert!(!dup_a.enabled && !no_id.enabled);
+    hosted.dispatch(HostEvent::SemanticAction(HostSemanticAction::new(
+        dup_a.id,
+        HostSemanticActionKind::Activate,
+    )));
+    pump(&mut hosted);
+    assert_eq!(find(&hosted, "Dup A").selected, Some(false));
+    assert_eq!(find(&hosted, "Beta").selected, Some(false));
 }
