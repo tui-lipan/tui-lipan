@@ -223,6 +223,14 @@ This prevents a feedback loop where scrolling changes props, reruns `view()`,
 remeasures the document, and changes the controlled offset again. See the
 [ScrollView scrolling model](widgets/layout.md#scrolling-model).
 
+## Prefer flexible widths around large content
+
+`Frame`, `VStack`, `HStack` and `Grid` fill the available width by default, so wrapped content
+inside them is measured only once layout knows that width. `.width(Length::Auto)` also needs
+the natural size of the content, which is measured each time `view()` builds the container.
+Keep the default around long text, documents and transcripts unless the container must shrink
+to fit.
+
 ## Isolate expensive subtrees
 
 Move a costly transcript, diff pane, or tool output into a child `Component` and

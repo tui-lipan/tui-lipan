@@ -504,8 +504,11 @@ impl From<VStack> for Element {
                 (w, h)
             }
             (true, false) => {
-                let (_w, h) =
-                    measure_stack(&value.props, &value.children, Axis::Vertical, None, None);
+                let h = if auto_h_depends_on_width {
+                    chrome_h
+                } else {
+                    measure_stack(&value.props, &value.children, Axis::Vertical, None, None).1
+                };
                 let mut min_w = value.props.padding.horizontal();
                 if value.props.border {
                     min_w += 2;
@@ -614,8 +617,11 @@ impl From<HStack> for Element {
                 (chrome_w, chrome_h)
             }
             (true, false) => {
-                let (_w, h) =
-                    measure_stack(&value.props, &value.children, Axis::Horizontal, None, None);
+                let h = if auto_h_depends_on_width {
+                    chrome_h
+                } else {
+                    measure_stack(&value.props, &value.children, Axis::Horizontal, None, None).1
+                };
                 let mut min_w = value.props.padding.horizontal();
                 if value.props.border {
                     min_w += 2;

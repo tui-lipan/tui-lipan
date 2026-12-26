@@ -282,6 +282,12 @@ impl From<Grid> for Element {
             );
         }
 
+        let auto_h_depends_on_width = matches!(value.props.height, Length::Auto)
+            && value
+                .items
+                .iter()
+                .any(|i| crate::widgets::scroll_child_height_depends_on_width(&i.element));
+
         let (min_w, min_h) = match (is_flex_w, is_flex_h) {
             (true, true) => {
                 let mut w = value.props.padding.horizontal();
@@ -296,7 +302,11 @@ impl From<Grid> for Element {
                 (w, h)
             }
             (true, false) => {
-                let (_, h) = measure_grid(&value, None, None);
+                let h = if auto_h_depends_on_width {
+                    chrome_h
+                } else {
+                    measure_grid(&value, None, None).1
+                };
                 let mut min_w = value.props.padding.horizontal();
                 if value.props.border {
                     min_w += 2;
@@ -314,12 +324,7 @@ impl From<Grid> for Element {
             (false, false) => measure_grid(&value, None, None),
         };
 
-        let children_need_width = value
-            .items
-            .iter()
-            .any(|i| crate::widgets::scroll_child_height_depends_on_width(&i.element));
-
-        let min_h = if matches!(value.props.height, Length::Auto) && children_need_width {
+        let min_h = if auto_h_depends_on_width {
             chrome_h
         } else {
             min_h

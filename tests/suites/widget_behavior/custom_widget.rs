@@ -32,6 +32,45 @@ impl<F: Fn() -> Element + 'static> Component for Scene<F> {
 }
 
 #[test]
+fn containers_measure_content_during_view_only_when_its_size_matters() {
+    let measured = Rc::new(Cell::new(0));
+    let counter = measured.clone();
+    let content = move || {
+        let measured = counter.clone();
+        CustomWidget::new(|_| {}).measure(move |_, _| {
+            measured.set(measured.get() + 1);
+            (7, 2)
+        })
+    };
+    let auto = Length::Auto;
+    let flexible: [Element; 5] = [
+        Frame::new().child(content()).into(),
+        Frame::new().height(auto).child(content()).into(),
+        VStack::new().height(auto).child(content()).into(),
+        HStack::new().height(auto).child(content()).into(),
+        Grid::new().height(auto).child(content()).into(),
+    ];
+    assert_eq!(
+        measured.get(),
+        0,
+        "layout measures these at their real width"
+    );
+    drop(flexible);
+
+    // An automatic width still reserves room for the content.
+    let mut backend = TestBackend::new(Scene(move || {
+        let frame = Frame::new().border(true).width(auto).child(content());
+        HStack::new()
+            .child(frame.key("auto"))
+            .child(Text::new("x".repeat(40)))
+            .into()
+    }));
+    backend.set_viewport(viewport(20, 6));
+    backend.render();
+    assert_eq!(backend.rect_of_key(&Key::from("auto")).unwrap().w, 9);
+}
+
+#[test]
 fn intrinsic_rows_reflow_on_first_resize_inside_scroll_view() {
     let mut backend = TestBackend::new(Scene(|| {
         ScrollView::new()
