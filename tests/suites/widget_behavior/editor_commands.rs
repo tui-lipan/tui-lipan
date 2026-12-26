@@ -341,6 +341,34 @@ fn sentinel_deletion_restores_metadata_and_both_cursors_as_one_edit() {
 
 #[test]
 fn secondary_cursors_have_space_at_full_row_ends() {
+    // Following the primary cursor scrolls the entire second line out of view.
+    let view = tui_lipan::Mockup::new(|| {
+        let mut editor = TextEditor::new("0123456789\nx");
+        editor.set_cursor(10);
+        editor.set_secondary_cursors([12]);
+        TextArea::bound(&editor)
+            .wrap(false)
+            .h_scrollbar(true)
+            .scrollbar(false)
+            .on_change(Callback::new(|_| {}))
+            .key("code")
+    });
+    let mut app = TestBackend::new_with_viewport(
+        view,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 5,
+            h: 5,
+        },
+    );
+    app.render();
+    app.focus_key(&"code".into());
+    app.render();
+    let frame = app.capture_frame();
+    assert!(frame.plain_text().contains("89"));
+    assert!(!frame.cell(0, 1).modifiers.reverse);
+
     for (wrap, width, x, y) in [(false, 5, 4, 1), (true, 4, 0, 2)] {
         let view = tui_lipan::Mockup::new(move || {
             let mut editor = TextEditor::new("x\nabcd\nefgh");

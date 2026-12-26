@@ -1764,7 +1764,13 @@ pub(crate) fn render_text_area(
 
         // The host owns the primary caret. Paint additional insertion points
         // in the cells themselves so all backends can display them.
-        if is_focused && !disabled && !read_only && !secondary.is_empty() && !placeholder_active {
+        if is_focused
+            && !disabled
+            && !read_only
+            && !secondary.is_empty()
+            && !placeholder_active
+            && (wrap || vline.visual_end_col >= h_scroll_start)
+        {
             // Work in this row's byte window. The unwrapped virtual-text
             // path scrolls a full paragraph, so bound that window here.
             let mut start = visible_byte_start;
