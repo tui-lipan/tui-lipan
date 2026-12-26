@@ -225,11 +225,11 @@ remeasures the document, and changes the controlled offset again. See the
 
 ## Prefer flexible widths around large content
 
-`Frame`, `VStack`, `HStack` and `Grid` fill the available width by default, so wrapped content
-inside them is measured only once layout knows that width. `.width(Length::Auto)` also needs
-the natural size of the content, which is measured each time `view()` builds the container.
-Keep the default around long text, documents and transcripts unless the container must shrink
-to fit.
+With the default flexible width and a height that depends on wrapping,
+`Frame`, `VStack`, `HStack` and `Grid` defer measuring the content until layout
+knows the width. Setting `.width(Length::Auto)` or a fixed height can trigger
+an extra measurement each time `view()` builds the container. Keep the
+default sizing around long text and transcripts when possible.
 
 ## Isolate expensive subtrees
 
