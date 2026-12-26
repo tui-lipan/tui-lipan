@@ -21,6 +21,7 @@ use super::selection::{TerminalSelection, TerminalSelectionEvent};
 /// Terminal-like widget backed by a read-only `TextArea`.
 #[derive(Clone)]
 pub struct Terminal {
+    pub(crate) scale: f32,
     pub(crate) content: Arc<str>,
     pub(crate) cursor_row: u16,
     pub(crate) cursor_col: u16,

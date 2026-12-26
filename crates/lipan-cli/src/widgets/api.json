@@ -4214,6 +4214,7 @@
     {"name": "new", "signature": "pub fn new() -> Self", "description": "Create an empty terminal view."}
    ],
    "properties": [
+    {"name": "scale", "description": "Draw a read-only preview at a fraction of the live screen's cell size.", "parameters": [{"name": "factor", "type": "f32"}]},
     {"name": "content", "description": "Replace visible content.", "parameters": [{"name": "content", "type": "impl Into<Arc<str>>"}], "default": "Arc::from(\"\")"},
     {"name": "cursor", "description": "Set cursor byte position in content.", "parameters": [{"name": "cursor", "type": "usize"}]},
     {"name": "cursor_position", "description": "Set cursor row/column in the visible viewport.", "parameters": [{"name": "row", "type": "u16"}, {"name": "col", "type": "u16"}]},

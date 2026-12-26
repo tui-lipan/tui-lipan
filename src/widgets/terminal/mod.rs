@@ -152,6 +152,7 @@ use std::sync::Arc;
 impl Default for Terminal {
     fn default() -> Self {
         Self {
+            scale: 1.0,
             content: Arc::from(""),
             cursor_row: 0,
             cursor_col: 0,
@@ -229,6 +230,22 @@ impl Terminal {
     /// Create an empty terminal view.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Draw a read-only preview at a fraction of the live screen's cell size.
+    ///
+    /// The caller sets the widget's bounds. A scale strictly between zero and one disables
+    /// focus, input, scrollbars and resize notifications. A host drawing images can shrink a
+    /// live screen with `terminal-images` and `ui-snapshot-png`. On a cell grid or with static
+    /// content, the preview shows the rows around the cursor at normal size.
+    /// Other values restore the normal interactive view.
+    pub fn scale(mut self, factor: f32) -> Self {
+        self.scale = if factor > 0.0 && factor < 1.0 {
+            factor
+        } else {
+            1.0
+        };
+        self
     }
 
     /// Replace visible content.
@@ -756,6 +773,24 @@ impl Terminal {
 
 impl From<Terminal> for Element {
     fn from(mut terminal: Terminal) -> Self {
+        if terminal.scale < 1.0 {
+            // Apply after every setter so caller order cannot re-enable program input.
+            terminal.focusable = false;
+            terminal.show_cursor = false;
+            terminal.scrollbar = false;
+            terminal.scroll_wheel = false;
+            terminal.on_scroll = None;
+            terminal.on_scroll_to = None;
+            terminal.on_key = None;
+            terminal.on_input = None;
+            terminal.on_paste = None;
+            terminal.mouse_input_target = None;
+            terminal.on_mouse_forward = None;
+            terminal.on_selection = None;
+            terminal.on_context_menu = None;
+            terminal.on_link_activate = None;
+            terminal.on_link_hover = None;
+        }
         let on_input = terminal.on_input.clone().filter(|_| terminal.encode_keys);
         let fallback_on_key = terminal.on_key.clone();
         let key_modes = terminal.key_modes;

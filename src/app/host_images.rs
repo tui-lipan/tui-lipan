@@ -426,6 +426,125 @@ mod tests {
         (pane, backend)
     }
 
+    #[cfg(feature = "ui-snapshot-png")]
+    #[test]
+    fn scaled_terminal_follows_cursor_in_cells_and_presents_the_full_grid_in_pixels() {
+        let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 8, 0)));
+        screen
+            .borrow_mut()
+            .process_bytes(b"one\r\ntwo\r\nlast\r\nhere");
+        let shared = screen.clone();
+        let pane = crate::Mockup::new(move || {
+            Terminal::new()
+                .screen(shared.clone())
+                .scale(0.5)
+                .on_resize(Callback::new(|_| panic!("preview resized a program")))
+                .on_input(Callback::new(|_| panic!("preview forwarded input")))
+                .into()
+        });
+        let mut backend = TestBackend::new_with_viewport(
+            pane,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 4,
+                h: 2,
+            },
+        );
+        backend.render();
+        backend
+            .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE))
+            .unwrap();
+        let visible = backend.capture_frame();
+        let text: String = visible
+            .cells
+            .iter()
+            .map(|cell| cell.symbol.as_str())
+            .collect();
+        assert_eq!(text, "lasthere");
+        let first = present(&mut backend, |frame| {
+            let image = frame.surfaces[0].images.placements()[0];
+            assert_eq!(image.dest, rect(0, 0, 40, 40));
+            assert_eq!(image.source_rect, rect(0, 0, 64, 64));
+            image
+        });
+        screen.borrow_mut().process_bytes(b"\x1b[Hnext");
+        backend.render();
+        let next = present(&mut backend, |frame| {
+            frame.surfaces[0].images.placements()[0]
+        });
+        assert_eq!(first.source, next.source);
+        assert_ne!(first.revision, next.revision);
+    }
+
+    #[cfg(feature = "ui-snapshot-png")]
+    #[test]
+    fn preview_fits_both_dimensions_and_clears_the_cell_fallback() {
+        let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 8, 0)));
+        screen.borrow_mut().process_bytes("█margin".as_bytes());
+        let pane = crate::Mockup::new(move || {
+            Terminal::new()
+                .screen(screen.clone())
+                .style(
+                    Style::new()
+                        .bg(Color::Rgb(7, 8, 9))
+                        .fg(Color::Rgb(111, 22, 33)),
+                )
+                .scale(0.5)
+                .into()
+        });
+        let mut backend = TestBackend::new_with_viewport(
+            pane,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 8,
+                h: 1,
+            },
+        );
+        backend.render();
+        present(&mut backend, |frame| {
+            assert_eq!(text(frame, 0), "        ");
+            let images = frame.surfaces[0].images;
+            let image = images.placements()[0];
+            assert_eq!(image.dest, rect(30, 0, 20, 20));
+            let source = images.source(image.source).unwrap();
+            let pixels = source.pixels().unwrap();
+            let (rgba, remainder) = pixels.data().as_chunks::<4>();
+            assert!(remainder.is_empty());
+            assert!(rgba.contains(&[7, 8, 9, 255]));
+            assert!(rgba.contains(&[111, 22, 33, 255]));
+        });
+    }
+
+    #[cfg(feature = "ui-snapshot-png")]
+    #[test]
+    fn preview_pixels_follow_density_and_content_but_ignore_cursor_and_modes() {
+        let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 8, 0)));
+        screen.borrow_mut().process_bytes(b"text");
+        let handle = TerminalScreenHandle::new(screen.clone());
+        let style = Style::new();
+        let (_, initial, picture) = handle.preview(CELL, style).unwrap();
+        screen.borrow_mut().process_bytes(b"\x1b[H\x1b[?2004h");
+        let (_, current, again) = handle.preview(CELL, style).unwrap();
+        assert_eq!(initial, current);
+        assert!(std::sync::Arc::ptr_eq(&picture, &again));
+
+        let dense = PixelSize {
+            width: 20,
+            height: 40,
+        };
+        let (_, high, sharper) = handle.preview(dense, style).unwrap();
+        assert_ne!(high, current);
+        assert_eq!((sharper.width(), sharper.height()), (128, 128));
+        let (_, recolored, _) = handle
+            .preview(dense, style.bg(Color::Rgb(1, 2, 3)))
+            .unwrap();
+        assert_ne!(recolored, high);
+        screen.borrow_mut().process_bytes(b"more");
+        assert_ne!(handle.preview(dense, style).unwrap().1, high);
+    }
+
     /// Transmit and place `size` pixels of `rgb`.
     fn image(keys: &str, size: (u32, u32), rgb: [u8; 3]) -> String {
         let pixels = rgb.repeat((size.0 * size.1) as usize);

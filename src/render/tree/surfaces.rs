@@ -1903,6 +1903,9 @@ fn plan_scroll_viewport(
         }
         #[cfg(feature = "terminal")]
         NodeKind::Terminal(term) => {
+            if term.scale < 1.0 {
+                return None;
+            }
             extra_left = 0;
             extra_right = 0;
             let inner = node.rect.inner(term.border, term.padding);

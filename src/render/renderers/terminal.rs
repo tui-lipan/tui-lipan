@@ -854,6 +854,9 @@ pub(crate) fn render_terminal(
         content_style = content_style.patch(focus_content_style);
     }
 
+    // A preview has no 1:1 mapping to the selection in the live grid.
+    let flash_range = flash_range.filter(|_| node.scale == 1.0);
+    let scan = scan.filter(|_| node.scale == 1.0);
     let mut inner = rect;
     let paints_bg = style_paints_bg(chrome_style);
     let mut clear = paints_bg.then(|| to_cell_style(chrome_style));
@@ -922,14 +925,18 @@ pub(crate) fn render_terminal(
         clear = None;
     }
 
-    let projected = node.selection.as_ref().and_then(|sel| {
-        crate::widgets::to_viewport(
-            sel,
-            node.scrollback_offset,
-            node.total_scrollback_rows,
-            content_rect.h as usize,
-        )
-    });
+    let projected = node
+        .selection
+        .as_ref()
+        .filter(|_| node.scale == 1.0)
+        .and_then(|sel| {
+            crate::widgets::to_viewport(
+                sel,
+                node.scrollback_offset,
+                node.total_scrollback_rows,
+                content_rect.h as usize,
+            )
+        });
 
     let mut rendered_content = false;
     if content_rect.w > 0 && content_rect.h > 0 && effective.width > 0 && effective.height > 0 {
@@ -940,47 +947,73 @@ pub(crate) fn render_terminal(
         if presentation_visible {
             crate::widgets::presentation::stage(node.presentation);
         }
-        let dx = (effective.x as i32)
-            .saturating_sub(content_rect.x as i32)
-            .max(0) as u16;
-        let dy = (effective.y as i32)
-            .saturating_sub(content_rect.y as i32)
-            .max(0) as u16;
+        #[cfg(all(feature = "terminal-images", feature = "ui-snapshot-png"))]
+        let preview = node.scale < 1.0
+            && presentation_visible
+            && crate::render::renderers::image::record_terminal_preview(
+                f,
+                pane,
+                node,
+                content_style,
+                content_rect,
+                effective,
+                images,
+            );
+        #[cfg(not(all(feature = "terminal-images", feature = "ui-snapshot-png")))]
+        let preview = false;
 
-        // An explicit flash range wins: the caller copied that range and has already
-        // dropped its selection, so there is nothing else left to draw the flash on.
-        let flash_selection = flash_range.as_ref().map(|range| range.selection.clone());
-        let paint_selection = match &flash_selection {
-            Some(_) => &flash_selection,
-            None => &projected,
-        };
-        let paint = TerminalRowPaint {
-            blank: None,
-            node,
-            flash_range: &flash_range,
-            scan,
-            paint_selection,
-            link_hover_style,
-            selection_style,
-            content_style,
-            content_w,
-            pane,
-        };
-        // Only the rows `effective` can actually show: `Paragraph` used to be handed every content
-        // row and told to skip `dy` of them, which built lines nothing would draw. `effective`
-        // still covers the whole clipped region, so rows past the end of the content stay blank.
-        let first_row = dy as usize;
-        let last_row = (first_row + effective.height as usize).min(content_rect.h as usize);
-        let buf = if clear.is_some() {
-            f.replacing(effective)
-        } else {
-            f.buffer_mut()
-        };
-        paint_terminal_rows(buf, &paint, first_row..last_row, effective, dx, clear);
-        rendered_content = true;
+        if !preview {
+            let dx = (effective.x as i32)
+                .saturating_sub(content_rect.x as i32)
+                .max(0) as u16;
+            let dy = (effective.y as i32)
+                .saturating_sub(content_rect.y as i32)
+                .max(0) as u16;
 
-        #[cfg(feature = "terminal-images")]
-        render_terminal_images(f, pane, node, content_rect, effective, images);
+            // An explicit flash range wins: the caller copied that range and has already
+            // dropped its selection, so there is nothing else left to draw the flash on.
+            let flash_selection = flash_range.as_ref().map(|range| range.selection.clone());
+            let paint_selection = match &flash_selection {
+                Some(_) => &flash_selection,
+                None => &projected,
+            };
+            let paint = TerminalRowPaint {
+                blank: None,
+                node,
+                flash_range: &flash_range,
+                scan,
+                paint_selection,
+                link_hover_style,
+                selection_style,
+                content_style,
+                content_w,
+                pane,
+            };
+            // Only the rows `effective` can actually show: `Paragraph` used to be handed every content
+            // row and told to skip `dy` of them, which built lines nothing would draw. `effective`
+            // still covers the whole clipped region, so rows past the end of the content stay blank.
+            let top = if node.scale < 1.0 {
+                usize::from(node.cursor_row.saturating_sub(content_rect.h / 2))
+                    .min(node.lines.len().saturating_sub(usize::from(content_rect.h)))
+            } else {
+                0
+            };
+            let first_row = top + usize::from(dy);
+            let last_row =
+                (first_row + usize::from(effective.height)).min(top + usize::from(content_rect.h));
+            let buf = if clear.is_some() {
+                f.replacing(effective)
+            } else {
+                f.buffer_mut()
+            };
+            paint_terminal_rows(buf, &paint, first_row..last_row, effective, dx, clear);
+            rendered_content = true;
+
+            #[cfg(feature = "terminal-images")]
+            if node.scale == 1.0 {
+                render_terminal_images(f, pane, node, content_rect, effective, images);
+            }
+        }
     }
 
     // Render vertical scrollbar when scrollback is available.
@@ -1092,6 +1125,7 @@ pub(crate) fn render_terminal(
     let cursor_lit = !node.cursor_blinking || blink_visible;
     let app_placed = node.cursor_position_override.is_some();
     if rendered_content
+        && node.scale == 1.0
         && is_focused
         && node.cursor_visible
         && cursor_lit
@@ -1353,7 +1387,8 @@ pub(crate) fn render_terminal_node(
         .copy_feedback
         .and_then(|feedback| feedback.active_range(node_id));
     #[cfg(feature = "terminal-images")]
-    let image_occlusions_mark = if term.images.is_empty()
+    let image_occlusions_mark = if term.scale == 1.0
+        && term.images.is_empty()
         && (state.images.host_cell().is_some() || state.images.capturing_images())
     {
         // An empty hosted pane can retire its last placement. Keep the owner

@@ -140,6 +140,14 @@ screen or report a stale exit. See [shutdown](#shutdown) for platform limits.
 
 The low-level terminal viewport widget. Use when you need custom PTY handling, multiple terminals, or specialized input routing.
 
+For a preview, set the smaller bounds in the layout and use `Terminal::new().screen(handle).scale(0.5)`.
+A preview takes no focus or program input and emits no resize events. Put a `MouseRegion` around
+it to handle clicks. Cell views show rows around the cursor. With `terminal-images` and
+`ui-snapshot-png`, image hosts draw the live screen in smaller cells, including program images.
+The picture is centered and keeps its aspect ratio. It uses the capture font and terminal
+palette with the pane’s foreground and background colors, and omits app decorations. Static content and
+screens over 65,536 cells use the cell view.
+
 When the child enables focus reporting with `CSI ? 1004 h`, `on_input` receives focus-in
 and focus-out events as keyboard or host-window focus changes. Enabling reporting while the
 terminal already holds focus sends one focus-in event, including when a live screen restores
@@ -149,6 +157,7 @@ same live screen does not repeat the report. Paint-only updates also synchronize
 
 | Prop | Type | Description |
 |------|------|-------------|
+| `scale` | `f32` | A fraction between zero and one draws a read-only preview. Other values use the interactive view (default `1.0`). |
 | `snapshot` | `TerminalRenderSnapshot` | Current screen snapshot |
 | `screen` | `TerminalScreenHandle` | Read a live app-owned screen instead of a snapshot, so output repaints rather than rebuilds ([below](#live-screens-vs-snapshots)) |
 | `decorations` | `Arc<[TerminalDecoration]>` | Overlays applied on top of a live screen's snapshot |

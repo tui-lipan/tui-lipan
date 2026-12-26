@@ -964,6 +964,8 @@ fn project_node(
     let enabled = !node.kind.is_disabled()
         && match &node.kind {
             NodeKind::MouseRegion(region) => region.enabled,
+            #[cfg(feature = "terminal")]
+            NodeKind::Terminal(terminal) => terminal.scale == 1.0,
             NodeKind::Popover(popup) if node.semantic_role == Some(SemanticRole::ComboBox) => {
                 !tree.node(*popup.trigger).kind.is_disabled()
             }
@@ -2819,7 +2821,7 @@ fn terminal_semantic_text(
     // Determine optional viewport selection (anchor, focus) in (row, col) display coordinates.
     let viewport_sel: Option<((usize, usize), (usize, usize))> = terminal
         .selection
-        .filter(|sel| !sel.is_empty())
+        .filter(|sel| terminal.scale == 1.0 && !sel.is_empty())
         .and_then(|sel| {
             let (start, end) = sel.normalized();
             let top = terminal
@@ -2846,7 +2848,7 @@ fn terminal_semantic_text(
             Some((project(sel.anchor), project(sel.cursor)))
         });
 
-    let cursor_row_col = if terminal.shows_caret() && row_count > 0 {
+    let cursor_row_col = if terminal.scale == 1.0 && terminal.shows_caret() && row_count > 0 {
         let (r, c) = terminal
             .cursor_position_override
             .unwrap_or((terminal.cursor_row, terminal.cursor_col));
@@ -3005,7 +3007,7 @@ fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
         | NodeKind::List(_)
         | NodeKind::Table(_) => actions.push(SemanticAction::Scroll),
         #[cfg(feature = "terminal")]
-        NodeKind::Terminal(terminal) => {
+        NodeKind::Terminal(terminal) if terminal.scale == 1.0 => {
             actions.push(SemanticAction::SetTextSelection);
             if terminal.total_scrollback_rows > 0
                 || terminal.on_scroll.is_some()
@@ -3502,6 +3504,7 @@ mod tests {
     #[test]
     fn terminal_semantic_text_exposes_lines_cursor_and_selection() {
         struct TermApp {
+            scale: f32,
             screen: std::rc::Rc<std::cell::RefCell<crate::TerminalScreen>>,
             selection: Option<crate::TerminalSelection>,
         }
@@ -3521,6 +3524,8 @@ mod tests {
                 Terminal::new()
                     .screen(self.screen.clone())
                     .selection(self.selection)
+                    .selection_style(crate::Style::new().bg(crate::Color::Blue))
+                    .scale(self.scale)
                     .into()
             }
         }
@@ -3542,6 +3547,7 @@ mod tests {
         let mut cursor_backend = crate::TestBackend::new_with_app_and_viewport(
             App::new(),
             TermApp {
+                scale: 1.0,
                 screen: screen.clone(),
                 selection: None,
             },
@@ -3575,6 +3581,7 @@ mod tests {
         let mut sel_backend = crate::TestBackend::new_with_app_and_viewport(
             App::new(),
             TermApp {
+                scale: 1.0,
                 screen,
                 selection: Some(sel),
             },
@@ -3604,6 +3611,28 @@ mod tests {
                 character: 5
             })
         );
+
+        let highlighted = |backend: &crate::TestBackend<TermApp>| {
+            backend.capture_frame().cell(0, 0).bg == crate::Color::Blue
+        };
+        assert!(highlighted(&sel_backend));
+        sel_backend.component_mut().scale = 0.5;
+        sel_backend.render();
+        assert!(!highlighted(&sel_backend));
+        let tree = sel_backend.semantics();
+        let term = tree
+            .nodes()
+            .find(|n| n.role == SemanticRole::Terminal)
+            .expect("terminal preview");
+        assert!(!term.enabled);
+        assert!(term.actions.is_empty());
+        let text = term.text.as_ref().expect("preview text");
+        assert_eq!(text.lines[0].text, "hello world");
+        assert_eq!(text.selection_anchor, None);
+        assert_eq!(text.caret, None);
+        sel_backend.component_mut().scale = 1.0;
+        sel_backend.render();
+        assert!(highlighted(&sel_backend));
     }
 
     #[cfg(feature = "image")]

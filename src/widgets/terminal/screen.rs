@@ -253,6 +253,15 @@ pub struct TerminalViewport {
     pub rows: u16,
 }
 
+#[cfg(all(feature = "terminal-images", feature = "ui-snapshot-png"))]
+#[derive(Default)]
+struct PreviewCache {
+    sequence: Option<u64>,
+    content: u64,
+    revision: u64,
+    picture: std::sync::Weak<image::DynamicImage>,
+}
+
 /// Terminal screen parser for PTY output, backed by a VT emulator engine.
 pub struct TerminalScreen {
     /// The VT emulator: parser, grids and modes. Everything else here is tui-lipan's own.
@@ -287,6 +296,8 @@ pub struct TerminalScreen {
     damage: DamageAccumulator,
     mutation: TerminalMutation,
     stable_terminal_id: u64,
+    #[cfg(all(feature = "terminal-images", feature = "ui-snapshot-png"))]
+    preview: PreviewCache,
     #[cfg(feature = "terminal-images")]
     input_revision: u64,
     #[cfg(feature = "terminal-images")]
@@ -389,6 +400,93 @@ impl TerminalScreenHandle {
             .try_borrow()
             .ok()
             .map(|screen| (screen.cols, screen.rows))
+    }
+
+    /// The host keeps the pixels alive while shown. A pan or zoom can reuse the same
+    /// texture, and leaving preview mode releases it without keeping a second screen.
+    #[cfg(all(feature = "terminal-images", feature = "ui-snapshot-png"))]
+    pub(crate) fn preview(
+        &self,
+        cell: crate::host::PixelSize,
+        style: Style,
+    ) -> Option<(u64, u64, Arc<image::DynamicImage>)> {
+        use std::hash::DefaultHasher;
+
+        let mut screen = self.0.try_borrow_mut().ok()?;
+        // Rasterize once per host density bucket, independent of zoom. Keep even
+        // HiDPI previews within the same 8 Mi-pixel budget as a base 8x16 grid.
+        let cells = u32::from(screen.rows) * u32::from(screen.cols);
+        let density = cell
+            .width
+            .max(cell.height.div_ceil(2))
+            .div_ceil(10)
+            .clamp(1, 3);
+        let scale = (1..=density)
+            .rev()
+            .find(|factor| cells <= 65_536 / (factor * factor))? as u16;
+
+        if screen.dirty {
+            screen.render_snapshot();
+        }
+        // A cursor move or a mode change advances the snapshot sequence without
+        // changing any preview pixels. Only fingerprint a snapshot once.
+        if screen.preview.sequence != Some(screen.sequence) {
+            let mut hash = DefaultHasher::new();
+            (screen.cols, screen.rows).hash(&mut hash);
+            screen.cache.color_lines.hash(&mut hash);
+            screen.cache.underlines.hash(&mut hash);
+            for placement in screen.cache.images.iter() {
+                (
+                    placement.image.source_hash(),
+                    placement.row,
+                    placement.col,
+                    placement.rows,
+                    placement.cols,
+                    placement.z,
+                    placement.source_crop,
+                )
+                    .hash(&mut hash);
+            }
+            screen.preview.content = hash.finish();
+            screen.preview.sequence = Some(screen.sequence);
+        }
+        let palette = screen.palette;
+        let mut options = crate::capture::PngOptions {
+            scale,
+            render_cursor: false,
+            ansi_palette: palette.ansi,
+            ..Default::default()
+        };
+        let bg = palette.background.unwrap_or(options.default_bg);
+        let fg = palette.foreground.unwrap_or(options.default_fg);
+        options.default_bg = style
+            .bg
+            .map_or(bg, |paint| paint.flatten_over(bg).resolve(bg));
+        options.default_fg = style.fg.map_or(fg, |paint| {
+            paint.flatten_over(options.default_bg).resolve(fg)
+        });
+        let mut hash = DefaultHasher::new();
+        (
+            screen.preview.content,
+            scale,
+            options.default_fg,
+            options.default_bg,
+            palette.ansi,
+        )
+            .hash(&mut hash);
+        let revision = hash.finish();
+        let picture = if screen.preview.revision == revision
+            && let Some(picture) = screen.preview.picture.upgrade()
+        {
+            picture
+        } else {
+            let pixels = crate::capture::frame_pixels(&screen.capture_frame(), &options);
+            let picture = Arc::new(image::DynamicImage::ImageRgb8(pixels));
+            screen.preview.revision = revision;
+            screen.preview.picture = Arc::downgrade(&picture);
+            picture
+        };
+        Some((screen.stable_terminal_id, revision, picture))
     }
 
     /// The screen's OSC title, or `None` when unset or while it is being written to.
@@ -1232,6 +1330,8 @@ impl TerminalScreen {
         let screen = Self {
             damage: DamageAccumulator::default(),
             mutation: TerminalMutation::default(),
+            #[cfg(all(feature = "terminal-images", feature = "ui-snapshot-png"))]
+            preview: PreviewCache::default(),
             stable_terminal_id: {
                 static NEXT_TERMINAL: std::sync::atomic::AtomicU64 =
                     std::sync::atomic::AtomicU64::new(1);

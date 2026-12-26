@@ -56,16 +56,20 @@ pub(super) fn encode_frame(
     frame: &CapturedFrame,
     options: &PngOptions,
 ) -> image::ImageResult<Vec<u8>> {
-    let image = match options.text_renderer {
-        PngTextRenderer::Bitmap => rasterize(frame, options, None),
-        PngTextRenderer::Auto | PngTextRenderer::Font => {
-            font::with_renderer(options, |fonts| rasterize(frame, options, fonts))
-        }
-    };
+    let image = frame_pixels(frame, options);
     // Compression can run concurrently with the next font-backed capture.
     let mut out = Cursor::new(Vec::new());
     DynamicImage::ImageRgb8(image).write_to(&mut out, ImageFormat::Png)?;
     Ok(out.into_inner())
+}
+
+pub(crate) fn frame_pixels(frame: &CapturedFrame, options: &PngOptions) -> RgbImage {
+    match options.text_renderer {
+        PngTextRenderer::Bitmap => rasterize(frame, options, None),
+        PngTextRenderer::Auto | PngTextRenderer::Font => {
+            font::with_renderer(options, |fonts| rasterize(frame, options, fonts))
+        }
+    }
 }
 
 fn rasterize(

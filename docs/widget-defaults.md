@@ -1446,6 +1446,7 @@ Source: `src/widgets/terminal/mod.rs` (`Terminal`).
 
 | Field | Default initializer |
 |---|---|
+| `scale` | `1.0` |
 | `content` | `Arc::from("")` |
 | `cursor_row` | `0` |
 | `cursor_col` | `0` |

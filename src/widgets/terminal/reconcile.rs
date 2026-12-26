@@ -155,27 +155,29 @@ pub(crate) fn reconcile_terminal(
         cols: viewport_cols.max(1).min(u16::MAX as usize) as u16,
         rows: viewport_rows.max(1).min(u16::MAX as usize) as u16,
     };
-    let (reported_viewport, deferred_resize) =
-        if viewport_cols == 0 && viewport_rows == 0 && old_reported_viewport.is_none() {
-            (None, false)
-        } else if Some(next_viewport) != old_reported_viewport {
-            if old_reported_viewport.is_some() && tree.has_animating_motion_ancestor(id) {
-                // Keep the PTY at its pre-motion size until the ancestor `Animated` motion settles.
-                (old_reported_viewport, true)
-            } else {
-                if let Some(cb) = terminal.on_resize.as_ref() {
-                    cb.emit(next_viewport);
-                }
-                (Some(next_viewport), false)
-            }
+    let (reported_viewport, deferred_resize) = if terminal.scale < 1.0 {
+        (old_reported_viewport, false)
+    } else if viewport_cols == 0 && viewport_rows == 0 && old_reported_viewport.is_none() {
+        (None, false)
+    } else if Some(next_viewport) != old_reported_viewport {
+        if old_reported_viewport.is_some() && tree.has_animating_motion_ancestor(id) {
+            // Keep the PTY at its pre-motion size until the ancestor `Animated` motion settles.
+            (old_reported_viewport, true)
         } else {
-            (old_reported_viewport, false)
-        };
+            if let Some(cb) = terminal.on_resize.as_ref() {
+                cb.emit(next_viewport);
+            }
+            (Some(next_viewport), false)
+        }
+    } else {
+        (old_reported_viewport, false)
+    };
 
     let node = tree.node_mut(id);
     node.rect = rect;
     node.children.clear();
     node.kind.set_terminal(TerminalNode {
+        scale: terminal.scale,
         text,
         lines,
         wrapped_rows,

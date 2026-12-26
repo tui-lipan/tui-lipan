@@ -14970,6 +14970,58 @@ fn terminal_focus_reports_follow_live_mode_and_window_changes() {
     assert_eq!(reports.borrow().last(), Some(&(1, FocusIn)));
 }
 
+/// A preview may replace the focused terminal in place or move it into a new subtree.
+#[cfg(feature = "terminal")]
+#[test]
+fn terminal_focus_reports_pause_during_preview() {
+    use crate::widgets::{
+        TerminalInputEvent,
+        TerminalInputKind::{FocusIn, FocusOut},
+        TerminalScreen,
+    };
+    for replace_subtree in [false, true] {
+        let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 0)));
+        screen.borrow_mut().process_bytes(b"\x1b[?1004h");
+        let scale = Rc::new(Cell::new(1.0));
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        let component = || {
+            let (screen, scale, reports) = (screen.clone(), scale.clone(), reports.clone());
+            crate::Mockup::new(move || {
+                let reports = reports.clone();
+                let child = Terminal::new()
+                    .screen(screen.clone())
+                    .scale(scale.get())
+                    .on_input(Callback::new(move |event: TerminalInputEvent| {
+                        reports.borrow_mut().push(event.kind);
+                    }))
+                    .key("pane");
+                if replace_subtree && scale.get() < 1.0 {
+                    VStack::new().child(child).into()
+                } else {
+                    child
+                }
+            })
+        };
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 4,
+        };
+        let mut runner = AppRunner::new(App::new(), component(), ());
+        init_runner(&mut runner, component(), viewport);
+        for factor in [1.0, 0.5, 1.0] {
+            scale.set(factor);
+            runner.core.render_element(viewport, None, None, None);
+            runner.focus.focused =
+                (factor == 1.0).then(|| node_id_by_key(&runner.core.tree, "pane"));
+            runner.emit_terminal_focus_change();
+            runner.emit_terminal_focus_change();
+        }
+        assert_eq!(*reports.borrow(), vec![FocusIn, FocusOut, FocusIn]);
+    }
+}
+
 /// Exercise both production paint entry points. Neither should need reconciliation for a
 /// reporting-mode change in an already-focused live screen.
 #[cfg(feature = "terminal")]
