@@ -1,4 +1,5 @@
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -30,6 +31,9 @@ pub enum MediaError {
     /// The file could not be probed or has no playable, finite timeline.
     #[error("expected a local audio or video file with a known positive duration")]
     InvalidSource,
+    /// A loop region is reversed, too short or outside the file.
+    #[error("expected a loop region of at least 250 ms inside the file")]
+    InvalidRegion,
     /// FFmpeg could not decode a stream.
     #[error("could not decode {0}")]
     Decode(&'static str),
@@ -40,6 +44,11 @@ pub enum MediaError {
     #[error(transparent)]
     Frame(#[from] FrameError),
 }
+
+/// Shorter passes leave too little time to start the next decoder.
+const MIN_REGION: Duration = Duration::from_millis(250);
+/// Lead time for the decoder that takes over when a region starts again.
+const PREROLL: Duration = Duration::from_secs(1);
 
 type Result<T> = std::result::Result<T, MediaError>;
 
@@ -144,6 +153,10 @@ fn input(command: &mut Command, path: &Path, position: Duration) {
         .arg(path);
 }
 
+fn remainder(time: Duration, length: Duration) -> Duration {
+    Duration::from_nanos_u128(time.as_nanos() % length.as_nanos())
+}
+
 /// State of the primary timeline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlaybackState {
@@ -165,25 +178,34 @@ pub struct MediaPlayer {
     position: Duration,
     last_tick: Option<Instant>,
     looping: bool,
+    region: Option<Range<Duration>>,
     mix: Option<AudioMix>,
     audio: Option<Audio>,
     video: Option<Video>,
+    // Decoder waiting at the start of the region.
+    next: Option<Video>,
     frame: Option<VideoFrame>,
 }
 
 impl MediaPlayer {
     /// Probe a trusted local file. No decoder or audio device starts yet.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Ok(Self {
-            source: Source::probe(path.as_ref())?,
+        Ok(Self::new(Source::probe(path.as_ref())?))
+    }
+
+    fn new(source: Source) -> Self {
+        Self {
+            source,
             position: Duration::ZERO,
             last_tick: None,
             looping: false,
+            region: None,
             mix: None,
             audio: None,
             video: None,
+            next: None,
             frame: None,
-        })
+        }
     }
 
     /// Length of the primary file, independent of additional audio tracks.
@@ -237,6 +259,74 @@ impl MediaPlayer {
         self.looping
     }
 
+    /// Repeat the half-open region `start..end`, or pass `None` to clear it.
+    ///
+    /// Playback that reaches the end from inside or before the region jumps to
+    /// its start, whether or not [`Self::looping`] is set. A position outside
+    /// the region moves to its start now, preserving play/pause. A paused
+    /// player without a picture requests a preview. Later seeks
+    /// can still leave the region, and playing from its end or beyond continues
+    /// to the end of the file. The region survives seek and stop.
+    ///
+    /// Both ends are clamped to the file. The start is exact and the length is
+    /// rounded down to a millisecond, forgiving a shortfall below 1 µs.
+    /// Fails with [`MediaError::InvalidRegion`], keeping the previous region,
+    /// when fewer than 250 ms remain.
+    pub fn set_loop_region(&mut self, region: Option<Range<Duration>>) -> Result<()> {
+        let region = region.map(|r| self.checked_region(r)).transpose()?;
+        if self.last_tick.is_some() {
+            // Finish the elapsed time under the previous region first.
+            self.tick()?;
+        }
+        let changed = self.region != region;
+        if changed {
+            self.next = None;
+            self.region = region;
+        }
+        if let Some(region) = &self.region
+            && !region.contains(&self.position)
+        {
+            return self.seek(region.start);
+        }
+        if self.region.is_some()
+            && self.last_tick.is_none()
+            && self.frame.is_none()
+            && self.video.is_none()
+        {
+            // Nothing is shown or on its way, as after open or stop.
+            return self.seek(self.position);
+        }
+        if changed && self.last_tick.is_some() {
+            self.restart_audio()?;
+        }
+        Ok(())
+    }
+
+    fn checked_region(&self, region: Range<Duration>) -> Result<Range<Duration>> {
+        // Keep the start exact, since rounding it down could begin with the
+        // picture before. A whole number of milliseconds is a whole number of
+        // 48 kHz samples, so passes never drift through rounding. The margin
+        // absorbs nanoseconds lost when stepping by a fraction such as 1 s / 24.
+        let start = region.start.min(self.duration());
+        let mut length = region.end.min(self.duration()).saturating_sub(start);
+        length += Duration::from_micros(1);
+        length -= Duration::from_nanos(u64::from(length.subsec_nanos() % 1_000_000));
+        if length < MIN_REGION {
+            return Err(MediaError::InvalidRegion);
+        }
+        Ok(start..(start + length).min(self.duration()))
+    }
+
+    /// The effective region being repeated, if any.
+    pub fn loop_region(&self) -> Option<Range<Duration>> {
+        self.region.clone()
+    }
+
+    /// The region whose end lies ahead of the current position.
+    fn region_ahead(&self) -> Option<&Range<Duration>> {
+        self.region.as_ref().filter(|r| self.position < r.end)
+    }
+
     /// Enable sound explicitly with a mix, or pass `None` to mute immediately.
     /// A playing timeline keeps its video decoder when the mix changes.
     pub fn set_audio(&mut self, mix: Option<AudioMix>) -> Result<()> {
@@ -256,9 +346,16 @@ impl MediaPlayer {
 
     fn start_audio(&self, mix: Option<&AudioMix>) -> Result<Option<Audio>> {
         match mix {
-            Some(mix) => Audio::start(mix, &self.source, self.position),
+            Some(mix) => Audio::start(mix, &self.source, self.position, self.region_ahead()),
             None => Ok(None),
         }
+    }
+
+    fn restart_audio(&mut self) -> Result<()> {
+        // Silence the old mix before the new one opens the device.
+        self.audio = None;
+        self.audio = self.start_audio(self.mix.as_ref())?;
+        Ok(())
     }
 
     /// Start, resume, or replay from the beginning after reaching the end.
@@ -281,13 +378,21 @@ impl MediaPlayer {
     /// Stop sound and freeze the picture. If the first picture is still
     /// decoding, continue calling [`Self::tick`] until [`Self::needs_tick`] is false.
     pub fn pause(&mut self) {
+        self.pause_at(Instant::now());
+    }
+
+    fn pause_at(&mut self, now: Instant) {
         if let Some(last_tick) = self.last_tick.take() {
-            self.position = self
-                .position
-                .saturating_add(last_tick.elapsed())
-                .min(self.duration());
+            // Stay inside the region when its end passed since the last tick.
+            // This keeps the visible picture, and playing again still repeats.
+            let limit = self.region_ahead().map_or(self.duration(), |region| {
+                region.end - Duration::from_nanos(1)
+            });
+            let elapsed = now.saturating_duration_since(last_tick);
+            self.position = self.position.saturating_add(elapsed).min(limit);
         }
         self.audio = None;
+        self.next = None;
         if self.frame.is_some() {
             self.video = None;
         }
@@ -330,7 +435,11 @@ impl MediaPlayer {
         if let Some(last_tick) = self.last_tick.as_mut() {
             let elapsed = now.saturating_duration_since(*last_tick);
             *last_tick = now;
+            let region = self.region_ahead().cloned();
             self.position = self.position.saturating_add(elapsed);
+            if let Some(region) = region {
+                self.repeat_region(&region)?;
+            }
         }
         if let Some(audio) = &mut self.audio {
             audio.check()?;
@@ -345,17 +454,37 @@ impl MediaPlayer {
             self.last_tick = None;
             self.audio = None;
             if self.looping {
-                let remainder = self.position.as_nanos() % self.duration().as_nanos();
-                self.position = Duration::new(
-                    (remainder / 1_000_000_000) as u64,
-                    (remainder % 1_000_000_000) as u32,
-                );
+                self.position = remainder(self.position, self.duration());
                 self.frame = None;
                 self.play()?;
             } else {
                 self.position = self.duration();
                 self.pause();
             }
+        }
+        Ok(())
+    }
+
+    /// Jump back at the end of the region. Runs before frames are consumed,
+    /// so a late tick never shows a picture from beyond the region.
+    fn repeat_region(&mut self, region: &Range<Duration>) -> Result<()> {
+        if self.position >= region.end {
+            let late = remainder(self.position - region.end, region.end - region.start);
+            self.position = region.start + late;
+            self.frame = None;
+            self.video = None;
+            // After a long stall, decoding from the new position is quicker
+            // than catching up from the start of the region.
+            self.video = match self.next.take().filter(|_| late < PREROLL) {
+                Some(video) => Some(video),
+                None => Video::start(&self.source, self.position, false)?,
+            };
+            if !self.audio.as_ref().is_some_and(Audio::repeats) {
+                self.restart_audio()?;
+            }
+        }
+        if self.next.is_none() && self.position + PREROLL >= region.end {
+            self.next = Video::start(&self.source, region.start, false)?;
         }
         Ok(())
     }
