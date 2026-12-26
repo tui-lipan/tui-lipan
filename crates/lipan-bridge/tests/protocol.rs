@@ -70,3 +70,30 @@ fn invalid_callback_reply_ends_the_session_without_reusing_old_controls() {
     assert!(messages[2]["error"].is_string());
     assert_eq!(messages.len(), 3);
 }
+
+#[test]
+fn rejects_ambiguous_tabs_and_unusable_slider_ranges_before_mounting() {
+    let tabs = |items: &[&str]| {
+        json!({
+            "kind": "tabs", "id": "pages", "label": "Pages", "disabled": false,
+            "items": items, "selected": "A"
+        })
+    };
+    let slider = |min, max, value, step| {
+        json!({
+            "kind": "slider", "id": "gain", "label": "Gain", "disabled": false,
+            "min": min, "max": max, "value": value, "step": step
+        })
+    };
+    for root in [
+        tabs(&["A", "A"]),
+        tabs(&["A", " "]),
+        tabs(&["B"]),
+        slider(1, 0, 0, 1),
+        slider(0, 10, 11, 1),
+        slider(0, 10, 5, 0),
+    ] {
+        let messages = exchange(&[json!({"op":"view","root":root})]);
+        assert!(messages[0]["error"].is_string(), "{messages:?}");
+    }
+}

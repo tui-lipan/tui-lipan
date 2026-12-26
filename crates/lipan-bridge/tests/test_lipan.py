@@ -1,4 +1,6 @@
+import json
 import unittest
+from pathlib import Path
 
 from lipan import (
     BridgeError,
@@ -12,11 +14,60 @@ from lipan import (
     input_field,
     render,
     row,
+    slider,
+    tabs,
     text,
 )
 
 
 class BindingTests(unittest.TestCase):
+    def test_shared_mixer(self) -> None:
+        selected = "Master"
+        gain = 0.0
+        events: list[str | float] = []
+
+        def select(channel: str) -> Focus:
+            nonlocal selected
+            events.append(channel)
+            selected = channel
+            return Focus("gain")
+
+        def adjust(value: float) -> None:
+            nonlocal gain
+            events.append(value)
+            gain = value
+
+        def view() -> Element:
+            channels = ["Master", "音楽", "Voice"]
+            if selected != "Master":
+                channels.pop(0)
+            return column(
+                tabs("channel", "Channel", channels, selected, select),
+                slider(
+                    "gain", "Gain", gain, adjust, min=-1, max=1, step=0.25,
+                    disabled=selected == "Master",
+                ),
+                button("quit", "Quit", Quit),
+            )
+
+        scenario = json.loads(Path(__file__).with_name("mixer.json").read_text(encoding="utf-8"))
+        with Session(view, 32, 5) as app:
+            self.assertEqual(app.frame.control("channel").role, "tablist")
+            self.assertEqual(app.frame.control("gain").role, "slider")
+            for step in scenario["steps"]:
+                with self.subTest(step=step):
+                    if "width" in step:
+                        frame = app.resize(step["width"], 5)
+                    elif "click" in step:
+                        frame = app.click(step["click"])
+                    else:
+                        frame = app.key(step["key"])
+                    self.assertTrue(frame.control(step["focus"]).focused)
+                    self.assertEqual(frame.control("channel").value, step["selected"])
+                    self.assertEqual(frame.control("gain").value, step["gain"])
+                    self.assertEqual(frame.control("gain").enabled, step["selected"] != "Master")
+            self.assertEqual(events, scenario["events"])
+
     def test_controlled_edit_preserves_cursor_and_focus(self) -> None:
         value = ""
         submitted: list[str] = []
@@ -107,6 +158,8 @@ class BindingTests(unittest.TestCase):
             self.assertTrue(app.closed)
 
     def test_view_and_action_errors(self) -> None:
+        with self.assertRaises(BridgeError):
+            render(lambda: slider("gain", "Gain", float("nan"), lambda _: None))
         with self.assertRaisesRegex(BridgeError, "duplicate"):
             render(lambda: row(button("x", "A", Quit), button("x", "B", Quit)))
         with self.assertRaises(BridgeError):

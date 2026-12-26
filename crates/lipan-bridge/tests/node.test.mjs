@@ -1,8 +1,46 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  BridgeError, Session, button, column, inputField, quit, render, text,
+  BridgeError, Session, button, column, focus, inputField, quit, render, slider, tabs, text,
 } from "../node/lipan.mjs";
+import scenario from "./mixer.json" with { type: "json" };
+
+test("shared mixer", async () => {
+  let selected = "Master";
+  let gain = 0;
+  const events = [];
+  const channels = ["Master", "音楽", "Voice"];
+  const app = await Session.open(() => column([
+    tabs("channel", "Channel", channels, selected, (channel) => {
+      events.push(channel);
+      if (selected === "Master") channels.shift();
+      selected = channel;
+      return focus("gain");
+    }),
+    slider("gain", "Gain", gain, (value) => {
+      events.push(value);
+      gain = value;
+    }, { min: -1, max: 1, step: 0.25, disabled: selected === "Master" }),
+    button("quit", "Quit", quit),
+  ]), 32, 5);
+  try {
+    assert.equal(app.frame.control("channel").role, "tablist");
+    assert.equal(app.frame.control("gain").role, "slider");
+    for (const step of scenario.steps) {
+      if (step.width) await app.resize(step.width, 5);
+      else if (step.click) await app.click(step.click);
+      else await app.key(step.key);
+      const { frame } = app;
+      assert.equal(frame.control(step.focus).focused, true);
+      assert.equal(frame.control("channel").value, step.selected);
+      assert.equal(frame.control("gain").value, step.gain);
+      assert.equal(frame.control("gain").enabled, step.selected !== "Master");
+    }
+    assert.deepEqual(events, scenario.events);
+  } finally {
+    await app.close();
+  }
+});
 
 test("each view replaces callbacks, including recycled IDs", async () => {
   const seen = [];

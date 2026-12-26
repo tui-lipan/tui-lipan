@@ -22,6 +22,18 @@ export function checkbox(id, label, checked, onToggle, { disabled = false } = {}
   return { kind: "checkbox", id, label, checked, disabled, handlers: { toggle: onToggle } };
 }
 
+export function tabs(id, label, items, selected, onSelect, { disabled = false } = {}) {
+  return { kind: "tabs", id, label, items, selected, disabled, handlers: { select: onSelect } };
+}
+
+export function slider(id, label, value, onChange,
+    { min = 0, max = 100, step = 1, disabled = false } = {}) {
+  return {
+    kind: "slider", id, label, value, min, max, step, disabled,
+    handlers: { slide: onChange },
+  };
+}
+
 export function inputField(id, label, value, onChange,
     { onSubmit, placeholder = "", masked = false, disabled = false } = {}) {
   return {

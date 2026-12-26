@@ -18,6 +18,12 @@ export interface InputOptions {
   masked?: boolean;
   disabled?: boolean;
 }
+export interface SliderOptions {
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+}
 
 export function column(children: readonly Element[], options?: StackOptions): Element;
 export function row(children: readonly Element[], options?: StackOptions): Element;
@@ -26,12 +32,17 @@ export function button(id: string, label: string, onPress: () => Effect,
   options?: { disabled?: boolean }): Element;
 export function checkbox(id: string, label: string, checked: boolean,
   onToggle: (checked: boolean) => Effect, options?: { disabled?: boolean }): Element;
+export function tabs(id: string, label: string, items: readonly string[], selected: string,
+  onSelect: (selected: string) => Effect, options?: { disabled?: boolean }): Element;
+export function slider(id: string, label: string, value: number,
+  onChange: (value: number) => Effect, options?: SliderOptions): Element;
 export function inputField(id: string, label: string, value: string,
   onChange: (value: string) => Effect, options?: InputOptions): Element;
 
 export interface Control {
   readonly id: string;
-  readonly role: "button" | "checkbox" | "textbox";
+  readonly role: "button" | "checkbox" | "textbox" | "slider" | "tablist";
+  readonly value?: string | number;
   readonly name: string;
   readonly enabled: boolean;
   readonly focused: boolean;

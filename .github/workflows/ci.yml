@@ -191,6 +191,23 @@ jobs:
       - name: Run cargo tests
         run: cargo test --workspace --all-features
 
+      # Cargo covers the Rust protocol. Run the client suites against the
+      # standalone bridge as well, including real terminal input on Unix.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Test Python, JavaScript and TypeScript bindings
+        working-directory: crates/lipan-bridge
+        run: |
+          cargo build -p lipan-bridge
+          export LIPAN_BRIDGE="$GITHUB_WORKSPACE/target/debug/lipan-bridge"
+          export PYTHONPATH="$PWD/python"
+          python3 tests/test_lipan.py
+          node --test tests/node.test.mjs
+          node tests/session.mts
+          python3 tests/native.py
+
       - name: Run the terminal corpus with the terminal feature alone
         run: cargo test --features terminal --test widget_behavior_suite terminal_corpus
 

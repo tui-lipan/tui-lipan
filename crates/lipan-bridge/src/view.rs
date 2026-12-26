@@ -4,6 +4,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tui_lipan::automation::AutomationId;
 use tui_lipan::prelude::*;
+use tui_lipan::{TabIdEvent, TabsOverflow};
 
 use crate::Result;
 
@@ -33,6 +34,22 @@ pub enum Node {
         checked: bool,
         disabled: bool,
     },
+    Tabs {
+        id: Arc<str>,
+        label: Arc<str>,
+        items: Vec<Arc<str>>,
+        selected: Arc<str>,
+        disabled: bool,
+    },
+    Slider {
+        id: Arc<str>,
+        label: Arc<str>,
+        value: f64,
+        min: f64,
+        max: f64,
+        step: f64,
+        disabled: bool,
+    },
     Input {
         id: Arc<str>,
         label: Arc<str>,
@@ -51,6 +68,8 @@ pub enum Event {
     Change { id: Arc<str>, value: Arc<str> },
     Submit { id: Arc<str>, value: Arc<str> },
     Toggle { id: Arc<str>, value: bool },
+    Select { id: Arc<str>, value: String },
+    Slide { id: Arc<str>, value: f64 },
 }
 
 impl Node {
@@ -75,6 +94,8 @@ impl Node {
                 }
                 Self::Button { id, label, .. }
                 | Self::Checkbox { id, label, .. }
+                | Self::Tabs { id, label, .. }
+                | Self::Slider { id, label, .. }
                 | Self::Input { id, label, .. } => {
                     AutomationId::try_new(id.clone())?;
                     if !ids.insert(id) {
@@ -84,6 +105,40 @@ impl Node {
                         return Err(format!("missing accessible label for {id}").into());
                     }
                 }
+            }
+            if let Self::Tabs {
+                id,
+                items,
+                selected,
+                ..
+            } = node
+            {
+                let mut labels = HashSet::new();
+                if items
+                    .iter()
+                    .any(|item| item.trim().is_empty() || !labels.insert(item))
+                {
+                    return Err(format!("expected nonempty, unique tab labels for {id}").into());
+                }
+                if !labels.contains(selected) {
+                    return Err(format!("expected an existing selected tab for {id}").into());
+                }
+            }
+            if let Self::Slider {
+                id,
+                min,
+                max,
+                step,
+                value,
+                ..
+            } = node
+                && (min >= max
+                    || !(max - min).is_finite()
+                    || *step <= 0.0
+                    || value < min
+                    || value > max)
+            {
+                return Err(format!("invalid slider range, value or step for {id}").into());
             }
         }
         Ok(())
@@ -152,6 +207,52 @@ impl Node {
                         value: e.state.is_checked(),
                     }));
                 control(checkbox, id, label)
+            }
+            Self::Tabs {
+                id,
+                label,
+                items,
+                selected,
+                disabled,
+            } => {
+                let target = id.clone();
+                let tabs = Tabs::new()
+                    .tabs(
+                        items
+                            .iter()
+                            .map(|item| Tab::new(item.clone()).id(item.clone())),
+                    )
+                    .selected_id(ItemId::from(selected.clone()))
+                    .overflow(TabsOverflow::Ellipsis)
+                    .focusable(true)
+                    .disabled(*disabled)
+                    .on_select_id(link.callback(move |e: TabIdEvent| Event::Select {
+                        id: target.clone(),
+                        value: e.id.to_string(),
+                    }));
+                control(tabs, id, label)
+            }
+            Self::Slider {
+                id,
+                label,
+                value,
+                min,
+                max,
+                step,
+                disabled,
+            } => {
+                let target = id.clone();
+                let slider = Slider::new(*value)
+                    .label(label.to_string())
+                    .min(*min)
+                    .max(*max)
+                    .step(*step)
+                    .disabled(*disabled)
+                    .on_change(link.callback(move |value| Event::Slide {
+                        id: target.clone(),
+                        value,
+                    }));
+                control(slider, id, label)
             }
             Self::Input {
                 id,
