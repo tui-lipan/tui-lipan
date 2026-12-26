@@ -24,9 +24,18 @@ export function mount(element, Handle) {
     app.on_key_down(new KeyboardEvent("keydown", { key: "v", ctrlKey: true }));
   }
 
+  // WebTerminal accepts one Unicode scalar per character key. Let the IME
+  // consume its own candidate-selection keys and forward only committed text.
+  function commit(event) {
+    for (const key of event.data) {
+      app.on_key_down(new KeyboardEvent("keydown", { key }));
+    }
+  }
+
   function dispose() {
     observer.disconnect();
     cancelAnimationFrame(frame);
+    element.removeEventListener("compositionend", commit);
     element.removeEventListener("paste", paste, true);
     try {
       app?.free();
@@ -42,8 +51,10 @@ export function mount(element, Handle) {
     app = new Handle(term, term.cols, term.rows);
 
     if (app.prime_clipboard_text) element.addEventListener("paste", paste, true);
+    element.addEventListener("compositionend", commit);
     term.attachCustomKeyEventHandler(event => {
       if (event.type !== "keydown") return true;
+      if (event.isComposing || event.keyCode === 229) return false;
       if (event.defaultPrevented || event.key === "Tab") return false;
       const key = event.key;
       if ((event.ctrlKey || event.metaKey || event.altKey) && ["+", "=", "-", "_"].includes(key)) {

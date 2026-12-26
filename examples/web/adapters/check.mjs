@@ -28,6 +28,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN }
 try {
   const page = await browser.newPage({ permissions: ["clipboard-read", "clipboard-write"] });
   page.setDefaultTimeout(10000);
+  const cdp = await page.context().newCDPSession(page);
   const errors = [];
   page.on("pageerror", error => errors.push(error));
   await page.route("**/*", route => {
@@ -48,6 +49,19 @@ try {
     await count(0);
     await page.focus("#before");
     await page.keyboard.press("Tab");
+    // Keep the IME selection keys out of the app. A commit can contain
+    // multiple Unicode scalars, including one encoded by a surrogate pair.
+    await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    await page.evaluate(() => {
+      for (const props of [{ isComposing: true }, { keyCode: 229 }]) {
+        document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+          key: "Enter", bubbles: true, ...props,
+        }));
+      }
+    });
+    await cdp.send("Input.insertText", { text: "日本🌸" });
+    await page.keyboard.press("a");
+    assert.deepEqual(await page.evaluate(() => window.keys), ["日", "本", "🌸", "a"]);
     await page.keyboard.press("=");
     await count(1);
     await page.keyboard.press("Tab");

@@ -135,7 +135,8 @@ export function Counter() {
 Give the container a height. The terminal fits when its **container** resizes,
 including when a sidebar opens. It leaves focus with the page until the user
 clicks or tabs into the terminal. Tab and Shift+Tab move between page controls.
-Browser zoom shortcuts pass through.
+Browser zoom shortcuts pass through. The adapters send committed IME text to
+the handle one Unicode character at a time and leave candidate selection to the IME.
 
 ```css
 .counter { width: 100%; height: 18rem; }

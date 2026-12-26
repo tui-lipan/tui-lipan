@@ -10,6 +10,7 @@ await init();
 
 const root = document.getElementById("root")!;
 const live = new Set<WebHelloHandle>();
+const keys: string[] = [];
 
 class Counter extends WebHelloHandle {
   constructor(...args: ConstructorParameters<typeof WebHelloHandle>) {
@@ -19,6 +20,11 @@ class Counter extends WebHelloHandle {
 
   increment() {
     this.on_key_down(new KeyboardEvent("keydown", { key: "+" }));
+  }
+
+  override on_key_down(event: KeyboardEvent) {
+    keys.push(event.key);
+    super.on_key_down(event);
   }
 
   override on_mouse(...args: Parameters<WebHelloHandle["on_mouse"]>) {
@@ -65,4 +71,5 @@ function solid() {
 
 Object.assign(window, location.search === "?react" ? react() : solid(), {
   handles: () => live.size,
+  keys,
 });
