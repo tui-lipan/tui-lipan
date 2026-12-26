@@ -1,6 +1,8 @@
+use std::time::Duration;
+
 use tui_lipan::{AsciiCanvas, AsciiCanvasBuffer, AsciiCell};
 
-use crate::{Bounds, Camera, Point, TileMap};
+use crate::{Bounds, Camera, Point, SpriteClip, TileMap};
 
 /// A reusable stamp of styled, single-column cells with transparent holes.
 #[derive(Clone, Debug)]
@@ -88,6 +90,13 @@ impl Scene {
         self.blit(&sprite.cells, origin, |_, cell| *cell)
     }
 
+    /// Stamp the frame of a [`SpriteClip`] active at `elapsed` at a world
+    /// position, using the same viewport clipping and layering rules as
+    /// [`Scene::sprite`].
+    pub fn clip(&mut self, clip: &SpriteClip, elapsed: Duration, origin: Point) -> &mut Self {
+        self.sprite(clip.frame(elapsed), origin)
+    }
+
     fn blit<T>(
         &mut self,
         map: &TileMap<T>,
@@ -157,5 +166,73 @@ mod tests {
     #[test]
     fn reject_ragged_sprites_even_when_total_area_matches() {
         assert!(Sprite::from_rows(&["ab", "c", "def"], |c| Some(c.into())).is_none());
+    }
+
+    #[test]
+    fn clip_draws_selected_frame_through_scene_clipping_and_transparency() {
+        use crate::Playback;
+
+        let terrain = TileMap::from_fn(20, 10, |_| '.');
+        let sea = Style::new().bg(Color::Blue);
+        let flash = Style::new().fg(Color::Yellow);
+        let frame0 = Sprite::from_rows(&["A B", " C "], |ch| {
+            (ch != ' ').then(|| AsciiCell::new(ch).style(flash))
+        })
+        .unwrap();
+        let frame1 = Sprite::from_rows(&["## ", " !#"], |ch| {
+            let cell = if ch == ' ' {
+                AsciiCell::new(' ')
+            } else {
+                AsciiCell::new(ch).style(Style::new().bg(Color::Red))
+            };
+            Some(cell)
+        })
+        .unwrap();
+        let clip = SpriteClip::new(
+            [
+                (frame0, Duration::from_millis(100)),
+                (frame1, Duration::from_millis(200)),
+            ],
+            Playback::Once,
+        )
+        .unwrap();
+
+        // Draw partially clipped on the left edge of the viewport.
+        let render_at = |elapsed| {
+            let mut scene = Scene::new(Camera::new(3, 2).at(Point::new(5, 5)));
+            scene
+                .tiles(&terrain, |_, ch| Some(AsciiCell::new(*ch).style(sea)))
+                .clip(&clip, elapsed, Point::new(4, 5));
+            scene.into_canvas().cells.unwrap()
+        };
+
+        let first = render_at(Duration::from_millis(50));
+        assert_eq!(first.iter().map(|c| c.ch).collect::<String>(), ".B.C..");
+        assert_eq!(first[1].style.bg, sea.bg);
+        assert_eq!(first[1].style.fg, flash.fg);
+
+        // Once the clip finishes, frame 1 is held, clipping its left column,
+        // clearing the terrain glyph with an explicit space and inheriting bg.
+        let held = render_at(Duration::from_secs(5));
+        assert_eq!(held.iter().map(|c| c.ch).collect::<String>(), "# .!#.");
+        assert_eq!(held[0].style.bg, Style::new().bg(Color::Red).bg);
+        assert_eq!(held[1].style.bg, sea.bg);
+        assert_eq!(held[3].style.bg, Style::new().bg(Color::Red).bg);
+
+        // Completely offscreen clip draws nothing without panicking.
+        let mut offscreen = Scene::new(Camera::new(2, 1).at(Point::new(5, 5)));
+        offscreen
+            .tiles(&terrain, |_, ch| Some(AsciiCell::new(*ch)))
+            .clip(&clip, Duration::ZERO, Point::new(0, 0));
+        assert_eq!(
+            offscreen
+                .into_canvas()
+                .cells
+                .unwrap()
+                .iter()
+                .map(|c| c.ch)
+                .collect::<String>(),
+            ".."
+        );
     }
 }

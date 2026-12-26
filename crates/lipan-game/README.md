@@ -61,6 +61,33 @@ let board = Element::from(scene.into_canvas()).semantic_name("Ship beside a wall
   a space to clear a glyph, or `None` to preserve the entire cell. Missing
   backgrounds inherit the previous layer. Import existing animation frames
   with `Sprite::from_buffer(&frame.buffer, Some(' '))`.
+- Group timed sprites into a reusable `SpriteClip` with `Playback::Loop` or
+  `Playback::Once` (using `SpriteClip::new` for variable frame durations or
+  `SpriteClip::uniform` for equal intervals). Clips hold no wall clock: pass
+  simulation elapsed time to `frame`, `frame_index`, `is_finished`, `until_next`
+  or `Scene::clip`, which stamps through the same viewport clipping and
+  transparency rules as `Scene::sprite`.
+
+```rust
+use std::time::Duration;
+use lipan_game::{Camera, Playback, Point, Scene, Sprite, SpriteClip};
+use tui_lipan::AsciiCell;
+
+let bright = Sprite::from_rows(&["*"], |ch| Some(AsciiCell::new(ch))).unwrap();
+let dim = Sprite::from_rows(&["."], |ch| Some(AsciiCell::new(ch))).unwrap();
+let beacon = SpriteClip::new(
+    [(bright, Duration::from_millis(200)), (dim, Duration::from_millis(600))],
+    Playback::Loop,
+)
+.unwrap();
+
+assert_eq!(beacon.frame_index(Duration::from_millis(250)), 1);
+assert_eq!(beacon.until_next(Duration::from_millis(250)), Some(Duration::from_millis(550)));
+
+let mut scene = Scene::new(Camera::new(4, 2));
+scene.clip(&beacon, Duration::from_millis(800), Point::new(1, 1));
+```
+
 - Use `Bounds::intersects` for rectangular pickups and `TileMap::blocked`
   for terrain checks. Right and bottom edges are exclusive. `slide` sweeps
   each axis in turn, horizontal first. The map boundary is solid. Sprite

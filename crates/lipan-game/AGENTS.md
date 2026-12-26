@@ -7,6 +7,9 @@
 - Keep simulation coordinates in world cells. Clip [drawing](src/scene.rs)
   to the viewport and use [`Camera::unproject`](src/geometry.rs) for local hits.
   A transparent cell preserves the layer below. A space clears its glyph.
+- Keep [SpriteClip](src/clip.rs) pure and deterministic: seek frames by
+  simulation elapsed `Duration` with no wall clock, and draw through
+  `Scene::clip` / `Scene::sprite`.
 - [Collision checks](src/map.rs) treat the map boundary as solid. Exclude
   the right and bottom edges of each rectangle. Sweep X before Y. Include
   transparent cells in sprite bounds. See [Draw a scene](README.md#draw-a-scene).
