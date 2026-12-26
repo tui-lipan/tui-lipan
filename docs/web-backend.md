@@ -92,6 +92,7 @@ pub fn mount_web<C: Component>(
 impl<C: Component> WebTerminal<C> {
     pub fn dispatch_key_event(&mut self, ev: &web_sys::KeyboardEvent) -> Result<bool>;
     pub fn dispatch_mouse_event(&mut self, event: MouseEvent) -> Result<()>;
+    pub fn dispatch_message(&mut self, msg: C::Message) -> Result<()>;
     pub fn set_viewport(&mut self, cols: u16, rows: u16) -> Result<()>;
 }
 ```
@@ -253,7 +254,11 @@ handle method above is an example-facing adapter layer.
 
   const app = new AppHandle(term, term.cols, term.rows);
 
-  term.onKey(({ domEvent }) => app.on_key_down(domEvent));
+  term.attachCustomKeyEventHandler(event => {
+    if (event.type !== "keydown") return true;
+    if (event.key !== "Tab") app.on_key_down(event);
+    return false;
+  });
 
   term.onData((data) => {
     const mouse = parseSgrMouse(data);
@@ -282,7 +287,7 @@ wheel bit, drag/down/up phase, modifier bits). Keep both examples on the same
 parser + `on_mouse(x, y, button, phase, is_wheel, shift, alt, ctrl)` bridge so
 mouse semantics stay consistent.
 
-Load xterm from `node_modules/` (or pinned CDN in demos) and use a MIME-aware
+Load xterm from `node_modules/` and use a MIME-aware
 dev server. In this repo, example servers run from `examples/web/` so shared
 assets under `examples/web/shared/` resolve from both example pages.
 
@@ -300,16 +305,54 @@ before a full `wasm-pack build`.
 
 ## Web examples in this repo
 
-- `examples/web/hello` - minimal counter + keyboard input
-- `examples/web/search_palette` - richer overlay/fuzzy-search demo with mouse input
-
-Both crates are standalone wasm `cdylib`s with their own `[workspace]` table.
-
-From repo root you can use:
+Each browser example is a standalone wasm `cdylib`. With Node, Python 3
+and `wasm-pack` installed, build both and start a local server from the
+repository root.
 
 ```bash
-make -C examples/web hello
-make -C examples/web search-palette
+make -C examples/web hello-build search-palette-build
+BIND=127.0.0.1 python3 examples/web/hello/serve.py
+```
+
+- Open [the counter](http://127.0.0.1:8080/hello/). Change the frame title,
+  label, starting value, step or border style. Click the preview or tab into it,
+  then press `+` or `-`. Editing a setting restarts the count.
+- Open [the search palette](http://127.0.0.1:8080/search_palette/). Change the
+  modal title and width or replace the entries. Each line is a path, optionally
+  followed by `| description`. Use `# Heading` for a group and blank lines for
+  spacers. Each edit opens the palette with a fresh filter. Type in the preview
+  to search, press Enter to select a result and press `/` to reopen the palette.
+
+### Share an example
+
+**Copy link** saves the settings in the address bar and copies the URL.
+If the browser blocks clipboard access, copy the selected URL manually.
+A recipient needs access to the same static files. A loopback link works
+on another computer only if it also serves the examples at that address.
+**Reset** restores the original settings and removes the fragment.
+
+Links include all editor fields, including entry text. Leave private data out
+of the editor. The versioned fragment stays in the browser and survives
+reloads. It excludes preview interactions such as key presses, search queries
+and selections. Invalid links show a warning and load the default example.
+
+### How edits reach Rust
+
+Both pages use `examples/web/shared/editor.js` to validate the fields and
+call the example handle's `configure` method. `WebTerminal::dispatch_message`
+delivers a typed message to the mounted component. The counter updates
+`Frame` and `Text`. The palette updates `Modal` and `SearchPalette::entries_arc`
+and changes `reset_key` to clear the old filter. **View Rust source** opens
+the component and its WASM handle. Changes to Rust code require rebuilding
+the example. The editor accepts data only.
+
+To check both pages in a browser, leave the server running and use a second
+shell. Set `CHROME_BIN` to your Chromium executable. Playwright is only
+needed for this check.
+
+```bash
+npm install --prefix examples/web --no-save playwright-core@1.66.1
+CHROME_BIN=/usr/bin/chromium node examples/web/check-editor.mjs
 ```
 
 ## Mouse copy confirmation

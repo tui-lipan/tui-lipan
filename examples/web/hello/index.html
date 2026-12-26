@@ -1,101 +1,61 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>tui-lipan web hello</title>
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.css"
-    />
-    <style>
-      html,
-      body {
-        height: 100%;
-        margin: 0;
-        background: #111;
-      }
-      #term {
-        height: 100%;
-        width: 100%;
-        box-sizing: border-box;
-        padding: 8px;
-        user-select: none;
-      }
-      #term canvas {
-        user-select: none;
-      }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Counter · tui-lipan</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./node_modules/@xterm/xterm/css/xterm.css" />
+    <link rel="stylesheet" href="../shared/editor.css" />
   </head>
   <body>
-    <div id="term"></div>
+    <header>
+      <div>
+        <span class="brand">tui-lipan / wasm</span>
+        <h1>Counter</h1>
+      </div>
+      <a href="./src/lib.rs" target="_blank" rel="noopener">View Rust source ↗</a>
+    </header>
+    <main>
+      <section id="settings">
+        <h2>Edit example</h2>
+        <label>Frame title <input name="title" value="wasm hello" maxlength="48" required /></label>
+        <label>Counter label <input name="label" value="count" maxlength="40" required /></label>
+        <div class="row">
+          <label>Start <input name="count" type="number" value="0" min="-999999" max="999999" required /></label>
+          <label>Step <input name="step" type="number" value="1" min="1" max="9999" required /></label>
+        </div>
+        <label>BorderStyle
+          <select name="border" required>
+            <option>Plain</option>
+            <option>Rounded</option>
+            <option>Double</option>
+            <option>Thick</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button id="copy" disabled>Copy link</button>
+          <button id="reset">Reset</button>
+        </div>
+        <p>Links include the settings above. Preview interactions stay local.</p>
+        <p role="status" id="status">Loading example…</p>
+        <input hidden readonly id="link" aria-label="Example link" />
+      </section>
+      <section>
+        <h2>Live preview</h2>
+        <div id="term"></div>
+        <p>Click the terminal or tab into it. Press <code>+</code> or <code>−</code> to change the count.</p>
+      </section>
+    </main>
     <script type="module">
-      import { Terminal } from "https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/+esm";
-      import { FitAddon } from "https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/+esm";
-      import { parseSgrMouse } from "../shared/sgr_mouse.js";
+      import { Terminal } from "./node_modules/@xterm/xterm/lib/xterm.mjs";
+      import { FitAddon } from "./node_modules/@xterm/addon-fit/lib/addon-fit.mjs";
+      import { start } from "../shared/editor.js";
       import init, { WebHelloHandle } from "./pkg/tui_lipan_web_hello.js";
 
       await init();
-      const el = document.getElementById("term");
-      const term = new Terminal({
-        fontFamily: "monospace",
-        theme: { background: "#1e1e1e" },
-      });
-      const fit = new FitAddon();
-      term.loadAddon(fit);
-      term.open(el);
-      fit.fit();
-
-      const cols = term.cols;
-      const rows = term.rows;
-      const app = new WebHelloHandle(term, cols, rows);
-
-      function isPasteShortcut(ev) {
-        const key = ev.key;
-        return (
-          (ev.ctrlKey && (key === "v" || key === "V")) ||
-          (ev.shiftKey && key === "Insert")
-        );
-      }
-
-      term.onKey(async (ev) => {
-        if (isPasteShortcut(ev.domEvent) && navigator.clipboard?.readText) {
-          try {
-            app.prime_clipboard_text(await navigator.clipboard.readText());
-          } catch {}
-        }
-        app.on_key_down(ev.domEvent);
-      });
-
-      term.onData((data) => {
-        const parsed = parseSgrMouse(data);
-        if (!parsed) {
-          return;
-        }
-        app.on_mouse(
-          parsed.x,
-          parsed.y,
-          parsed.button,
-          parsed.phase,
-          parsed.isWheel,
-          parsed.shift,
-          parsed.alt,
-          parsed.ctrl,
-        );
-      });
-
-      let resizeRaf = 0;
-      let mutLast = { c: term.cols, r: term.rows };
-      window.addEventListener("resize", () => {
-        if (resizeRaf) cancelAnimationFrame(resizeRaf);
-        resizeRaf = requestAnimationFrame(() => {
-          resizeRaf = 0;
-          fit.fit();
-          const c = term.cols;
-          const r = term.rows;
-          if (c === mutLast.c && r === mutLast.r) return;
-          mutLast = { c, r };
-          app.resize(c, r);
-        });
+      start(Terminal, FitAddon, WebHelloHandle, (app, values) => {
+        app.configure(values.title, values.label, Number(values.count), Number(values.step), values.border);
       });
     </script>
   </body>

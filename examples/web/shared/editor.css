@@ -1,0 +1,59 @@
+:root {
+  color-scheme: dark;
+  color: #efedf7;
+  background: #100f15;
+  font: 1rem/1.5 system-ui, sans-serif;
+  --accent: #c9abff;
+  --line: #393444;
+}
+* { box-sizing: border-box; }
+body { margin: auto; padding: clamp(1rem, 4vw, 4rem); max-width: 100rem; }
+header, .actions, .row { display: flex; align-items: center; gap: .75rem; }
+header { justify-content: space-between; flex-wrap: wrap; margin-bottom: 1.5rem; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.5rem, 4vw, 2rem); }
+h2 { font-size: 1rem; margin-bottom: 1rem; }
+a, code, .brand { color: var(--accent); }
+a { text-underline-offset: .25em; }
+.brand { font: bold .95rem monospace; }
+main { display: grid; grid-template-columns: minmax(17rem, 24rem) minmax(0, 1fr); gap: 1.5rem; }
+section { min-width: 0; }
+label, input:not([hidden]), select, textarea[name] { display: block; min-width: 0; width: 100%; }
+label, p { font-size: .9rem; color: #c5bfd3; }
+label { margin-bottom: 1rem; }
+input, textarea[name], select, button, #term {
+  background: #15141b;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  color: inherit;
+}
+input, textarea[name], select { margin-top: .35rem; padding: .6rem; font: 1rem/1.4 monospace; color: #fff; }
+textarea[name] { resize: vertical; font-size: .9rem; white-space: pre; }
+button { font: inherit; font-weight: 600; padding: .55rem 1rem; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:disabled { opacity: .6; cursor: default; }
+#copy { background: var(--accent); color: #21172d; }
+:focus-visible, #term:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+#term {
+  box-sizing: content-box;
+  padding: .75rem;
+  height: 14rem;
+  user-select: none;
+  margin-bottom: 1rem;
+}
+#term.palette { height: clamp(24rem, 66vh, 46rem); }
+.actions { margin: 1.5rem 0 .75rem; }
+#status { color: var(--accent); margin-top: .5rem; }
+@media (max-width: 64rem) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  #settings { display: grid; column-gap: .75rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #settings > :is(h2, p, .actions, #link, .entries) { grid-column: 1 / -1; }
+  .actions { margin-top: .5rem; }
+  textarea[name] { height: 8rem; }
+  #term { height: 10rem; }
+  #term.palette { height: 24rem; }
+}
+@media (max-width: 35rem) {
+  #settings .row, #settings label:has(select) { grid-column: 1 / -1; }
+  #settings label { margin-bottom: .6rem; }
+}

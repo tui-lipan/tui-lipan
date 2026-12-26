@@ -12,6 +12,7 @@ class Handler(SimpleHTTPRequestHandler):
             ".js": "application/javascript",
             ".json": "application/json",
             ".mjs": "application/javascript",
+            ".rs": "text/plain; charset=utf-8",
             ".wasm": "application/wasm",
         }
     )
