@@ -4,6 +4,9 @@ For a remote terminal, use the native runner [over SSH](#openssh-forced-command)
 For a window or another environment that provides its own event loop, use
 `tui_lipan::host` and [drive the app](#driving-an-app) yourself.
 
+For a browser page, mount a [WebTerminal](web-backend.md) directly or use the
+[React or Solid adapter](web-backend.md#react-and-solid).
+
 For a host that only needs to draw a cell grid or emit ANSI, see
 [lipan-render](https://github.com/tui-lipan/lipan-render). Hosted applications
 still receive the framework's borrowed presentation surfaces and acknowledge

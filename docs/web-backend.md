@@ -100,6 +100,66 @@ impl<C: Component> WebTerminal<C> {
 `#[wasm_bindgen]` struct (see the web examples) so you control the JS API
 surface.
 
+## React and Solid
+
+Use `LipanTerminal` to embed a Rust component in an existing browser page.
+Build the [WASM handle](#writing-a-web-app) first. Both adapters use
+the same constructor and methods as the [counter](../examples/web/hello/src/lib.rs).
+For a keyboard-only app you can omit `on_mouse`. Export `prime_clipboard_text`
+to pass plain text from a browser paste event to the web clipboard cache.
+
+The package lives in [examples/web](../examples/web/package.json). In an existing
+React or Solid project, install it from your checkout. The `--install-links` flag
+copies the package so it uses the page's copy of your framework.
+
+```bash
+npm install --install-links /path/to/tui-lipan/examples/web @xterm/xterm@6.0.0
+```
+
+Initialize WASM once in your browser entry point, before rendering the component.
+Use the import for your framework. Both accept the same JSX and TypeScript props.
+
+```tsx
+import { LipanTerminal } from "@tui-lipan/web/react";
+// For Solid, import { LipanTerminal } from "@tui-lipan/web/solid";
+import "@xterm/xterm/css/xterm.css";
+import init, { WebHelloHandle } from "./pkg/tui_lipan_web_hello.js";
+
+await init();
+
+export function Counter() {
+  return <LipanTerminal handle={WebHelloHandle} className="counter" />;
+}
+```
+
+Give the container a height. The terminal fits when its **container** resizes,
+including when a sidebar opens. It leaves focus with the page until the user
+clicks or tabs into the terminal. Tab and Shift+Tab move between page controls.
+Browser zoom shortcuts pass through.
+
+```css
+.counter { width: 100%; height: 18rem; }
+```
+
+Use the optional `update` callback to apply props without resetting the app.
+For example, if your WASM handle exports `set_filter`, render
+`<LipanTerminal handle={SearchHandle} className="counter" update={app => app.set_filter(props.query)} />`.
+React applies the callback on mount and when its identity changes. Solid tracks
+signals read inside the callback. Keep updates idempotent because React Strict
+Mode may repeat them. Changing `handle` starts a fresh app. The adapter owns
+`free()` and disposes the terminal on unmount. Keep these components client-side.
+
+To check both adapters against the real counter with Node, wasm-pack and Chromium,
+run from the repository root. The [fixture](../examples/web/adapters/fixture.ts)
+includes both framework entry points.
+
+```bash
+cd examples/web
+npm ci
+(cd hello && wasm-pack build --dev --target web)
+CHROME_BIN=/path/to/chromium npm test
+```
+
 ## Writing a web app
 
 ### 1. Create a sub-crate
