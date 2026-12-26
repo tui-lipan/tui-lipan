@@ -28,9 +28,12 @@ fi
 # previous connection looks live. Keep the whole grid for the app.
 # Pass multiple arguments so tmux execs directly without parsing a shell string.
 unset TMUX
-exec tmux -L "lipan-ssh-$1" -f /dev/null \
+exec tmux -u -L "lipan-ssh-$1" -f /dev/null \
     start-server \; \
+    set-option -s set-clipboard off \; \
+    set-option -g mouse off \; \
     set-option -g status off \; \
     set-option -g focus-events on \; \
+    unbind-key -a -T root \; \
     unbind-key -a \; bind-key d detach-client \; bind-key C-b send-prefix \; \
     new-session -A -D -s app /usr/bin/env "$2"

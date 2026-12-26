@@ -11,13 +11,9 @@ enum Framing {
     Plain,
     /// tmux: write the bare escape *and* the DCS passthrough copy.
     ///
-    /// tmux has two independent mechanisms and they consume different bytes:
-    /// `set-clipboard` (default `external`) forwards a bare OSC 52 outward,
-    /// while `allow-passthrough` (default `off`, added in tmux 3.3) forwards
-    /// the DCS-wrapped copy verbatim. Sending only the wrapped form means the
-    /// copy is silently dropped on a default tmux. Sending both lets whichever
-    /// mechanism is enabled do the work; if both are enabled the clipboard is
-    /// simply set twice to the same text.
+    /// `set-clipboard on` accepts bare OSC 52 from apps. The usual `external`
+    /// setting ignores them. `allow-passthrough on` forwards the wrapped copy
+    /// independently. Either route can be enabled, so send both forms.
     PlainAndPassthrough,
     /// GNU screen: write only the DCS passthrough copy.
     ///
@@ -98,10 +94,6 @@ mod tests {
 
     #[test]
     fn tmux_framing_writes_the_bare_escape_before_the_passthrough() {
-        // `set-clipboard` consumes the bare escape and `allow-passthrough`
-        // consumes the wrapped one. Only one is typically enabled, and tmux
-        // ships with `allow-passthrough` off, so the bare escape has to be
-        // there or a default tmux drops the copy entirely.
         let payload = osc52_payload("hello", Framing::PlainAndPassthrough);
         assert_eq!(
             payload,

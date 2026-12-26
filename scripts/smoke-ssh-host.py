@@ -24,7 +24,7 @@ def resize(fd, cols, rows):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
-def expect(fd, *markers):
+def expect(fd, *markers, raw=False):
     deadline = time.monotonic() + 8
     output = bytearray()
     while select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
@@ -33,9 +33,9 @@ def expect(fd, *markers):
             break
         output.extend(chunk)
         # Native frames can set styles and move the cursor between text runs.
-        visible = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output)
+        visible = output if raw else re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output)
         if all(marker in visible for marker in markers):
-            return
+            return output
     raise AssertionError(f"missing {markers!r} in {output[-512:]!r}")
 
 
@@ -127,8 +127,20 @@ def reconnect(binary, home):
     env = environment(home) | {"TMUX_TMPDIR": home}
     argv = [launcher, "counter", binary]
     try:
+        # No locale is forwarded. cat echoes UTF-8 through the inner PTY.
+        with connection([launcher, "echo", "/bin/cat"], env, 80, 24) as (echo, fd):
+            expect(fd, b"\x1b[?1049h", raw=True)
+            word = "żółć".encode()
+            os.write(fd, word + b"\r")
+            expect(fd, word)
+            os.write(fd, b"\x04")
+            assert echo.wait(timeout=5) == 0
+
         with connection(argv, env, 80, 24) as (first, fd):
-            expect(fd, b"80 x 24 cells")
+            frame = expect(fd, b"80 x 24 cells")
+            # This app disables mouse input. tmux must leave selection and
+            # right clicks with the outer terminal.
+            assert not re.search(rb"\x1b\[\?100[023]h", frame)
             os.write(fd, b"\r")
             expect(fd, b"1")
             # An abrupt disconnect leaves the app alive.
@@ -164,7 +176,7 @@ def reconnect(binary, home):
             os.write(fd, b"q")
             assert fresh.wait(timeout=5) == 0
     finally:
-        for name in ("counter", "another"):
+        for name in ("counter", "another", "echo"):
             subprocess.run(
                 ["tmux", "-L", f"lipan-ssh-{name}", "kill-server"],
                 env=env, cwd=home, capture_output=True, timeout=5,

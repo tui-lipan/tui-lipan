@@ -108,6 +108,14 @@ In the counter, **q** or **Esc** ends the app. The next connection starts at zer
 - Each name reserves a dedicated `tmux -L lipan-ssh-NAME` server for the Unix
   user. Keep `TMUX_TMPDIR` consistent between logins. The launcher skips
   personal tmux configuration. Anyone with the same account can take over.
+- Use a UTF-8 terminal. If tmux reports a missing terminal, install the
+  terminfo entry for the client's `TERM` on the remote host.
+- The launcher turns tmux's `set-clipboard` off at every login. To allow
+  bare OSC 52 writes from a **trusted** app, run
+  `tmux -L lipan-ssh-NAME set-option -s set-clipboard on` from another
+  shell on the remote host. The counter disables OSC 52 itself. Apps can
+  also enable [passthrough](clipboard.md#osc-52-under-a-multiplexer)
+  independently, so keep clipboard permissions under local terminal control.
 - Detached apps keep running until they exit or the host stops them. Check
   that the host allows processes to survive logout. Save durable data
   separately so it survives restarts.
