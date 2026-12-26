@@ -74,7 +74,7 @@ impl Parse for Node {
         let content;
         braced!(content in input);
 
-        let entries = parse_entries(&content)?;
+        let entries = parse_entries(&content, &path)?;
         Ok(Self { path, entries })
     }
 }
@@ -157,7 +157,7 @@ fn looks_like_prop(input: ParseStream<'_>) -> bool {
     fork.peek(Token![:])
 }
 
-fn parse_entries(input: ParseStream) -> Result<Vec<Entry>> {
+fn parse_entries(input: ParseStream, parent: &Path) -> Result<Vec<Entry>> {
     let mut entries = Vec::new();
 
     while !input.is_empty() {
@@ -175,7 +175,13 @@ fn parse_entries(input: ParseStream) -> Result<Vec<Entry>> {
                 ));
             }
 
-            let value = parse_prop_value(input)?;
+            // A leaf root also parses as a struct literal. Only prefer the
+            // builder syntax for the matching tree or graph root.
+            let value = if name == "root" && looks_like_root_node(input, parent) {
+                NodeOrExpr::Node(Box::new(input.parse()?))
+            } else {
+                parse_prop_value(input)?
+            };
             entries.push(Entry::Prop(name, Box::new(value)));
         } else {
             let child: Child = input.parse()?;
@@ -195,6 +201,20 @@ fn parse_entries(input: ParseStream) -> Result<Vec<Entry>> {
     }
 
     Ok(entries)
+}
+
+fn looks_like_root_node(input: ParseStream, parent: &Path) -> bool {
+    let fork = input.fork();
+    let Ok(path) = fork.parse::<Path>() else {
+        return false;
+    };
+    fork.peek(syn::token::Brace)
+        && parent.segments.last().is_some_and(|p| {
+            path.segments.last().is_some_and(|n| {
+                (p.ident == "Tree" && n.ident == "TreeNode")
+                    || (p.ident == "Graph" && n.ident == "GraphNode")
+            })
+        })
 }
 
 fn parse_prop_value(input: ParseStream) -> Result<NodeOrExpr> {

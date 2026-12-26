@@ -175,7 +175,14 @@ rules below. If you used `alignment` or `spacing` for a stack, use `align` or
 
 ### Layout Constraints
 
-These properties apply to the resulting `Element`.
+These properties apply to the resulting `Element`, except on widgets that define
+their own `Length`-typed builder method with the same name (`Modal::max_height`,
+`Popover::max_width`, `SearchPalette::{max_width, max_height}`,
+`Toast::{min_width, max_width}`, and `Tooltip::max_width`), where `rsx!` calls
+the widget's builder method directly to match `ui!` and the builder API.
+`ContextMenu`'s `u16` popup-width setters (`min_width` / `max_width`) remain
+builder/`ui!`-only so `rsx!` stays backwards-compatible with `Length` outer
+`Element` constraints.
 
 ```rust
 rsx! {
@@ -222,9 +229,12 @@ For `ListItem`, use `label`: its `content:` key sets a composed row element
 | `Heatmap` | `data` | `Heatmap { data: values.clone() }` |
 | `Sparkline` | `data` | `Sparkline { data: [1, 2, 3] }` |
 | `Tree` | `root` | `Tree { root: node }` |
+| `TreeNode` | `item` | `TreeNode { item: "Root", TreeNode { item: "Leaf" } }` |
 | `Field` | `label` | `Field { label: "Name", Input { value: "" } }` |
 | `FileTree` | `root` | `FileTree { root: "/home/user" }` |
 | `Flowchart` | `direction` | `Flowchart { direction: FlowDirection::LeftRight }` |
+| `GraphNode` | `label` | `GraphNode { label: "Root", GraphNode { label: "Leaf" } }` |
+| `Hyperlink` | `label` | `Hyperlink { label: "Docs", href: "https://example.com" }` |
 | `Toast` | `content` | `Toast { content: "Saved!" }` |
 | `Tooltip` | `content` | `Tooltip { content: "Help text" }` |
 | `ThemeProvider` | `theme` | `ThemeProvider { theme: Theme::default() }` |
@@ -272,8 +282,8 @@ expression or `ui!` for an alias whose constructor takes arguments.
 
 | Parent | Child method |
 |--------|--------------|
-| `Flow`, `Grid`, `HStack`, `ScrollView`, `Splitter`, `StatusBar`, `VStack`, `ZStack` | `.child(...)` |
-| `Animated`, `Badge`, `Center`, `ContextProvider`, `DragSource`, `DropTarget`, `EffectScope`, `Frame`, `Modal`, `MouseRegion`, `PanView`, `ThemeProvider`, `Tooltip` | `.child(...)` (single child) |
+| `Flow`, `Form`, `Grid`, `HStack`, `ScrollView`, `Splitter`, `StatusBar`, `VStack`, `ZStack` | `.child(...)` |
+| `Animated`, `Badge`, `Center`, `ContextProvider`, `DragSource`, `DropTarget`, `EffectScope`, `Field`, `Frame`, `Modal`, `MouseRegion`, `PanView`, `ThemeProvider`, `Tooltip` | `.child(...)` (single child) |
 | `List`, `Accordion` | `.item(...)` |
 | `Tabs`, `DraggableTabBar` | `.tab(...)` |
 | `AccordionItem`, `Popover` | `.content(...)` (single child) |
@@ -405,7 +415,8 @@ rsx! {
 }
 ```
 
-`key:` is not supported on `Tab`. On `ListItem` it sets the item's own key.
+`key:` is not supported on `Tab`, `DraggableTab`, `AccordionItem`, or `GraphNode`.
+On `ListItem` and `TreeNode`, it sets the item's or node's own key.
 
 ### Mixing Builder API and `rsx!`
 

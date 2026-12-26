@@ -253,7 +253,7 @@ press observation and hover across child controls.
 | `bubble_mouse_down` | `bool` | Also emit `on_mouse_down` for descendant presses without consuming them |
 | `capture_click` | `bool` | Capture clicks over interactive descendants |
 | `capture_requires_mods` | `KeyMods` | Capture pointer handling over descendants while modifiers are held |
-| `hover_style` | `Style` | Style underlay while hovered |
+| `hover_style` | `Style` | Style underlay while hovered (also `extend_hover_style` / `inherit_hover_style` / `hover_style_slot`) |
 | `hover_effect` | `VisualEffect` | Append a post-processing effect. Repeat to combine effects |
 | `disabled` | `bool` | Disable pointer behavior (default: `false`) |
 
@@ -521,7 +521,7 @@ use zero-based coordinates.
 | `selection_style` | `Style` | Text selection style |
 | `extend_selection_style` / `inherit_selection_style` | `Style` / `()` | Extend or inherit the text-selection theme role instead of replacing it |
 | `show_selection_when_unfocused` | `bool` | Keep the active anchor/cursor selection visible after focus leaves the `TextArea` (`true` by default; pass `false` to opt out) |
-| `unfocused_selection_style` / `inherit_unfocused_selection_style` / `unfocused_selection_style_slot` | `Style` / `()` / `StyleSlot` | Style visible selections while unfocused; inherited/default slots resolve against the text-selection theme role; slot form is for composite forwarding |
+| `unfocused_selection_style` / `extend_unfocused_selection_style` / `inherit_unfocused_selection_style` / `unfocused_selection_style_slot` | `Style` / `Style` / `()` / `StyleSlot` | Replace, extend, inherit, or directly set the visible selection style while unfocused; inherited/default slots resolve against the text-selection theme role |
 | `placeholder` | `impl Into<Arc<str>>` | Placeholder when empty |
 | `border` | `bool` | Draw border (default: `false`) |
 | `border_style` | `BorderStyle` | Border appearance when `border` is `true` |

@@ -23,13 +23,13 @@ inherit scoped theme roles.
 | `padding` | `impl Into<Padding>` | Padding |
 | `style` | `Style` | Bar idle style |
 | `focus_style` | `Style` | Bar focus style |
-| `extend_focus_style` / `inherit_focus_style` | `Style` / `()` | Extend or inherit the focus theme role instead of replacing it |
+| `extend_focus_style` / `inherit_focus_style` / `focus_style_slot` | `Style` / `()` / `StyleSlot` | Extend, inherit, or directly set the focus style slot |
 | `hover_style` | `Style` | Bar hover style |
-| `extend_hover_style` / `inherit_hover_style` | `Style` / `()` | Extend or inherit the hover theme role instead of replacing it |
+| `extend_hover_style` / `inherit_hover_style` / `hover_style_slot` | `Style` / `()` / `StyleSlot` | Extend, inherit, or directly set the hover style slot |
 | `tab_hover_style` | `Style` | Individual tab hover style |
-| `extend_tab_hover_style` / `inherit_tab_hover_style` | `Style` / `()` | Extend or inherit the tab hover theme role instead of replacing it |
+| `extend_tab_hover_style` / `inherit_tab_hover_style` / `tab_hover_style_slot` | `Style` / `()` / `StyleSlot` | Extend, inherit, or directly set the tab hover style slot |
 | `active_style` | `Style` | Active tab style |
-| `extend_active_style` / `inherit_active_style` | `Style` / `()` | Extend or inherit the active-tab theme role instead of replacing it |
+| `extend_active_style` / `inherit_active_style` / `active_style_slot` | `Style` / `()` / `StyleSlot` | Extend, inherit, or directly set the active-tab style slot |
 | `disabled` | `bool` | Disable all tabs |
 | `disabled_style` | `Style` | Style when disabled |
 | `focusable` | `bool` | Accept focus |
@@ -187,10 +187,10 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `drag_group` | `&str` | Group name for cross-bar transfer |
 | `drop_area` | `impl Into<Key>` | Key of an ancestor container that also accepts transfers over its body |
 | `style` | `Style` | Bar idle style |
-| `focus_style` | `Style` | Bar focus style |
-| `hover_style` | `Style` | Bar hover style |
-| `tab_hover_style` | `Style` | Hover style for inactive tabs (active tab keeps `active_style`) |
-| `active_style` | `Style` | Active tab style (takes priority over hover) |
+| `focus_style` | `Style` | Bar focus style (also `extend_*` / `inherit_*` / `focus_style_slot`) |
+| `hover_style` | `Style` | Bar hover style (also `extend_*` / `inherit_*` / `hover_style_slot`) |
+| `tab_hover_style` | `Style` | Hover style for inactive tabs (active tab keeps `active_style`; also `extend_*` / `inherit_*` / `tab_hover_style_slot`) |
+| `active_style` | `Style` | Active tab style (takes priority over hover; also `extend_*` / `inherit_*` / `active_style_slot`) |
 | `close_style` | `Style` | Close button style |
 | `close_hover_style` | `Style` | Close button hover style |
 | `divider` | `char` | Tab separator character |

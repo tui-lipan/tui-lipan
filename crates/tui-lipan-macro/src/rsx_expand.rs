@@ -58,8 +58,8 @@ impl Node {
                 Entry::Prop(name, value) => {
                     let name_str = name.to_string();
 
-                    // A list item is not an element; its key is one of its own props.
-                    if name_str == "key" && ty != "ListItem" {
+                    // ListItem and TreeNode are not elements; their `key` is one of their own props.
+                    if name_str == "key" && !KEY_OWNED_TYPES.contains(&ty.as_str()) {
                         let NodeOrExpr::Expr(expr) = value.as_ref() else {
                             return Err(syn::Error::new(
                                 name.span(),
@@ -70,7 +70,9 @@ impl Node {
                         continue;
                     }
 
-                    if is_element_constraint(&name_str) {
+                    if is_element_constraint(&name_str)
+                        && !is_widget_owned_constraint(&ty, &name_str)
+                    {
                         let NodeOrExpr::Expr(expr) = value.as_ref() else {
                             return Err(syn::Error::new(
                                 name.span(),
@@ -114,6 +116,10 @@ impl Node {
         let builder = if ty == "AccordionItem" {
             // The declared child replaces the constructor's initial content.
             quote! { #path::new(#constructor_arg, #lipan::prelude::Spacer::new()) }
+        } else if DEFAULT_CONSTRUCTED_WIDGETS.contains(&ty.as_str()) {
+            // Single-child wrappers whose `new(child)` takes the child start with a
+            // placeholder that the declared child block replaces.
+            quote! { #path::new(#lipan::prelude::Spacer::new()) }
         } else {
             quote! { #path::new(#constructor_arg) }
         };
@@ -146,7 +152,7 @@ fn finish_node(
     }
 
     if let Some((ident, expr)) = key {
-        if ty == "Tab" {
+        if matches!(ty, "Tab" | "DraggableTab" | "AccordionItem" | "GraphNode") {
             return Err(syn::Error::new(
                 ident.span(),
                 format!("`key:` is not supported for `{ty}`"),
@@ -193,12 +199,42 @@ fn expand_if_child(if_child: &IfChild, block: &ChildBlock<'_>) -> TokenStream2 {
     }
 }
 
+const ELEMENT_CONSTRAINTS: &[&str] = &[
+    "min_width",
+    "max_width",
+    "min_height",
+    "max_height",
+    "automation_id",
+];
+
 fn is_element_constraint(name: &str) -> bool {
-    matches!(
-        name,
-        "min_width" | "max_width" | "min_height" | "max_height" | "automation_id"
-    )
+    ELEMENT_CONSTRAINTS.contains(&name)
 }
+
+// Widgets that define their own `Length`-typed builder methods with the same names as Element
+// constraints. `ContextMenu::{min_width, max_width}` take `u16` popup widths, so `rsx!` leaves
+// them as `Element` `Length` constraints for backwards compatibility.
+// Keep this table in sync with `api.json` (guarded by `scripts/check-widget-api-parity.py`).
+const WIDGET_OWNED_CONSTRAINTS: &[(&str, &str)] = &[
+    ("Modal", "max_height"),
+    ("Popover", "max_width"),
+    ("SearchPalette", "max_height"),
+    ("SearchPalette", "max_width"),
+    ("Toast", "max_width"),
+    ("Toast", "min_width"),
+    ("Tooltip", "max_width"),
+];
+
+fn is_widget_owned_constraint(ty: &str, name: &str) -> bool {
+    WIDGET_OWNED_CONSTRAINTS.contains(&(ty, name))
+}
+
+// Non-Element companion builders whose `key:` property calls their own `.key(...)` method.
+const KEY_OWNED_TYPES: &[&str] = &["ListItem", "TreeNode"];
+
+// Indexed Element widgets whose `new(child)` takes a child that rsx! supplies via a child block
+//erty.
+const DEFAULT_CONSTRUCTED_WIDGETS: &[&str] = &["Animated"];
 
 const CONSTRUCTOR_KEYS: &[(&str, &str)] = &[
     ("AccordionItem", "title"),
@@ -215,8 +251,10 @@ const CONSTRUCTOR_KEYS: &[(&str, &str)] = &[
     ("Field", "label"),
     ("FileTree", "root"),
     ("Flowchart", "direction"),
+    ("GraphNode", "label"),
     ("Heatmap", "data"),
     ("HexArea", "bytes"),
+    ("Hyperlink", "label"),
     ("Image", "src"),
     ("Input", "value"),
     ("ListItem", "label"),
@@ -236,13 +274,17 @@ const CONSTRUCTOR_KEYS: &[(&str, &str)] = &[
     ("Toast", "content"),
     ("Tooltip", "content"),
     ("Tree", "root"),
+    ("TreeNode", "item"),
 ];
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
+    use quote::quote;
+
     use super::CONSTRUCTOR_KEYS;
+    use crate::rsx_ast::RsxInput;
 
     #[test]
     fn documented_constructor_keys_match_expansion() {
@@ -260,5 +302,34 @@ mod tests {
         let implemented = CONSTRUCTOR_KEYS.iter().copied().collect();
         assert_eq!(documented, implemented);
         assert_eq!(documented.len(), CONSTRUCTOR_KEYS.len());
+    }
+
+    #[test]
+    fn leaf_known_nodes_in_prop_values_expand_as_nodes_while_structs_stay_expressions() {
+        let lipan = quote!(::tui_lipan);
+        let expand = |src: &str| {
+            syn::parse_str::<RsxInput>(src)
+                .unwrap()
+                .expand(&lipan)
+                .to_string()
+                .split_whitespace()
+                .collect::<String>()
+        };
+
+        let tree_expanded = expand(r#"Tree { root: TreeNode { item: "Root", key: "root" } }"#);
+        assert!(tree_expanded.contains(r#"TreeNode::new("Root")"#));
+        assert!(tree_expanded.contains(r#".key("root")"#));
+
+        let graph_expanded = expand(r#"Graph { root: GraphNode { label: "Leaf" } }"#);
+        assert!(graph_expanded.contains(r#"GraphNode::new("Leaf")"#));
+
+        let frame_expanded =
+            expand(r#"Frame { padding: Padding { left: 1, right: 1, top: 0, bottom: 0 } }"#);
+        assert!(frame_expanded.contains("Padding{left:1,right:1,top:0,bottom:0}"));
+        assert!(!frame_expanded.contains("Padding::new"));
+
+        let enum_expanded = expand(r#"VStack { custom: model::Text { content: "x" } }"#);
+        assert!(enum_expanded.contains(r#"model::Text{content:"x"}"#));
+        assert!(!enum_expanded.contains("model::Text::new"));
     }
 }

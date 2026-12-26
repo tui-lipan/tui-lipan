@@ -52,6 +52,7 @@ controlled overlay closed.
 | `focus_style` | `Style` | Dialog frame style while the modal or a descendant holds focus |
 | `extend_focus_style` | `Style` | Extend the themed dialog frame focus style |
 | `inherit_focus_style` | — | Restore the themed dialog frame focus style |
+| `focus_style_slot` | `StyleSlot` | Set the dialog frame focus style slot directly (`Replace` / `Extend` / `Inherit`) |
 | `border_style` | `BorderStyle` | Dialog border |
 | `padding` | `impl Into<Padding>` | Dialog inner padding |
 | `title_style` | `Style` | Title style |
@@ -1184,8 +1185,8 @@ The last call to `entries` or `items` chooses the mode.
 | `clamp` | `bool` | `true` | Keep within screen bounds |
 | `auto_flip` | `bool` | `true` | Flip placement when out of bounds |
 | `width` | `Length` | `Px(20)` (flat) / auto (entries) | Menu width |
-| `min_width` | `u16` | `16` | Minimum auto-sized menu width for `entries` |
-| `max_width` | `u16` | `48` | Maximum auto-sized menu width for `entries` |
+| `min_width` | `u16` | `16` | Minimum auto-sized menu width for `entries` (builder / `ui!` only; in `rsx!`, `min_width` sets the outer `Element`'s `Length` constraint) |
+| `max_width` | `u16` | `48` | Maximum auto-sized menu width for `entries` (builder / `ui!` only; in `rsx!`, `max_width` sets the outer `Element`'s `Length` constraint) |
 | `height` | `Length` | `Auto` | Menu height |
 | `border` | `bool` | `true` | Show border |
 | `border_style` | `BorderStyle` | `Plain` | Border style |
@@ -1210,7 +1211,7 @@ The last call to `entries` or `items` chooses the mode.
 | `separator_style` | `Style` | theme border | Horizontal separator rule style |
 | `header_style` | `Style` | theme muted | Section header style |
 | `detail_style` | `Style` | theme muted | Right-aligned detail text style |
-| `active_detail_style` / `extend_active_detail_style` / `active_detail_style_slot` | `Style` / `Style` / `StyleSlot` | inherits `detail_style` | Detail and submenu indicator style on the highlighted entry |
+| `active_detail_style` / `extend_active_detail_style` / `inherit_active_detail_style` / `active_detail_style_slot` | `Style` / `Style` / `()` / `StyleSlot` | inherits `detail_style` | Detail and submenu indicator style on the highlighted entry |
 | `detail_gap` | `u16` | `2` | Minimum blank columns before detail or submenu chevron |
 | `disabled_style` | `Style` | theme muted | Disabled entry style |
 | `destructive_style` | `Style` | theme error | Destructive entry style |
