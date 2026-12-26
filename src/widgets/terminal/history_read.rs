@@ -129,6 +129,11 @@ pub struct AltScreenHistoryReader {
     ticks: u16,
     /// Ticks in the upward scroll whose page is awaited.
     sent_ticks: u16,
+    /// When that scroll was sent.
+    up_at: Instant,
+    /// Set while that scroll repeats one whose answer the downward tick may have undone: when the
+    /// first of the two was sent.
+    unanswered_since: Option<Instant>,
     /// Upward ticks sent while harvesting and not yet sent back down.
     up_ticks: u32,
     complete: bool,
@@ -189,6 +194,8 @@ impl AltScreenHistoryReader {
             band_top: None,
             ticks: 1,
             sent_ticks: 0,
+            up_at: now,
+            unanswered_since: None,
             up_ticks: 0,
             complete: true,
             error: None,
@@ -330,7 +337,7 @@ impl AltScreenHistoryReader {
 
     fn action_settled(&self, now: Instant) -> bool {
         let allowed = match self.phase {
-            Phase::Harvest if self.pages == 0 => MAX_RESPONSE,
+            Phase::Harvest if self.pages == 0 || self.unanswered_since.is_some() => MAX_RESPONSE,
             Phase::ConfirmTop => MAX_RESPONSE,
             _ => (self.slowest * 3).clamp(RESPONSE, MAX_RESPONSE),
         };
@@ -345,6 +352,12 @@ impl AltScreenHistoryReader {
             if self.pages == 0 {
                 return self.restore(HistoryReadError::Unavailable, now);
             }
+            if let Some(since) = self.unanswered_since {
+                self.complete = false;
+                // Silence is not travel: it must not extend the time allowed for coming back.
+                self.started += now.saturating_duration_since(since);
+                return self.start_restore(now);
+            }
             self.up_ticks = self.up_ticks.saturating_sub(1);
             return self.scroll(Phase::ConfirmTop, false, 1, now);
         }
@@ -353,16 +366,23 @@ impl AltScreenHistoryReader {
 
     /// The transcript stopped moving. Above the bottom a downward tick always moves it, and is
     /// answered after any scroll still in flight, so the answer shows whether the top was read.
+    ///
+    /// An unmoved page proves nothing: a late scroll that revealed exactly one tick is undone by
+    /// the downward one. Scrolling up once more tells that from an application that is silent.
     fn confirm_top(&mut self, now: Instant) -> HistoryReadStep {
-        if !self.changed || self.observed_rows == self.page {
-            if !self.action_settled(now) {
+        if self.observed_rows == self.page {
+            if !self.changed && !self.action_settled(now) {
                 return HistoryReadStep::Wait;
             }
-            self.complete = false;
-            return self.start_restore(now);
+            self.unanswered_since = Some(self.up_at);
+            return self.scroll_up(now);
         }
         if align(&self.page, &self.observed_rows, self.band_top).is_some() {
-            // Older rows appeared: the unanswered scroll was only late.
+            // Older rows appeared: the unanswered scroll was only late. Its answer took since that
+            // scroll, not since the downward one, or the next late answer is given up on too.
+            self.slowest = self
+                .slowest
+                .max(self.answered_at.saturating_duration_since(self.up_at));
             return self.merge_page(now);
         }
         self.start_restore(now)
@@ -387,6 +407,7 @@ impl AltScreenHistoryReader {
             self.content.push_front(row.clone());
         }
         self.band_top = Some(alignment.top);
+        self.unanswered_since = None;
         self.pages += 1;
         if self.pages >= MAX_PAGES
             || self
@@ -474,6 +495,7 @@ impl AltScreenHistoryReader {
 
     fn scroll_up(&mut self, now: Instant) -> HistoryReadStep {
         self.sent_ticks = self.ticks;
+        self.up_at = now;
         self.up_ticks = self.up_ticks.saturating_add(u32::from(self.ticks));
         self.scroll(Phase::Harvest, true, self.ticks, now)
     }
@@ -1143,6 +1165,76 @@ mod tests {
                 assert_eq!(read.text, transcript(&app), "{millis} ms");
             }
         }
+    }
+
+    /// Drive an application that falls behind whenever it was idle, then handles everything it was
+    /// sent meanwhile before it draws once.
+    fn drive_batched(app: &mut App, delay: Duration) -> Result<HistoryRead, HistoryReadError> {
+        let mut now = Instant::now();
+        let mut reader = AltScreenHistoryReader::new(app.frame(), now).unwrap();
+        let mut queued = Vec::new();
+        let mut answer_at = now;
+        for _ in 0..4000 {
+            now += Duration::from_millis(20);
+            if now >= answer_at {
+                for (up, ticks) in queued.drain(..) {
+                    app.wheel(up, ticks);
+                }
+            }
+            let (up, ticks) = match reader.observe(app.frame(), now) {
+                HistoryReadStep::Wait => continue,
+                HistoryReadStep::ScrollUp(ticks) => (true, ticks),
+                HistoryReadStep::ScrollDown(ticks) => (false, ticks),
+                HistoryReadStep::Finished(result) => {
+                    for (up, ticks) in queued.drain(..) {
+                        app.wheel(up, ticks);
+                    }
+                    return result;
+                }
+            };
+            if queued.is_empty() {
+                answer_at = now + delay;
+            }
+            queued.push((up, ticks));
+        }
+        panic!("reader did not terminate")
+    }
+
+    #[test]
+    fn a_late_scroll_undone_by_the_top_check_is_not_taken_for_silence() {
+        // Every distance to the top, so that some read is one tick short of it when the
+        // application falls behind and the check scrolls back exactly what the answer moved.
+        for lines in 10..24 {
+            for millis in [40, 620, 700, 800, 1000] {
+                let mut app = App::new(lines, 1);
+                let read = drive_batched(&mut app, Duration::from_millis(millis))
+                    .unwrap_or_else(|error| panic!("{lines} lines, {millis} ms: {error}"));
+                assert_eq!(app.offset, 0, "{lines} lines, {millis} ms");
+                assert!(read.complete, "{lines} lines, {millis} ms: {}", read.text);
+                assert_eq!(read.text, transcript(&app), "{lines} lines, {millis} ms");
+            }
+        }
+    }
+
+    #[test]
+    fn an_application_that_never_scrolls_back_is_released_in_bounded_time() {
+        let mut app = App::new(20, 1);
+        app.down_cap = 0;
+        let start = Instant::now();
+        let mut now = start;
+        let mut reader = AltScreenHistoryReader::new(app.frame(), now).unwrap();
+        let result = loop {
+            now += Duration::from_millis(20);
+            match reader.observe(app.frame(), now) {
+                HistoryReadStep::Wait => {}
+                HistoryReadStep::ScrollUp(ticks) => app.wheel(true, ticks),
+                HistoryReadStep::ScrollDown(ticks) => app.wheel(false, ticks),
+                HistoryReadStep::Finished(result) => break result,
+            }
+        };
+        assert_eq!(result, Err(HistoryReadError::RestoreUnproven));
+        // The owner holds back input throughout, so waiting out the silence must not count twice.
+        assert!(now - start < Duration::from_secs(11), "{:?}", now - start);
     }
 
     #[test]
