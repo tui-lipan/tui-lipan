@@ -2871,38 +2871,35 @@ impl List {
         let action = scroll_action_from_key(key, scroll_keys)?;
         Self::selection_for_action(selected, items, action, wrap)
     }
-}
-
-impl From<List> for Element {
-    fn from(mut value: List) -> Self {
-        if (value.items.facts().ids && !value.ids_checked) || value.identity.by_id.is_some() {
-            let ids = super::choice::IdIndex::new(
-                "List",
-                value.items.iter().map(|item| item.id.as_ref()),
-            );
-            if value.identity.by_id.is_some() {
-                value.selected = value.identity.resolve(&ids, value.selected);
-                value.exact_selection = true;
-                if value.items.iter().any(|item| {
+    /// Resolve ID-controlled selection, disable ambiguous or unidentified rows under ID control,
+    /// and wire `on_select_id` / `on_activate_id` onto the underlying list callbacks.
+    fn prepare_for_element(&mut self) {
+        if (self.items.facts().ids && !self.ids_checked) || self.identity.by_id.is_some() {
+            let ids =
+                super::choice::IdIndex::new("List", self.items.iter().map(|item| item.id.as_ref()));
+            if self.identity.by_id.is_some() {
+                self.selected = self.identity.resolve(&ids, self.selected);
+                self.exact_selection = true;
+                if self.items.iter().any(|item| {
                     item.is_selectable() && item.id.as_ref().and_then(|id| ids.get(id)).is_none()
                 }) {
-                    for index in 0..value.items.len() {
-                        let item = &value.items[index];
+                    for index in 0..self.items.len() {
+                        let item = &self.items[index];
                         if item.is_selectable()
                             && item.id.as_ref().and_then(|id| ids.get(id)).is_none()
                         {
-                            value.items.get_mut(index).disabled = true;
+                            self.items.get_mut(index).disabled = true;
                         }
                     }
                 }
             }
         }
         for (callback, identity) in [
-            (&mut value.on_select, value.on_select_id.take()),
-            (&mut value.on_activate, value.on_activate_id.take()),
+            (&mut self.on_select, self.on_select_id.take()),
+            (&mut self.on_activate, self.on_activate_id.take()),
         ] {
             if let Some(identity) = identity {
-                let items = value.items.clone();
+                let items = self.items.clone();
                 let legacy = callback.take();
                 *callback = Some(Callback::new(move |event: ListEvent| {
                     if let Some(cb) = &legacy {
@@ -2917,6 +2914,12 @@ impl From<List> for Element {
                 }));
             }
         }
+    }
+}
+
+impl From<List> for Element {
+    fn from(mut value: List) -> Self {
+        value.prepare_for_element();
         if value.items.facts().content && value.items.iter().any(|item| item.content.is_some()) {
             return composed::ComposedListProps::new(value).into_element();
         }
@@ -3368,7 +3371,9 @@ impl List {
     /// The callback draws the row body, including decorations, in the space
     /// reserved by the source item. Use a single line for ordinary text items.
     pub fn render_rows(self, render: impl Fn(ListRowView<'_>) -> Element + 'static) -> Element {
-        let mut props = composed::ComposedListProps::new(self);
+        let mut list = self;
+        list.prepare_for_element();
+        let mut props = composed::ComposedListProps::new(list);
         props.render = Some(composed::RowRenderer::new(render));
         props.into_element()
     }
