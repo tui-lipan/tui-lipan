@@ -25,6 +25,11 @@
   Fix the Rust source or [the generator](../../scripts/generate-widget-api.py) and
   run it with `--write`. Keep the [JSON format](../../docs/design/developer-tools.md#json-format)
   compatible within its `version`.
+- `lipan lsp` ([server](src/lsp/mod.rs)) must work on unfinished code, offline and without
+  reading the project. Its [scanner](src/lsp/scan.rs) follows the entry rules in
+  [rsx_ast.rs](../tui-lipan-macro/src/rsx_ast.rs), and its [catalog](src/lsp/catalog.rs) the
+  constructor keys and element properties in [rsx_expand.rs](../tui-lipan-macro/src/rsx_expand.rs).
+  Update them together. Only protocol messages may go to stdout.
 
 Run `cargo test -p lipan-cli` for destination safety, playground interactions
 and the [starter](src/starter.rs) against the workspace framework.

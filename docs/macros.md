@@ -6,7 +6,7 @@ for standard Rust builder syntax and rust-analyzer autocomplete.
 | Macro | Syntax style | Autocomplete | Formatter support | Use |
 |-------|-------------|-------------|-------------------|-------------|
 | **`ui!`** | Builder chains with `=> { children }` | **Full** (standard Rust) | `ui-fmt` for macro body; `rustfmt` preserves body and formats surrounding Rust | Recommended |
-| `rsx!` | Struct-literal DSL (`Widget { prop: val }`) | No (custom DSL) | `rsx-fmt` for macro body; `rustfmt` for surrounding Rust | Optional builder syntax sugar |
+| `rsx!` | Struct-literal DSL (`Widget { prop: val }`) | Widgets and properties with [`lipan lsp`](lsp.md) | `rsx-fmt` for macro body; `rustfmt` for surrounding Rust | Optional builder syntax sugar |
 
 ---
 
@@ -143,8 +143,8 @@ fn view(&self, ctx: &Context<Self>) -> Element {
 `rsx!` is optional syntax sugar for the builder API. It uses struct-literal-like syntax for defining widgets, properties, and children. The builder API and `rsx!` are fully interchangeable.
 
 > **Note:** rust-analyzer cannot autocomplete property names or widget names
-> inside `rsx!` because it uses a custom DSL. If autocomplete matters, use
-> `ui!` instead.
+> inside `rsx!` because it uses a custom DSL. Add [`lipan lsp`](lsp.md) to your
+> editor for those, or use `ui!`.
 
 ### Basic Syntax
 

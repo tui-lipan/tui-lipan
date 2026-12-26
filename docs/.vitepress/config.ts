@@ -168,6 +168,7 @@ export default defineConfig({
           { text: "Semantic Diffs", link: "/semantic-diff" },
           { text: "Interactive Debugger", link: "/debugger" },
           { text: "UI Macros", link: "/macros" },
+          { text: "Editor Completion", link: "/lsp" },
           { text: "Events & Callbacks", link: "/events" },
           { text: "Focus System", link: "/focus" },
           { text: "Keybindings", link: "/keybindings" },

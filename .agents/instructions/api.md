@@ -25,7 +25,7 @@ The prelude includes widget entry points and common companions. See
 | Text editing or clipboard | `docs/text-editing.md`, `docs/clipboard.md` |
 | Focus, key bubbling, shortcuts or chords | `docs/focus.md`, `docs/keybindings.md` |
 | Styles, colors, theme or lengths | `docs/styling.md` |
-| Macros or constructor keys | `docs/macros.md` and `tests/suites/contracts/rsx_constructors.rs` |
+| Macros or constructor keys | `docs/macros.md`, `tests/suites/contracts/rsx_constructors.rs` and `crates/lipan-cli/src/lsp/` |
 | Inline mode or external programs | `docs/inline-mode.md`, `docs/external-programs.md` |
 | Hosts, web or runtime design | `docs/hosting.md`, `docs/web-backend.md`, `docs/DESIGN.md` |
 | Snapshots, control channel or automation | `docs/testing.md`, `docs/automation.md` |

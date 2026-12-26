@@ -18,6 +18,7 @@ lipan run
 | `lipan playground` | Search all renderable widgets, edit properties, try themes and terminal sizes, and copy Rust builder code with any required Cargo feature named in a comment. Press `f` to search widgets, `t` for themes, `c` to copy, `g` for the active widget's docs, or `/` to search the bundled widget reference offline. |
 | `lipan widgets [--json]` | List widgets from the bundled catalog without opening a terminal UI. |
 | `lipan describe TextArea [--json]` | Look up one widget, its builder options, callbacks and examples offline. |
+| `lipan lsp` | Complete and explain widgets and properties inside `rsx!` in your editor. [Set it up](https://docs.tui-lipan.dev/lsp) next to rust-analyzer. |
 | `lipan doctor` | Report the Rust tools, terminal streams and color settings. |
 | `lipan check`, `lipan run` | Invoke Cargo in the current directory. Use them only in projects you trust. |
 | `lipan diagnose [--sweep 40..120:10x24] [--json]` | Check a trusted app for layout, focus and automation problems on Unix. |

@@ -3,6 +3,7 @@ mod debug;
 mod dev;
 mod diagnose;
 mod guide;
+mod lsp;
 mod playground;
 mod semantic_diff;
 #[cfg(test)]
@@ -28,6 +29,7 @@ lipan diff BEFORE AFTER  Compare two semantic JSON snapshots
 lipan playground         Explore widget builders interactively
 lipan widgets [--json]   List every widget (offline)
 lipan describe <widget>  Show a widget's properties, callbacks and examples
+lipan lsp                Serve rsx! completion and hover to an editor
 lipan doctor             Report Rust tools and terminal capabilities
 lipan check              Check the current package with Cargo
 lipan run                Run the current package with Cargo";
@@ -47,6 +49,7 @@ fn main() -> ExitCode {
         [cmd, rest @ ..] if cmd == "widgets" || cmd == "describe" => {
             return widgets::run(cmd == "describe", rest);
         }
+        [cmd, rest @ ..] if cmd == "lsp" => return lsp::run(rest),
         [cmd] if cmd == "doctor" => doctor(),
         [cmd] if cmd == "check" || cmd == "run" => {
             Command::new("cargo").arg(cmd).status().and_then(|status| {
