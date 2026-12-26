@@ -188,6 +188,17 @@ fn catalog_offers_what_the_macro_accepts() {
         children.map(|(name, _)| name).collect()
     };
     assert_eq!(children("List"), ["ListItem"]);
+    assert_eq!(children("Graph"), ["GraphNode"]);
+    assert_eq!(children("GraphNode"), ["GraphNode"]);
+    assert_eq!(children("TreeNode"), ["TreeNode"]);
+    assert!(children("Animated").contains(&"Button"));
+    assert!(
+        catalog
+            .node("TreeNode")
+            .unwrap()
+            .properties
+            .contains_key("key")
+    );
     assert!(children("Text").is_empty());
     assert!(children("AccordionItem").contains(&"Text"));
     assert!(!children("VStack").contains(&"ListItem"));

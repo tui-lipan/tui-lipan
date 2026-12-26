@@ -22,8 +22,10 @@ const CONSTRUCTOR_KEYS: &[(&str, &str)] = &[
     ("Field", "label"),
     ("FileTree", "root"),
     ("Flowchart", "direction"),
+    ("GraphNode", "label"),
     ("Heatmap", "data"),
     ("HexArea", "bytes"),
+    ("Hyperlink", "label"),
     ("Image", "src"),
     ("Input", "value"),
     ("ListItem", "label"),
@@ -43,14 +45,18 @@ const CONSTRUCTOR_KEYS: &[(&str, &str)] = &[
     ("Toast", "content"),
     ("Tooltip", "content"),
     ("Tree", "root"),
+    ("TreeNode", "item"),
 ];
 
-/// Items that are not elements, and the one widget that takes each.
+/// Non-element children and the parents that accept them.
 const ITEMS: &[(&str, &str)] = &[
     ("AccordionItem", "Accordion"),
     ("DraggableTab", "DraggableTabBar"),
+    ("GraphNode", "Graph"),
+    ("GraphNode", "GraphNode"),
     ("ListItem", "List"),
     ("Tab", "Tabs"),
+    ("TreeNode", "TreeNode"),
 ];
 
 /// Element methods that `rsx!` applies after the widget's own builders.
@@ -138,7 +144,8 @@ impl Node {
         let key = CONSTRUCTOR_KEYS
             .iter()
             .find_map(|(widget, key)| (*widget == name).then_some(*key));
-        if key.is_none() && !signature.contains("new()") {
+        // rsx! supplies a temporary child for Animated until the child block runs.
+        if key.is_none() && name != "Animated" && !signature.contains("new()") {
             return None;
         }
         let element = api["element"] == true;
@@ -185,9 +192,14 @@ impl Node {
             insert("precision", method, Role::Builder);
         }
         if element {
-            for name in ELEMENT_PROPERTIES {
-                if let Some(method) = named(element_methods, name) {
-                    insert(name, method, Role::Element);
+            for prop in ELEMENT_PROPERTIES {
+                // Popup dimensions with matching Length setters go to the
+                // widget. ContextMenu has u16 setters, so it uses Element.
+                if name != "ContextMenu" && named(&api["properties"], prop).is_some() {
+                    continue;
+                }
+                if let Some(method) = named(element_methods, prop) {
+                    insert(prop, method, Role::Element);
                 }
             }
         }
