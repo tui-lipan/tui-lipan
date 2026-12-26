@@ -378,9 +378,7 @@ Structured data with rows, columns, and optional scrollbar.
 | `sort` | `impl Into<Option<TableSort>>` | Mark the sorted header |
 | `pinned_columns` | `usize` | Number of leading columns to keep in view |
 | `cursor_column` | `impl Into<ItemId>` | Reveal and highlight the selected row's current cell |
-| `cursor_style` | `Style` | Replace the current cell overlay, default underline |
-| `extend_cursor_style` | `Style` | Patch the underline overlay on top of row selection |
-| `inherit_cursor_style` | no arguments | Restore the underline overlay |
+| `cursor_style` / `extend_cursor_style` / `inherit_cursor_style` / `cursor_style_slot` | `Style` / `Style` / `()` / `StyleSlot` | Replace, extend, inherit, or directly set the current cell overlay (default underline) |
 | `on_select_id` / `on_activate_id` | `Callback<TableRowEvent>` | Row position and identity |
 | `on_cell_select` / `on_cell_activate` | `Callback<TableCellEvent>` | Cursor movement or activation |
 | `on_header_activate` | `Callback<TableHeaderEvent>` | Header click or Ctrl+Enter |
@@ -395,7 +393,9 @@ Structured data with rows, columns, and optional scrollbar.
 | `scroll_indicator_style` | `Style` | Indicator style |
 | `selection_symbol` | `Option<String>` | Selected row prefix |
 | `selection_style` | `Style` | Selected row style |
-| `extend_selection_style` / `inherit_selection_style` | `Style` / `()` | Extend or inherit the selection theme role instead of replacing it |
+| `extend_selection_style` / `inherit_selection_style` / `selection_style_slot` | `Style` / `()` / `StyleSlot` | Extend, inherit, or directly set the selection style slot |
+| `hover_style` / `extend_hover_style` / `inherit_hover_style` / `hover_style_slot` | `Style` / `Style` / `()` / `StyleSlot` | Replace, extend, inherit, or directly set the table hover style slot |
+| `item_hover_style` / `extend_item_hover_style` / `inherit_item_hover_style` / `item_hover_style_slot` | `Style` / `Style` / `()` / `StyleSlot` | Replace, extend, inherit, or directly set the per-row hover style slot |
 | `header_style` | `Style` | Header row style |
 | `row_style` | `Style` | Default row style |
 | `alternating_row_style` | `Style` | Style applied to odd rows for zebra striping |
@@ -1235,7 +1235,7 @@ snapshot, mode change or broader query starts a fresh search.
 | `entries_arc` | `Arc<[LogEntry]>` | Shared replacement slice |
 | `buffer` | `&LogBuffer` | Shared entries with stream identity for incremental updates |
 | `filter` | `impl Into<Arc<str>>` | Search query, empty by default |
-| `match_style` / `extend_match_style` / `inherit_match_style` | `Style` / `Style` / `()` | Replace, extend or inherit effective selection styling for search hits |
+| `match_style` / `extend_match_style` / `inherit_match_style` / `match_style_slot` | `Style` / `Style` / `()` / `StyleSlot` | Replace, extend, inherit, or directly set the style slot for search hits |
 | `filter_mode` | `LogFilterMode` | `Fuzzy`, `Substring`, `Exact` |
 | `case_sensitive` | `bool` | Case-sensitive filtering |
 | `auto_follow` | `bool` | Auto-scroll to newest entry |

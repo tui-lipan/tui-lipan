@@ -172,6 +172,12 @@ impl LogView {
         self
     }
 
+    /// Set the search match style slot directly.
+    pub fn match_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.props.match_style = slot;
+        self
+    }
+
     /// Replace source entries.
     pub fn entries<I>(self, entries: I) -> Self
     where

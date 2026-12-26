@@ -594,6 +594,7 @@
     {"name": "hover_style", "description": "Set style applied while hovered as an underlay block.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::default()"},
     {"name": "extend_hover_style", "description": "Extend the active theme's hover style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::default()"},
     {"name": "inherit_hover_style", "description": "Inherit hover style from the active theme.", "parameters": []},
+    {"name": "hover_style_slot", "description": "Set the hover style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::default()"},
     {"name": "hover_effect", "description": "Add a visual effect applied while hovered (post-processing, affects text fg/bg).", "parameters": [{"name": "effect", "type": "VisualEffect"}]},
     {"name": "disabled", "description": "Disable/enable click, move, and hover behavior.", "parameters": [{"name": "disabled", "type": "bool"}]}
    ],
@@ -621,7 +622,7 @@
     {"name": "window_manager", "path": "examples/window_manager.rs"},
     {"name": "ascii_canvas_ghost", "path": "examples/ascii_canvas_ghost.rs"}
    ],
-   "types": ["Element", "KeyMods", "CellMask", "Style", "VisualEffect", "Callback", "MouseMoveEvent", "MouseDragEvent", "MouseRegionEvent"]
+   "types": ["Element", "KeyMods", "CellMask", "Style", "StyleSlot", "VisualEffect", "Callback", "MouseMoveEvent", "MouseDragEvent", "MouseRegionEvent"]
   },
   "Splitter": {
    "source": "src/widgets/splitter/mod.rs",
@@ -1416,22 +1417,22 @@
    "source": "src/widgets/gantt_diagram/mod.rs",
    "element": true,
    "constructors": [
-    {"name": "new", "signature": "pub fn new() -> Self", "description": ""}
+    {"name": "new", "signature": "pub fn new() -> Self", "description": "Create an empty Gantt diagram."}
    ],
    "properties": [
-    {"name": "spec", "description": "", "parameters": [{"name": "spec", "type": "GanttSpec"}], "default": "GanttSpec::default()"},
-    {"name": "title", "description": "", "parameters": [{"name": "title", "type": "impl Into<Arc<str>>"}], "default": "None"},
-    {"name": "section", "description": "", "parameters": [{"name": "section", "type": "GanttSection"}]},
-    {"name": "theme", "description": "", "parameters": [{"name": "theme", "type": "GanttDiagramTheme"}], "default": "GanttDiagramTheme::default()"},
-    {"name": "style", "description": "", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
-    {"name": "title_style", "description": "", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
-    {"name": "axis_style", "description": "", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
-    {"name": "section_style", "description": "", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
-    {"name": "task_style", "description": "", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
-    {"name": "padding", "description": "", "parameters": [{"name": "padding", "type": "impl Into<Padding>"}], "default": "Padding::default()"},
-    {"name": "width", "description": "", "parameters": [{"name": "width", "type": "impl Into<Length>"}], "default": "Length::Auto"},
-    {"name": "height", "description": "", "parameters": [{"name": "height", "type": "impl Into<Length>"}], "default": "Length::Auto"},
-    {"name": "max_timeline_width", "description": "", "parameters": [{"name": "width", "type": "u16"}], "default": "80"}
+    {"name": "spec", "description": "Replace the diagram specification.", "parameters": [{"name": "spec", "type": "GanttSpec"}], "default": "GanttSpec::default()"},
+    {"name": "title", "description": "Set the diagram title.", "parameters": [{"name": "title", "type": "impl Into<Arc<str>>"}], "default": "None"},
+    {"name": "section", "description": "Append a task section to the schedule.", "parameters": [{"name": "section", "type": "GanttSection"}]},
+    {"name": "theme", "description": "Set the diagram color theme.", "parameters": [{"name": "theme", "type": "GanttDiagramTheme"}], "default": "GanttDiagramTheme::default()"},
+    {"name": "style", "description": "Set the base container style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
+    {"name": "title_style", "description": "Override the diagram title style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
+    {"name": "axis_style", "description": "Override the timeline axis style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
+    {"name": "section_style", "description": "Override the section heading style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
+    {"name": "task_style", "description": "Override the default task bar style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
+    {"name": "padding", "description": "Set outer padding around the diagram.", "parameters": [{"name": "padding", "type": "impl Into<Padding>"}], "default": "Padding::default()"},
+    {"name": "width", "description": "Set widget width.", "parameters": [{"name": "width", "type": "impl Into<Length>"}], "default": "Length::Auto"},
+    {"name": "height", "description": "Set widget height.", "parameters": [{"name": "height", "type": "impl Into<Length>"}], "default": "Length::Auto"},
+    {"name": "max_timeline_width", "description": "Cap the rendered timeline column width.", "parameters": [{"name": "width", "type": "u16"}], "default": "80"}
    ],
    "callbacks": [],
    "methods": [
@@ -1815,6 +1816,7 @@
     {"name": "selection_style_slot", "description": "Set selection style slot directly for composite forwarding.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "show_selection_when_unfocused", "description": "Show the active selection range while the text area is unfocused.", "parameters": [{"name": "show", "type": "bool"}], "default": "true"},
     {"name": "unfocused_selection_style", "description": "Set selection highlight style while unfocused.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
+    {"name": "extend_unfocused_selection_style", "description": "Extend the themed unfocused selection style with the given style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_unfocused_selection_style", "description": "Inherit unfocused selection style from the active theme.", "parameters": []},
     {"name": "unfocused_selection_style_slot", "description": "Set unfocused selection style slot directly for composite forwarding.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "placeholder_style", "description": "Set placeholder style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
@@ -2736,14 +2738,17 @@
     {"name": "hover_style", "description": "Set style when table is hovered.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_hover_style", "description": "Extend the active theme's hover style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_hover_style", "description": "Inherit hover style from the active theme.", "parameters": []},
+    {"name": "hover_style_slot", "description": "Set the hover style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "item_hover_style", "description": "Set style for hovered rows.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_item_hover_style", "description": "Extend the active theme's item hover style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_item_hover_style", "description": "Inherit item hover style from the active theme.", "parameters": []},
+    {"name": "item_hover_style_slot", "description": "Set the item hover style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "alternating_row_style", "description": "Set alternating style for odd data rows.", "parameters": [{"name": "style", "type": "Style"}], "default": "None"},
     {"name": "row_style_full_width", "description": "Set whether row-level styles span the full content width.", "parameters": [{"name": "full_width", "type": "bool"}], "default": "false"},
     {"name": "selection_style", "description": "Set highlight style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_selection_style", "description": "Extend the active theme's selection style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_selection_style", "description": "Inherit selection style from the active theme.", "parameters": []},
+    {"name": "selection_style_slot", "description": "Set the selection style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "selection_symbol", "description": "Set highlight symbol.", "parameters": [{"name": "symbol", "type": "Option<impl Into<Arc<str>>>"}], "default": "None"},
     {"name": "selection_symbol_style", "description": "Set style for the highlight symbol.", "parameters": [{"name": "style", "type": "Style"}], "default": "None"},
     {"name": "unselected_symbol", "description": "Set symbol for unselected rows.", "parameters": [{"name": "symbol", "type": "Option<impl Into<Arc<str>>>"}], "default": "None"},
@@ -2777,7 +2782,8 @@
     {"name": "cursor_column", "description": "Enable cell navigation and reveal the named column. The selected row supplies the other axis.", "parameters": [{"name": "column", "type": "impl Into<ItemId>"}], "default": "None"},
     {"name": "cursor_style", "description": "Replace the current cell's underline overlay. Row selection still applies.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::default()"},
     {"name": "extend_cursor_style", "description": "Add to the current cell's underline overlay.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::default()"},
-    {"name": "inherit_cursor_style", "description": "Restore the default underline over the selected row.", "parameters": []}
+    {"name": "inherit_cursor_style", "description": "Restore the default underline over the selected row.", "parameters": []},
+    {"name": "cursor_style_slot", "description": "Set the cursor cell style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::default()"}
    ],
    "callbacks": [
     {"name": "on_load", "description": "Fetch rows for a `TablePages` cache. Answer every request with `TablePages::insert` or `TablePages::fail`.", "parameters": [{"name": "cb", "type": "Callback<TablePageRequest>"}], "default": "None", "payload": "TablePageRequest"},
@@ -2804,7 +2810,7 @@
     {"name": "table_pages", "path": "examples/table_pages.rs"},
     {"name": "gradient_widgets", "path": "examples/gradient_widgets.rs"}
    ],
-   "types": ["TableRow", "TablePages", "Style", "ColumnWidth", "BorderStyle", "Padding", "ScrollbarConfig", "ScrollKeymap", "Length", "TableColumn", "TableSort", "ItemId", "Callback", "TablePageRequest", "TableEvent", "MouseEvent", "KeyHandler", "KeyEvent", "TableHeaderEvent", "TableResizeEvent", "TableRowEvent", "TableCellEvent"]
+   "types": ["TableRow", "TablePages", "Style", "ColumnWidth", "StyleSlot", "BorderStyle", "Padding", "ScrollbarConfig", "ScrollKeymap", "Length", "TableColumn", "TableSort", "ItemId", "Callback", "TablePageRequest", "TableEvent", "MouseEvent", "KeyHandler", "KeyEvent", "TableHeaderEvent", "TableResizeEvent", "TableRowEvent", "TableCellEvent"]
   },
   "List": {
    "source": "src/widgets/list/mod.rs",
@@ -3176,6 +3182,7 @@
     {"name": "match_style", "description": "Override search hit highlighting independently of row selection.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_match_style", "description": "Patch search hit styling over the effective selection style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_match_style", "description": "Use the effective selection style for search hits.", "parameters": []},
+    {"name": "match_style_slot", "description": "Set the search match style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "entries", "description": "Replace source entries.", "parameters": [{"name": "entries", "type": "impl IntoIterator<Item = LogEntry>"}]},
     {"name": "entries_arc", "description": "Set source entries from a shared slice.", "parameters": [{"name": "entries", "type": "Arc<[LogEntry]>"}]},
     {"name": "entry", "description": "Add one entry.", "parameters": [{"name": "entry", "type": "LogEntry"}]},
@@ -3236,7 +3243,7 @@
     {"name": "log_viewer", "path": "examples/log_viewer.rs"},
     {"name": "on_call", "path": "examples/on_call.rs"}
    ],
-   "types": ["LogBuffer", "Style", "LogEntry", "StyleSlot", "BorderStyle", "Padding", "ScrollbarConfig", "Length", "Callback", "LogViewEvent", "MouseEvent"]
+   "types": ["LogBuffer", "Style", "StyleSlot", "LogEntry", "BorderStyle", "Padding", "ScrollbarConfig", "Length", "Callback", "LogViewEvent", "MouseEvent"]
   },
   "ProgressBar": {
    "source": "src/widgets/progress/mod.rs",
@@ -3513,6 +3520,7 @@
     {"name": "focus_style", "description": "Set the frame style used while the modal (or a descendant input) holds focus. Root-portal modals capture focus as soon as they open, so without this the frame falls back to the theme focus role, which overrides a deliberate `frame_style` border color. Set both to keep an intentional accent (e.g. an error border) visible on a focused dialog.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_focus_style", "description": "Extend the themed focus style for the modal frame.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_focus_style", "description": "Inherit the themed focus style for the modal frame.", "parameters": []},
+    {"name": "focus_style_slot", "description": "Set the modal frame focus style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "border", "description": "Enable or disable border decoration.", "parameters": [{"name": "border", "type": "bool"}], "default": "true"},
     {"name": "border_style", "description": "Set border style.", "parameters": [{"name": "border_style", "type": "BorderStyle"}], "default": "BorderStyle::Plain"},
     {"name": "padding", "description": "Set padding.", "parameters": [{"name": "padding", "type": "impl Into<Padding>"}], "default": "1.into()"},
@@ -3530,7 +3538,7 @@
     {"name": "modal_percent_repro", "path": "examples/modal_percent_repro.rs"},
     {"name": "figlet_editor", "path": "examples/figlet_editor.rs", "features": ["big-text"]}
    ],
-   "types": ["RichText", "Element", "VisibilityAnimation", "OverlayChrome", "Length", "OverlayScope", "Style", "Key", "BorderStyle", "Padding", "Align", "Callback"]
+   "types": ["RichText", "Element", "VisibilityAnimation", "OverlayChrome", "Length", "OverlayScope", "Style", "Key", "StyleSlot", "BorderStyle", "Padding", "Align", "Callback"]
   },
   "Toast": {
    "source": "src/widgets/toast/mod.rs",
@@ -3956,6 +3964,7 @@
     {"name": "detail_style", "description": "Style applied to right-aligned detail / shortcut text.", "parameters": [{"name": "style", "type": "Style"}], "default": "None"},
     {"name": "active_detail_style", "description": "Detail and submenu indicator style on the highlighted entry, so they stay readable on the selection fill. Inherits `detail_style` by default.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_active_detail_style", "description": "Patch the highlighted entry's detail style over `detail_style`.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
+    {"name": "inherit_active_detail_style", "description": "Inherit the highlighted entry's detail style from `detail_style`.", "parameters": []},
     {"name": "active_detail_style_slot", "description": "Set the highlighted entry's detail style slot.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "detail_gap", "description": "Minimum blank columns between a label and its right-aligned detail or submenu indicator.", "parameters": [{"name": "gap", "type": "u16"}], "default": "2"},
     {"name": "disabled_style", "description": "Style applied to disabled entries.", "parameters": [{"name": "style", "type": "Style"}], "default": "None"},
@@ -3998,15 +4007,19 @@
     {"name": "focus_style", "description": "Set style when the tabs widget is focused.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_focus_style", "description": "Extend the active theme's focus style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_focus_style", "description": "Inherit focus style from the active theme.", "parameters": []},
+    {"name": "focus_style_slot", "description": "Set the focus style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "hover_style", "description": "Set style when tabs widget is hovered.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_hover_style", "description": "Extend the active theme's hover style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_hover_style", "description": "Inherit hover style from the active theme.", "parameters": []},
+    {"name": "hover_style_slot", "description": "Set the hover style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "tab_hover_style", "description": "Set style for hovered tab.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_tab_hover_style", "description": "Extend the active theme's tab hover style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_tab_hover_style", "description": "Inherit tab hover style from the active theme.", "parameters": []},
+    {"name": "tab_hover_style_slot", "description": "Set the tab hover style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "active_style", "description": "Set active tab style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_active_style", "description": "Extend the active theme's active-tab style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_active_style", "description": "Inherit active-tab style from the active theme.", "parameters": []},
+    {"name": "active_style_slot", "description": "Set the active-tab style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "divider", "description": "Set divider character.", "parameters": [{"name": "ch", "type": "char"}], "default": "'│'"},
     {"name": "caps", "description": "Set the `(left, right)` end-cap glyphs drawn around the active and hovered tabs.", "parameters": [{"name": "caps", "type": "Option<(char, char)>"}], "default": "None"},
     {"name": "overflow", "description": "Set overflow policy.", "parameters": [{"name": "overflow", "type": "TabsOverflow"}], "default": "TabsOverflow::Clip"},
@@ -4037,7 +4050,7 @@
     {"name": "frame_hub", "path": "examples/frame_hub.rs"},
     {"name": "ascii_canvas_exporter", "path": "examples/ascii_canvas_exporter.rs"}
    ],
-   "types": ["Tab", "ItemId", "Style", "TabsOverflow", "BorderStyle", "Padding", "Length", "Callback", "TabIdEvent", "TabsEvent", "MouseEvent", "KeyHandler", "KeyEvent"]
+   "types": ["Tab", "ItemId", "Style", "StyleSlot", "TabsOverflow", "BorderStyle", "Padding", "Length", "Callback", "TabIdEvent", "TabsEvent", "MouseEvent", "KeyHandler", "KeyEvent"]
   },
   "DraggableTabBar": {
    "source": "src/widgets/draggable_tab_bar/mod.rs",
@@ -4054,15 +4067,19 @@
     {"name": "focus_style", "description": "Set focus style for the whole widget.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_focus_style", "description": "Extend the active theme's focus style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_focus_style", "description": "Inherit focus style from the active theme.", "parameters": []},
+    {"name": "focus_style_slot", "description": "Set the focus style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "hover_style", "description": "Set hover style for the whole widget.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_hover_style", "description": "Extend the active theme's hover style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_hover_style", "description": "Inherit hover style from the active theme.", "parameters": []},
+    {"name": "hover_style_slot", "description": "Set the hover style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "tab_hover_style", "description": "Set style for hovered tab.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_tab_hover_style", "description": "Extend the active theme's tab hover style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_tab_hover_style", "description": "Inherit tab hover style from the active theme.", "parameters": []},
+    {"name": "tab_hover_style_slot", "description": "Set the tab hover style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "active_style", "description": "Set active tab style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "extend_active_style", "description": "Extend the active theme's active-tab style with additional fields.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
     {"name": "inherit_active_style", "description": "Inherit active-tab style from the active theme.", "parameters": []},
+    {"name": "active_style_slot", "description": "Set the active-tab style slot directly.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
     {"name": "close_style", "description": "Set close symbol style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
     {"name": "close_hover_style", "description": "Set close symbol hover style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
     {"name": "divider", "description": "Set divider character for bordered variant.", "parameters": [{"name": "ch", "type": "char"}], "default": "'│'"},
@@ -4137,7 +4154,7 @@
     {"name": "image_modes", "path": "examples/image_modes.rs", "features": ["image"]},
     {"name": "messenger", "path": "examples/messenger.rs", "features": ["image"]}
    ],
-   "types": ["DraggableTab", "ItemId", "Style", "BorderStyle", "Padding", "Length", "DraggableTabBarVariant", "LabelPresentation", "DraggableTabBarOverflow", "FileIconStyle", "FileIconPalette", "Color", "Key", "DragReorderMode", "Callback", "TabIdEvent", "TabsEvent", "DraggableTabActionEvent", "DraggableTabCloseEvent", "DraggableTabReorderEvent", "DraggableTabReorderIdEvent", "DraggableTabTransferEvent", "DraggableTabTransferIdEvent", "DraggableTabDragStartEvent", "DraggableTabDragEndEvent", "DraggableTabDragOutsideEvent", "MouseEvent", "KeyHandler", "KeyEvent"]
+   "types": ["DraggableTab", "ItemId", "Style", "StyleSlot", "BorderStyle", "Padding", "Length", "DraggableTabBarVariant", "LabelPresentation", "DraggableTabBarOverflow", "FileIconStyle", "FileIconPalette", "Color", "Key", "DragReorderMode", "Callback", "TabIdEvent", "TabsEvent", "DraggableTabActionEvent", "DraggableTabCloseEvent", "DraggableTabReorderEvent", "DraggableTabReorderIdEvent", "DraggableTabTransferEvent", "DraggableTabTransferIdEvent", "DraggableTabDragStartEvent", "DraggableTabDragEndEvent", "DraggableTabDragOutsideEvent", "MouseEvent", "KeyHandler", "KeyEvent"]
   },
   "ManagedTerminal": {
    "source": "src/widgets/managed_terminal.rs",

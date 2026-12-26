@@ -308,6 +308,12 @@ impl MouseRegion {
         self
     }
 
+    /// Set the hover style slot directly.
+    pub fn hover_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.hover_style = slot;
+        self
+    }
+
     /// Add a visual effect applied while hovered (post-processing, affects text fg/bg).
     ///
     /// Use [`VisualEffect`] constructors for common cases:

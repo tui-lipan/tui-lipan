@@ -625,6 +625,12 @@ impl Table {
         self
     }
 
+    /// Set the hover style slot directly.
+    pub fn hover_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.hover_style = slot;
+        self
+    }
+
     /// Set style for hovered rows.
     pub fn item_hover_style(mut self, style: Style) -> Self {
         self.item_hover_style = StyleSlot::Replace(style);
@@ -640,6 +646,12 @@ impl Table {
     /// Inherit item hover style from the active theme.
     pub fn inherit_item_hover_style(mut self) -> Self {
         self.item_hover_style = StyleSlot::Inherit;
+        self
+    }
+
+    /// Set the item hover style slot directly.
+    pub fn item_hover_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.item_hover_style = slot;
         self
     }
 
@@ -673,6 +685,12 @@ impl Table {
     /// Inherit selection style from the active theme.
     pub fn inherit_selection_style(mut self) -> Self {
         self.selection_style = StyleSlot::Inherit;
+        self
+    }
+
+    /// Set the selection style slot directly.
+    pub fn selection_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.selection_style = slot;
         self
     }
 

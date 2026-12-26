@@ -208,6 +208,12 @@ impl Modal {
         self
     }
 
+    /// Set the modal frame focus style slot directly.
+    pub fn focus_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.focus_style = slot;
+        self
+    }
+
     /// Enable or disable border decoration.
     pub fn border(mut self, border: bool) -> Self {
         self.border = border;

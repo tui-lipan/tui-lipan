@@ -48,6 +48,8 @@ if [[ "${1:-}" != "--docs-only" ]]; then
     check "children()/child() ordering" python3 scripts/check-children-replace.py
     check "Widget coverage inventory" python3 scripts/check-widget-coverage.py
     check "Widget coverage checker tests" python3 -m unittest scripts.test_widget_coverage
+    check "Widget API parity" python3 scripts/check-widget-api-parity.py
+    check "Widget API parity tests" python3 -m unittest scripts.test_widget_api_parity
     check "Widget API generator tests" python3 -m unittest scripts.test_widget_api
     check "Release tooling" python3 -m unittest scripts.test_release_notes scripts.test_bump_version scripts.test_export_parity
     check "Performance gate verdicts" python3 -m unittest scripts.test_perf_gate

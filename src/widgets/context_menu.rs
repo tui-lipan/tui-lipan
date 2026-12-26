@@ -705,6 +705,12 @@ impl ContextMenu {
         self
     }
 
+    /// Inherit the highlighted entry's detail style from [`detail_style`](Self::detail_style).
+    pub fn inherit_active_detail_style(mut self) -> Self {
+        self.active_detail_style = StyleSlot::Inherit;
+        self
+    }
+
     /// Set the highlighted entry's detail style slot.
     pub fn active_detail_style_slot(mut self, slot: StyleSlot) -> Self {
         self.active_detail_style = slot;

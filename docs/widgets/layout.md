@@ -863,7 +863,7 @@ child's size and layout constraints, so wrapping a widget leaves its layout unch
 | `capture_click` | `bool` | If `true`, captures left-clicks before interactive children |
 | `click_through` | `bool` | If `true`, left presses that never cross `drag_threshold` pass through to whatever lies below (with normal focus, `on_mouse_down`, and `on_click`), while drags stay with this region. Own `on_click`/`on_mouse_down`/`on_mouse_up` do not fire; secondary buttons and hover also pass through unless this region defines handlers/visuals for them. Default `false` |
 | `capture_requires_mods` | `KeyMods` | Capture pointer handling over descendants while modifiers are held |
-| `hover_style` | `Style` | Pre-paint style applied while hovered; best for backgrounds and modifiers |
+| `hover_style` | `Style` | Pre-paint style applied while hovered; best for backgrounds and modifiers (also `extend_hover_style` / `inherit_hover_style` / `hover_style_slot`) |
 | `hover_effect` | `VisualEffect` | Append a post-processing effect. Repeat to combine effects in order |
 | `disabled` | `bool` | Disable pointer callbacks and hover behavior for this region |
 

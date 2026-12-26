@@ -952,6 +952,12 @@ impl DraggableTabBar {
         self
     }
 
+    /// Set the focus style slot directly.
+    pub fn focus_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.focus_style = slot;
+        self
+    }
+
     /// Set hover style for the whole widget.
     pub fn hover_style(mut self, style: Style) -> Self {
         self.hover_style = StyleSlot::Replace(style);
@@ -967,6 +973,12 @@ impl DraggableTabBar {
     /// Inherit hover style from the active theme.
     pub fn inherit_hover_style(mut self) -> Self {
         self.hover_style = StyleSlot::Inherit;
+        self
+    }
+
+    /// Set the hover style slot directly.
+    pub fn hover_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.hover_style = slot;
         self
     }
 
@@ -988,6 +1000,12 @@ impl DraggableTabBar {
         self
     }
 
+    /// Set the tab hover style slot directly.
+    pub fn tab_hover_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.tab_hover_style = slot;
+        self
+    }
+
     /// Set active tab style.
     pub fn active_style(mut self, style: Style) -> Self {
         self.active_style = StyleSlot::Replace(style);
@@ -1003,6 +1021,12 @@ impl DraggableTabBar {
     /// Inherit active-tab style from the active theme.
     pub fn inherit_active_style(mut self) -> Self {
         self.active_style = StyleSlot::Inherit;
+        self
+    }
+
+    /// Set the active-tab style slot directly.
+    pub fn active_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.active_style = slot;
         self
     }
 

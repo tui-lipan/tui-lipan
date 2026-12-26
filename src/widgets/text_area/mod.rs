@@ -821,6 +821,12 @@ impl TextArea {
         self
     }
 
+    /// Extend the themed unfocused selection style with the given style.
+    pub fn extend_unfocused_selection_style(mut self, style: Style) -> Self {
+        self.unfocused_selection_style = StyleSlot::Extend(style);
+        self
+    }
+
     /// Inherit unfocused selection style from the active theme.
     pub fn inherit_unfocused_selection_style(mut self) -> Self {
         self.unfocused_selection_style = StyleSlot::Inherit;

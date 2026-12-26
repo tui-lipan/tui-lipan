@@ -243,70 +243,84 @@ impl GanttDiagram {
         self.spec.validate()
     }
 
+    /// Create an empty Gantt diagram.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Replace the diagram specification.
     pub fn spec(mut self, spec: GanttSpec) -> Self {
         self.spec = spec;
         self
     }
 
+    /// Set the diagram title.
     pub fn title(mut self, title: impl Into<Arc<str>>) -> Self {
         self.spec.title = Some(title.into());
         self
     }
 
+    /// Append a task section to the schedule.
     pub fn section(mut self, section: GanttSection) -> Self {
         self.spec.sections.push(section);
         self
     }
 
+    /// Set the diagram color theme.
     pub fn theme(mut self, theme: GanttDiagramTheme) -> Self {
         self.theme = theme;
         self
     }
 
+    /// Set the base container style.
     pub fn style(mut self, style: Style) -> Self {
         self.style = style;
         self
     }
 
+    /// Override the diagram title style.
     pub fn title_style(mut self, style: Style) -> Self {
         self.title_override = style;
         self
     }
 
+    /// Override the timeline axis style.
     pub fn axis_style(mut self, style: Style) -> Self {
         self.axis_override = style;
         self
     }
 
+    /// Override the section heading style.
     pub fn section_style(mut self, style: Style) -> Self {
         self.section_override = style;
         self
     }
 
+    /// Override the default task bar style.
     pub fn task_style(mut self, style: Style) -> Self {
         self.task_override = style;
         self
     }
 
+    /// Set outer padding around the diagram.
     pub fn padding(mut self, padding: impl Into<Padding>) -> Self {
         self.padding = padding.into();
         self
     }
 
+    /// Set widget width.
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
         self
     }
 
+    /// Set widget height.
     pub fn height(mut self, height: impl Into<Length>) -> Self {
         self.height = height.into();
         self
     }
 
+    /// Cap the rendered timeline column width.
     pub fn max_timeline_width(mut self, width: u16) -> Self {
         self.max_timeline_width = width;
         self

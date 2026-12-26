@@ -236,6 +236,11 @@ impl Table {
         self.grid.cursor_style = StyleSlot::Inherit;
         self
     }
+    /// Set the cursor cell style slot directly.
+    pub fn cursor_style_slot(mut self, slot: StyleSlot) -> Self {
+        self.grid.cursor_style = slot;
+        self
+    }
     /// Request header activation on click or Ctrl+Enter.
     pub fn on_header_activate(mut self, cb: Callback<TableHeaderEvent>) -> Self {
         self.grid.on_header = Some(cb);
