@@ -106,3 +106,70 @@ pub(super) fn reconcile_element(
 
     id
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::callback::Callback;
+    use crate::style::{Color, Padding, Style};
+    use crate::widgets::flowchart::{FlowDirection, FlowchartEdge, NodeShape};
+
+    fn sample_flowchart() -> Flowchart {
+        Flowchart::new(FlowDirection::TopDown)
+            .node("start", "Start", NodeShape::Rect)
+            .subgraph("work", "Work", |sub| {
+                sub.node("check", "Check", NodeShape::Diamond)
+                    .node("ok", "Ship", NodeShape::Rect)
+                    .node("retry", "Retry", NodeShape::Rect)
+            })
+            .edge(FlowchartEdge::solid("start", "check").label("run"))
+            .edge(FlowchartEdge::solid("check", "ok").label("pass"))
+            .edge(FlowchartEdge::dashed("check", "retry").label("fail"))
+            .edge(FlowchartEdge::solid("retry", "check").label("loop"))
+    }
+
+    #[test]
+    fn edge_layout_reuses_routed_output_until_structure_or_glyphs_change() {
+        let base = sample_flowchart();
+        let mut node = FlowchartNode::from(base.clone());
+        let first = Arc::clone(&node.output);
+
+        assert_eq!(first.nodes.len(), 4);
+        assert_eq!(first.edges.len(), 4);
+        let max_cells = usize::from(first.width) + usize::from(first.height) * 3;
+        for edge in &first.edges {
+            assert!(!edge.cells.is_empty());
+            assert!(edge.cells.len() <= max_cells);
+            let mut coords = HashSet::new();
+            for cell in &edge.cells {
+                assert!(cell.x >= 0 && cell.x < first.width as i16);
+                assert!(cell.y >= 0 && cell.y < first.height as i16);
+                assert!(coords.insert((cell.x, cell.y)));
+            }
+        }
+
+        assert!(!reconcile_flowchart(&base, &mut node));
+        assert!(Arc::ptr_eq(&first, &node.output));
+
+        let restyled = base
+            .clone()
+            .edge_style(Style::new().fg(Color::Yellow))
+            .node_style(Style::new().fg(Color::Cyan))
+            .item_hover_style(Style::new().bg(Color::Blue))
+            .padding(Padding::from(1))
+            .border(true)
+            .focus_node("ok")
+            .on_node_click(Callback::new(|_| {}));
+        assert!(reconcile_flowchart(&restyled, &mut node));
+        assert!(Arc::ptr_eq(&first, &node.output));
+
+        let reshaped = restyled
+            .clone()
+            .edge(FlowchartEdge::solid("ok", "start").label("reset"));
+        assert!(reconcile_flowchart(&reshaped, &mut node));
+        assert!(!Arc::ptr_eq(&first, &node.output));
+        assert_eq!(node.output.edges.len(), 5);
+    }
+}

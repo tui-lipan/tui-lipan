@@ -703,6 +703,24 @@ mod tests {
     use crate::widgets::{List, ListItem, ListItemLine, ListSymbolPosition, Spinner};
 
     #[test]
+    fn reflow_copies_only_the_chunk_with_a_split_row() {
+        use super::super::rows::{ListChunk, ListItems};
+        use std::rc::Rc;
+
+        let plain = ListChunk::new(Rc::from([ListItem::new("short")]));
+        let wide = ListChunk::new(Rc::from([ListItem::new("key")
+            .description_spans([Span::new("long description")])
+            .primary_wrap_description(true)]));
+        let list = List::new().shared_items(ListItems::from_chunks([plain, wide], 0));
+        let roomy = wrap_right_lines_for_runtime(&list, 60);
+        let tight = wrap_right_lines_for_runtime(&list, 9);
+        assert!(std::ptr::eq(&roomy[1], &list.items[1]));
+        assert!(std::ptr::eq(&tight[0], &list.items[0]));
+        assert!(tight[1].extra_lines.len() > roomy[1].extra_lines.len());
+        assert!(list.items[1].extra_lines.is_empty());
+    }
+
+    #[test]
     fn wrap_right_lines_uses_runtime_inner_width() {
         let list = List::new().items([ListItem::new("Label")
             .disabled(true)

@@ -442,3 +442,171 @@ fn hosted_cells_and_accessible_action_share_the_control() {
     assert_eq!(drawer.expanded, Some(true));
     assert_eq!(drawer.value.as_ref().unwrap().text.as_deref(), Some("open"));
 }
+
+#[test]
+fn center_remeasures_a_wrapping_child_once_per_resize() {
+    let calls = Rc::new(Cell::new(0));
+    let mut ui = TestBackend::new(Scene({
+        let calls = calls.clone();
+        move || {
+            let calls = calls.clone();
+            Center::new()
+                .child(
+                    CustomWidget::new(|_| {})
+                        .measure(move |w, h| {
+                            // Center probes at the offered width and natural height.
+                            // The leaf later resolves Auto against the final rectangle.
+                            if w.is_some() && h.is_none() {
+                                calls.set(calls.get() + 1);
+                            }
+                            (8, 8u16.div_ceil(w.unwrap_or(8).max(1)))
+                        })
+                        .key("leaf"),
+                )
+                .into()
+        }
+    }));
+    for (width, x, y, w, h) in [(12, 2, 3, 8, 1), (4, 0, 2, 4, 2), (12, 2, 3, 8, 1)] {
+        calls.set(0);
+        ui.set_viewport(viewport(width, 7));
+        ui.render();
+        assert_eq!(ui.rect_of_key(&"leaf".into()), Some(Rect { x, y, w, h }));
+        assert_eq!(calls.get(), 1);
+    }
+}
+
+#[test]
+fn panning_across_a_canvas_only_draws_the_visible_children() {
+    let draws = Rc::new(Cell::new(0));
+    let offset = Rc::new(Cell::new(0));
+    let mut ui = TestBackend::new(Scene({
+        let (draws, offset) = (draws.clone(), offset.clone());
+        move || {
+            let mut canvas = Canvas::new().width(Length::Px(100)).height(Length::Px(1));
+            for x in 0..100 {
+                let draws = draws.clone();
+                let item = CustomWidget::new(move |canvas| {
+                    draws.set(draws.get() + 1);
+                    canvas.cell(0, 0, if x < 50 { 'a' } else { 'b' }, Style::new());
+                });
+                canvas = canvas.child_at(
+                    Rect {
+                        x,
+                        y: 0,
+                        w: 1,
+                        h: 1,
+                    },
+                    item,
+                );
+            }
+            PanView::new()
+                .offset((offset.get(), 0))
+                .child(canvas)
+                .into()
+        }
+    }));
+    ui.set_viewport(viewport(4, 1));
+    for (x, expected) in [(0, "aaaa"), (48, "aabb"), (96, "bbbb")] {
+        offset.set(x);
+        ui.render();
+        draws.set(0);
+        assert_eq!(ui.capture_frame().to_fixed_grid_lines(), [expected]);
+        assert_eq!(draws.get(), 4);
+    }
+}
+
+#[test]
+fn recoloring_a_divider_preserves_its_cached_label_drawing() {
+    let draws = Rc::new(Cell::new(0));
+    let color = Rc::new(Cell::new(Color::Red));
+    let mut ui = TestBackend::new(Scene({
+        let (draws, color) = (draws.clone(), color.clone());
+        move || {
+            let draws = draws.clone();
+            Divider::horizontal()
+                .style(Style::new().fg(color.get()))
+                .label(
+                    CustomWidget::new(move |canvas| {
+                        draws.set(draws.get() + 1);
+                        canvas.cell(0, 0, 'X', Style::new());
+                    })
+                    .revision(0),
+                )
+                .into()
+        }
+    }));
+    ui.set_viewport(viewport(6, 1));
+    for fg in [Color::Red, Color::Blue] {
+        color.set(fg);
+        ui.render();
+        let frame = ui.capture_frame();
+        assert_eq!(frame.to_fixed_grid_lines(), ["─X────"]);
+        assert_eq!(frame.cell(0, 0).fg, fg);
+        assert_eq!(draws.get(), 1);
+    }
+}
+
+#[test]
+fn replacing_a_reveal_stops_backdrop_reads_and_reuses_the_covered_layer() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tui_lipan::{CellEffect, EffectCell, EffectContext};
+
+    #[derive(Debug)]
+    struct Reveal(Arc<AtomicUsize>);
+
+    impl CellEffect for Reveal {
+        fn apply(&self, _: &mut EffectCell, _: &EffectContext) {}
+        fn uses_backdrop(&self) -> bool {
+            true
+        }
+        fn apply_with_backdrop(
+            &self,
+            cell: &mut EffectCell,
+            backdrop: &EffectCell,
+            _: &EffectContext,
+        ) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            *cell = backdrop.clone();
+        }
+    }
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let paints = Rc::new(Cell::new(0));
+    let reveal = Rc::new(Cell::new(true));
+    let mut ui = TestBackend::new(Scene({
+        let (reads, paints, reveal) = (reads.clone(), paints.clone(), reveal.clone());
+        move || {
+            let paints = paints.clone();
+            let lower = CustomWidget::new(move |canvas| {
+                paints.set(paints.get() + 1);
+                canvas.text(0, 0, "AAAAAAAA", Style::new());
+            })
+            .width(Length::Px(8))
+            .revision(0);
+            let upper = if reveal.get() {
+                EffectScope::new().custom_effect(Reveal(reads.clone()))
+            } else {
+                EffectScope::new().dim_by(0.5)
+            };
+            ZStack::new()
+                .child(lower)
+                .child(upper.child(Text::new("BBBBBBBB")))
+                .into()
+        }
+    }));
+    ui.set_viewport(viewport(8, 1));
+    for (enabled, expected, count) in [
+        (true, "AAAAAAAA", 8),
+        (false, "BBBBBBBB", 0),
+        (true, "AAAAAAAA", 8),
+    ] {
+        reveal.set(enabled);
+        ui.render();
+        assert_eq!(ui.capture_frame().to_fixed_grid_lines(), [expected]);
+        assert_eq!(reads.swap(0, Ordering::Relaxed), count);
+        assert_eq!(paints.get(), 1);
+    }
+}

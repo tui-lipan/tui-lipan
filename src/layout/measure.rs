@@ -717,6 +717,54 @@ mod tests {
         assert_eq!(intrinsic_main(&el, Axis::Horizontal, None), (11, 21));
     }
 
+    fn measured_leaf(calls: &Rc<Cell<usize>>) -> crate::widgets::CustomWidget {
+        let calls = calls.clone();
+        crate::widgets::CustomWidget::new(|_| {}).measure(move |_, _| {
+            calls.set(calls.get() + 1);
+            (4, 1)
+        })
+    }
+
+    #[test]
+    fn capped_flow_stops_measuring_after_the_first_overflow() {
+        let calls = Rc::new(Cell::new(0));
+        let flow = Flow::new()
+            .max_rows(1)
+            .children((0..100).map(|_| measured_leaf(&calls).into()));
+        // Two fit initially. The third triggers the count and one eviction,
+        // leaving a four-cell item and a three-cell "+99" marker.
+        assert_eq!(min_size_constrained(&flow.into(), Some(8), None), (7, 1));
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn measuring_a_frame_reuses_its_unconstrained_title_across_widths() {
+        let calls = Rc::new(Cell::new(0));
+        let frame: Element = Frame::new()
+            .border(false)
+            .title_content(measured_leaf(&calls))
+            .child(Text::new("x"))
+            .into();
+        for width in [20, 10, 8] {
+            assert_eq!(min_size_constrained(&frame, Some(width), None), (4, 2));
+        }
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn pinned_zones_reuse_their_measurements_for_both_axes() {
+        use crate::widgets::CenterPin;
+        let calls = Rc::new(Cell::new(0));
+        let pin: Element = CenterPin::new()
+            .top(measured_leaf(&calls))
+            .center(VStack::new().child(measured_leaf(&calls)))
+            .bottom(measured_leaf(&calls))
+            .into();
+        calls.set(0);
+        assert_eq!(min_size_constrained(&pin, Some(12), None), (4, 3));
+        assert_eq!(calls.get(), 3);
+    }
+
     #[test]
     fn min_size_cache_reuses_two_recent_constraint_sets() {
         let el: Element = Text::new("hello").overflow(Overflow::Wrap).into();

@@ -332,6 +332,14 @@ fn command_hints_drop_shadowed_alternatives_and_recover_after_removal() {
     );
     let button = Button::command(&registry, "base");
     assert_eq!(button.shortcut.as_deref(), Some("Ctrl+J"));
+    let repeated = Button::command(&registry, "base");
+    assert!(
+        std::sync::Arc::ptr_eq(
+            button.shortcut.as_ref().unwrap(),
+            repeated.shortcut.as_ref().unwrap()
+        ),
+        "rebuilding the same button should reuse the resolved shortcut label"
+    );
     registry.unregister("chord");
     assert_eq!(
         Button::command(&registry, "base").shortcut.as_deref(),

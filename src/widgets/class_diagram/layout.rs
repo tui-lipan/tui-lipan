@@ -157,4 +157,49 @@ mod tests {
         assert!(user.rows.len() > 2);
         assert!(user.rows.iter().all(|row| row.chars().count() <= 8));
     }
+
+    #[test]
+    fn dense_cyclic_relations_keep_edge_routes_bounded_and_within_canvas() {
+        use crate::widgets::ClassRelation;
+        use crate::widgets::common::simple_diagram::assert_simple_diagram_bounds;
+
+        let mut diagram = ClassDiagram::new();
+        let names = ["C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"];
+        for name in names {
+            diagram = diagram
+                .attribute(name, ClassVisibility::Private, "id", "u64")
+                .method(name, ClassVisibility::Public, "run", "()");
+        }
+        let relations = [
+            ("C0", "C1", ClassRelationKind::Inheritance, "extends"),
+            ("C0", "C2", ClassRelationKind::Composition, "owns"),
+            ("C1", "C3", ClassRelationKind::Association, "uses"),
+            ("C1", "C4", ClassRelationKind::Dependency, "calls"),
+            ("C2", "C4", ClassRelationKind::Aggregation, "holds"),
+            ("C2", "C5", ClassRelationKind::Realization, "impls"),
+            ("C3", "C6", ClassRelationKind::Association, "feeds"),
+            ("C4", "C7", ClassRelationKind::Dependency, "notifies"),
+            ("C5", "C8", ClassRelationKind::Composition, "stores"),
+            ("C6", "C9", ClassRelationKind::Association, "commits"),
+            ("C7", "C9", ClassRelationKind::Association, "finishes"),
+            ("C8", "C9", ClassRelationKind::Dependency, "audits"),
+            ("C9", "C1", ClassRelationKind::Dependency, "retries"),
+            ("C7", "C2", ClassRelationKind::Association, "feedback"),
+        ];
+        for (from, to, kind, label) in relations {
+            diagram = diagram.add_relation(
+                ClassRelation::new(from, to, kind)
+                    .label(label)
+                    .multiplicity_to("1..*"),
+            );
+        }
+
+        let output = build_class_diagram_output(&diagram);
+        let repeat = build_class_diagram_output(&diagram);
+        assert_eq!((output.width, output.height), (repeat.width, repeat.height));
+        assert_simple_diagram_bounds(&output, names.len(), relations.len());
+        for (edge, repeat_edge) in output.edges.iter().zip(repeat.edges.iter()) {
+            assert_eq!(edge.cells.len(), repeat_edge.cells.len());
+        }
+    }
 }

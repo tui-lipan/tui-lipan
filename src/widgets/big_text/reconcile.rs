@@ -97,3 +97,119 @@ pub(crate) fn reconcile_big_text(
 
     id
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::style::{Color, Style};
+    use crate::utils::gradient::{ColorGradient, GradientDirection};
+    use crate::widgets::big_text::{BIG_TEXT_CACHE, BigFont, BigText};
+
+    fn element(widget: BigText, plain_fallback: bool) -> BigTextElement {
+        BigTextElement {
+            widget,
+            plain_fallback,
+        }
+    }
+
+    #[test]
+    fn glyph_cache_reuses_output_across_gradients_and_stays_bounded() {
+        let mut tree = NodeTree::new();
+        let id = tree.alloc();
+        let wide = Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 12,
+        };
+        let constraints = LayoutConstraints::default();
+        let base = BigText::new().font(BigFont::Small).text("CACHE");
+
+        reconcile_big_text(
+            &mut tree,
+            id,
+            &element(base.clone(), true),
+            wide,
+            &constraints,
+        );
+        let first_output = match &tree.node(id).kind {
+            NodeKind::BigText(node) => {
+                assert!(node.cache_key.is_some());
+                Arc::clone(&node.output)
+            }
+            _ => panic!("expected BigText node"),
+        };
+
+        let gradient = ColorGradient::new(Color::Cyan, Color::Magenta);
+        let tinted = base
+            .clone()
+            .gradient(gradient, GradientDirection::Horizontal);
+        reconcile_big_text(&mut tree, id, &element(tinted, true), wide, &constraints);
+        match &tree.node(id).kind {
+            NodeKind::BigText(node) => {
+                assert!(Arc::ptr_eq(&first_output, &node.output));
+                assert!(node.gradient.is_some());
+            }
+            _ => panic!("expected BigText node"),
+        }
+
+        let narrow = Rect { w: 4, ..wide };
+        reconcile_big_text(
+            &mut tree,
+            id,
+            &element(base.clone(), true),
+            narrow,
+            &constraints,
+        );
+        match &tree.node(id).kind {
+            NodeKind::BigText(node) => {
+                assert!(node.cache_key.is_none());
+                assert_eq!(node.output.height, 1);
+                assert!(!Arc::ptr_eq(&first_output, &node.output));
+            }
+            _ => panic!("expected BigText node"),
+        }
+
+        reconcile_big_text(
+            &mut tree,
+            id,
+            &element(base.clone(), true),
+            wide,
+            &constraints,
+        );
+        match &tree.node(id).kind {
+            NodeKind::BigText(node) => {
+                assert!(node.cache_key.is_some());
+                assert!(Arc::ptr_eq(&first_output, &node.output));
+            }
+            _ => panic!("expected BigText node"),
+        }
+
+        let changed = BigText::new()
+            .font(BigFont::Small)
+            .text("OTHER")
+            .style(Style::new().fg(Color::Yellow));
+        reconcile_big_text(&mut tree, id, &element(changed, true), wide, &constraints);
+        match &tree.node(id).kind {
+            NodeKind::BigText(node) => assert!(!Arc::ptr_eq(&first_output, &node.output)),
+            _ => panic!("expected BigText node"),
+        }
+
+        for i in 0..120 {
+            let _ = BigText::new()
+                .font(BigFont::Pixel)
+                .text(format!("CAP-{i}"))
+                .build_lines();
+        }
+        let len = BIG_TEXT_CACHE
+            .get()
+            .expect("cache initialized")
+            .lock()
+            .expect("cache lock")
+            .entries
+            .len();
+        assert!(len <= 100, "BIG_TEXT_CACHE grew past cap: {len}");
+    }
+}

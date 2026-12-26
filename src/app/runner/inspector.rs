@@ -1184,6 +1184,15 @@ mod tests {
         assert_eq!(self::trace(&backend).event, "Character key");
     }
 
+    // The barrier lets the worker send Saved. Drain that reply before
+    // attributing anything else to a later key or pointer gesture.
+    fn finish_save(backend: &mut TestBackend<Users>, heard: &Heard) {
+        backend.runner.core.component.saved.wait();
+        backend.runner.core.wait_for_command(Duration::from_secs(5));
+        backend.pump().unwrap();
+        assert_eq!(heard.borrow().as_slice(), ["Save", "Saved"]);
+    }
+
     #[test]
     fn an_input_is_followed_through_its_command_to_both_frames() {
         let (mut backend, heard) = users();
@@ -1197,10 +1206,7 @@ mod tests {
         heard.borrow_mut().clear();
         click(&mut backend, save.x as u16 + 1, save.y as u16);
         assert_eq!(heard.borrow().as_slice(), ["Save"]);
-        backend.runner.core.component.saved.wait();
-        backend.runner.core.wait_for_command(Duration::from_secs(5));
-        backend.pump().unwrap();
-        assert_eq!(heard.borrow().as_slice(), ["Save", "Saved"]);
+        finish_save(&mut backend, &heard);
 
         let trace = trace(&backend);
         assert_eq!(trace.target.as_deref(), Some("Button \"save\""));
@@ -1430,7 +1436,7 @@ mod tests {
             .send_mouse(mouse(MouseKind::Up(left), x, y))
             .unwrap();
         assert_eq!(heard.borrow().as_slice(), ["Save"]);
-        backend.runner.core.component.saved.wait();
+        finish_save(&mut backend, &heard);
         assert!(backend.runner.picking());
         heard.borrow_mut().clear();
 

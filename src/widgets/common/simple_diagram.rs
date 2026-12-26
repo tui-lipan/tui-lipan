@@ -950,6 +950,45 @@ fn endpoint_width(glyph: EndpointGlyph) -> u16 {
 }
 
 #[cfg(test)]
+pub(crate) fn assert_simple_diagram_bounds(
+    output: &SimpleDiagramOutput,
+    expected_boxes: usize,
+    expected_edges: usize,
+) {
+    assert_eq!(output.boxes.len(), expected_boxes);
+    assert_eq!(output.edges.len(), expected_edges);
+
+    for (i, a) in output.boxes.iter().enumerate() {
+        assert!(a.rect.x >= 0 && a.rect.y >= 0);
+        assert!(a.rect.x + a.rect.w as i16 <= output.width as i16);
+        assert!(a.rect.y + a.rect.h as i16 <= output.height as i16);
+        for b in &output.boxes[i + 1..] {
+            let overlaps = a.rect.x < b.rect.x + b.rect.w as i16
+                && b.rect.x < a.rect.x + a.rect.w as i16
+                && a.rect.y < b.rect.y + b.rect.h as i16
+                && b.rect.y < a.rect.y + a.rect.h as i16;
+            assert!(!overlaps);
+        }
+    }
+
+    let max_cells = usize::from(output.width) + usize::from(output.height) * 3;
+    for edge in &output.edges {
+        assert!(!edge.cells.is_empty());
+        assert!(edge.cells.len() <= max_cells);
+        let mut coords = HashSet::new();
+        for cell in &edge.cells {
+            assert!(cell.x >= 0 && cell.x < output.width as i16);
+            assert!(cell.y >= 0 && cell.y < output.height as i16);
+            assert!(coords.insert((cell.x, cell.y)));
+        }
+        if let Some((lx, ly)) = edge.label_pos {
+            assert!(lx >= 0 && lx < output.width as i16);
+            assert!(ly >= 0 && ly < output.height as i16);
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1019,4 +1019,43 @@ mod tests {
         assert_eq!(buffer[(1, 0)].symbol(), " ");
         assert_eq!(buffer[(2, 0)].symbol(), "a");
     }
+
+    #[test]
+    fn wrapped_text_stops_at_the_visible_line_limit() {
+        let wrapping_body = (0..64)
+            .map(|_| "alpha beta gamma")
+            .collect::<Vec<_>>()
+            .join("\n");
+        let wrapping_spans = [Span::from(wrapping_body)];
+
+        let wrapped = super::wrap_text_spans(&wrapping_spans, Style::default(), 5, None, 4);
+        assert_eq!(wrapped.len(), 6);
+        let texts: Vec<String> = wrapped
+            .iter()
+            .take(4)
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(texts, ["alpha", "beta ", "gamma", "alpha"]);
+
+        let single_limit = super::wrap_text_spans(&wrapping_spans, Style::default(), 5, None, 1);
+        assert_eq!(single_limit.len(), 3);
+
+        let wrapped_lipan = super::wrap_text_spans_lipan(&wrapping_spans, Style::default(), 5, 4);
+        assert_eq!(wrapped_lipan.len(), 6);
+
+        let short_body = (0..64)
+            .map(|i| format!("r{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let short_spans = [Span::from(short_body)];
+        let short_wrapped = super::wrap_text_spans(&short_spans, Style::default(), 10, None, 4);
+        assert_eq!(short_wrapped.len(), 4);
+        let short_lipan = super::wrap_text_spans_lipan(&short_spans, Style::default(), 10, 4);
+        assert_eq!(short_lipan.len(), 4);
+    }
 }

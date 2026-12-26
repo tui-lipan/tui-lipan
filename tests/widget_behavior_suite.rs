@@ -20,6 +20,8 @@ mod data_semantics;
 mod diagrams;
 #[path = "suites/widget_behavior/disabled_focus.rs"]
 mod disabled_focus;
+#[path = "suites/widget_behavior/display_evidence.rs"]
+mod display_evidence;
 #[cfg(feature = "markdown")]
 #[path = "suites/widget_behavior/document_tooltips.rs"]
 mod document_tooltips;
@@ -73,6 +75,8 @@ mod host_drag_and_drop;
 mod host_drag_out;
 #[path = "suites/widget_behavior/in_process_hot_reload.rs"]
 mod in_process_hot_reload;
+#[path = "suites/widget_behavior/input_evidence.rs"]
+mod input_evidence;
 #[path = "suites/widget_behavior/input_submit.rs"]
 mod input_submit;
 #[cfg(not(target_arch = "wasm32"))]

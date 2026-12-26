@@ -1190,17 +1190,24 @@ mod tests {
         backend.render();
 
         // Put a long, unrelated color transition in flight on the row that is about to leave.
-        let ids = backend.runner.core.tree.animated_widget_ids().to_vec();
-        for id in ids.iter().copied() {
-            if let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(id).kind {
-                node.bg_anim = Some(crate::animation::Transition::new(
-                    Color::rgb(0, 0, 0),
-                    Color::rgb(255, 255, 255),
-                    std::time::Duration::from_secs(10),
-                    node.transition_easing,
-                ));
-            }
-        }
+        // A resting row isn't registered with the animation ticker yet.
+        let departed = backend
+            .runner
+            .core
+            .tree
+            .iter()
+            .find(|node| node.key.as_ref().is_some_and(|key| key.as_ref() == "beta"))
+            .expect("middle row")
+            .id;
+        let NodeKind::Animated(node) = &mut backend.runner.core.tree.node_mut(departed).kind else {
+            panic!("expected animated row");
+        };
+        node.bg_anim = Some(crate::animation::Transition::new(
+            Color::rgb(0, 0, 0),
+            Color::rgb(255, 255, 255),
+            std::time::Duration::from_secs(10),
+            node.transition_easing,
+        ));
 
         backend.dispatch(()).unwrap();
         backend.render();
@@ -1211,6 +1218,10 @@ mod tests {
         }
         backend.render();
 
+        assert!(
+            !backend.runner.core.tree.is_valid(departed),
+            "the exit must release its node, even when it paints no cells"
+        );
         let text = backend.capture_frame().plain_text();
         assert!(
             !text.contains("beta"),
