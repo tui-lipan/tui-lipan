@@ -510,13 +510,10 @@ mod tests {
             assert_eq!(image.dest, rect(30, 0, 20, 20));
             let source = images.source(image.source).unwrap();
             let pixels = source.pixels().unwrap();
-            assert!(pixels.data().chunks_exact(4).any(|p| p == [7, 8, 9, 255]));
-            assert!(
-                pixels
-                    .data()
-                    .chunks_exact(4)
-                    .any(|p| p == [111, 22, 33, 255])
-            );
+            let (rgba, remainder) = pixels.data().as_chunks::<4>();
+            assert!(remainder.is_empty());
+            assert!(rgba.contains(&[7, 8, 9, 255]));
+            assert!(rgba.contains(&[111, 22, 33, 255]));
         });
     }
 
