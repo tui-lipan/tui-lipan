@@ -306,11 +306,12 @@ hop and the framing is chosen from the environment:
 | `$STY` set (GNU screen) | the DCS passthrough copy only |
 | neither | the bare escape |
 
-tmux gets both because its two forwarding mechanisms consume different bytes: `set-clipboard`
-(default `external`) forwards a bare OSC 52 outward, while `allow-passthrough` (added in tmux 3.3,
-default **off**) forwards the wrapped copy verbatim. Writing both means whichever one the user has
-enabled performs the copy; if both are on, the clipboard is set twice to the same text. GNU screen
-has no `set-clipboard` equivalent, so the passthrough is the only framing it forwards.
+tmux forwards a bare OSC 52 from an app with `set-clipboard on`. The usual
+`external` setting allows tmux's own copies and ignores app requests.
+Separately, `allow-passthrough on` forwards the wrapped copy verbatim.
+The image probe can enable passthrough for its pane. If both routes are
+enabled, the clipboard may be set twice. If both are disabled, the copy
+cannot reach the outer terminal through tmux. GNU screen forwards only the wrapped form.
 
 A multiplexer that hosts panes with tui-lipan's own terminal widget does not need any of this: it
 parses a child's bare OSC 52 into a `TerminalClipboardEvent` directly. Such a host should avoid

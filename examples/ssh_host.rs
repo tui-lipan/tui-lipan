@@ -35,7 +35,7 @@ impl Component for Session {
     fn view(&self, ctx: &Context<Self>) -> Element {
         let size = ctx.viewport();
         let instructions = if size.w >= 48 {
-            "Enter to count   q or Esc to disconnect"
+            "Enter to count   q or Esc to quit"
         } else {
             "Enter +1   q quit"
         };

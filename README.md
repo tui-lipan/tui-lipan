@@ -39,7 +39,7 @@ components in a terminal, a desktop window, or a browser. Test them headlessly.
 
 | Target | How it works |
 |---|---|
-| Terminal | Run full-screen, [inline below the prompt](docs/inline-mode.md), or [over SSH](docs/hosting.md#openssh-forced-command). |
+| Terminal | Run full-screen, [inline below the prompt](docs/inline-mode.md), or [over SSH](docs/hosting.md#openssh-forced-command) with optional [reconnection](docs/hosting.md#reconnect-over-ssh). |
 | Native desktop | Open a GPU-accelerated window on Linux, macOS or Windows with [tui-lipan-desktop](https://github.com/tui-lipan/tui-lipan-desktop). No terminal required. |
 | Browser | Compile to WebAssembly and render through [xterm.js](docs/web-backend.md). [Try it in your browser](https://tui-lipan.dev/#/showcase). |
 | Headless | [Test components](docs/testing.md), capture Markdown, JSON or PNG, and let [agents drive an app](#agents-can-see-the-tui) over a control socket. |
