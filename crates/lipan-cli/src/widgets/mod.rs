@@ -4,45 +4,81 @@
 //! `scripts/generate-widget-api.py`. Descriptions come from the bundled guides.
 
 mod docs;
+mod registry;
 #[cfg(test)]
 mod tests;
 mod text;
 
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "lipan widgets [--json]
-lipan describe <widget or type> [--json]
+const HELP: &str = "lipan widgets [options]
+lipan describe <widget or type> [--registry PATH]... [--json]
 
 List the widgets in this tui-lipan release, or show one widget's builders,
 defaults, callback payloads, Cargo features and examples. Works offline.
 Names ignore case and separators. Describe a companion type the same way.
 
+Options:
+  --registry PATH   Load an offline JSON widget catalog (repeatable)
+  --search QUERY    Filter widgets by name, category, description, crate, tags or features
+  --category NAME   Filter widgets by category
+  --feature NAME    Filter widgets requiring a Cargo feature
+  --source KIND     Filter widgets by origin: built-in or registry
+  --json            Print one versioned JSON document (version 1) to stdout
+
   lipan describe TextArea
   lipan describe text-area --json
-  lipan describe TextAreaEvent";
+  lipan describe TextAreaEvent
+  lipan widgets --registry team-widgets.json --search card
+  lipan describe MetricCard --registry team-widgets.json";
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A failure with a stable code for tools and close names to try next.
+#[derive(Debug)]
 struct Failure {
     code: &'static str,
     message: String,
     suggestions: Vec<String>,
 }
 
+#[derive(Default)]
+struct Options {
+    registries: Vec<PathBuf>,
+    filter: ListFilter,
+    name: String,
+}
+
+#[derive(Default)]
+struct ListFilter {
+    search: Option<String>,
+    category: Option<String>,
+    feature: Option<String>,
+    source: Option<SourceFilter>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourceFilter {
+    BuiltIn,
+    Registry,
+}
+
 struct Catalog {
     index: Vec<docs::Indexed>,
     api: Value,
+    registries: registry::LoadedRegistries,
 }
 
 pub fn run(describe: bool, args: &[OsString]) -> ExitCode {
-    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+    if has_flag(args, &["--help", "-h"]) {
         return print(HELP, ExitCode::SUCCESS);
     }
-    let json = args.iter().any(|arg| arg == "--json");
+    let json = has_flag(args, &["--json"]);
     match report(describe, args) {
         Ok(mut value) => {
             if !json {
@@ -87,41 +123,181 @@ fn print(text: &str, code: ExitCode) -> ExitCode {
     }
 }
 
-fn report(describe: bool, args: &[OsString]) -> Result<Value, Failure> {
-    let usage = |message: &str| Failure {
+fn has_flag(args: &[OsString], targets: &[&str]) -> bool {
+    let mut iter = args.iter().peekable();
+    while let Some(arg) = iter.next() {
+        let Some(text) = arg.to_str() else {
+            continue;
+        };
+        if targets.contains(&text) {
+            return true;
+        }
+        if matches!(
+            text,
+            "--registry" | "--search" | "--category" | "--feature" | "--source"
+        ) && iter
+            .peek()
+            .is_some_and(|next| !next.as_encoded_bytes().starts_with(b"-"))
+        {
+            let _ = iter.next();
+        }
+    }
+    false
+}
+
+fn usage(message: impl Into<String>) -> Failure {
+    Failure {
         code: "usage",
         message: message.into(),
         suggestions: Vec::new(),
-    };
-    let mut name = String::new();
-    for arg in args.iter().filter(|arg| *arg != "--json") {
-        let arg = arg.to_string_lossy();
-        if arg.starts_with('-') {
-            return Err(usage(&format!("unknown option {arg}")));
-        }
-        name.push_str(&arg);
     }
-    let catalog = Catalog::load();
-    match (describe, name.is_empty()) {
-        (true, false) => catalog.describe(&name),
-        (true, true) => Err(usage("name a widget to describe")),
-        (false, true) => Ok(catalog.list()),
-        (false, false) => Err(usage(&format!(
-            "widgets takes no name. Try lipan describe {name}"
-        ))),
+}
+
+impl Options {
+    fn parse(describe: bool, args: &[OsString]) -> Result<Self, Failure> {
+        let mut options = Self::default();
+        let mut iter = args.iter();
+        while let Some(arg) = iter.next() {
+            let text = arg.to_string_lossy();
+            let (flag, inline) = match text.split_once('=') {
+                Some((flag, value)) if flag.starts_with('-') => (flag, Some(value)),
+                _ => (text.as_ref(), None),
+            };
+            match flag {
+                "--json" => {
+                    if inline.is_some() {
+                        return Err(usage("--json does not take a value"));
+                    }
+                }
+                "--registry" => {
+                    let path = take_path_value(flag, inline, &mut iter)?;
+                    options.registries.push(path);
+                }
+                "--search" | "--category" | "--feature" | "--source" => {
+                    if describe {
+                        return Err(usage(format!(
+                            "{flag} is only supported with lipan widgets"
+                        )));
+                    }
+                    let value = take_text_value(flag, inline, &mut iter)?;
+                    options.set_filter(flag, value)?;
+                }
+                _ if text.starts_with('-') => {
+                    return Err(usage(format!("unknown option {text}")));
+                }
+                _ => options.name.push_str(&text),
+            }
+        }
+        Ok(options)
+    }
+
+    fn set_filter(&mut self, flag: &str, value: String) -> Result<(), Failure> {
+        let repeated = match flag {
+            "--search" => self.filter.search.replace(value).is_some(),
+            "--category" => self.filter.category.replace(value).is_some(),
+            "--feature" => self.filter.feature.replace(value).is_some(),
+            "--source" => {
+                let source = match value.to_ascii_lowercase().as_str() {
+                    "built-in" | "builtin" => SourceFilter::BuiltIn,
+                    "registry" => SourceFilter::Registry,
+                    _ => return Err(usage("--source must be built-in or registry")),
+                };
+                self.filter.source.replace(source).is_some()
+            }
+            _ => return Ok(()),
+        };
+        if repeated {
+            return Err(usage(format!("use {flag} only once")));
+        }
+        Ok(())
+    }
+}
+
+fn take_path_value<'a>(
+    flag: &str,
+    inline: Option<&str>,
+    iter: &mut impl Iterator<Item = &'a OsString>,
+) -> Result<PathBuf, Failure> {
+    match inline {
+        Some(value) if !value.is_empty() => Ok(PathBuf::from(value)),
+        Some(_) => Err(usage(format!("{flag} requires a file path"))),
+        None => iter
+            .next()
+            .filter(|v| !v.is_empty() && !v.as_encoded_bytes().starts_with(b"-"))
+            .map(PathBuf::from)
+            .ok_or_else(|| usage(format!("{flag} requires a file path"))),
+    }
+}
+
+fn take_text_value<'a>(
+    flag: &str,
+    inline: Option<&str>,
+    iter: &mut impl Iterator<Item = &'a OsString>,
+) -> Result<String, Failure> {
+    let raw = match inline {
+        Some(value) => value.to_owned(),
+        None => iter
+            .next()
+            .filter(|v| !v.as_encoded_bytes().starts_with(b"-"))
+            .map(|v| v.to_string_lossy().into_owned())
+            .ok_or_else(|| usage(format!("{flag} requires a value")))?,
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(usage(format!("{flag} requires a non-empty value")));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn report(describe: bool, args: &[OsString]) -> Result<Value, Failure> {
+    let options = Options::parse(describe, args)?;
+    match (describe, options.name.is_empty()) {
+        (true, true) => return Err(usage("name a widget to describe")),
+        (false, false) => {
+            return Err(usage(format!(
+                "widgets takes no name. Try lipan describe {}",
+                options.name
+            )));
+        }
+        _ => {}
+    }
+    let catalog = Catalog::load(&options.registries)?;
+    if describe {
+        catalog.describe(&options.name)
+    } else {
+        Ok(catalog.list(&options.filter))
     }
 }
 
 impl Catalog {
-    fn load() -> Self {
-        Self {
-            index: docs::index(),
-            api: serde_json::from_str(include_str!("api.json")).expect("generated JSON is valid"),
-        }
+    fn load(registry_paths: &[PathBuf]) -> Result<Self, Failure> {
+        let index = docs::index();
+        let api: Value =
+            serde_json::from_str(include_str!("api.json")).expect("generated JSON is valid");
+        let registries = if registry_paths.is_empty() {
+            registry::LoadedRegistries::default()
+        } else {
+            let builtin_widgets: HashMap<String, &'static str> = index
+                .iter()
+                .map(|widget| (normalize(widget.name), widget.name))
+                .collect();
+            let builtin_types: HashMap<String, String> = api["types"]
+                .as_object()
+                .expect("types are an object")
+                .keys()
+                .map(|name| (normalize(name), name.clone()))
+                .collect();
+            registry::load_all(registry_paths, &builtin_widgets, &builtin_types)?
+        };
+        Ok(Self {
+            index,
+            api,
+            registries,
+        })
     }
 
-    fn list(&self) -> Value {
-        let widgets: Vec<_> = self
+    fn list(&self, filter: &ListFilter) -> Value {
+        let mut widgets: Vec<_> = self
             .index
             .iter()
             .map(|widget| {
@@ -138,13 +314,46 @@ impl Catalog {
                 row
             })
             .collect();
-        json!({ "widgets": widgets })
+
+        for widget in &self.registries.widgets {
+            let row = widget.list_row();
+            let category = widget.category.as_str();
+            if let Some(pos) = widgets
+                .iter()
+                .rposition(|existing| str(&existing["category"]) == category)
+            {
+                widgets.insert(pos + 1, row);
+            } else {
+                widgets.push(row);
+            }
+        }
+
+        widgets.retain(|row| matches_filter(row, filter));
+        let mut out = json!({ "widgets": widgets });
+        if !self.registries.summaries.is_empty() {
+            out["registries"] = Value::Array(
+                self.registries
+                    .summaries
+                    .iter()
+                    .map(registry::RegistrySummary::to_value)
+                    .collect(),
+            );
+        }
+        out
     }
 
     fn describe(&self, query: &str) -> Result<Value, Failure> {
         let wanted = normalize(query);
         if let Some(widget) = self.index.iter().find(|w| normalize(w.name) == wanted) {
             return Ok(json!({ "widget": self.widget(widget) }));
+        }
+        if let Some(widget) = self
+            .registries
+            .widgets
+            .iter()
+            .find(|w| normalize(&w.name) == wanted)
+        {
+            return Ok(json!({ "widget": widget.describe_value() }));
         }
         if let Some((name, api)) = self.types().iter().find(|(n, _)| normalize(n) == wanted) {
             return Ok(json!({ "type": self.companion(name, api) }));
@@ -261,6 +470,24 @@ impl Catalog {
                 Some((rank(widget.name).or_else(described)?, widget.name))
             })
             .collect();
+        found.extend(self.registries.widgets.iter().filter_map(|widget| {
+            let described = || {
+                if wanted.len() <= 3 {
+                    return None;
+                }
+                let in_desc = normalize(&widget.description).contains(wanted);
+                let in_tags = widget
+                    .tags
+                    .iter()
+                    .any(|tag| normalize(tag).contains(wanted));
+                let in_crate = widget
+                    .crate_name
+                    .as_deref()
+                    .is_some_and(|name| normalize(name).contains(wanted));
+                (in_desc || in_tags || in_crate).then_some((2, 0))
+            };
+            Some((rank(&widget.name).or_else(described)?, widget.name.as_str()))
+        }));
         if found.is_empty() {
             found.extend(
                 self.types()
@@ -275,6 +502,79 @@ impl Catalog {
             .map(|(_, name)| name.into())
             .collect()
     }
+}
+
+fn matches_filter(row: &Value, filter: &ListFilter) -> bool {
+    let is_registry = str(&row["origin"]) == "registry";
+    if let Some(source) = filter.source {
+        let wanted_registry = source == SourceFilter::Registry;
+        if is_registry != wanted_registry {
+            return false;
+        }
+    }
+    if let Some(category) = &filter.category {
+        let row_cat = str(&row["category"]);
+        let needle_lower = category.to_lowercase();
+        let needle_norm = normalize(category);
+        let matched = row_cat.to_lowercase().contains(&needle_lower)
+            || (!needle_norm.is_empty() && normalize(row_cat).contains(&needle_norm));
+        if !matched {
+            return false;
+        }
+    }
+    if let Some(feature) = &filter.feature {
+        let matched = row["features"].as_array().is_some_and(|features| {
+            features
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|item| item.eq_ignore_ascii_case(feature))
+        });
+        if !matched {
+            return false;
+        }
+    }
+    if let Some(query) = &filter.search
+        && !matches_search(row, query)
+    {
+        return false;
+    }
+    true
+}
+
+fn matches_search(row: &Value, query: &str) -> bool {
+    let name = str(&row["name"]);
+    let norm_name = normalize(name);
+    let norm_query = normalize(query);
+    if !norm_query.is_empty() && norm_name.contains(&norm_query) {
+        return true;
+    }
+    let haystack = search_haystack(row);
+    query.split_whitespace().all(|term| {
+        let lower = term.to_lowercase();
+        let norm = normalize(term);
+        haystack.contains(&lower) || (!norm.is_empty() && norm_name.contains(&norm))
+    })
+}
+
+fn search_haystack(row: &Value) -> String {
+    let mut parts = vec![
+        str(&row["name"]),
+        str(&row["category"]),
+        str(&row["description"]),
+        str(&row["crate"]),
+        str(&row["registry"]),
+    ];
+    for list_key in ["features", "tags"] {
+        if let Some(items) = row[list_key].as_array() {
+            parts.extend(items.iter().filter_map(Value::as_str));
+        }
+    }
+    parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Reduce a companion type to its shape. `lipan describe` has the details.
