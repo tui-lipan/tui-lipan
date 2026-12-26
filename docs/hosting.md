@@ -1,6 +1,7 @@
 # Hosting
 
-For a remote terminal, use the native runner [over SSH](#openssh-forced-command).
+For a remote terminal, run one app [per SSH login](#openssh-forced-command)
+or [reconnect to a running app](#reconnect-over-ssh) on a personal account.
 For a window or another environment that provides its own event loop, use
 `tui_lipan::host` and [drive the app](#driving-an-app) yourself.
 
@@ -69,6 +70,51 @@ output TTYs, extra arguments and any `SSH_ORIGINAL_COMMAND` before UI startup.
 It never evaluates or displays client commands. Noninteractive commands, SCP
 and SFTP are outside this account's purpose. A dropped connection can end
 the process abruptly, so keep durable data outside per-connection UI state.
+
+## Reconnect over SSH
+
+Use [`resume-ssh-host`](https://github.com/tui-lipan/tui-lipan/blob/main/scripts/resume-ssh-host) with a personal Unix shell
+account and tmux on the **remote** machine. The app keeps its own PTY, so a
+network drop leaves its state, focus and background work in the same process.
+OpenSSH still handles each login. This launcher assumes you already have shell
+access. Keep the restricted `ForceCommand` account above separate.
+
+From the checkout on the remote machine, install the launcher and the counter
+in your home directory.
+
+```bash
+cargo build --release --no-default-features --example ssh_host
+mkdir -p "$HOME/bin"
+install -m 755 scripts/resume-ssh-host target/release/examples/ssh_host "$HOME/bin/"
+```
+
+Connect from your local terminal. Keep the single quotes so the remote shell
+expands `$HOME`.
+
+```bash
+ssh -t user@example.org 'bin/resume-ssh-host counter "$HOME/bin/ssh_host"'
+```
+
+Press **Enter** a few times. Press **Ctrl+b**, then **d** to detach, or close
+the terminal. Run the same command in another window. The count survives and
+the app resizes to the new terminal. Connecting again takes control and
+detaches any previous client. Press **Ctrl+b** twice to send it to the app.
+In the counter, **q** or **Esc** ends the app. The next connection starts at zero.
+
+- Substitute your own interactive executable's absolute path. It receives no
+  arguments. Choose a short name with letters, digits, underscores or hyphens.
+  The name selects the session. A different executable with the same name
+  resumes the original app until it exits.
+- Each name reserves a dedicated `tmux -L lipan-ssh-NAME` server for the Unix
+  user. Keep `TMUX_TMPDIR` consistent between logins. The launcher skips
+  personal tmux configuration. Anyone with the same account can take over.
+- Detached apps keep running until they exit or the host stops them. Check
+  that the host allows processes to survive logout. Save durable data
+  separately so it survives restarts.
+
+After the debug build above, `python3 scripts/smoke-ssh-host.py --resume`
+tests connection loss, resizing, takeover, detach and quit with private local
+PTYs and tmux. It needs no SSH server.
 
 ## Driving an app
 

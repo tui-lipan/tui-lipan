@@ -1,0 +1,36 @@
+#!/bin/sh
+# For personal shell accounts only. See docs/hosting.md.
+set -eu
+
+if [ "${SSH_ORIGINAL_COMMAND+x}" = x ] || [ "$#" -ne 2 ]; then
+    echo 'Usage: resume-ssh-host NAME /absolute/path/to/app' >&2
+    exit 1
+fi
+if ! [ -t 0 ] || ! [ -t 1 ]; then
+    echo 'A terminal is required. Connect with ssh -t.' >&2
+    exit 1
+fi
+case $1 in
+    ''|*[!A-Za-z0-9_-]*)
+        echo 'Use letters, digits, underscores or hyphens for the session name.' >&2
+        exit 1 ;;
+esac
+case $2 in
+    /*) ;;
+    *) echo 'Use an absolute executable path.' >&2; exit 1 ;;
+esac
+if ! [ -f "$2" ] || ! [ -x "$2" ]; then
+    echo 'The app must be executable.' >&2
+    exit 1
+fi
+
+# One new-session command creates or takes over the PTY, even if the
+# previous connection looks live. Keep the whole grid for the app.
+# Pass multiple arguments so tmux execs directly without parsing a shell string.
+unset TMUX
+exec tmux -L "lipan-ssh-$1" -f /dev/null \
+    start-server \; \
+    set-option -g status off \; \
+    set-option -g focus-events on \; \
+    unbind-key -a \; bind-key d detach-client \; bind-key C-b send-prefix \; \
+    new-session -A -D -s app /usr/bin/env "$2"
