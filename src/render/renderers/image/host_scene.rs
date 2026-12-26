@@ -33,6 +33,8 @@ pub(crate) enum SourceIdentity {
     /// A source a terminal program transmitted.
     #[cfg(feature = "terminal-images")]
     Terminal(crate::widgets::ImageSourceKey),
+    #[cfg(all(feature = "terminal-images", feature = "ui-snapshot-png"))]
+    Preview(u64),
     /// Pixels without an identity beyond themselves: a still image, or one frame of a moving one.
     Pixels { hash: u64, frame: usize },
     /// Pixels that show beside another revision of the same image.

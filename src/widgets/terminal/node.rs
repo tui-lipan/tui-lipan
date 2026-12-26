@@ -31,6 +31,7 @@ use super::selection::{
 /// Runtime node for terminal rendering.
 #[derive(Clone)]
 pub(crate) struct TerminalNode {
+    pub scale: f32,
     pub text: Arc<str>,
     pub lines: Arc<[Vec<Span>]>,
     pub wrapped_rows: Arc<[bool]>,
@@ -215,6 +216,11 @@ impl TerminalNode {
         };
         self.has_cell_layout = screen.has_cell_layout();
         self.apply_snapshot(&snapshot);
+        // Preview rows have no one-to-one mapping to the screen. A cursor move alone
+        // can shift the entire fallback view, and the pixel host needs a new image.
+        if self.scale < 1.0 {
+            return Some((TerminalDamage::Full, false, true));
+        }
         Some((damage, graphics_only, visual_changed))
     }
 
@@ -240,7 +246,8 @@ impl TerminalNode {
 
     /// Are the styled lines the sole source of this pane's painted cells?
     pub(crate) fn comparable_lines(&self) -> bool {
-        !self.has_cell_layout
+        self.scale == 1.0
+            && !self.has_cell_layout
             && !self.border
             && !self.scrollbar
             && self.padding == Padding::default()

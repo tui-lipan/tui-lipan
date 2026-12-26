@@ -833,10 +833,20 @@ pub(crate) struct DiffLineRangeDragState {
 
 /// A keyed terminal node can be rebound to another live child without moving focus.
 #[cfg(feature = "terminal")]
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(crate) struct TerminalFocusRecipient {
     pub node_id: NodeId,
     pub screen: Option<crate::widgets::TerminalScreenHandle>,
+    // Reconciliation can remove the focused node or its input handler before focus-out.
+    pub on_input: Callback<crate::widgets::TerminalInputEvent>,
+}
+
+#[cfg(feature = "terminal")]
+impl PartialEq for TerminalFocusRecipient {
+    fn eq(&self, other: &Self) -> bool {
+        // view() can recreate the input callback without changing the focused child.
+        self.node_id == other.node_id && self.screen == other.screen
+    }
 }
 
 pub(crate) struct FocusState {

@@ -360,6 +360,9 @@ fn draw_images(
 }
 ```
 
+- A live [terminal preview](widgets/terminal.md#terminal-low-level) can arrive as one image.
+  Moving or scaling it reuses its source and revision until visible content, pane colors or
+  host pixel density change.
 - A `source` names one image for as long as it is shown, and its `revision` the pixels it has.
   A source that stops showing and comes back keeps its name, so a texture kept for it a while
   (an animation's frames, an image scrolled out and back) is drawn again without an upload.

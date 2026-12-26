@@ -16,6 +16,8 @@ mod image_layer;
 mod paint_observer;
 #[cfg(feature = "ui-snapshot-png")]
 mod png;
+#[cfg(all(feature = "terminal-images", feature = "ui-snapshot-png"))]
+pub(crate) use png::frame_pixels;
 
 pub use cast::CastRecording;
 pub use image_layer::CapturedImage;

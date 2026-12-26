@@ -162,7 +162,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | Widget | Description |
 |--------|-------------|
 | `ManagedTerminal` | Widget-owned PTY with automatic or manual launch and restart |
-| `Terminal` | Low-level terminal viewport with hardware caret controls and configurable context-menu routing |
+| `Terminal` | Low-level terminal viewport with caret controls, context-menu routing and read-only previews |
 | `TerminalPty` | PTY spawner and I/O bridge |
 | `TerminalScreen` | VT100/VT220 screen emulator |
 

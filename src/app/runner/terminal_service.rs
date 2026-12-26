@@ -148,6 +148,7 @@ impl<C: Component> AppRunner<C> {
         let previous = self.focus.last_emitted_terminal_focus.as_ref();
         let current = self.terminal_focus_recipient(self.focus.focused, self.focus.window_focused);
         if previous == current.as_ref() {
+            self.focus.last_emitted_terminal_focus = current;
             return;
         }
         if let Some(recipient) = previous {
@@ -174,11 +175,12 @@ impl<C: Component> AppRunner<C> {
         }
         match self.core.tree.node(id).kind {
             NodeKind::Terminal(ref node)
-                if node.input_mouse_mode().focus_events_enabled && node.on_input.is_some() =>
+                if node.scale == 1.0 && node.input_mouse_mode().focus_events_enabled =>
             {
                 Some(TerminalFocusRecipient {
                     node_id: id,
                     screen: node.screen.clone(),
+                    on_input: node.on_input.clone()?,
                 })
             }
             _ => None,
@@ -188,23 +190,21 @@ impl<C: Component> AppRunner<C> {
     #[cfg(feature = "terminal")]
     fn emit_terminal_focus_sequence(&self, recipient: &TerminalFocusRecipient, focused: bool) {
         let id = recipient.node_id;
-        if !self.core.tree.is_valid(id) {
+        // A live child may have disabled reports via CSI ? 1004 l. Check the
+        // retained screen even when a preview has replaced the entire subtree.
+        if self.core.tree.is_valid(id)
+            && let NodeKind::Terminal(node) = &self.core.tree.node(id).kind
+        {
+            if node.screen != recipient.screen || !node.input_mouse_mode().focus_events_enabled {
+                return;
+            }
+        } else if recipient
+            .screen
+            .as_ref()
+            .is_some_and(|screen| !screen.mouse_mode().focus_events_enabled)
+        {
             return;
         }
-        let NodeKind::Terminal(node) = &self.core.tree.node(id).kind else {
-            return;
-        };
-        // Only send focus events if the PTY application has requested them
-        // via CSI ? 1004 h (ReportFocusInOut mode).
-        // A replacement screen has a different input recipient. Never send the old child's
-        // focus-out through the new child's callback. Callbacks themselves are recreated by
-        // view(), so the live screen is the stable identity across ordinary reconciliations.
-        if node.screen != recipient.screen || !node.input_mouse_mode().focus_events_enabled {
-            return;
-        }
-        let Some(cb) = node.on_input.as_ref() else {
-            return;
-        };
 
         let (focus_in, focus_out) = focus_sequences();
         let (kind, bytes) = if focused {
@@ -213,7 +213,7 @@ impl<C: Component> AppRunner<C> {
             (TerminalInputKind::FocusOut, focus_out)
         };
 
-        cb.emit(TerminalInputEvent {
+        recipient.on_input.emit(TerminalInputEvent {
             kind,
             key: None,
             bytes: Arc::<[u8]>::from(bytes),

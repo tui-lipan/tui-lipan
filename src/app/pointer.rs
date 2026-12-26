@@ -14,9 +14,7 @@ pub(crate) fn has_pointer_target(node: &Node) -> bool {
     }
     match node.kind {
         NodeKind::Input(_) | NodeKind::TextArea(_) => true,
-        #[cfg(feature = "terminal")]
-        NodeKind::Terminal(_) => true,
-        _ => false,
+        _ => has_terminal_pointer_target(node),
     }
 }
 
@@ -28,16 +26,14 @@ pub(crate) fn has_explicit_pointer_target(node: &Node) -> bool {
     match &node.kind {
         NodeKind::Input(input) => input.accepts_pointer_text(),
         NodeKind::TextArea(area) => area.accepts_pointer_text(),
-        #[cfg(feature = "terminal")]
-        NodeKind::Terminal(_) => true,
-        _ => false,
+        _ => has_terminal_pointer_target(node),
     }
 }
 
 pub(crate) fn has_terminal_pointer_target(node: &Node) -> bool {
     #[cfg(feature = "terminal")]
     {
-        matches!(&node.kind, NodeKind::Terminal(_))
+        matches!(&node.kind, NodeKind::Terminal(terminal) if terminal.scale == 1.0)
     }
     #[cfg(not(feature = "terminal"))]
     {
@@ -179,7 +175,9 @@ fn terminal_request_at(tree: &NodeTree, hit: NodeId, x: i16, y: i16) -> Option<P
         let mut current = Some(hit);
         while let Some(id) = current {
             let node = tree.node(id);
-            if let NodeKind::Terminal(terminal) = &node.kind {
+            if let NodeKind::Terminal(terminal) = &node.kind
+                && terminal.scale == 1.0
+            {
                 return crate::widgets::internal::terminal_mouse_content_rect(tree, id)
                     .filter(|rect| rect.contains(x, y))
                     .and_then(|_| {
@@ -216,7 +214,9 @@ pub(crate) fn automatic_pointer(
     while let Some(id) = current {
         let node = tree.node(id);
         #[cfg(feature = "terminal")]
-        if let NodeKind::Terminal(terminal) = &node.kind {
+        if let NodeKind::Terminal(terminal) = &node.kind
+            && terminal.scale == 1.0
+        {
             return crate::widgets::internal::terminal_mouse_content_rect(tree, id)
                 .filter(|rect| rect.contains(x, y))
                 .and_then(|_| terminal_pointer(terminal));
@@ -252,7 +252,9 @@ fn widget_pointer(node: &Node) -> Option<PointerShape> {
 /// The pointer a widget showing text selects with, ignoring which cell of it the mouse is over.
 fn intrinsic_pointer(node: &Node) -> Option<PointerShape> {
     #[cfg(feature = "terminal")]
-    if let NodeKind::Terminal(terminal) = &node.kind {
+    if let NodeKind::Terminal(terminal) = &node.kind
+        && terminal.scale == 1.0
+    {
         return terminal_pointer(terminal);
     }
     widget_pointer(node)
@@ -821,6 +823,23 @@ mod tests {
             pointer_at(&tree, separator, inner.y, PointerMode::Interactive),
             None
         );
+    }
+
+    #[cfg(feature = "terminal")]
+    #[test]
+    fn preview_ignores_child_pointer_requests() {
+        use crate::widgets::{Terminal, TerminalScreen};
+        use std::{cell::RefCell, rc::Rc};
+        let screen = Rc::new(RefCell::new(TerminalScreen::new(6, 38, 0)));
+        screen.borrow_mut().process_bytes(b"\x1b]22;grab\x07");
+        let preview = tree(Terminal::new().screen(screen).scale(0.5));
+        for mode in [
+            PointerMode::Terminal,
+            PointerMode::Explicit,
+            PointerMode::Interactive,
+        ] {
+            assert_eq!(pointer_at(&preview, 2, 2, mode), None);
+        }
     }
 
     #[cfg(feature = "terminal")]

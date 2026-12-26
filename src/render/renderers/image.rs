@@ -2999,6 +2999,62 @@ pub(crate) struct TerminalImageRender {
     pub(crate) use_placements: bool,
 }
 
+/// Scale the original screen into the preview, retaining its full destination when clipped.
+#[cfg(all(feature = "terminal-images", feature = "ui-snapshot-png"))]
+pub(crate) fn record_terminal_preview(
+    f: &mut crate::render::Frame<'_>,
+    owner: crate::core::node::NodeId,
+    node: &crate::widgets::internal::TerminalNode,
+    style: crate::style::Style,
+    content: Rect,
+    clip: crate::render::layout::Rect,
+    paint: &mut ImagePaintState,
+) -> bool {
+    let (Some(cell), Some(screen)) = (paint.host_cell(), &node.screen) else {
+        return false;
+    };
+    let Some((cols, rows)) = screen.size() else {
+        return false;
+    };
+    let Some((id, revision, picture)) = screen.preview(cell, style) else {
+        return false;
+    };
+    // Fit both dimensions with one scale, before clipping. A pane may be larger
+    // than its program's grid or constrained to a different aspect ratio.
+    let scale = node
+        .scale
+        .min(f32::from(content.w) / f32::from(cols.max(1)))
+        .min(f32::from(content.h) / f32::from(rows.max(1)));
+    let along = |at: i16, room: u16, count: u16, unit: u32| {
+        let start = i32::from(at).saturating_mul(unit as i32);
+        let length = (f32::from(count) * scale * unit as f32).round().max(1.0) as u32;
+        let inset = u32::from(room).saturating_mul(unit).saturating_sub(length) / 2;
+        (start.saturating_add(inset as i32), length)
+    };
+    let (x, width) = along(content.x, content.w, cols, cell.width);
+    let (y, height) = along(content.y, content.h, rows, cell.height);
+    let image = host_scene::HostImage {
+        identity: SourceIdentity::Preview(id),
+        revision,
+        source_rect: host_scene::pixel_rect((0, 0), (picture.width(), picture.height())),
+        picture: host_scene::Picture::Decoded(picture),
+        dest: crate::host::PixelRect {
+            x,
+            y,
+            width,
+            height,
+        },
+        z: 0,
+        above_text: true,
+        pane: None,
+    };
+    // Clear the entire viewport including margins. Only the fallback paints text.
+    f.buffer_mut()
+        .clear_styled(clip, crate::render::common::to_cell_style(style));
+    paint.record_host_image(f.buffer_mut(), owner, image, clip, false);
+    true
+}
+
 /// Record a terminal's images for a host that draws them, if this paints for one.
 #[cfg(feature = "terminal-images")]
 pub(crate) fn record_terminal_images(
