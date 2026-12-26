@@ -12,10 +12,11 @@ in `crates/lipan-game/examples/night_ferry/`. Run
 to gather three lights and dock at the tower. Press M for untimed play,
 P to pause, R to restart and Q to quit.
 
-Web/WASM examples live under `examples/web/` and are standalone crates:
+[Edit and share the web examples](web-backend.md#web-examples-in-this-repo)
+in a browser. Each runs as a standalone WASM crate.
 
-- `examples/web/hello`
-- `examples/web/search_palette`
+- `examples/web/hello` lets you style a counter and choose its starting value and step.
+- `examples/web/search_palette` lets you change the modal and search your own entries.
 
 Feature-gated examples require `--features`:
 

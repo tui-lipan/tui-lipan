@@ -1,100 +1,54 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>tui-lipan web search palette</title>
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.css"
-    />
-    <style>
-      html,
-      body {
-        height: 100%;
-        margin: 0;
-        background: #111;
-      }
-      #term,
-      #term canvas {
-        user-select: none;
-      }
-      #term {
-        height: 100%;
-        width: 100%;
-        box-sizing: border-box;
-        padding: 8px;
-      }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Search palette · tui-lipan</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./node_modules/@xterm/xterm/css/xterm.css" />
+    <link rel="stylesheet" href="../shared/editor.css" />
   </head>
   <body>
-    <div id="term"></div>
+    <header>
+      <div>
+        <span class="brand">tui-lipan / wasm</span>
+        <h1>Search palette</h1>
+      </div>
+      <a href="./src/lib.rs" target="_blank" rel="noopener">View Rust source ↗</a>
+    </header>
+    <main>
+      <fieldset id="settings" disabled aria-labelledby="edit-heading">
+        <h2 id="edit-heading">Edit example</h2>
+        <label>Modal title <input name="title" value="Open File" maxlength="48" required /></label>
+        <label>Width in columns <input name="width" type="number" value="60" min="24" max="100" required /></label>
+        <label class="entries">Search entries
+          <textarea name="entries" rows="10" maxlength="1536" spellcheck="false" required aria-describedby="format"></textarea>
+        </label>
+        <p id="format">Use one <code>path | description</code> per line. Descriptions are optional. Start a group with <code># Heading</code> and add blank lines for spacing.</p>
+        <div class="actions">
+          <button id="copy">Copy link</button>
+          <button id="reset">Reset</button>
+        </div>
+        <p>Links include the settings above. Preview interactions stay local.</p>
+        <p role="status" id="status">Loading example…</p>
+        <input hidden readonly id="link" aria-label="Example link" />
+      </fieldset>
+      <section>
+        <h2>Live preview</h2>
+        <div id="term" class="palette"></div>
+        <p>Click the terminal or tab into it. Type to filter. Use ↑ and ↓ to select, Enter to open, Esc to close and <code>/</code> to reopen.</p>
+      </section>
+    </main>
     <script type="module">
-      import { Terminal } from "https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/+esm";
-      import { FitAddon } from "https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/+esm";
-      import { parseSgrMouse } from "../shared/sgr_mouse.js";
-      import init, { WebSearchPaletteHandle } from "./pkg/tui_lipan_web_search_palette.js";
+      import { Terminal } from "./node_modules/@xterm/xterm/lib/xterm.mjs";
+      import { FitAddon } from "./node_modules/@xterm/addon-fit/lib/addon-fit.mjs";
+      import { start } from "../shared/editor.js";
+      import init, { WebSearchPaletteHandle, default_entries } from "./pkg/tui_lipan_web_search_palette.js";
 
       await init();
-      const el = document.getElementById("term");
-      const term = new Terminal({
-        fontFamily: "monospace",
-        theme: { background: "#1e1e1e" },
-      });
-      const fit = new FitAddon();
-      term.loadAddon(fit);
-      term.open(el);
-      fit.fit();
-
-      const app = new WebSearchPaletteHandle(term, term.cols, term.rows);
-
-      function isPasteShortcut(ev) {
-        const key = ev.key;
-        return (
-          (ev.ctrlKey && (key === "v" || key === "V")) ||
-          (ev.shiftKey && key === "Insert")
-        );
-      }
-
-      term.onKey(async (ev) => {
-        if (isPasteShortcut(ev.domEvent) && navigator.clipboard?.readText) {
-          try {
-            app.prime_clipboard_text(await navigator.clipboard.readText());
-          } catch {}
-        }
-        app.on_key_down(ev.domEvent);
-      });
-
-      term.onData((data) => {
-        const parsed = parseSgrMouse(data);
-        if (!parsed) {
-          return;
-        }
-
-        app.on_mouse(
-          parsed.x,
-          parsed.y,
-          parsed.button,
-          parsed.phase,
-          parsed.isWheel,
-          parsed.shift,
-          parsed.alt,
-          parsed.ctrl,
-        );
-      });
-
-      let resizeRaf = 0;
-      let mutLast = { c: term.cols, r: term.rows };
-      window.addEventListener("resize", () => {
-        if (resizeRaf) cancelAnimationFrame(resizeRaf);
-        resizeRaf = requestAnimationFrame(() => {
-          resizeRaf = 0;
-          fit.fit();
-          const c = term.cols;
-          const r = term.rows;
-          if (c === mutLast.c && r === mutLast.r) return;
-          mutLast = { c, r };
-          app.resize(c, r);
-        });
+      document.querySelector("[name=entries]").value = default_entries();
+      start(Terminal, FitAddon, WebSearchPaletteHandle, (app, values) => {
+        app.configure(values.title, Number(values.width), values.entries);
       });
     </script>
   </body>

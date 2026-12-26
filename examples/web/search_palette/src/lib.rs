@@ -13,8 +13,40 @@ use tui_lipan_web_shared::mouse_event_from_raw;
 
 struct SearchPaletteDemo;
 
-#[derive(Default)]
+const DEFAULT_ENTRIES: &str = include_str!("entries.txt");
+
+#[wasm_bindgen]
+pub fn default_entries() -> String {
+    DEFAULT_ENTRIES.trim_end().to_owned()
+}
+
+fn parse_entries(text: &str) -> Arc<[SearchEntry<Arc<str>>]> {
+    text.lines()
+        .map(|line| {
+            let line = line.trim();
+            if line.is_empty() {
+                return SearchEntry::spacer();
+            }
+            if let Some(header) = line.strip_prefix("# ") {
+                return SearchEntry::header(header);
+            }
+            let (path, description) = line.split_once('|').unwrap_or((line, ""));
+            let path: Arc<str> = path.trim().into();
+            let entry = SearchEntry::item(path.clone(), path);
+            if description.trim().is_empty() {
+                entry
+            } else {
+                entry.description(description.trim())
+            }
+        })
+        .collect()
+}
+
 struct State {
+    title: Arc<str>,
+    width: u16,
+    entries: Arc<[SearchEntry<Arc<str>>]>,
+    revision: u32,
     show: bool,
     last_selected: Option<Arc<str>>,
     modal_transparent_frame_bg: bool,
@@ -22,6 +54,11 @@ struct State {
 
 #[derive(Clone, Debug)]
 enum Msg {
+    Configure {
+        title: Arc<str>,
+        width: u16,
+        entries: Arc<[SearchEntry<Arc<str>>]>,
+    },
     Toggle(bool),
     Selected(SearchEvent<Arc<str>>),
     Activated(SearchEvent<Arc<str>>),
@@ -33,7 +70,15 @@ impl Component for SearchPaletteDemo {
     type State = State;
 
     fn create_state(&self, _props: &Self::Properties) -> Self::State {
-        State::default()
+        State {
+            title: "Open File".into(),
+            width: 60,
+            entries: parse_entries(DEFAULT_ENTRIES),
+            revision: 0,
+            show: false,
+            last_selected: None,
+            modal_transparent_frame_bg: false,
+        }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
@@ -126,52 +171,9 @@ impl Component for SearchPaletteDemo {
         }
 
         if ctx.state.show {
-            let entries = vec![
-                SearchEntry::header("Sources"),
-                SearchEntry::item("src/lib.rs", Arc::from("src/lib.rs"))
-                    .description("Crate root & re-exports"),
-                SearchEntry::item("src/app.rs", Arc::from("src/app.rs"))
-                    .description("Application entrypoint"),
-                SearchEntry::item("src/style/theme.rs", Arc::from("src/style/theme.rs"))
-                    .description("Style and theming primitives"),
-                SearchEntry::spacer(),
-                SearchEntry::header("Widgets"),
-                SearchEntry::item(
-                    "src/widgets/list/mod.rs",
-                    Arc::from("src/widgets/list/mod.rs"),
-                )
-                .description("List widget"),
-                SearchEntry::item(
-                    "src/widgets/search_palette/mod.rs",
-                    Arc::from("src/widgets/search_palette/mod.rs"),
-                )
-                .description("Search palette widget"),
-                SearchEntry::item(
-                    "src/widgets/text_area/mod.rs",
-                    Arc::from("src/widgets/text_area/mod.rs"),
-                )
-                .description("Multi-line text editor"),
-                SearchEntry::spacer(),
-                SearchEntry::header("Examples"),
-                SearchEntry::item(
-                    "examples/search_palette_hub.rs",
-                    Arc::from("examples/search_palette_hub.rs"),
-                )
-                .description("Native hub demo"),
-                SearchEntry::item(
-                    "examples/web/search_palette/src/lib.rs",
-                    Arc::from("examples/web/search_palette/src/lib.rs"),
-                )
-                .description("Web demo"),
-                SearchEntry::item(
-                    "examples/markdown_hub.rs",
-                    Arc::from("examples/markdown_hub.rs"),
-                )
-                .description("Markdown hub demo"),
-            ];
-
             let palette = SearchPalette::<Arc<str>>::new()
-                .entries(entries)
+                .entries_arc(ctx.state.entries.clone())
+                .reset_key(ctx.state.revision.to_string())
                 .height(Length::Auto)
                 .input_border(false)
                 .list_border(false)
@@ -183,9 +185,9 @@ impl Component for SearchPaletteDemo {
             let palette = palette.list_item_hover_style(Style::new().bg(Color::DarkGray));
 
             let mut modal = Modal::new()
-                .title("Open File")
+                .title(ctx.state.title.clone())
                 .child(palette)
-                .width(Length::Px(60))
+                .width(Length::Px(ctx.state.width))
                 .height(Length::Auto)
                 .border_style(BorderStyle::Rounded)
                 .padding(0)
@@ -204,6 +206,21 @@ impl Component for SearchPaletteDemo {
 
     fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
         match msg {
+            Msg::Configure {
+                title,
+                width,
+                entries,
+            } => {
+                ctx.state.title = title;
+                ctx.state.width = width;
+                ctx.state.entries = entries;
+                // Each edit previews the same unfiltered palette as opening its link.
+                ctx.state.revision = ctx.state.revision.wrapping_add(1);
+                ctx.state.modal_transparent_frame_bg = false;
+                ctx.state.last_selected = None;
+                ctx.state.show = true;
+                Update::render()
+            }
             Msg::Toggle(show) => {
                 ctx.state.show = show;
                 Update::render()
@@ -259,6 +276,22 @@ impl WebSearchPaletteHandle {
         })
     }
 
+    pub fn configure(
+        &self,
+        title: String,
+        width: u16,
+        entries: &str,
+    ) -> std::result::Result<(), JsValue> {
+        self.app
+            .borrow_mut()
+            .dispatch_message(Msg::Configure {
+                title: title.into(),
+                width,
+                entries: parse_entries(entries),
+            })
+            .map_err(js_err)
+    }
+
     pub fn on_key_down(&self, ev: web_sys::KeyboardEvent) -> std::result::Result<(), JsValue> {
         let Ok(mut app) = self.app.try_borrow_mut() else {
             return Ok(());
@@ -270,6 +303,10 @@ impl WebSearchPaletteHandle {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The shared xterm bridge passes raw SGR fields"
+    )]
     pub fn on_mouse(
         &self,
         x: i32,

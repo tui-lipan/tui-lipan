@@ -1,11 +1,12 @@
 # tui-lipan web hello
 
-Proof-of-concept: a counter UI running in the browser via xterm.js. Demonstrates
-the `web` backend feature - the same `Component` code that runs natively also
-compiles to `wasm32-unknown-unknown` and renders through xterm.js with no
-changes inside the component itself.
+Edit the frame title, label, initial count, step and border style while the
+counter runs in xterm.js. Each change restarts the count. Click the terminal
+or tab into it to try the keyboard controls.
 
-For the full guide see [`docs/web-backend.md`](../../../docs/web-backend.md).
+Use **Copy link** to share the editor settings with someone who can open the same
+site. **Reset** returns to the defaults. See the [web guide](../../../docs/web-backend.md#web-examples-in-this-repo)
+for link contents and browser checks.
 
 ## Prerequisites
 
@@ -28,8 +29,8 @@ Or from the repo root:
 make -C examples/web hello
 ```
 
-`serve.py` is required - plain `python -m http.server` serves `.mjs` and
-`.wasm` as `text/plain`, which browsers refuse to execute as modules / wasm.
+`serve.py` serves the shared editor and the example from the same origin,
+with MIME types for JavaScript, WASM and the Rust source link.
 
 ## Fast iteration
 

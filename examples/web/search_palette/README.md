@@ -1,9 +1,14 @@
 # tui-lipan web search_palette
 
 Browser/WASM port of `examples/search_palette_hub.rs` (Palette tab) using xterm.js and the `web`
-backend.
+backend. Edit the modal title, width and entries to open a fresh search.
+Enter one path per line, optionally followed by `| description`. Use `# Heading`
+for group headers and blank lines for spacers. Click the terminal or tab into
+it to filter results.
 
-For the full guide see [`docs/web-backend.md`](../../../docs/web-backend.md).
+Use **Copy link** to share the editor settings with someone who can open the same
+site. **Reset** returns to the defaults. See the [web guide](../../../docs/web-backend.md#web-examples-in-this-repo)
+for link contents and browser checks.
 
 ## Prerequisites
 
@@ -26,8 +31,8 @@ Or from the repo root:
 make -C examples/web search-palette
 ```
 
-`serve.py` is required - plain `python -m http.server` serves `.mjs` and
-`.wasm` as `text/plain`, which browsers refuse to execute as modules / wasm.
+`serve.py` serves the shared editor and the example from the same origin,
+with MIME types for JavaScript, WASM and the Rust source link.
 
 ## Measure browser latency
 

@@ -1,0 +1,14 @@
+# Sources
+src/lib.rs | Crate root & re-exports
+src/app.rs | Application entrypoint
+src/style/theme.rs | Style and theming primitives
+
+# Widgets
+src/widgets/list/mod.rs | List widget
+src/widgets/search_palette/mod.rs | Search palette widget
+src/widgets/text_area/mod.rs | Multi-line text editor
+
+# Examples
+examples/search_palette_hub.rs | Native hub demo
+examples/web/search_palette/src/lib.rs | Web demo
+examples/markdown_hub.rs | Markdown hub demo

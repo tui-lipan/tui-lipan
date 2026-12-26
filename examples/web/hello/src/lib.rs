@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use wasm_bindgen::prelude::*;
 
 use tui_lipan::WebTerminal;
@@ -5,48 +7,65 @@ use tui_lipan::core::component::{Component, Context, KeyUpdate, Update};
 use tui_lipan::core::element::Element;
 use tui_lipan::core::event::{KeyCode, KeyEvent};
 use tui_lipan::mount_web;
-use tui_lipan::prelude::{Frame, Text, VStack};
+use tui_lipan::prelude::{BorderStyle, Frame, Text, VStack};
 use tui_lipan::style::Style;
 use tui_lipan_web_shared::mouse_event_from_raw;
 
 struct WebCounter;
 
+struct Counter {
+    title: Arc<str>,
+    label: Arc<str>,
+    count: i32,
+    step: i32,
+    border: BorderStyle,
+}
+
 impl Component for WebCounter {
-    type Message = ();
+    type Message = Counter;
     type Properties = ();
-    type State = i32;
+    type State = Counter;
 
     fn create_state(&self, _props: &Self::Properties) -> Self::State {
-        0
+        Counter {
+            title: "wasm hello".into(),
+            label: "count".into(),
+            count: 0,
+            step: 1,
+            border: BorderStyle::Plain,
+        }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
+        let state = &ctx.state;
         Frame::new()
-            .title("wasm hello")
-            .border(true)
+            .title(state.title.clone())
+            .border_style(state.border)
             .child(
                 VStack::new()
                     .gap(1)
                     .child(
-                        Text::new(format!("count: {}", ctx.state)).style(Style::default().bold()),
+                        Text::new(format!("{}: {}", state.label, state.count))
+                            .style(Style::new().bold()),
                     )
-                    .child(Text::new("keys: + / -   (adjust terminal size to reflow)")),
+                    .child(Text::new(format!("+ / -   step {}", state.step))),
             )
             .into()
     }
 
-    fn update(&mut self, (): Self::Message, _ctx: &mut Context<Self>) -> Update {
-        Update::none()
+    fn update(&mut self, settings: Counter, ctx: &mut Context<Self>) -> Update {
+        ctx.state = settings;
+        Update::render()
     }
 
     fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
         match key.code {
             KeyCode::Char('+') | KeyCode::Char('=') => {
-                ctx.state += 1;
+                ctx.state.count = ctx.state.count.saturating_add(ctx.state.step);
                 KeyUpdate::handled(Update::render())
             }
             KeyCode::Char('-') | KeyCode::Char('_') => {
-                ctx.state = ctx.state.saturating_sub(1);
+                ctx.state.count = ctx.state.count.saturating_sub(ctx.state.step);
                 KeyUpdate::handled(Update::render())
             }
             _ => KeyUpdate::unhandled(Update::none()),
@@ -69,6 +88,32 @@ impl WebHelloHandle {
         })
     }
 
+    pub fn configure(
+        &self,
+        title: String,
+        label: String,
+        count: i32,
+        step: i32,
+        border: &str,
+    ) -> Result<(), JsValue> {
+        let border = match border {
+            "Rounded" => BorderStyle::Rounded,
+            "Double" => BorderStyle::Double,
+            "Thick" => BorderStyle::Thick,
+            _ => BorderStyle::Plain,
+        };
+        self.app
+            .borrow_mut()
+            .dispatch_message(Counter {
+                title: title.into(),
+                label: label.into(),
+                count,
+                step,
+                border,
+            })
+            .map_err(js_err)
+    }
+
     pub fn on_key_down(&self, ev: web_sys::KeyboardEvent) -> Result<(), JsValue> {
         let Ok(mut app) = self.app.try_borrow_mut() else {
             return Ok(());
@@ -87,6 +132,10 @@ impl WebHelloHandle {
             .map_err(js_err)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The shared xterm bridge passes raw SGR fields"
+    )]
     pub fn on_mouse(
         &self,
         x: i32,
