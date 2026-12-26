@@ -1,5 +1,6 @@
 mod color;
 mod decorations;
+mod folds;
 mod layout;
 mod node;
 mod reconcile;
@@ -354,6 +355,7 @@ pub struct TextArea {
     pub(crate) on_sentinel_click: Option<Callback<TextAreaSentinelClickEvent>>,
     pub(crate) decorations: Vec<TextAreaDecoration>,
     pub(crate) virtual_texts: Vec<TextAreaVirtualText>,
+    folded_lines: folds::Folds,
 }
 
 impl Default for TextArea {
@@ -468,6 +470,7 @@ impl Default for TextArea {
             on_sentinel_click: None,
             decorations: Vec::new(),
             virtual_texts: Vec::new(),
+            folded_lines: folds::Folds::default(),
         }
     }
 }
@@ -557,6 +560,23 @@ impl TextArea {
         self.cursor_controlled = true;
         self.bound_history = Some(state.core.share_history());
         self
+    }
+
+    /// Collapse zero-based, half-open logical line ranges, leaving each first
+    /// line visible. Overlapping ranges merge. A block opens temporarily when
+    /// a cursor enters its body. Supply updated ranges when the text changes.
+    pub fn folded_lines(
+        mut self,
+        ranges: impl IntoIterator<Item = std::ops::Range<usize>>,
+    ) -> Self {
+        self.folded_lines = folds::Folds::new(ranges);
+        self
+    }
+
+    fn secondary_cursors(&self) -> &[usize] {
+        self.bound_history
+            .as_ref()
+            .map_or(&[], |h| h.secondary_cursors())
     }
 
     /// Show line numbers.
@@ -1586,6 +1606,9 @@ impl crate::layout::hash::LayoutHash for TextArea {
         self.read_only.hash(hasher);
         if self.wrap && !self.read_only {
             self.cursor.hash(hasher);
+            if !self.secondary_cursors().is_empty() {
+                self.secondary_cursors().hash(hasher);
+            }
         }
 
         for s in &self.sentinels {
@@ -1594,6 +1617,9 @@ impl crate::layout::hash::LayoutHash for TextArea {
         }
         self.images.len().hash(hasher);
         self.virtual_texts.hash(hasher);
+        if !self.folded_lines.is_empty() {
+            self.active_folds().hash(hasher);
+        }
 
         let needs_content =
             matches!(self.width, Length::Auto) || matches!(self.height, Length::Auto);

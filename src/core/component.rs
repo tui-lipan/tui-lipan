@@ -1984,6 +1984,7 @@ impl<C: Component> Context<C> {
             .borrow()
             .contains(&identity)
             || editor.anchor().is_some()
+            || !editor.secondary_cursors().is_empty()
             || editor.text().contains(['\n', '\r'])
         {
             return Update::render();

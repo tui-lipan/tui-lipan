@@ -64,6 +64,7 @@ impl TextInput {
         let cursor = text.len();
         Self {
             core: TextBufferCore {
+                secondary: None,
                 text,
                 cursor,
                 anchor: None,

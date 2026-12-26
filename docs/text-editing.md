@@ -181,9 +181,7 @@ fn view(&self, ctx: &Context<Self>) -> Element {
 fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
     match msg {
         Msg::EditorChanged(ev) => {
-            ctx.state.editor.set_text(ev.value.to_string());
-            ctx.state.editor.set_cursor(ev.cursor);
-            ctx.state.editor.set_anchor(ev.anchor);
+            ev.apply_to(&mut ctx.state.editor);
             Update::render()
         }
     }
@@ -370,8 +368,8 @@ Msg::Changed(event) => {
 
 This returns a render request. For simple single-row edits, the runtime can
 refresh the focused editor and its caret immediately. The next layout rebuilds
-the owning view before using the retained tree. Wrapping, selection, visible
-scrollbars and views that read caret metrics use normal reconciliation.
+the owning view before using the retained tree. Wrapping, selection, secondary cursors,
+visible scrollbars and views that read caret metrics use normal reconciliation.
 
 Return `Update::render()` whenever other output depends on the edit. Examples
 include an autocomplete popup, a character count, and a shortcut callback that
@@ -482,6 +480,48 @@ selection, irrespective of soft wraps. A selection ending exactly at the start
 of a later line excludes that line. Both endpoints follow the original content,
 including for a backward selection. Indentation and comment commands emit a
 single range replacement through the widget's `on_edit` callback.
+
+## Folding and multiple cursors
+
+Run `cargo run --example code_editor`. F2 toggles the sample function body.
+F3 adds a cursor on the next line. Type at several positions, undo with Ctrl+Z
+and press Esc to keep only the primary cursor. The example owns these shortcuts.
+
+```rust
+use tui_lipan::{TextArea, TextEditor};
+
+let mut editor = TextEditor::new("one\ntwo\nthree\nfour");
+editor.set_secondary_cursors([14]); // start of "four"
+let area = TextArea::bound(&editor).folded_lines(std::iter::once(0..3));
+editor.insert_str("> ");
+assert_eq!(editor.text(), "> one\ntwo\nthree\n> four");
+assert_eq!(editor.secondary_cursors(), &[18]);
+assert!(editor.undo());
+assert_eq!(editor.secondary_cursors(), &[14]);
+```
+
+Pass zero-based, half-open logical line ranges to `TextArea::folded_lines`.
+The first line remains visible and shows a clipped count such as `… +2`.
+Overlapping ranges merge. Empty and single-line ranges have no effect.
+The app supplies the ranges for each revision. Omit a range to expand it.
+A cursor inside a body temporarily reveals that block. Up and Down follow
+visible rows. Line numbers, byte offsets and selections refer to the full
+source, so editing a selection across a fold also changes hidden text.
+
+Use `TextEditor::set_secondary_cursors` to replace the extra byte offsets.
+They clamp to UTF-8 boundaries and exclude duplicates and the primary cursor.
+Adding them clears the primary selection. Focused editable areas show extra
+cursors as reversed cells. A secondary cursor at the end of a full wrapped
+line gets a continuation row. Inspect `secondary_cursors()` after applying a
+`TextAreaEvent` with `apply_to` to receive the updated positions.
+
+Typing, inserting a string, default text paste, Backspace and Delete operate
+at each insertion point. Each operation creates one undo step. Undo and redo
+restore all participating cursors. Coincident points merge after deletion.
+`on_edit` reports a single range replacement spanning the affected text.
+Newline indentation and tab expansion use the primary cursor's settings and
+column. Navigation, selecting text, or `clear_secondary_cursors()` returns
+to one cursor. Word and line commands operate on the primary cursor.
 
 ## TextArea Tab Behavior
 

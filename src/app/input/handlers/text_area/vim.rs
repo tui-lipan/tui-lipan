@@ -79,7 +79,6 @@ pub(super) enum VimKeyOutcome {
 }
 
 pub(super) struct VimLayoutCtx<'a> {
-    pub wrap: bool,
     pub visual_lines: Option<&'a [TextAreaVisualLine]>,
     pub sentinel: Option<&'a SentinelInfo>,
     pub tab_stop: usize,
@@ -588,23 +587,16 @@ pub(super) fn vim_repeat_vertical_motion(
     let count = vim_repeat_count(state);
     let mut changed = false;
     for _ in 0..count {
-        let moved = if layout.wrap {
-            layout
-                .visual_lines
-                .map(|lines| {
-                    perform_visual_vertical_nav(
-                        editor,
-                        action,
-                        lines,
-                        layout.sentinel,
-                        layout.tab_stop,
-                        layout.virtual_texts,
-                    )
-                })
-                .unwrap_or(false)
-        } else {
-            false
-        };
+        let moved = layout.visual_lines.is_some_and(|lines| {
+            perform_visual_vertical_nav(
+                editor,
+                action,
+                lines,
+                layout.sentinel,
+                layout.tab_stop,
+                layout.virtual_texts,
+            )
+        });
         changed |= if moved {
             true
         } else if matches!(action, Action::MoveDown) {
@@ -1049,23 +1041,16 @@ pub(super) fn vim_visual_repeat_vertical_motion(
     for _ in 0..count {
         ensure_visual_anchor(editor, state);
         let anchor = state.visual_anchor;
-        let moved = if layout.wrap {
-            layout
-                .visual_lines
-                .map(|lines| {
-                    perform_visual_vertical_nav(
-                        editor,
-                        action,
-                        lines,
-                        layout.sentinel,
-                        layout.tab_stop,
-                        layout.virtual_texts,
-                    )
-                })
-                .unwrap_or(false)
-        } else {
-            false
-        };
+        let moved = layout.visual_lines.is_some_and(|lines| {
+            perform_visual_vertical_nav(
+                editor,
+                action,
+                lines,
+                layout.sentinel,
+                layout.tab_stop,
+                layout.virtual_texts,
+            )
+        });
         state.visual_anchor = anchor;
         if let Some(anchor) = anchor {
             editor.set_anchor(Some(anchor));
@@ -2847,6 +2832,7 @@ fn vim_paste_image(
                     images_after: Some(new_images),
                     sentinels_before: None,
                     sentinels_after: None,
+                    ..Default::default()
                 },
             );
         }

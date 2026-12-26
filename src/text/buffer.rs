@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::callback::Callback;
 use crate::clipboard::ImageContent;
 use crate::text::edit::{EditMetadata, RestoredMetadata, TextEdit, TextEditEvent, TextEditKind};
+use crate::text::editor::cursors::{MultiEdit, Secondary};
 use crate::utils::text::clamp_cursor;
 use crate::utils::text::{
     next_char_boundary, prev_char_boundary, word_boundary_left, word_boundary_right,
@@ -20,32 +21,45 @@ const MAX_STAGED_HISTORY_STEPS: usize = 64;
 /// a new edit copies only the group pointers and, on merge, the last group.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EditHistory {
-    groups: Arc<VecDeque<Arc<TextEdit>>>,
+    groups: Arc<VecDeque<EditGroup>>,
     applied: usize,
+}
+
+#[derive(Clone, Debug)]
+enum EditGroup {
+    Single(Arc<TextEdit>),
+    Multi(Arc<MultiEdit>),
 }
 
 impl EditHistory {
     fn push(&mut self, edit: TextEdit) {
         let groups = Arc::make_mut(&mut self.groups);
-        groups.truncate(self.applied);
-        if let Some(last) = groups.back_mut()
+        if self.applied > 0
+            && let EditGroup::Single(last) = &mut groups[self.applied - 1]
             && last.try_merge(&edit)
         {
+            groups.truncate(self.applied);
             return;
         }
+        self.append(EditGroup::Single(Arc::new(edit)));
+    }
+
+    fn append(&mut self, edit: EditGroup) {
+        let groups = Arc::make_mut(&mut self.groups);
+        groups.truncate(self.applied);
         if groups.len() == DEFAULT_HISTORY_LIMIT {
             groups.pop_front();
         }
-        groups.push_back(Arc::new(edit));
+        groups.push_back(edit);
         self.applied = groups.len();
     }
 
-    fn undo(&mut self) -> Option<&TextEdit> {
+    fn undo(&mut self) -> Option<&EditGroup> {
         self.applied = self.applied.checked_sub(1)?;
         Some(&self.groups[self.applied])
     }
 
-    fn redo(&mut self) -> Option<&TextEdit> {
+    fn redo(&mut self) -> Option<&EditGroup> {
         let edit = self.groups.get(self.applied)?;
         self.applied += 1;
         Some(edit)
@@ -69,6 +83,7 @@ impl StagedMetadata {
             images_after: self.images.clone(),
             sentinels_before: self.sentinels_before.clone(),
             sentinels_after: self.sentinels.clone(),
+            ..Default::default()
         }
     }
 }
@@ -137,6 +152,7 @@ fn discard_deferred_metadata_callbacks(token: u64) {
 #[derive(Debug)]
 struct StagedHistoryStep {
     expected_text: Arc<str>,
+    secondary: Secondary,
     record: EditHistory,
     deferred_callbacks_token: Option<u64>,
     staged_metadata: Option<StagedMetadata>,
@@ -165,6 +181,7 @@ impl StagedHistory {
 }
 
 pub(crate) struct CommittedStagedChange {
+    secondary: Secondary,
     pub(crate) deferred_callbacks_token: Option<u64>,
     pub(crate) staged_metadata: Option<StagedMetadata>,
 }
@@ -226,8 +243,17 @@ impl SharedHistory {
         })))
     }
 
-    pub(crate) fn handle(&self) -> SharedHistoryHandle {
-        SharedHistoryHandle(Arc::clone(&self.0))
+    pub(crate) fn record_multi(&self, edit: MultiEdit) {
+        let mut inner = self.lock();
+        inner.record.append(EditGroup::Multi(Arc::new(edit)));
+        inner.changed();
+    }
+
+    fn handle(&self, secondary: Secondary) -> SharedHistoryHandle {
+        SharedHistoryHandle {
+            inner: Arc::clone(&self.0),
+            secondary,
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, SharedHistoryInner> {
@@ -298,6 +324,7 @@ impl SharedHistory {
                 inner.staged = None;
             }
             return StagedCommitOutcome::Verbatim(CommittedStagedChange {
+                secondary: step.secondary,
                 deferred_callbacks_token: step.deferred_callbacks_token,
                 staged_metadata: step.staged_metadata,
             });
@@ -314,6 +341,7 @@ impl SharedHistory {
         if step.staged_metadata.is_some() {
             if sentinel_codepoints_match(expected_text, step.expected_text.as_ref()) {
                 return StagedCommitOutcome::TransformedWithMetadata(CommittedStagedChange {
+                    secondary: None,
                     deferred_callbacks_token: step.deferred_callbacks_token.take(),
                     staged_metadata: step.staged_metadata.take(),
                 });
@@ -341,11 +369,18 @@ impl Clone for SharedHistory {
 
 /// Shared handle to a bound [`TextEditor`](super::TextEditor)'s authoritative undo history.
 #[derive(Clone, Debug)]
-pub(crate) struct SharedHistoryHandle(Arc<Mutex<SharedHistoryInner>>);
+pub(crate) struct SharedHistoryHandle {
+    inner: Arc<Mutex<SharedHistoryInner>>,
+    secondary: Secondary,
+}
 
 impl SharedHistoryHandle {
+    pub(crate) fn secondary_cursors(&self) -> &[usize] {
+        self.secondary.as_deref().map_or(&[], Vec::as_slice)
+    }
+
     fn lock(&self) -> MutexGuard<'_, SharedHistoryInner> {
-        self.0
+        self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -356,17 +391,25 @@ impl SharedHistoryHandle {
     /// runtime operation arrived before the first `on_change` event was drained), continues from
     /// that staged snapshot; otherwise drops stale staged steps and starts from the committed
     /// record.
-    pub(crate) fn checkout_for_text(&self, text: &str) -> (EditHistory, u64) {
+    pub(crate) fn checkout_for_text(&self, text: &str) -> (EditHistory, u64, Secondary) {
         let mut inner = self.lock();
         if let Some(staged) = inner.staged.as_ref()
             && staged.base_generation == inner.generation
             && let Some(last) = staged.steps.back()
             && last.expected_text.as_ref() == text
         {
-            return (last.record.clone(), staged.base_generation);
+            return (
+                last.record.clone(),
+                staged.base_generation,
+                last.secondary.clone(),
+            );
         }
         inner.clear_staged();
-        (inner.record.clone(), inner.generation)
+        (
+            inner.record.clone(),
+            inner.generation,
+            self.secondary.clone(),
+        )
     }
 
     /// Stage a runtime history checkpoint to be committed when the matching `TextAreaEvent` is
@@ -375,6 +418,7 @@ impl SharedHistoryHandle {
         &self,
         base_generation: u64,
         expected_text: Arc<str>,
+        secondary: Secondary,
         record: EditHistory,
         deferred_callbacks_token: Option<u64>,
         staged_metadata: Option<StagedMetadata>,
@@ -388,6 +432,7 @@ impl SharedHistoryHandle {
         }
         let step = StagedHistoryStep {
             expected_text,
+            secondary,
             record,
             deferred_callbacks_token,
             staged_metadata,
@@ -420,6 +465,7 @@ impl SharedHistoryHandle {
 /// that are identical across single-line and multi-line modes live here.
 #[derive(Clone, Debug)]
 pub struct TextBufferCore {
+    pub(crate) secondary: Secondary,
     pub(crate) text: String,
     pub(crate) cursor: usize,
     pub(crate) anchor: Option<usize>,
@@ -431,6 +477,7 @@ pub struct TextBufferCore {
 impl Default for TextBufferCore {
     fn default() -> Self {
         Self {
+            secondary: None,
             text: String::new(),
             cursor: 0,
             anchor: None,
@@ -443,7 +490,10 @@ impl Default for TextBufferCore {
 
 impl PartialEq for TextBufferCore {
     fn eq(&self, other: &Self) -> bool {
-        self.text == other.text && self.cursor == other.cursor && self.anchor == other.anchor
+        self.text == other.text
+            && self.cursor == other.cursor
+            && self.anchor == other.anchor
+            && self.secondary == other.secondary
     }
 }
 
@@ -451,7 +501,7 @@ impl Eq for TextBufferCore {}
 
 impl TextBufferCore {
     pub(crate) fn share_history(&self) -> SharedHistoryHandle {
-        self.history.handle()
+        self.history.handle(self.secondary.clone())
     }
 
     // ── Accessors ────────────────────────────────────────────────────────
@@ -503,27 +553,48 @@ impl TextBufferCore {
 
     /// Undo the most recent edit.
     pub fn undo(&mut self) -> bool {
-        let mut inner = self.history.lock();
-        let Some(edit) = inner.record.undo() else {
-            self.last_restored_metadata = None;
-            return false;
-        };
-        self.last_restored_metadata =
-            edit.undo_on(&mut self.text, &mut self.cursor, &mut self.anchor);
-        inner.changed();
-        true
+        self.replay_history(true)
     }
 
     /// Redo the most recently undone edit.
     pub fn redo(&mut self) -> bool {
+        self.replay_history(false)
+    }
+
+    fn replay_history(&mut self, undo: bool) -> bool {
         let mut inner = self.history.lock();
-        let Some(edit) = inner.record.redo() else {
+        let group = if undo {
+            inner.record.undo()
+        } else {
+            inner.record.redo()
+        };
+        let Some(group) = group else {
             self.last_restored_metadata = None;
             return false;
         };
-        self.last_restored_metadata =
-            edit.apply_to(&mut self.text, &mut self.cursor, &mut self.anchor);
-        inner.changed();
+        match group {
+            EditGroup::Single(edit) => {
+                self.secondary = edit.metadata.as_ref().and_then(|meta| {
+                    if undo {
+                        meta.secondary_before.clone()
+                    } else {
+                        meta.secondary_after.clone()
+                    }
+                });
+                self.last_restored_metadata = if undo {
+                    edit.undo_on(&mut self.text, &mut self.cursor, &mut self.anchor)
+                } else {
+                    edit.apply_to(&mut self.text, &mut self.cursor, &mut self.anchor)
+                };
+                inner.changed();
+            }
+            EditGroup::Multi(edit) => {
+                let edit = Arc::clone(edit);
+                inner.changed();
+                drop(inner);
+                edit.replay(self, undo, false);
+            }
+        }
         true
     }
 
@@ -541,6 +612,7 @@ impl TextBufferCore {
     // ── Sync / setters ───────────────────────────────────────────────────
 
     pub(crate) fn sync_from(&mut self, text: &str, cursor: usize, anchor: Option<usize>) {
+        self.secondary = None;
         let text_changed = self.text != text;
         if text_changed {
             self.text = text.to_string();
@@ -624,6 +696,9 @@ impl TextBufferCore {
                 self.text = value.to_string();
                 self.cursor = clamp_cursor(&self.text, cursor);
                 self.anchor = anchor.map(|a| clamp_cursor(&self.text, a));
+                self.secondary = committed.secondary.clone().filter(|points| {
+                    self.anchor.is_none() && points.binary_search(&self.cursor).is_err()
+                });
                 Self::finish_committed_metadata(committed, images, sentinels);
             }
             StagedCommitOutcome::TransformedWithMetadata(committed) => {
@@ -650,6 +725,7 @@ impl TextBufferCore {
                 // consistent rather than silently dropping metadata updates.
             }
             StagedCommitOutcome::Unmatched => {
+                self.secondary = None;
                 if self.text != value {
                     let prev_cursor = self.cursor;
                     let prev_anchor = self.anchor;
@@ -696,6 +772,7 @@ impl TextBufferCore {
 
     /// Set the text, clamping the cursor and clearing selection.
     pub fn set_text(&mut self, text: impl Into<String>) {
+        self.secondary = None;
         self.text = text.into();
         self.cursor = clamp_cursor(&self.text, self.cursor);
         self.anchor = self.anchor.map(|a| clamp_cursor(&self.text, a));
@@ -705,17 +782,20 @@ impl TextBufferCore {
 
     /// Set the cursor position (byte index), clearing selection.
     pub fn set_cursor(&mut self, cursor: usize) {
+        self.secondary = None;
         self.cursor = clamp_cursor(&self.text, cursor);
         self.anchor = None;
     }
 
     /// Set the cursor position without clearing selection.
     pub fn set_cursor_keep_anchor(&mut self, cursor: usize) {
+        self.secondary = None;
         self.cursor = clamp_cursor(&self.text, cursor);
     }
 
     /// Set the selection anchor.
     pub fn set_anchor(&mut self, anchor: Option<usize>) {
+        self.secondary = None;
         self.anchor = anchor.map(|a| clamp_cursor(&self.text, a));
     }
 
@@ -723,6 +803,7 @@ impl TextBufferCore {
 
     /// Select all text.
     pub fn select_all(&mut self) -> bool {
+        self.secondary = None;
         if self.text.is_empty() {
             return false;
         }
@@ -751,6 +832,10 @@ impl TextBufferCore {
     // ── Edit recording ───────────────────────────────────────────────────
 
     pub(super) fn record_edit(&mut self, edit: TextEdit) -> &TextEditEvent {
+        self.secondary = edit
+            .metadata
+            .as_ref()
+            .and_then(|meta| meta.secondary_after.clone());
         let event = self.last_edit.insert(TextEditEvent::from(&edit));
         self.last_restored_metadata =
             edit.apply_to(&mut self.text, &mut self.cursor, &mut self.anchor);
@@ -841,6 +926,9 @@ impl TextBufferCore {
 
     /// Insert a character at the cursor, replacing any selection.
     pub fn insert_char(&mut self, c: char) -> bool {
+        if self.secondary.is_some() {
+            return self.edit_cursors(c.encode_utf8(&mut [0; 4]), TextEditKind::Insert);
+        }
         let (start, end, kind) = if let Some((start, end)) = self.selection() {
             (start, end, TextEditKind::Replace)
         } else {
@@ -853,6 +941,9 @@ impl TextBufferCore {
 
     /// Delete the previous character or selection.
     pub fn backspace(&mut self) -> bool {
+        if self.secondary.is_some() {
+            return self.edit_cursors("", TextEditKind::DeleteBackspace);
+        }
         self.normalize_cursor_and_anchor();
         if self.delete_selection() {
             return true;
@@ -866,6 +957,9 @@ impl TextBufferCore {
 
     /// Delete the character at the cursor or selection.
     pub fn delete(&mut self) -> bool {
+        if self.secondary.is_some() {
+            return self.edit_cursors("", TextEditKind::DeleteForward);
+        }
         self.normalize_cursor_and_anchor();
         if self.delete_selection() {
             return true;
@@ -907,6 +1001,7 @@ impl TextBufferCore {
 
     /// Move one character left, clearing selection.
     pub fn move_left(&mut self) -> bool {
+        self.secondary = None;
         self.normalize_cursor_and_anchor();
         // If there's a selection, move to the start of it
         if let Some((start, _)) = self.selection() {
@@ -927,6 +1022,7 @@ impl TextBufferCore {
 
     /// Move one character right, clearing selection.
     pub fn move_right(&mut self) -> bool {
+        self.secondary = None;
         self.normalize_cursor_and_anchor();
         // If there's a selection, move to the end of it
         if let Some((_, end)) = self.selection() {
@@ -947,6 +1043,7 @@ impl TextBufferCore {
 
     /// Extend selection one character left.
     pub fn select_left(&mut self) -> bool {
+        self.secondary = None;
         self.normalize_cursor_and_anchor();
         if self.cursor == 0 {
             return false;
@@ -965,6 +1062,7 @@ impl TextBufferCore {
 
     /// Extend selection one character right.
     pub fn select_right(&mut self) -> bool {
+        self.secondary = None;
         self.normalize_cursor_and_anchor();
         if self.cursor >= self.text.len() {
             return false;
@@ -983,6 +1081,7 @@ impl TextBufferCore {
 
     /// Move to the beginning of the previous word, clearing selection.
     pub fn move_word_left(&mut self) -> bool {
+        self.secondary = None;
         self.normalize_cursor_and_anchor();
         self.anchor = None;
         let old = self.cursor;
@@ -992,6 +1091,7 @@ impl TextBufferCore {
 
     /// Move to the end of the next word, clearing selection.
     pub fn move_word_right(&mut self) -> bool {
+        self.secondary = None;
         self.normalize_cursor_and_anchor();
         self.anchor = None;
         let old = self.cursor;
@@ -1001,6 +1101,7 @@ impl TextBufferCore {
 
     /// Extend selection to the beginning of the previous word.
     pub fn select_word_left(&mut self) -> bool {
+        self.secondary = None;
         self.normalize_cursor_and_anchor();
         let old = self.cursor;
         if self.anchor.is_none() {
@@ -1013,6 +1114,7 @@ impl TextBufferCore {
 
     /// Extend selection to the end of the next word.
     pub fn select_word_right(&mut self) -> bool {
+        self.secondary = None;
         self.normalize_cursor_and_anchor();
         let old = self.cursor;
         if self.anchor.is_none() {

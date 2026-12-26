@@ -97,6 +97,8 @@ pub(crate) struct TextAreaVisualCacheEntry {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextAreaVisualCache {
+    folds: super::folds::Folds,
+    secondary: Vec<usize>,
     entries: Vec<TextAreaVisualCacheEntry>,
     prepared_entries: Vec<TextAreaPreparedCacheEntry>,
 }
@@ -118,6 +120,10 @@ struct TextAreaPreparedCacheEntry {
 }
 
 impl TextAreaVisualCache {
+    pub(crate) fn has_folds(&self) -> bool {
+        !self.folds.is_empty()
+    }
+
     fn entry(&self, key: &TextAreaVisualKey) -> Option<&TextAreaVisualCacheEntry> {
         self.entries.iter().find(|entry| entry.key == *key)
     }
@@ -289,6 +295,15 @@ impl TextAreaVisualCache {
     /// panic inside multi-byte characters.
     pub(crate) fn latest_lines(&self) -> Option<&[TextAreaVisualLine]> {
         self.entries.last().map(|e| e.lines.as_ref())
+    }
+
+    /// Share the latest rows across keyboard dispatch without copying a large file.
+    pub(crate) fn latest_lines_cloned(&self) -> Option<Arc<[TextAreaVisualLine]>> {
+        self.entries.last().map(|e| Arc::clone(&e.lines))
+    }
+
+    pub(super) fn fold_header(&self, line: usize) -> usize {
+        self.folds.header(line).unwrap_or(line)
     }
 
     /// Zero-based source line shown on visual row `row`.
@@ -843,6 +858,50 @@ pub(crate) fn layout_line_with_inline_virtual_text(
     (max_line_width, caret_adjusted)
 }
 
+// A cursor past the last cell of a hard line needs a real continuation
+// row. Merge the sorted insertion points with the projected rows once, so
+// even a cursor on every line does not require repeated vector insertions.
+fn reserve_secondary_caret_rows(
+    lines: &mut Vec<TextAreaVisualLine>,
+    mut secondary: &[usize],
+    width: usize,
+) {
+    let mut result = Vec::new();
+    let mut copied = 0;
+    for (i, row) in lines.iter().enumerate() {
+        while secondary.first().is_some_and(|&byte| byte < row.end) {
+            secondary = &secondary[1..];
+        }
+        if secondary.is_empty() {
+            break;
+        }
+        if secondary[0] != row.end
+            || row.visual_end_col.saturating_sub(row.visual_start_col) != width
+            || lines
+                .get(i + 1)
+                .is_some_and(|next| next.line_num == row.line_num)
+        {
+            continue;
+        }
+        result.extend_from_slice(&lines[copied..=i]);
+        copied = i + 1;
+        result.push(TextAreaVisualLine {
+            line_num: row.line_num,
+            continuation: true,
+            start: row.end,
+            end: row.end,
+            visual_start_col: row.visual_end_col,
+            visual_end_col: row.visual_end_col,
+            starts_with_virtual_text: false,
+            ends_with_virtual_text: false,
+        });
+    }
+    if copied != 0 {
+        result.extend_from_slice(&lines[copied..]);
+        *lines = result;
+    }
+}
+
 fn cursor_visual_line_for_wrapped_lines(lines: &[TextAreaVisualLine], cursor: usize) -> usize {
     text_area_visual_line_for_cursor(lines, cursor)
 }
@@ -854,7 +913,11 @@ pub fn measure_text_area(text_area: &TextArea) -> (u16, u16) {
     let mut h = 0usize;
 
     let tab_stop = text_area.tab_display_width as usize;
-    for line in value.lines() {
+    let folds = text_area.active_folds();
+    for (idx, line) in value.lines().enumerate() {
+        if folds.hides(idx) {
+            continue;
+        }
         w = w.max(str_visual_width_with_tabs(
             line,
             sentinel.as_ref(),
@@ -1029,6 +1092,17 @@ pub(crate) fn text_area_auto_height_for_width(
 }
 
 fn stable_wrapped_auto_height_lines(text_area: &TextArea, inner_w: u16) -> usize {
+    if !text_area.read_only && !text_area.secondary_cursors().is_empty() {
+        // Several independent full rows can need a continuation at once.
+        return calculate_text_area_visual_metrics(
+            text_area,
+            inner_w,
+            true,
+            hash_text(&text_area.value),
+            None,
+        )
+        .total_visual_lines;
+    }
     let mut normal_layout = text_area.clone();
     normal_layout.read_only = true;
     let mut cache = TextAreaVisualCache::default();
@@ -1130,6 +1204,22 @@ pub(crate) fn calculate_text_area_visual_metrics(
         },
     );
 
+    let folds = text_area.active_folds();
+    // Drawing, selection and hit testing all use the same projected rows.
+    // Prepared text is independent of which sections are currently visible.
+    let secondary = if wrap && !text_area.read_only {
+        text_area.secondary_cursors()
+    } else {
+        &[]
+    };
+    if let Some(cache) = cache.as_mut()
+        && (cache.folds != folds || cache.secondary != secondary)
+    {
+        cache.entries.clear();
+        cache.folds = folds.clone();
+        cache.secondary.clear();
+        cache.secondary.extend_from_slice(secondary);
+    }
     if let Some(cache) = cache.as_mut()
         && let Some(entry) = cache.promote(&cache_key, text_area)
     {
@@ -1197,7 +1287,11 @@ pub(crate) fn calculate_text_area_visual_metrics(
         source_lines.push(start..end);
         start = end + 1;
     }
-    let mut visual_lines = Vec::<TextAreaVisualLine>::with_capacity(logical_lines_count);
+    let mut visual_lines = Vec::<TextAreaVisualLine>::with_capacity(if folds.is_empty() {
+        logical_lines_count
+    } else {
+        0
+    });
 
     let has_inline_virtual_text = text_area.virtual_texts.iter().any(|vt| {
         vt.placement == super::VirtualTextPlacement::Inline
@@ -1205,9 +1299,12 @@ pub(crate) fn calculate_text_area_visual_metrics(
     });
 
     let mut caret_adjusted = false;
-    let max_line_width = if has_inline_virtual_text {
+    let max_line_width = if has_inline_virtual_text || (!wrap && !folds.is_empty()) {
         let mut max_line_width = 0usize;
         for (idx, source) in source_lines.iter().enumerate() {
+            if folds.hides(idx) {
+                continue;
+            }
             let line_start = source.start;
             let line_end = source.end;
             let line = &value[source.clone()];
@@ -1269,6 +1366,9 @@ pub(crate) fn calculate_text_area_visual_metrics(
                     && range.start >= source_lines[logical_line_idx + 1].start
                 {
                     logical_line_idx += 1;
+                }
+                if folds.hides(logical_line_idx) {
+                    continue;
                 }
                 let line_num = logical_line_idx + 1;
                 let source = &source_lines[logical_line_idx];
@@ -1380,6 +1480,9 @@ pub(crate) fn calculate_text_area_visual_metrics(
         return geometry;
     }
 
+    if !secondary.is_empty() {
+        reserve_secondary_caret_rows(&mut visual_lines, secondary, content_width);
+    }
     // allow(unused_mut): the diff-view feature gate below conditionally mutates these.
     #[allow(unused_mut)]
     let mut total_visual_lines = visual_lines.len();

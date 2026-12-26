@@ -100,7 +100,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `KeyCapture` | Invisible focus target for [shortcut recording](input.md#keycapture) |
 | `Hyperlink` | Clickable text link with opt-in keyboard activation |
 | `Input` | Single-line text field |
-| `TextArea` | Multi-line editor with presets, block indentation, position jumps, Vim, syntax, source line bars, images and sentinels |
+| `TextArea` | Multi-line editor with presets, folding, multiple cursors, block indentation, position jumps, Vim, syntax, source line bars, images and sentinels |
 | `DiffView` | Diff viewer with source navigation, optional change bars and an optional shared scroll viewport for inline blocks (feature: `diff-view`) |
 | `Checkbox` | Toggle with indeterminate state |
 | `Radio` | Radio button group |

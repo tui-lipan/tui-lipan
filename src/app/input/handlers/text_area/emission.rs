@@ -160,6 +160,7 @@ pub(super) fn emit_text_area_editor_change(
                     .is_some()
                     .then(|| emission.sentinels.to_vec()),
                 sentinels_after: pending_sentinels.clone(),
+                ..Default::default()
             });
         if let Some(rewritten_edit) =
             editor.rewrite_pending_edit_to(&current_value, cursor, anchor, metadata)

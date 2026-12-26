@@ -66,6 +66,10 @@ pub(crate) fn try_local_edit(
         || ta.color_strategy.is_some()
         || !ta.images.is_empty()
         || !ta.sentinels.is_empty()
+        || ta
+            .bound_history
+            .as_ref()
+            .is_some_and(|h| !h.secondary_cursors().is_empty())
         || !ta.decorations.is_empty()
         || !ta.virtual_texts.is_empty()
         || ta.copy_excluded_bytes.is_some()
@@ -675,7 +679,7 @@ fn scroll_to_logical_line_offset(
     visible_lines: usize,
 ) -> usize {
     let max_offset = total_visual_lines.saturating_sub(visible_lines);
-    let target_one_based = target_line.saturating_add(1);
+    let target_one_based = visual_cache.fold_header(target_line).saturating_add(1);
 
     // `TextAreaVisualLine::line_num` is currently one-based. Choose the first
     // visual row whose source line is at or after the requested zero-based

@@ -916,6 +916,7 @@ pub(crate) struct TextAreaExtrasRenderCtx<'a> {
 }
 
 pub(crate) struct TextAreaContentRenderCtx<'a> {
+    pub secondary: &'a [usize],
     pub value: &'a str,
     pub cursor: usize,
     pub anchor: Option<usize>,
@@ -938,6 +939,7 @@ pub(crate) fn render_text_area(
     parts: TextAreaRenderParts<'_>,
 ) {
     let TextAreaContentRenderCtx {
+        secondary,
         value,
         cursor,
         anchor,
@@ -1715,6 +1717,18 @@ pub(crate) fn render_text_area(
         if !placeholder_active {
             let is_last_visual_for_logical_line = visual_idx + 1 == visual_lines.len()
                 || visual_lines[visual_idx + 1].line_num != vline.line_num;
+            if is_last_visual_for_logical_line && visual_cache.has_folds() {
+                let next = visual_lines
+                    .get(visual_idx + 1)
+                    .map_or(geometry.total_logical_lines, |row| row.line_num - 1);
+                let hidden = next.saturating_sub(vline.line_num);
+                if hidden > 0 {
+                    spans.push(Span::styled(
+                        format!(" … +{hidden}"),
+                        to_cell_style(row_line_number_style),
+                    ));
+                }
+            }
             for vt in eol_virtual_texts_for_visual_line(
                 value,
                 virtual_texts,
@@ -1747,6 +1761,94 @@ pub(crate) fn render_text_area(
             Paragraph::new(Line::from(spans)).scroll((cdy, paragraph_scroll_x)),
             clipped_content,
         );
+
+        // The host owns the primary caret. Paint additional insertion points
+        // in the cells themselves so all backends can display them.
+        if is_focused
+            && !disabled
+            && !read_only
+            && !secondary.is_empty()
+            && !placeholder_active
+            && (wrap || vline.visual_end_col >= h_scroll_start)
+        {
+            // Work in this row's byte window. The unwrapped virtual-text
+            // path scrolls a full paragraph, so bound that window here.
+            let mut start = visible_byte_start;
+            let mut end = visible_byte_end;
+            let mut hints =
+                inline_virtual_insertions_for_line(value, virtual_texts, vline.start, vline.end);
+            hints.retain(|hint| hint.anchor != 0 || vline.starts_with_virtual_text);
+            if !wrap && has_virtual_text {
+                let byte_at = |col| {
+                    vline.start
+                        + util::byte_at_col_sentinel_tabs_virtual(
+                            vline.text,
+                            col,
+                            sentinel.as_ref(),
+                            tab_stop,
+                            &hints,
+                        )
+                };
+                start = byte_at(h_scroll_start);
+                end = byte_at(h_scroll_start.saturating_add(content_width));
+            }
+            let first = secondary.partition_point(|&c| c < start);
+            let mut prev = start;
+            let mut col = if !wrap && has_virtual_text {
+                str_visual_width_with_tabs(
+                    &value[vline.start..start],
+                    sentinel.as_ref(),
+                    0,
+                    tab_stop,
+                )
+            } else {
+                visible_start_col
+            };
+            let mut virtual_width = 0usize;
+            let mut hints = hints.iter().peekable();
+            let origin = if wrap {
+                visible_start_col
+            } else {
+                h_scroll_start
+            };
+            let caret_width = content_rect_width
+                .saturating_add(crate::widgets::text_area_cursor_reserve(wrap, read_only));
+            let clip = crate::render::layout::Rect {
+                width: caret_width,
+                ..content_rect
+            }
+            .intersection(rrect);
+            for &byte in secondary[first..].iter().take_while(|&&byte| byte <= end) {
+                if !value.is_char_boundary(byte)
+                    || !visual_line_contains_cursor(&visual_lines, visual_idx, byte)
+                {
+                    continue;
+                }
+                col = col.saturating_add(str_visual_width_with_tabs(
+                    &value[prev..byte],
+                    sentinel.as_ref(),
+                    col,
+                    tab_stop,
+                ));
+                prev = byte;
+                while let Some(hint) = hints.next_if(|hint| hint.anchor <= byte - vline.start) {
+                    virtual_width = virtual_width.saturating_add(hint.width);
+                }
+                let Some(offset) = col.saturating_add(virtual_width).checked_sub(origin) else {
+                    continue;
+                };
+                let x = usize::from(content_rect.x).saturating_add(offset);
+                if x >= usize::from(clip.x) + usize::from(clip.width) {
+                    break;
+                }
+                if x >= usize::from(clip.x)
+                    && let Some(cell) = f.buffer_mut().cell_mut((x as u16, content_rect.y))
+                {
+                    cell.modifier
+                        .insert(crate::render::style::Modifier::REVERSED);
+                }
+            }
+        }
 
         if let (Some((target_start, _)), Some(count_suffix)) =
             (current_search_range, current_search_count_suffix.as_deref())
@@ -2357,6 +2459,10 @@ fn render_text_area_node_inner(
     render_text_area(
         f,
         TextAreaContentRenderCtx {
+            secondary: ta
+                .bound_history
+                .as_ref()
+                .map_or(&[], |h| h.secondary_cursors()),
             value: &ta.value,
             cursor: ta.cursor,
             anchor: ta.anchor,

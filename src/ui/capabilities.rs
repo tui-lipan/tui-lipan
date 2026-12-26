@@ -462,6 +462,7 @@ impl ClipboardContext for TextAreaClipboardContext<'_> {
                         images_after: Some(new_images.clone()),
                         sentinels_before: None,
                         sentinels_after: None,
+                        ..Default::default()
                     },
                 ) {
                     let edit = self.emit_edit();

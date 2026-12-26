@@ -171,8 +171,8 @@ pub(crate) fn handle_key(
     let tab_stop = ta.tab_display_width as usize;
     let wrap = ta.wrap;
     let virtual_texts = ta.virtual_texts.clone();
-    let visual_lines: Option<Vec<TextAreaVisualLine>> = if wrap {
-        ta.visual_cache.latest_lines().map(|s| s.to_vec())
+    let visual_lines = if wrap || ta.visual_cache.has_folds() {
+        ta.visual_cache.latest_lines_cloned()
     } else {
         None
     };
@@ -394,7 +394,6 @@ pub(crate) fn handle_key(
                 config: ctx.clipboard_config,
             };
             let vim_layout = VimLayoutCtx {
-                wrap,
                 visual_lines: visual_lines.as_deref(),
                 sentinel: sentinel.as_ref(),
                 tab_stop,
@@ -496,6 +495,7 @@ pub(crate) fn handle_key(
             ) | (KeyCode::Tab, crate::KeyMods::SHIFT)
         );
         let line_tabs = indent_selection && (insert_tab || tab_width > 0) && !from_chord;
+        let had_secondary = !editor.secondary_cursors().is_empty();
         let mut handled = if text_area_should_block_enter(key, newline_binding) {
             false
         } else if text_area_should_insert_newline(key, newline_binding)
@@ -552,7 +552,7 @@ pub(crate) fn handle_key(
             )
         }) {
             perform_visual_line_edge_nav(&mut editor, action, lines)
-        } else if let Some(lines) = visual_lines.as_deref().filter(|_| is_vert && wrap) {
+        } else if let Some(lines) = visual_lines.as_deref().filter(|_| is_vert) {
             let sentinel =
                 sentinel_info_for(image_mode, images.len(), &image_placeholder, &sentinels);
             perform_visual_vertical_nav(
@@ -567,6 +567,8 @@ pub(crate) fn handle_key(
             editor.handle_action(action)
         };
 
+        // Even a motion at a buffer boundary can dismiss extra cursors.
+        handled |= had_secondary && editor.secondary_cursors().is_empty();
         if !is_vert {
             editor.set_visual_nav_col(None);
         }

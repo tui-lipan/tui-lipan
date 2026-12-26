@@ -1785,6 +1785,7 @@
     {"name": "cursor", "description": "Set cursor position.", "parameters": [{"name": "cursor", "type": "usize"}], "default": "0"},
     {"name": "anchor", "description": "Set selection anchor position (byte index). When set, text between anchor and cursor is selected.", "parameters": [{"name": "anchor", "type": "Option<usize>"}], "default": "None"},
     {"name": "bind", "description": "Bind the text area's value, cursor, and anchor from a `TextEditor` state bundle.", "parameters": [{"name": "state", "type": "&TextEditor"}]},
+    {"name": "folded_lines", "description": "Collapse zero-based, half-open logical line ranges, leaving each first line visible. Overlapping ranges merge. A block opens temporarily when a cursor enters its body. Supply updated ranges when the text changes.", "parameters": [{"name": "ranges", "type": "impl IntoIterator<Item = std::ops::Range<usize>>"}]},
     {"name": "line_numbers", "description": "Show line numbers.", "parameters": [{"name": "show", "type": "bool"}], "default": "false"},
     {"name": "line_number_mode", "description": "Set line-number display mode for the built-in gutter.", "parameters": [{"name": "mode", "type": "TextAreaLineNumberMode"}], "default": "TextAreaLineNumberMode::default()"},
     {"name": "min_line_number_width", "description": "Set minimum line number width (number of digits to reserve).", "parameters": [{"name": "width", "type": "u8"}], "default": "0"},
