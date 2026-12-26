@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -115,6 +116,8 @@ def slider(
     disabled: bool = False,
 ) -> Element:
     """Adjust a numeric value within an inclusive range."""
+    if not all(math.isfinite(n) for n in (value, min, max, step)):
+        raise BridgeError("slider values, bounds and step must be finite")
     return Element(
         {
             "kind": "slider",

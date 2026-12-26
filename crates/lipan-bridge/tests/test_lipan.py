@@ -158,6 +158,8 @@ class BindingTests(unittest.TestCase):
             self.assertTrue(app.closed)
 
     def test_view_and_action_errors(self) -> None:
+        with self.assertRaises(BridgeError):
+            render(lambda: slider("gain", "Gain", float("nan"), lambda _: None))
         with self.assertRaisesRegex(BridgeError, "duplicate"):
             render(lambda: row(button("x", "A", Quit), button("x", "B", Quit)))
         with self.assertRaises(BridgeError):
