@@ -33,20 +33,17 @@ use crate::render::renderers::{
     animated::render_animated,
     ascii_canvas::render_ascii_canvas,
     button::render_button_node,
-    chart::render_chart,
     checkbox::render_checkbox_node,
     divider::render_divider_node,
     document_view::DocumentViewRenderCtx,
     draggable_tab_bar::render_draggable_tab_bar_node,
     frame::{FrameRenderCtx, render_frame},
-    heatmap::render_heatmap,
     hex_area::render_hex_area_node,
     input::render_input_node,
     mouse_region::render_mouse_region,
     progress::render_progress_bar_node,
     scroll_view::render_scroll_view_node,
     slider::render_slider_node,
-    sparkline::render_sparkline,
     spinner::{SpinnerRenderCtx, render_spinner},
     splitter::render_splitter_node,
     stack::{
@@ -1807,17 +1804,16 @@ fn render_node(
             render_draggable_tab_bar_node(state, node_id, node, rect, rrect, clip_bounds);
         }
         NodeKind::Sparkline(node) => {
-            render_sparkline(
+            (node.paint)(
                 state.f,
                 node,
                 state.ctx.tree.node(node_id).active_theme(),
                 rect,
                 rrect,
-                clip_bounds,
             );
         }
         NodeKind::Chart(node) => {
-            render_chart(
+            (node.paint)(
                 state.f,
                 node,
                 state.ctx.tree.node(node_id).active_theme(),
@@ -1902,7 +1898,7 @@ fn render_node(
             );
         }
         NodeKind::Heatmap(node) => {
-            render_heatmap(
+            (node.paint)(
                 state.f,
                 node,
                 state.ctx.tree.node(node_id).active_theme(),

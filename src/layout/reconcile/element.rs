@@ -1,7 +1,6 @@
 use super::overlay::reconcile_portal;
 use super::state::{
     ReconcileCtx, SingleChildReconcile, reconcile_single_child_required, resolve_rect_with_auto,
-    reuse_or_replace_kind,
 };
 use crate::core::element::{Element, ElementKind};
 use crate::core::node::{NodeId, NodeKind};
@@ -14,10 +13,10 @@ use crate::widgets::internal::reconcile_image;
 use crate::widgets::internal::reconcile_terminal;
 use crate::widgets::internal::{
     CanvasReconcile, DividerReconcile, GridReconcile, HStackReconcile, PanViewReconcile,
-    ScrollViewReconcile, SparklineNode, SplitterReconcile, StatusBarLayoutReconcile,
-    VStackReconcile, measure_input, reconcile_animated, reconcile_ascii_canvas, reconcile_button,
-    reconcile_canvas, reconcile_center, reconcile_center_pin, reconcile_chart, reconcile_checkbox,
-    reconcile_divider, reconcile_document_view, reconcile_drag_source, reconcile_draggable_tab_bar,
+    ScrollViewReconcile, SplitterReconcile, StatusBarLayoutReconcile, VStackReconcile,
+    measure_input, reconcile_animated, reconcile_ascii_canvas, reconcile_button, reconcile_canvas,
+    reconcile_center, reconcile_center_pin, reconcile_checkbox, reconcile_divider,
+    reconcile_document_view, reconcile_drag_source, reconcile_draggable_tab_bar,
     reconcile_drop_target, reconcile_effect_scope, reconcile_flow, reconcile_frame, reconcile_grid,
     reconcile_hex_area, reconcile_hstack, reconcile_mouse_region, reconcile_pan_view,
     reconcile_progress_bar, reconcile_scroll_view, reconcile_scrollbar, reconcile_slider,
@@ -579,69 +578,9 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
             reconcile_slider(ctx.tree, id, slider, rect, &resolved_layout)
         }
         ElementKind::Sparkline(sparkline) => {
-            let (w, h) = crate::widgets::internal::measure_sparkline(sparkline);
-            let rect = resolve_rect_with_auto(
-                rect,
-                &resolved_layout,
-                sparkline.width,
-                sparkline.height,
-                w,
-                h,
-            );
-            let alloc_w = Some(rect.w);
-
-            let node = ctx.tree.node_mut(id);
-            node.rect = rect;
-            node.children.clear();
-
-            // Cache-heavy payload: prefer in-place reconcile to preserve render caches.
-            reuse_or_replace_kind(
-                &mut node.kind,
-                |existing| {
-                    if let NodeKind::Sparkline(existing_node) = existing {
-                        crate::widgets::internal::reconcile_sparkline(
-                            sparkline,
-                            existing_node,
-                            alloc_w,
-                        );
-                        true
-                    } else {
-                        false
-                    }
-                },
-                || {
-                    let mut n = SparklineNode::default();
-                    crate::widgets::internal::reconcile_sparkline(sparkline, &mut n, alloc_w);
-                    NodeKind::Sparkline(n)
-                },
-            );
-
-            id
+            sparkline.reconcile(ctx.tree, id, rect, &resolved_layout)
         }
-        ElementKind::Chart(chart) => {
-            let (w, h) = crate::widgets::internal::measure_chart(chart);
-            let rect =
-                resolve_rect_with_auto(rect, &resolved_layout, chart.width, chart.height, w, h);
-
-            let node = ctx.tree.node_mut(id);
-            node.rect = rect;
-            node.children.clear();
-
-            reuse_or_replace_kind(
-                &mut node.kind,
-                |existing| {
-                    if let NodeKind::Chart(existing_node) = existing {
-                        reconcile_chart(chart, existing_node);
-                        true
-                    } else {
-                        false
-                    }
-                },
-                || NodeKind::from((**chart).clone()),
-            );
-
-            id
-        }
+        ElementKind::Chart(chart) => chart.reconcile(ctx.tree, id, rect, &resolved_layout),
         ElementKind::Graph(diagram) => diagram.reconcile(ctx.tree, id, rect, &resolved_layout),
         ElementKind::SequenceDiagram(diagram) => {
             diagram.reconcile(ctx.tree, id, rect, &resolved_layout)
@@ -657,30 +596,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         ElementKind::GanttDiagram(diagram) => {
             diagram.reconcile(ctx.tree, id, rect, &resolved_layout)
         }
-        ElementKind::Heatmap(heatmap) => {
-            let (w, h) = crate::widgets::internal::measure_heatmap(heatmap);
-            let rect =
-                resolve_rect_with_auto(rect, &resolved_layout, heatmap.width, heatmap.height, w, h);
-
-            let node = ctx.tree.node_mut(id);
-            node.rect = rect;
-            node.children.clear();
-
-            reuse_or_replace_kind(
-                &mut node.kind,
-                |existing| {
-                    if let NodeKind::Heatmap(existing_node) = existing {
-                        crate::widgets::internal::reconcile_heatmap_node(heatmap, existing_node);
-                        true
-                    } else {
-                        false
-                    }
-                },
-                || NodeKind::from(heatmap.clone()),
-            );
-
-            id
-        }
+        ElementKind::Heatmap(heatmap) => heatmap.reconcile(ctx.tree, id, rect, &resolved_layout),
         ElementKind::DocumentView(dv) => {
             reconcile_document_view(ctx.tree, id, parent, dv, rect, &resolved_layout)
         }

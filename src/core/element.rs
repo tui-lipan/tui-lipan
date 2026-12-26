@@ -713,9 +713,9 @@ pub(crate) enum ElementKind {
     /// Invisible focus target that hands every key to one handler.
     KeyCapture(KeyCapture),
     /// Sparkline chart.
-    Sparkline(crate::widgets::Sparkline),
+    Sparkline(Box<Diagram<crate::widgets::Sparkline>>),
     /// Multi-series chart.
-    Chart(Box<Chart>),
+    Chart(Box<Diagram<Chart>>),
     /// Node-edge graph visualization.
     Graph(Box<Diagram<Graph>>),
     /// UML sequence diagram visualization.
@@ -731,7 +731,7 @@ pub(crate) enum ElementKind {
     /// Internal status bar layout container.
     StatusBarLayout(StatusBarLayout),
     /// Heatmap visualization.
-    Heatmap(Heatmap),
+    Heatmap(Diagram<Heatmap>),
     /// Checkbox toggle.
     Checkbox(Box<Checkbox>),
     /// Progress bar.

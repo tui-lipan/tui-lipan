@@ -11,14 +11,13 @@ use crate::widgets::internal::measure_image_constrained;
 use crate::widgets::internal::measure_terminal;
 use crate::widgets::internal::{
     drag_source_is_snapshot_collapsed, measure_animated_within, measure_ascii_canvas,
-    measure_button, measure_canvas, measure_center, measure_center_pin, measure_chart,
-    measure_checkbox, measure_divider, measure_document_view, measure_document_view_constrained,
+    measure_button, measure_canvas, measure_center, measure_center_pin, measure_checkbox,
+    measure_divider, measure_document_view, measure_document_view_constrained,
     measure_drag_source_within, measure_draggable_tab_bar, measure_drop_target,
     measure_effect_scope, measure_flow, measure_frame, measure_frame_within, measure_grid,
-    measure_heatmap, measure_hex_area, measure_input, measure_mouse_region, measure_pan_view,
-    measure_progress_bar, measure_scroll_view, measure_scrollbar, measure_slider, measure_spacer,
-    measure_sparkline, measure_spinner, measure_splitter, measure_stack, measure_status_bar_layout,
-    measure_tabs,
+    measure_hex_area, measure_input, measure_mouse_region, measure_pan_view, measure_progress_bar,
+    measure_scroll_view, measure_scrollbar, measure_slider, measure_spacer, measure_spinner,
+    measure_splitter, measure_stack, measure_status_bar_layout, measure_tabs,
 };
 
 use crate::style::{Edge, Length};
@@ -626,8 +625,8 @@ fn min_size_unconstrained_constrained(
         ElementKind::Scrollbar(s) => measure_scrollbar(s),
         ElementKind::Spacer(s) => measure_spacer(s),
         ElementKind::KeyCapture(capture) => crate::widgets::internal::measure_key_capture(capture),
-        ElementKind::Sparkline(s) => measure_sparkline(s),
-        ElementKind::Chart(chart) => measure_chart(chart),
+        ElementKind::Sparkline(sparkline) => sparkline.measure(),
+        ElementKind::Chart(chart) => chart.measure(),
         ElementKind::Graph(graph) => graph.measure(),
         ElementKind::SequenceDiagram(sequence) => sequence.measure(),
         ElementKind::Flowchart(flowchart) => flowchart.measure(),
@@ -636,7 +635,7 @@ fn min_size_unconstrained_constrained(
         ElementKind::ErDiagram(diagram) => diagram.measure(),
         ElementKind::GanttDiagram(diagram) => diagram.measure(),
         ElementKind::StatusBarLayout(layout) => measure_status_bar_layout(layout, max_w, max_h),
-        ElementKind::Heatmap(h) => measure_heatmap(h),
+        ElementKind::Heatmap(heatmap) => heatmap.measure(),
         ElementKind::Checkbox(cb) => measure_checkbox(cb),
         ElementKind::ProgressBar(pb) => measure_progress_bar(pb),
         ElementKind::Slider(s) => measure_slider(s),

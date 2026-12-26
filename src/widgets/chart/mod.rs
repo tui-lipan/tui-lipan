@@ -11,6 +11,7 @@ pub use reconcile::reconcile_chart;
 use std::sync::Arc;
 
 use crate::core::element::{Element, ElementKind};
+use crate::layout::diagram::Diagram;
 use crate::style::{BorderStyle, Length, Padding, Style};
 
 /// Rendering mode for a chart series.
@@ -403,7 +404,11 @@ impl Chart {
 
 impl From<Chart> for Element {
     fn from(value: Chart) -> Self {
-        Element::new(ElementKind::Chart(Box::new(value)))
+        Element::new(ElementKind::Chart(Box::new(Diagram::new(
+            value,
+            measure_chart,
+            reconcile::reconcile_element,
+        ))))
     }
 }
 

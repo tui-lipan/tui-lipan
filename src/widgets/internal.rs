@@ -18,7 +18,7 @@ pub(crate) use super::button::{ButtonNode, measure_button, reconcile_button};
 pub(crate) use super::canvas::{CanvasNode, CanvasReconcile, measure_canvas, reconcile_canvas};
 pub(crate) use super::center::{CenterNode, measure_center, reconcile_center};
 pub(crate) use super::center_pin::{CenterPinNode, measure_center_pin, reconcile_center_pin};
-pub(crate) use super::chart::{ChartNode, measure_chart, reconcile_chart};
+pub(crate) use super::chart::ChartNode;
 pub(crate) use super::checkbox::{CheckboxNode, measure_checkbox, reconcile_checkbox};
 pub(crate) use super::class_diagram::ClassDiagramNode;
 pub(crate) use super::containers::StackProps;
@@ -60,7 +60,7 @@ pub(crate) use super::frame::{
 pub(crate) use super::gantt_diagram::GanttDiagramNode;
 pub(crate) use super::graph::{GraphRenderNode, graph_local_content_point};
 pub(crate) use super::grid::{GridNode, GridReconcile, measure_grid, reconcile_grid};
-pub(crate) use super::heatmap::{HeatmapNode, measure_heatmap, reconcile_heatmap_node};
+pub(crate) use super::heatmap::HeatmapNode;
 pub(crate) use super::hex_area::{HexAreaNode, measure_hex_area, reconcile_hex_area};
 #[cfg(feature = "image")]
 pub(crate) use super::image::{
@@ -93,7 +93,7 @@ pub(crate) use super::sequence_diagram::{
 };
 pub(crate) use super::slider::{SliderNode, measure_slider, reconcile_slider};
 pub(crate) use super::spacer::{SpacerNode, measure_spacer, reconcile_spacer};
-pub(crate) use super::sparkline::{SparklineNode, measure_sparkline, reconcile_sparkline};
+pub(crate) use super::sparkline::SparklineNode;
 pub(crate) use super::spinner::{SpinnerNode, measure_spinner, reconcile_spinner};
 pub(crate) use super::splitter::{
     SplitterNode, SplitterReconcile, measure_splitter, pane_bounds as splitter_pane_bounds,

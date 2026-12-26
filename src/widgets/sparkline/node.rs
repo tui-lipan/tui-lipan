@@ -3,7 +3,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use crate::core::node::WidgetNode;
-use crate::style::{Length, Span, Style};
+use crate::style::{Length, Rect, Span, Style, Theme};
 use crate::utils::gradient::{ColorGradient, GradientRange};
 use crate::widgets::Overflow;
 
@@ -84,8 +84,13 @@ impl SparklineWidgetKey {
     }
 }
 
+/// Takes the unclipped widget rect and the clipped buffer rect to paint into.
+type PaintSparkline =
+    fn(&mut crate::render::Frame<'_>, &SparklineNode, &Theme, Rect, crate::render::layout::Rect);
+
 #[derive(Clone)]
 pub struct SparklineNode {
+    pub(crate) paint: PaintSparkline,
     pub data: Arc<[u64]>,
     pub min: Option<u64>,
     pub max: Option<u64>,
@@ -125,6 +130,7 @@ pub(crate) struct SparklineRenderOutput {
 impl Default for SparklineNode {
     fn default() -> Self {
         Self {
+            paint: crate::render::renderers::sparkline::render_sparkline,
             data: Arc::from([]),
             min: None,
             max: None,

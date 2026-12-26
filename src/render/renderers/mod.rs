@@ -47,7 +47,7 @@ pub(crate) mod theme;
 pub(crate) use terminal::terminal_cursor_position;
 pub(crate) use text_area::input_cursor_position;
 
-// Keep paint entry points reachable through the corresponding diagram node only.
+// Keep paint entry points reachable through the corresponding diagram or chart node only.
 use crate::render::Frame;
 use crate::style::{Rect, Theme};
 

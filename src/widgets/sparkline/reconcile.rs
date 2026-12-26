@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use crate::style::{Length, Span, Style};
+use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::layout::reconcile::state::{resolve_rect_with_auto, reuse_or_replace_kind};
+use crate::style::{LayoutConstraints, Length, Rect, Span, Style};
 use crate::utils::braille::{braille_char, braille_fill_mask};
 use crate::utils::gradient::{ColorGradient, GradientRange};
 use crate::widgets::Overflow;
@@ -10,7 +12,44 @@ use super::node::{SparklineCacheKey, SparklineNode, SparklineRenderOutput, Spark
 use super::{
     DEFAULT_BARS, LINE_EAST, LINE_NORTH, LINE_POINT, LINE_SOUTH, LINE_WEST, PointTrend, Sparkline,
     SparklineAggregation, SparklineLineGlyphs, SparklineVariant, SparklineZeroPolicy,
+    measure_sparkline,
 };
+
+pub(super) fn reconcile_element(
+    tree: &mut NodeTree,
+    id: NodeId,
+    sparkline: &Sparkline,
+    rect: Rect,
+    constraints: &LayoutConstraints,
+) -> NodeId {
+    let (w, h) = measure_sparkline(sparkline);
+    let rect = resolve_rect_with_auto(rect, constraints, sparkline.width, sparkline.height, w, h);
+    let alloc_w = Some(rect.w);
+
+    let node = tree.node_mut(id);
+    node.rect = rect;
+    node.children.clear();
+
+    // Cache-heavy payload: prefer in-place reconcile to preserve render caches.
+    reuse_or_replace_kind(
+        &mut node.kind,
+        |existing| {
+            if let NodeKind::Sparkline(existing_node) = existing {
+                reconcile_sparkline(sparkline, existing_node, alloc_w);
+                true
+            } else {
+                false
+            }
+        },
+        || {
+            let mut n = SparklineNode::default();
+            reconcile_sparkline(sparkline, &mut n, alloc_w);
+            NodeKind::Sparkline(n)
+        },
+    );
+
+    id
+}
 
 pub fn reconcile_sparkline(
     spark: &Sparkline,

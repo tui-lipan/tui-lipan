@@ -1,7 +1,11 @@
 use std::sync::Arc;
 
+use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::layout::reconcile::state::{resolve_rect_with_auto, reuse_or_replace_kind};
+use crate::style::{LayoutConstraints, Rect};
+
 use super::{
-    Heatmap, HeatmapNode,
+    Heatmap, HeatmapNode, measure_heatmap,
     node::{SpanInputs, build_render_output},
 };
 
@@ -30,6 +34,36 @@ pub(crate) fn reconcile_heatmap_node(heatmap: &Heatmap, node: &mut HeatmapNode) 
     node.padding = heatmap.padding;
     node.border = heatmap.border;
     node.border_style = heatmap.border_style;
+}
+
+pub(super) fn reconcile_element(
+    tree: &mut NodeTree,
+    id: NodeId,
+    heatmap: &Heatmap,
+    rect: Rect,
+    constraints: &LayoutConstraints,
+) -> NodeId {
+    let (w, h) = measure_heatmap(heatmap);
+    let rect = resolve_rect_with_auto(rect, constraints, heatmap.width, heatmap.height, w, h);
+
+    let node = tree.node_mut(id);
+    node.rect = rect;
+    node.children.clear();
+
+    reuse_or_replace_kind(
+        &mut node.kind,
+        |existing| {
+            if let NodeKind::Heatmap(existing_node) = existing {
+                reconcile_heatmap_node(heatmap, existing_node);
+                true
+            } else {
+                false
+            }
+        },
+        || NodeKind::from(heatmap.clone()),
+    );
+
+    id
 }
 
 #[cfg(test)]

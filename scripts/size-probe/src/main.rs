@@ -30,7 +30,23 @@ impl Component for Probe {
                 .child(Table::new().rows([TableRow::new(["Hello"])]))
                 .into()
         }
-        #[cfg(not(any(feature = "flowchart", feature = "editor", feature = "collections")))]
+        #[cfg(all(
+            feature = "charts",
+            not(any(feature = "flowchart", feature = "editor", feature = "collections"))
+        ))]
+        {
+            VStack::new()
+                .child(Chart::new().add_series(ChartSeries::new("Hello", [1.0, 2.0])))
+                .child(Sparkline::new([1, 2]))
+                .child(Heatmap::new([[1.0, 2.0]]))
+                .into()
+        }
+        #[cfg(not(any(
+            feature = "flowchart",
+            feature = "editor",
+            feature = "collections",
+            feature = "charts"
+        )))]
         Text::new("Hello").into()
     }
 

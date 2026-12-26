@@ -17,7 +17,6 @@ pub fn render_sparkline(
     theme: &Theme,
     rect: Rect,
     rrect: crate::render::layout::Rect,
-    _clip_rect: Option<Rect>,
 ) {
     let base_style = resolve_base_style(theme, node.style);
     if rrect.is_empty() {

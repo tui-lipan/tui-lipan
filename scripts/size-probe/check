@@ -26,6 +26,7 @@ measure minimal --no-default-features
 measure flowchart --no-default-features --features flowchart
 measure editor --no-default-features --features editor
 measure collections --no-default-features --features collections
+measure charts --no-default-features --features charts
 measure default
 measure terminal --no-default-features --features terminal
 
@@ -36,6 +37,7 @@ text_area_key_re='::handlers::text_area::handle_key$'
 list_render_re='::renderers::list::render_list(_with_columns|_node(_inner)?|_content_only)?$'
 table_render_re='::renderers::table::render_table(_node)?$'
 collections_forbidden_re="($list_render_re|$table_render_re|::reconcile_(list|table)$|::measure_(list(_constrained)?|table)$)"
+charts_forbidden_re='::(render_(chart|sparkline|heatmap)|reconcile_(chart|sparkline|heatmap_node)|measure_(chart|sparkline|heatmap))$'
 text_area_forbidden_re="($text_area_render_re|$text_area_key_re|::reconcile_text_area$|::dispatch_text_area_vim_key$)"
 
 if ! grep -Eq "$flowchart_re" "$scratch/flowchart.symbols"; then
@@ -58,21 +60,33 @@ if ! grep -Eq "$table_render_re" "$scratch/collections.symbols"; then
     echo "Table renderer absent from control. Check symbol names and build flags." >&2
     exit 1
 fi
-for name in minimal editor collections default terminal; do
+for widget in chart sparkline heatmap; do
+    if ! grep -Eq "::renderers::$widget::render_$widget\$" "$scratch/charts.symbols"; then
+        echo "$widget renderer absent from control. Check symbol names and build flags." >&2
+        exit 1
+    fi
+done
+for name in minimal editor collections charts default terminal; do
     if grep -E '::(render_(flowchart|sequence_diagram|graph|class_diagram|er_diagram|gantt_diagram|state_diagram|document_view)|rasterize_diagram)$' "$scratch/$name.symbols"; then
         echo "Unexpected diagram or document code in $name." >&2
         exit 1
     fi
 done
-for name in minimal flowchart collections default terminal; do
+for name in minimal flowchart collections charts default terminal; do
     if grep -E "$text_area_forbidden_re" "$scratch/$name.symbols"; then
         echo "Unexpected TextArea code in $name." >&2
         exit 1
     fi
 done
-for name in minimal flowchart editor default terminal; do
+for name in minimal flowchart editor charts default terminal; do
     if grep -E "$collections_forbidden_re" "$scratch/$name.symbols"; then
         echo "Unexpected List or Table code in $name." >&2
+        exit 1
+    fi
+done
+for name in minimal flowchart editor collections default terminal; do
+    if grep -E "$charts_forbidden_re" "$scratch/$name.symbols"; then
+        echo "Unexpected chart code in $name." >&2
         exit 1
     fi
 done

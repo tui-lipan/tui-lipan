@@ -76,11 +76,16 @@ pub(crate) const LINE_SOUTH: u8 = 0b0100;
 pub(crate) const LINE_WEST: u8 = 0b1000;
 pub(crate) const LINE_POINT: u8 = 0b1_0000;
 
-use crate::core::element::Element;
+use crate::core::element::{Element, ElementKind};
+use crate::layout::diagram::Diagram;
 
 impl From<Sparkline> for Element {
     fn from(val: Sparkline) -> Self {
-        Element::new(crate::core::element::ElementKind::Sparkline(val))
+        Element::new(ElementKind::Sparkline(Box::new(Diagram::new(
+            val,
+            measure_sparkline,
+            reconcile::reconcile_element,
+        ))))
     }
 }
 
@@ -574,7 +579,7 @@ mod tests {
 
     fn into_node(el: Element) -> super::node::SparklineNode {
         match el.kind {
-            ElementKind::Sparkline(spark) => spark.into(),
+            ElementKind::Sparkline(spark) => (**spark).clone().into(),
             _ => panic!("expected sparkline element"),
         }
     }
