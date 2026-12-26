@@ -2573,23 +2573,36 @@ fn text_for_node(node: &Node) -> Option<SemanticText> {
             })
         }
         NodeKind::TextArea(text_area) => {
-            let content = node.rect.inner(text_area.border, text_area.padding);
+            // Keep selection coordinates in the source while assigning bounds
+            // only to rows the editor actually draws in its viewport.
+            let content = text_area.content_rect(node.rect);
+            let mut rows = text_area
+                .visual_cache
+                .latest_lines()
+                .unwrap_or_default()
+                .iter()
+                .skip(text_area.scroll_offset)
+                .take(usize::from(content.h))
+                .enumerate()
+                .filter(|(_, row)| !row.is_wrap_padding())
+                .peekable();
             let lines: Vec<SemanticTextLine> = text_area
                 .value
                 .split('\n')
                 .enumerate()
                 .map(|(idx, line)| {
-                    let bounds = idx
-                        .checked_sub(text_area.scroll_offset)
-                        .filter(|&row| row < usize::from(content.h))
-                        .map(|row| Rect {
+                    let mut bounds: Option<Rect> = None;
+                    while let Some((row, _)) = rows.next_if(|(_, row)| row.line_num == idx + 1) {
+                        let rect = bounds.get_or_insert_with(|| Rect {
                             x: content.x,
                             y: content
                                 .y
                                 .saturating_add(i16::try_from(row).unwrap_or(i16::MAX)),
                             w: content.w,
-                            h: 1,
+                            h: 0,
                         });
+                        rect.h += 1;
+                    }
                     SemanticTextLine {
                         text: line.to_owned(),
                         marker: gutter_marker(text_area.gutter_lines.as_deref(), idx),
@@ -3270,6 +3283,36 @@ mod tests {
 
         backend.dispatch(("", SemanticLive::Off)).unwrap();
         assert_eq!(announcements(&backend), Vec::new());
+    }
+
+    #[test]
+    fn folded_lines_keep_source_positions_and_only_visible_rows_have_bounds() {
+        let view = crate::Mockup::new(|| {
+            TextArea::new("abcdefghij\nhidden\ntail\nend")
+                .read_only(true)
+                .scrollbar(false)
+                .folded_lines(std::iter::once(0..2))
+                .cursor(18)
+                .into()
+        });
+        let mut backend = crate::TestBackend::new_with_viewport(
+            view,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 6,
+                h: 3,
+            },
+        );
+        backend.render();
+        let tree = backend.semantics();
+        let text = tree.nodes().find_map(|node| node.text.as_ref()).unwrap();
+        assert_eq!(text.caret.unwrap().line, 2);
+        assert_eq!(text.lines[0].bounds.unwrap().h, 2);
+        assert_eq!(text.lines[1].text, "hidden");
+        assert_eq!(text.lines[1].bounds, None);
+        assert_eq!(text.lines[2].bounds.unwrap().y, 2);
+        assert_eq!(text.lines[3].bounds, None);
     }
 
     #[test]

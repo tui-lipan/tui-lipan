@@ -1,5 +1,6 @@
 //! Multi-line text editor with selection support.
 
+pub(crate) mod cursors;
 mod lines;
 
 use crate::clipboard::ImageContent;
@@ -130,6 +131,7 @@ impl TextEditor {
         let text = text.into();
         Self {
             core: TextBufferCore {
+                secondary: None,
                 text,
                 cursor: 0,
                 anchor: None,
@@ -214,7 +216,14 @@ impl TextEditor {
                 self.visual_nav_col = None;
                 self.visual_row_end = None;
             }
-            let (starting_record, base_generation) = handle.checkout_for_text(&self.core.text);
+            let (starting_record, base_generation, secondary) =
+                handle.checkout_for_text(&self.core.text);
+            self.core.secondary = secondary.filter(|points| {
+                self.core.anchor.is_none()
+                    && points
+                        .iter()
+                        .all(|&p| p != self.core.cursor && self.core.text.is_char_boundary(p))
+            });
             let pre_record = track_sentinel_remap.then(|| starting_record.clone());
             self.core.history = SharedHistory::from_record(starting_record);
             self.active_tx.0 = Some(PendingEditTransaction {
@@ -320,6 +329,7 @@ impl TextEditor {
         handle.stage_step(
             *base_generation,
             expected_text.clone(),
+            self.core.secondary.clone(),
             self.core.history.snapshot(),
             deferred_callbacks_token,
             staged_metadata,
@@ -456,6 +466,9 @@ impl TextEditor {
     }
 
     pub(crate) fn insert_text(&mut self, text: &str) -> bool {
+        if self.core.secondary.is_some() {
+            return self.core.edit_cursors(text, TextEditKind::Insert);
+        }
         if text.is_empty() {
             return false;
         }
@@ -564,6 +577,7 @@ impl TextEditor {
     }
 
     fn move_to_byte(&mut self, target: usize) -> bool {
+        self.core.secondary = None;
         self.core.normalize_cursor_and_anchor();
         let changed = self.core.cursor != target || self.core.anchor.is_some();
         self.core.anchor = None;
@@ -572,6 +586,7 @@ impl TextEditor {
     }
 
     fn select_to_byte(&mut self, target: usize) -> bool {
+        self.core.secondary = None;
         self.core.normalize_cursor_and_anchor();
         if self.core.cursor == target {
             return false;
@@ -661,6 +676,9 @@ impl TextEditor {
 
     /// Insert a string at the cursor, replacing any selection.
     pub fn insert_str(&mut self, s: &str) -> bool {
+        if self.core.secondary.is_some() {
+            return self.core.edit_cursors(s, TextEditKind::Insert);
+        }
         let (start, end, kind) = if let Some((start, end)) = self.core.selection() {
             (start, end, TextEditKind::Replace)
         } else {
@@ -673,6 +691,7 @@ impl TextEditor {
 
     /// Move to the start of the current line, clearing selection.
     pub fn move_home(&mut self) -> bool {
+        self.core.secondary = None;
         self.core.anchor = None;
         self.core.normalize_cursor_and_anchor();
         let start = self.core.text[..self.core.cursor]
@@ -688,6 +707,7 @@ impl TextEditor {
 
     /// Move to the end of the current line, clearing selection.
     pub fn move_end(&mut self) -> bool {
+        self.core.secondary = None;
         self.core.anchor = None;
         self.core.normalize_cursor_and_anchor();
         let end = self.core.text[self.core.cursor..]
@@ -703,6 +723,7 @@ impl TextEditor {
 
     /// Extend selection to the start of the current line.
     pub fn select_home(&mut self) -> bool {
+        self.core.secondary = None;
         self.core.normalize_cursor_and_anchor();
         let start = self.core.text[..self.core.cursor]
             .rfind('\n')
@@ -721,6 +742,7 @@ impl TextEditor {
 
     /// Extend selection to the end of the current line.
     pub fn select_end(&mut self) -> bool {
+        self.core.secondary = None;
         self.core.normalize_cursor_and_anchor();
         let end = self.core.text[self.core.cursor..]
             .find('\n')
@@ -741,18 +763,21 @@ impl TextEditor {
 
     /// Move up one line, clearing selection.
     pub fn move_up(&mut self) -> bool {
+        self.core.secondary = None;
         self.core.anchor = None;
         self.move_up_internal()
     }
 
     /// Move down one line, clearing selection.
     pub fn move_down(&mut self) -> bool {
+        self.core.secondary = None;
         self.core.anchor = None;
         self.move_down_internal()
     }
 
     /// Extend selection up one line.
     pub fn select_up(&mut self) -> bool {
+        self.core.secondary = None;
         if self.core.anchor.is_none() {
             self.core.anchor = Some(self.core.cursor);
         }
@@ -763,6 +788,7 @@ impl TextEditor {
 
     /// Extend selection down one line.
     pub fn select_down(&mut self) -> bool {
+        self.core.secondary = None;
         if self.core.anchor.is_none() {
             self.core.anchor = Some(self.core.cursor);
         }

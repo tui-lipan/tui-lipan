@@ -302,6 +302,7 @@ Source: `src/widgets/text_area/mod.rs` (`TextArea`).
 | `on_sentinel_click` | `None` |
 | `decorations` | `Vec::new()` |
 | `virtual_texts` | `Vec::new()` |
+| `folded_lines` | `folds::Folds::default()` |
 
 ## List
 

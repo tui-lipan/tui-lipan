@@ -398,6 +398,10 @@ given and a heatmap locates its extremes. Set `semantic_name` to say what the
 data is. A QR code is an image named “QR code”. Its payload stays out of the
 tree because it can be a credential, so name it if the user should hear it.
 
+A `TextArea` exposes its full source, including [folded lines](text-editing.md#folding-and-multiple-cursors).
+Each logical line's `bounds` covers its visible rows. Hidden and offscreen lines
+have no bounds. Caret and selection positions follow the primary cursor.
+
 Diff panes are named “Original” and “Modified”, or “Changes” when unified, and
 described by the source lines they add and remove. Each `SemanticText` line also
 carries the gutter text painted beside it as `marker`, such as `12 +`.

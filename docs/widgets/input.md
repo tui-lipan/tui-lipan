@@ -485,7 +485,7 @@ Apply overrides after the preset, including any custom gutter. With no preset,
 Tab still traverses focus and Enter follows the configured newline binding.
 
 Run `cargo run --example code_editor` to try a one-based Ctrl+G line and column
-prompt, block indentation and line comments. The [editor commands](../text-editing.md#logical-lines-and-positions)
+prompt, block indentation, line comments, [folding and multiple cursors](../text-editing.md#folding-and-multiple-cursors). The [editor commands](../text-editing.md#logical-lines-and-positions)
 use zero-based coordinates.
 
 > **Cursor and state:** `TextArea::new(value)` is the normal path — store a plain `String` in component state and update it from `on_change`. The runtime preserves cursor position and selection across rerenders, and moves the cursor to the end when your app replaces the value externally. Use `TextArea::bound(&state)` (or `.bind(&state)`) with a `TextEditor` state bundle when your app needs to own, inspect, or drive cursor and selection directly.
@@ -494,6 +494,7 @@ use zero-based coordinates.
 |------|------|-------------|
 | *(constructor)* | `impl Into<Arc<str>>` | `TextArea::new(value)` — current text (cursor preserved by the runtime) |
 | *(constructor)* | `&TextEditor` | `TextArea::bound(state)` — controlled value, cursor, and anchor from state |
+| `folded_lines` | `impl IntoIterator<Item = Range<usize>>` | Collapse zero-based logical line ranges, leaving each header visible. Defaults to no folds. |
 | `preset` | `TextAreaPreset` | Apply Prose, Code or Review settings in builder order |
 | `go_to_position` | `TextPosition` | Resolve line and scalar column in the current value, control the cursor and clear selection |
 | `.bind(state)` | `&TextEditor` | Apply controlled cursor, anchor, and value from state onto an existing `TextArea` |

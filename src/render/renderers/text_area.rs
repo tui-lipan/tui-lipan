@@ -916,6 +916,7 @@ pub(crate) struct TextAreaExtrasRenderCtx<'a> {
 }
 
 pub(crate) struct TextAreaContentRenderCtx<'a> {
+    pub secondary: &'a [usize],
     pub value: &'a str,
     pub cursor: usize,
     pub anchor: Option<usize>,
@@ -938,6 +939,7 @@ pub(crate) fn render_text_area(
     parts: TextAreaRenderParts<'_>,
 ) {
     let TextAreaContentRenderCtx {
+        secondary,
         value,
         cursor,
         anchor,
@@ -1715,6 +1717,18 @@ pub(crate) fn render_text_area(
         if !placeholder_active {
             let is_last_visual_for_logical_line = visual_idx + 1 == visual_lines.len()
                 || visual_lines[visual_idx + 1].line_num != vline.line_num;
+            if is_last_visual_for_logical_line && visual_cache.has_folds() {
+                let next = visual_lines
+                    .get(visual_idx + 1)
+                    .map_or(geometry.total_logical_lines, |row| row.line_num - 1);
+                let hidden = next.saturating_sub(vline.line_num);
+                if hidden > 0 {
+                    spans.push(Span::styled(
+                        format!(" … +{hidden}"),
+                        to_cell_style(row_line_number_style),
+                    ));
+                }
+            }
             for vt in eol_virtual_texts_for_visual_line(
                 value,
                 virtual_texts,
@@ -1747,6 +1761,46 @@ pub(crate) fn render_text_area(
             Paragraph::new(Line::from(spans)).scroll((cdy, paragraph_scroll_x)),
             clipped_content,
         );
+
+        // The host owns the primary caret. Paint additional insertion points
+        // in the cells themselves so all backends can display them.
+        if is_focused && !disabled && !read_only && !secondary.is_empty() && !placeholder_active {
+            let first = secondary.partition_point(|&c| c < vline.start);
+            let end = secondary.partition_point(|&c| c <= vline.end);
+            for &byte in &secondary[first..end] {
+                if !value.is_char_boundary(byte)
+                    || !visual_line_contains_cursor(&visual_lines, visual_idx, byte)
+                {
+                    continue;
+                }
+                let start = value[..vline.start].rfind('\n').map_or(0, |i| i + 1);
+                let end = value[start..].find('\n').map_or(value.len(), |i| start + i);
+                let insertions =
+                    inline_virtual_insertions_for_line(value, virtual_texts, start, end);
+                let col = visual_col_with_virtual(
+                    &value[start..byte],
+                    0,
+                    tab_stop,
+                    sentinel.as_ref(),
+                    &insertions,
+                );
+                let Some(col) = col.checked_sub(if wrap {
+                    vline.visual_start_col
+                } else {
+                    h_scroll_start
+                }) else {
+                    continue;
+                };
+                let x = usize::from(content_rect.x) + col;
+                if x >= usize::from(clipped_content.x)
+                    && x < usize::from(clipped_content.x) + usize::from(clipped_content.width)
+                    && let Some(cell) = f.buffer_mut().cell_mut((x as u16, content_rect.y))
+                {
+                    cell.modifier
+                        .insert(crate::render::style::Modifier::REVERSED);
+                }
+            }
+        }
 
         if let (Some((target_start, _)), Some(count_suffix)) =
             (current_search_range, current_search_count_suffix.as_deref())
@@ -2357,6 +2411,10 @@ fn render_text_area_node_inner(
     render_text_area(
         f,
         TextAreaContentRenderCtx {
+            secondary: ta
+                .bound_history
+                .as_ref()
+                .map_or(&[], |h| h.secondary_cursors()),
             value: &ta.value,
             cursor: ta.cursor,
             anchor: ta.anchor,

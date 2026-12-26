@@ -8,6 +8,7 @@ struct State {
     editor: TextEditor,
     target: String,
     invalid: bool,
+    folded: bool,
 }
 
 enum Message {
@@ -36,6 +37,7 @@ impl Component for CodeEditor {
             ),
             target: String::new(),
             invalid: false,
+            folded: false,
         }
     }
 
@@ -47,13 +49,18 @@ impl Component for CodeEditor {
     fn view(&self, ctx: &Context<Self>) -> Element {
         let state = &ctx.state;
         let editor = &state.editor;
-        let pos = LineIndex::new(editor.text()).byte_to_position(editor.text(), editor.cursor());
+        let lines = LineIndex::new(editor.text());
+        let pos = lines.byte_to_position(editor.text(), editor.cursor());
+        let block = state
+            .folded
+            .then_some(0..lines.line_count().saturating_sub(1));
         VStack::new()
             .child(Text::new(
                 "Ctrl+G go to   Tab indent   Shift+Tab outdent   Ctrl+/ comment",
             ))
             .child(
                 TextArea::bound(editor)
+                    .folded_lines(block)
                     .preset(TextAreaPreset::Code)
                     .line_comment("//")
                     .border(true)
@@ -79,6 +86,10 @@ impl Component for CodeEditor {
                             .key("target"),
                     ),
             )
+            .child(Text::new(format!(
+                "F2 fold body   F3 add cursor below   Esc clear   {} cursor(s)",
+                1 + editor.secondary_cursors().len()
+            )))
             .child(Text::new(if state.invalid {
                 "Enter a positive line or line:column, e.g. 2:5"
             } else {
@@ -111,7 +122,28 @@ impl Component for CodeEditor {
     fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
         match (key.code, key.mods) {
             (KeyCode::Char('g'), KeyMods::CTRL) => ctx.request_focus("target"),
+            (KeyCode::F(2), _) => {
+                ctx.state.folded = !ctx.state.folded;
+                if ctx.state.folded {
+                    ctx.state.editor.set_cursor(0);
+                }
+                ctx.request_focus("source");
+            }
+            (KeyCode::F(3), _) => {
+                let editor = &mut ctx.state.editor;
+                let lines = LineIndex::new(editor.text());
+                let mut cursors = editor.secondary_cursors().to_vec();
+                let mut pos = lines.byte_to_position(editor.text(), editor.cursor());
+                pos.line += cursors.len() + 1;
+                if pos.line < lines.line_count() {
+                    cursors.push(lines.position_to_byte(editor.text(), pos));
+                    editor.set_secondary_cursors(cursors);
+                }
+                ctx.state.folded = false;
+                ctx.request_focus("source");
+            }
             (KeyCode::Esc, _) => {
+                ctx.state.editor.clear_secondary_cursors();
                 ctx.state.invalid = false;
                 ctx.request_focus("source");
             }

@@ -118,8 +118,8 @@ pub(super) fn perform_visual_row_nav(
         return false;
     }
 
-    let value = editor.text().to_string();
-    let cursor = clamp_text_area_cursor(&value, editor.cursor());
+    let value = editor.text();
+    let cursor = clamp_text_area_cursor(value, editor.cursor());
     let cur_idx = visual_line_for_cursor(lines, cursor);
     let cur_col = rows.goal_col(editor);
     let is_text = |idx: &usize| !lines[*idx].is_wrap_padding();
@@ -143,7 +143,7 @@ pub(super) fn perform_visual_row_nav(
         let edge = if delta < 0 { 0 } else { value.len() };
         return move_or_extend(editor, edge, select);
     };
-    let new_cursor = rows.byte_at(&value, target_idx, cur_col);
+    let new_cursor = rows.byte_at(value, target_idx, cur_col);
     let changed = move_or_extend(editor, new_cursor, select);
     editor.set_visual_nav_col(Some(cur_col));
     changed

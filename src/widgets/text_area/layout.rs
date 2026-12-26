@@ -97,6 +97,7 @@ pub(crate) struct TextAreaVisualCacheEntry {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextAreaVisualCache {
+    folds: super::folds::Folds,
     entries: Vec<TextAreaVisualCacheEntry>,
     prepared_entries: Vec<TextAreaPreparedCacheEntry>,
 }
@@ -118,6 +119,10 @@ struct TextAreaPreparedCacheEntry {
 }
 
 impl TextAreaVisualCache {
+    pub(crate) fn has_folds(&self) -> bool {
+        !self.folds.is_empty()
+    }
+
     fn entry(&self, key: &TextAreaVisualKey) -> Option<&TextAreaVisualCacheEntry> {
         self.entries.iter().find(|entry| entry.key == *key)
     }
@@ -289,6 +294,15 @@ impl TextAreaVisualCache {
     /// panic inside multi-byte characters.
     pub(crate) fn latest_lines(&self) -> Option<&[TextAreaVisualLine]> {
         self.entries.last().map(|e| e.lines.as_ref())
+    }
+
+    /// Share the latest rows across keyboard dispatch without copying a large file.
+    pub(crate) fn latest_lines_cloned(&self) -> Option<Arc<[TextAreaVisualLine]>> {
+        self.entries.last().map(|e| Arc::clone(&e.lines))
+    }
+
+    pub(super) fn fold_header(&self, line: usize) -> usize {
+        self.folds.header(line).unwrap_or(line)
     }
 
     /// Zero-based source line shown on visual row `row`.
@@ -854,7 +868,11 @@ pub fn measure_text_area(text_area: &TextArea) -> (u16, u16) {
     let mut h = 0usize;
 
     let tab_stop = text_area.tab_display_width as usize;
-    for line in value.lines() {
+    let folds = text_area.active_folds();
+    for (idx, line) in value.lines().enumerate() {
+        if folds.hides(idx) {
+            continue;
+        }
         w = w.max(str_visual_width_with_tabs(
             line,
             sentinel.as_ref(),
@@ -1130,6 +1148,15 @@ pub(crate) fn calculate_text_area_visual_metrics(
         },
     );
 
+    let folds = text_area.active_folds();
+    // Drawing, selection and hit testing all use the same projected rows.
+    // Prepared text is independent of which sections are currently visible.
+    if let Some(cache) = cache.as_mut()
+        && cache.folds != folds
+    {
+        cache.entries.clear();
+        cache.folds = folds.clone();
+    }
     if let Some(cache) = cache.as_mut()
         && let Some(entry) = cache.promote(&cache_key, text_area)
     {
@@ -1197,7 +1224,11 @@ pub(crate) fn calculate_text_area_visual_metrics(
         source_lines.push(start..end);
         start = end + 1;
     }
-    let mut visual_lines = Vec::<TextAreaVisualLine>::with_capacity(logical_lines_count);
+    let mut visual_lines = Vec::<TextAreaVisualLine>::with_capacity(if folds.is_empty() {
+        logical_lines_count
+    } else {
+        0
+    });
 
     let has_inline_virtual_text = text_area.virtual_texts.iter().any(|vt| {
         vt.placement == super::VirtualTextPlacement::Inline
@@ -1205,9 +1236,12 @@ pub(crate) fn calculate_text_area_visual_metrics(
     });
 
     let mut caret_adjusted = false;
-    let max_line_width = if has_inline_virtual_text {
+    let max_line_width = if has_inline_virtual_text || (!wrap && !folds.is_empty()) {
         let mut max_line_width = 0usize;
         for (idx, source) in source_lines.iter().enumerate() {
+            if folds.hides(idx) {
+                continue;
+            }
             let line_start = source.start;
             let line_end = source.end;
             let line = &value[source.clone()];
@@ -1269,6 +1303,9 @@ pub(crate) fn calculate_text_area_visual_metrics(
                     && range.start >= source_lines[logical_line_idx + 1].start
                 {
                     logical_line_idx += 1;
+                }
+                if folds.hides(logical_line_idx) {
+                    continue;
                 }
                 let line_num = logical_line_idx + 1;
                 let source = &source_lines[logical_line_idx];

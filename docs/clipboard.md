@@ -20,7 +20,9 @@ tui-lipan = { version = "*", default-features = false, features = ["clipboard", 
 When the `clipboard` feature is disabled, all clipboard operations silently return `ClipboardError::Unsupported` - the API surface is identical.
 
 TextArea selection uses source byte offsets. Copy omits inline hints and
-end-of-line diagnostics. Sentinel placeholders follow the configured clipboard
+end-of-line diagnostics. Selecting across [folded lines](text-editing.md#folding-and-multiple-cursors)
+copies their source, including hidden lines. Default text paste inserts the
+same text at all active cursors. Sentinel placeholders follow the configured clipboard
 transform. Pasting multi-line text preserves its indentation even when
 [automatic indentation](text-editing.md#textarea-tab-behavior) is enabled.
 
