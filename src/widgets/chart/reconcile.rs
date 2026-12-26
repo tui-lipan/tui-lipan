@@ -1,4 +1,7 @@
-use super::{Chart, ChartNode, ChartSeries, node::ChartRenderOutput};
+use super::{Chart, ChartNode, ChartSeries, measure_chart, node::ChartRenderOutput};
+use crate::core::node::{NodeId, NodeKind, NodeTree};
+use crate::layout::reconcile::state::{resolve_rect_with_auto, reuse_or_replace_kind};
+use crate::style::{LayoutConstraints, Rect};
 use std::sync::Arc;
 
 // Keep the owning slices on the node. Cloned series can share the projection
@@ -63,6 +66,36 @@ pub fn reconcile_chart(chart: &Chart, node: &mut ChartNode) {
     node.border_style = chart.border_style;
     node.width = chart.width;
     node.height = chart.height;
+}
+
+pub(super) fn reconcile_element(
+    tree: &mut NodeTree,
+    id: NodeId,
+    chart: &Chart,
+    rect: Rect,
+    constraints: &LayoutConstraints,
+) -> NodeId {
+    let (w, h) = measure_chart(chart);
+    let rect = resolve_rect_with_auto(rect, constraints, chart.width, chart.height, w, h);
+
+    let node = tree.node_mut(id);
+    node.rect = rect;
+    node.children.clear();
+
+    reuse_or_replace_kind(
+        &mut node.kind,
+        |existing| {
+            if let NodeKind::Chart(existing_node) = existing {
+                reconcile_chart(chart, existing_node);
+                true
+            } else {
+                false
+            }
+        },
+        || NodeKind::from(chart.clone()),
+    );
+
+    id
 }
 
 impl Projection<'_> {

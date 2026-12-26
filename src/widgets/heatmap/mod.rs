@@ -11,6 +11,7 @@ pub(crate) use reconcile::reconcile_heatmap_node;
 use std::sync::Arc;
 
 use crate::core::element::{Element, ElementKind};
+use crate::layout::diagram::Diagram;
 use crate::layout::hash::LayoutHash;
 use crate::style::{BorderStyle, Color, Length, Padding, Style};
 use crate::utils::gradient::ColorGradient;
@@ -267,7 +268,11 @@ impl Heatmap {
 
 impl From<Heatmap> for Element {
     fn from(value: Heatmap) -> Self {
-        Element::new(ElementKind::Heatmap(value))
+        Element::new(ElementKind::Heatmap(Diagram::new(
+            value,
+            measure_heatmap,
+            reconcile::reconcile_element,
+        )))
     }
 }
 

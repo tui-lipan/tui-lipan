@@ -404,3 +404,21 @@ fn pointer_geometry_reserves_the_formatted_value_width() {
         assert_eq!(result.replace(-1.0), 0.5, "width {w}");
     }
 }
+
+#[test]
+fn a_flexible_sparkline_keeps_the_newest_samples_that_fit_after_resizing() {
+    let mut session = AutomationSession::new(
+        Still(
+            Sparkline::new([0, 1, 2, 3, 4, 5, 6, 7])
+                .min(0)
+                .max(7)
+                .width(Length::Flex(1))
+                .into(),
+        ),
+        AutomationOptions::default().viewport(4, 1),
+    )
+    .unwrap();
+    assert_eq!(session.snapshot().frame.plain_text().trim_end(), "▅▆▇█");
+    session.execute(AutomationStep::resize(6, 1)).unwrap();
+    assert_eq!(session.snapshot().frame.plain_text().trim_end(), "▃▄▅▆▇█");
+}

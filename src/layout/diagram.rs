@@ -1,5 +1,5 @@
-//! Bind diagram layout when the widget becomes an element. Direct calls from
-//! the shared dispatchers would retain every diagram layout in every app.
+//! Bind diagram and chart layout when the widget becomes an element. Direct calls
+//! from the shared dispatchers would retain every implementation in every app.
 //! The corresponding paint function is bound when creating the runtime node.
 
 use crate::core::node::{NodeId, NodeTree};

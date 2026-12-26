@@ -254,7 +254,7 @@ pub fn element_sizes() -> Vec<(&'static str, usize)> {
     ));
     out.push((
         "Sparkline",
-        std::mem::size_of::<crate::widgets::Sparkline>(),
+        std::mem::size_of::<Box<crate::widgets::Sparkline>>(),
     ));
     out.push(("Chart", std::mem::size_of::<Box<Chart>>()));
     out.push(("Graph", std::mem::size_of::<Box<Graph>>()));
@@ -267,7 +267,10 @@ pub fn element_sizes() -> Vec<(&'static str, usize)> {
     out.push(("ErDiagram", std::mem::size_of::<Box<ErDiagram>>()));
     out.push(("GanttDiagram", std::mem::size_of::<Box<GanttDiagram>>()));
     out.push(("StatusBarLayout", std::mem::size_of::<StatusBarLayout>()));
-    out.push(("Heatmap", std::mem::size_of::<Heatmap>()));
+    out.push((
+        "Heatmap",
+        std::mem::size_of::<crate::layout::diagram::Diagram<Heatmap>>(),
+    ));
     out.push(("Checkbox", std::mem::size_of::<Checkbox>()));
     out.push(("ProgressBar", std::mem::size_of::<ProgressBar>()));
     out.push(("Slider", std::mem::size_of::<crate::widgets::Slider>()));

@@ -21,11 +21,13 @@ component still displays only a label.
 The check also inspects the unstripped symbols. The flowchart control must
 contain its renderer, and the `TextArea` editor control must contain its
 renderer and key handler. The collections control must contain the `List` and
-`Table` renderers. Non-diagram builds must omit the specialized diagram
+`Table` renderers, and the charts control must contain the `Chart`, `Sparkline`
+and `Heatmap` renderers. Non-diagram builds must omit the specialized diagram
 renderers and document diagram rasterizer, and non-editor builds must omit the
 `TextArea` renderer, reconciler, key handler and Vim dispatcher. Builds without
 collections must omit `List` and `Table` measurement, reconciliation and
-rendering. If a toolchain starts inlining or renaming these functions,
+rendering. Builds without charts must omit the same stages of the three chart
+widgets. If a toolchain starts inlining or renaming these functions,
 inspect the controls before interpreting a missing symbol as savings.
 
 For comparisons use the same probe source, probe lockfile, compiler, target,
@@ -135,6 +137,35 @@ Across 32 interactions, `hold_arrow_in_list` and `type_in_prompt` each
 allocated 256 bytes more than the committed baseline. Allocation counts,
 frame counts, damaged cells and virtual wait times stayed the same in both
 workloads. Machine load made the wall-clock comparison inconclusive.
+
+## Dropping unused chart code
+
+Linux x86-64 GNU, Rust 1.96.1, release optimization, ThinLTO, one codegen
+unit and abort on panic. The starting revision was `5baa0cfb` (after 0.61.1).
+The two columns use identical probe source, probe lockfile, flags, checkout
+path and dependency versions.
+
+| Probe | Before (bytes) | After (bytes) | Saved |
+| --- | ---: | ---: | ---: |
+| Label, default features off | 4,707,496 | 4,607,904 | 2.1% |
+| Label, default features | 5,155,512 | 5,055,552 | 1.9% |
+| Label, only `terminal` | 5,082,664 | 4,983,968 | 1.9% |
+| One flowchart, default features off | 4,892,600 | 4,793,136 | 2.0% |
+| One `TextArea`, default features off | 5,151,368 | 5,051,600 | 1.9% |
+| One `List` and one `Table`, default features off | 4,930,616 | 4,830,960 | 2.0% |
+| One `Chart`, `Sparkline` and `Heatmap`, default features off (control) | 4,713,672 | 4,714,936 | -0.03% |
+
+`Chart`, `Sparkline` and `Heatmap` bind measurement and reconciliation through
+the same wrapper as the diagrams, and their nodes carry the paint function.
+Layout hashing, cloning and the semantic summaries are small and are still
+called directly, so they remain in every build.
+
+The trade-off is two function pointers in each chart element and one in its
+node. Calls through them occur per widget, outside sample and cell loops.
+`Sparkline` was the largest inline element variant, so it is now boxed like
+`Chart`. Each sparkline element costs one more heap allocation, and
+every `Element` shrinks from 864 to 792 bytes. The size of `Node` stays the
+same. These measurements cover file size only.
 
 ## Rozi case study
 

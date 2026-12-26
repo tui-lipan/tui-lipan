@@ -16,6 +16,7 @@ terminal = ["tui-lipan/terminal"]
 flowchart = []
 editor = []
 collections = []
+charts = []
 
 [profile.release]
 lto = "thin"

@@ -65,6 +65,7 @@ pub(crate) struct HeatmapRenderOutput {
 /// Runtime node for a heatmap widget.
 #[derive(Clone)]
 pub struct HeatmapNode {
+    pub(crate) paint: crate::render::renderers::PaintDiagram<Self>,
     pub row_labels: Arc<[Arc<str>]>,
     pub column_labels: Arc<[Arc<str>]>,
     pub gradient: ColorGradient,
@@ -91,6 +92,7 @@ pub struct HeatmapNode {
 impl Default for HeatmapNode {
     fn default() -> Self {
         Self {
+            paint: crate::render::renderers::heatmap::render_heatmap,
             row_labels: Arc::from([]),
             column_labels: Arc::from([]),
             gradient: ColorGradient::new(Color::Rgb(60, 179, 113), Color::Rgb(226, 82, 87)),

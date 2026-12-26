@@ -17,6 +17,7 @@ pub(crate) struct ChartRenderOutput {
 
 #[derive(Clone)]
 pub struct ChartNode {
+    pub(crate) paint: crate::render::renderers::PaintDiagram<Self>,
     pub series: Arc<[ChartSeries]>,
     pub thresholds: Arc<[ChartThreshold]>,
     pub x_axis: ChartAxis,
@@ -41,6 +42,7 @@ pub struct ChartNode {
 impl Default for ChartNode {
     fn default() -> Self {
         Self {
+            paint: crate::render::renderers::chart::render_chart,
             series: Arc::new([]),
             thresholds: Arc::new([]),
             x_axis: ChartAxis::default(),
