@@ -20,7 +20,17 @@ impl Component for Probe {
                 .node("A", "Hello", NodeShape::Rect)
                 .into()
         }
-        #[cfg(not(any(feature = "flowchart", feature = "editor")))]
+        #[cfg(all(
+            feature = "collections",
+            not(any(feature = "flowchart", feature = "editor"))
+        ))]
+        {
+            VStack::new()
+                .child(List::new().items([ListItem::new("Hello")]))
+                .child(Table::new().rows([TableRow::new(["Hello"])]))
+                .into()
+        }
+        #[cfg(not(any(feature = "flowchart", feature = "editor", feature = "collections")))]
         Text::new("Hello").into()
     }
 

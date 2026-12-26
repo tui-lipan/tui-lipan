@@ -42,7 +42,6 @@ use crate::render::renderers::{
     heatmap::render_heatmap,
     hex_area::render_hex_area_node,
     input::render_input_node,
-    list::render_list_node,
     mouse_region::render_mouse_region,
     progress::render_progress_bar_node,
     scroll_view::render_scroll_view_node,
@@ -54,7 +53,6 @@ use crate::render::renderers::{
         GridRenderCtx, VStackRenderCtx, render_grid, render_hstack, render_vstack,
         render_zstack_center,
     },
-    table::render_table_node,
     tabs::render_tabs_node,
     text::render_text,
 };
@@ -1797,10 +1795,10 @@ fn render_node(
             render_terminal_node(state, node, terminal, rect, rrect, clip_bounds, offset);
         }
         NodeKind::List(list_node) => {
-            render_list_node(state, node, list_node, rect, rrect, clip_bounds, offset);
+            (list_node.dispatch.paint)(state, node, list_node, rect, rrect, clip_bounds, offset);
         }
         NodeKind::Table(table_node) => {
-            render_table_node(state, node, table_node, rect, rrect, clip_bounds, offset);
+            (table_node.dispatch.paint)(state, node, table_node, rect, rrect, clip_bounds, offset);
         }
         NodeKind::Tabs(node) => {
             render_tabs_node(state, node_id, node, rect, rrect, clip_bounds);

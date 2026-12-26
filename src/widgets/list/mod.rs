@@ -1869,6 +1869,7 @@ pub(crate) struct ComposedTextRow {
 /// A vertically scrolling list.
 #[derive(Clone, PartialEq)]
 pub struct List {
+    pub(crate) dispatch: &'static node::ListDispatch,
     composed_row: Option<ComposedTextRow>,
     identity: super::choice::IdControl,
     /// The owner already reported duplicate item IDs.
@@ -1941,6 +1942,7 @@ pub struct List {
 impl Default for List {
     fn default() -> Self {
         Self {
+            dispatch: &node::LIST_DISPATCH,
             composed_row: None,
             items: ListItems::default(),
             identity: Default::default(),
@@ -3378,5 +3380,4 @@ mod rows;
 pub(crate) mod utils;
 
 pub use node::ListNode;
-pub(crate) use reconcile::reconcile_list;
 pub(crate) use rows::{CHUNK_ROWS, ListChunk, ListItems, ListRows};

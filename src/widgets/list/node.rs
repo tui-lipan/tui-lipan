@@ -2,15 +2,59 @@ use std::sync::Arc;
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::event::MouseEvent;
-use crate::core::node::SecondaryPress;
+use crate::core::node::{Node, NodeId, NodeTree, SecondaryPress};
 use crate::core::node::{ScrollbarZone, ScrollbarZonesParams, WidgetNode, compute_scrollbar_zones};
+use crate::render::tree::{RenderOffset, RenderState};
 use crate::style::{
     BorderStyle, Padding, Rect, ScrollbarVariant, Style, StyleSlot, Theme, ThemeRole,
 };
 use crate::widgets::list::{ListEvent, ListHoverEvent, ListRows, ListSymbolPosition};
+
+/// Layout and paint entry points for `List`.
+///
+/// Shared dispatchers call through this table so the linker can drop the list
+/// implementation from apps that never construct a `List`.
+pub(crate) struct ListDispatch {
+    pub(crate) measure: fn(&super::List, Option<u16>) -> (u16, u16),
+    pub(crate) reconcile: fn(&mut NodeTree, NodeId, &super::List, Rect) -> NodeId,
+    pub(crate) paint: fn(
+        &mut RenderState<'_, '_, '_>,
+        &Node,
+        &ListNode,
+        Rect,
+        crate::render::layout::Rect,
+        Option<Rect>,
+        RenderOffset,
+    ),
+    pub(crate) paint_content_only: fn(
+        &mut RenderState<'_, '_, '_>,
+        NodeId,
+        &Node,
+        &ListNode,
+        Rect,
+        crate::render::layout::Rect,
+        usize,
+    ),
+}
+
+/// Every list shares one table, so it never distinguishes two `List` values.
+impl PartialEq for ListDispatch {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+pub(super) static LIST_DISPATCH: ListDispatch = ListDispatch {
+    measure: super::layout::measure_list_constrained,
+    reconcile: super::reconcile::reconcile_list,
+    paint: crate::render::renderers::list::render_list_node,
+    paint_content_only: crate::render::renderers::list::render_list_content_only,
+};
+
 /// A realized list node.
 #[derive(Clone)]
 pub struct ListNode {
+    pub(crate) dispatch: &'static ListDispatch,
     pub(crate) composed_row: Option<super::ComposedTextRow>,
     pub(crate) items: super::ListItems,
     pub selected: Option<usize>,
