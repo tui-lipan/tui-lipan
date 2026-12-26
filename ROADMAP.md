@@ -18,19 +18,10 @@ across terminals, web, embedded hosts and headless tests.
 - **[Binary size](docs/design/binary-size.md).** Track stripped release sizes and
   reduce how much code applications keep for widgets they never construct.
 
-## Later
-
-- Improve [large-file editing](docs/text-editing.md) with folding and multiple cursors.
-- Expand [Python, JavaScript and TypeScript bindings](crates/lipan-bridge/README.md) with
-  shared behavior tests.
-- Make browser examples editable and shareable.
-
 ## Exploring
 
 These ideas are open for discussion and carry no commitment.
 
-- Language server integration, React and Solid adapters, and a widget registry.
-- Reconnectable SSH sessions and richer audio, video and game tooling.
 - **Native app panes in Rozi Desktop.** Embed a [`HostedApp`](docs/hosting.md#driving-an-app)
   alongside terminal panes with GPU-rendered images, animations and smooth scrolling.
   Prototype focus and resizing in one process, then explore a reusable protocol
