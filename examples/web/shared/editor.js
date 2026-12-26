@@ -86,6 +86,8 @@ function edit(app, configure) {
     }
   });
   window.addEventListener("hashchange", () => restore(location.hash));
+  // Enable validation only once the defaults and listeners are in place.
+  panel.disabled = false;
   restore(location.hash);
 }
 
@@ -106,6 +108,10 @@ export function start(Terminal, FitAddon, Handle, configure) {
   term.attachCustomKeyEventHandler(event => {
     if (event.type !== "keydown") return true;
     if (event.key === "Tab") return false; // Let focus leave the preview.
+    // Leave browser zoom shortcuts alone, including Ctrl+Shift+= and Cmd+-.
+    if ((event.ctrlKey || event.altKey || event.metaKey) && ["+", "=", "-", "_"].includes(event.key)) {
+      return false;
+    }
     const paste = (event.ctrlKey && event.key.toLowerCase() === "v") ||
       (event.shiftKey && event.key === "Insert");
     if (paste && navigator.clipboard?.readText) {

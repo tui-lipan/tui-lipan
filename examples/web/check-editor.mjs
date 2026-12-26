@@ -13,6 +13,14 @@ try {
   // Check the rows xterm actually rendered, independently of the editor controls.
   const rendered = hasText => page.locator("#term [role=list]").filter({ hasText }).waitFor();
 
+  // Hold WASM until we inspect the page exactly as it is during a slow load.
+  const enabledDuringLoad = [];
+  await page.route("**/*.wasm", async route => {
+    enabledDuringLoad.push(...await page.locator("#settings :enabled").evaluateAll(controls =>
+      controls.map(control => control.name || control.id)
+    ));
+    await route.continue();
+  });
   await page.goto(origin + "/hello/");
   await rendered("count: 0");
   await field("label").fill("Vu & <Łódź>");
@@ -24,7 +32,20 @@ try {
   await rendered("╔");
   await page.focus("#reset");
   await page.keyboard.press("Tab");
-  await page.keyboard.press("=");
+  const shortcuts = await page.evaluate(() => {
+    const press = options => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+      bubbles: true, cancelable: true, ...options,
+    }));
+    return [
+      press({ key: "=", ctrlKey: true }),
+      press({ key: "+", ctrlKey: true, shiftKey: true }),
+      press({ key: "-", ctrlKey: true }),
+      press({ key: "+", shiftKey: true, metaKey: true }),
+      press({ key: "_", shiftKey: true, altKey: true }),
+    ];
+  });
+  assert.deepEqual(shortcuts, [true, true, true, true, true]);
+  await page.keyboard.press("Shift++");
   await rendered("Vu & <Łódź>: 12");
   await page.keyboard.press("Shift+Tab");
   assert.equal(await page.evaluate(() => document.activeElement.id), "reset");
@@ -81,6 +102,7 @@ try {
   await rendered("Gold");
   await rendered("2/2");
   assert.equal(await field("entries").inputValue(), "Sage\nGold");
+  assert.deepEqual(enabledDuringLoad, []);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

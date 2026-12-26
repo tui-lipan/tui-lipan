@@ -17,8 +17,8 @@
       <a href="./src/lib.rs" target="_blank" rel="noopener">View Rust source ↗</a>
     </header>
     <main>
-      <section id="settings">
-        <h2>Edit example</h2>
+      <fieldset id="settings" disabled aria-labelledby="edit-heading">
+        <h2 id="edit-heading">Edit example</h2>
         <label>Modal title <input name="title" value="Open File" maxlength="48" required /></label>
         <label>Width in columns <input name="width" type="number" value="60" min="24" max="100" required /></label>
         <label class="entries">Search entries
@@ -26,13 +26,13 @@
         </label>
         <p id="format">Use one <code>path | description</code> per line. Descriptions are optional. Start a group with <code># Heading</code> and add blank lines for spacing.</p>
         <div class="actions">
-          <button id="copy" disabled>Copy link</button>
+          <button id="copy">Copy link</button>
           <button id="reset">Reset</button>
         </div>
         <p>Links include the settings above. Preview interactions stay local.</p>
         <p role="status" id="status">Loading example…</p>
         <input hidden readonly id="link" aria-label="Example link" />
-      </section>
+      </fieldset>
       <section>
         <h2>Live preview</h2>
         <div id="term" class="palette"></div>

@@ -17,7 +17,8 @@ a, code, .brand { color: var(--accent); }
 a { text-underline-offset: .25em; }
 .brand { font: bold .95rem monospace; }
 main { display: grid; grid-template-columns: minmax(17rem, 24rem) minmax(0, 1fr); gap: 1.5rem; }
-section { min-width: 0; }
+section, #settings { min-width: 0; }
+#settings { border: 0; margin: 0; padding: 0; }
 label, input:not([hidden]), select, textarea[name] { display: block; min-width: 0; width: 100%; }
 label, p { font-size: .9rem; color: #c5bfd3; }
 label { margin-bottom: 1rem; }
