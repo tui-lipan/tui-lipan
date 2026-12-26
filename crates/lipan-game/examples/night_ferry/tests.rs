@@ -151,3 +151,42 @@ fn semantic_chart_and_live_status_track_movement_and_collisions() {
                 .is_some_and(|s| s.contains("Blocked") && s.contains("12E"))
     }));
 }
+
+#[test]
+fn floating_light_clip_advances_through_variable_frame_durations() {
+    let mut backend = TestBackend::new_with_viewport(ferry(), viewport(64, 12));
+    backend.render();
+    // First move starts the clock while keeping only the western light (26, 16) in view.
+    press(&mut backend, 'd');
+
+    let buoy_row = |backend: &mut TestBackend<NightFerry>| {
+        let lines = backend.capture_frame().to_fixed_grid_lines();
+        lines[1..lines.len() - 2]
+            .iter()
+            .find(|line| line.contains('*'))
+            .expect("western light visible on chart")
+            .clone()
+    };
+
+    // Light at y=16 starts at phase 3200ms (800ms into the 1200ms clip): quiet '*' for 2 ticks.
+    assert!(!buoy_row(&mut backend).contains('+'));
+    assert!(!buoy_row(&mut backend).contains('-'));
+
+    // After 2 ticks (400ms), wraps to frame 0 ('- * -') for 2 ticks.
+    backend.advance(STEP * 2);
+    backend.pump().unwrap();
+    let flare = buoy_row(&mut backend);
+    assert!(flare.contains('-'), "{flare}");
+
+    // After 2 more ticks (400ms), switches to frame 1 ('+*+') for 1 tick.
+    backend.advance(STEP * 2);
+    backend.pump().unwrap();
+    let pulse = buoy_row(&mut backend);
+    assert!(pulse.contains("+*+"), "{pulse}");
+
+    // After 1 more tick (200ms), returns to frame 2 (quiet '*').
+    backend.advance(STEP);
+    backend.pump().unwrap();
+    let quiet = buoy_row(&mut backend);
+    assert!(!quiet.contains('+') && !quiet.contains('-'), "{quiet}");
+}

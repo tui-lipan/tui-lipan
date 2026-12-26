@@ -1,4 +1,4 @@
-use lipan_game::{Camera, Point, Scene, Sprite, TileMap};
+use lipan_game::{Camera, Playback, Point, Scene, Sprite, SpriteClip, TileMap};
 use tui_lipan::AsciiCell;
 use tui_lipan::automation::{SemanticLive, SemanticRole};
 use tui_lipan::prelude::*;
@@ -120,7 +120,7 @@ pub(super) struct Chart {
     boat: Sprite,
     tower: Sprite,
     lit_tower: Sprite,
-    light: [Sprite; 2],
+    light: SpriteClip,
 }
 
 impl Chart {
@@ -130,10 +130,15 @@ impl Chart {
             boat: art(&["  |> ", r" /|\ ", r"\===/"]),
             tower: art(&["  ^  ", " [O] ", " |#| ", "/___\\"]),
             lit_tower: art(&["    ^    ", "*--[*]--*", "   |#|   ", "  /___\\  "]),
-            light: [
-                art(&["  +  ", "- * -", "  +  "]),
-                art(&["  .  ", " +*+ ", "  .  "]),
-            ],
+            light: SpriteClip::new(
+                [
+                    (art(&["  +  ", "- * -", "  +  "]), STEP * 2),
+                    (art(&["  .  ", " +*+ ", "  .  "]), STEP),
+                    (art(&["     ", "  *  ", "     "]), STEP * 3),
+                ],
+                Playback::Loop,
+            )
+            .expect("nonempty light clip"),
         }
     }
 
@@ -150,10 +155,15 @@ impl Chart {
         if game.phase == Phase::Docked {
             scene.sprite(&self.lit_tower, Point::new(PORT.x - 4, PORT.y - 2));
         } else {
+            let elapsed = STEP * game.ticks;
             scene.sprite(&self.tower, Point::new(PORT.x - 2, PORT.y - 2));
             for &p in &game.lights {
-                let frame = (game.ticks as usize / 2 + p.y as usize) % 2;
-                scene.sprite(&self.light[frame], Point::new(p.x - 2, p.y - 1));
+                let phase = STEP * p.y.unsigned_abs();
+                scene.clip(
+                    &self.light,
+                    elapsed.saturating_add(phase),
+                    Point::new(p.x - 2, p.y - 1),
+                );
             }
             scene.sprite(&self.boat, Point::new(game.boat.x - 2, game.boat.y - 1));
         }
