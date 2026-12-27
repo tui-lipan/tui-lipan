@@ -2,14 +2,17 @@
 //! Starts muted. Press M to enable sound.
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use lipan_media::{
     AudioMix, MediaError, MediaPlayer, PlaybackState, TimelineView, VideoFrame, VideoView, Waveform,
 };
-use tui_lipan::CommandLink;
 use tui_lipan::prelude::*;
+use tui_lipan::{CancellationToken, CommandLink};
 
 const SPEED_STEPS: [f64; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 
@@ -79,6 +82,44 @@ fn step_speed(current: f64, delta: i8) -> f64 {
     SPEED_STEPS[next as usize]
 }
 
+struct WaveformTask {
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Waveform>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl WaveformTask {
+    fn spawn(path: PathBuf, bins: usize, token: CancellationToken) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let (tx, rx) = mpsc::channel();
+        let handle = std::thread::Builder::new()
+            .name("lipan-waveform".into())
+            .spawn(move || {
+                if let Ok(Some(wave)) = Waveform::extract_cancellable(path, bins, || {
+                    flag.load(Ordering::Relaxed) || token.is_cancelled()
+                }) {
+                    let _ = tx.send(wave);
+                }
+            })
+            .ok();
+        Self { cancel, rx, handle }
+    }
+
+    fn try_recv(&self) -> Option<Waveform> {
+        self.rx.try_recv().ok()
+    }
+}
+
+impl Drop for WaveformTask {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 fn playback(
     path: PathBuf,
     track: Option<PathBuf>,
@@ -95,18 +136,10 @@ fn playback(
     }
     .volume(30);
 
-    // Extract the waveform asynchronously so playback starts immediately.
-    let (wave_tx, wave_rx) = mpsc::channel();
-    if player.has_audio() {
-        let wave_path = path;
-        let _ = std::thread::Builder::new()
-            .name("lipan-waveform".into())
-            .spawn(move || {
-                if let Ok(wave) = Waveform::extract(wave_path, 240) {
-                    let _ = wave_tx.send(wave);
-                }
-            });
-    }
+    // Extract the waveform asynchronously and reap FFmpeg if playback exits or fails early.
+    let wave_task = player
+        .has_audio()
+        .then(|| WaveformTask::spawn(path, 240, link.cancellation_token()));
     let mut waveform: Option<Waveform> = None;
 
     player.play()?;
@@ -114,7 +147,7 @@ fn playback(
     let mut dirty = true;
     while !link.is_cancelled() {
         if waveform.is_none()
-            && let Ok(wave) = wave_rx.try_recv()
+            && let Some(wave) = wave_task.as_ref().and_then(WaveformTask::try_recv)
         {
             waveform = Some(wave);
             dirty = true;

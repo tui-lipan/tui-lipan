@@ -119,15 +119,25 @@ impl Source {
     }
 }
 
-pub(crate) fn extract_waveform_file(path: &Path, bins: usize) -> Result<Waveform> {
+pub(crate) fn extract_waveform_file(
+    path: &Path,
+    bins: usize,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<Waveform>> {
+    if cancelled() {
+        return Ok(None);
+    }
     if bins == 0 {
-        return Ok(Waveform::empty());
+        return Ok(Some(Waveform::empty()));
     }
     let source = Source::probe(path)?;
-    if !source.audio {
-        return Ok(Waveform::empty());
+    if cancelled() {
+        return Ok(None);
     }
-    audio::extract_waveform(&source.path, source.duration, bins)
+    if !source.audio {
+        return Ok(Some(Waveform::empty()));
+    }
+    audio::extract_waveform(&source.path, source.duration, bins, cancelled)
 }
 
 // Child does not clean up on drop. Own every process, including partial pipelines.
@@ -342,7 +352,10 @@ impl MediaPlayer {
         if !self.source.audio || bins == 0 {
             return Ok(Waveform::empty());
         }
-        audio::extract_waveform(&self.source.path, self.source.duration, bins)
+        Ok(
+            audio::extract_waveform(&self.source.path, self.source.duration, bins, || false)?
+                .unwrap_or_default(),
+        )
     }
 
     /// Current transport state.

@@ -253,9 +253,20 @@ fn strip_ansi_csi(input: &str) -> String {
 }
 
 /// Extract a normalized peak waveform from `path`'s first audio stream using O(bins) RAM.
-pub(super) fn extract_waveform(path: &Path, duration: Duration, bins: usize) -> Result<Waveform> {
+///
+/// Checks `cancelled` before spawning and on each streamed chunk; returning early drops
+/// [`Process`], which immediately kills and reaps FFmpeg.
+pub(super) fn extract_waveform(
+    path: &Path,
+    duration: Duration,
+    bins: usize,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<Waveform>> {
+    if cancelled() {
+        return Ok(None);
+    }
     if bins == 0 || duration.is_zero() {
-        return Ok(Waveform::empty());
+        return Ok(Some(Waveform::empty()));
     }
     let bins = bins.min(MAX_WAVEFORM_BINS);
     let mut command = ffmpeg();
@@ -285,6 +296,10 @@ pub(super) fn extract_waveform(path: &Path, duration: Duration, bins: usize) -> 
     let mut sample_idx: u64 = 0;
 
     loop {
+        if cancelled() {
+            // Returning drops `process`, killing and reaping ffmpeg immediately.
+            return Ok(None);
+        }
         let n = stdout.read(&mut buf)?;
         if n == 0 {
             break;
@@ -307,11 +322,14 @@ pub(super) fn extract_waveform(path: &Path, duration: Duration, bins: usize) -> 
         }
     }
 
+    if cancelled() {
+        return Ok(None);
+    }
     let status = process.0.wait()?;
     if !status.success() {
         return Err(MediaError::Decode("audio"));
     }
-    Ok(Waveform::from_peaks(peaks))
+    Ok(Some(Waveform::from_peaks(peaks)))
 }
 
 fn record_sample(peaks: &mut [f32], sample_idx: u64, total_samples: u64, sample: i16) {
@@ -854,6 +872,18 @@ mod tests {
     }
 
     #[test]
+    fn extract_waveform_returns_none_immediately_when_precancelled() {
+        // Nonexistent path would fail if probed or spawned; precancellation exits before I/O.
+        let result = Waveform::extract_cancellable(
+            Path::new("/nonexistent/should-not-open.wav"),
+            64,
+            || true,
+        )
+        .unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
     #[ignore = "requires ffmpeg and ffprobe"]
     fn extracts_waveform_peaks_matching_generated_signal_envelope() {
         let dir = tempfile::tempdir().unwrap();
@@ -883,5 +913,27 @@ mod tests {
             "{:?}",
             &peaks[31..39]
         );
+    }
+
+    #[test]
+    #[ignore = "requires ffmpeg and ffprobe"]
+    fn cancels_waveform_extraction_mid_stream_and_reaps_ffmpeg() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.wav");
+        // 12 s @ 8 kHz mono s16le is ~192 KB (~12 read chunks of 16 KB).
+        stereo(&path, "0.5*sin(2*PI*440*t)|0:d=12");
+
+        let checks = AtomicUsize::new(0);
+        // Checks: 1 before probe, 1 after probe, 1 before spawn, then 1 per loop chunk.
+        // Cancel on the 2nd chunk inside the streaming loop (check #5) while most of the
+        // file remains unread so Process::drop kills and reaps ffmpeg mid-stream.
+        let result = Waveform::extract_cancellable(&path, 240, || {
+            checks.fetch_add(1, Ordering::Relaxed) >= 4
+        })
+        .unwrap();
+        assert!(result.is_none(), "expected mid-stream cancellation");
+        assert_eq!(checks.load(Ordering::Relaxed), 5);
     }
 }

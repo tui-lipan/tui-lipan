@@ -131,6 +131,22 @@ impl Waveform {
         path: impl AsRef<std::path::Path>,
         bins: usize,
     ) -> Result<Self, crate::MediaError> {
-        crate::native::extract_waveform_file(path.as_ref(), bins)
+        Ok(
+            crate::native::extract_waveform_file(path.as_ref(), bins, || false)?
+                .unwrap_or_default(),
+        )
+    }
+
+    /// Extract a peak waveform, stopping early and reaping FFmpeg if `cancelled` returns `true`.
+    ///
+    /// Returns `Ok(None)` when cancelled before completion, or `Ok(Some(waveform))` on
+    /// completion (an empty waveform if the file has no audio stream or `bins == 0`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn extract_cancellable(
+        path: impl AsRef<std::path::Path>,
+        bins: usize,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<Self>, crate::MediaError> {
+        crate::native::extract_waveform_file(path.as_ref(), bins, cancelled)
     }
 }

@@ -88,10 +88,11 @@ assistive technology. Give playback status and actions their own controls.
 `Waveform` stores an immutable, cheaply cloned `Arc<[f32]>` of normalized peaks
 (`0.0..=1.0`). Construct one anywhere (including wasm) with
 `Waveform::from_peaks` or `Waveform::from_pcm_i16`, or extract one from a
-local file on native targets with `Waveform::extract(path, bins)` or
+local file on native targets with `Waveform::extract(path, bins)`,
+`Waveform::extract_cancellable(path, bins, cancelled)`, or
 `MediaPlayer::waveform(bins)`. Extraction streams mono 8 kHz PCM from FFmpeg in
-`O(bins)` memory and returns an empty waveform when the file has no audio
-stream.
+`O(bins)` memory, stops early and reaps FFmpeg when cancelled, and returns an
+empty waveform when the file has no audio stream.
 
 `TimelineView` renders a seekable progress rail or multi-row peak waveform with
 a playhead indicator and optional A–B loop highlight:
