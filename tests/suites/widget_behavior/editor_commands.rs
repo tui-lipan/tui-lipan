@@ -63,7 +63,7 @@ impl Component for Source {
         ui! {
             VStack::new() => {
                 area,
-                Button::new("Save").key("save"),
+                Input::new("").border(false).key("search"),
             }
         }
     }
@@ -119,7 +119,7 @@ fn reverse_selection_line_edits_are_atomic_and_preserve_the_excluded_line() {
     press(&mut app, KeyCode::Char('/'), KeyMods::CTRL);
     assert_eq!(app.state().editor.text(), "猫\nβ\nlast");
     press(&mut app, KeyCode::Tab, KeyMods::NONE);
-    assert_eq!(app.focused_key(), Some(&"save".into()));
+    assert_eq!(app.focused_key(), Some(&"search".into()));
 }
 
 #[test]
@@ -596,4 +596,82 @@ fn rejecting_a_move_at_the_primary_boundary_keeps_the_secondary_cursor() {
     app.state_mut().reject = false;
     press(&mut app, KeyCode::Char('!'), KeyMods::NONE);
     assert_eq!(app.state().editor.text(), "!one !two");
+}
+
+fn secondary_only_selection(config: App) -> TestBackend<Source> {
+    let mut app = TestBackend::new_with_app(config, Source, ());
+    let editor = &mut app.state_mut().editor;
+    *editor = TextEditor::new("one\nfoo");
+    editor.set_cursor(3);
+    editor.set_secondary_cursors([4]);
+    app.render();
+    app.focus_key(&"code".into());
+    app.render();
+    press(&mut app, KeyCode::End, KeyMods::SHIFT);
+    assert_eq!(app.state().editor.selection(), None);
+    assert_eq!(app.state().editor.secondary_selections(), &[(4, 7)]);
+    app
+}
+
+#[test]
+fn word_and_line_deletion_use_the_primary_and_undo_restores_the_extra_selection() {
+    let mut app = secondary_only_selection(App::new());
+    press(&mut app, KeyCode::Backspace, KeyMods::CTRL);
+    assert_eq!(app.state().editor.text(), "\nfoo");
+    press(&mut app, KeyCode::Char('z'), KeyMods::CTRL);
+    let editor = &mut app.state_mut().editor;
+    assert_eq!(editor.text(), "one\nfoo");
+    assert_eq!(editor.secondary_selections(), &[(4, 7)]);
+    assert!(editor.delete_line());
+    assert_eq!(editor.text(), "foo");
+    assert!(editor.undo());
+    assert_eq!(editor.secondary_selections(), &[(4, 7)]);
+}
+
+#[test]
+fn clicking_into_an_empty_input_retires_secondary_only_cut_targets() {
+    let mut app = secondary_only_selection(App::new());
+    let input = app.rect_of_key(&"search".into()).unwrap();
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        app.send_mouse(MouseEvent {
+            x: input.x as u16,
+            y: input.y as u16,
+            kind,
+            mods: KeyMods::NONE,
+        })
+        .unwrap();
+        app.render();
+    }
+    assert_eq!(app.focused_key(), Some(&"search".into()));
+    assert!(app.state().editor.secondary_selections().is_empty());
+    press(&mut app, KeyCode::Char('x'), KeyMods::CTRL);
+    assert_eq!(app.state().editor.text(), "one\nfoo");
+}
+
+#[test]
+fn copy_feedback_clears_only_the_secondary_selection_it_copied() {
+    use std::time::Duration;
+    let config = App::new().clipboard_config(ClipboardConfig {
+        enable_osc52: false,
+        copy_feedback: tui_lipan::CopyFeedback::default()
+            .duration(Duration::from_millis(100))
+            .clear_selection(true),
+        ..ClipboardConfig::default()
+    });
+    let mut app = secondary_only_selection(config);
+    press(&mut app, KeyCode::Char('c'), KeyMods::CTRL);
+    // The animation ticker snapshots the copied ranges on the first frame.
+    app.advance_frame(Duration::from_millis(16));
+    app.state_mut().editor.set_secondary_selections([(4, 5)]);
+    app.render();
+    app.advance(Duration::from_millis(200));
+    app.render();
+    assert_eq!(app.state().editor.secondary_selections(), &[(4, 5)]);
+    press(&mut app, KeyCode::Char('c'), KeyMods::CTRL);
+    app.advance(Duration::from_millis(200));
+    app.render();
+    assert!(app.state().editor.secondary_selections().is_empty());
 }

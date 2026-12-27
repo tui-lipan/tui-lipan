@@ -425,7 +425,7 @@ impl ClipboardContext for TextAreaClipboardContext<'_> {
     }
 
     fn delete_selection(&mut self) -> bool {
-        let changed = self.editor.delete_selection();
+        let changed = self.editor.cut_selections();
         if changed {
             let edit = self.emit_edit();
             self.emit_change(edit);

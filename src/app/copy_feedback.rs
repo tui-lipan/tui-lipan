@@ -130,6 +130,12 @@ pub(crate) fn capture_terminal_range(
 pub(crate) enum SelectionSnapshot {
     /// An input, text area, or hex area: its cursor and anchor.
     Text { cursor: usize, anchor: usize },
+    /// A bound area can have selected ranges even if its primary cursor is empty.
+    MultiText {
+        cursor: usize,
+        anchor: Option<usize>,
+        secondary: crate::text::editor::cursors::Secondary,
+    },
     /// A read-only input whose selection the runtime keeps on the app's behalf.
     ReadOnly { cursor: usize, anchor: usize },
     /// A document's text range and table rectangle. A table drag moves only the rectangle, so the
@@ -201,7 +207,19 @@ pub(crate) fn selection_snapshot(
     };
     match &tree.node(id).kind {
         NodeKind::Input(node) => text(node.cursor, node.anchor),
-        NodeKind::TextArea(node) => text(node.cursor, node.anchor),
+        NodeKind::TextArea(node) if node.has_selection() => {
+            if let Some(history) = &node.bound_history
+                && !history.secondary_cursors().is_empty()
+            {
+                Some(SelectionSnapshot::MultiText {
+                    cursor: node.cursor,
+                    anchor: node.anchor,
+                    secondary: history.secondary_snapshot(),
+                })
+            } else {
+                text(node.cursor, node.anchor)
+            }
+        }
         NodeKind::HexArea(node) => text(node.cursor, node.anchor),
         NodeKind::DocumentView(node) => SelectionSnapshot::document(
             node.selection_cursor,

@@ -192,6 +192,16 @@ pub struct TextAreaNode {
 }
 
 impl TextAreaNode {
+    pub(crate) fn has_selection(&self) -> bool {
+        self.anchor.is_some_and(|anchor| anchor != self.cursor)
+            || self.bound_history.as_ref().is_some_and(|history| {
+                history
+                    .secondary_selections()
+                    .iter()
+                    .any(|(start, end)| start != end)
+            })
+    }
+
     #[cfg(feature = "diff-view")]
     fn diff_context_menu_source_at(&self, press: SecondaryPress) -> Option<usize> {
         let config = self.diff_line_click.as_ref()?;

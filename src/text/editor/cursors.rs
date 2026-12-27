@@ -5,6 +5,13 @@ use crate::text::buffer::TextBufferCore;
 use crate::text::edit::{TextEditEvent, TextEditKind};
 use crate::utils::text::{clamp_cursor, next_char_boundary, prev_char_boundary};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaretMotion {
+    Horizontal,
+    Vertical,
+    VisualEdge,
+}
+
 pub(crate) type Secondary = Option<Arc<CursorSet>>;
 
 /// Keep the public slice of caret offsets contiguous. Ranges are sorted in the same order.
@@ -12,7 +19,7 @@ pub(crate) type Secondary = Option<Arc<CursorSet>>;
 pub(crate) struct CursorSet {
     pub(crate) offsets: Vec<usize>,
     pub(crate) ranges: Vec<(usize, usize)>,
-    columns: Vec<Option<usize>>,
+    navigation: Vec<(Option<usize>, bool)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +27,7 @@ struct Caret {
     cursor: usize,
     anchor: usize,
     column: Option<usize>,
+    at_wrap_end: bool,
     primary: bool,
 }
 
@@ -38,7 +46,7 @@ impl CursorSet {
         for point in points {
             set.offsets.push(point.cursor);
             set.ranges.push(point.range());
-            set.columns.push(point.column);
+            set.navigation.push((point.column, point.at_wrap_end));
         }
         (!set.offsets.is_empty()).then(|| Arc::new(set))
     }
@@ -47,11 +55,12 @@ impl CursorSet {
         self.offsets
             .iter()
             .zip(&self.ranges)
-            .zip(&self.columns)
-            .map(|((&cursor, &(start, end)), &column)| Caret {
+            .zip(&self.navigation)
+            .map(|((&cursor, &(start, end)), &(column, at_wrap_end))| Caret {
                 cursor,
                 anchor: if cursor == start { end } else { start },
                 column,
+                at_wrap_end,
                 primary: false,
             })
     }
@@ -62,6 +71,7 @@ impl CursorSet {
             cursor,
             anchor: anchor.unwrap_or(cursor),
             column: None,
+            at_wrap_end: false,
             primary: true,
         };
         self.carets().all(|other| {
@@ -85,7 +95,7 @@ macro_rules! horizontal_motions {
     ($($name:ident),*) => {$(
         #[doc = concat!("Apply [`TextBufferCore::", stringify!($name), "`] to each caret.")]
         pub fn $name(&mut self) -> bool {
-            self.move_carets(false,|editor|editor.core.$name())
+            self.move_carets(CaretMotion::Horizontal,|editor|editor.core.$name())
         }
     )*};
 }
@@ -107,6 +117,7 @@ impl TextEditor {
             cursor: self.cursor(),
             anchor: self.anchor().unwrap_or(self.cursor()),
             column: self.visual_nav_col,
+            at_wrap_end: self.visual_row_end == Some(self.cursor()),
             primary: true,
         }
     }
@@ -142,6 +153,7 @@ impl TextEditor {
         self.core.cursor = primary.cursor;
         self.core.anchor = primary.anchor();
         self.visual_nav_col = primary.column;
+        self.visual_row_end = primary.at_wrap_end.then_some(primary.cursor);
         self.core.secondary = CursorSet::new(merged.into_iter().filter(|p| !p.primary));
     }
 
@@ -156,6 +168,7 @@ impl TextEditor {
                 cursor,
                 anchor: cursor,
                 column: None,
+                at_wrap_end: false,
                 primary: false,
             })
             .collect::<Vec<_>>();
@@ -180,6 +193,7 @@ impl TextEditor {
                 cursor: clamp_cursor(self.text(), cursor),
                 anchor: clamp_cursor(self.text(), anchor),
                 column: None,
+                at_wrap_end: false,
                 primary: false,
             })
             .chain([self.primary_caret()])
@@ -220,6 +234,7 @@ impl TextEditor {
                     cursor: end,
                     anchor: start,
                     column: None,
+                    at_wrap_end: false,
                     primary: true,
                 }])
                 .collect();
@@ -248,6 +263,7 @@ impl TextEditor {
             anchor: next,
             cursor: next + needle.len(),
             column: None,
+            at_wrap_end: false,
             primary: true,
         };
         let mut points = self
@@ -261,6 +277,7 @@ impl TextEditor {
             anchor: start,
             primary: false,
             column: None,
+            at_wrap_end: false,
         });
         points.push(primary);
         self.install_carets(points);
@@ -271,7 +288,7 @@ impl TextEditor {
     /// Reuse the normal single-caret motion rules on each range without cloning the text.
     pub(crate) fn move_carets(
         &mut self,
-        vertical: bool,
+        kind: CaretMotion,
         motion: impl Fn(&mut Self) -> bool,
     ) -> bool {
         let Some(set) = self.core.secondary.take() else {
@@ -279,14 +296,16 @@ impl TextEditor {
         };
         let primary = self.primary_caret();
         let mut moved = Vec::with_capacity(set.offsets.len() + 1);
-        let row_end = self.visual_row_end;
         for caret in set.carets().chain([primary]) {
             self.core.cursor = caret.cursor;
             self.core.anchor = caret.anchor();
             self.visual_nav_col = caret.column;
-            self.visual_row_end = if caret.primary { row_end } else { None };
+            self.visual_row_end = caret.at_wrap_end.then_some(caret.cursor);
             motion(self);
-            if !vertical {
+            if kind != CaretMotion::VisualEdge {
+                self.visual_row_end = None;
+            }
+            if kind != CaretMotion::Vertical {
                 self.visual_nav_col = None;
             }
             moved.push(Caret {
@@ -328,6 +347,7 @@ impl MultiEdit {
             cursor: core.cursor,
             anchor: core.anchor.unwrap_or(core.cursor),
             column: None,
+            at_wrap_end: false,
             primary: true,
         };
         let mut cursors = secondary.carets().collect::<Vec<_>>();
@@ -389,6 +409,7 @@ impl MultiEdit {
                     anchor: cursor,
                     primary: point.original.primary,
                     column: None,
+                    at_wrap_end: false,
                 });
             }
         }

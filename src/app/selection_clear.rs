@@ -25,11 +25,7 @@ pub(crate) fn clear_node_selection(tree: &mut NodeTree, id: NodeId) -> bool {
             NodeKind::Input(input) if input.anchor.is_some_and(|anchor| anchor != input.cursor) => {
                 clear_input = Some((input.on_change.clone(), input.value.clone(), input.cursor));
             }
-            NodeKind::TextArea(text_area)
-                if text_area
-                    .anchor
-                    .is_some_and(|anchor| anchor != text_area.cursor) =>
-            {
+            NodeKind::TextArea(text_area) if text_area.has_selection() => {
                 clear_text_area = Some((
                     text_area.on_change.clone(),
                     text_area.value.clone(),
@@ -96,6 +92,9 @@ pub(crate) fn clear_node_selection(tree: &mut NodeTree, id: NodeId) -> bool {
             });
         } else if let NodeKind::TextArea(node) = &mut tree.node_mut(id).kind {
             node.anchor = None;
+            if let Some(history) = &mut node.bound_history {
+                history.clear_secondary();
+            }
             node.uncontrolled
                 .update_reconciled_cursor(node.value.as_ref(), node.cursor, None);
         }

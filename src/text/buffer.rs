@@ -386,6 +386,14 @@ pub(crate) struct SharedHistoryHandle {
 }
 
 impl SharedHistoryHandle {
+    pub(crate) fn secondary_snapshot(&self) -> Secondary {
+        self.secondary.clone()
+    }
+
+    pub(crate) fn clear_secondary(&mut self) {
+        self.secondary = None;
+    }
+
     pub(crate) fn secondary_cursors(&self) -> &[usize] {
         self.secondary.as_ref().map_or(&[], |set| &set.offsets)
     }
@@ -848,7 +856,15 @@ impl TextBufferCore {
 
     // ── Edit recording ───────────────────────────────────────────────────
 
-    pub(super) fn record_edit(&mut self, edit: TextEdit) -> &TextEditEvent {
+    pub(super) fn record_edit(&mut self, mut edit: TextEdit) -> &TextEditEvent {
+        // A primary-only command drops extra ranges. Keep them on the edit
+        // so undo restores the entire selection that preceded the command.
+        if self.secondary.is_some() {
+            let metadata = edit.metadata.get_or_insert_default();
+            if metadata.secondary_before.is_none() {
+                metadata.secondary_before = self.secondary.clone();
+            }
+        }
         self.secondary = edit
             .metadata
             .as_ref()
@@ -930,11 +946,17 @@ impl TextBufferCore {
         self.replace_range(0, len, "", TextEditKind::Replace)
     }
 
-    /// Delete the current selection if any, returning true if something was deleted.
-    pub(crate) fn delete_selection(&mut self) -> bool {
+    /// Delete every selected range copied by Cut, leaving empty carets alone.
+    pub(crate) fn cut_selections(&mut self) -> bool {
         if self.secondary.is_some() {
-            return self.edit_cursors("", TextEditKind::Replace);
+            self.edit_cursors("", TextEditKind::Replace)
+        } else {
+            self.delete_selection()
         }
+    }
+
+    /// Delete just the primary selection for a word or line command.
+    pub(crate) fn delete_selection(&mut self) -> bool {
         if let Some((start, end)) = self.selection() {
             self.replace_range(start, end, "", TextEditKind::Replace)
         } else {

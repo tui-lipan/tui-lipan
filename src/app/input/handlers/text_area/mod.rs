@@ -551,22 +551,26 @@ pub(crate) fn handle_key(
                     | Action::SelectVisualLineEnd
             )
         }) {
-            editor.move_carets(false, |editor| {
-                perform_visual_line_edge_nav(editor, action, lines)
-            })
+            editor.move_carets(
+                crate::text::editor::cursors::CaretMotion::VisualEdge,
+                |editor| perform_visual_line_edge_nav(editor, action, lines),
+            )
         } else if let Some(lines) = visual_lines.as_deref().filter(|_| is_vert) {
             let sentinel =
                 sentinel_info_for(image_mode, images.len(), &image_placeholder, &sentinels);
-            editor.move_carets(true, |editor| {
-                perform_visual_vertical_nav(
-                    editor,
-                    action,
-                    lines,
-                    sentinel.as_ref(),
-                    tab_stop,
-                    &virtual_texts,
-                )
-            })
+            editor.move_carets(
+                crate::text::editor::cursors::CaretMotion::Vertical,
+                |editor| {
+                    perform_visual_vertical_nav(
+                        editor,
+                        action,
+                        lines,
+                        sentinel.as_ref(),
+                        tab_stop,
+                        &virtual_texts,
+                    )
+                },
+            )
         } else {
             editor.handle_action(action)
         };

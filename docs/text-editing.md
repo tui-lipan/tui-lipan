@@ -532,6 +532,8 @@ restore all participating cursors. Coincident points merge after deletion.
 `on_edit` reports a single range replacement spanning the affected text.
 Newline indentation and tab expansion use the primary cursor's settings and
 column. Word deletion and line editing commands target the primary cursor.
+When they change text, they dismiss extra cursors. Undo restores those
+cursors and their selections.
 
 Use `set_secondary_selections` with `(anchor, cursor)` byte pairs to add
 ranges in either direction. Overlaps merge. Read `secondary_selections()`

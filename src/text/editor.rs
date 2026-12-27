@@ -575,12 +575,14 @@ impl TextEditor {
 
     /// Extend the selection to the start of the text.
     pub fn select_buffer_home(&mut self) -> bool {
-        self.move_carets(false, |editor| editor.select_to_byte(0))
+        self.move_carets(cursors::CaretMotion::Horizontal, |editor| {
+            editor.select_to_byte(0)
+        })
     }
 
     /// Extend the selection to the end of the text.
     pub fn select_buffer_end(&mut self) -> bool {
-        self.move_carets(false, |editor| {
+        self.move_carets(cursors::CaretMotion::Horizontal, |editor| {
             editor.select_to_byte(editor.core.text.len())
         })
     }
@@ -701,7 +703,7 @@ impl TextEditor {
     /// Move to the start of the current line, clearing selection.
     pub fn move_home(&mut self) -> bool {
         if self.core.secondary.is_some() {
-            return self.move_carets(false, Self::move_home);
+            return self.move_carets(cursors::CaretMotion::Horizontal, Self::move_home);
         }
         self.core.anchor = None;
         self.core.normalize_cursor_and_anchor();
@@ -719,7 +721,7 @@ impl TextEditor {
     /// Move to the end of the current line, clearing selection.
     pub fn move_end(&mut self) -> bool {
         if self.core.secondary.is_some() {
-            return self.move_carets(false, Self::move_end);
+            return self.move_carets(cursors::CaretMotion::Horizontal, Self::move_end);
         }
         self.core.anchor = None;
         self.core.normalize_cursor_and_anchor();
@@ -737,7 +739,7 @@ impl TextEditor {
     /// Extend selection to the start of the current line.
     pub fn select_home(&mut self) -> bool {
         if self.core.secondary.is_some() {
-            return self.move_carets(false, Self::select_home);
+            return self.move_carets(cursors::CaretMotion::Horizontal, Self::select_home);
         }
         self.core.normalize_cursor_and_anchor();
         let start = self.core.text[..self.core.cursor]
@@ -758,7 +760,7 @@ impl TextEditor {
     /// Extend selection to the end of the current line.
     pub fn select_end(&mut self) -> bool {
         if self.core.secondary.is_some() {
-            return self.move_carets(false, Self::select_end);
+            return self.move_carets(cursors::CaretMotion::Horizontal, Self::select_end);
         }
         self.core.normalize_cursor_and_anchor();
         let end = self.core.text[self.core.cursor..]
@@ -781,7 +783,7 @@ impl TextEditor {
     /// Move up one line, clearing selection.
     pub fn move_up(&mut self) -> bool {
         if self.core.secondary.is_some() {
-            return self.move_carets(false, Self::move_up);
+            return self.move_carets(cursors::CaretMotion::Vertical, Self::move_up);
         }
         self.core.anchor = None;
         self.move_up_internal()
@@ -790,7 +792,7 @@ impl TextEditor {
     /// Move down one line, clearing selection.
     pub fn move_down(&mut self) -> bool {
         if self.core.secondary.is_some() {
-            return self.move_carets(false, Self::move_down);
+            return self.move_carets(cursors::CaretMotion::Vertical, Self::move_down);
         }
         self.core.anchor = None;
         self.move_down_internal()
@@ -799,7 +801,7 @@ impl TextEditor {
     /// Extend selection up one line.
     pub fn select_up(&mut self) -> bool {
         if self.core.secondary.is_some() {
-            return self.move_carets(false, Self::select_up);
+            return self.move_carets(cursors::CaretMotion::Vertical, Self::select_up);
         }
         if self.core.anchor.is_none() {
             self.core.anchor = Some(self.core.cursor);
@@ -812,7 +814,7 @@ impl TextEditor {
     /// Extend selection down one line.
     pub fn select_down(&mut self) -> bool {
         if self.core.secondary.is_some() {
-            return self.move_carets(false, Self::select_down);
+            return self.move_carets(cursors::CaretMotion::Vertical, Self::select_down);
         }
         if self.core.anchor.is_none() {
             self.core.anchor = Some(self.core.cursor);
