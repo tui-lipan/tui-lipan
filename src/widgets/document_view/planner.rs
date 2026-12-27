@@ -98,7 +98,7 @@ pub(crate) fn build_document_visual_plan(
     inner_w: u16,
     scrollbar_cols: u16,
 ) -> DocumentVisualPlan {
-    let source_line_count = dv_node.value.split('\n').count().max(1);
+    let source_line_count = crate::text::line_index::count_lines(&dv_node.value);
     let mut gutter = super::layout::resolved_gutter_base_width(
         source_line_count,
         dv_node.line_numbers,
@@ -167,7 +167,7 @@ pub(crate) fn build_document_visual_metrics(
         dv_node.line_numbers && matches!(dv_node.line_number_mode, DocumentLineNumberMode::Visual);
 
     if !visual_renumber && dv_node.image_resolver.is_none() {
-        let source_line_count = dv_node.value.split('\n').count().max(1);
+        let source_line_count = crate::text::line_index::count_lines(&dv_node.value);
         let gutter = super::layout::resolved_gutter_base_width(
             source_line_count,
             dv_node.line_numbers,

@@ -276,17 +276,17 @@ impl ContentFormatter for PlainFormatter {
                 links: Vec::new(),
             }]
         } else {
-            input
-                .value
-                .split('\n')
-                .enumerate()
-                .map(|(i, line)| FormattedLine {
+            let line_count = crate::text::line_index::count_lines(input.value);
+            let mut lines = Vec::with_capacity(line_count);
+            for (i, line) in input.value.split('\n').enumerate() {
+                lines.push(FormattedLine {
                     spans: vec![Span::new(line)],
                     source_line: i,
                     indent: 0,
                     links: Vec::new(),
-                })
-                .collect()
+                });
+            }
+            lines
         };
 
         FormattedDocument {
@@ -326,8 +326,17 @@ impl FormatCacheKey {
         content_type: Option<&str>,
         styles: &DocumentStyles,
     ) -> Self {
+        Self::with_value_hash(formatter, hash_str(value), content_type, styles)
+    }
+
+    pub(super) fn with_value_hash(
+        formatter: &dyn ContentFormatter,
+        value_hash: u64,
+        content_type: Option<&str>,
+        styles: &DocumentStyles,
+    ) -> Self {
         Self {
-            value_hash: hash_str(value),
+            value_hash,
             formatter_type: formatter.type_id(),
             formatter_hash: formatter.cache_key(),
             content_type_hash: content_type.map(hash_str).unwrap_or(0),
@@ -376,45 +385,120 @@ pub(super) fn shared_format(
     })
 }
 
+#[derive(Clone)]
+struct FormatCacheFastRefs {
+    value: Arc<str>,
+    content_type: Option<Arc<str>>,
+    styles: Rc<DocumentStyles>,
+    formatter: Option<Rc<dyn ContentFormatter>>,
+}
+
+#[derive(Clone)]
+struct FormatCacheEntry {
+    key: FormatCacheKey,
+    doc: Rc<FormattedDocument>,
+    /// Pointer-identity fast-path refs, populated only for built-in formatters
+    /// that cannot mutate through a shared `Rc`.
+    fast: Option<FormatCacheFastRefs>,
+}
+
 /// Caches the last formatting result to avoid re-parsing on every frame.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct FormatCache(Option<(FormatCacheKey, Rc<FormattedDocument>)>);
+#[derive(Clone, Default)]
+pub(crate) struct FormatCache(Option<FormatCacheEntry>);
+
+impl std::fmt::Debug for FormatCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("FormatCache")
+            .field(&self.0.as_ref().map(|entry| entry.key))
+            .finish()
+    }
+}
 
 impl FormatCache {
-    /// Resolve the current document, leaving empty nodes allocation-free.
-    pub fn resolve(
+    /// Resolve the current document using shared `Arc`/`Rc` handles, hitting in
+    /// O(1) via pointer equality when inputs are unchanged for built-in formatters.
+    pub fn resolve_shared(
         &mut self,
-        formatter: &dyn ContentFormatter,
-        value: &str,
-        content_type: Option<&str>,
-        document_styles: &DocumentStyles,
+        formatter: Option<&Rc<dyn ContentFormatter>>,
+        value: &Arc<str>,
+        value_hash_hint: Option<u64>,
+        content_type: Option<&Arc<str>>,
+        document_styles: &Rc<DocumentStyles>,
     ) -> (FormatCacheKey, Rc<FormattedDocument>) {
         #[cfg(feature = "profiling-tracing")]
         let _span = trace_span!("document_view.format_cache_update").entered();
+        let formatter_ref: &dyn ContentFormatter = formatter
+            .map(|f| f.as_ref())
+            .unwrap_or(&PlainFormatter as &dyn ContentFormatter);
+        let shareable = FormatCacheKey::shareable(formatter_ref);
 
-        let new_key = FormatCacheKey::new(formatter, value, content_type, document_styles);
-
-        if let Some((key, doc)) = &self.0
-            && *key == new_key
+        if shareable
+            && let Some(entry) = &self.0
+            && let Some(fast) = &entry.fast
+            && Arc::ptr_eq(&fast.value, value)
+            && Rc::ptr_eq(&fast.styles, document_styles)
+            && match (&fast.content_type, content_type) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+            && match (&fast.formatter, formatter) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                _ => false,
+            }
         {
             #[cfg(feature = "profiling-tracing")]
             tracing::trace!(target: "tui_lipan::perf", cache_hit = true);
-            return (new_key, Rc::clone(doc));
+            return (entry.key, Rc::clone(&entry.doc));
+        }
+
+        let new_key = match value_hash_hint {
+            Some(vh) => FormatCacheKey::with_value_hash(
+                formatter_ref,
+                vh,
+                content_type.map(|ct| ct.as_ref()),
+                document_styles.as_ref(),
+            ),
+            None => FormatCacheKey::new(
+                formatter_ref,
+                value.as_ref(),
+                content_type.map(|ct| ct.as_ref()),
+                document_styles.as_ref(),
+            ),
+        };
+
+        let make_fast = || {
+            shareable.then(|| FormatCacheFastRefs {
+                value: Arc::clone(value),
+                content_type: content_type.map(Arc::clone),
+                styles: Rc::clone(document_styles),
+                formatter: formatter.map(Rc::clone),
+            })
+        };
+
+        if let Some(entry) = &mut self.0
+            && entry.key == new_key
+        {
+            #[cfg(feature = "profiling-tracing")]
+            tracing::trace!(target: "tui_lipan::perf", cache_hit = true);
+            entry.fast = make_fast();
+            return (new_key, Rc::clone(&entry.doc));
         }
 
         #[cfg(feature = "profiling-tracing")]
         let _format_span = trace_span!("document_view.format").entered();
         let input = FormatInput {
-            value,
-            content_type,
-            document_styles: Some(document_styles),
+            value: value.as_ref(),
+            content_type: content_type.map(|ct| ct.as_ref()),
+            document_styles: Some(document_styles.as_ref()),
         };
-        let doc = if FormatCacheKey::shareable(formatter) {
+        let doc = if shareable {
             shared_format(SharedFormatKey::Display(new_key), || {
-                formatter.format(input)
+                formatter_ref.format(input)
             })
         } else {
-            Rc::new(formatter.format(input))
+            Rc::new(formatter_ref.format(input))
         };
         #[cfg(feature = "profiling-tracing")]
         tracing::trace!(
@@ -423,7 +507,11 @@ impl FormatCache {
             bytes = value.len(),
             has_content_type = content_type.is_some()
         );
-        self.0 = Some((new_key, Rc::clone(&doc)));
+        self.0 = Some(FormatCacheEntry {
+            key: new_key,
+            doc: Rc::clone(&doc),
+            fast: make_fast(),
+        });
         (new_key, doc)
     }
 }
@@ -559,14 +647,16 @@ mod tests {
 
     #[test]
     fn format_cache_reuses_unchanged_text_and_invalidates_on_change() {
-        let formatter = PlainFormatter;
         let mut cache = FormatCache::default();
-
-        let styles = DocumentStyles::default();
-        let (_, first) = cache.resolve(&formatter, "hello", None, &styles);
-        let (_, same) = cache.resolve(&formatter, "hello", None, &styles);
+        let styles = Rc::new(DocumentStyles::default());
+        let hello = Arc::from("hello");
+        let (_, first) = cache.resolve_shared(None, &hello, None, None, &styles);
+        let (_, same) = cache.resolve_shared(None, &hello, None, None, &styles);
         assert!(Rc::ptr_eq(&first, &same));
-        let (_, changed) = cache.resolve(&formatter, "hello world", None, &styles);
+        let (_, rebuilt) = cache.resolve_shared(None, &Arc::from("hello"), None, None, &styles);
+        assert!(Rc::ptr_eq(&first, &rebuilt));
+        let (_, changed) =
+            cache.resolve_shared(None, &Arc::from("hello world"), None, None, &styles);
         assert_eq!(
             as_lines((*changed).clone())[0].spans[0].content.as_ref(),
             "hello world"
@@ -585,9 +675,12 @@ mod tests {
             ..DocumentStyles::default()
         };
         let mut cache = FormatCache::default();
+        let inherited = Rc::new(inherited);
+        let title = Arc::from("# Title");
         for styles in [DocumentStyles::default(), custom] {
-            let formatter = crate::MarkdownFormatter::default().styles(styles);
-            let (_, doc) = cache.resolve(&formatter, "# Title", None, &inherited);
+            let formatter: Rc<dyn ContentFormatter> =
+                Rc::new(crate::MarkdownFormatter::default().styles(styles));
+            let (_, doc) = cache.resolve_shared(Some(&formatter), &title, None, None, &inherited);
             let expected = formatter.format(FormatInput {
                 value: "# Title",
                 content_type: None,

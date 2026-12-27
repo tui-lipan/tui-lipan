@@ -356,6 +356,21 @@ The fastest row to measure is the row the app never builds:
 Do not add app-side list virtualization until measurement shows that
 `ScrollView`'s virtual measurement is insufficient.
 
+### Reusing an unchanged DocumentView
+
+Keep the source in an `Arc<str>` when a document stays visible beside a
+changing prompt. Pass a clone of the same handle to `DocumentView::new`.
+The built-in plain and Markdown formatters can then recognize identical
+inputs on the mounted node without rehashing the text during reconciliation.
+Rebuilding an equivalent string still allows reuse by content hash.
+Custom formatters should include every setting that changes their output in
+`ContentFormatter::cache_key`.
+
+The renderer paints visible spans directly into the frame. It reuses scratch
+space for table borders, line numbers and selection cuts across those rows.
+This reduces per-frame allocation even when a sibling widget causes a redraw.
+Changing the document can still require parsing and wrapping the whole text.
+
 ### Incremental FileTree updates
 
 In the default [FileTree](widgets/data.md#filetree) view, a watch batch or

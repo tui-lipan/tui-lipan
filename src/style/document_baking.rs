@@ -1,6 +1,7 @@
 //! Internal document-oriented theme baking.
 
-use std::cell::OnceCell;
+use std::any::TypeId;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 use crate::core::element::{Element, ElementKind};
@@ -11,6 +12,56 @@ use crate::style::ThemeRole;
 use crate::style::resolve::resolve_slot;
 use crate::widgets::DocumentStyles;
 use crate::widgets::document_view::DocumentStyleSource;
+
+type CachedThemeDocStyles = (
+    crate::style::DocumentPalette,
+    crate::style::DiffPalette,
+    crate::style::FileIconPalette,
+    Rc<DocumentStyles>,
+);
+
+const THEME_DOC_STYLES_CACHE_CAP: usize = 4;
+
+thread_local! {
+    static THEME_DOC_STYLES_CACHE: RefCell<Vec<CachedThemeDocStyles>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Resolve and cache the inherited [`DocumentStyles`] for `theme`.
+///
+/// `apply_document_styles(&mut DocumentStyles::default(), theme)` only depends on
+/// `theme.document`, `theme.diff`, and `theme.file_icons`. Caching the resulting
+/// `Rc<DocumentStyles>` avoids allocating ~3 KiB per frame in steady-state views
+/// while still reacting immediately to theme switches and nested `ThemeProvider`s.
+fn resolved_theme_document_styles(theme: &Theme) -> Rc<DocumentStyles> {
+    THEME_DOC_STYLES_CACHE.with(|cache| {
+        let mut entries = cache.borrow_mut();
+        if let Some(pos) = entries.iter().position(|(doc, diff, icons, _)| {
+            *doc == theme.document && *diff == theme.diff && *icons == theme.file_icons
+        }) {
+            if pos > 0 {
+                entries[..=pos].rotate_right(1);
+            }
+            return Rc::clone(&entries[0].3);
+        }
+
+        let mut styles = DocumentStyles::default();
+        apply_document_styles(&mut styles, theme);
+        let styles = Rc::new(styles);
+        if entries.len() == THEME_DOC_STYLES_CACHE_CAP {
+            entries.pop();
+        }
+        entries.insert(
+            0,
+            (
+                theme.document,
+                theme.diff,
+                theme.file_icons,
+                Rc::clone(&styles),
+            ),
+        );
+        styles
+    })
+}
 
 /// Apply the remaining render-time theme carve-out to document-oriented content.
 ///
@@ -32,14 +83,10 @@ fn apply_document_theme_carve_out_in_place(
         ElementKind::DocumentView(dv) => {
             match &mut dv.doc_styles {
                 DocumentStyleSource::Theme => {
-                    // Scope sharing to this walk, so a new theme or a nested
-                    // ThemeProvider never observes the previous palette.
-                    let styles = inherited.get_or_init(|| {
-                        // Patching also resolves transforms on the theme's own colors.
-                        let mut styles = DocumentStyles::default();
-                        apply_document_styles(&mut styles, theme);
-                        Rc::new(styles)
-                    });
+                    // Scope sharing to this walk, and reuse the cached resolved
+                    // `Rc<DocumentStyles>` across frames when the theme's document
+                    // palettes have not changed.
+                    let styles = inherited.get_or_init(|| resolved_theme_document_styles(theme));
                     dv.doc_styles = DocumentStyleSource::Resolved(Rc::clone(styles));
                 }
                 DocumentStyleSource::Overrides(styles) => {
@@ -124,6 +171,16 @@ fn apply_document_content_formatter_theme(dv: &mut crate::widgets::DocumentView,
     let Some(formatter_rc) = dv.formatter.as_mut() else {
         return;
     };
+    // Built-in MarkdownFormatter and PlainFormatter leave `set_app_theme_if_absent`
+    // as a no-op. Skip the copy-on-write clone so shared default formatters stay shared.
+    let tid = formatter_rc.as_any().type_id();
+    #[cfg(feature = "markdown")]
+    if tid == TypeId::of::<crate::widgets::MarkdownFormatter>() {
+        return;
+    }
+    if tid == TypeId::of::<crate::widgets::PlainFormatter>() {
+        return;
+    }
     if std::rc::Rc::get_mut(formatter_rc).is_none() {
         *formatter_rc = std::rc::Rc::from(formatter_rc.clone_box());
     }
@@ -348,5 +405,58 @@ mod tests {
         collect_resolved(backend.element(), &mut styles);
         assert_eq!(styles.len(), 2);
         assert!(Rc::ptr_eq(&styles[0], &styles[1]));
+    }
+
+    #[test]
+    fn theme_document_styles_cache_reuses_rc_across_frames_and_updates_on_theme_change() {
+        let theme_a = Theme::one_dark();
+        let mut theme_b = Theme::one_dark();
+        theme_b.document.code_block = crate::style::Style::new().bg(crate::style::Color::Blue);
+
+        let baked_a1 =
+            super::apply_document_theme_carve_out(&theme_a, DocumentView::new("a").into());
+        let baked_a2 =
+            super::apply_document_theme_carve_out(&theme_a, DocumentView::new("b").into());
+        let baked_b =
+            super::apply_document_theme_carve_out(&theme_b, DocumentView::new("c").into());
+
+        let mut styles_a1 = Vec::new();
+        let mut styles_a2 = Vec::new();
+        let mut styles_b = Vec::new();
+        collect_resolved(&baked_a1, &mut styles_a1);
+        collect_resolved(&baked_a2, &mut styles_a2);
+        collect_resolved(&baked_b, &mut styles_b);
+
+        assert!(Rc::ptr_eq(&styles_a1[0], &styles_a2[0]));
+        assert!(!Rc::ptr_eq(&styles_a1[0], &styles_b[0]));
+        assert_eq!(
+            styles_b[0].code_block_style.bg,
+            Some(crate::style::Color::Blue.into())
+        );
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn shared_markdown_formatter_stays_shared_through_theme_baking() {
+        let theme = Theme::one_dark();
+        let baked_a = super::apply_document_theme_carve_out(
+            &theme,
+            DocumentView::new("# A").markdown().into(),
+        );
+        let baked_b = super::apply_document_theme_carve_out(
+            &theme,
+            DocumentView::new("# B").markdown().into(),
+        );
+
+        let ElementKind::DocumentView(dv_a) = &baked_a.kind else {
+            panic!("expected DocumentView");
+        };
+        let ElementKind::DocumentView(dv_b) = &baked_b.kind else {
+            panic!("expected DocumentView");
+        };
+        assert!(Rc::ptr_eq(
+            dv_a.formatter.as_ref().expect("markdown formatter"),
+            dv_b.formatter.as_ref().expect("markdown formatter"),
+        ));
     }
 }

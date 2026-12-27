@@ -117,10 +117,7 @@ use crate::widgets::diff_view::{
     split_wrap_pane_widths, split_wrap_scrollbar_cols_pair,
 };
 
-use crate::widgets::scroll::SmoothScrollState;
-
 use super::DocumentView;
-use super::format::PlainFormatter;
 use super::layout::{
     ParentIntegrated, measure_document_view_constrained_with, measure_document_view_with,
     standalone_scrollbar_cols,
@@ -217,107 +214,82 @@ pub fn reconcile_document_view(
         nat_h,
     );
 
-    // Extract old state from an existing node, or from a keyed ScrollView row
-    // that was virtualized out of the node tree and is now visible again.
-    let old_node_state = {
+    // Reuse the existing box and carry its caches and interactive state
+    // across frames. All element properties come from the same constructor
+    // as a fresh mount.
+    let existing_node = {
         let node = tree.node_mut(id);
-        if let NodeKind::DocumentView(ref mut existing) = node.kind {
-            Some((
-                existing.scroll_offset,
-                existing.scroll_override,
-                existing.h_scroll_offset,
-                existing.h_scroll_override,
-                std::mem::take(&mut existing.smooth_scroll),
-                existing.cancelled_scroll_to_source_line,
-                std::mem::take(&mut existing.format_cache),
-                std::mem::take(&mut existing.visual_cache),
-                existing.selection_cursor,
-                existing.selection_anchor,
-                existing.table_rect_selection.take(),
-                existing.content_hash,
-            ))
+        if matches!(node.kind, NodeKind::DocumentView(_)) {
+            match std::mem::replace(
+                &mut node.kind,
+                NodeKind::Spacer(crate::widgets::internal::SpacerNode),
+            ) {
+                NodeKind::DocumentView(existing) => Some(existing),
+                _ => unreachable!("checked above"),
+            }
         } else {
             None
         }
     };
+
     let (
+        mut dv_node,
         old_offset,
         old_scroll_override,
         old_h_offset,
         old_h_override,
-        old_smooth_scroll,
         old_cancelled_scroll_to_source_line,
-        old_format_cache,
-        old_visual_cache,
-        old_selection_cursor,
-        old_selection_anchor,
-        old_table_rect_selection,
         old_content_hash,
-    ) = if let Some(state) = old_node_state {
-        state
-    } else if let Some(saved) = tree.take_next_offscreen_doc_restore() {
-        let saved_had_selection =
-            saved.selection_anchor.is_some() || saved.table_rect_selection.is_some();
-        let (selection_cursor, selection_anchor, table_rect_selection) = if saved_had_selection {
-            (
-                saved.selection_cursor,
-                saved.selection_anchor,
-                saved.table_rect_selection,
-            )
-        } else {
-            (0, None, None)
+    ) = if let Some(mut existing) = existing_node {
+        let old_offset = existing.scroll_offset;
+        let old_scroll_override = existing.scroll_override;
+        let old_h_offset = existing.h_scroll_offset;
+        let old_h_override = existing.h_scroll_override;
+        let old_cancelled = existing.cancelled_scroll_to_source_line;
+        let old_content_hash = existing.content_hash;
+        *existing = DocumentViewNode {
+            smooth_scroll: existing.smooth_scroll,
+            format_cache: existing.format_cache,
+            visual_cache: existing.visual_cache,
+            selection_cursor: existing.selection_cursor,
+            selection_anchor: existing.selection_anchor,
+            table_rect_selection: existing.table_rect_selection,
+            ..DocumentViewNode::from(dv.clone())
         };
         (
-            0,
-            None,
-            0,
-            None,
-            SmoothScrollState::default(),
-            None,
-            saved.format_cache,
-            saved.visual_cache,
-            selection_cursor,
-            selection_anchor,
-            table_rect_selection,
-            0,
+            existing,
+            old_offset,
+            old_scroll_override,
+            old_h_offset,
+            old_h_override,
+            old_cancelled,
+            old_content_hash,
         )
     } else {
-        (
-            0,
-            None,
-            0,
-            None,
-            SmoothScrollState::default(),
-            None,
-            super::format::FormatCache::default(),
-            super::node::VisualCache::default(),
-            0,
-            None,
-            None,
-            0,
-        )
+        let mut fresh = Box::new(DocumentViewNode::from(dv.clone()));
+        if let Some(saved) = tree.take_next_offscreen_doc_restore() {
+            let saved_had_selection =
+                saved.selection_anchor.is_some() || saved.table_rect_selection.is_some();
+            if saved_had_selection {
+                fresh.selection_cursor = saved.selection_cursor;
+                fresh.selection_anchor = saved.selection_anchor;
+                fresh.table_rect_selection = saved.table_rect_selection;
+            }
+            fresh.format_cache = saved.format_cache;
+            fresh.visual_cache = saved.visual_cache;
+        }
+        (fresh, 0, None, 0, None, None, 0)
     };
 
-    // Build the new node.
-    let mut dv_node = DocumentViewNode::from(dv.clone());
     dv_node.parent_integrated_v = parent_integrated.v;
     dv_node.parent_integrated_h = parent_integrated.h;
-    dv_node.format_cache = old_format_cache;
-    dv_node.visual_cache = old_visual_cache;
-    dv_node.smooth_scroll = old_smooth_scroll;
-    dv_node.selection_cursor = old_selection_cursor;
-    dv_node.selection_anchor = old_selection_anchor;
-    dv_node.table_rect_selection = old_table_rect_selection;
 
     // ── Format cache update ─────────────────────────────────────────────
-    let formatter: &dyn super::ContentFormatter = dv_node
-        .formatter
-        .as_deref()
-        .unwrap_or(&PlainFormatter as &dyn super::ContentFormatter);
-    let (format, document) = dv_node.format_cache.resolve(
-        formatter,
+    let (format, document) = dv_node.format_cache.resolve_shared(
+        dv_node.formatter.as_ref(),
         &dv_node.value,
-        dv_node.content_type.as_deref(),
+        dv.cached_layout_content_fingerprint(),
+        dv_node.content_type.as_ref(),
         &dv_node.doc_styles,
     );
 
@@ -507,22 +479,18 @@ pub fn reconcile_document_view(
         None
     };
 
-    let target_offset = if source_target_suppressed {
-        None
-    } else if let Some(target_source) = dv_node.scroll_to_source_line {
-        // First visual row of this source line, skipping code-block chrome so
-        // the target lands on the code rather than its padding or header.
-        Some(
+    // Skip code-block chrome so the target lands on the first code row.
+    let target_offset = dv_node
+        .scroll_to_source_line
+        .filter(|_| !source_target_suppressed)
+        .map(|target_source| {
             dv_node
                 .visual_cache
                 .lines
                 .iter()
                 .position(|vl| vl.source_line >= target_source && !vl.kind.is_chrome())
-                .unwrap_or(0),
-        )
-    } else {
-        None
-    };
+                .unwrap_or(0)
+        });
 
     let max_offset = dv_node
         .total_visual_lines
@@ -579,7 +547,7 @@ pub fn reconcile_document_view(
     let node = tree.node_mut(id);
     node.rect = rect;
     node.children.clear();
-    node.kind = NodeKind::DocumentView(Box::new(dv_node));
+    node.kind = NodeKind::DocumentView(dv_node);
 
     tree.register_scrollbar_zone(id);
 
@@ -680,6 +648,44 @@ mod tests {
         let node = document_node(&tree, id);
         assert_eq!(node.scroll_offset, 5);
         assert!(!node.smooth_scroll.is_animating());
+    }
+
+    #[test]
+    fn reconcile_reuses_existing_document_node_allocation_and_preserves_state() {
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            w: 24,
+            h: 4,
+        };
+        let doc = DocumentView::new(numbered_lines(12))
+            .border(false)
+            .wrap(false);
+        let root: Element = doc.clone().into();
+        let mut tree = NodeTree::new();
+        LayoutEngine::reconcile_with_focus(&mut tree, &root, viewport, None);
+        let id = tree.root;
+        {
+            let node = document_node_mut(&mut tree, id);
+            node.scroll_offset = 4;
+            node.selection_anchor = Some(1);
+            node.selection_cursor = 5;
+        }
+        let ptr_before = document_node(&tree, id) as *const DocumentViewNode;
+
+        let updated: Element = doc.line_numbers(true).into();
+        LayoutEngine::reconcile_with_focus(&mut tree, &updated, viewport, None);
+
+        let node = document_node(&tree, id);
+        let ptr_after = node as *const DocumentViewNode;
+        assert_eq!(
+            ptr_before, ptr_after,
+            "should reuse Box<DocumentViewNode> in place"
+        );
+        assert!(node.line_numbers, "prop updates must apply in place");
+        assert_eq!(node.scroll_offset, 4);
+        assert_eq!(node.selection_anchor, Some(1));
+        assert_eq!(node.selection_cursor, 5);
     }
 
     #[test]

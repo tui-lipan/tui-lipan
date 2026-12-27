@@ -218,28 +218,36 @@ pub(crate) fn table_border_glyphs(style: BorderStyle) -> TableBorderGlyphs {
     }
 }
 
-pub(crate) fn table_border_line(
+pub(crate) fn write_table_border_line(
+    out: &mut String,
     kind: TableBorderLineKind,
     widths: &[u16],
     glyphs: TableBorderGlyphs,
     outer_frame: bool,
     column_separators: bool,
-) -> String {
-    let mut out = String::new();
+) {
+    fn push_repeat(out: &mut String, s: &str, count: usize) {
+        out.reserve(s.len().saturating_mul(count));
+        for _ in 0..count {
+            out.push_str(s);
+        }
+    }
+
+    out.clear();
     match kind {
         TableBorderLineKind::Top => {
             if outer_frame {
                 out.push_str(glyphs.top_left);
                 if column_separators {
                     for (i, &w) in widths.iter().enumerate() {
-                        out.push_str(&glyphs.top.repeat(w as usize));
+                        push_repeat(out, glyphs.top, w as usize);
                         if i + 1 < widths.len() {
                             out.push_str(glyphs.top_mid);
                         }
                     }
                 } else {
                     let total: usize = widths.iter().map(|w| *w as usize).sum();
-                    out.push_str(&glyphs.top.repeat(total));
+                    push_repeat(out, glyphs.top, total);
                 }
                 out.push_str(glyphs.top_right);
             }
@@ -249,7 +257,7 @@ pub(crate) fn table_border_line(
                 out.push_str(glyphs.mid_left);
             }
             for (i, &w) in widths.iter().enumerate() {
-                out.push_str(&glyphs.mid.repeat(w as usize));
+                push_repeat(out, glyphs.mid, w as usize);
                 if i + 1 < widths.len() && column_separators {
                     out.push_str(glyphs.mid_mid);
                 }
@@ -263,19 +271,37 @@ pub(crate) fn table_border_line(
                 out.push_str(glyphs.bottom_left);
                 if column_separators {
                     for (i, &w) in widths.iter().enumerate() {
-                        out.push_str(&glyphs.bottom.repeat(w as usize));
+                        push_repeat(out, glyphs.bottom, w as usize);
                         if i + 1 < widths.len() {
                             out.push_str(glyphs.bottom_mid);
                         }
                     }
                 } else {
                     let total: usize = widths.iter().map(|w| *w as usize).sum();
-                    out.push_str(&glyphs.bottom.repeat(total));
+                    push_repeat(out, glyphs.bottom, total);
                 }
                 out.push_str(glyphs.bottom_right);
             }
         }
     }
+}
+
+pub(crate) fn table_border_line(
+    kind: TableBorderLineKind,
+    widths: &[u16],
+    glyphs: TableBorderGlyphs,
+    outer_frame: bool,
+    column_separators: bool,
+) -> String {
+    let mut out = String::new();
+    write_table_border_line(
+        &mut out,
+        kind,
+        widths,
+        glyphs,
+        outer_frame,
+        column_separators,
+    );
     out
 }
 

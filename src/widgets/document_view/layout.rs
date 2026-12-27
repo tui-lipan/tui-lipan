@@ -183,7 +183,7 @@ pub(crate) fn measure_document_view_with(
     if dv.image_resolver.is_some() && matches!(dv.width, crate::style::Length::Auto) {
         return measure_formatted_unconstrained(dv, parent);
     }
-    let line_count = dv.value.split('\n').count().max(1);
+    let line_count = crate::text::line_index::count_lines(&dv.value);
     let max_line_w = dv
         .value
         .split('\n')
@@ -333,9 +333,9 @@ fn format_document_for_measure(
     let formatter = dv.formatter.as_deref().unwrap_or(&PlainFormatter);
     let shareable = FormatCacheKey::shareable(formatter);
     let format_key = if shareable {
-        SharedFormatKey::Display(FormatCacheKey::new(
+        SharedFormatKey::Display(FormatCacheKey::with_value_hash(
             formatter,
-            &dv.value,
+            dv.layout_content_fingerprint(),
             dv.content_type.as_deref(),
             styles,
         ))
@@ -393,7 +393,7 @@ fn measure_formatted_unconstrained(dv: &DocumentView, parent: ParentIntegrated) 
     {
         visual_line_count.max(1)
     } else {
-        dv.value.split('\n').count().max(1)
+        crate::text::line_index::count_lines(&dv.value)
     };
     let gutter = resolved_gutter_base_width(
         line_count_for_gutter,
