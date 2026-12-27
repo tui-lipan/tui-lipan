@@ -228,15 +228,7 @@ fn keyboard_form_focus_and_validation_agree_across_hosts() {
     profile.clock = tui_lipan::ClockMode::Controlled;
     let mut window = HostedApp::new(app(), Editor, (), profile, ()).unwrap();
     let compare = |window: &mut HostedApp<Editor>, session: &AutomationSession<Editor>, role| {
-        while window.advance().unwrap() == Wait::Now {
-            if let Some(frame) = window.frame().unwrap() {
-                let generation = frame.generation;
-                window.presented(generation, PresentOutcome::Presented);
-            }
-        }
-        let actual = window.semantics();
         let expected = &session.snapshot().semantics;
-        assert_eq!(actual.viewport, expected.viewport);
         // IDs and generation counters belong to each host. Compare the
         // controls as a screen reader encounters them, in traversal order.
         let controls = |tree: &SemanticTree| {
@@ -264,16 +256,26 @@ fn keyboard_form_focus_and_validation_agree_across_hosts() {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(controls(&actual), controls(expected));
-        assert_eq!(
-            actual
-                .nodes()
-                .filter(|n| n.focused)
-                .map(|n| n.role)
-                .collect::<Vec<_>>(),
-            [role]
-        );
-        actual
+        let mut last = None;
+        while window.advance().unwrap() == Wait::Now {
+            if let Some(frame) = window.frame().unwrap() {
+                let generation = frame.generation;
+                window.presented(generation, PresentOutcome::Presented);
+                let actual = window.semantics();
+                assert_eq!(actual.viewport, expected.viewport);
+                assert_eq!(controls(&actual), controls(expected));
+                assert_eq!(
+                    actual
+                        .nodes()
+                        .filter(|n| n.focused)
+                        .map(|n| n.role)
+                        .collect::<Vec<_>>(),
+                    [role]
+                );
+                last = Some(actual);
+            }
+        }
+        last.expect("the host presents the updated form")
     };
     compare(&mut window, &session, SemanticRole::SpinButton);
     for (code, role) in [
