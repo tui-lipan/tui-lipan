@@ -4,13 +4,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::{FrameError, VideoFrame};
+use super::{FrameError, VideoFrame, Waveform};
 
 mod audio;
 mod video;
 
 use audio::Audio;
-pub use audio::AudioMix;
+pub use audio::{AudioMix, AudioSync};
 use video::Video;
 
 /// Failures opening, decoding or playing a local file.
@@ -34,6 +34,9 @@ pub enum MediaError {
     /// A loop region is reversed, too short or outside the file.
     #[error("expected a loop region of at least 250 ms inside the file")]
     InvalidRegion,
+    /// Playback speed is non-finite or outside `0.25..=4.0`.
+    #[error("expected a playback speed between 0.25 and 4.0")]
+    InvalidSpeed,
     /// FFmpeg could not decode a stream.
     #[error("could not decode {0}")]
     Decode(&'static str),
@@ -116,6 +119,17 @@ impl Source {
     }
 }
 
+pub(crate) fn extract_waveform_file(path: &Path, bins: usize) -> Result<Waveform> {
+    if bins == 0 {
+        return Ok(Waveform::empty());
+    }
+    let source = Source::probe(path)?;
+    if !source.audio {
+        return Ok(Waveform::empty());
+    }
+    audio::extract_waveform(&source.path, source.duration, bins)
+}
+
 // Child does not clean up on drop. Own every process, including partial pipelines.
 struct Process(Child);
 
@@ -123,6 +137,13 @@ impl Process {
     fn spawn(tool: &'static str, command: &mut Command) -> Result<Self> {
         command
             .stderr(Stdio::null())
+            .spawn()
+            .map(Self)
+            .map_err(|source| MediaError::Launch { tool, source })
+    }
+
+    fn spawn_with_stderr(tool: &'static str, command: &mut Command) -> Result<Self> {
+        command
             .spawn()
             .map(Self)
             .map_err(|source| MediaError::Launch { tool, source })
@@ -157,12 +178,26 @@ fn remainder(time: Duration, length: Duration) -> Duration {
     Duration::from_nanos_u128(time.as_nanos() % length.as_nanos())
 }
 
+fn media_delta(wall: Duration, speed: f64) -> Duration {
+    if (speed - 1.0).abs() < 1e-9 || wall.is_zero() {
+        return wall;
+    }
+    let nanos = (wall.as_nanos() as f64 * speed).round();
+    if !nanos.is_finite() || nanos <= 0.0 {
+        Duration::ZERO
+    } else if nanos >= u128::MAX as f64 {
+        Duration::MAX
+    } else {
+        Duration::from_nanos_u128(nanos as u128)
+    }
+}
+
 /// State of the primary timeline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlaybackState {
     /// Position is frozen. A seek can still deliver a preview frame.
     Paused,
-    /// Wall time drives playback.
+    /// Wall time (or the audio sink playhead when audible) drives playback.
     Playing,
     /// Reached the end. Play again to restart.
     Ended,
@@ -177,6 +212,7 @@ pub struct MediaPlayer {
     source: Source,
     position: Duration,
     last_tick: Option<Instant>,
+    speed: f64,
     looping: bool,
     region: Option<Range<Duration>>,
     mix: Option<AudioMix>,
@@ -185,9 +221,16 @@ pub struct MediaPlayer {
     // Decoder waiting at the start of the region.
     next: Option<Video>,
     frame: Option<VideoFrame>,
+    #[cfg(test)]
+    dummy_audio: bool,
 }
 
 impl MediaPlayer {
+    /// Slowest supported playback speed (`0.25x`).
+    pub const MIN_SPEED: f64 = 0.25;
+    /// Fastest supported playback speed (`4.0x`).
+    pub const MAX_SPEED: f64 = 4.0;
+
     /// Probe a trusted local file. No decoder or audio device starts yet.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Ok(Self::new(Source::probe(path.as_ref())?))
@@ -198,6 +241,7 @@ impl MediaPlayer {
             source,
             position: Duration::ZERO,
             last_tick: None,
+            speed: 1.0,
             looping: false,
             region: None,
             mix: None,
@@ -205,6 +249,24 @@ impl MediaPlayer {
             video: None,
             next: None,
             frame: None,
+            #[cfg(test)]
+            dummy_audio: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn use_dummy_audio(&mut self) {
+        self.dummy_audio = true;
+    }
+
+    fn is_dummy_audio(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.dummy_audio
+        }
+        #[cfg(not(test))]
+        {
+            false
         }
     }
 
@@ -226,6 +288,61 @@ impl MediaPlayer {
     /// Position sampled on the last tick or transport operation.
     pub fn position(&self) -> Duration {
         self.position
+    }
+
+    /// Current playback speed multiplier (`1.0` by default).
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    /// Adjust playback speed for both video and audio (`0.25..=4.0`).
+    ///
+    /// Preserves play/pause state and keeps the current picture visible until
+    /// the next frame arrives. Fails with [`MediaError::InvalidSpeed`], keeping
+    /// the previous speed, when out of range or non-finite.
+    pub fn set_speed(&mut self, speed: f64) -> Result<()> {
+        if !speed.is_finite() || !(Self::MIN_SPEED..=Self::MAX_SPEED).contains(&speed) {
+            return Err(MediaError::InvalidSpeed);
+        }
+        if self.last_tick.is_some() {
+            // Commit elapsed media time under the previous speed first.
+            self.tick()?;
+        }
+        if (self.speed - speed).abs() < 1e-9 {
+            return Ok(());
+        }
+        self.speed = speed;
+        self.next = None;
+        if self.last_tick.is_some() {
+            self.restart_audio()?;
+            if self
+                .video
+                .as_ref()
+                .is_some_and(|video| !video.matches_speed(self.speed))
+            {
+                self.video = None;
+                self.video = Video::start(&self.source, self.position, false, self.speed)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Latest observed synchronization status between the playback clock and the audio sink.
+    ///
+    /// Returns `None` while muted, paused, or before the audio sink emits its first
+    /// playhead sample.
+    pub fn audio_sync(&self) -> Option<AudioSync> {
+        self.audio.as_ref().and_then(Audio::sync_status)
+    }
+
+    /// Extract a peak waveform envelope from the primary file's audio stream.
+    ///
+    /// Returns an empty waveform when the file has no audio stream or `bins == 0`.
+    pub fn waveform(&self, bins: usize) -> Result<Waveform> {
+        if !self.source.audio || bins == 0 {
+            return Ok(Waveform::empty());
+        }
+        audio::extract_waveform(&self.source.path, self.source.duration, bins)
     }
 
     /// Current transport state.
@@ -336,17 +453,25 @@ impl MediaPlayer {
             // The caller can change the mix between ticks. Seek the new
             // soundtrack to the current time, including any loop boundary.
             self.tick()?;
-            if self.last_tick.is_some() {
-                self.audio = self.start_audio(mix.as_ref())?;
+            if let Some(now) = self.last_tick {
+                self.audio = self.start_audio(mix.as_ref(), now)?;
             }
         }
         self.mix = mix;
         Ok(())
     }
 
-    fn start_audio(&self, mix: Option<&AudioMix>) -> Result<Option<Audio>> {
+    fn start_audio(&self, mix: Option<&AudioMix>, now: Instant) -> Result<Option<Audio>> {
         match mix {
-            Some(mix) => Audio::start(mix, &self.source, self.position, self.region_ahead()),
+            Some(mix) => Audio::start(
+                mix,
+                &self.source,
+                self.position,
+                self.region_ahead(),
+                self.speed,
+                now,
+                self.is_dummy_audio(),
+            ),
             None => Ok(None),
         }
     }
@@ -354,7 +479,8 @@ impl MediaPlayer {
     fn restart_audio(&mut self) -> Result<()> {
         // Silence the old mix before the new one opens the device.
         self.audio = None;
-        self.audio = self.start_audio(self.mix.as_ref())?;
+        let now = self.last_tick.unwrap_or_else(Instant::now);
+        self.audio = self.start_audio(self.mix.as_ref(), now)?;
         Ok(())
     }
 
@@ -368,10 +494,11 @@ impl MediaPlayer {
             self.frame = None;
         }
         self.video = None;
-        let video = Video::start(&self.source, self.position, false)?;
-        self.audio = self.start_audio(self.mix.as_ref())?;
+        let now = Instant::now();
+        let video = Video::start(&self.source, self.position, false, self.speed)?;
+        self.audio = self.start_audio(self.mix.as_ref(), now)?;
         self.video = video;
-        self.last_tick = Some(Instant::now());
+        self.last_tick = Some(now);
         Ok(())
     }
 
@@ -388,7 +515,12 @@ impl MediaPlayer {
             let limit = self.region_ahead().map_or(self.duration(), |region| {
                 region.end - Duration::from_nanos(1)
             });
-            let elapsed = now.saturating_duration_since(last_tick);
+            let out_dt = if let Some(audio) = &mut self.audio {
+                audio.advance_clock(now)
+            } else {
+                now.saturating_duration_since(last_tick)
+            };
+            let elapsed = media_delta(out_dt, self.speed);
             self.position = self.position.saturating_add(elapsed).min(limit);
         }
         self.audio = None;
@@ -407,7 +539,7 @@ impl MediaPlayer {
         if playing && self.position < self.duration() {
             self.play()
         } else {
-            self.video = Video::start(&self.source, self.position, true)?;
+            self.video = Video::start(&self.source, self.position, true, self.speed)?;
             Ok(())
         }
     }
@@ -432,17 +564,23 @@ impl MediaPlayer {
     }
 
     fn tick_at(&mut self, now: Instant) -> Result<()> {
+        if let Some(audio) = &mut self.audio {
+            audio.check()?;
+        }
         if let Some(last_tick) = self.last_tick.as_mut() {
-            let elapsed = now.saturating_duration_since(*last_tick);
+            let wall_dt = now.saturating_duration_since(*last_tick);
             *last_tick = now;
+            let out_dt = if let Some(audio) = &mut self.audio {
+                audio.advance_clock(now)
+            } else {
+                wall_dt
+            };
+            let elapsed = media_delta(out_dt, self.speed);
             let region = self.region_ahead().cloned();
             self.position = self.position.saturating_add(elapsed);
             if let Some(region) = region {
                 self.repeat_region(&region)?;
             }
-        }
-        if let Some(audio) = &mut self.audio {
-            audio.check()?;
         }
         if let Some(video) = &mut self.video
             && (video.poll(self.position, &mut self.frame)?
@@ -468,6 +606,7 @@ impl MediaPlayer {
     /// Jump back at the end of the region. Runs before frames are consumed,
     /// so a late tick never shows a picture from beyond the region.
     fn repeat_region(&mut self, region: &Range<Duration>) -> Result<()> {
+        let preroll = media_delta(PREROLL, self.speed);
         if self.position >= region.end {
             let late = remainder(self.position - region.end, region.end - region.start);
             self.position = region.start + late;
@@ -475,16 +614,16 @@ impl MediaPlayer {
             self.video = None;
             // After a long stall, decoding from the new position is quicker
             // than catching up from the start of the region.
-            self.video = match self.next.take().filter(|_| late < PREROLL) {
+            self.video = match self.next.take().filter(|_| late < preroll) {
                 Some(video) => Some(video),
-                None => Video::start(&self.source, self.position, false)?,
+                None => Video::start(&self.source, self.position, false, self.speed)?,
             };
             if !self.audio.as_ref().is_some_and(Audio::repeats) {
                 self.restart_audio()?;
             }
         }
-        if self.next.is_none() && self.position + PREROLL >= region.end {
-            self.next = Video::start(&self.source, region.start, false)?;
+        if self.next.is_none() && self.position.saturating_add(preroll) >= region.end {
+            self.next = Video::start(&self.source, region.start, false, self.speed)?;
         }
         Ok(())
     }

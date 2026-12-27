@@ -1,12 +1,17 @@
 //! cargo run -p lipan-media --example player -- movie.mkv [music.wav]
 //! Starts muted. Press M to enable sound.
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-use lipan_media::{AudioMix, MediaError, MediaPlayer, PlaybackState, VideoFrame, VideoView};
+use lipan_media::{
+    AudioMix, MediaError, MediaPlayer, PlaybackState, TimelineView, VideoFrame, VideoView, Waveform,
+};
 use tui_lipan::CommandLink;
 use tui_lipan::prelude::*;
+
+const SPEED_STEPS: [f64; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 
 struct Player {
     path: PathBuf,
@@ -17,12 +22,15 @@ enum Action {
     Toggle,
     Back,
     Forward,
+    Seek(Duration),
     Rewind,
     Loop,
     Nudge(bool),
     MarkStart,
     LoopFromMark,
     ClearRegion,
+    Speed(i8),
+    ResetSpeed,
     Mute,
     Presented,
 }
@@ -30,7 +38,10 @@ enum Action {
 struct Display {
     status: String,
     region: String,
-    progress: f64,
+    position: Duration,
+    duration: Duration,
+    loop_region: Option<Range<Duration>>,
+    waveform: Option<Waveform>,
     frame: Option<VideoFrame>,
     label: &'static str,
 }
@@ -42,7 +53,10 @@ struct State {
     cells: bool,
 }
 
-type Message = std::result::Result<Display, MediaError>;
+enum Message {
+    Frame(std::result::Result<Display, MediaError>),
+    Seek(Duration),
+}
 
 fn clock(time: Duration) -> String {
     format!("{:02}:{:02}", time.as_secs() / 60, time.as_secs() % 60)
@@ -53,13 +67,23 @@ fn precise(time: Duration) -> String {
     format!("{}.{:03}", clock(time), time.subsec_millis())
 }
 
+fn step_speed(current: f64, delta: i8) -> f64 {
+    let idx = SPEED_STEPS
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (*a - current).abs().total_cmp(&(*b - current).abs()))
+        .map_or(3, |(i, _)| i);
+    let next = (idx as isize + isize::from(delta)).clamp(0, (SPEED_STEPS.len() - 1) as isize);
+    SPEED_STEPS[next as usize]
+}
+
 fn playback(
     path: PathBuf,
     track: Option<PathBuf>,
     actions: Receiver<Action>,
     link: &CommandLink<Message>,
 ) -> std::result::Result<(), MediaError> {
-    let mut player = MediaPlayer::open(path)?;
+    let mut player = MediaPlayer::open(&path)?;
     let mut muted = true;
     let mut mark = Duration::ZERO;
     let mut note = String::new();
@@ -68,30 +92,60 @@ fn playback(
         None => AudioMix::new(100),
     }
     .volume(30);
+
+    // Extract the waveform asynchronously so playback starts immediately.
+    let (wave_tx, wave_rx) = mpsc::channel();
+    if player.has_audio() {
+        let wave_path = path;
+        let _ = std::thread::Builder::new()
+            .name("lipan-waveform".into())
+            .spawn(move || {
+                if let Ok(wave) = Waveform::extract(wave_path, 240) {
+                    let _ = wave_tx.send(wave);
+                }
+            });
+    }
+    let mut waveform: Option<Waveform> = None;
+
     player.play()?;
     let mut ready = true;
     let mut dirty = true;
     while !link.is_cancelled() {
+        if waveform.is_none()
+            && let Ok(wave) = wave_rx.try_recv()
+        {
+            waveform = Some(wave);
+            dirty = true;
+        }
         let had_frame = player.frame().is_some();
         let was_playing = player.state() == PlaybackState::Playing;
         player.tick()?;
         dirty |= was_playing || had_frame != player.frame().is_some();
         if ready && dirty {
+            let sync_note = player
+                .audio_sync()
+                .map(|sync| format!("  sync {:+}ms", sync.drift_ms()))
+                .unwrap_or_default();
             let display = Display {
                 status: format!(
-                    "{:?}  {} / {}  {}  {}",
+                    "{:?}  {} / {}  {:.2}×  {}  {}{}",
                     player.state(),
                     precise(player.position()),
                     clock(player.duration()),
+                    player.speed(),
                     if muted { "Muted" } else { "Sound" },
-                    if player.looping() { "Loop" } else { "Once" }
+                    if player.looping() { "Loop" } else { "Once" },
+                    sync_note
                 ),
                 region: match player.loop_region() {
                     _ if !note.is_empty() => note.clone(),
                     Some(r) => format!("A–B {}–{} • X clear", precise(r.start), precise(r.end)),
-                    None => "A start • B loop to here • ,/. step".into(),
+                    None => "A start • B loop • ,/. step • [/] speed • 0 reset".into(),
                 },
-                progress: player.position().as_secs_f64() / player.duration().as_secs_f64(),
+                position: player.position(),
+                duration: player.duration(),
+                loop_region: player.loop_region(),
+                waveform: waveform.clone(),
                 frame: player.frame().cloned(),
                 label: if player.has_video() {
                     "Video"
@@ -99,7 +153,7 @@ fn playback(
                     "Audio only"
                 },
             };
-            if !link.send_if_not_cancelled(Ok(display)) {
+            if !link.send_if_not_cancelled(Message::Frame(Ok(display))) {
                 break;
             }
             // Only one snapshot may be waiting in the UI queue.
@@ -127,6 +181,7 @@ fn playback(
             Ok(Action::Rewind) => {
                 player.seek(player.loop_region().map_or(Duration::ZERO, |r| r.start))?;
             }
+            Ok(Action::Seek(target)) => player.seek(target)?,
             Ok(Action::Nudge(forward)) => {
                 player.pause();
                 let position = player.position();
@@ -148,6 +203,10 @@ fn playback(
                 }
             }
             Ok(Action::ClearRegion) => player.set_loop_region(None)?,
+            Ok(Action::Speed(delta)) => {
+                player.set_speed(step_speed(player.speed(), delta))?;
+            }
+            Ok(Action::ResetSpeed) => player.set_speed(1.0)?,
             Ok(Action::Back) => player.seek(player.position().saturating_sub(step))?,
             Ok(Action::Forward) => player.seek(player.position().saturating_add(step))?,
             Ok(Action::Mute) => {
@@ -176,7 +235,7 @@ impl Component for Player {
         let track = self.track.clone();
         Update::command_only(ctx.link().command(move |link| {
             if let Err(error) = playback(path, track, actions, &link) {
-                link.send(Err(error));
+                link.send(Message::Frame(Err(error)));
             }
         }))
     }
@@ -186,17 +245,30 @@ impl Component for Player {
     }
 
     fn update(&mut self, msg: Message, ctx: &mut Context<Self>) -> Update {
-        ctx.state.display = Some(msg.unwrap_or_else(|error| Display {
-            status: error.to_string(),
-            region: String::new(),
-            progress: 0.0,
-            frame: None,
-            label: "Playback failed",
-        }));
-        if let Some(tx) = &ctx.state.actions {
-            let _ = tx.send(Action::Presented);
+        match msg {
+            Message::Frame(result) => {
+                ctx.state.display = Some(result.unwrap_or_else(|error| Display {
+                    status: error.to_string(),
+                    region: String::new(),
+                    position: Duration::ZERO,
+                    duration: Duration::ZERO,
+                    loop_region: None,
+                    waveform: None,
+                    frame: None,
+                    label: "Playback failed",
+                }));
+                if let Some(tx) = &ctx.state.actions {
+                    let _ = tx.send(Action::Presented);
+                }
+                Update::render()
+            }
+            Message::Seek(target) => {
+                if let Some(tx) = &ctx.state.actions {
+                    let _ = tx.send(Action::Seek(target));
+                }
+                Update::none()
+            }
         }
-        Update::render()
     }
 
     fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
@@ -219,6 +291,9 @@ impl Component for Player {
             KeyCode::Char('a') => Action::MarkStart,
             KeyCode::Char('b') => Action::LoopFromMark,
             KeyCode::Char('x') => Action::ClearRegion,
+            KeyCode::Char('[') => Action::Speed(-1),
+            KeyCode::Char(']') => Action::Speed(1),
+            KeyCode::Char('0') => Action::ResetSpeed,
             KeyCode::Char('m') => Action::Mute,
             _ => return KeyUpdate::unhandled(Update::none()),
         };
@@ -234,23 +309,37 @@ impl Component for Player {
         };
         let area = ctx.viewport();
         let compact = area.w < 65;
+        let timeline_rows = if display.waveform.is_some() && area.h >= 12 {
+            3
+        } else {
+            1
+        };
+        let chrome_rows = timeline_rows + if compact { 4 } else { 3 };
         let mut body = VStack::new()
             .child(
                 VideoView::new(display.frame.as_ref())
-                    .size(area.w, area.h.saturating_sub(if compact { 5 } else { 4 }))
+                    .size(area.w, area.h.saturating_sub(chrome_rows).max(1))
                     .alt(display.label)
                     .cells(ctx.state.cells)
                     .automation_id("picture"),
             )
-            .child(ProgressBar::new(display.progress).show_percentage(false))
+            .child(
+                TimelineView::new(display.position, display.duration)
+                    .waveform(display.waveform.as_ref())
+                    .loop_region(display.loop_region.clone())
+                    .size(area.w, timeline_rows)
+                    .label("Playback timeline")
+                    .on_seek(ctx.link().callback(Message::Seek))
+                    .automation_id("timeline"),
+            )
             .child(Text::new(display.status.clone()));
         if compact {
             body = body
-                .child(Text::new("Space play/pause • ←/→ seek"))
-                .child(Text::new("L loop • M mute • C cells • Q quit"));
+                .child(Text::new("Space play/pause • Click/drag or ←/→ seek"))
+                .child(Text::new("[/] speed • L loop • M mute • C cells • Q quit"));
         } else {
             body = body.child(Text::new(
-                "Space play/pause • ←/→ seek • L loop • M mute • C cells • Q quit",
+                "Space play/pause • Click/drag or ←/→ seek • [/] speed • L loop • M mute • C cells • Q quit",
             ));
         }
         body.child(Text::new(display.region.clone())).into()
