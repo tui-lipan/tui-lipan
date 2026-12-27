@@ -291,9 +291,17 @@ fn dispatch_selection_clipboard_request(
     candidates.extend(tree.iter().filter_map(|node| {
         let has_selection = match &node.kind {
             NodeKind::Input(input) => input.anchor.is_some_and(|anchor| anchor != input.cursor),
-            NodeKind::TextArea(text_area) => text_area
-                .anchor
-                .is_some_and(|anchor| anchor != text_area.cursor),
+            NodeKind::TextArea(text_area) => {
+                text_area
+                    .anchor
+                    .is_some_and(|anchor| anchor != text_area.cursor)
+                    || text_area.bound_history.as_ref().is_some_and(|history| {
+                        history
+                            .secondary_selections()
+                            .iter()
+                            .any(|(start, end)| start != end)
+                    })
+            }
             NodeKind::DocumentView(doc) => {
                 doc.table_rect_selection.is_some()
                     || doc
@@ -973,6 +981,11 @@ pub(crate) fn dispatch_text_area_selection_clipboard(
         );
         let mut context = ReadOnlyClipboardContext::new(value.as_ref(), selection, true, false)
             .with_sentinel(sentinel, &image_placeholder)
+            .with_secondary_selections(
+                bound_history
+                    .as_ref()
+                    .map_or(&[], |history| history.secondary_selections()),
+            )
             .with_excluded_bytes(excluded)
             .with_clipboard_transform(clipboard_transform.clone());
         dispatch_selection_context(&mut context, request, ctx, id)

@@ -1,6 +1,10 @@
-//! Bound code editor with a one-based line and column prompt.
+//! Bound code editor with clickable fold markers and multi-selection editing.
+use std::collections::BTreeSet;
 use tui_lipan::prelude::*;
-use tui_lipan::{LineIndex, TextAreaPreset, TextPosition};
+use tui_lipan::{
+    LineIndex, TextAreaGutter, TextAreaGutterSign, TextAreaLineNumberMode, TextAreaPreset,
+    TextPosition,
+};
 
 struct CodeEditor;
 
@@ -8,11 +12,41 @@ struct State {
     editor: TextEditor,
     target: String,
     invalid: bool,
-    folded: bool,
+    folded: BTreeSet<usize>,
+}
+
+impl State {
+    fn toggle(&mut self, line: usize, include_parents: bool) {
+        let blocks = self.editor.indentation_folds(4);
+        let Some(block) = blocks
+            .iter()
+            .rev()
+            .find(|block| block.start == line || (include_parents && block.contains(&line)))
+        else {
+            return;
+        };
+        if !self.folded.remove(&block.start) {
+            self.folded.insert(block.start);
+            let lines = LineIndex::new(self.editor.text());
+            let hidden = |cursor| {
+                let row = lines.byte_to_position(self.editor.text(), cursor).line;
+                row > block.start && row < block.end
+            };
+            if hidden(self.editor.cursor())
+                || self.editor.secondary_cursors().iter().copied().any(hidden)
+            {
+                self.editor.go_to_position(TextPosition {
+                    line: block.start,
+                    column: 0,
+                });
+            }
+        }
+    }
 }
 
 enum Message {
     Edit(TextAreaEvent),
+    Toggle(usize),
     Target(InputEvent),
     Jump(InputEvent),
 }
@@ -33,11 +67,11 @@ impl Component for CodeEditor {
     fn create_state(&self, _: &()) -> State {
         State {
             editor: TextEditor::new(
-                "fn main() {\n    let name = \"世界\";\n    println!(\"Hello, {name}!\");\n}\n",
+                "fn main() {\n    let name = \"世界\";\n    if !name.is_empty() {\n        println!(\"Hello, {name}!\");\n    }\n}\n",
             ),
             target: String::new(),
             invalid: false,
-            folded: false,
+            folded: BTreeSet::new(),
         }
     }
 
@@ -51,17 +85,32 @@ impl Component for CodeEditor {
         let editor = &state.editor;
         let lines = LineIndex::new(editor.text());
         let pos = lines.byte_to_position(editor.text(), editor.cursor());
-        let block = state
-            .folded
-            .then_some(0..lines.line_count().saturating_sub(1));
+        let blocks = editor.indentation_folds(4);
+        let signs = blocks.iter().map(|block| {
+            let arrow = if state.folded.contains(&block.start) {
+                "▸ "
+            } else {
+                "▾ "
+            };
+            TextAreaGutterSign::new(block.start, vec![Span::new(arrow)])
+        });
+        let gutter = TextAreaGutter::new()
+            .line_numbers(TextAreaLineNumberMode::Absolute)
+            .signs(signs);
         VStack::new()
             .child(Text::new(
                 "Ctrl+G go to   Tab indent   Shift+Tab outdent   Ctrl+/ comment",
             ))
             .child(
                 TextArea::bound(editor)
-                    .folded_lines(block)
                     .preset(TextAreaPreset::Code)
+                    .gutter(gutter)
+                    .on_gutter_click(ctx.link().callback(Message::Toggle))
+                    .folded_lines(
+                        blocks
+                            .into_iter()
+                            .filter(|block| state.folded.contains(&block.start)),
+                    )
                     .line_comment("//")
                     .border(true)
                     .on_change(ctx.link().callback(Message::Edit))
@@ -87,7 +136,7 @@ impl Component for CodeEditor {
                     ),
             )
             .child(Text::new(format!(
-                "F2 fold body   F3 add cursor below   Esc clear   {} cursor(s)",
+                "F2 fold   F3 cursor below   F4 next match   Esc clear   {} cursor(s)",
                 1 + editor.secondary_cursors().len()
             )))
             .child(Text::new(if state.invalid {
@@ -100,7 +149,18 @@ impl Component for CodeEditor {
 
     fn update(&mut self, msg: Message, ctx: &mut Context<Self>) -> Update {
         match msg {
-            Message::Edit(event) => event.apply_to(&mut ctx.state.editor),
+            Message::Edit(event) => {
+                let old = ctx.state.editor.text();
+                if old != event.value.as_ref() && old.lines().count() != event.value.lines().count()
+                {
+                    ctx.state.folded.clear();
+                }
+                event.apply_to(&mut ctx.state.editor);
+            }
+            Message::Toggle(line) => {
+                ctx.state.toggle(line, false);
+                ctx.request_focus("source");
+            }
             Message::Target(event) => {
                 ctx.state.target = event.value.to_string();
                 ctx.state.invalid = false;
@@ -123,10 +183,10 @@ impl Component for CodeEditor {
         match (key.code, key.mods) {
             (KeyCode::Char('g'), KeyMods::CTRL) => ctx.request_focus("target"),
             (KeyCode::F(2), _) => {
-                ctx.state.folded = !ctx.state.folded;
-                if ctx.state.folded {
-                    ctx.state.editor.set_cursor(0);
-                }
+                let editor = &ctx.state.editor;
+                let lines = LineIndex::new(editor.text());
+                let pos = lines.byte_to_position(editor.text(), editor.cursor());
+                ctx.state.toggle(pos.line, true);
                 ctx.request_focus("source");
             }
             (KeyCode::F(3), _) => {
@@ -139,11 +199,15 @@ impl Component for CodeEditor {
                     cursors.push(lines.position_to_byte(editor.text(), pos));
                     editor.set_secondary_cursors(cursors);
                 }
-                ctx.state.folded = false;
+                ctx.request_focus("source");
+            }
+            (KeyCode::F(4), _) => {
+                ctx.state.editor.select_next_occurrence();
                 ctx.request_focus("source");
             }
             (KeyCode::Esc, _) => {
                 ctx.state.editor.clear_secondary_cursors();
+                ctx.state.editor.clear_selection();
                 ctx.state.invalid = false;
                 ctx.request_focus("source");
             }

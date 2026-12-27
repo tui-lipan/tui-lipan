@@ -264,6 +264,7 @@ pub struct TextArea {
     pub(crate) on_editor_state_change: Option<Callback<TextAreaStateChangeEvent>>,
     pub(crate) on_scroll: Option<Callback<ScrollEvent>>,
     pub(crate) on_scroll_to: Option<Callback<usize>>,
+    pub(crate) on_gutter_click: Option<Callback<usize>>,
     pub(crate) on_click: Option<Callback<MouseEvent>>,
     pub(crate) on_context_menu: Option<Callback<crate::core::event::MouseEvent>>,
     pub(crate) on_key: Option<KeyHandler>,
@@ -404,6 +405,7 @@ impl Default for TextArea {
             on_editor_state_change: None,
             on_scroll: None,
             on_scroll_to: None,
+            on_gutter_click: None,
             on_click: None,
             on_context_menu: None,
             on_key: None,
@@ -929,6 +931,13 @@ impl TextArea {
     /// The handler owns the full gesture. Mouse coordinates anchor an application-owned popup.
     pub fn on_context_menu(mut self, cb: Callback<crate::core::event::MouseEvent>) -> Self {
         self.on_context_menu = Some(cb);
+        self
+    }
+
+    /// Handle a left press in the gutter, receiving the zero-based logical
+    /// source line. A handled press does not move the cursor or start selection.
+    pub fn on_gutter_click(mut self, cb: Callback<usize>) -> Self {
+        self.on_gutter_click = Some(cb);
         self
     }
 

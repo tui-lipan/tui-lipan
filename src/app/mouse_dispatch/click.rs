@@ -602,6 +602,15 @@ pub(crate) fn transition_widget_down<C: Component, T: MouseDispatchCtx<C>>(
         return Some(true);
     }
 
+    let node = ctx.tree().node(hit);
+    if let NodeKind::TextArea(ta) = &node.kind
+        && let Some(callback) = &ta.on_gutter_click
+        && let Some(line) = ta.gutter_line_at(node.rect, x as i16, y as i16)
+    {
+        callback.emit(line);
+        return Some(true);
+    }
+
     if let Some(change) = actions.textarea_change
         && ctx.handle_textarea_click(change, x, y)
     {

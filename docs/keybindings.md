@@ -111,6 +111,11 @@ typed and never reaches `key_interceptor` or `on_key`. Besides these, chords als
 
 Clipboard actions are performable: copy/cut only consume when the action can run on a selection, and paste only consumes when the focused widget can accept it. Copy shortcuts such as `Ctrl+C` and `Ctrl+Insert` also copy active mouse selections from Input, TextArea, DocumentView, and Terminal even when those widgets are not focusable. The focused widget's own selection comes first, and a focused Terminal ignores selections in other widgets; if its own selection does not handle the shortcut, the key continues through the configured `TerminalKeyPolicy`. See [Clipboard](clipboard.md). Cut shortcuts such as `Ctrl+X` cut editable Input/TextArea selections.
 
+With [multiple cursors](text-editing.md#folding-and-multiple-cursors), arrows,
+word movement, Home and End move the whole set. Hold Shift to extend each
+selection. Apps choose a shortcut for `TextEditor::select_next_occurrence`.
+The `code_editor` example uses F4.
+
 The `TextArea` Code preset handles Tab and Shift+Tab for indentation.
 An explicit `line_comment` marker enables Ctrl+/. These widget shortcuts
 follow the key interceptor. See [editor commands](text-editing.md#logical-lines-and-positions).

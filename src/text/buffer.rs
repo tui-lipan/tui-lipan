@@ -151,6 +151,9 @@ fn discard_deferred_metadata_callbacks(token: u64) {
 
 #[derive(Debug)]
 struct StagedHistoryStep {
+    // Movement alone has no text delta. A rejected move must not leak its
+    // extra cursors into a subsequent event with the same text.
+    motion: bool,
     expected_text: Arc<str>,
     secondary: Secondary,
     record: EditHistory,
@@ -159,6 +162,14 @@ struct StagedHistoryStep {
 }
 
 impl StagedHistoryStep {
+    fn matches(&self, text: &str) -> bool {
+        if self.motion {
+            std::ptr::eq(self.expected_text.as_ref(), text)
+        } else {
+            self.expected_text.as_ref() == text
+        }
+    }
+
     fn discard_callbacks(&mut self) {
         if let Some(token) = self.deferred_callbacks_token.take() {
             discard_deferred_metadata_callbacks(token);
@@ -302,7 +313,7 @@ impl SharedHistory {
         if let Some(pos) = staged
             .steps
             .iter()
-            .position(|step| step.expected_text.as_ref() == expected_text)
+            .position(|step| step.matches(expected_text))
         {
             for _ in 0..pos {
                 if let Some(mut skipped) = staged.steps.pop_front() {
@@ -376,7 +387,11 @@ pub(crate) struct SharedHistoryHandle {
 
 impl SharedHistoryHandle {
     pub(crate) fn secondary_cursors(&self) -> &[usize] {
-        self.secondary.as_deref().map_or(&[], Vec::as_slice)
+        self.secondary.as_ref().map_or(&[], |set| &set.offsets)
+    }
+
+    pub(crate) fn secondary_selections(&self) -> &[(usize, usize)] {
+        self.secondary.as_ref().map_or(&[], |set| &set.ranges)
     }
 
     fn lock(&self) -> MutexGuard<'_, SharedHistoryInner> {
@@ -396,7 +411,7 @@ impl SharedHistoryHandle {
         if let Some(staged) = inner.staged.as_ref()
             && staged.base_generation == inner.generation
             && let Some(last) = staged.steps.back()
-            && last.expected_text.as_ref() == text
+            && last.matches(text)
         {
             return (
                 last.record.clone(),
@@ -417,7 +432,7 @@ impl SharedHistoryHandle {
     pub(crate) fn stage_step(
         &self,
         base_generation: u64,
-        expected_text: Arc<str>,
+        expected: (Arc<str>, bool),
         secondary: Secondary,
         record: EditHistory,
         deferred_callbacks_token: Option<u64>,
@@ -431,7 +446,8 @@ impl SharedHistoryHandle {
             return;
         }
         let step = StagedHistoryStep {
-            expected_text,
+            expected_text: expected.0,
+            motion: expected.1,
             secondary,
             record,
             deferred_callbacks_token,
@@ -696,9 +712,10 @@ impl TextBufferCore {
                 self.text = value.to_string();
                 self.cursor = clamp_cursor(&self.text, cursor);
                 self.anchor = anchor.map(|a| clamp_cursor(&self.text, a));
-                self.secondary = committed.secondary.clone().filter(|points| {
-                    self.anchor.is_none() && points.binary_search(&self.cursor).is_err()
-                });
+                self.secondary = committed
+                    .secondary
+                    .clone()
+                    .filter(|points| points.compatible(&self.text, self.cursor, self.anchor));
                 Self::finish_committed_metadata(committed, images, sentinels);
             }
             StagedCommitOutcome::TransformedWithMetadata(committed) => {
@@ -915,6 +932,9 @@ impl TextBufferCore {
 
     /// Delete the current selection if any, returning true if something was deleted.
     pub(crate) fn delete_selection(&mut self) -> bool {
+        if self.secondary.is_some() {
+            return self.edit_cursors("", TextEditKind::Replace);
+        }
         if let Some((start, end)) = self.selection() {
             self.replace_range(start, end, "", TextEditKind::Replace)
         } else {

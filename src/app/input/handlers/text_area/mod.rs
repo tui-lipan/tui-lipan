@@ -551,23 +551,27 @@ pub(crate) fn handle_key(
                     | Action::SelectVisualLineEnd
             )
         }) {
-            perform_visual_line_edge_nav(&mut editor, action, lines)
+            editor.move_carets(false, |editor| {
+                perform_visual_line_edge_nav(editor, action, lines)
+            })
         } else if let Some(lines) = visual_lines.as_deref().filter(|_| is_vert) {
             let sentinel =
                 sentinel_info_for(image_mode, images.len(), &image_placeholder, &sentinels);
-            perform_visual_vertical_nav(
-                &mut editor,
-                action,
-                lines,
-                sentinel.as_ref(),
-                tab_stop,
-                &virtual_texts,
-            )
+            editor.move_carets(true, |editor| {
+                perform_visual_vertical_nav(
+                    editor,
+                    action,
+                    lines,
+                    sentinel.as_ref(),
+                    tab_stop,
+                    &virtual_texts,
+                )
+            })
         } else {
             editor.handle_action(action)
         };
 
-        // Even a motion at a buffer boundary can dismiss extra cursors.
+        // A command can collapse the cursor set without moving the primary.
         handled |= had_secondary && editor.secondary_cursors().is_empty();
         if !is_vert {
             editor.set_visual_nav_col(None);

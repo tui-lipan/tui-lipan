@@ -494,6 +494,7 @@ use zero-based coordinates.
 |------|------|-------------|
 | *(constructor)* | `impl Into<Arc<str>>` | `TextArea::new(value)` — current text (cursor preserved by the runtime) |
 | *(constructor)* | `&TextEditor` | `TextArea::bound(state)` — controlled value, cursor, and anchor from state |
+| `on_gutter_click` | `Callback<usize>` | Left press in the gutter. Receives the zero-based source line and suppresses cursor placement. |
 | `folded_lines` | `impl IntoIterator<Item = Range<usize>>` | Collapse zero-based logical line ranges, leaving each header visible. Defaults to no folds. |
 | `preset` | `TextAreaPreset` | Apply Prose, Code or Review settings in builder order |
 | `go_to_position` | `TextPosition` | Resolve line and scalar column in the current value, control the cursor and clear selection |

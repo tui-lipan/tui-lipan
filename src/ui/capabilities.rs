@@ -79,6 +79,7 @@ pub(crate) struct ReadOnlyClipboardContext<'a> {
     block_copy_cut: bool,
     sentinel: Option<SentinelInfo>,
     sentinel_placeholder: Option<&'a str>,
+    secondary: &'a [(usize, usize)],
     excluded_bytes: &'a [(usize, usize)],
     clipboard_transform: Option<TextAreaClipboardTransform>,
 }
@@ -97,6 +98,7 @@ impl<'a> ReadOnlyClipboardContext<'a> {
             block_copy_cut,
             sentinel: None,
             sentinel_placeholder: None,
+            secondary: &[],
             excluded_bytes: &[],
             clipboard_transform: None,
         }
@@ -109,6 +111,11 @@ impl<'a> ReadOnlyClipboardContext<'a> {
     ) -> Self {
         self.sentinel = sentinel;
         self.sentinel_placeholder = Some(placeholder);
+        self
+    }
+
+    pub(crate) fn with_secondary_selections(mut self, slices: &'a [(usize, usize)]) -> Self {
+        self.secondary = slices;
         self
     }
 
@@ -128,14 +135,45 @@ impl<'a> ReadOnlyClipboardContext<'a> {
 
 impl ClipboardContext for ReadOnlyClipboardContext<'_> {
     fn selection_text(&self) -> Option<String> {
-        let (start, end) = self.selection?;
-        let slice = self.text.get(start..end)?;
-        let placeholder = self.sentinel_placeholder.unwrap_or("[Image]");
-        let text = replace_sentinels(slice, self.sentinel.as_ref(), placeholder);
-        let text = if self.excluded_bytes.is_empty() {
-            text.into_owned()
+        let render = |slice: &str, start| {
+            let placeholder = self.sentinel_placeholder.unwrap_or("[Image]");
+            let text = replace_sentinels(slice, self.sentinel.as_ref(), placeholder);
+            if self.excluded_bytes.is_empty() {
+                text.into_owned()
+            } else {
+                filter_excluded_bytes(&text, self.excluded_bytes, start)
+            }
+        };
+        let joined;
+        let (slice, text) = if self.secondary.is_empty() {
+            let (start, end) = self.selection?;
+            let slice = self.text.get(start..end)?;
+            (slice, render(slice, start))
         } else {
-            filter_excluded_bytes(&text, self.excluded_bytes, start)
+            let mut ranges = self
+                .secondary
+                .iter()
+                .copied()
+                .chain(self.selection)
+                .filter(|(start, end)| start != end)
+                .collect::<Vec<_>>();
+            if ranges.is_empty() {
+                return None;
+            }
+            ranges.sort_unstable();
+            let mut raw = String::new();
+            let mut text = String::new();
+            for (start, end) in ranges {
+                let part = self.text.get(start..end)?;
+                if !raw.is_empty() {
+                    raw.push('\n');
+                    text.push('\n');
+                }
+                raw.push_str(part);
+                text.push_str(&render(part, start));
+            }
+            joined = raw;
+            (joined.as_str(), text)
         };
         Some(match &self.clipboard_transform {
             Some(transform) => transform(TextAreaClipboardTransformEvent {
@@ -361,21 +399,17 @@ impl<'a> TextAreaClipboardContext<'a> {
 
 impl ClipboardContext for TextAreaClipboardContext<'_> {
     fn selection_text(&self) -> Option<String> {
-        let raw = self.editor.selected_text()?;
         let sentinel = sentinel_info_for(
             self.image_mode,
             self.images.len(),
             self.image_placeholder,
             self.sentinels,
         );
-        let text = replace_sentinels(raw, sentinel.as_ref(), self.image_placeholder).into_owned();
-        Some(match &self.clipboard_transform {
-            Some(transform) => transform(TextAreaClipboardTransformEvent {
-                text: &text,
-                raw_text: raw,
-            }),
-            None => text,
-        })
+        ReadOnlyClipboardContext::new(self.editor.text(), self.editor.selection(), true, false)
+            .with_secondary_selections(self.editor.secondary_selections())
+            .with_sentinel(sentinel, self.image_placeholder)
+            .with_clipboard_transform(self.clipboard_transform.clone())
+            .selection_text()
     }
 
     fn can_copy(&self) -> bool {

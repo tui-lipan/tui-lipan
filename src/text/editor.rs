@@ -217,13 +217,9 @@ impl TextEditor {
                 self.visual_nav_col = None;
                 self.visual_row_end = None;
             }
-            let (starting_record, base_generation, secondary) =
-                handle.checkout_for_text(&self.core.text);
+            let (starting_record, base_generation, secondary) = handle.checkout_for_text(text);
             self.core.secondary = secondary.filter(|points| {
-                self.core.anchor.is_none()
-                    && points
-                        .iter()
-                        .all(|&p| p != self.core.cursor && self.core.text.is_char_boundary(p))
+                points.compatible(&self.core.text, self.core.cursor, self.core.anchor)
             });
             let pre_record = track_sentinel_remap.then(|| starting_record.clone());
             self.core.history = SharedHistory::from_record(starting_record);
@@ -333,12 +329,13 @@ impl TextEditor {
         let Some((handle, base_generation)) = tx.bound.as_ref() else {
             return;
         };
-        if self.core.history.generation() == tx.pre_generation {
+        let motion = self.core.history.generation() == tx.pre_generation;
+        if motion && self.core.secondary.is_none() {
             return;
         }
         handle.stage_step(
             *base_generation,
-            expected_text.clone(),
+            (expected_text.clone(), motion),
             self.core.secondary.clone(),
             self.core.history.snapshot(),
             deferred_callbacks_token,
@@ -578,12 +575,14 @@ impl TextEditor {
 
     /// Extend the selection to the start of the text.
     pub fn select_buffer_home(&mut self) -> bool {
-        self.select_to_byte(0)
+        self.move_carets(false, |editor| editor.select_to_byte(0))
     }
 
     /// Extend the selection to the end of the text.
     pub fn select_buffer_end(&mut self) -> bool {
-        self.select_to_byte(self.core.text.len())
+        self.move_carets(false, |editor| {
+            editor.select_to_byte(editor.core.text.len())
+        })
     }
 
     fn move_to_byte(&mut self, target: usize) -> bool {
@@ -633,23 +632,23 @@ impl TextEditor {
         use crate::app::input::keymap::Action;
 
         match action {
-            Action::MoveLeft => self.core.move_left(),
-            Action::MoveRight => self.core.move_right(),
+            Action::MoveLeft => self.move_left(),
+            Action::MoveRight => self.move_right(),
             Action::MoveUp => self.move_up(),
             Action::MoveDown => self.move_down(),
-            Action::MoveWordLeft => self.core.move_word_left(),
-            Action::MoveWordRight => self.core.move_word_right(),
+            Action::MoveWordLeft => self.move_word_left(),
+            Action::MoveWordRight => self.move_word_right(),
             Action::MoveHome | Action::MoveVisualLineHome => self.move_home(),
             Action::MoveEnd | Action::MoveVisualLineEnd => self.move_end(),
             Action::MoveBufferHome => self.move_buffer_home(),
             Action::MoveBufferEnd => self.move_buffer_end(),
 
-            Action::SelectLeft => self.core.select_left(),
-            Action::SelectRight => self.core.select_right(),
+            Action::SelectLeft => self.select_left(),
+            Action::SelectRight => self.select_right(),
             Action::SelectUp => self.select_up(),
             Action::SelectDown => self.select_down(),
-            Action::SelectWordLeft => self.core.select_word_left(),
-            Action::SelectWordRight => self.core.select_word_right(),
+            Action::SelectWordLeft => self.select_word_left(),
+            Action::SelectWordRight => self.select_word_right(),
             Action::SelectHome | Action::SelectVisualLineHome => self.select_home(),
             Action::SelectEnd | Action::SelectVisualLineEnd => self.select_end(),
             Action::SelectBufferHome => self.select_buffer_home(),
@@ -701,7 +700,9 @@ impl TextEditor {
 
     /// Move to the start of the current line, clearing selection.
     pub fn move_home(&mut self) -> bool {
-        self.core.secondary = None;
+        if self.core.secondary.is_some() {
+            return self.move_carets(false, Self::move_home);
+        }
         self.core.anchor = None;
         self.core.normalize_cursor_and_anchor();
         let start = self.core.text[..self.core.cursor]
@@ -717,7 +718,9 @@ impl TextEditor {
 
     /// Move to the end of the current line, clearing selection.
     pub fn move_end(&mut self) -> bool {
-        self.core.secondary = None;
+        if self.core.secondary.is_some() {
+            return self.move_carets(false, Self::move_end);
+        }
         self.core.anchor = None;
         self.core.normalize_cursor_and_anchor();
         let end = self.core.text[self.core.cursor..]
@@ -733,7 +736,9 @@ impl TextEditor {
 
     /// Extend selection to the start of the current line.
     pub fn select_home(&mut self) -> bool {
-        self.core.secondary = None;
+        if self.core.secondary.is_some() {
+            return self.move_carets(false, Self::select_home);
+        }
         self.core.normalize_cursor_and_anchor();
         let start = self.core.text[..self.core.cursor]
             .rfind('\n')
@@ -752,7 +757,9 @@ impl TextEditor {
 
     /// Extend selection to the end of the current line.
     pub fn select_end(&mut self) -> bool {
-        self.core.secondary = None;
+        if self.core.secondary.is_some() {
+            return self.move_carets(false, Self::select_end);
+        }
         self.core.normalize_cursor_and_anchor();
         let end = self.core.text[self.core.cursor..]
             .find('\n')
@@ -773,21 +780,27 @@ impl TextEditor {
 
     /// Move up one line, clearing selection.
     pub fn move_up(&mut self) -> bool {
-        self.core.secondary = None;
+        if self.core.secondary.is_some() {
+            return self.move_carets(false, Self::move_up);
+        }
         self.core.anchor = None;
         self.move_up_internal()
     }
 
     /// Move down one line, clearing selection.
     pub fn move_down(&mut self) -> bool {
-        self.core.secondary = None;
+        if self.core.secondary.is_some() {
+            return self.move_carets(false, Self::move_down);
+        }
         self.core.anchor = None;
         self.move_down_internal()
     }
 
     /// Extend selection up one line.
     pub fn select_up(&mut self) -> bool {
-        self.core.secondary = None;
+        if self.core.secondary.is_some() {
+            return self.move_carets(false, Self::select_up);
+        }
         if self.core.anchor.is_none() {
             self.core.anchor = Some(self.core.cursor);
         }
@@ -798,7 +811,9 @@ impl TextEditor {
 
     /// Extend selection down one line.
     pub fn select_down(&mut self) -> bool {
-        self.core.secondary = None;
+        if self.core.secondary.is_some() {
+            return self.move_carets(false, Self::select_down);
+        }
         if self.core.anchor.is_none() {
             self.core.anchor = Some(self.core.cursor);
         }
