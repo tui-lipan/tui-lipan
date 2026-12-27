@@ -33,7 +33,11 @@ def expect(fd, *markers, raw=False):
             break
         output.extend(chunk)
         # Native frames can set styles and move the cursor between text runs.
-        visible = output if raw else re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output)
+        visible = output
+        if not raw:
+            # Small gaps on a blank screen can be cursor-forward commands.
+            visible = re.sub(rb"\x1b\[([1-3]?)C", lambda m: b" " * int(m[1] or 1), visible)
+            visible = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", visible)
         if all(marker in visible for marker in markers):
             return output
     raise AssertionError(f"missing {markers!r} in {output[-512:]!r}")
@@ -107,6 +111,7 @@ def connection(argv, env, cols, rows):
     master, slave = pty.openpty()
     try:
         resize(slave, cols, rows)
+        saved = termios.tcgetattr(slave)
         with subprocess.Popen(
             argv, stdin=slave, stdout=slave, stderr=slave,
             env=env | {"SSH_TTY": os.ttyname(slave)},
@@ -114,6 +119,8 @@ def connection(argv, env, cols, rows):
         ) as client:
             try:
                 yield client, master
+                if client.returncode == 0:
+                    assert termios.tcgetattr(slave) == saved, "TTY modes were not restored"
             finally:
                 if client.poll() is None:
                     client.kill()
@@ -122,11 +129,37 @@ def connection(argv, env, cols, rows):
         os.close(master)
 
 
-def reconnect(binary, home):
-    launcher = Path(__file__).with_name("resume-ssh-host").resolve()
+def refuse_unsafe_login(argv, env):
+    def refuse(environment):
+        with connection(argv, environment, 80, 24) as (client, fd):
+            assert client.wait(timeout=5) != 0
+            assert b"\x1b" not in expect(fd, b"Error:", raw=True)
+
+    sessions = Path(env["HOME"]) / ".lipan-sessions"
+    refuse(env | {"SSH_ORIGINAL_COMMAND": "client-request"})
+    assert not sessions.exists()
+    sessions.mkdir()
+    sessions.chmod(0o755)
+    refuse(env)
+    sessions.chmod(0o700)
+    collision = sessions / "counter"
+    collision.write_text("keep me")
+    refuse(env)
+    assert collision.read_text() == "keep me"
+    collision.unlink()
+
+
+def reconnect(binary, home, native):
+    launcher = native or Path(__file__).with_name("resume-ssh-host").resolve()
     env = environment(home) | {"TMUX_TMPDIR": home}
     argv = [launcher, "counter", binary]
-    try:
+    detach = b"\x07" if native else b"\x02d"
+    if native:
+        refuse_unsafe_login(argv, env)
+        with connection([launcher, "counter", "/bin/false"], env, 80, 24) as (client, fd):
+            expect(fd, b"Application failed")
+            assert client.wait(timeout=5) != 0
+    else:
         # No locale is forwarded. cat echoes UTF-8 through the inner PTY.
         with connection([launcher, "echo", "/bin/cat"], env, 80, 24) as (echo, fd):
             expect(fd, b"\x1b[?1049h", raw=True)
@@ -136,11 +169,13 @@ def reconnect(binary, home):
             os.write(fd, b"\x04")
             assert echo.wait(timeout=5) == 0
 
+    try:
         with connection(argv, env, 80, 24) as (first, fd):
             frame = expect(fd, b"80 x 24 cells")
             # This app disables mouse input. tmux must leave selection and
             # right clicks with the outer terminal.
-            assert not re.search(rb"\x1b\[\?100[023]h", frame)
+            if not native:
+                assert not re.search(rb"\x1b\[\?100[023]h", frame)
             os.write(fd, b"\r")
             expect(fd, b"1")
             # An abrupt disconnect leaves the app alive.
@@ -158,12 +193,14 @@ def reconnect(binary, home):
             os.write(fd, b"\r")
             expect(fd, b"2")
             resize(fd, 80, 24)
-            expect(fd, b"Enter to count")
+            expect(fd, b"Esc" if native else b"Enter to count")
             # The next login takes over even while this client is still live.
             with connection(argv, env, 60, 16) as (third, other):
-                second.wait(timeout=5)
+                status = second.wait(timeout=5)
+                if native:
+                    assert status == 0
                 expect(other, b"Count  2", b"60 x 16 cells")
-                os.write(other, b"\x02d")
+                os.write(other, detach)
                 assert third.wait(timeout=5) == 0
 
         with connection(argv, env, 60, 16) as (last, fd):
@@ -175,8 +212,18 @@ def reconnect(binary, home):
             expect(fd, b"Count  0")
             os.write(fd, b"q")
             assert fresh.wait(timeout=5) == 0
+        if native:
+            assert not (Path(home) / ".lipan-sessions" / "counter").exists()
     finally:
         for name in ("counter", "another", "echo"):
+            if native:
+                # Close any counter left behind by a failed assertion.
+                if (Path(home) / ".lipan-sessions" / name).is_socket():
+                    with connection([launcher, name, binary], env, 80, 24) as (client, fd):
+                        expect(fd, b"Count")
+                        os.write(fd, b"q")
+                        client.wait(timeout=5)
+                continue
             subprocess.run(
                 ["tmux", "-L", f"lipan-ssh-{name}", "kill-server"],
                 env=env, cwd=home, capture_output=True, timeout=5,
@@ -189,10 +236,13 @@ if __name__ == "__main__":
         "binary", nargs="?", type=Path, default=Path("target/debug/examples/ssh_host")
     )
     parser.add_argument("--resume", action="store_true", help="also test reconnection with tmux")
+    parser.add_argument("--native", type=Path, help="test the ssh_resume example")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         private = str(Path(tmp).resolve())
         smoke(args.binary.resolve(), private)
         if args.resume:
-            reconnect(args.binary.resolve(), private)
+            reconnect(args.binary.resolve(), private, None)
+        if args.native:
+            reconnect(args.binary.resolve(), private, args.native.resolve())
     print("SSH host smoke passed")

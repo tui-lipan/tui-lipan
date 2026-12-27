@@ -244,6 +244,7 @@ The layout uses two columns in wider terminals and a scrollable single column in
 | `widgets` | Filterable demo: tabs, list, table, scroll, border toggles |
 | `auto_height_test` | `TextArea` + `DocumentView` with `Length::Auto` height behavior |
 | `ssh_host` | [OpenSSH forced command](hosting.md#openssh-forced-command) with native TTY input and resize, plus [reconnection](hosting.md#reconnect-over-ssh) on a personal account |
+| `ssh_resume` | [Reconnect to a running app](hosting.md#with-the-terminal-widget) on a Unix shell account (requires `terminal`) |
 | `hosted` | A [host](hosting.md) without a window: its own event loop, frames drawn from their damage, and services |
 | `ansi_passthrough` | Render styled text from raw ANSI escape strings |
 | `ascii_canvas_exporter` | Materialize `AsciiCanvas` art + effects into `FrameSequence` JSON |
