@@ -505,11 +505,26 @@ fn resolve_current_line_number_slot(base: Style, slot: &crate::style::StyleSlot)
     }
 }
 
+fn selection_contains(
+    primary: Option<(usize, usize)>,
+    secondary: &[(usize, usize)],
+    byte: usize,
+) -> bool {
+    if primary.is_some_and(|(start, end)| start <= byte && byte < end) {
+        return true;
+    }
+    let index = secondary.partition_point(|&(_, end)| end <= byte);
+    secondary
+        .get(index)
+        .is_some_and(|&(start, _)| start <= byte)
+}
+
 /// Byte offset, selection overlay, and custom sentinel table for [`substitute_sentinels`].
 struct SubstituteSentinelsCtx<'a> {
     byte_start: usize,
     hovered_byte: Option<usize>,
     selection_range: Option<(usize, usize)>,
+    secondary_selections: &'a [(usize, usize)],
     selection_style: crate::render::style::Style,
     custom_sentinels: &'a [crate::widgets::TextAreaSentinel],
     inline_virtuals: Vec<(usize, &'a TextAreaVirtualText)>,
@@ -534,6 +549,7 @@ fn substitute_sentinels(
         byte_start,
         hovered_byte,
         selection_range,
+        secondary_selections,
         selection_style,
         custom_sentinels,
         inline_virtuals,
@@ -603,7 +619,7 @@ fn substitute_sentinels(
                     placeholder_owned.clone()
                 };
                 let in_selection =
-                    selection_range.is_some_and(|(s, e)| byte_pos >= s && byte_pos < e);
+                    selection_contains(selection_range, secondary_selections, byte_pos);
                 let mut style = placeholder_style;
                 if hovered_byte == Some(byte_pos) {
                     style = style.patch(placeholder_hover_style);
@@ -637,7 +653,7 @@ fn substitute_sentinels(
                 };
                 let base_rat = to_cell_style(base_style);
                 let in_selection =
-                    selection_range.is_some_and(|(s, e)| byte_pos >= s && byte_pos < e);
+                    selection_contains(selection_range, secondary_selections, byte_pos);
                 let effective = if in_selection {
                     base_rat.patch(selection_style)
                 } else {
@@ -917,6 +933,7 @@ pub(crate) struct TextAreaExtrasRenderCtx<'a> {
 
 pub(crate) struct TextAreaContentRenderCtx<'a> {
     pub secondary: &'a [usize],
+    pub secondary_selections: &'a [(usize, usize)],
     pub value: &'a str,
     pub cursor: usize,
     pub anchor: Option<usize>,
@@ -940,6 +957,7 @@ pub(crate) fn render_text_area(
 ) {
     let TextAreaContentRenderCtx {
         secondary,
+        secondary_selections,
         value,
         cursor,
         anchor,
@@ -1250,6 +1268,12 @@ pub(crate) fn render_text_area(
             (s.min(e), s.max(e))
         })
     });
+    let secondary_selections =
+        if !placeholder_active && (is_focused || show_selection_when_unfocused) {
+            secondary_selections
+        } else {
+            &[]
+        };
     let active_search_feedback = vim_search_feedback.filter(|feedback| !feedback.query.is_empty());
     let search_query = active_search_feedback.map(|feedback| feedback.query.as_ref());
     let all_search_ranges = search_query
@@ -1618,6 +1642,23 @@ pub(crate) fn render_text_area(
                 TextAreaLayerKind::Selection,
             ));
         }
+        if !secondary_selections.is_empty() {
+            let from = secondary_selections.partition_point(|&(_, end)| end <= visible_byte_start);
+            let ranges: smallvec::SmallVec<[(usize, usize); 4]> = secondary_selections[from..]
+                .iter()
+                .copied()
+                .take_while(|&(start, _)| start < visible_byte_end)
+                .filter(|(start, end)| start != end)
+                .collect();
+            if !ranges.is_empty() {
+                layers.push(TextAreaRangeLayer::new(
+                    ranges,
+                    selection_style,
+                    TEXT_AREA_LAYER_PRIORITY_SELECTION,
+                    TextAreaLayerKind::Selection,
+                ));
+            }
+        }
         if let Some(hover_style) = context_separator_hover_style {
             layers.push(TextAreaRangeLayer::single(
                 (visible_byte_start, visible_byte_end),
@@ -1695,6 +1736,7 @@ pub(crate) fn render_text_area(
                 byte_start: visible_byte_start,
                 hovered_byte,
                 selection_range,
+                secondary_selections,
                 selection_style: to_cell_style(selection_style),
                 custom_sentinels: sentinels,
                 inline_virtuals: row_inline_virtuals,
@@ -1702,12 +1744,10 @@ pub(crate) fn render_text_area(
             },
         );
 
-        if let Some((sel_start, sel_end)) = selection_range
-            && sel_start <= vline.end
-            && sel_end > vline.end
+        if vline.text.is_empty()
+            && selection_contains(selection_range, secondary_selections, vline.end)
             && vline.end < value.len()
             && value.as_bytes()[vline.end] == b'\n'
-            && vline.text.is_empty()
             && !selection_excluded_lines
                 .is_some_and(|excl| excl.contains(&vline.line_num.saturating_sub(1)))
         {
@@ -1818,8 +1858,16 @@ pub(crate) fn render_text_area(
                 ..content_rect
             }
             .intersection(rrect);
-            for &byte in secondary[first..].iter().take_while(|&&byte| byte <= end) {
-                if !value.is_char_boundary(byte)
+            for (offset, &byte) in secondary[first..]
+                .iter()
+                .take_while(|&&byte| byte <= end)
+                .enumerate()
+            {
+                let selected = secondary_selections
+                    .get(first + offset)
+                    .is_some_and(|(start, end)| start != end);
+                if (selected && !show_cursor_with_selection)
+                    || !value.is_char_boundary(byte)
                     || !visual_line_contains_cursor(&visual_lines, visual_idx, byte)
                 {
                     continue;
@@ -2459,6 +2507,10 @@ fn render_text_area_node_inner(
     render_text_area(
         f,
         TextAreaContentRenderCtx {
+            secondary_selections: ta
+                .bound_history
+                .as_ref()
+                .map_or(&[], |h| h.secondary_selections()),
             secondary: ta
                 .bound_history
                 .as_ref()

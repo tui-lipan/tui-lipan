@@ -954,3 +954,27 @@ fn runtime_framework_keymap_cancels_pending_framework_chord_and_last_write_wins(
     assert_eq!(backend.state().input.text(), "hellouworld");
     assert_eq!(backend.state().global_ctrl_k_count, 1);
 }
+
+#[test]
+fn repeated_visual_end_stays_on_each_cursors_original_wrapped_row() {
+    let app = app_binding(FrameworkAction::MoveVisualLineEnd, "ctrl-e");
+    let mut backend = wrapped_backend(app, "abcdefghijk\nabcdefghijk", 1, true);
+    backend.state_mut().set_secondary_cursors([13]);
+    backend.render();
+    send(&mut backend, &[ctrl('e')]);
+    let end = backend.state().cursor();
+    assert!((2..11).contains(&end));
+    assert_eq!(backend.state().secondary_cursors(), &[12 + end]);
+    send(&mut backend, &[ctrl('e')]);
+    assert_eq!(backend.state().cursor(), end);
+    assert_eq!(backend.state().secondary_cursors(), &[12 + end]);
+    send(
+        &mut backend,
+        &[plain(KeyCode::Right), plain(KeyCode::Left), ctrl('e')],
+    );
+    assert!(backend.state().cursor() > end);
+    assert_eq!(
+        backend.state().secondary_cursors(),
+        &[12 + backend.state().cursor()]
+    );
+}

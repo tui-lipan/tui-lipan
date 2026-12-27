@@ -241,6 +241,7 @@ Source: `src/widgets/text_area/mod.rs` (`TextArea`).
 | `on_editor_state_change` | `None` |
 | `on_scroll` | `None` |
 | `on_scroll_to` | `None` |
+| `on_gutter_click` | `None` |
 | `on_click` | `None` |
 | `on_context_menu` | `None` |
 | `on_key` | `None` |

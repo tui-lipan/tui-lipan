@@ -1,9 +1,11 @@
+use tui_lipan::core::event::{MouseButton, MouseKind};
 use tui_lipan::prelude::*;
 use tui_lipan::{TestBackend, TextAreaPreset, TextAreaSentinel, TextEditEvent, TextPosition};
 
 struct Source;
 
 enum Msg {
+    Gutter(usize),
     Edit(TextEditEvent),
     Change(TextAreaEvent),
     Sentinels(Vec<TextAreaSentinel>),
@@ -14,6 +16,7 @@ struct State {
     edits: Vec<TextEditEvent>,
     preset: TextAreaPreset,
     folds: Vec<std::ops::Range<usize>>,
+    gutter_line: Option<usize>,
     reject: bool,
     vim: bool,
     sentinels: Vec<TextAreaSentinel>,
@@ -32,6 +35,7 @@ impl Component for Source {
             edits: vec![],
             preset: TextAreaPreset::Code,
             folds: vec![],
+            gutter_line: None,
             reject: false,
             vim: false,
             sentinels: vec![],
@@ -46,6 +50,7 @@ impl Component for Source {
                 preset: ctx.state.preset,
                 folded_lines: ctx.state.folds.clone(),
                 tab_width: 2,
+                on_gutter_click: ctx.link().callback(Msg::Gutter),
                 line_comment: "//",
                 vim_motions: ctx.state.vim,
                 sentinels: ctx.state.sentinels.clone(),
@@ -58,7 +63,7 @@ impl Component for Source {
         ui! {
             VStack::new() => {
                 area,
-                Button::new("Save").key("save"),
+                Input::new("").border(false).key("search"),
             }
         }
     }
@@ -66,6 +71,7 @@ impl Component for Source {
     fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
         match msg {
             Msg::Sentinels(next) => ctx.state.sentinels = next,
+            Msg::Gutter(line) => ctx.state.gutter_line = Some(line),
             Msg::Edit(event) => ctx.state.edits.push(event),
             Msg::Change(_) if ctx.state.reject => {}
             Msg::Change(event) => event.apply_to(&mut ctx.state.editor),
@@ -113,7 +119,7 @@ fn reverse_selection_line_edits_are_atomic_and_preserve_the_excluded_line() {
     press(&mut app, KeyCode::Char('/'), KeyMods::CTRL);
     assert_eq!(app.state().editor.text(), "猫\nβ\nlast");
     press(&mut app, KeyCode::Tab, KeyMods::NONE);
-    assert_eq!(app.focused_key(), Some(&"save".into()));
+    assert_eq!(app.focused_key(), Some(&"search".into()));
 }
 
 #[test]
@@ -161,8 +167,6 @@ fn jumping_reveals_logical_lines_and_enter_follows_indentation() {
 
 #[test]
 fn folds_share_rows_with_navigation_clicks_and_source_selection() {
-    use tui_lipan::core::event::{MouseButton, MouseKind};
-
     for preset in [TextAreaPreset::Code, TextAreaPreset::Prose] {
         let mut app = TestBackend::new_with_viewport(
             Source,
@@ -258,7 +262,7 @@ fn bound_cursors_follow_unicode_edits_paste_and_history() {
     press(&mut app, KeyCode::Backspace, KeyMods::NONE);
     assert_eq!(app.state().editor.text(), "猫\nβ\nlast");
     press(&mut app, KeyCode::Right, KeyMods::NONE);
-    assert!(app.state().editor.secondary_cursors().is_empty());
+    assert_eq!(app.state().editor.secondary_cursors(), &[3, 11]);
 }
 
 #[test]
@@ -302,7 +306,7 @@ fn rejected_change_keeps_cursors_and_history_until_an_edit_is_accepted() {
     press(&mut app, KeyCode::Char('z'), KeyMods::CTRL);
     assert_eq!(app.state().editor.secondary_cursors(), &[4]);
     press(&mut app, KeyCode::Left, KeyMods::NONE);
-    assert!(app.state().editor.secondary_cursors().is_empty());
+    assert_eq!(app.state().editor.secondary_cursors(), &[3]);
     assert!(!app.capture_frame().plain_text().contains('β'));
 }
 
@@ -424,4 +428,250 @@ fn unwrapped_vim_motions_skip_folded_bodies_in_normal_and_visual_mode() {
     press(&mut app, KeyCode::Char('v'), KeyMods::NONE);
     press(&mut app, KeyCode::Char('j'), KeyMods::NONE);
     assert_eq!(app.state().editor.selected_text(), Some("head\nsecret\n"));
+}
+
+#[test]
+fn matching_words_move_select_and_replace_together_in_a_bound_area() {
+    let mut app = TestBackend::new(Source);
+    let editor = &mut app.state_mut().editor;
+    *editor = TextEditor::new("foo foo foo");
+    editor.set_cursor(4);
+    assert!(editor.select_next_occurrence());
+    assert_eq!(editor.selected_text(), Some("foo"));
+    assert!(editor.select_next_occurrence());
+    assert!(editor.select_next_occurrence()); // wraps
+    assert!(!editor.select_next_occurrence());
+    assert_eq!(editor.selection(), Some((0, 3)));
+    assert_eq!(editor.secondary_selections(), &[(4, 7), (8, 11)]);
+    app.render();
+    app.focus_key(&"code".into());
+    app.render();
+    let frame = app.capture_frame();
+    assert_eq!(frame.cell(3, 0).bg, frame.cell(7, 0).bg);
+    assert_ne!(frame.cell(7, 0).bg, frame.cell(10, 0).bg);
+    assert!(!frame.cell(10, 0).modifiers.reverse);
+    press(&mut app, KeyCode::Char('猫'), KeyMods::NONE);
+    assert_eq!(app.state().editor.text(), "猫 猫 猫");
+    press(&mut app, KeyCode::Char('z'), KeyMods::CTRL);
+    assert_eq!(
+        app.state().editor.secondary_selections(),
+        &[(4, 7), (8, 11)]
+    );
+    press(&mut app, KeyCode::Left, KeyMods::NONE);
+    assert_eq!(app.state().editor.secondary_cursors(), &[4, 8]);
+    press(&mut app, KeyCode::Right, KeyMods::SHIFT);
+    assert_eq!(app.state().editor.secondary_selections(), &[(4, 5), (8, 9)]);
+    app.send_paste("β").unwrap();
+    app.render();
+    assert_eq!(app.state().editor.text(), "βoo βoo βoo");
+}
+
+#[test]
+fn reversed_and_overlapping_unicode_ranges_merge_and_restore_together() {
+    let mut editor = TextEditor::new("β猫 two");
+    editor.set_cursor(0);
+    editor.set_anchor(Some(2));
+    editor.set_secondary_selections([(2, 1), (1, 5), (9, 6)]);
+    assert_eq!(editor.selection(), Some((0, 5)));
+    assert_eq!(editor.secondary_selections(), &[(6, 9)]);
+    assert!(editor.backspace());
+    assert_eq!(editor.text(), " ");
+    assert!(editor.undo());
+    assert_eq!(editor.cursor(), 0);
+    assert_eq!(editor.secondary_cursors(), &[6]);
+    assert!(editor.redo());
+    assert_eq!(editor.text(), " ");
+}
+
+#[test]
+fn nested_indentation_and_gutter_clicks_use_source_lines_after_folding() {
+    let mut app = TestBackend::new(Source);
+    let editor = TextEditor::new("one\n\tinner\n\n        body\n    more\n\ntwo\n  body\n");
+    let blocks = editor.indentation_folds(4);
+    assert_eq!(blocks, [0..5, 1..4, 6..8]);
+    app.state_mut().editor = editor;
+    app.state_mut().folds = blocks;
+    app.render();
+    app.focus_key(&"code".into());
+    app.render();
+    assert!(
+        app.capture_frame()
+            .plain_text()
+            .lines()
+            .nth(2)
+            .unwrap()
+            .contains("two")
+    );
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        app.send_mouse(MouseEvent {
+            x: 0,
+            y: 2,
+            kind,
+            mods: KeyMods::NONE,
+        })
+        .unwrap();
+        app.render();
+    }
+    assert_eq!(app.state().gutter_line, Some(6));
+    assert_eq!(app.state().editor.cursor(), 0);
+}
+
+#[test]
+fn shift_down_extends_multiple_ranges_using_the_visible_rows() {
+    let mut app = TestBackend::new(Source);
+    let editor = &mut app.state_mut().editor;
+    *editor = TextEditor::new("one\n  hidden\ntwo\nthree\nfour");
+    editor.set_cursor(0);
+    editor.set_secondary_cursors([17]);
+    app.state_mut().folds.push(0..2);
+    app.render();
+    app.focus_key(&"code".into());
+    app.render();
+    press(&mut app, KeyCode::Down, KeyMods::SHIFT);
+    assert_eq!(app.state().editor.selection(), Some((0, 13)));
+    assert_eq!(app.state().editor.secondary_selections(), &[(17, 23)]);
+    press(&mut app, KeyCode::Delete, KeyMods::NONE);
+    assert_eq!(app.state().editor.text(), "two\nfour");
+}
+
+#[test]
+fn copy_and_cut_join_the_selected_ranges_in_source_order() {
+    use std::{cell::RefCell, rc::Rc};
+    use tui_lipan::{ClipboardError, ClipboardProvider};
+    struct Copies(Rc<RefCell<Vec<String>>>);
+    impl ClipboardProvider for Copies {
+        fn read_clipboard_text(&mut self) -> std::result::Result<String, ClipboardError> {
+            Ok(String::new())
+        }
+        fn write_clipboard_text(&mut self, text: &str) -> std::result::Result<(), ClipboardError> {
+            self.0.borrow_mut().push(text.to_owned());
+            Ok(())
+        }
+    }
+    let copied = Rc::new(RefCell::new(Vec::new()));
+    let config = App::new()
+        .clipboard_provider(Copies(copied.clone()))
+        .clipboard_config(ClipboardConfig {
+            enable_osc52: false,
+            ..ClipboardConfig::default()
+        });
+    let mut app = TestBackend::new_with_app(config, Source, ());
+    let editor = &mut app.state_mut().editor;
+    *editor = TextEditor::new("one β three");
+    editor.set_cursor(6);
+    editor.set_anchor(Some(4));
+    editor.set_secondary_selections([(3, 0), (7, 12)]);
+    app.render();
+    app.focus_key(&"code".into());
+    app.render();
+    press(&mut app, KeyCode::Char('c'), KeyMods::CTRL);
+    press(&mut app, KeyCode::Char('x'), KeyMods::CTRL);
+    assert_eq!(
+        copied.borrow().as_slice(),
+        ["one\nβ\nthree", "one\nβ\nthree"]
+    );
+    assert_eq!(app.state().editor.text(), "  ");
+    press(&mut app, KeyCode::Char('z'), KeyMods::CTRL);
+    assert_eq!(
+        app.state().editor.secondary_selections(),
+        &[(0, 3), (7, 12)]
+    );
+}
+
+#[test]
+fn rejecting_a_move_at_the_primary_boundary_keeps_the_secondary_cursor() {
+    let mut app = TestBackend::new(Source);
+    let editor = &mut app.state_mut().editor;
+    *editor = TextEditor::new("one two");
+    editor.set_cursor(0);
+    editor.set_secondary_cursors([4]);
+    app.state_mut().reject = true;
+    app.render();
+    app.focus_key(&"code".into());
+    app.render();
+    press(&mut app, KeyCode::Left, KeyMods::NONE);
+    app.state_mut().reject = false;
+    press(&mut app, KeyCode::Char('!'), KeyMods::NONE);
+    assert_eq!(app.state().editor.text(), "!one !two");
+}
+
+fn secondary_only_selection(config: App) -> TestBackend<Source> {
+    let mut app = TestBackend::new_with_app(config, Source, ());
+    let editor = &mut app.state_mut().editor;
+    *editor = TextEditor::new("one\nfoo");
+    editor.set_cursor(3);
+    editor.set_secondary_cursors([4]);
+    app.render();
+    app.focus_key(&"code".into());
+    app.render();
+    press(&mut app, KeyCode::End, KeyMods::SHIFT);
+    assert_eq!(app.state().editor.selection(), None);
+    assert_eq!(app.state().editor.secondary_selections(), &[(4, 7)]);
+    app
+}
+
+#[test]
+fn word_and_line_deletion_use_the_primary_and_undo_restores_the_extra_selection() {
+    let mut app = secondary_only_selection(App::new());
+    press(&mut app, KeyCode::Backspace, KeyMods::CTRL);
+    assert_eq!(app.state().editor.text(), "\nfoo");
+    press(&mut app, KeyCode::Char('z'), KeyMods::CTRL);
+    let editor = &mut app.state_mut().editor;
+    assert_eq!(editor.text(), "one\nfoo");
+    assert_eq!(editor.secondary_selections(), &[(4, 7)]);
+    assert!(editor.delete_line());
+    assert_eq!(editor.text(), "foo");
+    assert!(editor.undo());
+    assert_eq!(editor.secondary_selections(), &[(4, 7)]);
+}
+
+#[test]
+fn clicking_into_an_empty_input_retires_secondary_only_cut_targets() {
+    let mut app = secondary_only_selection(App::new());
+    let input = app.rect_of_key(&"search".into()).unwrap();
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        app.send_mouse(MouseEvent {
+            x: input.x as u16,
+            y: input.y as u16,
+            kind,
+            mods: KeyMods::NONE,
+        })
+        .unwrap();
+        app.render();
+    }
+    assert_eq!(app.focused_key(), Some(&"search".into()));
+    assert!(app.state().editor.secondary_selections().is_empty());
+    press(&mut app, KeyCode::Char('x'), KeyMods::CTRL);
+    assert_eq!(app.state().editor.text(), "one\nfoo");
+}
+
+#[test]
+fn copy_feedback_clears_only_the_secondary_selection_it_copied() {
+    use std::time::Duration;
+    let config = App::new().clipboard_config(ClipboardConfig {
+        enable_osc52: false,
+        copy_feedback: tui_lipan::CopyFeedback::default()
+            .duration(Duration::from_millis(100))
+            .clear_selection(true),
+        ..ClipboardConfig::default()
+    });
+    let mut app = secondary_only_selection(config);
+    press(&mut app, KeyCode::Char('c'), KeyMods::CTRL);
+    // The animation ticker snapshots the copied ranges on the first frame.
+    app.advance_frame(Duration::from_millis(16));
+    app.state_mut().editor.set_secondary_selections([(4, 5)]);
+    app.render();
+    app.advance(Duration::from_millis(200));
+    app.render();
+    assert_eq!(app.state().editor.secondary_selections(), &[(4, 5)]);
+    press(&mut app, KeyCode::Char('c'), KeyMods::CTRL);
+    app.advance(Duration::from_millis(200));
+    app.render();
+    assert!(app.state().editor.secondary_selections().is_empty());
 }

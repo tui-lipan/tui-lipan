@@ -3,6 +3,50 @@ use crate::text::edit::{TextEdit, TextEditKind};
 use crate::{LineIndex, TextPosition};
 
 impl TextEditor {
+    /// Discover foldable indentation blocks in logical line order.
+    ///
+    /// Each half-open range starts with the header and ends after the last
+    /// indented, nonblank line. Nested headers get their own ranges. Tabs
+    /// advance to the next tab stop, with a minimum tab width of one.
+    pub fn indentation_folds(&self, tab_width: u8) -> Vec<std::ops::Range<usize>> {
+        let tab = usize::from(tab_width.max(1));
+        let mut blocks: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut open: Vec<(usize, usize)> = Vec::new();
+        let mut previous = None;
+        for (row, line) in self.text().lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut indent = 0;
+            for byte in line.bytes() {
+                match byte {
+                    b' ' => indent += 1,
+                    b'\t' => indent += tab - indent % tab,
+                    _ => break,
+                }
+            }
+            if let Some((header, level)) = previous {
+                while let Some(&(depth, index)) = open.last()
+                    && depth >= indent
+                {
+                    blocks[index].end = header + 1;
+                    open.pop();
+                }
+                if indent > level {
+                    open.push((level, blocks.len()));
+                    blocks.push(header..row + 1);
+                }
+            }
+            previous = Some((row, indent));
+        }
+        if let Some((last, _)) = previous {
+            for (_, index) in open {
+                blocks[index].end = last + 1;
+            }
+        }
+        blocks
+    }
+
     /// Move to a zero-based logical line and Unicode scalar column, clearing selection.
     /// Both coordinates clamp to the text. This does not add an undo step.
     pub fn go_to_position(&mut self, position: TextPosition) -> bool {

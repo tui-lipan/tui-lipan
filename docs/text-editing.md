@@ -508,6 +508,17 @@ A cursor inside a body temporarily reveals that block. Up and Down follow
 visible rows. Line numbers, byte offsets and selections refer to the full
 source, so editing a selection across a fold also changes hidden text.
 
+`TextEditor::indentation_folds(tab_width)` discovers nested blocks in source
+order. A deeper indentation starts a block on the previous nonblank line.
+Blank lines inside the body are included. Trailing blanks and closing
+delimiters aligned with the header stay outside the fold. Use the same
+tab width as `TextArea::tab_display_width`.
+
+The [code editor example](../examples/code_editor.rs) lists foldable headers
+using `TextAreaGutter::signs` and passes only collapsed blocks to `folded_lines`.
+`TextArea::on_gutter_click` receives the zero-based source line. The example
+toggles that header on a click and the innermost enclosing block on F2.
+
 Use `TextEditor::set_secondary_cursors` to replace the extra byte offsets.
 They clamp to UTF-8 boundaries and exclude duplicates and the primary cursor.
 Adding them clears the primary selection. Focused editable areas show extra
@@ -520,8 +531,26 @@ at each insertion point. Each operation creates one undo step. Undo and redo
 restore all participating cursors. Coincident points merge after deletion.
 `on_edit` reports a single range replacement spanning the affected text.
 Newline indentation and tab expansion use the primary cursor's settings and
-column. Navigation, selecting text, or `clear_secondary_cursors()` returns
-to one cursor. Word and line commands operate on the primary cursor.
+column. Word deletion and line editing commands target the primary cursor.
+When they change text, they dismiss extra cursors. Undo restores those
+cursors and their selections.
+
+Use `set_secondary_selections` with `(anchor, cursor)` byte pairs to add
+ranges in either direction. Overlaps merge. Read `secondary_selections()`
+for sorted half-open `(start, end)` pairs in the same order as
+`secondary_cursors()`. A plain caret has equal endpoints. A replacement
+edits all ranges in one undo step. Undo restores the original selections.
+
+`select_next_occurrence()` starts by selecting the word at the primary
+cursor. With a selection, each call adds the next literal match as the
+new primary selection, wrapping once. It returns false when no more
+matches are available. Try F4 in `cargo run --example code_editor`.
+
+**Migration from 0.62**. Arrows, word movement, Home and End now move all
+active cursors. Shift extends each selection. To return to a single cursor
+before moving, call `clear_secondary_cursors()` explicitly. The example
+binds Esc to clear both the extra cursors and the primary selection.
+Direct cursor placement and Select All still return to one cursor.
 
 ## TextArea Tab Behavior
 

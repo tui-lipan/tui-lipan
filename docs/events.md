@@ -826,7 +826,13 @@ Use `TextArea::bound(&TextEditor)` (recommended) or `TextArea::new("").bind(&Tex
 `TextAreaEvent::apply_to(&mut TextEditor)` to keep value, cursor, and selection in sync across
 rerenders. `bound` is a shorthand that creates and binds in one call.
 `cursor` and `anchor` are byte offsets; use `LineIndex` when a callback needs
-line/column coordinates for the same text snapshot.
+line/column coordinates for the same text snapshot. These fields describe
+the primary cursor. After applying a bound event, read `secondary_cursors()`
+and `secondary_selections()` on the editor for the other ranges.
+
+`TextArea::on_gutter_click` receives the zero-based logical line as a
+`usize`, even when folding or wrapping changes the visible row. Handling
+a gutter press leaves cursor placement to the app.
 
 ### `TextAreaVimMode`
 

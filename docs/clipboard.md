@@ -21,7 +21,9 @@ When the `clipboard` feature is disabled, all clipboard operations silently retu
 
 TextArea selection uses source byte offsets. Copy omits inline hints and
 end-of-line diagnostics. Selecting across [folded lines](text-editing.md#folding-and-multiple-cursors)
-copies their source, including hidden lines. Default text paste inserts the
+copies their source, including hidden lines. Copy and cut join nonempty
+selections in document order with a newline between ranges. Cut removes
+the selected ranges in one undo step. Default text paste inserts the
 same text at all active cursors. Sentinel placeholders follow the configured clipboard
 transform. Pasting multi-line text preserves its indentation even when
 [automatic indentation](text-editing.md#textarea-tab-behavior) is enabled.

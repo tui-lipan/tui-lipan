@@ -118,6 +118,7 @@ pub struct TextAreaNode {
     pub on_editor_state_change: Option<Callback<TextAreaStateChangeEvent>>,
     pub on_scroll: Option<Callback<ScrollEvent>>,
     pub on_scroll_to: Option<Callback<usize>>,
+    pub on_gutter_click: Option<Callback<usize>>,
     pub on_click: Option<Callback<MouseEvent>>,
     pub on_context_menu: Option<Callback<crate::core::event::MouseEvent>>,
     pub on_key: Option<KeyHandler>,
@@ -191,6 +192,16 @@ pub struct TextAreaNode {
 }
 
 impl TextAreaNode {
+    pub(crate) fn has_selection(&self) -> bool {
+        self.anchor.is_some_and(|anchor| anchor != self.cursor)
+            || self.bound_history.as_ref().is_some_and(|history| {
+                history
+                    .secondary_selections()
+                    .iter()
+                    .any(|(start, end)| start != end)
+            })
+    }
+
     #[cfg(feature = "diff-view")]
     fn diff_context_menu_source_at(&self, press: SecondaryPress) -> Option<usize> {
         let config = self.diff_line_click.as_ref()?;
@@ -344,6 +355,25 @@ impl TextAreaNode {
             w: self.geometry.content_width.min(u16::MAX as usize) as u16,
             h: (editor_h as usize).min(u16::MAX as usize) as u16,
         }
+    }
+
+    pub(crate) fn gutter_line_at(&self, rect: Rect, x: i16, y: i16) -> Option<usize> {
+        let inner = rect.inner(self.border, self.padding);
+        let content = self.content_rect(rect);
+        let gutter = Rect {
+            x: inner.x,
+            y: inner.y,
+            w: inner.w.min(self.geometry.gutter_width as u16),
+            h: content.h,
+        };
+        if self.disabled || !gutter.contains(x, y) {
+            return None;
+        }
+        let row = self
+            .scroll_offset
+            .saturating_add(y.saturating_sub(inner.y) as usize);
+        let line = self.visual_cache.latest_lines()?.get(row)?;
+        (!line.is_wrap_padding()).then_some(line.line_num.saturating_sub(1))
     }
 
     pub(crate) fn metrics(&self, rect: Rect) -> TextAreaMetrics {
@@ -562,6 +592,7 @@ impl WidgetNode for TextAreaNode {
     fn has_on_click(&self) -> bool {
         !self.disabled
             && (self.on_click.is_some()
+                || self.on_gutter_click.is_some()
                 || self.has_diff_context_separator_click()
                 || self.has_diff_line_click()
                 || self.on_sentinel_click.is_some()
@@ -723,6 +754,7 @@ impl TextAreaNode {
             on_editor_state_change: value.on_editor_state_change,
             on_scroll: value.on_scroll,
             on_scroll_to: value.on_scroll_to,
+            on_gutter_click: value.on_gutter_click,
             on_click: value.on_click,
             on_context_menu: value.on_context_menu,
             on_key: value.on_key,
