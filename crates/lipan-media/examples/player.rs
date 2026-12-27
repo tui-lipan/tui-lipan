@@ -50,11 +50,13 @@ struct Display {
 struct State {
     actions: Option<Sender<Action>>,
     display: Option<Display>,
+    scrub: Option<Duration>,
     cells: bool,
 }
 
 enum Message {
     Frame(std::result::Result<Display, MediaError>),
+    Scrub(Duration),
     Seek(Duration),
 }
 
@@ -262,11 +264,16 @@ impl Component for Player {
                 }
                 Update::render()
             }
+            Message::Scrub(target) => {
+                ctx.state.scrub = Some(target);
+                Update::render()
+            }
             Message::Seek(target) => {
+                ctx.state.scrub = None;
                 if let Some(tx) = &ctx.state.actions {
                     let _ = tx.send(Action::Seek(target));
                 }
-                Update::none()
+                Update::render()
             }
         }
     }
@@ -297,6 +304,7 @@ impl Component for Player {
             KeyCode::Char('m') => Action::Mute,
             _ => return KeyUpdate::unhandled(Update::none()),
         };
+        ctx.state.scrub = None;
         if let Some(tx) = &ctx.state.actions {
             let _ = tx.send(action);
         }
@@ -315,6 +323,11 @@ impl Component for Player {
             1
         };
         let chrome_rows = timeline_rows + if compact { 4 } else { 3 };
+        let shown_position = ctx.state.scrub.unwrap_or(display.position);
+        let status = match ctx.state.scrub {
+            Some(target) => format!("{}  → {}", display.status, precise(target)),
+            None => display.status.clone(),
+        };
         let mut body = VStack::new()
             .child(
                 VideoView::new(display.frame.as_ref())
@@ -324,15 +337,16 @@ impl Component for Player {
                     .automation_id("picture"),
             )
             .child(
-                TimelineView::new(display.position, display.duration)
+                TimelineView::new(shown_position, display.duration)
                     .waveform(display.waveform.as_ref())
                     .loop_region(display.loop_region.clone())
                     .size(area.w, timeline_rows)
                     .label("Playback timeline")
+                    .on_scrub(ctx.link().callback(Message::Scrub))
                     .on_seek(ctx.link().callback(Message::Seek))
                     .automation_id("timeline"),
             )
-            .child(Text::new(display.status.clone()));
+            .child(Text::new(status));
         if compact {
             body = body
                 .child(Text::new("Space play/pause • Click/drag or ←/→ seek"))

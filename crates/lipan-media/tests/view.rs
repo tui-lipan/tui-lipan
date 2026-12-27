@@ -30,10 +30,12 @@ impl Component for Picture {
 enum TimelineMsg {
     Seek(Duration),
     Scrub(Duration),
+    SetRegion(Option<Range<Duration>>),
 }
 
 struct TimelineHarness {
     position: Duration,
+    scrub: Option<Duration>,
     duration: Duration,
     waveform: Option<Waveform>,
     region: Option<Range<Duration>>,
@@ -42,13 +44,14 @@ struct TimelineHarness {
     separate_scrub: bool,
     seeks: Vec<Duration>,
     scrubs: Vec<Duration>,
-    keys: Vec<char>,
+    keys: Vec<KeyCode>,
 }
 
 impl TimelineHarness {
     fn new(duration: Duration) -> Self {
         Self {
             position: Duration::ZERO,
+            scrub: None,
             duration,
             waveform: None,
             region: None,
@@ -72,27 +75,32 @@ impl Component for TimelineHarness {
     fn update(&mut self, msg: TimelineMsg, _: &mut Context<Self>) -> Update {
         match msg {
             TimelineMsg::Seek(pos) => {
+                self.scrub = None;
                 self.position = pos;
                 self.seeks.push(pos);
             }
             TimelineMsg::Scrub(pos) => {
-                self.position = pos;
+                self.scrub = Some(pos);
                 self.scrubs.push(pos);
+            }
+            TimelineMsg::SetRegion(region) => {
+                self.region = region;
             }
         }
         Update::render()
     }
 
     fn on_key(&mut self, key: KeyEvent, _: &mut Context<Self>) -> KeyUpdate {
-        if let KeyCode::Char(ch) = key.code {
-            self.keys.push(ch);
-            return KeyUpdate::handled(Update::none());
+        if key.code == KeyCode::Tab {
+            return KeyUpdate::unhandled(Update::none());
         }
-        KeyUpdate::unhandled(Update::none())
+        self.keys.push(key.code);
+        KeyUpdate::handled(Update::none())
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
-        let mut timeline = TimelineView::new(self.position, self.duration)
+        let shown = self.scrub.unwrap_or(self.position);
+        let mut timeline = TimelineView::new(shown, self.duration)
             .waveform(self.waveform.as_ref())
             .loop_region(self.region.clone())
             .size(self.width, self.height)
@@ -272,7 +280,9 @@ fn timeline_view_seeks_on_click_scrubs_on_drag_and_steps_with_keys() {
     assert_eq!(ui.component().seeks, vec![Duration::from_secs(5)]);
     assert!(ui.component().scrubs.is_empty());
 
-    // 2. Drag from column 5 -> 7 -> 9 -> release emits live scrubs then commits final seek.
+    // 2. Drag from column 5 -> 7 -> 9 previews via on_scrub only (zero seeks mid-drag),
+    //    then commits once on release via on_seek.
+    let seeks_before_drag = ui.component().seeks.len();
     ui.send_mouse(MouseEvent {
         x: 5,
         y: 0,
@@ -287,6 +297,11 @@ fn timeline_view_seeks_on_click_scrubs_on_drag_and_steps_with_keys() {
         mods: KeyMods::NONE,
     })
     .unwrap();
+    ui.render();
+    assert_eq!(ui.component().seeks.len(), seeks_before_drag);
+    assert_eq!(ui.component().scrub, Some(Duration::from_secs(7)));
+    assert_eq!(ui.capture_frame().cell(7, 0).symbol, "┃");
+
     ui.send_mouse(MouseEvent {
         x: 9,
         y: 0,
@@ -294,6 +309,11 @@ fn timeline_view_seeks_on_click_scrubs_on_drag_and_steps_with_keys() {
         mods: KeyMods::NONE,
     })
     .unwrap();
+    ui.render();
+    assert_eq!(ui.component().seeks.len(), seeks_before_drag);
+    assert_eq!(ui.component().scrub, Some(Duration::from_secs(9)));
+    assert_eq!(ui.capture_frame().cell(9, 0).symbol, "┃");
+
     ui.send_mouse(MouseEvent {
         x: 9,
         y: 0,
@@ -308,7 +328,9 @@ fn timeline_view_seeks_on_click_scrubs_on_drag_and_steps_with_keys() {
         "scrubs={:?}",
         ui.component().scrubs
     );
+    assert_eq!(ui.component().seeks.len(), seeks_before_drag + 1);
     assert_eq!(ui.component().seeks.last(), Some(&Duration::from_secs(9)));
+    assert_eq!(ui.component().scrub, None);
 
     // 3. Focused keyboard stepping (Right clamps at 10s, Shift+Left steps 500ms, Home -> 0s).
     ui.send_key(KeyEvent::new(KeyCode::Right, KeyMods::NONE))
@@ -334,7 +356,7 @@ fn timeline_view_seeks_on_click_scrubs_on_drag_and_steps_with_keys() {
     // Unrelated keys (like Space) pass through to the parent component.
     ui.send_key(KeyEvent::new(KeyCode::Char(' '), KeyMods::NONE))
         .unwrap();
-    assert_eq!(ui.component().keys, vec![' ']);
+    assert_eq!(ui.component().keys, vec![KeyCode::Char(' ')]);
 
     // 4. Without a separate on_scrub callback, dragging falls back to on_seek.
     let mut seek_only = TimelineHarness::new(Duration::from_secs(10));
@@ -371,6 +393,66 @@ fn timeline_view_seeks_on_click_scrubs_on_drag_and_steps_with_keys() {
     })
     .unwrap();
     assert!(ui.component().seeks.contains(&Duration::from_secs(4)));
+}
+
+#[test]
+fn timeline_view_focus_and_home_respect_loop_region() {
+    let mut harness = TimelineHarness::new(Duration::from_secs(10));
+    harness.position = Duration::from_secs(6);
+    harness.region = Some(Duration::from_secs(3)..Duration::from_secs(7));
+    let mut ui = TestBackend::new_with_viewport(
+        harness,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 11,
+            h: 1,
+        },
+    );
+    ui.render();
+
+    // Unfocused: Home bubbles to the parent component rather than seeking the timeline.
+    ui.send_key(KeyEvent::new(KeyCode::Home, KeyMods::NONE))
+        .unwrap();
+    ui.render();
+    assert!(ui.component().seeks.is_empty());
+    assert_eq!(ui.component().keys, vec![KeyCode::Home]);
+
+    // Focus via Tab, then Home seeks to the active A-B loop start (3s), not 0s,
+    // without bubbling to the parent component.
+    ui.send_key(KeyEvent::new(KeyCode::Tab, KeyMods::NONE))
+        .unwrap();
+    ui.send_key(KeyEvent::new(KeyCode::Home, KeyMods::NONE))
+        .unwrap();
+    ui.render();
+    assert_eq!(ui.component().position, Duration::from_secs(3));
+    assert_eq!(ui.component().seeks, vec![Duration::from_secs(3)]);
+    assert_eq!(ui.component().keys, vec![KeyCode::Home]);
+
+    // Clearing the loop region makes Home seek to 0s.
+    ui.dispatch(TimelineMsg::SetRegion(None)).unwrap();
+    ui.render();
+    ui.send_key(KeyEvent::new(KeyCode::Home, KeyMods::NONE))
+        .unwrap();
+    ui.render();
+    assert_eq!(ui.component().position, Duration::ZERO);
+    assert_eq!(
+        ui.component().seeks,
+        vec![Duration::from_secs(3), Duration::ZERO]
+    );
+
+    // A degenerate (empty/reversed) region falls back to 0s.
+    ui.dispatch(TimelineMsg::Seek(Duration::from_secs(5)))
+        .unwrap();
+    ui.dispatch(TimelineMsg::SetRegion(Some(
+        Duration::from_secs(4)..Duration::from_secs(4),
+    )))
+    .unwrap();
+    ui.render();
+    ui.send_key(KeyEvent::new(KeyCode::Home, KeyMods::NONE))
+        .unwrap();
+    ui.render();
+    assert_eq!(ui.component().position, Duration::ZERO);
 }
 
 #[test]

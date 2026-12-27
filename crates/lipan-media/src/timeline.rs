@@ -320,6 +320,11 @@ impl From<TimelineView> for Element {
             let step = view.step;
             let fine_step = view.fine_step;
             let coarse_step = step.saturating_mul(4);
+            let home = view
+                .loop_region
+                .as_ref()
+                .filter(|r| r.end > r.start)
+                .map_or(Duration::ZERO, |r| r.start.min(duration));
             key_target = key_target.on_key(KeyHandler::new(move |key| {
                 let delta = if key.mods.shift { fine_step } else { step };
                 let next = match key.code {
@@ -327,7 +332,7 @@ impl From<TimelineView> for Element {
                     KeyCode::Right => position.saturating_add(delta).min(duration),
                     KeyCode::PageDown => position.saturating_sub(coarse_step),
                     KeyCode::PageUp => position.saturating_add(coarse_step).min(duration),
-                    KeyCode::Home => Duration::ZERO,
+                    KeyCode::Home => home,
                     KeyCode::End => duration,
                     _ => return false,
                 };

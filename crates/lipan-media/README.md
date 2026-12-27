@@ -103,8 +103,9 @@ a playhead indicator and optional A–B loop highlight:
   `on_seek` directly.
 - While focused, `Left`/`Right` step by `step` (default 5 s), `Shift+Left`/
   `Shift+Right` step by `fine_step` (default 1 s), `PageUp`/`PageDown` step by
-  `4 × step`, and `Home`/`End` jump to the boundaries. Other keys bubble up so
-  app transport shortcuts keep working.
+  `4 × step`, `Home` jumps to the start (or the active A–B loop start), and
+  `End` jumps to the end. Other keys bubble up so app transport shortcuts keep
+  working.
 - Exposes `SemanticRole::Slider` and the authored `.label(...)` to automation
   and assistive technology on both native and wasm hosts.
 
@@ -190,13 +191,11 @@ corrects both startup latency and long-term clock drift:
 - **Observability**: `MediaPlayer::audio_sync()` returns `Some(AudioSync)` once
   the sink reports a playhead, exposing `playhead()`, `offset_ms()`, and
   `drift_ms()`.
-- **Documented precision**: steady-state synchronization on the SDL audio
-  output clock is typically **±15–35 ms** (under one 24 fps video frame of
-  41.7 ms), bounded by `ffplay`'s 10 ms printed status resolution and ~30 ms
-  reporting cadence. Downstream latency that SDL itself cannot observe (such as
-  Bluetooth codecs or external DAC buffers) is outside this measurement, and
-  process restarts at seeks, mix changes, speed changes or unbuffered loops
-  still incur a short audible gap.
+- **Precision** depends on the interval between status updates and the
+  resolution of the reported clock. The 15 ms deadband is a correction
+  threshold. Physical output latency can be higher, particularly with
+  Bluetooth codecs or external DAC buffers. Process restarts at seeks, mix
+  changes, speed changes or unbuffered loops can introduce a short gap.
 
 On wasm, supply frames and waveforms from the host and handle transport and
 audio there.
