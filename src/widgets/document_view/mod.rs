@@ -503,10 +503,17 @@ pub(crate) enum DocumentStyleSource {
 }
 
 impl DocumentStyleSource {
+    fn shared_default_styles() -> Rc<DocumentStyles> {
+        thread_local! {
+            static DEFAULT_STYLES: Rc<DocumentStyles> = Rc::new(DocumentStyles::default());
+        }
+        DEFAULT_STYLES.with(Rc::clone)
+    }
+
     /// The styles used for formatting and rendering.
     pub(crate) fn into_styles(self) -> Rc<DocumentStyles> {
         match self {
-            Self::Theme => Rc::default(),
+            Self::Theme => Self::shared_default_styles(),
             Self::Overrides(styles) | Self::Exact(styles) | Self::Resolved(styles) => styles,
         }
     }
@@ -551,6 +558,15 @@ impl DocumentView {
         self.layout_content_fingerprint.set(None);
         self.value = value.into();
         self
+    }
+
+    pub(crate) fn cached_layout_content_fingerprint(&self) -> Option<u64> {
+        let ptr = self.value.as_ptr() as usize;
+        let len = self.value.len();
+        self.layout_content_fingerprint
+            .get()
+            .filter(|&(_, cached_ptr, cached_len)| cached_ptr == ptr && cached_len == len)
+            .map(|(fp, _, _)| fp)
     }
 
     pub(crate) fn layout_content_fingerprint(&self) -> u64 {
@@ -1121,13 +1137,28 @@ impl DocumentView {
         self
     }
 
+    #[cfg(feature = "markdown")]
+    fn shared_default_markdown_formatter() -> Rc<dyn ContentFormatter> {
+        thread_local! {
+            static DEFAULT_MARKDOWN: Rc<dyn ContentFormatter> =
+                Rc::new(MarkdownFormatter::default());
+        }
+        DEFAULT_MARKDOWN.with(Rc::clone)
+    }
+
+    #[cfg(feature = "markdown")]
+    fn shared_markdown_content_type() -> Arc<str> {
+        static MARKDOWN_CT: std::sync::OnceLock<Arc<str>> = std::sync::OnceLock::new();
+        Arc::clone(MARKDOWN_CT.get_or_init(|| Arc::from("markdown")))
+    }
+
     /// Use Markdown with default styles. An explicit code strategy wins,
     /// followed by Syntect when enabled, then LipanSyntax.
     #[cfg(feature = "markdown")]
-    pub fn markdown(self) -> Self {
-        self.formatter(MarkdownFormatter::default())
-            .content_type("markdown")
-            .with_default_code_strategy()
+    pub fn markdown(mut self) -> Self {
+        self.formatter = Some(Self::shared_default_markdown_formatter());
+        self.content_type = Some(Self::shared_markdown_content_type());
+        self.with_default_code_strategy()
     }
 
     /// Convenience: set markdown formatting with a specific [`MarkdownSpacing`] policy.
@@ -1139,14 +1170,26 @@ impl DocumentView {
     #[cfg(feature = "markdown")]
     pub fn markdown_spacing(mut self, spacing: MarkdownSpacing) -> Self {
         let updated_existing = if let Some(formatter_rc) = self.formatter.as_mut() {
-            if Rc::get_mut(formatter_rc).is_none() {
-                *formatter_rc = Rc::from(formatter_rc.clone_box());
-            }
-            if let Some(formatter) = Rc::get_mut(formatter_rc)
-                && let Some(md) = formatter.as_any_mut().downcast_mut::<MarkdownFormatter>()
+            if let Some(md) = formatter_rc
+                .as_ref()
+                .as_any()
+                .downcast_ref::<MarkdownFormatter>()
             {
-                md.spacing = spacing;
-                true
+                if md.spacing == spacing {
+                    true
+                } else {
+                    if Rc::get_mut(formatter_rc).is_none() {
+                        *formatter_rc = Rc::from(formatter_rc.clone_box());
+                    }
+                    if let Some(formatter) = Rc::get_mut(formatter_rc)
+                        && let Some(md) = formatter.as_any_mut().downcast_mut::<MarkdownFormatter>()
+                    {
+                        md.spacing = spacing;
+                        true
+                    } else {
+                        false
+                    }
+                }
             } else {
                 false
             }
@@ -1155,10 +1198,13 @@ impl DocumentView {
         };
 
         if !updated_existing {
-            self = self
-                .formatter(MarkdownFormatter::default().spacing(spacing))
-                .content_type("markdown")
-                .with_default_code_strategy();
+            if spacing == MarkdownSpacing::BALANCED {
+                self.formatter = Some(Self::shared_default_markdown_formatter());
+            } else {
+                self = self.formatter(MarkdownFormatter::default().spacing(spacing));
+            }
+            self.content_type = Some(Self::shared_markdown_content_type());
+            self = self.with_default_code_strategy();
         }
 
         self

@@ -1008,7 +1008,7 @@ mod shared;
 pub(crate) use node::TableNode;
 pub(crate) use shared::{
     TableBorderLineKind, distribute_extra_width, shrink_widths_to_fit, table_border_glyphs,
-    table_border_line, table_fixed_chars, table_render_width,
+    table_border_line, table_fixed_chars, table_render_width, write_table_border_line,
 };
 
 #[cfg(test)]

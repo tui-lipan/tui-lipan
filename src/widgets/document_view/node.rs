@@ -857,7 +857,7 @@ impl DocumentViewNode {
     pub(crate) fn line_number_count(&self) -> usize {
         match self.line_number_mode {
             DocumentLineNumberMode::Visual => self.total_visual_lines.max(1),
-            DocumentLineNumberMode::Source => self.value.split('\n').count().max(1),
+            DocumentLineNumberMode::Source => crate::text::line_index::count_lines(&self.value),
         }
     }
 
@@ -1101,7 +1101,17 @@ pub(crate) fn flatten_blocks(
     inner_w: u16,
     ctx: DocumentFlattenCtx<'_>,
 ) -> (Vec<DocumentVisualLine>, u16) {
-    let mut lines = Vec::new();
+    let estimated_lines: usize = doc
+        .blocks
+        .iter()
+        .map(|block| match block {
+            super::FormattedBlock::Lines(lines) => lines.len(),
+            super::FormattedBlock::Table(t) => t.rows.len().saturating_add(4),
+            super::FormattedBlock::List(l) => l.items.len(),
+            _ => 1,
+        })
+        .sum();
+    let mut lines = Vec::with_capacity(estimated_lines);
     let mut max_w: u16 = 0;
     let mut next_table_id = 0usize;
 
@@ -2226,15 +2236,77 @@ pub(crate) fn span_width(spans: &[Span]) -> u16 {
         .map(|s| unicode_width::UnicodeWidthStr::width(s.content.as_ref()) as u16)
         .sum()
 }
+fn shared_empty_arc_str() -> Arc<str> {
+    static EMPTY: std::sync::OnceLock<Arc<str>> = std::sync::OnceLock::new();
+    Arc::clone(EMPTY.get_or_init(|| Arc::from("")))
+}
+
 fn shared_span_text(spans: &[Span]) -> Arc<str> {
     match spans {
+        [] => shared_empty_arc_str(),
         [span] => Arc::clone(&span.content),
         _ => Arc::from(spans_plain_text(spans)),
     }
 }
 
 fn spans_plain_text(spans: &[Span]) -> String {
-    spans.iter().map(|s| s.content.as_ref()).collect()
+    let total: usize = spans.iter().map(|s| s.content.len()).sum();
+    let mut out = String::with_capacity(total);
+    for s in spans {
+        out.push_str(s.content.as_ref());
+    }
+    out
+}
+
+fn extract_wrap_gap(
+    spans: &[Span],
+    start: crate::utils::text::SpanCursor,
+    end: crate::utils::text::SpanCursor,
+) -> Option<Arc<str>> {
+    if (start.span_idx, start.byte_idx) >= (end.span_idx, end.byte_idx) {
+        return None;
+    }
+    static SINGLE_SPACE: std::sync::OnceLock<Arc<str>> = std::sync::OnceLock::new();
+    if start.span_idx == end.span_idx {
+        let slice = spans
+            .get(start.span_idx)?
+            .content
+            .get(start.byte_idx..end.byte_idx)?;
+        if slice.is_empty() {
+            return None;
+        }
+        if slice == " " {
+            return Some(Arc::clone(SINGLE_SPACE.get_or_init(|| Arc::from(" "))));
+        }
+        return Some(Arc::from(slice));
+    }
+    let mut text = String::new();
+    for (idx, span) in spans.iter().enumerate().skip(start.span_idx) {
+        if idx > end.span_idx {
+            break;
+        }
+        let s = span.content.as_ref();
+        let a = if idx == start.span_idx {
+            start.byte_idx.min(s.len())
+        } else {
+            0
+        };
+        let b = if idx == end.span_idx {
+            end.byte_idx.min(s.len())
+        } else {
+            s.len()
+        };
+        if a < b {
+            text.push_str(&s[a..b]);
+        }
+    }
+    if text.is_empty() {
+        return None;
+    }
+    if text == " " {
+        return Some(Arc::clone(SINGLE_SPACE.get_or_init(|| Arc::from(" "))));
+    }
+    Some(Arc::from(text))
 }
 
 /// One wrapped row: its spans, its link ranges, and the source whitespace
@@ -2248,6 +2320,22 @@ fn wrap_spans_with_links(
     first_budget: u16,
     cont_budget: u16,
 ) -> Vec<WrappedRow> {
+    let ranges = crate::utils::text::wrap_span_ranges_for_budgets(spans, first_budget, cont_budget);
+    let mut prev_end = None;
+
+    if links.is_empty() {
+        return ranges
+            .into_iter()
+            .map(|range| {
+                let line = crate::utils::text::collect_span_range(spans, range.start, range.end);
+                let wrap_gap = prev_end
+                    .replace(range.end)
+                    .and_then(|prev| extract_wrap_gap(spans, prev, range.start));
+                (line, Vec::new(), wrap_gap)
+            })
+            .collect();
+    }
+
     let mut span_offsets = Vec::with_capacity(spans.len());
     let mut offset = 0usize;
     for span in spans {
@@ -2260,21 +2348,13 @@ fn wrap_spans_with_links(
             .map_or(offset, |start| start + cursor.byte_idx)
     };
 
-    let mut prev_end = None;
-    crate::utils::text::wrap_span_ranges_for_budgets(spans, first_budget, cont_budget)
+    ranges
         .into_iter()
         .map(|range| {
             let line = crate::utils::text::collect_span_range(spans, range.start, range.end);
             let wrap_gap = prev_end
                 .replace(range.end)
-                .filter(|prev| flat_offset(*prev) < flat_offset(range.start))
-                .map(|prev| {
-                    Arc::<str>::from(spans_plain_text(&crate::utils::text::collect_span_range(
-                        spans,
-                        prev,
-                        range.start,
-                    )))
-                });
+                .and_then(|prev| extract_wrap_gap(spans, prev, range.start));
             let start = flat_offset(range.start);
             let end = flat_offset(range.end);
             let row_links = links
@@ -2331,10 +2411,9 @@ pub(crate) fn build_visual_text_index(
     let mut line_texts = Vec::with_capacity(lines.len());
     let mut line_starts = Vec::with_capacity(lines.len());
     let mut line_lengths = Vec::with_capacity(lines.len());
-    let mut flat = String::new();
-    let mut active_block_start: Option<(usize, usize)> = None;
     let last_content = lines.iter().rposition(|line| !line.kind.is_chrome());
 
+    let mut total_flat_bytes = 0usize;
     for (i, line) in lines.iter().enumerate() {
         let text = match &line.kind {
             VisualLineKind::Text {
@@ -2350,6 +2429,31 @@ pub(crate) fn build_visual_text_index(
             } => Arc::clone(source),
             _ => Arc::from(visual_line_plain_text(line, hr_width)),
         };
+        let is_chrome = line.kind.is_chrome();
+        let is_block_row = matches!(line.kind, VisualLineKind::SourceBlockRow { .. });
+        let is_block_continuation = is_block_row
+            && i > 0
+            && lines[i - 1].source_line == line.source_line
+            && matches!(lines[i - 1].kind, VisualLineKind::SourceBlockRow { .. });
+        if !is_block_continuation && !is_chrome {
+            total_flat_bytes = total_flat_bytes.saturating_add(text.len());
+        }
+        let next_is_block_continuation = lines.get(i + 1).is_some_and(|next| {
+            is_block_row
+                && next.source_line == line.source_line
+                && matches!(next.kind, VisualLineKind::SourceBlockRow { .. })
+        });
+        let has_later_non_chrome = last_content.is_some_and(|last| i < last);
+        if !is_chrome && !next_is_block_continuation && has_later_non_chrome {
+            total_flat_bytes = total_flat_bytes.saturating_add(1);
+        }
+        line_texts.push(text);
+    }
+
+    let mut flat = String::with_capacity(total_flat_bytes);
+    let mut active_block_start: Option<(usize, usize)> = None;
+
+    for (i, (line, text)) in lines.iter().zip(line_texts.iter()).enumerate() {
         let is_chrome = line.kind.is_chrome();
         let is_block_row = matches!(line.kind, VisualLineKind::SourceBlockRow { .. });
         let is_block_continuation = is_block_row
@@ -2372,7 +2476,7 @@ pub(crate) fn build_visual_text_index(
         };
         let len = text.len();
         if !is_block_continuation && !is_chrome {
-            flat.push_str(&text);
+            flat.push_str(text);
         }
         let next_is_block_continuation = lines.get(i + 1).is_some_and(|next| {
             is_block_row
@@ -2385,10 +2489,14 @@ pub(crate) fn build_visual_text_index(
         }
         line_starts.push(start);
         line_lengths.push(len);
-        line_texts.push(text);
     }
 
-    (line_texts, line_starts, line_lengths, Arc::from(flat))
+    let flat_arc = if flat.is_empty() {
+        shared_empty_arc_str()
+    } else {
+        Arc::from(flat)
+    };
+    (line_texts, line_starts, line_lengths, flat_arc)
 }
 
 #[cfg(feature = "diff-view")]
@@ -2410,20 +2518,23 @@ pub(crate) fn insert_source_padding_visual_lines(
         return;
     }
 
-    let mut out = Vec::with_capacity(
-        lines.len().saturating_add(
-            padding
-                .iter()
-                .fold(0usize, |acc, count| acc.saturating_add(*count as usize)),
-        ),
-    );
+    let extra: usize = padding
+        .iter()
+        .fold(0usize, |acc, count| acc.saturating_add(*count as usize));
+    if extra == 0 {
+        return;
+    }
 
-    let mut idx = 0usize;
-    while idx < lines.len() {
-        let source_line = lines[idx].source_line;
-        while idx < lines.len() && lines[idx].source_line == source_line {
-            out.push(lines[idx].clone());
-            idx += 1;
+    let mut out = Vec::with_capacity(lines.len().saturating_add(extra));
+    let mut iter = std::mem::take(lines).into_iter().peekable();
+    while let Some(first) = iter.next() {
+        let source_line = first.source_line;
+        out.push(first);
+        while iter
+            .peek()
+            .is_some_and(|next| next.source_line == source_line)
+        {
+            out.push(iter.next().expect("peeked"));
         }
 
         let pad_count = padding.get(source_line).copied().unwrap_or(0);

@@ -1,10 +1,11 @@
 //! Renderer for [`DocumentView`](crate::widgets::DocumentView).
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
 use crate::render::buffer::Buffer;
 use crate::render::primitives::Widget;
-use crate::render::text::{Line, Span};
+use crate::render::text::Span;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::ContrastPolicy;
@@ -27,17 +28,127 @@ use crate::widgets::document_view::node::{
     DocumentTableRectSelection, DocumentViewNode, DocumentVisualLine, TableBorderKind,
     VisualLineKind, span_width, visual_line_render_prefix_bytes,
 };
-use crate::widgets::table::{TableBorderLineKind, table_border_glyphs, table_border_line};
+use crate::widgets::table::{TableBorderLineKind, table_border_glyphs, write_table_border_line};
 
-#[derive(Clone)]
-struct StyledSegment<'a> {
-    text: Cow<'a, str>,
-    style: Style,
-    start: usize,
-    end: usize,
-    /// Render-only chrome (blockquote rails, code-block insets) has no
-    /// position in the document text and must never take selection styling.
-    selectable: bool,
+const SPACES_CHUNK: &str = "                                                                ";
+const HORIZ_RULES_CHUNK: &str = "────────────────────────────────────────────────────────────────";
+const TOP_HALVES_CHUNK: &str = "▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄";
+const BOTTOM_HALVES_CHUNK: &str =
+    "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀";
+
+#[inline]
+fn emit_repeated_chunk(
+    chunk: &'static str,
+    unit_bytes: usize,
+    mut count: usize,
+    mut emit: impl FnMut(&'static str),
+) {
+    let chunk_units = chunk.len() / unit_bytes;
+    while count > 0 {
+        let take = count.min(chunk_units);
+        emit(&chunk[..take * unit_bytes]);
+        count -= take;
+    }
+}
+
+#[inline]
+fn emit_repeated_spaces(count: usize, emit: impl FnMut(&'static str)) {
+    emit_repeated_chunk(SPACES_CHUNK, 1, count, emit);
+}
+
+#[inline]
+fn emit_repeated_rules(count: usize, emit: impl FnMut(&'static str)) {
+    emit_repeated_chunk(HORIZ_RULES_CHUNK, '─'.len_utf8(), count, emit);
+}
+
+#[inline]
+fn emit_repeated_top_halves(count: usize, emit: impl FnMut(&'static str)) {
+    emit_repeated_chunk(TOP_HALVES_CHUNK, '▄'.len_utf8(), count, emit);
+}
+
+#[inline]
+fn emit_repeated_bottom_halves(count: usize, emit: impl FnMut(&'static str)) {
+    emit_repeated_chunk(BOTTOM_HALVES_CHUNK, '▀'.len_utf8(), count, emit);
+}
+
+struct LineSpanPainter<'a> {
+    buf: &'a mut Buffer,
+    y: u16,
+    x: u16,
+    max_x: u16,
+    h_skip: usize,
+    clip_skip: usize,
+    has_post_h_scroll_content: bool,
+}
+
+impl<'a> LineSpanPainter<'a> {
+    #[inline]
+    fn new(
+        buf: &'a mut Buffer,
+        area: crate::render::layout::Rect,
+        h_skip: usize,
+        clip_skip: usize,
+    ) -> Self {
+        Self {
+            buf,
+            y: area.y,
+            x: area.x,
+            max_x: area.x.saturating_add(area.width),
+            h_skip,
+            clip_skip,
+            has_post_h_scroll_content: false,
+        }
+    }
+
+    #[inline]
+    fn paint(&mut self, mut text: &str, style: crate::render::style::Style) {
+        if text.is_empty() {
+            return;
+        }
+        if self.h_skip > 0 {
+            let content_width = UnicodeWidthStr::width(text);
+            if self.h_skip >= content_width {
+                self.h_skip -= content_width;
+                return;
+            }
+            let start = crate::utils::text::byte_at_col(text, self.h_skip);
+            self.h_skip = 0;
+            text = &text[start..];
+            if text.is_empty() {
+                return;
+            }
+        }
+        self.has_post_h_scroll_content = true;
+        if self.x >= self.max_x {
+            return;
+        }
+        if self.clip_skip > 0 {
+            let content_width = UnicodeWidthStr::width(text);
+            if self.clip_skip >= content_width {
+                self.clip_skip -= content_width;
+                return;
+            }
+            let start = crate::utils::text::byte_at_col(text, self.clip_skip);
+            self.clip_skip = 0;
+            text = &text[start..];
+            if text.is_empty() {
+                return;
+            }
+        }
+        let remaining = self.max_x.saturating_sub(self.x);
+        if remaining == 0 {
+            return;
+        }
+        let span = Span::styled(Cow::Borrowed(text), style);
+        let (next_x, _) = self.buf.set_span(self.x, self.y, &span, remaining);
+        if next_x == self.x {
+            if UnicodeWidthStr::width(text) > 0 {
+                self.x = self.max_x;
+            }
+            return;
+        }
+        self.x = next_x;
+    }
 }
 
 /// Overrides for painting a `DocumentView`'s inner content into an overscanned pixel-scroll
@@ -240,6 +351,26 @@ pub(crate) fn render_document_view(
     let h_offset = content_override.map_or(node.h_scroll_offset, |over| over.h_scroll_offset);
     let vis_lines = &node.visual_cache.lines;
     let clip_rrect = to_buffer_rect(clip);
+    let h_skip_cols = if h_offset > 0 && !node.wrap {
+        h_offset
+    } else {
+        0
+    };
+    let builtin_gutter_style = if node.gutter_lines.is_none() && node.line_numbers && gutter > 0 {
+        to_cell_style(built_in_line_number_style(
+            content_style,
+            node.line_number_style,
+        ))
+    } else {
+        crate::render::style::Style::default()
+    };
+
+    // Reused scratch buffers across all visible rows (0 capacity / 0 allocs unless used).
+    let mut border_scratch = String::new();
+    let mut line_num_scratch = String::new();
+    let mut table_ranges_scratch: Vec<(usize, usize)> = Vec::new();
+    let mut table_locals_scratch: Vec<Option<(usize, usize)>> = Vec::new();
+    let mut cuts_scratch: Vec<usize> = Vec::new();
 
     // ── Content lines ───────────────────────────────────────────────────
     for row in 0..viewport_h {
@@ -280,32 +411,29 @@ pub(crate) fn render_document_view(
                         ..
                     } if spans.is_empty()
                 );
-                let spans: Vec<Span<'static>> = if !is_continuation {
-                    let idx = vline.source_line;
-                    custom_gutter
-                        .get(idx)
-                        .map(|line_spans| gutter_spans_with_inset(line_spans, node.gutter_gap))
-                        .unwrap_or_default()
-                } else {
-                    let idx = vline.source_line;
-                    custom_gutter
-                        .get(idx)
-                        .map(|line_spans| {
-                            blank_gutter_spans_with_inset(
-                                line_spans,
-                                gutter,
-                                node.gutter_gap,
-                                if is_synthetic_padding_line {
-                                    node.split_wrap_padding_gutter_style
-                                } else {
-                                    None
-                                },
-                            )
-                        })
-                        .unwrap_or_default()
-                };
-                crate::render::primitives::Paragraph::new(Line::from(spans))
-                    .render(gutter_area, f.buffer_mut());
+                if let Some(line_spans) = custom_gutter.get(vline.source_line) {
+                    if !is_continuation {
+                        paint_custom_gutter_row(
+                            f.buffer_mut(),
+                            gutter_area,
+                            line_spans,
+                            node.gutter_gap,
+                        );
+                    } else {
+                        paint_blank_custom_gutter_row(
+                            f.buffer_mut(),
+                            gutter_area,
+                            line_spans,
+                            gutter,
+                            node.gutter_gap,
+                            if is_synthetic_padding_line {
+                                node.split_wrap_padding_gutter_style
+                            } else {
+                                None
+                            },
+                        );
+                    }
+                }
             }
         } else if node.line_numbers && gutter > 0 {
             let (source_num, is_continuation) = match node.line_number_mode {
@@ -315,30 +443,32 @@ pub(crate) fn render_document_view(
                     is_source_mode_continuation(vis_lines, vi, offset),
                 ),
             };
-            let gutter_text = if is_continuation {
-                " ".repeat(gutter as usize)
-            } else {
-                built_in_line_number_gutter_text(
-                    source_num,
-                    gutter_base,
-                    node.gutter_gap,
-                    node.line_number_separator,
-                    node.line_number_content_gap,
-                )
-            };
-            let gutter_style = to_cell_style(built_in_line_number_style(
-                content_style,
-                node.line_number_style,
-            ));
-            let gutter_span = Span::styled(gutter_text, gutter_style);
             let gutter_area = crate::render::layout::Rect::new(
                 inner.x.max(0) as u16,
                 y.max(0) as u16,
                 gutter.min(inner.w),
                 1,
             );
-            crate::render::primitives::Paragraph::new(Line::from(vec![gutter_span]))
-                .render(gutter_area, f.buffer_mut());
+            let buf = f.buffer_mut();
+            let clipped_gutter = gutter_area.intersection(buf.area());
+            if !clipped_gutter.is_empty() {
+                let mut painter = LineSpanPainter::new(buf, clipped_gutter, 0, 0);
+                if is_continuation {
+                    emit_repeated_spaces(gutter as usize, |spaces| {
+                        painter.paint(spaces, builtin_gutter_style);
+                    });
+                } else {
+                    write_built_in_line_number_gutter_text(
+                        &mut line_num_scratch,
+                        source_num,
+                        gutter_base,
+                        node.gutter_gap,
+                        node.line_number_separator,
+                        node.line_number_content_gap,
+                    );
+                    painter.paint(line_num_scratch.as_str(), builtin_gutter_style);
+                }
+            }
         }
 
         #[cfg(feature = "image")]
@@ -418,26 +548,24 @@ pub(crate) fn render_document_view(
         let line_start = node.visual_cache.line_starts.get(vi).copied().unwrap_or(0);
         let line_len = node.visual_cache.line_lengths.get(vi).copied().unwrap_or(0);
 
-        let mut segments = line_segments(
-            vline,
-            content_style,
-            &node.doc_styles,
-            content_area.width as usize,
-        );
-
         let mut row_bg = if node.highlight_full_width
             && !matches!(
                 vline.kind,
                 VisualLineKind::CodeLine { .. } | VisualLineKind::CodeBlockChrome { .. }
             ) {
-            full_row_bg_style(&segments)
-                .or_else(|| split_wrap_padding_row_bg_style(vline, node.split_wrap_padding_style))
+            full_row_bg_style_for_line(
+                vline,
+                content_style,
+                &node.doc_styles,
+                content_area.width as usize,
+                &mut border_scratch,
+            )
+            .or_else(|| split_wrap_padding_row_bg_style(vline, node.split_wrap_padding_style))
         } else {
             None
         };
 
         if let Some(hover_style) = context_separator_hover_style {
-            segments = patch_segments(segments, hover_style);
             row_bg = row_bg_from_hover_style(hover_style).or(row_bg);
         }
 
@@ -447,65 +575,88 @@ pub(crate) fn render_document_view(
                 .render(content_bg_area, f.buffer_mut());
         }
 
-        let selection_ranges = if let Some(table_sel) = &node.table_rect_selection {
-            table_selection_ranges_for_line(vline, line_start, table_sel)
-        } else if let Some(range) = linear_selection_range {
-            vec![range]
-        } else {
-            Vec::new()
-        };
-
-        let render_prefix_len = visual_line_render_prefix_bytes(vline);
-        let mut spans = segments_to_spans(
-            segments,
-            line_start,
-            line_len,
-            &selection_ranges,
-            selection_style,
-            render_prefix_len,
-        );
-        // Clip horizontally only after selection offsets are assigned, so the
-        // byte mapping still sees the render prefix and trailing fill.
-        if h_offset > 0 && !node.wrap {
-            spans = crop_spans_for_viewport(spans, h_offset, usize::MAX);
+        let effective_content_area = content_area.intersection(clip_rrect);
+        if effective_content_area.width == 0 || effective_content_area.height == 0 {
+            continue;
         }
+
+        let clip_skip = usize::from(effective_content_area.x.saturating_sub(content_area.x));
+        let mut linear_range_buf = [(0usize, 0usize); 1];
+        let selection_ranges: &[(usize, usize)] =
+            if let Some(table_sel) = &node.table_rect_selection {
+                fill_table_selection_ranges_for_line(
+                    vline,
+                    line_start,
+                    table_sel,
+                    &mut table_locals_scratch,
+                    &mut table_ranges_scratch,
+                );
+                &table_ranges_scratch
+            } else if let Some(range) = linear_selection_range {
+                let line_end = line_start.saturating_add(line_len);
+                if range.1 > line_start && range.0 < line_end {
+                    linear_range_buf[0] = range;
+                    &linear_range_buf
+                } else {
+                    &[]
+                }
+            } else {
+                &[]
+            };
+
+        let mut painter = LineSpanPainter::new(
+            f.buffer_mut(),
+            effective_content_area,
+            h_skip_cols,
+            clip_skip,
+        );
+
+        let mut selection = LineSelection {
+            prefix_remaining: visual_line_render_prefix_bytes(vline),
+            cursor: line_start,
+            end: line_start.saturating_add(line_len),
+            ranges: selection_ranges,
+            style: selection_style,
+            cuts: &mut cuts_scratch,
+            whole_row: matches!(vline.kind, VisualLineKind::SourceBlockRow { .. }),
+        };
+        visit_line_segments(
+            vline,
+            content_style,
+            &node.doc_styles,
+            content_area.width as usize,
+            &mut border_scratch,
+            |text, style| {
+                let style = match context_separator_hover_style {
+                    Some(hover) => style.patch(hover),
+                    None => style,
+                };
+                selection.paint(text, style, &mut painter);
+            },
+        );
 
         // Mirror TextArea: for empty lines within a linear selection that extends past
         // this line, append a highlighted space to represent the selected newline.
         // Skip excluded source lines (e.g. diff filler lines).
-        let line_selection_excluded = node
-            .copy_excluded_source_lines
-            .as_deref()
-            .is_some_and(|excl| excl.contains(&vline.source_line));
-        if spans.is_empty()
+        if !painter.has_post_h_scroll_content
             && line_len == 0
             && !matches!(vline.kind, VisualLineKind::CodeBlockChrome { .. })
-            && !line_selection_excluded
             && node.table_rect_selection.is_none()
             && let Some((sel_start, sel_end)) = linear_selection_range
             && sel_start <= line_start
             && sel_end > line_start
         {
-            spans.push(Span::styled(
-                " ",
-                to_cell_style(content_style.patch(selection_style)),
-            ));
-        }
-
-        let effective_content_area = content_area.intersection(clip_rrect);
-        if effective_content_area.width == 0 || effective_content_area.height == 0 {
-            continue;
-        }
-        if effective_content_area == content_area {
-            render_single_line_spans(f.buffer_mut(), effective_content_area, &spans);
-        } else {
-            let skip_cols = effective_content_area.x.saturating_sub(content_area.x);
-            let spans = crop_spans_for_viewport(
-                spans,
-                usize::from(skip_cols),
-                usize::from(effective_content_area.width),
-            );
-            render_single_line_spans(f.buffer_mut(), effective_content_area, &spans);
+            let line_selection_excluded = node
+                .copy_excluded_source_lines
+                .as_deref()
+                .is_some_and(|excl| excl.contains(&vline.source_line));
+            if !line_selection_excluded {
+                // `has_post_h_scroll_content` is false, so `h_skip` was already applied to
+                // original segments; the synthetic newline cell starts at column 0 of the
+                // post-h-scroll line and only obeys `clip_skip`.
+                painter.h_skip = 0;
+                painter.paint(" ", to_cell_style(content_style.patch(selection_style)));
+            }
         }
     }
 
@@ -700,6 +851,7 @@ pub(crate) fn render_document_view(
     }
 }
 
+#[cfg(test)]
 fn render_single_line_spans(
     buf: &mut Buffer,
     area: crate::render::layout::Rect,
@@ -709,26 +861,9 @@ fn render_single_line_spans(
         return;
     }
 
-    let mut x = area.x;
-    let max_x = area.x.saturating_add(area.width);
-
+    let mut painter = LineSpanPainter::new(buf, area, 0, 0);
     for span in spans {
-        if x >= max_x {
-            break;
-        }
-        if span.content.is_empty() {
-            continue;
-        }
-
-        let remaining = max_x.saturating_sub(x);
-        let (next_x, _) = buf.set_span(x, area.y, span, remaining);
-        if next_x == x {
-            if UnicodeWidthStr::width(span.content.as_ref()) == 0 {
-                continue;
-            }
-            break;
-        }
-        x = next_x;
+        painter.paint(span.content.as_ref(), span.style);
     }
 }
 
@@ -750,78 +885,44 @@ fn is_source_mode_continuation(
             .is_some_and(|prev| prev.source_line == curr.source_line && !prev.kind.is_chrome())
 }
 
-fn crop_spans_for_viewport<'a>(
-    spans: Vec<Span<'a>>,
-    skip_cols: usize,
-    max_width: usize,
-) -> Vec<Span<'a>> {
-    if max_width == 0 {
-        return Vec::new();
-    }
-
-    let mut remaining_skip = skip_cols;
-    let mut remaining_width = max_width;
-    let mut out = Vec::new();
-
-    for span in spans {
-        if remaining_width == 0 {
-            break;
-        }
-
-        let content = span.content.as_ref();
-        let content_width = UnicodeWidthStr::width(content);
-
-        if remaining_skip >= content_width {
-            remaining_skip -= content_width;
-            continue;
-        }
-
-        let start = if remaining_skip > 0 {
-            let byte = crate::utils::text::byte_at_col(content, remaining_skip);
-            remaining_skip = 0;
-            byte
-        } else {
-            0
-        };
-
-        let available = crate::utils::text::end_at_width(&content[start..], 0, remaining_width);
-        let slice = &content[start..start + available];
-        if !slice.is_empty() {
-            remaining_width = remaining_width.saturating_sub(UnicodeWidthStr::width(slice));
-            out.push(Span::styled(slice.to_string(), span.style));
-        }
-    }
-
-    out
-}
-fn full_row_bg_style(segments: &[(Cow<'_, str>, Style)]) -> Option<Style> {
-    if let Some(bg) = segments.iter().find_map(|(text, style)| {
-        (text.is_empty() && style_paints_bg(*style))
-            .then_some(style.bg)
-            .flatten()
-    }) {
-        return Some(Style {
-            bg: Some(bg),
-            ..Style::default()
-        });
-    }
-
+fn full_row_bg_style_for_line(
+    vline: &DocumentVisualLine,
+    base_style: Style,
+    doc_styles: &crate::widgets::document_view::DocumentStyles,
+    rule_width: usize,
+    border_scratch: &mut String,
+) -> Option<Style> {
+    let mut anchor_bg: Option<crate::style::Paint> = None;
     let mut dominant: Option<(crate::style::Paint, usize)> = None;
-    for (text, style) in segments {
-        let Some(bg) = style.bg else {
-            continue;
-        };
-        let w = unicode_width::UnicodeWidthStr::width(text.as_ref());
-        if w == 0 {
-            continue;
-        }
-        match dominant {
-            Some((_, dw)) if dw >= w => {}
-            _ => dominant = Some((bg, w)),
-        }
-    }
+    visit_line_segments(
+        vline,
+        base_style,
+        doc_styles,
+        rule_width,
+        border_scratch,
+        |text, style| {
+            if anchor_bg.is_none() && text.is_empty() && style_paints_bg(style) {
+                anchor_bg = style.bg;
+                return;
+            }
+            if anchor_bg.is_some() {
+                return;
+            }
+            let Some(bg) = style.bg else {
+                return;
+            };
+            let w = UnicodeWidthStr::width(text);
+            if w == 0 {
+                return;
+            }
+            match dominant {
+                Some((_, dw)) if dw >= w => {}
+                _ => dominant = Some((bg, w)),
+            }
+        },
+    );
 
-    let bg = dominant.map(|(bg, _)| bg)?;
+    let bg = anchor_bg.or_else(|| dominant.map(|(bg, _)| bg))?;
     Some(Style {
         bg: Some(bg),
         ..Style::default()
@@ -844,16 +945,6 @@ fn row_bg_from_hover_style(style: Style) -> Option<Style> {
         bg: Some(bg),
         ..Style::default()
     })
-}
-
-fn patch_segments<'a>(
-    segments: Vec<(Cow<'a, str>, Style)>,
-    overlay: Style,
-) -> Vec<(Cow<'a, str>, Style)> {
-    segments
-        .into_iter()
-        .map(|(text, style)| (text, style.patch(overlay)))
-        .collect()
 }
 
 fn is_split_wrap_padding_line(vline: &DocumentVisualLine) -> bool {
@@ -881,8 +972,17 @@ fn split_wrap_padding_row_bg_style(
     })
 }
 
-fn gutter_spans_with_inset(spans: &[crate::style::Span], inset: u16) -> Vec<Span<'static>> {
-    let mut out = Vec::new();
+fn paint_custom_gutter_row(
+    buf: &mut Buffer,
+    area: crate::render::layout::Rect,
+    spans: &[crate::style::Span],
+    inset: u16,
+) {
+    let area = area.intersection(buf.area());
+    if area.is_empty() {
+        return;
+    }
+    let mut painter = LineSpanPainter::new(buf, area, 0, 0);
     if inset > 0 {
         let inset_style = spans
             .iter()
@@ -890,68 +990,29 @@ fn gutter_spans_with_inset(spans: &[crate::style::Span], inset: u16) -> Vec<Span
             .or_else(|| spans.first())
             .map(|span| span.style)
             .unwrap_or_default();
-        out.push(Span::styled(
-            " ".repeat(inset as usize),
-            to_cell_style(inset_style),
-        ));
+        let cell_style = to_cell_style(inset_style);
+        emit_repeated_spaces(inset as usize, |spaces| {
+            painter.paint(spaces, cell_style);
+        });
     }
-    out.extend(
-        spans
-            .iter()
-            .map(|s| Span::styled(s.content.as_ref().to_owned(), to_cell_style(s.style))),
-    );
-    out
-}
-
-fn built_in_line_number_gutter_text(
-    source_num: usize,
-    gutter_base: u16,
-    gutter_gap: u16,
-    show_separator: bool,
-    line_number_content_gap: u16,
-) -> String {
-    let separator_cols = if show_separator { 2 } else { 0 };
-    let digits = gutter_base
-        .saturating_sub(separator_cols)
-        .saturating_sub(line_number_content_gap);
-    let right_gap = " ".repeat(line_number_content_gap as usize);
-    if show_separator {
-        format!(
-            "{}{:>width$} │{}",
-            " ".repeat(gutter_gap as usize),
-            source_num,
-            right_gap,
-            width = digits as usize
-        )
-    } else {
-        format!(
-            "{}{:>width$}{}",
-            " ".repeat(gutter_gap as usize),
-            source_num,
-            right_gap,
-            width = digits as usize
-        )
+    for s in spans {
+        painter.paint(s.content.as_ref(), to_cell_style(s.style));
     }
 }
 
-fn built_in_line_number_style(content_style: Style, line_number_style: Style) -> Style {
-    Style {
-        fg: content_style.fg,
-        dim: Some(true),
-        ..Style::default()
-    }
-    .patch(line_number_style)
-}
-
-fn blank_gutter_spans_with_inset(
+fn paint_blank_custom_gutter_row(
+    buf: &mut Buffer,
+    area: crate::render::layout::Rect,
     spans: &[crate::style::Span],
     gutter_width: u16,
     inset: u16,
     override_style: Option<Style>,
-) -> Vec<Span<'static>> {
-    use unicode_width::UnicodeWidthStr;
-
-    let mut out = Vec::new();
+) {
+    let area = area.intersection(buf.area());
+    if area.is_empty() {
+        return;
+    }
+    let mut painter = LineSpanPainter::new(buf, area, 0, 0);
     let mut painted_width = 0usize;
     let fill_style = override_style.unwrap_or_else(|| {
         spans
@@ -972,10 +1033,10 @@ fn blank_gutter_spans_with_inset(
                 .map(|span| span.style)
                 .unwrap_or(fill_style)
         });
-        out.push(Span::styled(
-            " ".repeat(inset as usize),
-            to_cell_style(inset_style),
-        ));
+        let cell_style = to_cell_style(inset_style);
+        emit_repeated_spaces(inset as usize, |spaces| {
+            painter.paint(spaces, cell_style);
+        });
         painted_width = painted_width.saturating_add(inset as usize);
     }
 
@@ -984,48 +1045,93 @@ fn blank_gutter_spans_with_inset(
         if span_width == 0 {
             continue;
         }
-        let span_style = override_style.unwrap_or(span.style);
-        out.push(Span::styled(
-            " ".repeat(span_width),
-            to_cell_style(span_style),
-        ));
+        let span_style = to_cell_style(override_style.unwrap_or(span.style));
+        emit_repeated_spaces(span_width, |spaces| {
+            painter.paint(spaces, span_style);
+        });
         painted_width = painted_width.saturating_add(span_width);
     }
 
     let remaining = (gutter_width as usize).saturating_sub(painted_width);
     if remaining > 0 {
-        out.push(Span::styled(
-            " ".repeat(remaining),
-            to_cell_style(fill_style),
-        ));
+        let cell_style = to_cell_style(fill_style);
+        emit_repeated_spaces(remaining, |spaces| {
+            painter.paint(spaces, cell_style);
+        });
     }
+}
 
+fn write_built_in_line_number_gutter_text(
+    out: &mut String,
+    source_num: usize,
+    gutter_base: u16,
+    gutter_gap: u16,
+    show_separator: bool,
+    line_number_content_gap: u16,
+) {
+    out.clear();
+    let separator_cols = if show_separator { 2 } else { 0 };
+    let digits = gutter_base
+        .saturating_sub(separator_cols)
+        .saturating_sub(line_number_content_gap);
+    emit_repeated_spaces(gutter_gap as usize, |spaces| out.push_str(spaces));
+    let _ = write!(out, "{:>width$}", source_num, width = digits as usize);
+    if show_separator {
+        out.push_str(" │");
+    }
+    emit_repeated_spaces(line_number_content_gap as usize, |spaces| {
+        out.push_str(spaces)
+    });
+}
+
+#[cfg(test)]
+fn built_in_line_number_gutter_text(
+    source_num: usize,
+    gutter_base: u16,
+    gutter_gap: u16,
+    show_separator: bool,
+    line_number_content_gap: u16,
+) -> String {
+    let mut out = String::new();
+    write_built_in_line_number_gutter_text(
+        &mut out,
+        source_num,
+        gutter_base,
+        gutter_gap,
+        show_separator,
+        line_number_content_gap,
+    );
     out
 }
 
-/// Apply horizontal scroll offset to line segments by skipping `h_offset` display columns.
-fn line_segments<'a>(
-    vline: &'a DocumentVisualLine,
+fn built_in_line_number_style(content_style: Style, line_number_style: Style) -> Style {
+    Style {
+        fg: content_style.fg,
+        dim: Some(true),
+        ..Style::default()
+    }
+    .patch(line_number_style)
+}
+
+/// Stream styled segments of a visual line without per-row allocations.
+fn visit_line_segments(
+    vline: &DocumentVisualLine,
     base_style: Style,
     doc_styles: &crate::widgets::document_view::DocumentStyles,
     rule_width: usize,
-) -> Vec<(Cow<'a, str>, Style)> {
+    border_scratch: &mut String,
+    mut emit: impl FnMut(&str, Style),
+) {
     match &vline.kind {
         VisualLineKind::Text {
             spans, indent_cols, ..
         } => {
-            let mut segs = Vec::new();
             if *indent_cols > 0 {
-                let indent_text = " ".repeat(*indent_cols as usize);
-                segs.push((Cow::Owned(indent_text), base_style));
+                emit_repeated_spaces(*indent_cols as usize, |s| emit(s, base_style));
             }
             for span in spans {
-                segs.push((
-                    Cow::Borrowed(span.content.as_ref()),
-                    base_style.patch(span.style),
-                ));
+                emit(span.content.as_ref(), base_style.patch(span.style));
             }
-            segs
         }
         VisualLineKind::TableRow {
             cells,
@@ -1039,14 +1145,13 @@ fn line_segments<'a>(
         } => {
             let border_style = base_style.patch(doc_styles.table_border_style);
             let glyphs = table_border_glyphs(*border_variant);
-            let mut segs = Vec::new();
             if *outer_frame {
-                segs.push((Cow::Owned(glyphs.left.to_string()), border_style));
+                emit(glyphs.left, border_style);
             }
             for (i, (cell, &col_w)) in cells.iter().zip(widths.iter()).enumerate() {
                 let align = alignments.get(i).copied().unwrap_or(ColumnAlign::Left);
                 if *cell_padding > 0 {
-                    segs.push((Cow::Owned(" ".repeat(*cell_padding as usize)), base_style));
+                    emit_repeated_spaces(*cell_padding as usize, |s| emit(s, base_style));
                 }
                 let content_col_w = col_w.saturating_sub(cell_padding.saturating_mul(2)) as usize;
                 let content_w = span_width(cell) as usize;
@@ -1057,29 +1162,25 @@ fn line_segments<'a>(
                     ColumnAlign::Center => (pad / 2, pad - pad / 2),
                 };
                 if lpad > 0 {
-                    segs.push((Cow::Owned(" ".repeat(lpad)), base_style));
+                    emit_repeated_spaces(lpad, |s| emit(s, base_style));
                 }
                 for span in cell {
-                    segs.push((
-                        Cow::Borrowed(span.content.as_ref()),
-                        base_style.patch(span.style),
-                    ));
+                    emit(span.content.as_ref(), base_style.patch(span.style));
                 }
                 if rpad > 0 {
-                    segs.push((Cow::Owned(" ".repeat(rpad)), base_style));
+                    emit_repeated_spaces(rpad, |s| emit(s, base_style));
                 }
                 if *cell_padding > 0 {
-                    segs.push((Cow::Owned(" ".repeat(*cell_padding as usize)), base_style));
+                    emit_repeated_spaces(*cell_padding as usize, |s| emit(s, base_style));
                 }
                 let has_next = i + 1 < widths.len();
                 if has_next && *column_separators {
-                    segs.push((Cow::Owned(glyphs.center.to_string()), border_style));
+                    emit(glyphs.center, border_style);
                 }
             }
             if *outer_frame {
-                segs.push((Cow::Owned(glyphs.right.to_string()), border_style));
+                emit(glyphs.right, border_style);
             }
-            segs
         }
         VisualLineKind::TableBorder {
             kind,
@@ -1095,25 +1196,26 @@ fn line_segments<'a>(
                 TableBorderKind::Mid => TableBorderLineKind::Mid,
                 TableBorderKind::Bottom => TableBorderLineKind::Bottom,
             };
-            let text = table_border_line(kind, widths, glyphs, *outer_frame, *column_separators);
-            vec![(Cow::Owned(text), border_style)]
+            write_table_border_line(
+                border_scratch,
+                kind,
+                widths,
+                glyphs,
+                *outer_frame,
+                *column_separators,
+            );
+            emit(border_scratch.as_str(), border_style);
         }
         VisualLineKind::HorizontalRule => {
-            vec![(
-                Cow::Owned("─".repeat(rule_width.max(1))),
-                base_style.patch(doc_styles.hr_style),
-            )]
+            let style = base_style.patch(doc_styles.hr_style);
+            emit_repeated_rules(rule_width.max(1), |s| emit(s, style));
         }
-        VisualLineKind::ImageRow { .. } => Vec::new(),
-        VisualLineKind::SourceBlockRow { spans, .. } => spans
-            .iter()
-            .map(|span| {
-                (
-                    Cow::Borrowed(span.content.as_ref()),
-                    base_style.patch(span.style),
-                )
-            })
-            .collect(),
+        VisualLineKind::ImageRow { .. } => {}
+        VisualLineKind::SourceBlockRow { spans, .. } => {
+            for span in spans {
+                emit(span.content.as_ref(), base_style.patch(span.style));
+            }
+        }
         VisualLineKind::CodeLine {
             spans,
             number,
@@ -1123,35 +1225,27 @@ fn line_segments<'a>(
             rect_width,
         } => {
             let effective = base_style.patch(*block_style);
-            let mut segs = Vec::with_capacity(spans.len() + 3);
             if *indent_cols > 0 {
-                segs.push((Cow::Owned(" ".repeat(*indent_cols as usize)), base_style));
+                emit_repeated_spaces(*indent_cols as usize, |s| emit(s, base_style));
             }
             let blank = usize::from(*left_inset)
                 .saturating_sub(number.as_ref().map_or(0, |n| n.content.len()));
             if blank > 0 {
-                segs.push((Cow::Owned(" ".repeat(blank)), effective));
+                emit_repeated_spaces(blank, |s| emit(s, effective));
             }
             if let Some(number) = number {
-                segs.push((
-                    Cow::Borrowed(number.content.as_ref()),
-                    effective.patch(number.style),
-                ));
+                emit(number.content.as_ref(), effective.patch(number.style));
             }
             for span in spans {
-                segs.push((
-                    Cow::Borrowed(span.content.as_ref()),
-                    effective.patch(span.style),
-                ));
+                emit(span.content.as_ref(), effective.patch(span.style));
             }
             if style_paints_bg(effective) {
                 let used_cols = left_inset.saturating_add(span_width(spans));
                 let trailing = rect_width.saturating_sub(used_cols);
                 if trailing > 0 {
-                    segs.push((Cow::Owned(" ".repeat(trailing as usize)), effective));
+                    emit_repeated_spaces(trailing as usize, |s| emit(s, effective));
                 }
             }
-            segs
         }
         VisualLineKind::CodeBlockChrome {
             kind,
@@ -1161,9 +1255,8 @@ fn line_segments<'a>(
             rect_width,
         } => {
             let effective = base_style.patch(*block_style);
-            let mut segs = Vec::new();
             if *indent_cols > 0 {
-                segs.push((Cow::Owned(" ".repeat(*indent_cols as usize)), base_style));
+                emit_repeated_spaces(*indent_cols as usize, |s| emit(s, base_style));
             }
             match kind {
                 crate::widgets::document_view::node::CodeBlockChromeKind::TopHalfBlock
@@ -1171,10 +1264,6 @@ fn line_segments<'a>(
                     let block_paints_bg = style_paints_bg(*block_style)
                         || (block_style.bg_transform.is_some() && style_paints_bg(effective));
                     if *rect_width > 0 && block_paints_bg && style_paints_bg(effective) {
-                        let glyph = match kind {
-                            crate::widgets::document_view::node::CodeBlockChromeKind::TopHalfBlock => "▄",
-                            _ => "▀",
-                        };
                         let half_style = Style {
                             fg: effective.bg,
                             bg: base_style.bg,
@@ -1182,12 +1271,23 @@ fn line_segments<'a>(
                             bg_transform: base_style.bg_transform,
                             ..Style::default()
                         };
-                        segs.push((Cow::Owned(glyph.repeat(*rect_width as usize)), half_style));
+                        match kind {
+                            crate::widgets::document_view::node::CodeBlockChromeKind::TopHalfBlock => {
+                                emit_repeated_top_halves(*rect_width as usize, |s| {
+                                    emit(s, half_style);
+                                });
+                            }
+                            _ => {
+                                emit_repeated_bottom_halves(*rect_width as usize, |s| {
+                                    emit(s, half_style);
+                                });
+                            }
+                        }
                     }
                 }
                 crate::widgets::document_view::node::CodeBlockChromeKind::BlankPadding => {
                     if *rect_width > 0 && style_paints_bg(effective) {
-                        segs.push((Cow::Owned(" ".repeat(*rect_width as usize)), effective));
+                        emit_repeated_spaces(*rect_width as usize, |s| emit(s, effective));
                     }
                 }
                 crate::widgets::document_view::node::CodeBlockChromeKind::Header {
@@ -1195,51 +1295,44 @@ fn line_segments<'a>(
                 } => {
                     let header_base = effective.patch(doc_styles.code_block_header_style);
                     if *left_inset > 0 {
-                        segs.push((Cow::Owned(" ".repeat(*left_inset as usize)), effective));
+                        emit_repeated_spaces(*left_inset as usize, |s| emit(s, effective));
                     }
                     for span in spans {
-                        segs.push((
-                            Cow::Borrowed(span.content.as_ref()),
-                            header_base.patch(span.style),
-                        ));
+                        emit(span.content.as_ref(), header_base.patch(span.style));
                     }
                     if style_paints_bg(effective) {
                         let used_cols = left_inset.saturating_add(span_width(spans));
                         let trailing = rect_width.saturating_sub(used_cols);
                         if trailing > 0 {
-                            segs.push((Cow::Owned(" ".repeat(trailing as usize)), effective));
+                            emit_repeated_spaces(trailing as usize, |s| emit(s, effective));
                         }
                     }
                 }
             }
-            segs
         }
         VisualLineKind::BlockQuoteLine { spans, depth, .. } => {
             let bar_style = base_style.patch(doc_styles.blockquote_bar_style);
-            let mut segs = Vec::new();
             for _ in 0..*depth {
-                segs.push((Cow::Borrowed("│ "), bar_style));
+                emit("│ ", bar_style);
             }
             for span in spans {
-                segs.push((
-                    Cow::Borrowed(span.content.as_ref()),
-                    base_style.patch(span.style),
-                ));
+                emit(span.content.as_ref(), base_style.patch(span.style));
             }
-            segs
         }
     }
 }
 
-fn table_row_local_text_byte_ranges(
+fn fill_table_row_local_text_byte_ranges(
     cell_line_texts: &[std::sync::Arc<str>],
     widths: &[u16],
     alignments: &[ColumnAlign],
     cell_padding: u16,
     outer_frame: bool,
     column_separators: bool,
-) -> Vec<Option<(usize, usize)>> {
-    let mut out = Vec::with_capacity(widths.len());
+    out: &mut Vec<Option<(usize, usize)>>,
+) {
+    out.clear();
+    out.reserve(widths.len());
     let mut cursor = 0usize;
 
     if outer_frame {
@@ -1283,15 +1376,16 @@ fn table_row_local_text_byte_ranges(
         cursor = cursor.saturating_add('│'.len_utf8());
     }
     let _ = cursor;
-
-    out
 }
 
-fn table_selection_ranges_for_line(
+fn fill_table_selection_ranges_for_line(
     vline: &DocumentVisualLine,
     line_start: usize,
     selection: &DocumentTableRectSelection,
-) -> Vec<(usize, usize)> {
+    locals: &mut Vec<Option<(usize, usize)>>,
+    ranges: &mut Vec<(usize, usize)>,
+) {
+    ranges.clear();
     let VisualLineKind::TableRow {
         table_id,
         row_index,
@@ -1305,27 +1399,27 @@ fn table_selection_ranges_for_line(
         ..
     } = &vline.kind
     else {
-        return Vec::new();
+        return;
     };
 
     if *table_id != selection.table_id
         || *row_index < selection.row_start
         || *row_index > selection.row_end
     {
-        return Vec::new();
+        return;
     }
 
-    let locals = table_row_local_text_byte_ranges(
+    fill_table_row_local_text_byte_ranges(
         cell_line_texts,
         widths,
         alignments,
         *cell_padding,
         *outer_frame,
         *column_separators,
+        locals,
     );
     let cursor_cell_use_suffix = selection.cursor_col_index < selection.anchor_col_index;
 
-    let mut ranges = Vec::new();
     for col in selection.col_start..=selection.col_end {
         if let Some(Some((start, end))) = locals.get(col) {
             let base_start = *start;
@@ -1383,143 +1477,119 @@ fn table_selection_ranges_for_line(
             ));
         }
     }
+}
+
+#[cfg(test)]
+fn table_selection_ranges_for_line(
+    vline: &DocumentVisualLine,
+    line_start: usize,
+    selection: &DocumentTableRectSelection,
+) -> Vec<(usize, usize)> {
+    let mut locals = Vec::new();
+    let mut ranges = Vec::new();
+    fill_table_selection_ranges_for_line(vline, line_start, selection, &mut locals, &mut ranges);
     ranges
 }
 
-fn segments_to_spans<'a>(
-    segments: Vec<(Cow<'a, str>, Style)>,
-    line_start: usize,
-    line_len: usize,
-    selection_ranges: &[(usize, usize)],
-    selection_style: Style,
-    render_prefix_len: usize,
-) -> Vec<Span<'a>> {
-    if selection_ranges.is_empty() {
-        return segments
-            .into_iter()
-            .map(|(text, style)| Span::styled(text, to_cell_style(style)))
-            .collect();
-    }
+struct LineSelection<'a> {
+    prefix_remaining: usize,
+    cursor: usize,
+    end: usize,
+    ranges: &'a [(usize, usize)],
+    style: Style,
+    cuts: &'a mut Vec<usize>,
+    whole_row: bool,
+}
 
-    let mut with_offsets = Vec::new();
-    let line_end = line_start.saturating_add(line_len);
-    let mut content_cursor = line_start;
-    let mut prefix_skipped = 0usize;
-    for (text, style) in segments {
-        let len = text.len();
-        let mut offset = 0usize;
-
-        if prefix_skipped < render_prefix_len {
-            let chrome_len = len.min(render_prefix_len.saturating_sub(prefix_skipped));
-            if chrome_len > 0 {
-                with_offsets.push(StyledSegment {
-                    text: Cow::Owned(text[offset..offset + chrome_len].to_string()),
-                    style,
-                    start: 0,
-                    end: 0,
-                    selectable: false,
-                });
-                offset = offset.saturating_add(chrome_len);
-                prefix_skipped = prefix_skipped.saturating_add(chrome_len);
-            }
+impl LineSelection<'_> {
+    fn paint(&mut self, text: &str, style: Style, painter: &mut LineSpanPainter<'_>) {
+        if self.ranges.is_empty() {
+            painter.paint(text, to_cell_style(style));
+            return;
         }
-
-        if offset < len {
-            let remainder_len = len.saturating_sub(offset);
-            let selectable_budget = line_end.saturating_sub(content_cursor);
-            if selectable_budget == 0 {
-                let segment_text = if offset == 0 {
-                    text
-                } else {
-                    Cow::Owned(text[offset..].to_string())
-                };
-                with_offsets.push(StyledSegment {
-                    text: segment_text,
-                    style,
-                    start: 0,
-                    end: 0,
-                    selectable: false,
-                });
-            } else if remainder_len <= selectable_budget {
-                let selectable_text = if offset == 0 {
-                    text
-                } else {
-                    Cow::Owned(text[offset..].to_string())
-                };
-                with_offsets.push(StyledSegment {
-                    text: selectable_text,
-                    style,
-                    start: content_cursor,
-                    end: content_cursor.saturating_add(remainder_len),
-                    selectable: true,
-                });
-                content_cursor = content_cursor.saturating_add(remainder_len);
-            } else {
-                let take = selectable_budget;
-                with_offsets.push(StyledSegment {
-                    text: Cow::Owned(text[offset..offset + take].to_string()),
-                    style,
-                    start: content_cursor,
-                    end: content_cursor.saturating_add(take),
-                    selectable: true,
-                });
-                content_cursor = content_cursor.saturating_add(take);
-                with_offsets.push(StyledSegment {
-                    text: Cow::Owned(text[offset + take..].to_string()),
-                    style,
-                    start: 0,
-                    end: 0,
-                    selectable: false,
-                });
-            }
+        // A selected diagram maps every visual row to the same source range.
+        // Its source byte offsets cannot be used to slice the rendered glyphs.
+        if self.whole_row {
+            painter.paint(text, to_cell_style(style.patch(self.style)));
+            return;
         }
-    }
-    if content_cursor != line_start.saturating_add(line_len) {
-        // Keep robust if render text and index diverge slightly.
-    }
-    let mut out = Vec::new();
-    for seg in with_offsets {
-        if !seg.selectable {
-            out.push(Span::styled(seg.text, to_cell_style(seg.style)));
-            continue;
+        let offset = self.prefix_remaining.min(text.len());
+        if offset != 0 {
+            painter.paint(&text[..offset], to_cell_style(style));
+            self.prefix_remaining -= offset;
         }
-        let mut cuts = vec![0usize, seg.text.len()];
-        for (sel_start, sel_end) in selection_ranges {
-            if *sel_end <= seg.start || *sel_start >= seg.end {
+        let text = &text[offset..];
+        if text.is_empty() {
+            return;
+        }
+        let seg_start = self.cursor;
+        let take = text.floor_char_boundary(self.end.saturating_sub(seg_start));
+        let (seg_text, trailing) = text.split_at(take);
+        let seg_end = seg_start + take;
+        self.cursor = seg_end;
+        let selection_ranges = self.ranges;
+        let selection_style = self.style;
+        let cuts = &mut self.cuts;
+        let mut any_overlap = false;
+        let mut fully_selected = false;
+        for &(sel_start, sel_end) in selection_ranges {
+            if sel_end <= seg_start || sel_start >= seg_end {
                 continue;
             }
-            let raw_a = sel_start.saturating_sub(seg.start).min(seg.text.len());
-            let raw_b = sel_end.saturating_sub(seg.start).min(seg.text.len());
-            // Snap to char boundaries to avoid panics from stale selection offsets.
-            cuts.push(snap_cut_to_char_boundary(&seg.text, raw_a));
-            cuts.push(snap_cut_to_char_boundary(&seg.text, raw_b));
-        }
-        cuts.sort_unstable();
-        cuts.dedup();
-
-        for win in cuts.windows(2) {
-            let a = win[0];
-            let b = win[1];
-            if a >= b {
-                continue;
+            any_overlap = true;
+            if sel_start <= seg_start && sel_end >= seg_end {
+                fully_selected = true;
+                break;
             }
-            let global_a = seg.start.saturating_add(a);
-            let selected = selection_ranges
-                .iter()
-                .any(|(s, e)| global_a >= *s && global_a < *e);
-            let style = if selected {
-                seg.style.patch(selection_style)
-            } else {
-                seg.style
-            };
-            out.push(Span::styled(
-                seg.text[a..b].to_string(),
-                to_cell_style(style),
-            ));
+        }
+
+        if !any_overlap {
+            painter.paint(seg_text, to_cell_style(style));
+        } else if fully_selected {
+            painter.paint(seg_text, to_cell_style(style.patch(selection_style)));
+        } else {
+            cuts.clear();
+            cuts.push(0);
+            cuts.push(seg_text.len());
+            for &(sel_start, sel_end) in selection_ranges {
+                if sel_end <= seg_start || sel_start >= seg_end {
+                    continue;
+                }
+                let raw_a = sel_start.saturating_sub(seg_start).min(seg_text.len());
+                let raw_b = sel_end.saturating_sub(seg_start).min(seg_text.len());
+                cuts.push(snap_cut_to_char_boundary(seg_text, raw_a));
+                cuts.push(snap_cut_to_char_boundary(seg_text, raw_b));
+            }
+            cuts.sort_unstable();
+            cuts.dedup();
+
+            let unselected_cell = to_cell_style(style);
+            let selected_cell = to_cell_style(style.patch(selection_style));
+            for win in cuts.windows(2) {
+                let a = win[0];
+                let b = win[1];
+                if a >= b {
+                    continue;
+                }
+                let global_a = seg_start.saturating_add(a);
+                let selected = selection_ranges
+                    .iter()
+                    .any(|(s, e)| global_a >= *s && global_a < *e);
+                painter.paint(
+                    &seg_text[a..b],
+                    if selected {
+                        selected_cell
+                    } else {
+                        unselected_cell
+                    },
+                );
+            }
+        }
+
+        if !trailing.is_empty() {
+            painter.paint(trailing, to_cell_style(style));
         }
     }
-
-    out
 }
 
 /// Snap a byte offset to the nearest char boundary (rounding down) to avoid
@@ -1530,43 +1600,94 @@ fn snap_cut_to_char_boundary(s: &str, idx: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use std::borrow::Cow;
-
     use super::{
-        blank_gutter_spans_with_inset, built_in_line_number_gutter_text,
-        built_in_line_number_style, crop_spans_for_viewport, full_row_bg_style,
-        gutter_spans_with_inset, is_source_mode_continuation, render_single_line_spans,
-        segments_to_spans, table_selection_ranges_for_line,
+        LineSelection, LineSpanPainter, built_in_line_number_gutter_text,
+        built_in_line_number_style, full_row_bg_style_for_line, is_source_mode_continuation,
+        paint_blank_custom_gutter_row, paint_custom_gutter_row, render_single_line_spans,
+        table_selection_ranges_for_line, visit_line_segments,
     };
     use crate::render::common::to_cell_style;
+    use crate::render::{buffer::Buffer, layout::Rect};
     use crate::style::{Color, Style};
     use crate::widgets::ColumnAlign;
+    use crate::widgets::DocumentStyles;
     use crate::widgets::document_view::node::{
         DocumentTableRectSelection, DocumentVisualLine, VisualLineKind,
     };
     use std::sync::Arc;
 
+    fn paint_selected(
+        line: &DocumentVisualLine,
+        style: Style,
+        length: usize,
+        end: usize,
+        skip: usize,
+    ) -> Buffer {
+        let area = Rect::new(0, 0, 20, 1);
+        let mut buffer = Buffer::empty(area);
+        let mut painter = LineSpanPainter::new(&mut buffer, area, skip, 0);
+        let mut selection = LineSelection {
+            prefix_remaining: super::visual_line_render_prefix_bytes(line),
+            cursor: 0,
+            end: length,
+            ranges: &[(0, end)],
+            style: Style::new().bg(Color::Blue),
+            cuts: &mut Vec::new(),
+            whole_row: matches!(line.kind, VisualLineKind::SourceBlockRow { .. }),
+        };
+        visit_line_segments(
+            line,
+            style,
+            &DocumentStyles::default(),
+            20,
+            &mut String::new(),
+            |text, span_style| selection.paint(text, span_style, &mut painter),
+        );
+        buffer
+    }
+
+    fn selected_text(buffer: &Buffer) -> String {
+        (0..buffer.area().width)
+            .filter_map(|x| {
+                let cell = &buffer[(x, 0)];
+                (cell.bg == crate::render::style::Color::Blue).then_some(cell.symbol())
+            })
+            .collect()
+    }
+
     #[test]
     fn selection_from_document_start_skips_render_only_prefix_chrome() {
-        let selection = Style::new().bg(Color::Blue);
-        let selected = to_cell_style(selection);
-        let segments = vec![
-            (Cow::Borrowed("│ "), Style::new()),
-            (Cow::Borrowed("Mark"), Style::new()),
-            (Cow::Borrowed("down"), Style::new()),
-        ];
-        let prefix = "│ ".len();
+        let line = DocumentVisualLine {
+            source_line: 0,
+            kind: VisualLineKind::BlockQuoteLine {
+                spans: vec![
+                    crate::style::Span::new("Mark"),
+                    crate::style::Span::new("down"),
+                ],
+                depth: 1,
+                links: vec![],
+                wrap_gap: None,
+            },
+        };
+        let row = paint_selected(&line, Style::default(), 8, 4, 0);
+        assert_eq!(row[(0, 0)].symbol(), "│");
+        assert_eq!(selected_text(&row), "Mark");
+    }
 
-        let spans = segments_to_spans(segments, 0, 8, &[(0, 4)], selection, prefix);
-
-        let rendered: Vec<(&str, bool)> = spans
-            .iter()
-            .map(|span| (span.content.as_ref(), span.style == selected))
-            .collect();
-        assert_eq!(
-            rendered,
-            vec![("│ ", false), ("Mark", true), ("down", false)]
-        );
+    #[test]
+    fn selecting_diagram_uses_source_range_without_slicing_box_glyphs() {
+        let source = "flowchart TD\nA[Load accounts]";
+        let border = " ┌───────────────┐";
+        assert!(!border.is_char_boundary(source.len()));
+        let line = DocumentVisualLine {
+            source_line: 0,
+            kind: VisualLineKind::SourceBlockRow {
+                spans: vec![crate::style::Span::new(border)],
+                source_text: Some(Arc::from(source)),
+            },
+        };
+        let row = paint_selected(&line, Style::default(), source.len(), source.len(), 0);
+        assert_eq!(selected_text(&row), border);
     }
 
     #[test]
@@ -1585,64 +1706,64 @@ mod tests {
     }
 
     #[test]
-    fn full_row_background_survives_when_scrolling_hides_all_visible_text() {
+    fn full_row_background_uses_hidden_anchor_even_when_scrolled_past_text() {
         let line_bg = Style::new().bg(Color::Green);
-        let segments: Vec<(Cow<'_, str>, Style)> =
-            vec![(Cow::Borrowed(""), line_bg), (Cow::Borrowed("}"), line_bg)];
-
-        assert_eq!(full_row_bg_style(&segments), Some(line_bg));
-        let spans = segments_to_spans(segments, 0, 1, &[], Style::default(), 0);
-        assert!(crop_spans_for_viewport(spans, 1, usize::MAX).is_empty());
+        let line = DocumentVisualLine {
+            source_line: 0,
+            kind: VisualLineKind::Text {
+                spans: vec![
+                    crate::style::Span::new("").style(line_bg),
+                    crate::style::Span::new("let ").style(line_bg),
+                    crate::style::Span::new("changed").style(Style::new().bg(Color::LightGreen)),
+                ],
+                indent_cols: 0,
+                continuation: false,
+                links: vec![],
+                wrap_gap: None,
+            },
+        };
+        let bg = full_row_bg_style_for_line(
+            &line,
+            Style::default(),
+            &DocumentStyles::default(),
+            20,
+            &mut String::new(),
+        );
+        assert_eq!(bg, Some(line_bg));
+        let row = paint_selected(&line, Style::default(), 11, 11, 11);
+        assert_eq!(row[(0, 0)].symbol(), " ");
+        assert!(selected_text(&row).is_empty());
     }
 
     #[test]
-    fn full_row_background_uses_hidden_anchor_not_scrolled_word_highlight() {
-        let line_bg = Style::new().bg(Color::Green);
-        let segments: Vec<(Cow<'_, str>, Style)> = vec![
-            (Cow::Borrowed(""), line_bg),
-            (Cow::Borrowed("let "), line_bg),
-            (Cow::Borrowed("changed"), Style::new().bg(Color::LightGreen)),
-        ];
-
-        assert_eq!(full_row_bg_style(&segments), Some(line_bg));
-    }
-
-    #[test]
-    fn gutter_inset_preserves_custom_gutter_style() {
+    fn gutter_inset_and_continuation_preserve_custom_style_and_overrides() {
         let style = Style::new().bg(Color::Green);
-        let spans = vec![crate::style::Span::new("1 +").style(style)];
-
-        let rendered = gutter_spans_with_inset(&spans, 2);
-
-        assert_eq!(rendered.len(), 2);
-        assert_eq!(rendered[0].content.as_ref(), "  ");
-        assert_eq!(rendered[0].style.bg, to_cell_style(style).bg);
-    }
-
-    #[test]
-    fn wrapped_custom_gutter_keeps_background_painted() {
-        let style = Style::new().bg(Color::Green);
-        let spans = vec![crate::style::Span::new("12 + ").style(style)];
-
-        let rendered = blank_gutter_spans_with_inset(&spans, 7, 2, None);
-
-        assert_eq!(rendered[0].content.as_ref(), "  ");
-        assert_eq!(rendered[1].content.as_ref(), "     ");
-        assert_eq!(rendered[0].style.bg, to_cell_style(style).bg);
-        assert_eq!(rendered[1].style.bg, to_cell_style(style).bg);
-    }
-
-    #[test]
-    fn wrapped_custom_gutter_override_style_replaces_source_style() {
-        let source = Style::new().bg(Color::Green);
         let override_style = Style::new().fg(Color::DarkGray).bg(Color::Blue);
-        let spans = vec![crate::style::Span::new("12 + ").style(source)];
+        let spans = vec![crate::style::Span::new("12 + ").style(style)];
+        let area = Rect::new(0, 0, 7, 1);
+        let mut buf = Buffer::empty(area);
+        paint_custom_gutter_row(&mut buf, area, &spans, 2);
+        let text: String = (0..7).map(|x| buf[(x, 0)].symbol()).collect();
+        assert_eq!(text, "  12 + ");
+        for x in 0..7 {
+            assert_eq!(Some(buf[(x, 0)].bg), to_cell_style(style).bg);
+        }
 
-        let rendered = blank_gutter_spans_with_inset(&spans, 7, 2, Some(override_style));
-
-        assert_eq!(rendered[0].style.bg, to_cell_style(override_style).bg);
-        assert_eq!(rendered[1].style.bg, to_cell_style(override_style).bg);
-        assert_eq!(rendered[1].style.fg, to_cell_style(override_style).fg);
+        for replacement in [None, Some(override_style)] {
+            let mut buf = Buffer::empty(area);
+            paint_blank_custom_gutter_row(&mut buf, area, &spans, 7, 2, replacement);
+            for x in 0..7 {
+                let cell = &buf[(x, 0)];
+                assert_eq!(cell.symbol(), " ");
+                assert_eq!(
+                    Some(cell.bg),
+                    to_cell_style(replacement.unwrap_or(style)).bg
+                );
+                if let Some(replacement) = replacement {
+                    assert_eq!(Some(cell.fg), to_cell_style(replacement).fg);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1857,18 +1978,12 @@ mod tests {
 
     #[test]
     fn code_line_segments_fill_rect_width_and_keep_trailing_padding_non_selectable() {
-        use super::line_segments;
-        use crate::widgets::document_view::DocumentStyles;
-        use crate::widgets::document_view::node::{
-            CodeBlockChromeKind, visual_line_render_prefix_bytes,
-        };
+        use crate::widgets::document_view::node::CodeBlockChromeKind;
 
         let canvas_bg = Color::Rgb(0x10, 0x10, 0x10);
         let code_bg = Color::Rgb(0x20, 0x24, 0x2c);
         let base_style = Style::new().bg(canvas_bg);
         let block_style = Style::new().bg(code_bg);
-        let doc_styles = DocumentStyles::default();
-
         let code_line = DocumentVisualLine {
             kind: VisualLineKind::CodeLine {
                 number: None,
@@ -1880,33 +1995,14 @@ mod tests {
             },
             source_line: 0,
         };
-        let segs = line_segments(&code_line, base_style, &doc_styles, 20);
-        // 2 canvas indent + 1 left inset + "hi" (2) + 5 trailing code_bg padding = 10 cols
-        assert_eq!(segs.len(), 4);
-        assert_eq!(segs[0].0.as_ref(), "  ");
-        assert_eq!(segs[0].1.bg, Some(canvas_bg.into()));
-        assert_eq!(segs[1].0.as_ref(), " ");
-        assert_eq!(segs[1].1.bg, Some(code_bg.into()));
-        assert_eq!(segs[2].0.as_ref(), "hi");
-        assert_eq!(segs[3].0.as_ref(), "     ");
-        assert_eq!(segs[3].1.bg, Some(code_bg.into()));
-
-        // Selection over "hi" (bytes 0..2) must NOT highlight indent, inset, or trailing rect padding.
-        let sel = Style::new().bg(Color::Blue);
-        let spans = segments_to_spans(
-            segs,
-            0,
-            2,
-            &[(0, 2)],
-            sel,
-            visual_line_render_prefix_bytes(&code_line),
-        );
-        let highlighted: Vec<&str> = spans
-            .iter()
-            .filter(|s| s.style.bg == Some(crate::render::style::Color::Blue))
-            .map(|s| s.content.as_ref())
-            .collect();
-        assert_eq!(highlighted, vec!["hi"]);
+        let painted = paint_selected(&code_line, base_style, 2, 2, 0);
+        assert_eq!(selected_text(&painted), "hi");
+        for x in [0, 1] {
+            assert_eq!(Some(painted[(x, 0)].bg), to_cell_style(base_style).bg);
+        }
+        for x in [2, 5, 6, 7, 8, 9] {
+            assert_eq!(Some(painted[(x, 0)].bg), to_cell_style(block_style).bg);
+        }
 
         // TopHalfBlock paints ▄ in code_bg over canvas_bg and is never selectable.
         let top = DocumentVisualLine {
@@ -1919,26 +2015,14 @@ mod tests {
             },
             source_line: 0,
         };
-        let top_segs = line_segments(&top, base_style, &doc_styles, 20);
-        assert_eq!(top_segs.len(), 2);
-        assert_eq!(top_segs[0].0.as_ref(), "  ");
-        assert_eq!(top_segs[0].1.bg, Some(canvas_bg.into()));
-        assert_eq!(top_segs[1].0.as_ref(), "▄▄▄▄▄▄▄▄");
-        assert_eq!(top_segs[1].1.fg, Some(code_bg.into()));
-        assert_eq!(top_segs[1].1.bg, Some(canvas_bg.into()));
-        let top_spans = segments_to_spans(
-            top_segs,
-            0,
-            0,
-            &[(0, 10)],
-            sel,
-            visual_line_render_prefix_bytes(&top),
-        );
-        assert!(
-            top_spans
-                .iter()
-                .all(|s| s.style.bg != Some(crate::render::style::Color::Blue))
-        );
+        let painted = paint_selected(&top, base_style, 0, 10, 0);
+        assert!(selected_text(&painted).is_empty());
+        for x in 2..10 {
+            let cell = &painted[(x, 0)];
+            assert_eq!(cell.symbol(), "▄");
+            assert_eq!(Some(cell.fg), to_cell_style(block_style).bg);
+            assert_eq!(Some(cell.bg), to_cell_style(base_style).bg);
+        }
 
         // Scrolled past "hi", only trailing fill remains and none of it is selected.
         let short = DocumentVisualLine {
@@ -1952,21 +2036,12 @@ mod tests {
             },
             source_line: 0,
         };
-        let spans = segments_to_spans(
-            line_segments(&short, base_style, &doc_styles, 20),
-            0,
-            2,
-            &[(0, 10)],
-            sel,
-            visual_line_render_prefix_bytes(&short),
-        );
-        let scrolled = crop_spans_for_viewport(spans, 3, usize::MAX);
-        assert_eq!(scrolled.iter().map(|s| s.content.len()).sum::<usize>(), 5);
-        assert!(
-            scrolled
-                .iter()
-                .all(|s| s.style.bg != Some(crate::render::style::Color::Blue))
-        );
+        let painted = paint_selected(&short, base_style, 2, 10, 3);
+        assert!(selected_text(&painted).is_empty());
+        for x in 0..5 {
+            assert_eq!(Some(painted[(x, 0)].bg), to_cell_style(block_style).bg);
+        }
+        assert_ne!(Some(painted[(5, 0)].bg), to_cell_style(block_style).bg);
     }
 
     #[test]
@@ -2012,5 +2087,87 @@ mod tests {
             .map(|vi| !is_source_mode_continuation(&lines, vi, 0))
             .collect();
         assert_eq!(numbered, vec![false, false, true, true, false]);
+    }
+
+    #[test]
+    fn streaming_renderer_preserves_selection_h_scroll_clip_and_empty_line_highlight() {
+        use super::{DocumentViewRenderCtx, render_document_view};
+        use crate::render::Frame;
+        use crate::render::buffer::Buffer;
+        use crate::style::{Rect, Theme};
+        use crate::widgets::DocumentView;
+        use crate::widgets::document_view::node::DocumentViewNode;
+        use crate::widgets::document_view::planner::{
+            apply_visual_plan_to_node, build_document_visual_plan,
+        };
+        use crate::widgets::document_view::{ContentFormatter, FormatInput, PlainFormatter};
+
+        let dv = DocumentView::new("abcdef\n\nghi")
+            .border(false)
+            .wrap(false)
+            .scrollbar(false)
+            .line_numbers(true)
+            .selection_style(Style::new().bg(Color::Blue));
+        let mut node = DocumentViewNode::from(dv);
+        let doc = PlainFormatter.format(FormatInput {
+            value: &node.value,
+            content_type: None,
+            document_styles: Some(&node.doc_styles),
+        });
+        let plan = build_document_visual_plan(&node, &doc, 16, 0);
+        apply_visual_plan_to_node(&mut node, plan);
+        // Select from byte 2 ("cdef\n\ngh") across the empty middle line.
+        node.selection_anchor = Some(2);
+        node.selection_cursor = 10;
+        node.h_scroll_offset = 1;
+
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 3,
+        };
+        let mut buf = Buffer::empty(crate::render::layout::Rect::new(0, 0, 12, 3));
+        let mut frame = Frame::new(&mut buf);
+        let theme = Theme::default();
+        render_document_view(
+            &mut frame,
+            &node,
+            DocumentViewRenderCtx {
+                #[cfg(feature = "image")]
+                images: None,
+                rect,
+                clip_bounds: Some(Rect {
+                    x: 0,
+                    y: 0,
+                    w: 9,
+                    h: 3,
+                }),
+                is_focused: false,
+                is_hovered: false,
+                scrollbar_focus_override: false,
+                parent_integrated_v: None,
+                parent_integrated_h: None,
+                theme: &theme,
+                copy_feedback_style: None,
+                #[cfg(feature = "diff-view")]
+                hover_mouse_pos: None,
+                content_override: None,
+            },
+        );
+
+        let gutter_w = node.gutter_width();
+        let gutter_row0: String = (0..gutter_w).map(|x| buf[(x, 0)].symbol()).collect();
+        assert_eq!(gutter_row0, "1 │");
+        let content_row0: String = (gutter_w..9).map(|x| buf[(x, 0)].symbol()).collect();
+        assert_eq!(content_row0, "bcdef ");
+        // Byte 1 ('b') is unselected, byte 2 ('c') is selected.
+        assert_ne!(buf[(gutter_w, 0)].bg, crate::render::style::Color::Blue);
+        assert_eq!(buf[(gutter_w + 1, 0)].bg, crate::render::style::Color::Blue);
+        // Empty middle line shows the synthetic selected newline cell.
+        assert_eq!(buf[(gutter_w, 1)].symbol(), " ");
+        assert_eq!(buf[(gutter_w, 1)].bg, crate::render::style::Color::Blue);
+        // Clipped columns beyond x=9 remain untouched spaces.
+        assert_eq!(buf[(9, 0)].symbol(), " ");
     }
 }

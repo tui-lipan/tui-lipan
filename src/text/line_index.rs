@@ -47,15 +47,31 @@ pub struct LineIndex {
     text_len: usize,
 }
 
+#[inline]
+fn newline_offsets(text: &str) -> impl Iterator<Item = usize> + '_ {
+    #[cfg(feature = "terminal")]
+    {
+        memchr::memchr_iter(b'\n', text.as_bytes())
+    }
+    #[cfg(not(feature = "terminal"))]
+    {
+        text.match_indices('\n').map(|(byte, _)| byte)
+    }
+}
+
+/// A trailing newline starts an empty logical line.
+#[inline]
+pub(crate) fn count_lines(text: &str) -> usize {
+    newline_offsets(text).count() + 1
+}
+
 impl LineIndex {
     /// Build a line index for a text snapshot.
     pub fn new(text: &str) -> Self {
-        let mut line_starts = vec![0];
-        for (byte, ch) in text.char_indices() {
-            if ch == '\n' {
-                line_starts.push(byte + ch.len_utf8());
-            }
-        }
+        let initial_cap = (text.len() / 48).min(65_536).saturating_add(1);
+        let mut line_starts = Vec::with_capacity(initial_cap);
+        line_starts.push(0);
+        line_starts.extend(newline_offsets(text).map(|byte| byte + 1));
 
         Self {
             line_starts,
@@ -130,8 +146,20 @@ impl LineIndex {
         let column_text = &text[start..byte];
         let column = match encoding {
             TextEncoding::Utf8 => byte - start,
-            TextEncoding::Utf16 => column_text.chars().map(char::len_utf16).sum(),
-            TextEncoding::UnicodeScalar => column_text.chars().count(),
+            TextEncoding::Utf16 => {
+                if column_text.is_ascii() {
+                    byte - start
+                } else {
+                    column_text.chars().map(char::len_utf16).sum()
+                }
+            }
+            TextEncoding::UnicodeScalar => {
+                if column_text.is_ascii() {
+                    byte - start
+                } else {
+                    column_text.chars().count()
+                }
+            }
         };
 
         TextPosition { line, column }
@@ -148,12 +176,13 @@ impl LineIndex {
         let start = self.line_start(line).min(text.len());
         let end = self.line_end(text, line).max(start);
         let line_text = &text[start..end];
+        let column = position.column.min(line_text.len());
+        // A lookup near the start of a long line should not scan its suffix.
         let offset = match encoding {
-            TextEncoding::Utf8 => clamp_cursor(line_text, position.column),
-            TextEncoding::Utf16 => byte_offset_for_utf16_column(line_text, position.column),
-            TextEncoding::UnicodeScalar => {
-                byte_offset_for_scalar_column(line_text, position.column)
-            }
+            TextEncoding::Utf8 => clamp_cursor(line_text, column),
+            _ if line_text.as_bytes()[..column].is_ascii() => column,
+            TextEncoding::Utf16 => byte_offset_for_utf16_column(line_text, column),
+            TextEncoding::UnicodeScalar => byte_offset_for_scalar_column(line_text, column),
         };
 
         start + offset
@@ -413,5 +442,50 @@ mod tests {
             index.byte_to_position(text, 3),
             TextPosition { line: 0, column: 3 }
         );
+    }
+
+    #[test]
+    fn newline_scan_matches_reference_across_chunk_boundaries_and_utf8() {
+        let mut samples: Vec<String> = vec![
+            String::new(),
+            "\n".into(),
+            "\n\n\n\n\n\n\n\n\n".into(),
+            "01234567\n89abcdef\n".into(),
+            "a\n\x0bnot a newline".into(),
+            "aé你💩\n0123456\n789\n\nend".into(),
+        ];
+        // Exercise different alignments in both the standard and terminal scanners.
+        for offset in 0..24 {
+            let mut s = "x".repeat(offset);
+            s.push('\n');
+            s.push_str(&"y".repeat(24 - offset));
+            samples.push(s);
+        }
+
+        for sample in &samples {
+            let mut expected = vec![0];
+            for (byte, ch) in sample.char_indices() {
+                if ch == '\n' {
+                    expected.push(byte + 1);
+                }
+            }
+            let index = LineIndex::new(sample);
+            assert_eq!(index.line_starts, expected, "mismatch for {sample:?}");
+            assert_eq!(count_lines(sample), expected.len());
+            for (byte, _) in sample.char_indices() {
+                for enc in [
+                    TextEncoding::Utf8,
+                    TextEncoding::Utf16,
+                    TextEncoding::UnicodeScalar,
+                ] {
+                    let pos = index.byte_to_position_with_encoding(sample, byte, enc);
+                    assert_eq!(
+                        index.position_to_byte_with_encoding(sample, pos, enc),
+                        byte,
+                        "round-trip failed for {sample:?} at byte {byte} ({enc:?})"
+                    );
+                }
+            }
+        }
     }
 }
