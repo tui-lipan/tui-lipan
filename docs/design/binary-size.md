@@ -21,14 +21,46 @@ component still displays only a label.
 The check also inspects the unstripped symbols. The flowchart control must
 contain its renderer, and the `TextArea` editor control must contain its
 renderer and key handler. The collections control must contain the `List` and
-`Table` renderers, and the charts control must contain the `Chart`, `Sparkline`
-and `Heatmap` renderers. Non-diagram builds must omit the specialized diagram
-renderers and document diagram rasterizer, and non-editor builds must omit the
-`TextArea` renderer, reconciler, key handler and Vim dispatcher. Builds without
-collections must omit `List` and `Table` measurement, reconciliation and
-rendering. Builds without charts must omit the same stages of the three chart
-widgets. If a toolchain starts inlining or renaming these functions,
-inspect the controls before interpreting a missing symbol as savings.
+`Table` renderers, the charts control must contain the `Chart`, `Sparkline`
+and `Heatmap` renderers, and the tabs control must contain the
+`DraggableTabBar` renderer, reconciler, measurer and drag handler. Non-diagram
+builds must omit the specialized diagram renderers and document diagram
+rasterizer, and non-editor builds must omit the `TextArea` renderer,
+reconciler, key handler and Vim dispatcher. Builds without collections must
+omit `List` and `Table` measurement, reconciliation and rendering. Builds
+without charts must omit the same stages of the three chart widgets. Builds
+without `DraggableTabBar` must omit its measurement, reconciliation, rendering,
+viewport layout and drag handlers. If a toolchain starts inlining or renaming
+these functions, inspect the controls before interpreting a missing symbol as
+savings.
+
+## Regression thresholds and reports
+
+The Binary size workflow checks changes to the framework, macro crate and
+probe on pull requests and pushes to main. You can also run it manually.
+
+`./scripts/size-probe/check` wraps `scripts/size_gate.py check` and enforces
+the stripped executable budgets committed in
+`scripts/size-probe/thresholds.json`:
+
+- **Pinned toolchain and host:** `thresholds.json` pins Rust `1.96.1` on
+  `x86_64-unknown-linux-gnu`. When `RUSTUP_TOOLCHAIN` is unset and `rustup` has
+  the pinned toolchain installed, the gate selects it automatically. Otherwise
+  it exits with status `2` unless `--allow-toolchain-mismatch` is passed for an
+  advisory local run. Only the pinned compiler and host can update the file.
+- **Thresholds:** each probe records its measured `baseline_bytes` and a
+  `max_bytes` budget (`+1.0%` slack to absorb minor dependency patch noise while
+  catching unused-widget or dependency regressions). Exceeding `max_bytes` or
+  failing any positive or negative symbol control exits with status `1`.
+- **Reports:** pass `--json`, `--json-out <path>`, or `--markdown-out <path>`
+  to export machine-readable or Markdown tables. When `GITHUB_STEP_SUMMARY` is
+  set in CI, the Markdown table is appended automatically.
+- **Updating budgets:** after an intentional size change or optimization on the
+  pinned toolchain, run `./scripts/size-probe/check --update` (which refuses to
+  write if any symbol control fails) and explain the diff in the PR.
+
+Unit tests for threshold evaluation, symbol controls, toolchain pinning and
+reports live in `scripts/test_size_gate.py` (`python3 -m unittest scripts.test_size_gate`).
 
 For comparisons use the same probe source, probe lockfile, compiler, target,
 linker and flags on both revisions. The probe has its own ignored Cargo.lock.
@@ -166,6 +198,42 @@ node. Calls through them occur per widget, outside sample and cell loops.
 `Chart`. Each sparkline element costs one more heap allocation, and
 every `Element` shrinks from 864 to 792 bytes. The size of `Node` stays the
 same. These measurements cover file size only.
+
+## Dropping unused `DraggableTabBar` code
+
+Linux x86-64 GNU, Rust 1.96.1, release optimization, ThinLTO, one codegen
+unit and abort on panic. The starting revision was `c90b1800` (after 0.62.0).
+The two columns use identical probe source, probe lockfile, flags, checkout
+path and dependency versions.
+
+| Probe | Before (bytes) | After (bytes) | Saved |
+| --- | ---: | ---: | ---: |
+| Label, default features off | 4,620,448 | 4,512,960 | 2.3% |
+| Label, default features | 5,068,256 | 4,960,768 | 2.1% |
+| Label, only `terminal` | 4,997,616 | 4,889,664 | 2.2% |
+| One flowchart, default features off | 4,805,568 | 4,698,208 | 2.2% |
+| One `TextArea`, default features off | 5,076,368 | 4,968,976 | 2.1% |
+| One `List` and one `Table`, default features off | 4,844,256 | 4,738,576 | 2.2% |
+| One `Chart`, `Sparkline` and `Heatmap`, default features off | 4,727,496 | 4,620,008 | 2.3% |
+| One `DraggableTabBar`, default features off (control) | 4,633,744 | 4,634,624 | -0.02% |
+
+`DraggableTabBar` and `DraggableTabBarNode` now carry a static
+`DraggableTabBarDispatch` table bound at `DraggableTabBar::default()` /
+`DraggableTabBar::new()`, following the `TextArea`, `List` and `Table` pattern.
+Layout measurement, reconciliation, painting, `WidgetNode` hit-testing and
+context-menu routing, keyboard and scroll handlers, mouse click gathering,
+middle-click close, hover target resolution, drag reorder/transfer/edge-scroll
+handlers, tab spinner animation and semantic child projection all dispatch
+through that table (with transient `DraggableTabBarAction` and
+`DraggableTabBarDrag` values carrying the same pointer). Apps that never
+construct a `DraggableTabBar` drop 103–106 KiB of unused tab strip code.
+
+The trade-off is one `&'static DraggableTabBarDispatch` pointer (8 bytes on
+64-bit targets) in each already-boxed `DraggableTabBar` and
+`DraggableTabBarNode`, plus one pointer in transient click/drag records. The
+sizes of `Element` and `Node` stay the same, and the positive control grew by
+880 bytes (+0.02%). Dispatch occurs per widget/interaction outside cell loops
+and adds no heap allocations. These measurements cover file size only.
 
 ## Rozi case study
 

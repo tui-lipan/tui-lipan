@@ -1,0 +1,40 @@
+{
+  "toolchain": "1.96.1",
+  "host": "x86_64-unknown-linux-gnu",
+  "recorded_with": "rustc 1.96.1 (31fca3adb 2026-06-26)",
+  "slack_pct": 1.0,
+  "probes": {
+    "minimal": {
+      "baseline_bytes": 4512960,
+      "max_bytes": 4558090
+    },
+    "flowchart": {
+      "baseline_bytes": 4698208,
+      "max_bytes": 4745190
+    },
+    "editor": {
+      "baseline_bytes": 4968976,
+      "max_bytes": 5018666
+    },
+    "collections": {
+      "baseline_bytes": 4738576,
+      "max_bytes": 4785962
+    },
+    "charts": {
+      "baseline_bytes": 4620008,
+      "max_bytes": 4666208
+    },
+    "tabs": {
+      "baseline_bytes": 4634624,
+      "max_bytes": 4680970
+    },
+    "default": {
+      "baseline_bytes": 4960768,
+      "max_bytes": 5010376
+    },
+    "terminal": {
+      "baseline_bytes": 4889664,
+      "max_bytes": 4938561
+    }
+  }
+}

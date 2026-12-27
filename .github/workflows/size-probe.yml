@@ -1,0 +1,48 @@
+name: Binary size
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/size-probe.yml"
+      - "scripts/size-probe/**"
+      - "scripts/size_gate.py"
+      - "scripts/test_size_gate.py"
+      - "src/**"
+      - "Cargo.toml"
+      - "crates/tui-lipan-macro/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/size-probe.yml"
+      - "scripts/size-probe/**"
+      - "scripts/size_gate.py"
+      - "scripts/test_size_gate.py"
+      - "src/**"
+      - "Cargo.toml"
+      - "crates/tui-lipan-macro/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: size-probe-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  size:
+    name: Stripped Linux binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: scripts/size-probe
+      - run: python3 -m unittest discover -s scripts -p test_size_gate.py
+      - run: ./scripts/size-probe/check

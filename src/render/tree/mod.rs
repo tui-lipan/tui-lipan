@@ -36,7 +36,6 @@ use crate::render::renderers::{
     checkbox::render_checkbox_node,
     divider::render_divider_node,
     document_view::DocumentViewRenderCtx,
-    draggable_tab_bar::render_draggable_tab_bar_node,
     frame::{FrameRenderCtx, render_frame},
     hex_area::render_hex_area_node,
     input::render_input_node,
@@ -1801,7 +1800,7 @@ fn render_node(
             render_tabs_node(state, node_id, node, rect, rrect, clip_bounds);
         }
         NodeKind::DraggableTabBar(node) => {
-            render_draggable_tab_bar_node(state, node_id, node, rect, rrect, clip_bounds);
+            (node.dispatch.paint)(state, node_id, node, rect, rrect, clip_bounds);
         }
         NodeKind::Sparkline(node) => {
             (node.paint)(

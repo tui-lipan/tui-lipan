@@ -74,7 +74,7 @@ fn next_spinner_frame_tick(tick: usize, speed: crate::widgets::SpinnerSpeed) -> 
         .max(tick.saturating_add(1))
 }
 
-fn advance_tab_spinners(
+pub(crate) fn advance_tab_spinners(
     node: &mut crate::widgets::draggable_tab_bar::DraggableTabBarNode,
     tick: usize,
     next_tick: &mut usize,
@@ -137,7 +137,7 @@ fn advance_node_spinners(kind: &mut NodeKind, tick: usize, next_tick: &mut usize
             &node.spinner_style,
             next_tick,
         ),
-        NodeKind::DraggableTabBar(node) => advance_tab_spinners(node, tick, next_tick),
+        NodeKind::DraggableTabBar(node) => (node.dispatch.advance_spinners)(node, tick, next_tick),
         NodeKind::List(node) => advance_list_spinners(node, tick, next_tick),
         _ => false,
     }

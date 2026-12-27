@@ -17,6 +17,7 @@ flowchart = []
 editor = []
 collections = []
 charts = []
+tabs = []
 
 [profile.release]
 lto = "thin"

@@ -634,8 +634,12 @@ pub(crate) fn dispatch_key(
         handlers::InteractiveTag::Terminal => handlers::terminal::handle_key(tree, id, key, ctx),
         handlers::InteractiveTag::PanView => handlers::pan_view::handle_key(tree, id, &key),
         handlers::InteractiveTag::ScrollView => handlers::scroll_view::handle_key(tree, id, &key),
-        handlers::InteractiveTag::Tabs | handlers::InteractiveTag::DraggableTabBar => {
-            handlers::tabs::handle_key(tree, id, key)
+        handlers::InteractiveTag::Tabs => handlers::tabs::handle_key(tree, id, key),
+        handlers::InteractiveTag::DraggableTabBar => {
+            let NodeKind::DraggableTabBar(bar) = &tree.node(id).kind else {
+                unreachable!()
+            };
+            (bar.dispatch.handle_key)(tree, id, key)
         }
         handlers::InteractiveTag::DocumentView => {
             handlers::document_view::handle_key(tree, id, key, ctx)

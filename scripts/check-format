@@ -53,6 +53,7 @@ if [[ "${1:-}" != "--docs-only" ]]; then
     check "Widget API generator tests" python3 -m unittest scripts.test_widget_api
     check "Release tooling" python3 -m unittest scripts.test_release_notes scripts.test_bump_version scripts.test_export_parity
     check "Performance gate verdicts" python3 -m unittest scripts.test_perf_gate
+    check "Size gate verdicts" python3 -m unittest scripts.test_size_gate
     check "Terminal corpus" python3 scripts/capture-terminal-corpus --check
     check "Macro and Rust formatting" check_macro_and_rust_formatting
     check "Workspace formatting" cargo fmt --all -- --check

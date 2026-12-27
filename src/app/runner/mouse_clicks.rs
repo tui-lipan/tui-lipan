@@ -142,40 +142,23 @@ impl<C: Component> AppRunner<C> {
         dirty: bool,
     ) -> bool {
         if action.overflow_scroll_step != 0 {
-            let rect = if self.core.tree.is_valid(action.node_id) {
-                self.core.tree.node(action.node_id).rect
-            } else {
+            if !self.core.tree.is_valid(action.node_id) {
                 return dirty;
-            };
-            if self.core.tree.is_valid(action.node_id)
-                && let NodeKind::DraggableTabBar(node_tabs) =
-                    &mut self.core.tree.node_mut(action.node_id).kind
-            {
-                let inner = rect.inner(node_tabs.border, node_tabs.padding);
-                let next = crate::widgets::DraggableTabBar::scroll_offset_for_step(
-                    &node_tabs.tabs,
-                    &node_tabs.display_options(),
-                    &node_tabs.viewport_options(inner.w as usize),
-                    action.overflow_scroll_step > 0,
-                    crate::widgets::draggable_tab_bar::TAB_SCROLL_BUTTON_STEP_CHARS,
-                );
-                if next != node_tabs.scroll_offset {
-                    node_tabs.scroll_offset = next;
-                    node_tabs.scroll_override = Some(next);
-                    return true;
-                }
+            }
+            if (action.dispatch.scroll_step_overflow)(
+                &mut self.core.tree,
+                action.node_id,
+                action.overflow_scroll_step > 0,
+            ) {
+                return true;
             }
         } else if action.close_hit {
             if let Some(cb) = action.on_close {
-                if self.core.tree.is_valid(action.node_id) {
-                    let rect = self.core.tree.node(action.node_id).rect;
-                    if let NodeKind::DraggableTabBar(node_tabs) =
-                        &mut self.core.tree.node_mut(action.node_id).kind
-                    {
-                        let inner = rect.inner(node_tabs.border, node_tabs.padding);
-                        node_tabs.lock_closed_tab_width(action.tab_index, inner.w as usize);
-                    }
-                }
+                (action.dispatch.lock_closed_tab_width)(
+                    &mut self.core.tree,
+                    action.node_id,
+                    action.tab_index,
+                );
                 cb.emit(crate::widgets::DraggableTabCloseEvent {
                     index: action.tab_index,
                 });
@@ -220,6 +203,7 @@ impl<C: Component> AppRunner<C> {
                 };
                 self.drag.active =
                     ActiveDrag::DraggableTabBar(crate::app::input::drag::DraggableTabBarDrag {
+                        dispatch: action.dispatch,
                         source_id: action.node_id,
                         source_bar_id: action.bar_id.clone(),
                         source_index: action.tab_index,

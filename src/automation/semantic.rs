@@ -2100,87 +2100,15 @@ fn synthetic_semantic_children(
                 })
                 .collect()
         }
-        NodeKind::DraggableTabBar(tabs) => {
-            let content = node.rect.inner(tabs.border, tabs.padding);
-            let (displayed, selected) = tabs.displayed_tabs();
-            let layout = crate::widgets::DraggableTabBar::viewport_layout(
-                &displayed,
-                &tabs.display_options(),
-                &tabs.viewport_options(usize::from(content.w)),
-            );
-            let identities = sibling_identities(displayed.iter().map(|tab| tab.id.as_ref()));
-            displayed
-                .iter()
-                .enumerate()
-                .map(|(index, tab)| {
-                    let (offset, width) = layout
-                        .visible_tabs
-                        .iter()
-                        .find(|visible| visible.index == index)
-                        .map_or((content.w, 0), |visible| {
-                            let width = visible.end.saturating_sub(visible.start);
-                            (
-                                u16::try_from(visible.start).unwrap_or(u16::MAX),
-                                u16::try_from(width).unwrap_or(u16::MAX),
-                            )
-                        });
-                    let id = synthetic_semantic_id(
-                        node.id,
-                        SYNTHETIC_TAB,
-                        ItemKey::new(index, identities[index]),
-                        ItemKey::At(0),
-                        used_ids,
-                    );
-                    let action = tab.kind == crate::widgets::DraggableTabKind::Action;
-                    let enabled = enabled && !tab.disabled;
-                    let mut actions = Vec::new();
-                    if enabled {
-                        let selectable = crate::widgets::draggable_tab_bar::is_selectable_tab(tab);
-                        if tabs.on_click.is_some()
-                            || (action && tabs.on_action.is_some())
-                            || (selectable && tabs.on_select.is_some())
-                        {
-                            actions.push(SemanticAction::Click);
-                        }
-                        if tabs.draggable
-                            && crate::widgets::draggable_tab_bar::is_reorderable_tab(tab)
-                            && (tabs.on_reorder.is_some()
-                                || tabs.on_transfer.is_some()
-                                || tabs.on_drag_start.is_some())
-                        {
-                            actions.push(SemanticAction::Drag);
-                        }
-                    }
-                    let mut node = synthetic_node(
-                        id,
-                        if action {
-                            SemanticRole::Button
-                        } else {
-                            SemanticRole::Tab
-                        },
-                        Some(tab.label.to_string()),
-                        (!action).then_some(selected == Some(index)),
-                        Rect {
-                            x: content
-                                .x
-                                .saturating_add(i16::try_from(offset).unwrap_or(i16::MAX)),
-                            y: content.y,
-                            w: width,
-                            h: content.h.min(1),
-                        },
-                        clipped_bounds,
-                        viewport,
-                        enabled,
-                        actions,
-                        node.id,
-                        overlay_order,
-                        Vec::new(),
-                    );
-                    node.description = tab.semantic_description.as_ref().map(ToString::to_string);
-                    node
-                })
-                .collect()
-        }
+        NodeKind::DraggableTabBar(tabs) => (tabs.dispatch.project_semantic_children)(
+            node,
+            tabs,
+            clipped_bounds,
+            viewport,
+            enabled,
+            overlay_order,
+            used_ids,
+        ),
         _ => Vec::new(),
     }
 }
@@ -3025,6 +2953,96 @@ fn semantic_actions(node: &Node) -> Vec<SemanticAction> {
         _ => {}
     }
     actions
+}
+
+pub(crate) fn project_draggable_tab_bar_children(
+    node: &Node,
+    tabs: &crate::widgets::internal::DraggableTabBarNode,
+    clipped_bounds: Rect,
+    viewport: Rect,
+    enabled: bool,
+    overlay_order: Option<u64>,
+    used_ids: &mut HashSet<u64>,
+) -> Vec<SemanticNode> {
+    let content = node.rect.inner(tabs.border, tabs.padding);
+    let (displayed, selected) = tabs.displayed_tabs();
+    let layout = crate::widgets::DraggableTabBar::viewport_layout(
+        &displayed,
+        &tabs.display_options(),
+        &tabs.viewport_options(usize::from(content.w)),
+    );
+    let identities = sibling_identities(displayed.iter().map(|tab| tab.id.as_ref()));
+    displayed
+        .iter()
+        .enumerate()
+        .map(|(index, tab)| {
+            let (offset, width) = layout
+                .visible_tabs
+                .iter()
+                .find(|visible| visible.index == index)
+                .map_or((content.w, 0), |visible| {
+                    let width = visible.end.saturating_sub(visible.start);
+                    (
+                        u16::try_from(visible.start).unwrap_or(u16::MAX),
+                        u16::try_from(width).unwrap_or(u16::MAX),
+                    )
+                });
+            let id = synthetic_semantic_id(
+                node.id,
+                SYNTHETIC_TAB,
+                ItemKey::new(index, identities[index]),
+                ItemKey::At(0),
+                used_ids,
+            );
+            let action = tab.kind == crate::widgets::DraggableTabKind::Action;
+            let enabled = enabled && !tab.disabled;
+            let mut actions = Vec::new();
+            if enabled {
+                let selectable = crate::widgets::draggable_tab_bar::is_selectable_tab(tab);
+                if tabs.on_click.is_some()
+                    || (action && tabs.on_action.is_some())
+                    || (selectable && tabs.on_select.is_some())
+                {
+                    actions.push(SemanticAction::Click);
+                }
+                if tabs.draggable
+                    && crate::widgets::draggable_tab_bar::is_reorderable_tab(tab)
+                    && (tabs.on_reorder.is_some()
+                        || tabs.on_transfer.is_some()
+                        || tabs.on_drag_start.is_some())
+                {
+                    actions.push(SemanticAction::Drag);
+                }
+            }
+            let mut node = synthetic_node(
+                id,
+                if action {
+                    SemanticRole::Button
+                } else {
+                    SemanticRole::Tab
+                },
+                Some(tab.label.to_string()),
+                (!action).then_some(selected == Some(index)),
+                Rect {
+                    x: content
+                        .x
+                        .saturating_add(i16::try_from(offset).unwrap_or(i16::MAX)),
+                    y: content.y,
+                    w: width,
+                    h: content.h.min(1),
+                },
+                clipped_bounds,
+                viewport,
+                enabled,
+                actions,
+                node.id,
+                overlay_order,
+                Vec::new(),
+            );
+            node.description = tab.semantic_description.as_ref().map(ToString::to_string);
+            node
+        })
+        .collect()
 }
 
 fn supports_semantic_click(node: &Node) -> bool {

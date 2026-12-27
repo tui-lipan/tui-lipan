@@ -91,6 +91,12 @@ pub(crate) fn handle_key(tree: &NodeTree, id: NodeId, key: KeyEvent) -> bool {
                 node.on_select.as_ref(),
             ) || node.on_key.as_ref().is_some_and(|cb| cb.handle(key))
         }
+        _ => false,
+    }
+}
+
+pub(crate) fn handle_draggable_tab_bar_key(tree: &NodeTree, id: NodeId, key: KeyEvent) -> bool {
+    match &tree.node(id).kind {
         NodeKind::DraggableTabBar(node) if !node.disabled => {
             navigate(
                 key,
