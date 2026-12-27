@@ -43,13 +43,20 @@ The copied expression leaves application state and message handling to the
 caller. Press `g` to read the widget's guide or `/` to search all the bundled
 guides offline.
 
+Pass `--registry PATH` (repeatable) to browse an offline
+[widget registry](../widget-registry.md) alongside built-ins: press `R` (or
+search with `f` and `/`) to inspect a registry widget's docs, compatibility,
+properties, callbacks and read-only example snippet (`c` copies it) without
+compiling or executing third-party code.
+
 ![FileTree preview with Git changes, editable properties and the Rust code for the in-memory workspace](/widget-explorer.png)
 
 ## Look up widgets without a terminal
 
 `lipan widgets` lists every widget with its category, purpose and Cargo
 features. `lipan describe` shows the API of one. Both work offline, outside a
-project and without a TTY.
+project and without a TTY. Pass `--registry PATH` to include offline
+[widget registry](../widget-registry.md) catalogs.
 
 ```sh
 lipan widgets
@@ -107,10 +114,10 @@ condition.
 
 Names, categories and descriptions come from the [widget guides](../widgets/index.md)
 bundled with the CLI. Members the guides leave out use their API documentation.
-Signatures, defaults, payloads and feature gates come from the Rust source through
-`scripts/generate-widget-api.py`, which writes `crates/lipan-cli/src/widgets/api.json`.
-`scripts/check-format` fails when that file is stale. Update it with
-`python3 scripts/generate-widget-api.py --write`.
+Signatures, defaults, payloads, feature gates and `rsx!` macro metadata come from
+the Rust source through `scripts/generate-widget-api.py`, which writes
+`crates/lipan-cli/src/widgets/api.json`. `scripts/check-format` fails when that
+file is stale. Update it with `python3 scripts/generate-widget-api.py --write`.
 
 ## Keeping the code and preview in sync
 

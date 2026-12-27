@@ -1,6 +1,7 @@
 //! Offline search over the same widget guides published by the library.
 
 use crate::playground::{Message, Playground};
+use crate::widgets::registry::LoadedRegistries;
 use tui_lipan::prelude::*;
 
 /// `build.rs` sets the directory: the packaged copy, or `docs/widgets` in a checkout.
@@ -27,6 +28,14 @@ const GUIDES: &[(&str, &str)] = &[
     widget_guide!("terminal.md"),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RegistryReturn {
+    Demo,
+    WidgetSearch,
+    RegistrySearch,
+    DocsSearch,
+}
+
 #[derive(Default)]
 pub enum Page {
     #[default]
@@ -38,6 +47,17 @@ pub enum Page {
         body: &'static str,
         return_to_search: bool,
     },
+    RegistrySearch,
+    RegistryDetail {
+        index: usize,
+        return_to: RegistryReturn,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchTarget {
+    BuiltIn(&'static str),
+    Registry(usize),
 }
 
 /// Read a bundled page by its file name in `docs/widgets`.
@@ -79,7 +99,36 @@ pub fn article_for_widget(name: &str) -> Option<&'static str> {
         .map(|item| item.value)
 }
 
-pub fn search(ctx: &Context<Playground>) -> Element {
+pub fn search(ctx: &Context<Playground>, registries: &LoadedRegistries) -> Element {
+    let builtin_items =
+        topics(GUIDES).map(|item| SearchItem::new(item.label, SearchTarget::BuiltIn(item.value)));
+    let registry_items = registries
+        .widgets
+        .iter()
+        .enumerate()
+        .map(|(index, widget)| {
+            let badge = match &widget.registry_name {
+                Some(name) => format!("[registry: {name}]"),
+                None => "[registry]".to_owned(),
+            };
+            let mut item = SearchItem::new(widget.name.clone(), SearchTarget::Registry(index))
+                .description(format!(
+                    "{badge} {} — {}",
+                    widget.category, widget.description
+                ))
+                .alias(widget.category.clone())
+                .alias("registry");
+            if let Some(crate_name) = &widget.crate_name {
+                item = item.alias(crate_name.clone());
+            }
+            for tag in &widget.tags {
+                item = item.alias(tag.clone());
+            }
+            for feature in &widget.features {
+                item = item.alias(feature.clone());
+            }
+            item
+        });
     Frame::new()
         .border(true)
         .title("Widget reference")
@@ -92,12 +141,18 @@ pub fn search(ctx: &Context<Playground>) -> Element {
                 // Enter on the current query as the guide grows past 100.
                 .sync_match_limit(usize::MAX)
                 .activate_on_click(true)
-                .items(topics(GUIDES))
+                .items(builtin_items.chain(registry_items))
                 .placeholder("Search widgets and guides")
-                .on_activate(ctx.link().callback(|event: SearchEvent<&'static str>| {
-                    Message::Read {
-                        body: event.item.value,
-                        return_to_search: true,
+                .on_activate(ctx.link().callback(|event: SearchEvent<SearchTarget>| {
+                    match event.item.value {
+                        SearchTarget::BuiltIn(body) => Message::Read {
+                            body,
+                            return_to_search: true,
+                        },
+                        SearchTarget::Registry(index) => Message::OpenRegistryWidget {
+                            index,
+                            return_to: RegistryReturn::DocsSearch,
+                        },
                     }
                 })),
         )

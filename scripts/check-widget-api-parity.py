@@ -257,6 +257,27 @@ def check_parity(
                 if required not in props:
                     errors.append(f"StyleSlot quadruplet parity: `{name}` is missing `{required}`")
 
+    # 6. Generated `api["rsx"]` metadata matches `rsx_expand.rs` and `ui_children.rs`.
+    rsx_meta = api.get("rsx")
+    if rsx_meta is not None:
+        if rsx_meta.get("constructor_keys") != ctor_keys:
+            errors.append("api.json `rsx.constructor_keys` is out of sync with rsx_expand.rs")
+        if set(rsx_meta.get("default_constructed", [])) != default_constructed:
+            errors.append("api.json `rsx.default_constructed` is out of sync with rsx_expand.rs")
+        if set(rsx_meta.get("element_constraints", [])) != element_constraints:
+            errors.append("api.json `rsx.element_constraints` is out of sync with rsx_expand.rs")
+        if set(rsx_meta.get("key_owned_types", [])) != key_owned:
+            errors.append("api.json `rsx.key_owned_types` is out of sync with rsx_expand.rs")
+        meta_owned = {
+            (widget, prop)
+            for widget, props in rsx_meta.get("widget_owned_constraints", {}).items()
+            for prop in props
+        }
+        if meta_owned != widget_owned:
+            errors.append("api.json `rsx.widget_owned_constraints` is out of sync with rsx_expand.rs")
+        if set(rsx_meta.get("children", {}).keys()) != ui_parents:
+            errors.append("api.json `rsx.children` is out of sync with src/core/ui_children.rs")
+
     return errors
 
 

@@ -1,14 +1,32 @@
 mod catalog;
+mod registry_view;
 mod themes;
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::ExitCode;
 
 use tui_lipan::SlotRegistry;
 use tui_lipan::prelude::*;
 
+use crate::guide::RegistryReturn;
+use crate::widgets::registry::LoadedRegistries;
 use catalog::{
     CATALOG, PreviewHooks, PropControl, PropSpec, WidgetConfig, build_preview_element,
     emit_builder_code,
 };
 use themes::{THEMES, ThemeEntry};
+
+const HELP: &str = "lipan playground [--registry PATH]...
+
+Explore built-in widgets interactively, edit properties, try themes and sizes,
+and copy Rust builder code.
+
+Pass --registry PATH (repeatable) to also browse and search an offline JSON
+widget catalog (read-only docs, examples and compatibility; no code executed).
+
+Options:
+  --registry PATH   Load an offline JSON widget catalog (repeatable)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreviewSize {
@@ -63,15 +81,25 @@ impl PreviewSize {
 
 pub struct Playground {
     slots: SlotRegistry<usize>,
+    registries: LoadedRegistries,
 }
 
 impl Playground {
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::with_registries(LoadedRegistries::default())
+    }
+
+    pub(crate) fn with_registries(registries: LoadedRegistries) -> Self {
         let mut slots = SlotRegistry::new();
         slots.register("toolbar", "index", 0, |index: &usize| {
             Some(Text::new(format!("{:02} / {:02}", index + 1, CATALOG.len())).into())
         });
-        Self { slots }
+        Self { slots, registries }
+    }
+
+    fn has_registries(&self) -> bool {
+        !self.registries.widgets.is_empty()
     }
 }
 
@@ -202,6 +230,12 @@ pub enum Message {
     OpenThemeSearch,
     OpenDocsSearch,
     OpenWidgetDocs,
+    OpenRegistrySearch,
+    OpenRegistryWidget {
+        index: usize,
+        return_to: RegistryReturn,
+    },
+    CopyRegistrySnippet(usize),
     SelectWidget(usize),
     SelectTheme(usize),
     CycleTheme(isize),
@@ -283,6 +317,43 @@ impl Component for Playground {
                 } else {
                     ctx.state.page = crate::guide::Page::Search;
                     ctx.request_focus("topic");
+                }
+            }
+            Message::OpenRegistrySearch => {
+                if self.has_registries() {
+                    ctx.state.page = crate::guide::Page::RegistrySearch;
+                    ctx.state.copy_notice = None;
+                    ctx.request_focus("registry-search");
+                }
+            }
+            Message::OpenRegistryWidget { index, return_to } => {
+                if index < self.registries.widgets.len() {
+                    ctx.state.active_config_mut().collapse_transient_overlays();
+                    ctx.state.page = crate::guide::Page::RegistryDetail { index, return_to };
+                    ctx.state.copy_notice = None;
+                    ctx.request_focus("registry-detail");
+                }
+            }
+            Message::CopyRegistrySnippet(index) => {
+                if let Some(widget) = self.registries.widgets.get(index) {
+                    let snippet = registry_view::copy_snippet(widget);
+                    let line_count = snippet.lines().count();
+                    match ctx.clipboard().copy(&snippet) {
+                        Ok(()) => {
+                            let msg = format!(
+                                "Copied {line_count} {} for {}",
+                                if line_count == 1 { "line" } else { "lines" },
+                                widget.name
+                            );
+                            ctx.toast().push(Toast::new(msg.clone()).duration(2.5));
+                            ctx.state.copy_notice = Some(msg);
+                        }
+                        Err(err) => {
+                            let msg = format!("Copy failed: {err}");
+                            ctx.toast().push(Toast::new(msg.clone()).duration(3.5));
+                            ctx.state.copy_notice = Some(msg);
+                        }
+                    }
                 }
             }
             Message::SelectWidget(index) => {
@@ -404,8 +475,24 @@ impl Component for Playground {
                 },
                 KeyCode::Esc,
             ) => Message::OpenDocsSearch,
+            (Page::RegistryDetail { return_to, .. }, KeyCode::Esc) => match return_to {
+                RegistryReturn::Demo => Message::SelectWidget(ctx.state.index),
+                RegistryReturn::WidgetSearch => Message::OpenWidgetSearch,
+                RegistryReturn::RegistrySearch => Message::OpenRegistrySearch,
+                RegistryReturn::DocsSearch => Message::OpenDocsSearch,
+            },
+            (Page::RegistryDetail { index, .. }, KeyCode::Char('c')) => {
+                Message::CopyRegistrySnippet(*index)
+            }
+            (Page::RegistryDetail { .. }, KeyCode::Char('R')) => Message::OpenRegistrySearch,
+            (Page::RegistryDetail { .. }, KeyCode::Char('f')) => Message::OpenWidgetSearch,
+            (Page::RegistryDetail { .. }, KeyCode::Char('/')) => Message::OpenDocsSearch,
             (
-                Page::Article { .. } | Page::Search | Page::WidgetSearch | Page::ThemeSearch,
+                Page::Article { .. }
+                | Page::Search
+                | Page::WidgetSearch
+                | Page::ThemeSearch
+                | Page::RegistrySearch,
                 KeyCode::Esc,
             ) => Message::SelectWidget(ctx.state.index),
             (Page::Demo, code) => match code {
@@ -431,6 +518,7 @@ impl Component for Playground {
                 KeyCode::Char('}') => Message::AdjustSize(0, 2),
                 KeyCode::Char('c') => Message::CopyCode,
                 KeyCode::Char('r') => Message::ResetProps,
+                KeyCode::Char('R') if self.has_registries() => Message::OpenRegistrySearch,
                 KeyCode::Char('g') => Message::OpenWidgetDocs,
                 KeyCode::Char('v') => Message::TogglePrimaryVariant,
                 KeyCode::Char('+' | '=') => Message::Step(1),
@@ -444,13 +532,27 @@ impl Component for Playground {
 
     fn view(&self, ctx: &Context<Self>) -> Element {
         match ctx.state.page {
-            crate::guide::Page::WidgetSearch => return widget_search_view(ctx),
+            crate::guide::Page::WidgetSearch => {
+                return widget_search_view(ctx, &self.registries);
+            }
             crate::guide::Page::ThemeSearch => return theme_search_view(ctx),
-            crate::guide::Page::Search => return crate::guide::search(ctx),
+            crate::guide::Page::Search => return crate::guide::search(ctx, &self.registries),
             crate::guide::Page::Article {
                 body,
                 return_to_search,
             } => return crate::guide::article(body, return_to_search),
+            crate::guide::Page::RegistrySearch => {
+                return registry_view::search_view(ctx, &self.registries);
+            }
+            crate::guide::Page::RegistryDetail { index, return_to } => {
+                if let Some(widget) = self.registries.widgets.get(index) {
+                    return registry_view::detail_view(
+                        widget,
+                        return_to,
+                        ctx.state.copy_notice.as_deref(),
+                    );
+                }
+            }
             crate::guide::Page::Demo => {}
         }
 
@@ -543,6 +645,15 @@ impl Component for Playground {
                 .automation_id("copy-code"),
         );
         if viewport.w >= 96 {
+            if self.has_registries() {
+                toolbar = toolbar.child(
+                    Button::new("Registry R")
+                        .tab_stop(false)
+                        .on_click(link.callback(|_| Message::OpenRegistrySearch))
+                        .key("registry-catalog")
+                        .automation_id("registry-catalog"),
+                );
+            }
             toolbar = toolbar.child(
                 Button::new("Docs /")
                     .tab_stop(false)
@@ -555,16 +666,33 @@ impl Component for Playground {
             toolbar = toolbar.child(child);
         }
 
-        // Left sidebar: scrollable widget list.
-
+        // Left sidebar: scrollable widget list (built-ins, plus read-only registry entries if loaded).
+        let builtin_count = CATALOG.len();
+        let sidebar_items = CATALOG.iter().map(|entry| ListItem::new(entry.name)).chain(
+            self.registries
+                .widgets
+                .iter()
+                .map(|widget| ListItem::new(widget.name.clone())),
+        );
         let menu = List::new()
-            .items(CATALOG.iter().map(|entry| ListItem::new(entry.name)))
+            .items(sidebar_items)
             .selected(ctx.state.index)
-            .on_select(link.callback(|e: ListEvent| Message::SelectWidget(e.index)))
+            .on_select(link.callback(move |e: ListEvent| {
+                if e.index < builtin_count {
+                    Message::SelectWidget(e.index)
+                } else {
+                    Message::OpenRegistryWidget {
+                        index: e.index - builtin_count,
+                        return_to: RegistryReturn::Demo,
+                    }
+                }
+            }))
             .render_rows(move |row| {
                 let prefix = if row.selected { "›" } else { " " };
                 let badge = if row.index < 6 {
                     format!("{}", row.index + 1)
+                } else if row.index >= builtin_count {
+                    "R".to_owned()
                 } else {
                     "·".to_owned()
                 };
@@ -657,10 +785,17 @@ impl Component for Playground {
         };
 
         let body = HStack::new().gap(1).child(sidebar).child(workspace);
-        let hint = if roomy {
-            "f find · t theme · s size ([/]{/}) · v toggle · +/- step · r reset · c copy · g docs · / ref · q quit"
-        } else {
-            "f find · t theme · s size · v · +/- · c copy · g docs · / ref · q quit"
+        let hint = match (roomy, self.has_registries()) {
+            (true, true) => {
+                "f find · R registry · t theme · s size ([/]{/}) · v · +/- · r reset · c copy · g docs · / ref · q"
+            }
+            (true, false) => {
+                "f find · t theme · s size ([/]{/}) · v toggle · +/- step · r reset · c copy · g docs · / ref · q quit"
+            }
+            (false, true) => "f find · R registry · t theme · s size · c copy · g docs · / ref · q",
+            (false, false) => {
+                "f find · t theme · s size · v · +/- · c copy · g docs · / ref · q quit"
+            }
         };
 
         VStack::new()
@@ -740,18 +875,28 @@ impl Playground {
             .child(toolbar)
             .child(body)
             .child(
-                Text::new("f find · t theme · s size · c copy · / docs · q")
-                    .height(Length::Px(1))
-                    .style(muted),
+                Text::new(if self.has_registries() {
+                    "f find · R registry · t theme · c copy · / docs · q"
+                } else {
+                    "f find · t theme · s size · c copy · / docs · q"
+                })
+                .height(Length::Px(1))
+                .style(muted),
             )
             .into()
     }
 }
 
-fn widget_search_view(ctx: &Context<Playground>) -> Element {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WidgetChoice {
+    BuiltIn(usize),
+    Registry(usize),
+}
+
+fn widget_search_view(ctx: &Context<Playground>, registries: &LoadedRegistries) -> Element {
     let active_idx = ctx.state.index;
-    let items = CATALOG.iter().enumerate().map(|(index, entry)| {
-        let mut item = SearchItem::new(entry.name, index)
+    let builtin_items = CATALOG.iter().enumerate().map(|(index, entry)| {
+        let mut item = SearchItem::new(entry.name, WidgetChoice::BuiltIn(index))
             .description(format!("{} — {}", entry.category, entry.summary))
             .active(index == active_idx);
         for word in entry.keywords.split_whitespace() {
@@ -759,6 +904,36 @@ fn widget_search_view(ctx: &Context<Playground>) -> Element {
         }
         item.alias(entry.category)
     });
+    let registry_items = registries
+        .widgets
+        .iter()
+        .enumerate()
+        .map(|(index, widget)| {
+            let badge = match &widget.registry_name {
+                Some(name) => format!("[registry: {name}]"),
+                None => "[registry]".to_owned(),
+            };
+            let mut item = SearchItem::new(widget.name.clone(), WidgetChoice::Registry(index))
+                .description(format!(
+                    "{badge} {}",
+                    registry_view::compact_summary(widget)
+                ))
+                .alias(widget.category.clone())
+                .alias("registry");
+            if let Some(crate_name) = &widget.crate_name {
+                item = item.alias(crate_name.clone());
+            }
+            if let Some(reg_name) = &widget.registry_name {
+                item = item.alias(reg_name.clone());
+            }
+            for feature in &widget.features {
+                item = item.alias(feature.clone());
+            }
+            for tag in &widget.tags {
+                item = item.alias(tag.clone());
+            }
+            item
+        });
     Frame::new()
         .border(true)
         .title("Find widget")
@@ -769,13 +944,17 @@ fn widget_search_view(ctx: &Context<Playground>) -> Element {
                 .input_key("widget-search")
                 .sync_match_limit(usize::MAX)
                 .activate_on_click(true)
-                .items(items)
+                .items(builtin_items.chain(registry_items))
                 .placeholder("Search widgets by name, category or keyword")
-                .on_activate(
-                    ctx.link().callback(|event: SearchEvent<usize>| {
-                        Message::SelectWidget(event.item.value)
-                    }),
-                )
+                .on_activate(ctx.link().callback(|event: SearchEvent<WidgetChoice>| {
+                    match event.item.value {
+                        WidgetChoice::BuiltIn(index) => Message::SelectWidget(index),
+                        WidgetChoice::Registry(index) => Message::OpenRegistryWidget {
+                            index,
+                            return_to: RegistryReturn::WidgetSearch,
+                        },
+                    }
+                }))
                 .automation_id("widget-search"),
         )
         .into()
@@ -1187,8 +1366,66 @@ fn build_preview_stage(
     }
 }
 
-pub fn run() -> tui_lipan::Result<()> {
-    App::new().mount(Playground::new()).run()
+enum CliAction {
+    Help,
+    Run { registries: Vec<PathBuf> },
+}
+
+fn parse_args(args: &[OsString]) -> std::result::Result<CliAction, String> {
+    let mut registries = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let text = arg.to_string_lossy();
+        let (flag, inline) = match text.split_once('=') {
+            Some((flag, value)) if flag.starts_with('-') => (flag, Some(value)),
+            _ => (text.as_ref(), None),
+        };
+        match flag {
+            "--help" | "-h" => return Ok(CliAction::Help),
+            "--registry" => {
+                let path = match inline {
+                    Some(value) if !value.is_empty() => PathBuf::from(value),
+                    Some(_) => return Err("--registry requires a file path".to_owned()),
+                    None => iter
+                        .next()
+                        .filter(|v| !v.is_empty() && !v.as_encoded_bytes().starts_with(b"-"))
+                        .map(PathBuf::from)
+                        .ok_or_else(|| "--registry requires a file path".to_owned())?,
+                };
+                registries.push(path);
+            }
+            _ => return Err(format!("unknown argument {text}\n\n{HELP}")),
+        }
+    }
+    Ok(CliAction::Run { registries })
+}
+
+pub fn run(args: &[OsString]) -> ExitCode {
+    let registries = match parse_args(args) {
+        Ok(CliAction::Help) => {
+            println!("{HELP}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(CliAction::Run { registries }) => registries,
+        Err(error) => {
+            eprintln!("lipan: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let loaded = match crate::widgets::load_registries(&registries) {
+        Ok(loaded) => loaded,
+        Err(failure) => {
+            eprintln!("lipan: {}", failure.message);
+            return ExitCode::FAILURE;
+        }
+    };
+    match App::new().mount(Playground::with_registries(loaded)).run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("lipan: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]

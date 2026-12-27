@@ -4,7 +4,7 @@ Every widget entry point below is available via `use tui_lipan::prelude::*;` alo
 
 For video and mixed audio, the optional `lipan-media` companion exports [`VideoView` and `TimelineView`](display.md#videoview), waveform data and a native file player.
 
-For third-party or team widget catalogs, see the offline [widget registry](../widget-registry.md) (`lipan widgets --registry PATH` and `lipan describe NAME --registry PATH`).
+For third-party or team widget catalogs, see the offline [widget registry](../widget-registry.md) (`--registry PATH` on `lipan widgets`, `lipan describe`, `lipan lsp`, and `lipan playground`).
 
 ## Selection & Highlight Contract
 

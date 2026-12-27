@@ -854,6 +854,82 @@ def examples_for(widget: str, sources) -> list[dict]:
     ]
 
 
+def rsx_metadata(root: Path, element_source: str) -> dict:
+    """Extract `rsx!` constructor keys, constraints and child rules from macro/trait source."""
+    rsx_src = OPAQUE.sub(
+        lambda m: "" if m[0].startswith(("//", "/*")) else m[0],
+        (root / "crates/tui-lipan-macro/src/rsx_expand.rs").read_text(encoding="utf-8"),
+    )
+
+    def parse_const(name: str, pattern: str) -> list:
+        match = re.search(rf"\bconst\s+{re.escape(name)}\s*:[^=]*=\s*&\[(.*?)\];", rsx_src, re.S)
+        if not match:
+            raise ValueError(f"missing `const {name}` in rsx_expand.rs")
+        return re.findall(pattern, match.group(1))
+
+    constructor_keys = dict(
+        sorted(parse_const("CONSTRUCTOR_KEYS", r'\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)'))
+    )
+    default_constructed = sorted(parse_const("DEFAULT_CONSTRUCTED_WIDGETS", r'"([^"]+)"'))
+    element_constraints = sorted(parse_const("ELEMENT_CONSTRAINTS", r'"([^"]+)"'))
+    key_owned_types = sorted(parse_const("KEY_OWNED_TYPES", r'"([^"]+)"'))
+
+    owned_map: dict[str, list[str]] = {}
+    for widget, prop in parse_const(
+        "WIDGET_OWNED_CONSTRAINTS", r'\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)'
+    ):
+        owned_map.setdefault(widget, []).append(prop)
+    widget_owned_constraints = {k: sorted(v) for k, v in sorted(owned_map.items())}
+
+    no_key_match = re.search(
+        r'matches!\(\s*ty\s*,\s*([^)]+)\)\s*\{[^}]*key:` is not supported', rsx_src, re.S
+    )
+    if not no_key_match:
+        raise ValueError("missing unsupported `key:` check in rsx_expand.rs")
+    no_key_types = sorted(re.findall(r'"([^"]+)"', no_key_match.group(1)))
+
+    terminal_map: dict[str, list[str]] = {}
+    for prop, widgets in re.findall(
+        r'name_str\s*==\s*"([^"]+)"\s*&&\s*matches!\(\s*ty\.as_str\(\)\s*,\s*([^)]+)\)',
+        rsx_src,
+        re.S,
+    ):
+        for widget in re.findall(r'"([^"]+)"', widgets):
+            terminal_map.setdefault(widget, []).append(prop)
+    terminal_builders = {k: sorted(v) for k, v in sorted(terminal_map.items())}
+
+    ui_src = (root / "src/core/ui_children.rs").read_text(encoding="utf-8")
+    ui_prod = OPAQUE.sub(
+        lambda m: "" if m[0].startswith(("//", "/*")) else m[0],
+        ui_src.split("#[cfg(test)]", 1)[0],
+    )
+    children: dict[str, dict] = {}
+    for block in re.findall(r"convertible_children!\s*\{(.*?)\}", ui_prod, re.S):
+        for parent, child in re.findall(r"([A-Z]\w*)\s*=>\s*\w+\(([A-Z]\w*)\)", block):
+            children[parent] = {"child": child, "multiple": True}
+        for parent in re.findall(r"(?m)^\s*([A-Z]\w*)\s*=>\s*\w+\s*,", block):
+            children[parent] = {"child": "Element", "multiple": False}
+    for child, extra, parent in re.findall(
+        r"\bUiChildren<\s*([A-Z]\w*)(\s*,[^>]*)?>\s+for\s+([A-Z]\w*)", ui_prod
+    ):
+        children[parent] = {
+            "child": "Element" if child == "C" else child,
+            "multiple": bool(extra),
+        }
+
+    return {
+        "constructor_keys": constructor_keys,
+        "default_constructed": default_constructed,
+        "element_constraints": element_constraints,
+        "element_source": element_source,
+        "widget_owned_constraints": widget_owned_constraints,
+        "key_owned_types": key_owned_types,
+        "no_key_types": no_key_types,
+        "terminal_builders": terminal_builders,
+        "children": dict(sorted(children.items())),
+    }
+
+
 def build(root: Path) -> dict:
     crate = Crate(root)
     api = Api(crate)
@@ -875,6 +951,7 @@ def build(root: Path) -> dict:
             if types[name]["source"].startswith("src/widgets/"):
                 pending += [t for t in api.type_names(types[name], name) if t not in index]
     trait = api.public("IntoElement")[0]
+    element_source = trait.module.file.relative_to(crate.root).as_posix()
     shared = [
         api.describe_method(Method.parse(member))
         for member in trait.members
@@ -884,6 +961,7 @@ def build(root: Path) -> dict:
         "widgets": widgets,
         "types": dict(sorted(types.items())),
         "element_methods": shared,
+        "rsx": rsx_metadata(root, element_source),
     }
 
 

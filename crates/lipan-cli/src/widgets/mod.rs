@@ -4,7 +4,7 @@
 //! `scripts/generate-widget-api.py`. Descriptions come from the bundled guides.
 
 mod docs;
-mod registry;
+pub(crate) mod registry;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -41,10 +41,10 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A failure with a stable code for tools and close names to try next.
 #[derive(Debug)]
-struct Failure {
-    code: &'static str,
-    message: String,
-    suggestions: Vec<String>,
+pub(crate) struct Failure {
+    pub(crate) code: &'static str,
+    pub(crate) message: String,
+    pub(crate) suggestions: Vec<String>,
 }
 
 #[derive(Default)]
@@ -269,26 +269,60 @@ fn report(describe: bool, args: &[OsString]) -> Result<Value, Failure> {
     }
 }
 
+/// Load and validate explicit offline widget registry files against the
+/// built-in widget and companion type namespaces (without computing LSP spans).
+pub(crate) fn load_registries(paths: &[PathBuf]) -> Result<registry::LoadedRegistries, Failure> {
+    load_registries_inner(paths, false)
+}
+
+/// Same as [`load_registries`], plus single-pass O(N) UTF-16 JSON spans for LSP go-to-definition.
+pub(crate) fn load_registries_with_spans(
+    paths: &[PathBuf],
+) -> Result<registry::LoadedRegistries, Failure> {
+    load_registries_inner(paths, true)
+}
+
+fn load_registries_inner(
+    paths: &[PathBuf],
+    include_spans: bool,
+) -> Result<registry::LoadedRegistries, Failure> {
+    if paths.is_empty() {
+        return Ok(registry::LoadedRegistries::default());
+    }
+    let index = docs::index();
+    let api: Value =
+        serde_json::from_str(include_str!("api.json")).expect("generated JSON is valid");
+    load_registries_with_api(paths, &index, &api, include_spans)
+}
+
+fn load_registries_with_api(
+    paths: &[PathBuf],
+    index: &[docs::Indexed],
+    api: &Value,
+    include_spans: bool,
+) -> Result<registry::LoadedRegistries, Failure> {
+    if paths.is_empty() {
+        return Ok(registry::LoadedRegistries::default());
+    }
+    let builtin_widgets: HashMap<String, &'static str> = index
+        .iter()
+        .map(|widget| (normalize(widget.name), widget.name))
+        .collect();
+    let builtin_types: HashMap<String, String> = api["types"]
+        .as_object()
+        .expect("types are an object")
+        .keys()
+        .map(|name| (normalize(name), name.clone()))
+        .collect();
+    registry::load_all(paths, &builtin_widgets, &builtin_types, include_spans)
+}
+
 impl Catalog {
     fn load(registry_paths: &[PathBuf]) -> Result<Self, Failure> {
         let index = docs::index();
         let api: Value =
             serde_json::from_str(include_str!("api.json")).expect("generated JSON is valid");
-        let registries = if registry_paths.is_empty() {
-            registry::LoadedRegistries::default()
-        } else {
-            let builtin_widgets: HashMap<String, &'static str> = index
-                .iter()
-                .map(|widget| (normalize(widget.name), widget.name))
-                .collect();
-            let builtin_types: HashMap<String, String> = api["types"]
-                .as_object()
-                .expect("types are an object")
-                .keys()
-                .map(|name| (normalize(name), name.clone()))
-                .collect();
-            registry::load_all(registry_paths, &builtin_widgets, &builtin_types)?
-        };
+        let registries = load_registries_with_api(registry_paths, &index, &api, false)?;
         Ok(Self {
             index,
             api,
@@ -645,7 +679,7 @@ fn normalize(name: &str) -> String {
         .collect()
 }
 
-fn edit_distance(a: &str, b: &str) -> usize {
+pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<_> = b.chars().collect();
     let mut row: Vec<_> = (0..=b.len()).collect();
     for (i, x) in a.chars().enumerate() {

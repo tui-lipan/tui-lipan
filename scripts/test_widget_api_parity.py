@@ -168,5 +168,24 @@ class WidgetApiParityTests(unittest.TestCase):
         )
 
 
+    def test_catches_stale_api_rsx_metadata(self):
+        api = copy.deepcopy(BASE_API)
+        api["rsx"] = {
+            "constructor_keys": {"ContextMenu": "trigger"},
+            "default_constructed": ["Animated"],
+            "element_constraints": ["min_width", "max_width", "min_height", "max_height", "automation_id"],
+            "widget_owned_constraints": {"Tooltip": ["max_width"]},
+            "key_owned_types": ["TreeNode"],
+            "children": {
+                "Animated": {"child": "Element", "multiple": False},
+                "ContextProvider": {"child": "Element", "multiple": False},
+                "Tooltip": {"child": "Element", "multiple": False},
+                "TreeNode": {"child": "TreeNode", "multiple": True},
+            },
+        }
+        errors = check_parity(api, BASE_RSX, BASE_UI_CHILDREN, BASE_MACROS_MD)
+        self.assertTrue(any("rsx.constructor_keys" in err for err in errors))
+
+
 if __name__ == "__main__":
     unittest.main()

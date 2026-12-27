@@ -26,10 +26,10 @@ lipan diagnose [options] Diagnose layout and sweep viewports headlessly (Unix)
 lipan record [options]   Record a native interaction scenario
 lipan replay [options]   Replay a recording headlessly (Unix)
 lipan diff BEFORE AFTER  Compare two semantic JSON snapshots
-lipan playground         Explore widget builders interactively
-lipan widgets [--json]   List every widget (offline)
+lipan playground [opts]  Explore widget builders interactively (+ --registry)
+lipan widgets [options]  List every widget (offline, + --registry)
 lipan describe <widget>  Show a widget's properties, callbacks and examples
-lipan lsp                Serve rsx! completion and hover to an editor
+lipan lsp [options]      Serve rsx! completion, hover, definitions and diagnostics
 lipan doctor             Report Rust tools and terminal capabilities
 lipan check              Check the current package with Cargo
 lipan run                Run the current package with Cargo";
@@ -45,7 +45,7 @@ fn main() -> ExitCode {
         [cmd, rest @ ..] if cmd == "diff" => return semantic_diff::run(rest),
         [cmd, rest @ ..] if cmd == "dev" => dev::run(rest.to_vec()),
         [cmd, rest @ ..] if cmd == "new" => new_app(rest),
-        [cmd] if cmd == "playground" => playground::run().map_err(io::Error::other),
+        [cmd, rest @ ..] if cmd == "playground" => return playground::run(rest),
         [cmd, rest @ ..] if cmd == "widgets" || cmd == "describe" => {
             return widgets::run(cmd == "describe", rest);
         }
