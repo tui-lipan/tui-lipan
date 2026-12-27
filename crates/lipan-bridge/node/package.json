@@ -1,0 +1,39 @@
+{
+  "name": "@tui-lipan/bridge",
+  "version": "0.1.0",
+  "description": "Declarative tui-lipan terminal UI components for Node.js and TypeScript",
+  "license": "MPL-2.0",
+  "type": "module",
+  "main": "./lipan.mjs",
+  "types": "./lipan.d.mts",
+  "exports": {
+    ".": {
+      "types": "./lipan.d.mts",
+      "import": "./lipan.mjs"
+    }
+  },
+  "files": [
+    "lipan.mjs",
+    "lipan.d.mts",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "tui",
+    "terminal",
+    "ui",
+    "tui-lipan"
+  ],
+  "homepage": "https://tui-lipan.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tui-lipan/tui-lipan.git",
+    "directory": "crates/lipan-bridge/node"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

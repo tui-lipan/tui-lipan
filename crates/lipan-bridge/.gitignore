@@ -1,0 +1,5 @@
+dist/
+python/build/
+python/*.egg-info/
+python/**/__pycache__/
+node/*.tgz

@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tui_lipan::automation::AutomationId;
 use tui_lipan::prelude::*;
-use tui_lipan::{TabIdEvent, TabsOverflow};
+use tui_lipan::{NumberInputAction, NumberInputEvent, NumberInputState, TabIdEvent, TabsOverflow};
 
 use crate::Result;
 
@@ -59,6 +59,44 @@ pub enum Node {
         masked: bool,
         disabled: bool,
     },
+    TextArea {
+        id: Arc<str>,
+        label: Arc<str>,
+        value: Arc<str>,
+        placeholder: Arc<str>,
+        rows: Option<u16>,
+        wrap: bool,
+        border: bool,
+        read_only: bool,
+        disabled: bool,
+    },
+    Number {
+        id: Arc<str>,
+        label: Arc<str>,
+        value: Option<f64>,
+        min: Option<f64>,
+        max: Option<f64>,
+        step: f64,
+        placeholder: Arc<str>,
+        required: bool,
+        disabled: bool,
+    },
+    Select {
+        id: Arc<str>,
+        label: Arc<str>,
+        options: Vec<Arc<str>>,
+        selected: Option<Arc<str>>,
+        placeholder: Arc<str>,
+        disabled: bool,
+    },
+    Radio {
+        id: Arc<str>,
+        label: Arc<str>,
+        options: Vec<Arc<str>>,
+        selected: Option<Arc<str>>,
+        horizontal: bool,
+        disabled: bool,
+    },
 }
 
 #[derive(Serialize)]
@@ -70,6 +108,148 @@ pub enum Event {
     Toggle { id: Arc<str>, value: bool },
     Select { id: Arc<str>, value: String },
     Slide { id: Arc<str>, value: f64 },
+    Number { id: Arc<str>, value: Option<f64> },
+}
+
+pub enum BridgeMsg {
+    Peer(Event),
+    SelectToggle {
+        id: Arc<str>,
+        open: bool,
+    },
+    NumberEdit {
+        id: Arc<str>,
+        event: NumberInputEvent,
+    },
+    Ignore,
+}
+
+struct NumberEntry {
+    state: NumberInputState,
+    prop_value: Option<f64>,
+    pending_sync: bool,
+}
+
+#[derive(Default)]
+pub struct WidgetState {
+    open_selects: HashSet<Arc<str>>,
+    numbers: HashMap<Arc<str>, NumberEntry>,
+}
+
+fn opt_f64_eq(a: Option<f64>, b: Option<f64>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+impl WidgetState {
+    pub fn sync(&mut self, root: &Node) {
+        let mut enabled_selects = HashSet::new();
+        let mut seen_numbers = HashSet::new();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            match node {
+                Node::Stack { children, .. } => pending.extend(children),
+                Node::Select {
+                    id,
+                    disabled: false,
+                    ..
+                } => {
+                    enabled_selects.insert(id.clone());
+                }
+                Node::Number { id, value, .. } => {
+                    seen_numbers.insert(id.clone());
+                    match self.numbers.get_mut(id) {
+                        Some(entry) => {
+                            if !opt_f64_eq(entry.prop_value, *value) {
+                                entry.state = NumberInputState::new(*value);
+                                entry.prop_value = *value;
+                                entry.pending_sync = false;
+                            } else if entry.pending_sync {
+                                if !opt_f64_eq(entry.state.value(), *value) {
+                                    entry.state = NumberInputState::new(*value);
+                                }
+                                entry.pending_sync = false;
+                            }
+                        }
+                        None => {
+                            self.numbers.insert(
+                                id.clone(),
+                                NumberEntry {
+                                    state: NumberInputState::new(*value),
+                                    prop_value: *value,
+                                    pending_sync: false,
+                                },
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.open_selects.retain(|id| enabled_selects.contains(id));
+        self.numbers.retain(|id, _| seen_numbers.contains(id));
+    }
+
+    pub fn set_select_open(&mut self, id: Arc<str>, open: bool) {
+        if open {
+            self.open_selects.clear();
+            self.open_selects.insert(id);
+        } else {
+            self.open_selects.remove(&id);
+        }
+    }
+
+    pub fn apply_number(&mut self, id: Arc<str>, event: NumberInputEvent) -> Option<Event> {
+        let entry = self
+            .numbers
+            .entry(id.clone())
+            .or_insert_with(|| NumberEntry {
+                state: NumberInputState::new(event.value),
+                prop_value: event.value,
+                pending_sync: false,
+            });
+        entry.state.apply(&event);
+        if matches!(
+            event.action,
+            NumberInputAction::Edit | NumberInputAction::Cancel
+        ) || event.error.is_some()
+        {
+            return None;
+        }
+        if !opt_f64_eq(event.value, entry.prop_value) {
+            entry.pending_sync = true;
+            return Some(Event::Number {
+                id,
+                value: event.value,
+            });
+        }
+        None
+    }
+}
+
+fn validate_choices(
+    kind: &str,
+    id: &Arc<str>,
+    items: &[Arc<str>],
+    selected: Option<&Arc<str>>,
+) -> Result<()> {
+    let mut labels = HashSet::new();
+    if items.is_empty()
+        || items
+            .iter()
+            .any(|item| item.trim().is_empty() || !labels.insert(item))
+    {
+        return Err(format!("expected nonempty, unique {kind} options for {id}").into());
+    }
+    if let Some(selected) = selected
+        && !labels.contains(selected)
+    {
+        return Err(format!("expected an existing selected {kind} option for {id}").into());
+    }
+    Ok(())
 }
 
 impl Node {
@@ -96,7 +276,11 @@ impl Node {
                 | Self::Checkbox { id, label, .. }
                 | Self::Tabs { id, label, .. }
                 | Self::Slider { id, label, .. }
-                | Self::Input { id, label, .. } => {
+                | Self::Input { id, label, .. }
+                | Self::TextArea { id, label, .. }
+                | Self::Number { id, label, .. }
+                | Self::Select { id, label, .. }
+                | Self::Radio { id, label, .. } => {
                     AutomationId::try_new(id.clone())?;
                     if !ids.insert(id) {
                         return Err(format!("duplicate control ID: {id}").into());
@@ -106,45 +290,83 @@ impl Node {
                     }
                 }
             }
-            if let Self::Tabs {
-                id,
-                items,
-                selected,
-                ..
-            } = node
-            {
-                let mut labels = HashSet::new();
-                if items
-                    .iter()
-                    .any(|item| item.trim().is_empty() || !labels.insert(item))
-                {
-                    return Err(format!("expected nonempty, unique tab labels for {id}").into());
-                }
-                if !labels.contains(selected) {
-                    return Err(format!("expected an existing selected tab for {id}").into());
-                }
-            }
-            if let Self::Slider {
-                id,
-                min,
-                max,
-                step,
-                value,
-                ..
-            } = node
-                && (min >= max
+            match node {
+                Self::Tabs {
+                    id,
+                    items,
+                    selected,
+                    ..
+                } => validate_choices("tab", id, items, Some(selected))?,
+                Self::Select {
+                    id,
+                    options,
+                    selected,
+                    ..
+                } => validate_choices("select", id, options, selected.as_ref())?,
+                Self::Radio {
+                    id,
+                    options,
+                    selected,
+                    ..
+                } => validate_choices("radio", id, options, selected.as_ref())?,
+                Self::Slider {
+                    id,
+                    min,
+                    max,
+                    step,
+                    value,
+                    ..
+                } if min >= max
                     || !(max - min).is_finite()
                     || *step <= 0.0
+                    || !step.is_finite()
+                    || !value.is_finite()
                     || value < min
-                    || value > max)
-            {
-                return Err(format!("invalid slider range, value or step for {id}").into());
+                    || value > max =>
+                {
+                    return Err(format!("invalid slider range, value or step for {id}").into());
+                }
+                Self::TextArea {
+                    id,
+                    rows: Some(rows),
+                    ..
+                } if !(1..=256).contains(rows) => {
+                    return Err(format!("expected textarea rows 1..256 for {id}").into());
+                }
+                Self::Number {
+                    id,
+                    value,
+                    min,
+                    max,
+                    step,
+                    ..
+                } => {
+                    let bounds_ok = min.is_none_or(|v| v.is_finite())
+                        && max.is_none_or(|v| v.is_finite())
+                        && value.is_none_or(|v| v.is_finite())
+                        && step.is_finite()
+                        && *step > 0.0
+                        && match (min, max) {
+                            (Some(lo), Some(hi)) => lo < hi && (hi - lo).is_finite(),
+                            _ => true,
+                        }
+                        && match value {
+                            Some(v) => {
+                                min.is_none_or(|lo| *v >= lo) && max.is_none_or(|hi| *v <= hi)
+                            }
+                            None => true,
+                        };
+                    if !bounds_ok {
+                        return Err(format!("invalid number range, value or step for {id}").into());
+                    }
+                }
+                _ => {}
             }
         }
         Ok(())
     }
 
-    pub fn element(&self, link: &Link<Event>) -> Element {
+    pub fn element(&self, link: &Link<BridgeMsg>, state: &WidgetState) -> Element {
         match self {
             Self::Stack {
                 horizontal,
@@ -153,7 +375,7 @@ impl Node {
                 padding,
                 border,
             } => {
-                let items = children.iter().map(|child| child.element(link));
+                let items = children.iter().map(|child| child.element(link, state));
                 if *horizontal {
                     HStack::new()
                         .height(Length::Auto)
@@ -187,9 +409,9 @@ impl Node {
                 disabled,
             } => {
                 let target = id.clone();
-                let button = Button::new(label.clone())
-                    .disabled(*disabled)
-                    .on_click(link.callback(move |_| Event::Press { id: target.clone() }));
+                let button = Button::new(label.clone()).disabled(*disabled).on_click(
+                    link.callback(move |_| BridgeMsg::Peer(Event::Press { id: target.clone() })),
+                );
                 control(button, id, label)
             }
             Self::Checkbox {
@@ -202,9 +424,11 @@ impl Node {
                 let checkbox = Checkbox::new(*checked)
                     .label(label.clone())
                     .disabled(*disabled)
-                    .on_toggle(link.callback(move |e: CheckboxEvent| Event::Toggle {
-                        id: target.clone(),
-                        value: e.state.is_checked(),
+                    .on_toggle(link.callback(move |e: CheckboxEvent| {
+                        BridgeMsg::Peer(Event::Toggle {
+                            id: target.clone(),
+                            value: e.state.is_checked(),
+                        })
                     }));
                 control(checkbox, id, label)
             }
@@ -226,9 +450,11 @@ impl Node {
                     .overflow(TabsOverflow::Ellipsis)
                     .focusable(true)
                     .disabled(*disabled)
-                    .on_select_id(link.callback(move |e: TabIdEvent| Event::Select {
-                        id: target.clone(),
-                        value: e.id.to_string(),
+                    .on_select_id(link.callback(move |e: TabIdEvent| {
+                        BridgeMsg::Peer(Event::Select {
+                            id: target.clone(),
+                            value: e.id.to_string(),
+                        })
                     }));
                 control(tabs, id, label)
             }
@@ -248,9 +474,11 @@ impl Node {
                     .max(*max)
                     .step(*step)
                     .disabled(*disabled)
-                    .on_change(link.callback(move |value| Event::Slide {
-                        id: target.clone(),
-                        value,
+                    .on_change(link.callback(move |value| {
+                        BridgeMsg::Peer(Event::Slide {
+                            id: target.clone(),
+                            value,
+                        })
                     }));
                 control(slider, id, label)
             }
@@ -268,18 +496,170 @@ impl Node {
                     .placeholder(placeholder.clone())
                     .disabled(*disabled)
                     .mask(masked.then_some('•'))
-                    .on_change(link.callback(move |e: InputEvent| Event::Change {
-                        id: target.clone(),
-                        value: e.value,
+                    .on_change(link.callback(move |e: InputEvent| {
+                        BridgeMsg::Peer(Event::Change {
+                            id: target.clone(),
+                            value: e.value,
+                        })
                     }));
                 if *submit {
                     let target = id.clone();
-                    input = input.on_submit(link.callback(move |e: InputEvent| Event::Submit {
-                        id: target.clone(),
-                        value: e.value,
+                    input = input.on_submit(link.callback(move |e: InputEvent| {
+                        BridgeMsg::Peer(Event::Submit {
+                            id: target.clone(),
+                            value: e.value,
+                        })
                     }));
                 }
                 control(input, id, label).sensitive_value(*masked)
+            }
+            Self::TextArea {
+                id,
+                label,
+                value,
+                placeholder,
+                rows,
+                wrap,
+                border,
+                read_only,
+                disabled,
+            } => {
+                let target = id.clone();
+                let current = value.clone();
+                let mut area = TextArea::new(value.clone())
+                    .wrap(*wrap)
+                    .border(*border)
+                    .read_only(*read_only)
+                    .disabled(*disabled)
+                    .on_change(link.callback(move |e: TextAreaEvent| {
+                        if e.value == current {
+                            BridgeMsg::Ignore
+                        } else {
+                            BridgeMsg::Peer(Event::Change {
+                                id: target.clone(),
+                                value: e.value,
+                            })
+                        }
+                    }));
+                if !placeholder.is_empty() {
+                    area = area.placeholder(placeholder.clone());
+                }
+                if let Some(rows) = *rows {
+                    let height = rows.saturating_add(if *border { 2 } else { 0 });
+                    area = area.height(Length::Px(height));
+                }
+                control(area, id, label)
+            }
+            Self::Number {
+                id,
+                label,
+                value,
+                min,
+                max,
+                step,
+                placeholder,
+                required,
+                disabled,
+            } => {
+                let target = id.clone();
+                let fallback;
+                let number_state = match state.numbers.get(id) {
+                    Some(entry) => &entry.state,
+                    None => {
+                        fallback = NumberInputState::new(*value);
+                        &fallback
+                    }
+                };
+                let mut template = Input::new("");
+                if !placeholder.is_empty() {
+                    template = template.placeholder(placeholder.clone());
+                }
+                let mut number = NumberInput::bound(number_state)
+                    .input(template)
+                    .step(*step)
+                    .required(*required)
+                    .disabled(*disabled)
+                    .on_change(link.callback(move |event: NumberInputEvent| {
+                        BridgeMsg::NumberEdit {
+                            id: target.clone(),
+                            event,
+                        }
+                    }));
+                if let Some(lo) = *min {
+                    number = number.min(lo);
+                }
+                if let Some(hi) = *max {
+                    number = number.max(hi);
+                }
+                control(number, id, label)
+            }
+            Self::Select {
+                id,
+                label,
+                options,
+                selected,
+                placeholder,
+                disabled,
+            } => {
+                let toggle_target = id.clone();
+                let select_target = id.clone();
+                let expanded = !*disabled && state.open_selects.contains(id);
+                let placeholder = if placeholder.is_empty() {
+                    Arc::from("Select...")
+                } else {
+                    placeholder.clone()
+                };
+                let select = Select::new()
+                    .choices(
+                        options
+                            .iter()
+                            .map(|opt| Choice::new(opt.clone(), opt.clone())),
+                    )
+                    .selected_id(selected.clone().map(ItemId::from))
+                    .placeholder(placeholder)
+                    .expanded(expanded)
+                    .disabled(*disabled)
+                    .on_toggle(link.callback(move |open| BridgeMsg::SelectToggle {
+                        id: toggle_target.clone(),
+                        open,
+                    }))
+                    .on_select(link.callback(move |e: SelectEvent| {
+                        BridgeMsg::Peer(Event::Select {
+                            id: select_target.clone(),
+                            value: e.label.to_string(),
+                        })
+                    }));
+                control(select, id, label)
+            }
+            Self::Radio {
+                id,
+                label,
+                options,
+                selected,
+                horizontal,
+                disabled,
+            } => {
+                let target = id.clone();
+                let radio = Radio::choices(
+                    options
+                        .iter()
+                        .map(|opt| Choice::new(opt.clone(), opt.clone())),
+                )
+                .selected_id(selected.clone().map(ItemId::from))
+                .focus_key(format!("{id}:active"))
+                .layout(if *horizontal {
+                    RadioLayout::Horizontal
+                } else {
+                    RadioLayout::Vertical
+                })
+                .disabled(*disabled)
+                .on_select(link.callback(move |e: RadioEvent| {
+                    BridgeMsg::Peer(Event::Select {
+                        id: target.clone(),
+                        value: e.label.to_string(),
+                    })
+                }));
+                control(radio, id, label)
             }
         }
     }

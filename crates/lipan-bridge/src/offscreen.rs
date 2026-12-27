@@ -17,12 +17,23 @@ use crate::{Bridge, Peer, Result};
 struct Size {
     width: u16,
     height: u16,
+    #[serde(default)]
+    client_version: Option<String>,
 }
 
 impl Size {
     fn check(&self) -> Result<()> {
         if !(1..=1024).contains(&self.width) || !(1..=256).contains(&self.height) {
             return Err("expected width 1..1024 and height 1..256".into());
+        }
+        if let Some(version) = &self.client_version
+            && version != env!("CARGO_PKG_VERSION")
+        {
+            return Err(format!(
+                "bridge version mismatch: binary is {}, client is {version}",
+                env!("CARGO_PKG_VERSION")
+            )
+            .into());
         }
         Ok(())
     }
@@ -84,26 +95,47 @@ fn frame(snapshot: &AutomationSnapshot) -> Value {
                 SemanticRole::Button => "button",
                 SemanticRole::Checkbox => "checkbox",
                 SemanticRole::TextBox => "textbox",
+                SemanticRole::TextArea => "textarea",
+                SemanticRole::SpinButton => "spinbutton",
                 SemanticRole::Slider => "slider",
                 SemanticRole::TabList => "tablist",
+                SemanticRole::ComboBox => "combobox",
+                SemanticRole::RadioGroup => "radiogroup",
                 _ => return None,
+            };
+            let enabled = if node.role == SemanticRole::RadioGroup {
+                node.children.iter().any(|child| child.enabled)
+            } else {
+                node.enabled
+            };
+            let focused = if node.role == SemanticRole::RadioGroup {
+                node.focused || node.children.iter().any(|child| child.focused)
+            } else {
+                node.focused
             };
             let bounds = node.clipped_bounds;
             let mut control = json!({
                 "id": id.as_ref(), "role": role, "name": node.name,
-                "enabled": node.enabled, "focused": node.focused,
+                "enabled": enabled, "focused": focused,
                 "checked": node.checked.map(|state| state == SemanticChecked::True),
+                "invalid": node.invalid,
                 "x": bounds.x, "y": bounds.y, "width": bounds.w, "height": bounds.h,
             });
             match node.role {
-                SemanticRole::Slider => control["value"] = json!(node.range.and_then(|r| r.value)),
-                SemanticRole::TabList => {
+                SemanticRole::Slider | SemanticRole::SpinButton => {
+                    control["value"] = json!(node.range.and_then(|r| r.value));
+                }
+                SemanticRole::TabList | SemanticRole::RadioGroup => {
                     control["value"] = json!(
                         node.children
                             .iter()
-                            .find(|tab| tab.selected == Some(true))
-                            .and_then(|tab| tab.name.as_deref())
+                            .find(|item| item.selected == Some(true))
+                            .and_then(|item| item.name.as_deref())
                     );
+                }
+                SemanticRole::ComboBox => {
+                    control["value"] = json!(node.value.as_ref().and_then(|v| v.text.as_deref()));
+                    control["expanded"] = json!(node.expanded);
                 }
                 _ => {}
             }

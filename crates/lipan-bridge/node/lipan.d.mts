@@ -1,3 +1,5 @@
+export const VERSION: string;
+
 declare const element: unique symbol;
 export interface Element { readonly [element]: true }
 export type Component = () => Element;
@@ -16,6 +18,30 @@ export interface InputOptions {
   onSubmit?: (value: string) => Effect;
   placeholder?: string;
   masked?: boolean;
+  disabled?: boolean;
+}
+export interface TextAreaOptions {
+  placeholder?: string;
+  rows?: number | null;
+  wrap?: boolean;
+  border?: boolean;
+  readOnly?: boolean;
+  disabled?: boolean;
+}
+export interface NumberInputOptions {
+  min?: number | null;
+  max?: number | null;
+  step?: number;
+  placeholder?: string;
+  required?: boolean;
+  disabled?: boolean;
+}
+export interface SelectOptions {
+  placeholder?: string;
+  disabled?: boolean;
+}
+export interface RadioOptions {
+  horizontal?: boolean;
   disabled?: boolean;
 }
 export interface SliderOptions {
@@ -38,11 +64,34 @@ export function slider(id: string, label: string, value: number,
   onChange: (value: number) => Effect, options?: SliderOptions): Element;
 export function inputField(id: string, label: string, value: string,
   onChange: (value: string) => Effect, options?: InputOptions): Element;
+export function textArea(id: string, label: string, value: string,
+  onChange: (value: string) => Effect, options?: TextAreaOptions): Element;
+export function numberInput(id: string, label: string, value: number | null,
+  onChange: (value: number | null) => Effect, options?: NumberInputOptions): Element;
+export function select(id: string, label: string, options: readonly string[],
+  selected: string | null, onSelect: (selected: string) => Effect,
+  config?: SelectOptions): Element;
+export function radio(id: string, label: string, options: readonly string[],
+  selected: string | null, onSelect: (selected: string) => Effect,
+  config?: RadioOptions): Element;
+
+export type ControlRole =
+  | "button"
+  | "checkbox"
+  | "textbox"
+  | "textarea"
+  | "spinbutton"
+  | "slider"
+  | "tablist"
+  | "combobox"
+  | "radiogroup";
 
 export interface Control {
   readonly id: string;
-  readonly role: "button" | "checkbox" | "textbox" | "slider" | "tablist";
-  readonly value?: string | number;
+  readonly role: ControlRole;
+  readonly value?: string | number | null;
+  readonly expanded?: boolean;
+  readonly invalid: boolean;
   readonly name: string;
   readonly enabled: boolean;
   readonly focused: boolean;

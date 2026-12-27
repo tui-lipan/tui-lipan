@@ -2,6 +2,16 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 
+export const VERSION = "0.1.0";
+
+function assertFinite(name, values) {
+  for (const value of values) {
+    if (value !== null && value !== undefined && !Number.isFinite(value)) {
+      throw new BridgeError(`${name} values, bounds and step must be finite`);
+    }
+  }
+}
+
 export function column(children, { gap = 0, padding = 0, border = false } = {}) {
   return { kind: "stack", horizontal: false, children, gap, padding, border };
 }
@@ -28,6 +38,7 @@ export function tabs(id, label, items, selected, onSelect, { disabled = false } 
 
 export function slider(id, label, value, onChange,
     { min = 0, max = 100, step = 1, disabled = false } = {}) {
+  assertFinite("slider", [value, min, max, step]);
   return {
     kind: "slider", id, label, value, min, max, step, disabled,
     handlers: { slide: onChange },
@@ -39,6 +50,39 @@ export function inputField(id, label, value, onChange,
   return {
     kind: "input", id, label, value, placeholder, masked, disabled,
     submit: onSubmit !== undefined, handlers: { change: onChange, submit: onSubmit },
+  };
+}
+
+export function textArea(id, label, value, onChange,
+    { placeholder = "", rows = null, wrap = true, border = true, readOnly = false, disabled = false } = {}) {
+  return {
+    kind: "textarea", id, label, value, placeholder, rows, wrap, border,
+    read_only: readOnly, disabled, handlers: { change: onChange },
+  };
+}
+
+export function numberInput(id, label, value, onChange,
+    { min = null, max = null, step = 1, placeholder = "", required = false, disabled = false } = {}) {
+  assertFinite("numberInput", [value, min, max, step]);
+  return {
+    kind: "number", id, label, value, min, max, step, placeholder, required, disabled,
+    handlers: { number: onChange },
+  };
+}
+
+export function select(id, label, options, selected, onSelect,
+    { placeholder = "Select...", disabled = false } = {}) {
+  return {
+    kind: "select", id, label, options, selected, placeholder, disabled,
+    handlers: { select: onSelect },
+  };
+}
+
+export function radio(id, label, options, selected, onSelect,
+    { horizontal = false, disabled = false } = {}) {
+  return {
+    kind: "radio", id, label, options, selected, horizontal, disabled,
+    handlers: { select: onSelect },
   };
 }
 
@@ -85,6 +129,12 @@ export async function run(view) {
   if (process.env.LIPAN_BRIDGE_NATIVE !== "1") {
     throw new BridgeError("launch with lipan-bridge run node app.mjs");
   }
+  const binaryVersion = process.env.LIPAN_BRIDGE_VERSION;
+  if (binaryVersion && binaryVersion !== VERSION) {
+    throw new BridgeError(
+      `bridge version mismatch: binary is ${binaryVersion}, client is ${VERSION}`,
+    );
+  }
   const app = new Mount(view);
   const input = createInterface({ input: process.stdin });
   try {
@@ -117,12 +167,22 @@ export class Session {
   #frame;
 
   static async open(view, width = 80, height = 24) {
-    const child = spawn(process.env.LIPAN_BRIDGE || "lipan-bridge", ["offscreen"], {
+    const binary = process.env.LIPAN_BRIDGE || "lipan-bridge";
+    const child = spawn(binary, ["offscreen"], {
       stdio: ["pipe", "pipe", "inherit"],
     });
-    await once(child, "spawn");
+    try {
+      await once(child, "spawn");
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        throw new BridgeError(
+          `lipan-bridge executable not found (${binary}); install lipan-bridge ${VERSION} or set LIPAN_BRIDGE`,
+        );
+      }
+      throw error;
+    }
     const session = new Session(view, child);
-    await session.#step({ width, height });
+    await session.#step({ width, height, client_version: VERSION });
     return session;
   }
 

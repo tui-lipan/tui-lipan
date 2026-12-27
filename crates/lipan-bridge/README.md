@@ -4,13 +4,81 @@ Build a terminal UI in Python, TypeScript or JavaScript. Keep state and callback
 in your language. Rust mounts one tui-lipan component, handles layout, focus,
 mouse and keyboard input, and paints the screen. The same view can run offscreen
 in tests with no TTY. Communication uses private process pipes and UTF-8 JSON.
-There is no native extension to install.
+There is no native extension to compile.
 
-## Try it
+## Install
 
-Run from the workspace root with Rust 1.96 and Python 3.10+ or Node.js.
-Use a Node version with built-in TypeScript support for the `.mts` files
-(tested with Node 26). Both bindings use only standard runtime libraries.
+`lipan-bridge` ships as three matching artifacts that share one version number
+(currently `0.1.0`):
+
+1. **Standalone binary (`lipan-bridge`)**: native Rust executable on `PATH`, or
+   pointed to by `LIPAN_BRIDGE`. Check with `lipan-bridge --version`.
+2. **Python package (`lipan-bridge`, import name `lipan`)**: pure-Python wheel
+   with PEP 561 `py.typed` metadata (`python/pyproject.toml`).
+3. **Node / TypeScript package (`@tui-lipan/bridge`)**: pure-ESM package with
+   bundled `.d.mts` declarations (`node/package.json`).
+
+### Standalone binary installation
+
+Preview the target triple, release archive URL, checksum URL and destination
+without downloading or writing anything:
+
+```sh
+sh crates/lipan-bridge/scripts/install-binary.sh --dry-run
+```
+
+To install a locally built release archive offline with SHA-256 verification:
+
+```sh
+sh crates/lipan-bridge/scripts/install-binary.sh \
+  --from-archive dist/lipan-bridge-v0.1.0-<target>.tar.gz \
+  --checksums dist/SHA256SUMS.txt \
+  --dir "$HOME/.local/bin"
+```
+
+When a GitHub release `lipan-bridge-v<version>` is published, the same script
+without `--from-archive` downloads the archive and `SHA256SUMS.txt`, verifies
+the checksum, installs `lipan-bridge` and checks `lipan-bridge --version`.
+Windows release archives are `.zip` bundles containing `lipan-bridge.exe`.
+
+### Local package installs
+
+Build the local wheel, npm tarball and binary archive (no registry publish or
+credentials):
+
+```sh
+python3 crates/lipan-bridge/scripts/build-artifacts.py --all --dry-run   # preview
+python3 crates/lipan-bridge/scripts/build-artifacts.py --all --out-dir /tmp/lipan-dist
+```
+
+Install the locally built packages into any external project:
+
+```sh
+pip install --no-deps /tmp/lipan-dist/lipan_bridge-0.1.0-py3-none-any.whl
+npm install /tmp/lipan-dist/tui-lipan-bridge-0.1.0.tgz
+```
+
+Then import `from lipan import ...` in Python or `import { ... } from "@tui-lipan/bridge"`
+in JavaScript / TypeScript.
+
+### Matching versions
+
+The binary and language packages communicate over an internal JSON pipe protocol
+and **must stay on the same version**:
+
+- `Cargo.toml`, `python/pyproject.toml`, `python/lipan/__init__.py` (`__version__`),
+  `node/package.json` and `node/lipan.mjs` (`VERSION`) must all match.
+- Check parity with `python3 crates/lipan-bridge/scripts/build-artifacts.py --check-versions`.
+- Offscreen sessions send `client_version` in the opening handshake and reject
+  mismatches with `BridgeError`.
+- `lipan-bridge run` exports `LIPAN_BRIDGE_VERSION`; `run()` in Python and Node
+  rejects mismatches before mounting the component.
+
+## Try it (in-checkout workflow)
+
+Run from the workspace root with Rust 1.96+ and Python 3.10+ or Node.js 20+
+(Node 26 for executing `.mts` directly). Both bindings use only standard runtime
+libraries and work directly from the checkout with no build step for Python or JS.
 
 ```sh
 cargo build -p lipan-bridge
@@ -36,8 +104,8 @@ Ctrl+Q. See [Python](examples/greeting.py) and
 The native launcher owns the terminal. It starts the given program directly.
 Reserve the component's stdin and stdout for `run` and direct diagnostics to
 stderr. Only launch trusted programs. Offscreen calls start the bridge themselves,
-using `LIPAN_BRIDGE` or `lipan-bridge` on PATH. If you move the Node module,
-keep [its declarations](node/lipan.d.mts) next to [lipan.mjs](node/lipan.mjs).
+using `LIPAN_BRIDGE` or `lipan-bridge` on PATH. If you copy the Node module
+outside `node/`, keep [its declarations](node/lipan.d.mts) next to [lipan.mjs](node/lipan.mjs).
 
 ## Components
 
@@ -46,8 +114,6 @@ A `Component` is a synchronous function or callable object returning an
 stateful child instances once and call them from the parent view. Each event
 runs the handler from the current view, then sends a complete new view before
 the next input. Keep handlers brief since the UI waits for the response.
-
-From the crate directory, try this in Python with the environment above.
 
 ```python
 from lipan import Element, Session, button, column, text
@@ -67,10 +133,11 @@ with Session(Counter(), 24, 4) as app:
     assert "Count 2" in app.key("enter").text
 ```
 
-In a Node ES module in the same directory, the equivalent is
+In Node / TypeScript (using the installed `@tui-lipan/bridge` package, or
+`./node/lipan.mjs` inside the checkout):
 
 ```js
-import { Session, button, column, text } from "./node/lipan.mjs";
+import { Session, button, column, text } from "@tui-lipan/bridge";
 
 let count = 0;
 const counter = () => column([
@@ -110,22 +177,31 @@ and automation. Keep it with the item when a list changes order.
 | `tabs(id, label, items, selected, on_select)` | `tabs(id, label, items, selected, onSelect)` | Handler receives the selected tab label. Left and Right move between tabs. Home and End select the first and last. |
 | `slider(id, label, value, on_change)` | `slider(id, label, value, onChange)` | Handler receives a number. The arrow keys adjust by `step` (default 1). Home and End move to `min` and `max` (defaults 0 and 100). |
 | `input_field(id, label, value, on_change)` | `inputField(id, label, value, onChange)` | Single-line editor. Change and optional `on_submit` / `onSubmit` handlers receive the complete string. Options include `placeholder` and `masked`. The label supplies the accessible name. Add visible text separately. |
+| `text_area(id, label, value, on_change)` | `textArea(id, label, value, onChange)` | Multi-line editor. Handler receives the complete string. Options: `placeholder`, `rows` (1–256 content lines, or flex when omitted), `wrap` (default true), `border` (default true) and `read_only` / `readOnly`. |
+| `number_input(id, label, value, on_change)` | `numberInput(id, label, value, onChange)` | Editable numeric field (`float \| None` / `number \| null`). Draft edits, Escape cancellation and range validation stay local in Rust; handler runs on valid Enter, blur or Up/Down/PageUp/PageDown commits. Options: `min`, `max`, `step` (default 1), `placeholder` and `required`. |
+| `select(id, label, options, selected, on_select)` | `select(id, label, options, selected, onSelect)` | Dropdown picker with unique nonblank options and optional `selected`. Click or Enter opens the popup list; closed-trigger arrows and typeahead pick directly. Options: `placeholder` (default `"Select..."`). |
+| `radio(id, label, options, selected, on_select)` | `radio(id, label, options, selected, onSelect)` | Single-choice radio group with unique nonblank options and optional `selected`. Arrows, Home and End move selection and roving focus. Options: `horizontal` (default false). |
 
-Inputs, checkboxes, tabs and sliders are controlled. Store the new value in
-the handler and pass it back on the next view.
+All form controls are controlled. Store the new value in the handler and pass it
+back on the next view.
 
-- Give `tabs` a list of unique, nonblank strings. The `label` names the strip
-  for accessibility. Each item doubles as its identity, so reordering keeps
-  the selection with the same label. If you remove the selected item, pass
-  another item as `selected` in the same update. Render the content for that
-  selection separately.
-- A slider shows its label and value. Use finite numbers, a positive step
-  and a value within the inclusive range. The minimum must be less than the
-  maximum. Fractional steps work in both bindings.
+- Give `tabs`, `select` and `radio` a nonempty list of unique, nonblank strings.
+  Each option doubles as its identity, so reordering keeps selection with the
+  same label. If you remove the selected item, pass another item (or `None` /
+  `null` for `select` and `radio`) in the same update.
+- `slider` and `number_input` require finite numbers and a positive `step`.
+  When both `min` and `max` are set, `min` must be strictly less than `max` and
+  any non-null `value` must lie within `[min, max]`. Fractional steps work in
+  both bindings.
+- For `number_input`, an invalid draft sets `control.invalid` to `True` / `true`
+  and leaves the committed value unchanged until the user fixes or cancels
+  (`Escape`) it. Updating `value` externally from your component resets any
+  in-progress draft and error.
 
-The runtime keeps the input caret and selection.
-Masking hides displayed characters. The application and bridge still exchange
-the full value. Keep those pipes private and treat captures as sensitive.
+The runtime keeps input and text-area caret and selection state.
+Masking hides displayed characters on `input_field`. The application and bridge
+still exchange the full value. Keep those pipes private and treat captures as
+sensitive.
 
 A handler can return nothing, request focus after the update with `Focus(id)`
 or `focus(id)`, or end the session with `Quit()` or `quit()`. A quit returns
@@ -145,45 +221,84 @@ the last frame and sets `closed` on an offscreen session.
   to submit.
 - A frame has `width`, `height`, `text` (rows with trailing spaces trimmed),
   `ansi` (styled rows), and `controls`. Use `frame.control(id)` for the
-  accessible name, role, enabled, focused and checked states, and clipped
+  accessible name, role (`button`, `checkbox`, `textbox`, `textarea`,
+  `spinbutton`, `slider`, `tablist`, `combobox`, `radiogroup`), `enabled`,
+  `focused`, `checked`, `invalid`, `expanded` (`combobox` only) and clipped
   cell bounds (`x`, `y`, `width`, `height`) from the committed semantic tree.
-  For `tablist` and `slider`, `control.value` gives the selected label and
-  numeric value respectively. Other roles leave it unset (`None` in Python,
-  `undefined` in Node). Input contents never appear in this field.
+  For `tablist`, `radiogroup`, `combobox`, `slider` and `spinbutton`,
+  `control.value` gives the selected label or committed numeric value
+  (`None` / `null` when unset). Text inputs and text areas leave `value` unset
+  (`None` in Python, `undefined` in Node).
 
-Rust uses [AutomationSession](../../docs/automation.md) for offscreen input and
-capture. Offscreen sizes range from 1 × 1 through 1024 × 256 cells. Both modes
-limit inbound messages to 1 MiB per line, including the newline, and views to
-24 levels. Invalid views and rejected actions end the session with a
-`BridgeError` offscreen or a nonzero launcher status in a terminal. Handler
-exceptions propagate to the caller. The pipe protocol is internal. Keep
-the bindings and binary at the same revision.
+## Release procedure
 
-The supported surface is the builders above and synchronous event-driven
-updates. This Node module uses child processes and targets Node applications.
-Browser execution, independent background redraws and arbitrary Rust widgets
-are outside this binding.
+Releases are manual and local-first; no registry publish runs in CI or from
+these scripts without explicit maintainer action.
+
+1. Bump the version identically in all five places (`Cargo.toml`,
+   `python/pyproject.toml`, `python/lipan/__init__.py`, `node/package.json`,
+   `node/lipan.mjs`) and confirm:
+   ```sh
+   python3 crates/lipan-bridge/scripts/build-artifacts.py --check-versions
+   ```
+2. Run the full Rust and client verification suite below.
+3. Build release artifacts for each target platform (`--binary --target <triple>
+   --profile release-size`) plus `--python` and `--node`, generating `SHA256SUMS.txt`:
+   ```sh
+   python3 crates/lipan-bridge/scripts/build-artifacts.py --all --profile release-size --out-dir dist
+   ```
+4. Smoke-test fresh external installs against the built binary archive before
+   publishing anything:
+   ```sh
+   python3 crates/lipan-bridge/scripts/smoke-install.py \
+     --archive dist/lipan-bridge-v0.1.0-<target>.tar.gz \
+     --checksums dist/SHA256SUMS.txt \
+     --wheel dist/lipan_bridge-0.1.0-py3-none-any.whl \
+     --tarball dist/tui-lipan-bridge-0.1.0.tgz
+   ```
+5. Publish in dependency order so installers always find the matching binary:
+   1. Tag `lipan-bridge-v<version>` and upload platform binary archives + `SHA256SUMS.txt` to the GitHub Release.
+   2. Upload `dist/lipan_bridge-<version>*` to PyPI (`twine upload`).
+   3. Publish `dist/tui-lipan-bridge-<version>.tgz` to npm (`npm publish --access public`).
+
+## Limits
+
+- **Separate binary**: neither the Python wheel nor the npm tarball bundles a
+  compiled Rust executable. Install the matching `lipan-bridge` binary alongside
+  the package.
+- **Matching versions**: the pipe protocol is internal; binary and client
+  versions must match exactly.
+- **Supported surface**: only the builders in the table above and synchronous
+  event-driven updates are supported. Browser execution, independent background
+  redraws and arbitrary Rust widgets are outside this binding.
+- **Message and viewport bounds**: offscreen sizes range from 1 × 1 through
+  1024 × 256 cells. Both terminal and offscreen modes limit inbound messages to
+  1 MiB per line (including the newline) and views to 24 levels.
+- **Error semantics**: invalid views, version mismatches and rejected actions
+  end the session with a `BridgeError` offscreen or a nonzero launcher status in
+  a terminal. Handler exceptions propagate to the caller.
 
 ## Verify
 
-After the setup above, in `crates/lipan-bridge` run
+After building the binary and setting `LIPAN_BRIDGE` and `PYTHONPATH`, in
+`crates/lipan-bridge` run:
 
 ```sh
 cargo test -p lipan-bridge
+python3 scripts/build-artifacts.py --check-versions
 python3 tests/test_lipan.py
 node --test tests/node.test.mjs
 node tests/session.mts
 python3 tests/native.py  # Unix, requires Python and Node, uses disposable PTYs
 ```
 
-The Cargo tests check the executable protocol without requiring language tools.
-The Python, JavaScript and TypeScript tests all run the [same mixer
-scenario](tests/mixer.json) against the offscreen binary. It checks focus
-after a disabled slider becomes enabled, tab selection across item removal,
-fractional steps, bounds, resizing and a mouse click. With TypeScript and
-mypy available, check the typed consumers separately.
+The Cargo tests check the executable protocol, version guard and validation
+without requiring language tools. The Python, JavaScript and TypeScript tests
+all run the same [mixer](tests/mixer.json) and [form controls](tests/form.json)
+scenarios against the offscreen binary. With TypeScript and mypy available,
+check the typed consumers separately:
 
 ```sh
 tsc --strict --noEmit --module NodeNext --target ES2022 examples/greeting.mts tests/session.mts
-mypy --strict python/lipan.py examples/greeting.py tests/test_lipan.py tests/native.py
+mypy --strict python/lipan examples/greeting.py tests/test_lipan.py tests/native.py
 ```
