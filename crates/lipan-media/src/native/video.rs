@@ -6,12 +6,27 @@ use std::time::Duration;
 use super::{MediaError, Process, Result, Source, VideoFrame, ffmpeg, input};
 
 const FPS: u32 = 24;
+const MIN_DECODE_FPS: f64 = 6.0;
 const DECODE: MediaError = MediaError::Decode("video");
+
+/// Media frame rate decoded for a given playback speed.
+///
+/// At `1.0x` and slower, decode stays at 24 media fps for smooth slow motion.
+/// Above `1.0x`, media fps scales down (`24 / speed`, floor 6 fps) so wall-time
+/// decode and PNG work stays capped at 24 frames per second.
+fn decode_fps(speed: f64, preview: bool) -> f64 {
+    if preview || speed <= 1.0 {
+        f64::from(FPS)
+    } else {
+        (f64::from(FPS) / speed).clamp(MIN_DECODE_FPS, f64::from(FPS))
+    }
+}
 
 pub(super) struct Video {
     process: Process,
     frames: Receiver<Result<VideoFrame>>,
     offset: Duration,
+    fps: f64,
     count: u64,
 }
 
@@ -20,23 +35,36 @@ impl Video {
         source: &Source,
         position: Duration,
         preview: bool,
+        speed: f64,
     ) -> Result<Option<Self>> {
         if !source.video {
             return Ok(None);
         }
-        let offset = position.min(source.duration.saturating_sub(Duration::from_secs(1) / FPS));
+        let fps = decode_fps(speed, preview);
+        let default_rate = fps == f64::from(FPS);
+        let frame_step = if default_rate {
+            Duration::from_secs(1) / FPS
+        } else {
+            Duration::from_secs_f64(1.0 / fps)
+        };
+        let offset = position.min(source.duration.saturating_sub(frame_step));
         // Start slightly earlier so seeking between low-rate frames retains
         // the picture that covers the target, including the final frame.
-        let skip =
-            (offset.min(Duration::from_secs(1)).as_secs_f64() * f64::from(FPS)).floor() as u32;
+        let skip = (offset.min(Duration::from_secs(1)).as_secs_f64() * fps).floor() as u32;
+        let seek = if default_rate {
+            offset - Duration::from_secs(u64::from(skip)) / FPS
+        } else {
+            offset.saturating_sub(Duration::from_secs_f64(f64::from(skip) / fps))
+        };
         let mut command = ffmpeg();
-        input(
-            &mut command,
-            &source.path,
-            offset - Duration::from_secs(u64::from(skip)) / FPS,
-        );
+        input(&mut command, &source.path, seek);
+        let fps_expr = if default_rate {
+            format!("{FPS}")
+        } else {
+            format!("{fps:.6}")
+        };
         command.args(["-map", "0:V:0", "-vf"]).arg(format!(
-            "fps={FPS}:start_time=0:round=up:eof_action=pass,trim=start_frame={skip},scale=w='min(iw,640)':h='min(ih,360)':force_original_aspect_ratio=decrease"
+            "fps={fps_expr}:start_time=0:round=up:eof_action=pass,trim=start_frame={skip},scale=w='min(iw,640)':h='min(ih,360)':force_original_aspect_ratio=decrease"
         ));
         if preview {
             command.args(["-frames:v", "1"]);
@@ -77,8 +105,13 @@ impl Video {
             process,
             frames,
             offset,
+            fps,
             count: 0,
         }))
+    }
+
+    pub(super) fn matches_speed(&self, speed: f64) -> bool {
+        (self.fps - decode_fps(speed, false)).abs() < 1e-3
     }
 
     /// True when the stream is exhausted. Never consume a future picture.
@@ -87,7 +120,12 @@ impl Video {
         position: Duration,
         frame: &mut Option<VideoFrame>,
     ) -> Result<bool> {
-        let due = position.saturating_sub(self.offset).as_nanos() * u128::from(FPS) / 1_000_000_000;
+        let elapsed = position.saturating_sub(self.offset);
+        let due = if self.fps == f64::from(FPS) {
+            elapsed.as_nanos() * u128::from(FPS) / 1_000_000_000
+        } else {
+            (elapsed.as_secs_f64() * self.fps).floor().max(0.0) as u128
+        };
         while u128::from(self.count) <= due {
             match self.frames.try_recv() {
                 Ok(result) => {

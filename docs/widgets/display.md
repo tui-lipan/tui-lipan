@@ -799,9 +799,9 @@ still use the separate layout stabilization pause above when their geometry chan
 
 ## VideoView
 
-The optional `lipan-media` companion crate exports `VideoView`, `VideoFrame`
-and, on native targets, `MediaPlayer`, `PlaybackState` and `AudioMix`. Add
-it with `cargo add lipan-media`, on the same release series as `tui-lipan`. The widget
+The optional `lipan-media` companion crate exports `VideoView`, `VideoFrame`,
+`TimelineView`, `Waveform` and, on native targets, `MediaPlayer`, `PlaybackState` and `AudioMix`. Add
+it with `cargo add lipan-media`, on the same release series as `tui-lipan`. `VideoView`
 composes `Image`, `AsciiCanvas` or `Text` and has no focus or input handlers.
 
 | Builder | Type | Behavior |
@@ -824,6 +824,11 @@ Use `VideoFrame::from_rgb` for host-supplied pixels. Native file playback
 requires FFmpeg and ffprobe on PATH. Sound is opt-in and requires ffplay.
 From a framework checkout run `cargo run -p lipan-media --example player -- movie.mkv`.
 Press Space to pause, arrows to seek, L to loop and M to toggle audio.
+Use `[` and `]` to change speed and `0` to reset. Drag the waveform to scrub.
+
+Use `TimelineView::new(position, duration)` to add a seek bar. Pass a `Waveform`
+to display audio peaks. Handle `on_seek` to change position and `on_scrub` to
+preview a drag before committing the seek. Both callbacks receive a `Duration`.
 See `crates/lipan-media/README.md` for the worker loop, mixing and limits.
 
 ---

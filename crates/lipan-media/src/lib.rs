@@ -170,7 +170,13 @@ impl From<VideoView> for Element {
     }
 }
 
+mod timeline;
+mod waveform;
+
+pub use timeline::TimelineView;
+pub use waveform::Waveform;
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{AudioMix, MediaError, MediaPlayer, PlaybackState};
+pub use native::{AudioMix, AudioSync, MediaError, MediaPlayer, PlaybackState};
