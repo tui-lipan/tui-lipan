@@ -106,7 +106,7 @@ pub(super) fn copy_snippet(widget: &RegistryWidget) -> String {
     }
     let import_line = format!("use {};", widget.import);
     match &widget.example {
-        Some(example) if example.contains(&widget.import) || example.contains("use ") => {
+        Some(example) if example_imports_or_qualifies_widget(example, &widget.import) => {
             out.push_str(example);
         }
         Some(example) => {
@@ -116,6 +116,44 @@ pub(super) fn copy_snippet(widget: &RegistryWidget) -> String {
         None => out.push_str(&import_line),
     }
     out
+}
+
+/// Check the actual path, so other imports and comments mentioning the
+/// widget do not suppress a required import. A grouped use inherits the
+/// prefix before its opening brace.
+fn example_imports_or_qualifies_widget(example: &str, import: &str) -> bool {
+    let target: Vec<_> = crate::lsp::code_tokens(import)
+        .map(|(_, token)| token)
+        .collect();
+    let mut prefix = 0;
+    let mut groups = Vec::new();
+    let mut in_use = false;
+    for (_, token) in crate::lsp::code_tokens(example) {
+        match token {
+            "use" => {
+                in_use = true;
+                prefix = 0;
+            }
+            ";" => {
+                in_use = false;
+                groups.clear();
+                prefix = 0;
+            }
+            "{" if in_use => groups.push(prefix),
+            "," if in_use => prefix = groups.last().copied().unwrap_or(0),
+            "}" if in_use => prefix = groups.pop().unwrap_or(0),
+            _ if token == target[prefix]
+                || (in_use && token == "*" && prefix + 1 == target.len()) =>
+            {
+                prefix += 1;
+                if prefix == target.len() {
+                    return true;
+                }
+            }
+            _ => prefix = usize::from(token == target[0]),
+        }
+    }
+    false
 }
 
 pub(super) fn compact_summary(widget: &RegistryWidget) -> String {

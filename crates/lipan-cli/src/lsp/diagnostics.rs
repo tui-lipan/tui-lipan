@@ -12,7 +12,8 @@ use std::ops::Range;
 const SEVERITY_ERROR: u8 = 1;
 
 pub fn collect(text: &str, catalog: &Catalog) -> Vec<Value> {
-    let is_node = |name: &str| catalog.node(name).is_some();
+    let is_node =
+        |qualifier: Option<&str>, name: &str| catalog.resolve_node(qualifier, name).is_some();
     let nodes = scan::parse_nodes(text, &is_node);
     let mut diagnostics = Vec::new();
     for node in &nodes {

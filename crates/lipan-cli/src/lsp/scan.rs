@@ -6,23 +6,30 @@
 
 use std::ops::Range;
 
+/// A widget/node name together with its optional path qualifier (e.g. `Some("model")`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NodeRef<'a> {
+    pub qualifier: Option<&'a str>,
+    pub name: &'a str,
+}
+
 /// A place where a new `rsx!` entry can start.
 #[derive(Debug, PartialEq)]
 pub struct Entry<'a> {
     /// The partly typed name, empty when there is none.
     pub word: Range<usize>,
     /// The widget around the entry, or `None` for the macro's root node.
-    pub parent: Option<&'a str>,
+    pub parent: Option<NodeRef<'a>>,
     /// Loops and conditions hold children only.
     pub properties: bool,
     /// Properties the parent sets, before or after this place.
     pub used: Vec<&'a str>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Symbol<'a> {
-    Node(&'a str),
-    Property { node: &'a str, name: &'a str },
+    Node(NodeRef<'a>),
+    Property { node: NodeRef<'a>, name: &'a str },
 }
 
 /// A parsed `rsx!` node collected for conservative diagnostics.
@@ -70,11 +77,11 @@ pub fn is_builtin_path(qualifier: Option<&str>) -> bool {
     matches!(first, "tui_lipan" | "prelude" | "widgets")
 }
 
-/// Find the entry being written at `offset`. `is_node` recognizes widgets.
+/// Find the entry being written at `offset`. `is_node` recognizes `(qualifier, name)` widgets.
 pub fn entry_at<'a>(
     text: &'a str,
     offset: usize,
-    is_node: &dyn Fn(&str) -> bool,
+    is_node: &dyn Fn(Option<&str>, &str) -> bool,
 ) -> Option<Entry<'a>> {
     let mut scanner = Scanner::new(text, is_node);
     let mut next = lex(text, 0);
@@ -101,8 +108,8 @@ pub fn entry_at<'a>(
         return None;
     }
     let (parent, properties) = match block.scope {
-        Scope::Node(name) => (Some(name), true),
-        Scope::Children(name) => (Some(name), false),
+        Scope::Node(node) => (Some(node), true),
+        Scope::Children(node) => (Some(node), false),
         Scope::Root | Scope::Rust => (None, false),
     };
     let word = touched.map_or(offset..offset, |token| token.start..token.end);
@@ -137,7 +144,7 @@ pub fn entry_at<'a>(
 pub fn symbol_at<'a>(
     text: &'a str,
     offset: usize,
-    is_node: &dyn Fn(&str) -> bool,
+    is_node: &dyn Fn(Option<&str>, &str) -> bool,
 ) -> Option<(Range<usize>, Symbol<'a>)> {
     let mut scanner = Scanner::new(text, is_node);
     let mut next = lex(text, 0);
@@ -153,7 +160,10 @@ pub fn symbol_at<'a>(
 }
 
 /// Collect all `rsx!` nodes in `text` for conservative diagnostics.
-pub fn parse_nodes<'a>(text: &'a str, is_node: &dyn Fn(&str) -> bool) -> Vec<ParsedNode<'a>> {
+pub fn parse_nodes<'a>(
+    text: &'a str,
+    is_node: &dyn Fn(Option<&str>, &str) -> bool,
+) -> Vec<ParsedNode<'a>> {
     let mut scanner = Scanner::new(text, is_node);
     scanner.collect_nodes = true;
     let mut next = lex(text, 0);
@@ -193,13 +203,13 @@ struct Token {
     end: usize,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope<'a> {
     Rust,
     Root,
-    Node(&'a str),
+    Node(NodeRef<'a>),
     /// The body of a `for` or `if` inside this node.
-    Children(&'a str),
+    Children(NodeRef<'a>),
 }
 
 #[derive(Clone, Copy)]
@@ -247,7 +257,7 @@ impl Block<'_> {
 
 struct Scanner<'a, 'n> {
     text: &'a str,
-    is_node: &'n dyn Fn(&str) -> bool,
+    is_node: &'n dyn Fn(Option<&str>, &str) -> bool,
     /// Open delimiters, below one block for the file.
     blocks: Vec<Block<'a>>,
     previous: Option<Kind>,
@@ -260,7 +270,7 @@ struct Scanner<'a, 'n> {
 }
 
 impl<'a, 'n> Scanner<'a, 'n> {
-    fn new(text: &'a str, is_node: &'n dyn Fn(&str) -> bool) -> Self {
+    fn new(text: &'a str, is_node: &'n dyn Fn(Option<&str>, &str) -> bool) -> Self {
         let mut scanner = Self {
             text,
             is_node,
@@ -351,10 +361,14 @@ impl<'a, 'n> Scanner<'a, 'n> {
                 let text = &self.text[name.start..name.end];
                 let qualifier = self.qualifier(path_start, name);
                 // A value may also be a struct literal such as `Padding { .. }` or `model::Text { .. }`.
-                let is_node_value = value && (self.is_node)(text) && is_builtin_path(qualifier);
+                let is_node_value = value && (self.is_node)(qualifier, text);
                 if parent_scope != Scope::Rust && (!value || is_node_value) {
-                    scope = Scope::Node(text);
-                    symbol = Some((name, Symbol::Node(text)));
+                    let node_ref = NodeRef {
+                        qualifier,
+                        name: text,
+                    };
+                    scope = Scope::Node(node_ref);
+                    symbol = Some((name, Symbol::Node(node_ref)));
                     if !value {
                         state = State::Done;
                     }
@@ -592,6 +606,19 @@ fn path_or_expr(name: Token, word: &str, value: bool) -> State {
             value,
         }
     }
+}
+
+/// Rust tokens and byte positions, skipping comments and keeping literals
+/// whole. Also used for method lookup and the playground's copied imports.
+pub(crate) fn code_tokens(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let token = lex(text, at)?;
+        at = token.end;
+        Some(token)
+    })
+    .filter(|t| t.kind != Kind::Comment)
+    .map(|t| (t.start, &text[t.start..t.end]))
 }
 
 /// Read the token at or after `start`, including unfinished ones.

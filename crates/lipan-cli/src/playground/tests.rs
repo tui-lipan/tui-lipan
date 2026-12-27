@@ -1622,12 +1622,26 @@ fn registry_catalog_view_is_searchable_non_executing_and_copies_snippet() {
                         "description": "Fired when activated"
                     }
                 ],
-                "example": "MetricCard::new(\"Requests\", \"1,240/s\").delta(\"+4.2%\").into()"
+                "example": "use tui_lipan::prelude::*;\nMetricCard::new(\"Requests\", \"1,240/s\").delta(\"+4.2%\").into()"
             }
         ]
     });
     fs::write(&manifest_path, manifest.to_string()).unwrap();
-    let loaded = crate::widgets::load_registries(&[manifest_path]).unwrap();
+    let mut loaded = crate::widgets::load_registries(&[manifest_path]).unwrap();
+    let widget = &mut loaded.widgets[0];
+    let example = widget.example.take();
+    for code in [
+        "use acme_lipan_widgets::{Other, MetricCard};",
+        "acme_lipan_widgets::MetricCard::new()",
+    ] {
+        widget.example = Some(code.to_owned());
+        let snippet = registry_view::copy_snippet(widget);
+        assert!(
+            !snippet.contains("use acme_lipan_widgets::MetricCard;"),
+            "{snippet}"
+        );
+    }
+    widget.example = example;
 
     let (clipboard, copied) = RecordingClipboard::new();
     let mut app = TestBackend::new_with_app_and_viewport(

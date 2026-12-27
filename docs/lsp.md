@@ -84,11 +84,13 @@ braces and required property.
 
 - **Registry widgets and members** jump directly to the widget or property
   entry inside the local `--registry` JSON file.
-- **Built-in widgets and properties** jump to the real local Rust source when
-  your workspace is a `tui-lipan` checkout, or to a local read-only Markdown
-  reference file generated from the bundled docs otherwise.
+- **Built-in widgets and properties** jump to the local Rust declaration when
+  the server can locate it in a `tui-lipan` checkout. If a builder lives in a
+  separate module or the checkout is unavailable, the server uses the local
+  guide or a temporary Markdown reference generated from the bundled docs.
 - **Unknown custom widgets** return `null` so rust-analyzer handles them
-  without bogus URIs.
+  without bogus URIs. Use a bare widget name or the import path from the
+  registry. An unrelated path such as `model::Text` stays with rust-analyzer.
 
 ## Diagnostics
 

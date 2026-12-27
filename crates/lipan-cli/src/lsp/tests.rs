@@ -23,11 +23,13 @@ fn entry(sample: &str) -> Option<String> {
         parent,
         properties,
         ..
-    } = entry_at(&text, offset, &|name| catalog.node(name).is_some())?;
+    } = entry_at(&text, offset, &|qualifier, name| {
+        catalog.resolve_node(qualifier, name).is_some()
+    })?;
     let mark = if properties { "*" } else { "" };
     Some(format!(
         "{}{mark} {}",
-        parent.unwrap_or("root"),
+        parent.map_or("root", |node| node.name),
         &text[word]
     ))
 }
@@ -124,7 +126,7 @@ fn used_properties_surround_the_cursor() {
     let (text, offset) = cursor(
         "rsx! { Frame { title: a, wi‸dth: 1, VStack { gap: 1 }, border: true } } Frame { x: 1 }",
     );
-    let entry = entry_at(&text, offset, &|_| true).unwrap();
+    let entry = entry_at(&text, offset, &|_, _| true).unwrap();
     assert_eq!(&text[entry.word], "width");
     assert_eq!(entry.used, ["title", "border"]);
 }
@@ -133,9 +135,9 @@ fn used_properties_surround_the_cursor() {
 fn symbols_are_names_rather_than_values() {
     let symbol = |sample| {
         let (text, offset) = cursor(sample);
-        symbol_at(&text, offset, &|name| name == "Frame").map(|(_, symbol)| match symbol {
-            Symbol::Node(name) => name.to_owned(),
-            Symbol::Property { node, name } => format!("{node}.{name}"),
+        symbol_at(&text, offset, &|_, name| name == "Frame").map(|(_, symbol)| match symbol {
+            Symbol::Node(node) => node.name.to_owned(),
+            Symbol::Property { node, name } => format!("{}.{name}", node.name),
         })
     };
     for (sample, expected) in [
@@ -188,7 +190,7 @@ fn catalog_offers_what_the_macro_accepts() {
     }
 
     let children = |parent| -> Vec<_> {
-        let children = catalog.children(Some(parent));
+        let children = catalog.children(catalog.node(parent));
         children.map(|(name, _)| name).collect()
     };
     assert_eq!(children("List"), ["ListItem"]);
@@ -259,14 +261,14 @@ fn diag_codes(catalog: &Catalog, text: &str) -> Vec<String> {
 
 fn sample_registry_catalog(dir: &std::path::Path) -> (Catalog, PathBuf) {
     let manifest_path = dir.join("team-widgets.json");
-    let manifest = serde_json::to_string_pretty(&json!({
+    let manifest = serde_json::to_string(&json!({
         "schema": "tui-lipan.widget-registry/1",
         "name": "acme-widgets",
         "widgets": [
             {
                 "name": "MetricCard",
                 "category": "Display (Read-Only)",
-                "description": "Compact KPI card with delta badge",
+                "description": "🦀 Compact KPI card with delta badge",
                 "crate": "acme-lipan-widgets",
                 "version": "0.3.0",
                 "import": "acme_lipan_widgets::MetricCard",
@@ -296,8 +298,9 @@ fn sample_registry_catalog(dir: &std::path::Path) -> (Catalog, PathBuf) {
         ]
     }))
     .unwrap();
-    fs::write(&manifest_path, manifest).unwrap();
-    let loaded = crate::widgets::load_registries(std::slice::from_ref(&manifest_path)).unwrap();
+    fs::write(&manifest_path, format!("\r\n  {manifest}")).unwrap();
+    let loaded =
+        crate::widgets::load_registries_with_spans(std::slice::from_ref(&manifest_path)).unwrap();
     (Catalog::load_with_registries(&loaded), manifest_path)
 }
 
@@ -403,6 +406,49 @@ fn diagnostics_catch_confident_rsx_mistakes_and_leave_unfinished_or_custom_code_
 }
 
 #[test]
+fn qualified_widgets_resolve_only_in_the_correct_namespace() {
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, _) = sample_registry_catalog(dir.path());
+    let server = super::Server::with_catalog(catalog);
+    let mut cache = BuiltinDocCache::default();
+    for (path, property, recognized) in [
+        ("model::Text", "content", false),
+        ("tui_lipan::prelude::Text", "content", true),
+        ("other::MetricCard", "delta", false),
+        ("acme_lipan_widgets :: MetricCard", "delta", true),
+    ] {
+        let src = format!("rsx! {{ {path} {{ {property}: value }} }}");
+        let prop = src.find(property).unwrap();
+        for offset in [src[..prop].rfind('{').unwrap() - 1, prop] {
+            assert_eq!(!server.hover(&src, offset).is_null(), recognized, "{src}");
+            assert_eq!(
+                definition::resolve(
+                    &src,
+                    offset,
+                    "untitled:a.rs",
+                    &server.catalog,
+                    &[],
+                    &mut cache
+                )
+                .is_some(),
+                recognized,
+                "{src}"
+            );
+        }
+        let items = server.complete(&src, prop);
+        assert_eq!(
+            items["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["label"] == property),
+            recognized,
+            "{src}"
+        );
+    }
+}
+
+#[test]
 fn definitions_resolve_registry_entries_real_source_and_offline_docs_without_bogus_uris() {
     let temp = tempfile::tempdir().unwrap();
     let (catalog, manifest_path) = sample_registry_catalog(temp.path());
@@ -410,49 +456,19 @@ fn definitions_resolve_registry_entries_real_source_and_offline_docs_without_bog
 
     // 1. Registry widget and its property/callback jump straight into the local JSON file.
     let reg_src = r#"rsx! { VStack { MetricCard { delta: "+4%", on_select: cb } } }"#;
-    let card_off = reg_src.find("MetricCard").unwrap() + 2;
-    let card_loc = definition::resolve(
-        reg_src,
-        card_off,
-        "untitled:a.rs",
-        &catalog,
-        &[],
-        &mut cache,
-    )
-    .expect("registry widget definition");
     let manifest_uri = path_to_file_uri(&manifest_path).unwrap();
-    assert_eq!(card_loc["uri"], manifest_uri);
     let manifest_text = fs::read_to_string(&manifest_path).unwrap();
-    let card_line = card_loc["range"]["start"]["line"].as_u64().unwrap() as usize;
-    assert!(
-        manifest_text
-            .lines()
-            .nth(card_line)
-            .unwrap()
-            .contains("\"MetricCard\""),
-        "{card_loc}"
-    );
-
-    let delta_off = reg_src.find("delta").unwrap() + 1;
-    let delta_loc = definition::resolve(
-        reg_src,
-        delta_off,
-        "untitled:a.rs",
-        &catalog,
-        &[],
-        &mut cache,
-    )
-    .expect("registry property definition");
-    assert_eq!(delta_loc["uri"], manifest_uri);
-    let delta_line = delta_loc["range"]["start"]["line"].as_u64().unwrap() as usize;
-    assert!(
-        manifest_text
-            .lines()
-            .nth(delta_line)
-            .unwrap()
-            .contains("\"delta\""),
-        "{delta_loc}"
-    );
+    for name in ["MetricCard", "delta", "on_select"] {
+        let offset = reg_src.find(name).unwrap();
+        let loc = definition::resolve(reg_src, offset, "untitled:a.rs", &catalog, &[], &mut cache)
+            .unwrap();
+        assert_eq!(loc["uri"], manifest_uri);
+        let start = manifest_text.find(&format!("\"{name}\"")).unwrap() + 1;
+        assert_eq!(
+            loc["range"],
+            position::range(&manifest_text, &(start..start + name.len()))
+        );
+    }
 
     // 2. Built-in widget and property jump to real source when workspace is the repo checkout.
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -474,6 +490,22 @@ fn definitions_resolve_registry_entries_real_source_and_offline_docs_without_bog
     .expect("real Button source");
     let btn_path = file_uri_to_path(btn_loc["uri"].as_str().unwrap()).unwrap();
     assert!(btn_path.is_file() && btn_path.ends_with("src/widgets/button/mod.rs"));
+
+    // Form::new and Field::new share a file. The constructor key belongs to Field.
+    let (field, offset) = cursor(r#"rsx! { Field { la‸bel: "Name" } }"#);
+    let loc = definition::resolve(
+        &field,
+        offset,
+        "untitled:a.rs",
+        &catalog,
+        std::slice::from_ref(&repo_root),
+        &mut cache,
+    )
+    .unwrap();
+    let path = file_uri_to_path(loc["uri"].as_str().unwrap()).unwrap();
+    let file = fs::read_to_string(path).unwrap();
+    let start = position::offset(&file, &loc["range"]["start"]).unwrap();
+    assert!(file[start..].starts_with("new(label"), "{loc}");
 
     let mw_off = builtin_src.find("min_width").unwrap() + 1;
     let mw_loc = definition::resolve(

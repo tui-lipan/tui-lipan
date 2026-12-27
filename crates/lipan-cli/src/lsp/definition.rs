@@ -72,22 +72,31 @@ pub fn resolve(
     workspace_roots: &[PathBuf],
     doc_cache: &mut BuiltinDocCache,
 ) -> Option<Value> {
-    let is_node = |name: &str| catalog.node(name).is_some();
+    let is_node =
+        |qualifier: Option<&str>, name: &str| catalog.resolve_node(qualifier, name).is_some();
     let (_, symbol) = scan::symbol_at(text, offset, &is_node)?;
     let roots = candidate_roots(workspace_roots, doc_uri);
 
     match symbol {
-        Symbol::Node(name) => {
-            let node = catalog.node(name)?;
-            resolve_node(name, node, &roots, doc_cache)
+        Symbol::Node(node_ref) => {
+            let node = catalog.resolve_node(node_ref.qualifier, node_ref.name)?;
+            resolve_node(node_ref.name, node, &roots, doc_cache)
         }
         Symbol::Property {
-            node: node_name,
+            node: node_ref,
             name: prop_name,
         } => {
-            let node = catalog.node(node_name)?;
+            let node = catalog.resolve_node(node_ref.qualifier, node_ref.name)?;
             let prop = node.properties.get(prop_name)?;
-            resolve_property(node_name, node, prop_name, prop, catalog, &roots, doc_cache)
+            resolve_property(
+                node_ref.name,
+                node,
+                prop_name,
+                prop,
+                catalog,
+                &roots,
+                doc_cache,
+            )
         }
     }
 }
@@ -102,6 +111,7 @@ fn resolve_node(
         NodeOrigin::Registry {
             canonical_path,
             span,
+            ..
         } => {
             let path = canonical_path.as_deref()?;
             registry_location(path, *span)
@@ -134,6 +144,7 @@ fn resolve_property(
             let NodeOrigin::Registry {
                 canonical_path,
                 span: widget_span,
+                ..
             } = &node.origin
             else {
                 return None;
@@ -213,32 +224,12 @@ fn find_builtin_method_source(
         };
         // Verify this file actually defines the widget/companion so an unrelated project
         // with the same relative path cannot produce a bogus jump.
-        let Some(type_range) = find_rust_type_decl(&text, node_name) else {
+        if find_rust_type_decl(&text, node_name).is_none() {
             continue;
-        };
-        if let Some(range) = find_rust_fn_decl(&text, method_name) {
+        }
+        if let Some(range) = find_method(&text, "impl", node_name, method_name) {
             return file_location(&path, &text, &range);
         }
-        // Large widgets split builders into sibling `.rs` files in the same module dir.
-        if path.file_name().and_then(|n| n.to_str()) == Some("mod.rs")
-            && let Some(parent) = path.parent()
-            && let Ok(entries) = fs::read_dir(parent)
-        {
-            let mut siblings: Vec<PathBuf> = entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .filter(|p| p != &path && p.extension().and_then(|e| e.to_str()) == Some("rs"))
-                .collect();
-            siblings.sort();
-            for sibling in siblings {
-                if let Some(sib_text) = read_regular_file(&sibling)
-                    && let Some(range) = find_rust_fn_decl(&sib_text, method_name)
-                {
-                    return file_location(&sibling, &sib_text, &range);
-                }
-            }
-        }
-        return file_location(&path, &text, &type_range);
     }
     None
 }
@@ -256,11 +247,7 @@ fn find_element_method_source(
         let Some(text) = read_regular_file(&path) else {
             continue;
         };
-        let Some(trait_pos) = text.find("trait IntoElement") else {
-            continue;
-        };
-        if let Some(rel_range) = find_rust_fn_decl(&text[trait_pos..], method_name) {
-            let range = (trait_pos + rel_range.start)..(trait_pos + rel_range.end);
+        if let Some(range) = find_method(&text, "trait", "IntoElement", method_name) {
             return file_location(&path, &text, &range);
         }
     }
@@ -370,24 +357,54 @@ fn find_rust_type_decl(text: &str, name: &str) -> Option<Range<usize>> {
     None
 }
 
-fn find_rust_fn_decl(text: &str, name: &str) -> Option<Range<usize>> {
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        let indent = line.len() - trimmed.len();
-        for prefix in ["pub fn ", "pub const fn ", "fn "] {
-            if let Some(rest) = trimmed.strip_prefix(prefix)
-                && rest.starts_with(name)
-                && rest[name.len()..]
-                    .chars()
-                    .next()
-                    .is_some_and(|c| matches!(c, '(' | '<'))
-            {
-                let start = offset + indent + prefix.len();
-                return Some(start..start + name.len());
+/// Only jump to a direct method on the requested type. Several source
+/// files define multiple widgets with the same constructor or builder names.
+/// Fall back to the guide when the method lives in a separate module.
+fn find_method(text: &str, kind: &str, owner: &str, method: &str) -> Option<Range<usize>> {
+    let mut tokens = scan::code_tokens(text);
+    let mut depth = 0usize;
+    let mut in_owner = false;
+    while let Some((_, token)) = tokens.next() {
+        match (depth, token) {
+            (0, t) if t == kind => {
+                // Skip generic parameters in e.g. impl<T: Into<U>> List<T>.
+                let mut angles = 0usize;
+                let mut target = None;
+                let mut previous = "";
+                for (_, part) in tokens.by_ref() {
+                    match part {
+                        "<" => angles += 1,
+                        ">" if previous != "-" => angles = angles.saturating_sub(1),
+                        _ if angles > 0 => {}
+                        "{" => {
+                            in_owner = target == Some(owner);
+                            depth = 1;
+                            break;
+                        }
+                        ";" => break,
+                        // A trait implementation is not an inherent method.
+                        "for" => target = Some(""),
+                        _ if target.is_none() => target = Some(part),
+                        _ => {}
+                    }
+                    previous = part;
+                }
             }
+            (_, "{") => depth += 1,
+            (_, "}") => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    in_owner = false;
+                }
+            }
+            (1, "fn") if in_owner => {
+                let (start, name) = tokens.next()?;
+                if name == method {
+                    return Some(start..start + name.len());
+                }
+            }
+            _ => {}
         }
-        offset += line.len();
     }
     None
 }

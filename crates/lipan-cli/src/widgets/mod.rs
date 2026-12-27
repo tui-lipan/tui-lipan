@@ -270,21 +270,36 @@ fn report(describe: bool, args: &[OsString]) -> Result<Value, Failure> {
 }
 
 /// Load and validate explicit offline widget registry files against the
-/// built-in widget and companion type namespaces.
+/// built-in widget and companion type namespaces (without computing LSP spans).
 pub(crate) fn load_registries(paths: &[PathBuf]) -> Result<registry::LoadedRegistries, Failure> {
+    load_registries_inner(paths, false)
+}
+
+/// Same as [`load_registries`], plus single-pass O(N) UTF-16 JSON spans for LSP go-to-definition.
+pub(crate) fn load_registries_with_spans(
+    paths: &[PathBuf],
+) -> Result<registry::LoadedRegistries, Failure> {
+    load_registries_inner(paths, true)
+}
+
+fn load_registries_inner(
+    paths: &[PathBuf],
+    include_spans: bool,
+) -> Result<registry::LoadedRegistries, Failure> {
     if paths.is_empty() {
         return Ok(registry::LoadedRegistries::default());
     }
     let index = docs::index();
     let api: Value =
         serde_json::from_str(include_str!("api.json")).expect("generated JSON is valid");
-    load_registries_with_api(paths, &index, &api)
+    load_registries_with_api(paths, &index, &api, include_spans)
 }
 
 fn load_registries_with_api(
     paths: &[PathBuf],
     index: &[docs::Indexed],
     api: &Value,
+    include_spans: bool,
 ) -> Result<registry::LoadedRegistries, Failure> {
     if paths.is_empty() {
         return Ok(registry::LoadedRegistries::default());
@@ -299,7 +314,7 @@ fn load_registries_with_api(
         .keys()
         .map(|name| (normalize(name), name.clone()))
         .collect();
-    registry::load_all(paths, &builtin_widgets, &builtin_types)
+    registry::load_all(paths, &builtin_widgets, &builtin_types, include_spans)
 }
 
 impl Catalog {
@@ -307,7 +322,7 @@ impl Catalog {
         let index = docs::index();
         let api: Value =
             serde_json::from_str(include_str!("api.json")).expect("generated JSON is valid");
-        let registries = load_registries_with_api(registry_paths, &index, &api)?;
+        let registries = load_registries_with_api(registry_paths, &index, &api, false)?;
         Ok(Self {
             index,
             api,

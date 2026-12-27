@@ -16,6 +16,7 @@ mod tests;
 use catalog::{Catalog, Node, Role};
 use definition::BuiltinDocCache;
 use scan::Symbol;
+pub(crate) use scan::code_tokens;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -96,7 +97,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let loaded = match crate::widgets::load_registries(&registries) {
+    let loaded = match crate::widgets::load_registries_with_spans(&registries) {
         Ok(loaded) => loaded,
         Err(failure) => {
             eprintln!("lipan: {}", failure.message);
@@ -359,7 +360,9 @@ impl Server {
     }
 
     fn complete(&self, text: &str, offset: usize) -> Value {
-        let is_node = |name: &str| self.catalog.node(name).is_some();
+        let is_node = |qualifier: Option<&str>, name: &str| {
+            self.catalog.resolve_node(qualifier, name).is_some()
+        };
         let Some(entry) = scan::entry_at(text, offset, &is_node) else {
             return Value::Null;
         };
@@ -375,7 +378,9 @@ impl Server {
             })
         };
         let mut items = Vec::new();
-        let parent = entry.parent.and_then(|name| self.catalog.node(name));
+        let parent = entry
+            .parent
+            .and_then(|p| self.catalog.resolve_node(p.qualifier, p.name));
         if entry.properties
             && let Some(parent) = parent
         {
@@ -404,7 +409,7 @@ impl Server {
                 items.push(item);
             }
         }
-        for (name, node) in self.catalog.children(entry.parent) {
+        for (name, node) in self.catalog.children(parent) {
             // 7 is Class.
             let mut item = item(name, "3".into(), 7, &node.signature, &node.docs);
             let text = if self.snippets && next != Some(b'{') {
@@ -420,15 +425,23 @@ impl Server {
     }
 
     fn hover(&self, text: &str, offset: usize) -> Value {
-        let is_node = |name: &str| self.catalog.node(name).is_some();
+        let is_node = |qualifier: Option<&str>, name: &str| {
+            self.catalog.resolve_node(qualifier, name).is_some()
+        };
         let found = scan::symbol_at(text, offset, &is_node).and_then(|(range, symbol)| {
             let (signature, docs) = match symbol {
-                Symbol::Node(name) => {
-                    let node = self.catalog.node(name)?;
+                Symbol::Node(node_ref) => {
+                    let node = self
+                        .catalog
+                        .resolve_node(node_ref.qualifier, node_ref.name)?;
                     (&node.signature, &node.docs)
                 }
                 Symbol::Property { node, name } => {
-                    let property = self.catalog.node(node)?.properties.get(name)?;
+                    let property = self
+                        .catalog
+                        .resolve_node(node.qualifier, node.name)?
+                        .properties
+                        .get(name)?;
                     (&property.signature, &property.docs)
                 }
             };

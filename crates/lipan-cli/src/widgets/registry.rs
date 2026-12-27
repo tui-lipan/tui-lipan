@@ -206,11 +206,13 @@ impl RegistryWidget {
 }
 
 /// Load and validate all explicitly requested registry files against the
-/// built-in widget and companion type namespaces.
+/// built-in widget and companion type namespaces. Set `include_spans` only when
+/// LSP go-to-definition spans are needed.
 pub(super) fn load_all(
     paths: &[PathBuf],
     builtin_widgets: &HashMap<String, &'static str>,
     builtin_types: &HashMap<String, String>,
+    include_spans: bool,
 ) -> Result<LoadedRegistries, Failure> {
     if paths.len() > MAX_REGISTRIES {
         return Err(invalid(format!(
@@ -223,8 +225,13 @@ pub(super) fn load_all(
     for path in paths {
         let label = validate_path_label(path)?;
         let (source_text, raw) = read_registry_file(path, &label)?;
-        let canonical = fs::canonicalize(path).ok();
-        let (summary, widgets) = parse_manifest(&raw, &source_text, canonical.as_deref(), &label)?;
+        let canonical = include_spans.then(|| fs::canonicalize(path).ok()).flatten();
+        let (summary, widgets) = parse_manifest(
+            &raw,
+            include_spans.then_some(source_text.as_str()),
+            canonical.as_deref(),
+            &label,
+        )?;
         if loaded.widgets.len() + widgets.len() > MAX_REGISTRY_WIDGETS {
             return Err(invalid(format!(
                 "{label}: total registry widgets exceed maximum of {MAX_REGISTRY_WIDGETS}"
@@ -289,7 +296,7 @@ fn read_registry_file(path: &Path, label: &str) -> Result<(String, Value), Failu
 
 fn parse_manifest(
     value: &Value,
-    source_text: &str,
+    source_text: Option<&str>,
     canonical_path: Option<&Path>,
     label: &str,
 ) -> Result<(RegistrySummary, Vec<RegistryWidget>), Failure> {
@@ -339,7 +346,7 @@ fn parse_manifest(
         )));
     }
 
-    let spans = index_widget_spans(source_text);
+    let spans = source_text.map(index_widget_spans).unwrap_or_default();
     let mut widgets = Vec::with_capacity(entries.len());
     for (idx, entry) in entries.iter().enumerate() {
         let ctx = format!("{label}: widgets[{idx}]");
@@ -860,6 +867,10 @@ struct JsonSpanScanner<'a> {
     text: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    /// Incremental UTF-16 cursor advanced monotonically so span indexing is strictly O(N).
+    cursor_byte: usize,
+    cursor_line: u32,
+    cursor_col: u32,
 }
 
 impl<'a> JsonSpanScanner<'a> {
@@ -868,6 +879,50 @@ impl<'a> JsonSpanScanner<'a> {
             text,
             bytes: text.as_bytes(),
             pos: 0,
+            cursor_byte: 0,
+            cursor_line: 0,
+            cursor_col: 0,
+        }
+    }
+
+    fn position_at(&mut self, offset: usize) -> (u32, u32) {
+        let offset = offset.min(self.text.len());
+        debug_assert!(offset >= self.cursor_byte);
+        let mut slice = &self.text[self.cursor_byte..offset];
+        // Handle a `\r\n` split across consecutive calls.
+        if self.cursor_byte > 0
+            && self.bytes[self.cursor_byte - 1] == b'\r'
+            && let Some(rest) = slice.strip_prefix('\n')
+        {
+            slice = rest;
+        }
+        let mut chars = slice.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\r' {
+                if chars.peek() == Some(&'\n') {
+                    let _ = chars.next();
+                }
+                self.cursor_line += 1;
+                self.cursor_col = 0;
+            } else if ch == '\n' {
+                self.cursor_line += 1;
+                self.cursor_col = 0;
+            } else {
+                self.cursor_col += ch.len_utf16() as u32;
+            }
+        }
+        self.cursor_byte = offset;
+        (self.cursor_line, self.cursor_col)
+    }
+
+    fn span(&mut self, start: usize, end: usize) -> SourceSpan {
+        let (start_line, start_char) = self.position_at(start);
+        let (end_line, end_char) = self.position_at(end);
+        SourceSpan {
+            start_line,
+            start_char,
+            end_line,
+            end_char,
         }
     }
 
@@ -1020,8 +1075,9 @@ impl<'a> JsonSpanScanner<'a> {
             return spans;
         }
         let obj_start = self.pos.saturating_sub(1);
+        let obj_fallback = self.span(obj_start, self.pos);
         if self.consume(b'}') {
-            spans.name = Some(byte_span_to_lsp(self.text, obj_start, self.pos));
+            spans.name = Some(obj_fallback);
             return spans;
         }
         while let Some(key_range) = self.read_string() {
@@ -1035,7 +1091,7 @@ impl<'a> JsonSpanScanner<'a> {
                         // Point inside the quotes for clean editor highlighting.
                         let inner_start = (start + 1).min(end);
                         let inner_end = end.saturating_sub(1).max(inner_start);
-                        spans.name = Some(byte_span_to_lsp(self.text, inner_start, inner_end));
+                        spans.name = Some(self.span(inner_start, inner_end));
                     } else {
                         self.skip_value();
                     }
@@ -1050,7 +1106,7 @@ impl<'a> JsonSpanScanner<'a> {
             }
         }
         if spans.name.is_none() {
-            spans.name = Some(byte_span_to_lsp(self.text, obj_start, obj_start + 1));
+            spans.name = Some(obj_fallback);
         }
         spans
     }
@@ -1080,8 +1136,9 @@ impl<'a> JsonSpanScanner<'a> {
             return None;
         }
         let obj_start = self.pos.saturating_sub(1);
+        let obj_fallback = self.span(obj_start, self.pos);
         if self.consume(b'}') {
-            return Some(byte_span_to_lsp(self.text, obj_start, self.pos));
+            return Some(obj_fallback);
         }
         let mut name_span = None;
         while let Some(key_range) = self.read_string() {
@@ -1093,7 +1150,7 @@ impl<'a> JsonSpanScanner<'a> {
                 if let Some((start, end)) = self.read_string() {
                     let inner_start = (start + 1).min(end);
                     let inner_end = end.saturating_sub(1).max(inner_start);
-                    name_span = Some(byte_span_to_lsp(self.text, inner_start, inner_end));
+                    name_span = Some(self.span(inner_start, inner_end));
                 } else {
                     self.skip_value();
                 }
@@ -1105,47 +1162,6 @@ impl<'a> JsonSpanScanner<'a> {
                 break;
             }
         }
-        name_span.or_else(|| Some(byte_span_to_lsp(self.text, obj_start, obj_start + 1)))
+        name_span.or(Some(obj_fallback))
     }
-}
-
-fn byte_span_to_lsp(text: &str, start: usize, end: usize) -> SourceSpan {
-    let (start_line, start_char) = byte_offset_to_utf16(text, start);
-    let (end_line, end_char) = byte_offset_to_utf16(text, end);
-    SourceSpan {
-        start_line,
-        start_char,
-        end_line,
-        end_char,
-    }
-}
-
-fn byte_offset_to_utf16(text: &str, offset: usize) -> (u32, u32) {
-    let offset = offset.min(text.len());
-    let mut line: u32 = 0;
-    let mut line_start = 0;
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < offset {
-        if bytes[i] == b'\r' {
-            line += 1;
-            i += if bytes.get(i + 1) == Some(&b'\n') {
-                2
-            } else {
-                1
-            };
-            line_start = i;
-        } else if bytes[i] == b'\n' {
-            line += 1;
-            i += 1;
-            line_start = i;
-        } else {
-            i += 1;
-        }
-    }
-    let character: u32 = text[line_start..offset]
-        .chars()
-        .map(|c| c.len_utf16() as u32)
-        .sum();
-    (line, character)
 }

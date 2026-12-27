@@ -45,6 +45,7 @@ pub enum NodeOrigin {
         guide: Option<String>,
     },
     Registry {
+        import_prefix: String,
         canonical_path: Option<PathBuf>,
         span: Option<SourceSpan>,
     },
@@ -206,6 +207,16 @@ impl Catalog {
         self.nodes.get(name)
     }
 
+    /// Look up a node matching both its name and optional path qualifier.
+    /// Suppresses unrelated module qualifiers such as `model::Text` or
+    /// `other::MetricCard`, while preserving bare names, `tui_lipan::...`/
+    /// `prelude::`/`widgets::` for built-ins, and matching import prefixes for
+    /// registry widgets.
+    pub fn resolve_node(&self, qualifier: Option<&str>, name: &str) -> Option<&Node> {
+        let node = self.nodes.get(name)?;
+        node.matches_qualifier(qualifier).then_some(node)
+    }
+
     pub fn element_source(&self) -> &str {
         &self.element_source
     }
@@ -215,8 +226,11 @@ impl Catalog {
     }
 
     /// The nodes that fit in `parent`, or at the root of the macro.
-    pub fn children(&self, parent: Option<&str>) -> impl Iterator<Item = (&str, &Node)> {
-        let accepted = parent.and_then(|name| self.node(name)).map(|n| &n.children);
+    pub fn children<'a>(
+        &'a self,
+        parent: Option<&'a Node>,
+    ) -> impl Iterator<Item = (&'a str, &'a Node)> {
+        let accepted = parent.map(|n| &n.children);
         self.nodes
             .iter()
             .filter(move |(name, node)| match accepted {
@@ -233,6 +247,18 @@ impl Catalog {
 impl Node {
     pub fn is_builtin(&self) -> bool {
         matches!(self.origin, NodeOrigin::BuiltIn { .. })
+    }
+
+    fn matches_qualifier(&self, qualifier: Option<&str>) -> bool {
+        match (&self.origin, qualifier) {
+            (_, None) => true,
+            (NodeOrigin::BuiltIn { .. }, _) => super::scan::is_builtin_path(qualifier),
+            (NodeOrigin::Registry { import_prefix, .. }, Some(raw)) => raw
+                .trim_start_matches("::")
+                .split("::")
+                .map(str::trim)
+                .eq(import_prefix.split("::")),
+        }
     }
 
     pub fn accepts_property(&self, name: &str) -> bool {
@@ -461,6 +487,12 @@ impl Node {
             }
         }
 
+        let import_prefix = widget
+            .import
+            .rsplit_once("::")
+            .map_or("", |(prefix, _)| prefix)
+            .to_owned();
+
         Self {
             signature: format!("use {};", widget.import),
             docs: registry_widget_docs(widget),
@@ -470,6 +502,7 @@ impl Node {
             element: true,
             children: ChildAcceptance::Unknown,
             origin: NodeOrigin::Registry {
+                import_prefix,
                 canonical_path: widget.canonical_path.clone(),
                 span: widget.name_span,
             },
