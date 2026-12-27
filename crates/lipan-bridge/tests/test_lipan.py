@@ -8,15 +8,20 @@ from lipan import (
     Focus,
     Quit,
     Session,
+    __version__,
     button,
     checkbox,
     column,
     input_field,
+    number_input,
+    radio,
     render,
     row,
+    select,
     slider,
     tabs,
     text,
+    text_area,
 )
 
 
@@ -66,6 +71,82 @@ class BindingTests(unittest.TestCase):
                     self.assertEqual(frame.control("channel").value, step["selected"])
                     self.assertEqual(frame.control("gain").value, step["gain"])
                     self.assertEqual(frame.control("gain").enabled, step["selected"] != "Master")
+            self.assertEqual(events, scenario["events"])
+
+    def test_shared_form_controls(self) -> None:
+        notes = ""
+        qty: float | None = 2.0
+        size: str | None = None
+        priority: str | None = "Low"
+        events: list[list[object]] = []
+
+        def on_notes(value: str) -> None:
+            nonlocal notes
+            notes = value
+            events.append(["notes", value])
+
+        def on_qty(value: float | None) -> None:
+            nonlocal qty
+            qty = value
+            events.append(["qty", value])
+
+        def on_size(value: str) -> None:
+            nonlocal size
+            size = value
+            events.append(["size", value])
+
+        def on_priority(value: str) -> None:
+            nonlocal priority
+            priority = value
+            events.append(["priority", value])
+
+        def on_reset() -> Focus:
+            nonlocal notes, qty, size, priority
+            notes = ""
+            qty = 1.0
+            size = "Small"
+            priority = "Low"
+            events.append(["reset", None])
+            return Focus("qty")
+
+        def view() -> Element:
+            return column(
+                text_area("notes", "Notes", notes, on_notes, placeholder="Details", rows=2),
+                number_input("qty", "Quantity", qty, on_qty, min=1, max=10, step=1),
+                select("size", "Size", ("Small", "Medium", "Large"), size, on_size, placeholder="Size"),
+                radio("priority", "Priority", ("Low", "Normal", "High"), priority, on_priority, horizontal=True),
+                button("reset", "Reset", on_reset),
+            )
+
+        scenario = json.loads(Path(__file__).with_name("form.json").read_text(encoding="utf-8"))
+        with Session(view, 44, 18) as app:
+            self.assertTrue(__version__)
+            self.assertEqual(app.frame.control("notes").role, "textarea")
+            self.assertIsNone(app.frame.control("notes").value)
+            self.assertEqual(app.frame.control("qty").role, "spinbutton")
+            self.assertEqual(app.frame.control("size").role, "combobox")
+            self.assertEqual(app.frame.control("priority").role, "radiogroup")
+            for step in scenario["steps"]:
+                with self.subTest(step=step):
+                    if "focus" in step:
+                        frame = app.focus(step["focus"])
+                    elif "click" in step:
+                        frame = app.click(step["click"])
+                    elif "type" in step:
+                        frame = app.type_text(step["type"])
+                    elif "width" in step:
+                        frame = app.resize(step["width"], 18)
+                    else:
+                        frame = app.key(step["key"])
+                    if "focused" in step:
+                        self.assertTrue(frame.control(step["focused"]).focused)
+                    self.assertEqual(notes, step["notes"])
+                    self.assertIsNone(frame.control("notes").value)
+                    self.assertEqual(frame.control("qty").value, step["qty"])
+                    self.assertEqual(frame.control("qty").invalid, step["invalid"])
+                    self.assertEqual(frame.control("size").value, step["size"])
+                    self.assertEqual(frame.control("size").expanded, step["expanded"])
+                    self.assertEqual(frame.control("priority").value, step["priority"])
             self.assertEqual(events, scenario["events"])
 
     def test_controlled_edit_preserves_cursor_and_focus(self) -> None:
@@ -160,10 +241,14 @@ class BindingTests(unittest.TestCase):
     def test_view_and_action_errors(self) -> None:
         with self.assertRaises(BridgeError):
             render(lambda: slider("gain", "Gain", float("nan"), lambda _: None))
+        with self.assertRaises(BridgeError):
+            render(lambda: number_input("qty", "Qty", float("inf"), lambda _: None))
         with self.assertRaisesRegex(BridgeError, "duplicate"):
             render(lambda: row(button("x", "A", Quit), button("x", "B", Quit)))
-        with self.assertRaises(BridgeError):
-            render(lambda: text("overflow"), width=65535)
+        # Force the view write to exceed the pipe capacity. The bridge
+        # rejects the size without reading the view.
+        with self.assertRaisesRegex(BridgeError, "expected width"):
+            render(lambda: text("x" * 2_000_000), width=65535)
         with Session(lambda: button("off", "Off", Quit, disabled=True)) as app:
             with self.assertRaises(BridgeError):
                 app.click("off")

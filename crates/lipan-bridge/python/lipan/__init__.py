@@ -11,6 +11,35 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import IO, Any, Literal, TypeAlias, final
 
+__version__ = "0.1.0"
+
+__all__ = [
+    "BridgeError",
+    "Component",
+    "Control",
+    "Effect",
+    "Element",
+    "Focus",
+    "Frame",
+    "Quit",
+    "Session",
+    "__version__",
+    "button",
+    "checkbox",
+    "column",
+    "input_field",
+    "number_input",
+    "radio",
+    "render",
+    "row",
+    "run",
+    "select",
+    "slider",
+    "tabs",
+    "text",
+    "text_area",
+]
+
 
 @dataclass(frozen=True)
 class Focus:
@@ -162,10 +191,135 @@ def input_field(
     )
 
 
+def text_area(
+    id: str,
+    label: str,
+    value: str,
+    on_change: Callable[[str], Effect],
+    *,
+    placeholder: str = "",
+    rows: int | None = None,
+    wrap: bool = True,
+    border: bool = True,
+    read_only: bool = False,
+    disabled: bool = False,
+) -> Element:
+    """Multi-line controlled text editor."""
+    return Element(
+        {
+            "kind": "textarea",
+            "id": id,
+            "label": label,
+            "value": value,
+            "placeholder": placeholder,
+            "rows": rows,
+            "wrap": wrap,
+            "border": border,
+            "read_only": read_only,
+            "disabled": disabled,
+        },
+        _handlers={"change": on_change},
+    )
+
+
+def number_input(
+    id: str,
+    label: str,
+    value: float | None,
+    on_change: Callable[[float | None], Effect],
+    *,
+    min: float | None = None,
+    max: float | None = None,
+    step: float = 1,
+    placeholder: str = "",
+    required: bool = False,
+    disabled: bool = False,
+) -> Element:
+    """Editable numeric field that validates and commits on Enter, blur or stepping."""
+    for number in (value, min, max, step):
+        if number is not None and not math.isfinite(number):
+            raise BridgeError("number_input values, bounds and step must be finite")
+    return Element(
+        {
+            "kind": "number",
+            "id": id,
+            "label": label,
+            "value": value,
+            "min": min,
+            "max": max,
+            "step": step,
+            "placeholder": placeholder,
+            "required": required,
+            "disabled": disabled,
+        },
+        _handlers={"number": on_change},
+    )
+
+
+def select(
+    id: str,
+    label: str,
+    options: list[str] | tuple[str, ...],
+    selected: str | None,
+    on_select: Callable[[str], Effect],
+    *,
+    placeholder: str = "Select...",
+    disabled: bool = False,
+) -> Element:
+    """Dropdown picker with unique option labels."""
+    return Element(
+        {
+            "kind": "select",
+            "id": id,
+            "label": label,
+            "options": options,
+            "selected": selected,
+            "placeholder": placeholder,
+            "disabled": disabled,
+        },
+        _handlers={"select": on_select},
+    )
+
+
+def radio(
+    id: str,
+    label: str,
+    options: list[str] | tuple[str, ...],
+    selected: str | None,
+    on_select: Callable[[str], Effect],
+    *,
+    horizontal: bool = False,
+    disabled: bool = False,
+) -> Element:
+    """Single-choice radio group with unique option labels."""
+    return Element(
+        {
+            "kind": "radio",
+            "id": id,
+            "label": label,
+            "options": options,
+            "selected": selected,
+            "horizontal": horizontal,
+            "disabled": disabled,
+        },
+        _handlers={"select": on_select},
+    )
+
+
 @dataclass(frozen=True)
 class Control:
     id: str
-    role: Literal["button", "checkbox", "textbox", "slider", "tablist"]
+    role: Literal[
+        "button",
+        "checkbox",
+        "textbox",
+        "textarea",
+        "spinbutton",
+        "slider",
+        "tablist",
+        "combobox",
+        "radiogroup",
+    ]
     name: str
     enabled: bool
     focused: bool
@@ -174,6 +328,8 @@ class Control:
     y: int
     width: int
     height: int
+    invalid: bool = False
+    expanded: bool | None = None
     value: str | float | None = None
 
 
@@ -215,33 +371,34 @@ class _Mount:
             self.handlers[str(props["id"]), name] = handler
         return props
 
-    def respond(self, stream: IO[bytes], event: dict[str, Any] | None = None) -> None:
+    def response(self, event: dict[str, Any] | None = None) -> dict[str, object]:
         effect = None
         if event is not None:
             handler = self.handlers[event["id"], event["event"]]
             effect = handler(event["value"]) if "value" in event else handler()
         if isinstance(effect, Quit):
-            _send(stream, {"op": "quit"})
-            return
+            return {"op": "quit"}
         self.handlers.clear()
-        _send(
-            stream,
-            {
-                "op": "view",
-                "root": self.encode(self.view()),
-                "focus": effect.id if isinstance(effect, Focus) else None,
-            },
-        )
+        return {
+            "op": "view",
+            "root": self.encode(self.view()),
+            "focus": effect.id if isinstance(effect, Focus) else None,
+        }
 
 
 def run(view: Component) -> None:
     """Run under 'lipan-bridge run python3 app.py'. Stdout belongs to the bridge."""
     if os.environ.get("LIPAN_BRIDGE_NATIVE") != "1":
         raise BridgeError("launch with lipan-bridge run python3 app.py")
+    binary_version = os.environ.get("LIPAN_BRIDGE_VERSION")
+    if binary_version and binary_version != __version__:
+        raise BridgeError(
+            f"bridge version mismatch: binary is {binary_version}, client is {__version__}"
+        )
     app = _Mount(view)
-    app.respond(sys.stdout.buffer)
+    _send(sys.stdout.buffer, app.response())
     for line in sys.stdin.buffer:
-        app.respond(sys.stdout.buffer, json.loads(line))
+        _send(sys.stdout.buffer, app.response(json.loads(line)))
 
 
 @final
@@ -252,14 +409,21 @@ class Session:
 
     def __init__(self, view: Component, width: int = 80, height: int = 24) -> None:
         self._app = _Mount(view)
-        self._process = subprocess.Popen(
-            [os.environ.get("LIPAN_BRIDGE", "lipan-bridge"), "offscreen"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-        )
+        binary = os.environ.get("LIPAN_BRIDGE", "lipan-bridge")
+        try:
+            self._process = subprocess.Popen(
+                [binary, "offscreen"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            )
+        except FileNotFoundError as error:
+            raise BridgeError(
+                f"lipan-bridge executable not found ({binary!r}); "
+                f"install lipan-bridge {__version__} or set LIPAN_BRIDGE"
+            ) from error
         self.closed = False
         self._busy = False
-        self._step(width=width, height=height)
+        self._step(width=width, height=height, client_version=__version__)
 
     def __enter__(self) -> Session:
         return self
@@ -283,11 +447,17 @@ class Session:
         try:
             _send(writer, action)
             if "op" not in action:
-                self._app.respond(writer)
+                view = self._app.response()
+                try:
+                    _send(writer, view)
+                except BrokenPipeError:
+                    # An invalid size or mismatched binary can reject the
+                    # handshake before the view is ready. Read its error below.
+                    pass
             for line in reader:
                 reply = json.loads(line)
                 if "event" in reply:
-                    self._app.respond(writer, reply)
+                    _send(writer, self._app.response(reply))
                 elif "error" in reply:
                     raise BridgeError(reply["error"])
                 elif "quit" in reply:

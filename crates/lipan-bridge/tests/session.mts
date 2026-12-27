@@ -1,7 +1,8 @@
 import {
-  type Component, type Frame, Session, button, checkbox, column, focus,
-  inputField, quit, render, row, slider, tabs, text,
+  type Component, type Frame, Session, VERSION, button, checkbox, column, focus,
+  inputField, numberInput, quit, radio, render, row, select, slider, tabs, text, textArea,
 } from "../node/lipan.mjs";
+import formScenario from "./form.json" with { type: "json" };
 import scenario from "./mixer.json" with { type: "json" };
 
 function check(ok: boolean, message: string) {
@@ -77,4 +78,65 @@ try {
   }
 } finally {
   await mixer.close();
+}
+
+check(VERSION.length > 0, "VERSION missing");
+let notes = "";
+let qty: number | null = 2;
+let size: string | null = null;
+let priority: string | null = "Low";
+const formEvents: [string, string | number | null][] = [];
+const form = await Session.open(() => column([
+  textArea("notes", "Notes", notes, (value) => {
+    notes = value;
+    formEvents.push(["notes", value]);
+  }, { placeholder: "Details", rows: 2 }),
+  numberInput("qty", "Quantity", qty, (value) => {
+    qty = value;
+    formEvents.push(["qty", value]);
+  }, { min: 1, max: 10, step: 1 }),
+  select("size", "Size", ["Small", "Medium", "Large"], size, (value) => {
+    size = value;
+    formEvents.push(["size", value]);
+  }, { placeholder: "Size" }),
+  radio("priority", "Priority", ["Low", "Normal", "High"], priority, (value) => {
+    priority = value;
+    formEvents.push(["priority", value]);
+  }, { horizontal: true }),
+  button("reset", "Reset", () => {
+    notes = "";
+    qty = 1;
+    size = "Small";
+    priority = "Low";
+    formEvents.push(["reset", null]);
+    return focus("qty");
+  }),
+]), 44, 18);
+try {
+  check(form.frame.control("notes").role === "textarea", "textarea role");
+  check(form.frame.control("qty").role === "spinbutton", "spinbutton role");
+  check(form.frame.control("size").role === "combobox", "combobox role");
+  check(form.frame.control("priority").role === "radiogroup", "radiogroup role");
+  for (const step of formScenario.steps) {
+    if (step.focus !== undefined) await form.focus(step.focus);
+    else if (step.click !== undefined) await form.click(step.click);
+    else if (step.type !== undefined) await form.typeText(step.type);
+    else if (step.width !== undefined) await form.resize(step.width, 18);
+    else if (step.key !== undefined) await form.key(step.key);
+    const { frame } = form;
+    if (step.focused !== undefined) check(frame.control(step.focused).focused, "unexpected form focus");
+    check(notes === step.notes, "textarea mismatch");
+    check(frame.control("notes").value === undefined, "textarea must not expose value");
+    check(frame.control("qty").value === step.qty, "number value mismatch");
+    check(frame.control("qty").invalid === step.invalid, "number invalid state mismatch");
+    check(frame.control("size").value === step.size, "select value mismatch");
+    check(frame.control("size").expanded === step.expanded, "select expanded mismatch");
+    check(frame.control("priority").value === step.priority, "radio value mismatch");
+  }
+  check(
+    JSON.stringify(formEvents) === JSON.stringify(formScenario.events),
+    `unexpected form events: ${JSON.stringify(formEvents)}`,
+  );
+} finally {
+  await form.close();
 }

@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lipan-bridge"
+version = "0.1.0"
+description = "Declarative tui-lipan terminal UI components for Python"
+readme = "README.md"
+license = "MPL-2.0"
+requires-python = ">=3.10"
+authors = [{ name = "Adam Mikołajczyk", email = "adam@tui-lipan.dev" }]
+keywords = ["tui", "terminal", "ui", "tui-lipan"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://tui-lipan.dev"
+Repository = "https://github.com/tui-lipan/tui-lipan"
+Documentation = "https://github.com/tui-lipan/tui-lipan/tree/main/crates/lipan-bridge"
+
+[tool.setuptools]
+packages = ["lipan"]
+
+[tool.setuptools.package-data]
+lipan = ["py.typed"]

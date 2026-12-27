@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  BridgeError, Session, button, column, focus, inputField, quit, render, slider, tabs, text,
+  BridgeError, Session, VERSION, button, column, focus, inputField, numberInput,
+  quit, radio, render, select, slider, tabs, text, textArea,
 } from "../node/lipan.mjs";
+import formScenario from "./form.json" with { type: "json" };
 import scenario from "./mixer.json" with { type: "json" };
 
 test("shared mixer", async () => {
@@ -37,6 +39,67 @@ test("shared mixer", async () => {
       assert.equal(frame.control("gain").enabled, step.selected !== "Master");
     }
     assert.deepEqual(events, scenario.events);
+  } finally {
+    await app.close();
+  }
+});
+
+test("shared form controls", async () => {
+  assert.ok(VERSION);
+  let notes = "";
+  let qty = 2;
+  let size = null;
+  let priority = "Low";
+  const events = [];
+  const app = await Session.open(() => column([
+    textArea("notes", "Notes", notes, (value) => {
+      notes = value;
+      events.push(["notes", value]);
+    }, { placeholder: "Details", rows: 2 }),
+    numberInput("qty", "Quantity", qty, (value) => {
+      qty = value;
+      events.push(["qty", value]);
+    }, { min: 1, max: 10, step: 1 }),
+    select("size", "Size", ["Small", "Medium", "Large"], size, (value) => {
+      size = value;
+      events.push(["size", value]);
+    }, { placeholder: "Size" }),
+    radio("priority", "Priority", ["Low", "Normal", "High"], priority, (value) => {
+      priority = value;
+      events.push(["priority", value]);
+    }, { horizontal: true }),
+    button("reset", "Reset", () => {
+      notes = "";
+      qty = 1;
+      size = "Small";
+      priority = "Low";
+      events.push(["reset", null]);
+      return focus("qty");
+    }),
+  ]), 44, 18);
+  try {
+    assert.equal(app.frame.control("notes").role, "textarea");
+    assert.equal(app.frame.control("notes").value, undefined);
+    assert.equal(app.frame.control("qty").role, "spinbutton");
+    assert.equal(app.frame.control("size").role, "combobox");
+    assert.equal(app.frame.control("priority").role, "radiogroup");
+    for (const step of formScenario.steps) {
+      if (step.focus) await app.focus(step.focus);
+      else if (step.click) await app.click(step.click);
+      else if (step.type !== undefined) await app.typeText(step.type);
+      else if (step.width) await app.resize(step.width, 18);
+      else await app.key(step.key);
+      const { frame } = app;
+      if (step.focused) assert.equal(frame.control(step.focused).focused, true);
+      assert.equal(notes, step.notes);
+      assert.equal(frame.control("notes").value, undefined);
+      assert.equal(frame.control("qty").value, step.qty);
+      assert.equal(frame.control("qty").invalid, step.invalid);
+      assert.equal(frame.control("size").value, step.size);
+      assert.equal(frame.control("size").expanded, step.expanded);
+      assert.equal(frame.control("priority").value, step.priority);
+    }
+    assert.deepEqual(events, formScenario.events);
   } finally {
     await app.close();
   }

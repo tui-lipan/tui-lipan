@@ -1,8 +1,12 @@
 # lipan-bridge
 
-- Keep [Rust views and events](src/view.rs), [Python](python/lipan.py),
+- Keep [Rust views and events](src/view.rs), [Python](python/lipan/__init__.py),
   [Node](node/lipan.mjs) and [TypeScript declarations](node/lipan.d.mts)
   in sync with the [builder reference](README.md#builders-and-events).
+- Keep the package version identical across [Cargo.toml](Cargo.toml),
+  [python/pyproject.toml](python/pyproject.toml), [python/lipan/__init__.py](python/lipan/__init__.py),
+  [node/package.json](node/package.json) and [node/lipan.mjs](node/lipan.mjs).
+  Verify with `python3 scripts/build-artifacts.py --check-versions`.
 - Keep control IDs stable across reorders. Dispatch each event to the handler
   from the latest view, even when a new view reuses an ID.
 - Reserve the launched component's stdin and stdout for JSON. Send diagnostics

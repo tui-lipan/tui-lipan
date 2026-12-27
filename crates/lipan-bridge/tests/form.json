@@ -1,0 +1,43 @@
+{
+  "events": [
+    ["notes", "h"],
+    ["notes", "hi"],
+    ["notes", "hi\n"],
+    ["notes", "hi\no"],
+    ["notes", "hi\nok"],
+    ["notes", "hi\no!k"],
+    ["qty", 3],
+    ["qty", 7],
+    ["size", "Medium"],
+    ["size", "Large"],
+    ["priority", "Normal"],
+    ["priority", "High"],
+    ["reset", null]
+  ],
+  "steps": [
+    { "focus": "notes",     "focused": "notes",    "notes": "",        "qty": 2, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "type": "hi",         "focused": "notes",    "notes": "hi",      "qty": 2, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "key": "enter",       "focused": "notes",    "notes": "hi\n",    "qty": 2, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "type": "ok",         "focused": "notes",    "notes": "hi\nok",  "qty": 2, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "key": "left",        "focused": "notes",    "notes": "hi\nok",  "qty": 2, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "type": "!",          "focused": "notes",    "notes": "hi\no!k", "qty": 2, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "focus": "qty",       "focused": "qty",      "notes": "hi\no!k", "qty": 2, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "type": "9",          "focused": "qty",      "notes": "hi\no!k", "qty": 2, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "key": "enter",       "focused": "qty",      "notes": "hi\no!k", "qty": 2, "invalid": true,  "size": null,     "expanded": false, "priority": "Low" },
+    { "key": "escape",      "focused": "qty",      "notes": "hi\no!k", "qty": 2, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "key": "up",          "focused": "qty",      "notes": "hi\no!k", "qty": 3, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "key": "backspace",   "focused": "qty",      "notes": "hi\no!k", "qty": 3, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "type": "7",          "focused": "qty",      "notes": "hi\no!k", "qty": 3, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "focus": "size",      "focused": "size",     "notes": "hi\no!k", "qty": 7, "invalid": false, "size": null,     "expanded": false, "priority": "Low" },
+    { "click": "size",                             "notes": "hi\no!k", "qty": 7, "invalid": false, "size": null,     "expanded": true,  "priority": "Low" },
+    { "key": "down",                               "notes": "hi\no!k", "qty": 7, "invalid": false, "size": null,     "expanded": true,  "priority": "Low" },
+    { "key": "down",                               "notes": "hi\no!k", "qty": 7, "invalid": false, "size": null,     "expanded": true,  "priority": "Low" },
+    { "key": "enter",       "focused": "size",     "notes": "hi\no!k", "qty": 7, "invalid": false, "size": "Medium", "expanded": false, "priority": "Low" },
+    { "key": "down",        "focused": "size",     "notes": "hi\no!k", "qty": 7, "invalid": false, "size": "Large",  "expanded": false, "priority": "Low" },
+    { "focus": "priority",  "focused": "priority", "notes": "hi\no!k", "qty": 7, "invalid": false, "size": "Large",  "expanded": false, "priority": "Low" },
+    { "key": "right",       "focused": "priority", "notes": "hi\no!k", "qty": 7, "invalid": false, "size": "Large",  "expanded": false, "priority": "Normal" },
+    { "key": "end",         "focused": "priority", "notes": "hi\no!k", "qty": 7, "invalid": false, "size": "Large",  "expanded": false, "priority": "High" },
+    { "width": 30,          "focused": "priority", "notes": "hi\no!k", "qty": 7, "invalid": false, "size": "Large",  "expanded": false, "priority": "High" },
+    { "click": "reset",     "focused": "qty",      "notes": "",        "qty": 1, "invalid": false, "size": "Small",  "expanded": false, "priority": "Low" }
+  ]
+}

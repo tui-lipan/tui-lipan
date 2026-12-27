@@ -13,7 +13,7 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tui_lipan::prelude::*;
 
-use view::{Event, Node};
+use view::{BridgeMsg, Event, Node, WidgetState};
 
 type Error = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, Error>;
@@ -73,6 +73,7 @@ impl Peer {
 struct Bridge {
     peer: Rc<RefCell<Peer>>,
     root: Node,
+    state: WidgetState,
 }
 
 impl Bridge {
@@ -80,25 +81,16 @@ impl Bridge {
         let Reply::View { root, focus: None } = peer.borrow_mut().reply()? else {
             return Err("expected an initial view".into());
         };
+        let mut state = WidgetState::default();
+        state.sync(&root);
         Ok(Self {
             peer: peer.clone(),
             root,
+            state,
         })
     }
-}
 
-impl Component for Bridge {
-    type State = ();
-    type Properties = ();
-    type Message = Event;
-
-    fn create_state(&self, _: &()) {}
-
-    fn view(&self, ctx: &Context<Self>) -> Element {
-        self.root.element(ctx.link())
-    }
-
-    fn update(&mut self, event: Event, ctx: &mut Context<Self>) -> Update {
+    fn dispatch_peer(&mut self, event: Event, ctx: &mut Context<Self>) -> Update {
         // Finish each edit before the next key, even within a burst of input.
         let mut peer = self.peer.borrow_mut();
         if peer.stopped {
@@ -107,6 +99,7 @@ impl Component for Bridge {
         match peer.send(event).and_then(|()| peer.reply()) {
             Ok(Reply::View { root, focus }) => {
                 self.root = root;
+                self.state.sync(&self.root);
                 if let Some(id) = focus {
                     ctx.request_focus(id);
                 }
@@ -121,9 +114,37 @@ impl Component for Bridge {
     }
 }
 
+impl Component for Bridge {
+    type State = ();
+    type Properties = ();
+    type Message = BridgeMsg;
+
+    fn create_state(&self, _: &()) {}
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        self.root.element(ctx.link(), &self.state)
+    }
+
+    fn update(&mut self, msg: BridgeMsg, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            BridgeMsg::Peer(event) => self.dispatch_peer(event, ctx),
+            BridgeMsg::SelectToggle { id, open } => {
+                self.state.set_select_open(id, open);
+                Update::render()
+            }
+            BridgeMsg::NumberEdit { id, event } => match self.state.apply_number(id, event) {
+                Some(peer_event) => self.dispatch_peer(peer_event, ctx),
+                None => Update::render(),
+            },
+            BridgeMsg::Ignore => Update::none(),
+        }
+    }
+}
+
 fn terminal(mut command: Command) -> Result<()> {
     let mut child = command
         .env("LIPAN_BRIDGE_NATIVE", "1")
+        .env("LIPAN_BRIDGE_VERSION", env!("CARGO_PKG_VERSION"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -153,13 +174,17 @@ fn terminal(mut command: Command) -> Result<()> {
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     match args.next().as_deref().and_then(|mode| mode.to_str()) {
+        Some("--version" | "-V") => {
+            println!("lipan-bridge {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Some("run") => {
             let mut command = Command::new(args.next().ok_or("missing component command")?);
             command.args(args);
             terminal(command)
         }
         Some("offscreen") => offscreen::serve(),
-        _ => Err("usage: lipan-bridge run PROGRAM [ARGS...] | offscreen".into()),
+        _ => Err("usage: lipan-bridge run PROGRAM [ARGS...] | offscreen | --version".into()),
     }
 }
 
