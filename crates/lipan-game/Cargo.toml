@@ -19,3 +19,7 @@ tui-lipan = { path = "../..", version = "0.62.0", default-features = false }
 [[example]]
 name = "night_ferry"
 test = true
+
+[[example]]
+name = "atlas_harbor"
+test = true

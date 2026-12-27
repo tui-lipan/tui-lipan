@@ -55,6 +55,14 @@ impl Sprite {
             ..self.cells.bounds()
         }
     }
+
+    pub(crate) fn from_cells(cells: TileMap<Option<AsciiCell>>) -> Self {
+        Self { cells }
+    }
+
+    pub(crate) fn cells(&self) -> &TileMap<Option<AsciiCell>> {
+        &self.cells
+    }
 }
 
 /// A viewport-sized composition in painter's order. Only visible cells
