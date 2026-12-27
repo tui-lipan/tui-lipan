@@ -31,20 +31,21 @@ To install a locally built release archive offline with SHA-256 verification:
 
 ```sh
 sh crates/lipan-bridge/scripts/install-binary.sh \
-  --from-archive dist/lipan-bridge-v0.1.0-<target>.tar.gz \
+  --from-archive dist/lipan-bridge-v0.1.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
   --checksums dist/SHA256SUMS.txt \
   --dir "$HOME/.local/bin"
 ```
 
 When a GitHub release `lipan-bridge-v<version>` is published, the same script
 without `--from-archive` downloads the archive and `SHA256SUMS.txt`, verifies
-the checksum, installs `lipan-bridge` and checks `lipan-bridge --version`.
+the checksum, checks `lipan-bridge --version` and installs the matching binary.
 Windows release archives are `.zip` bundles containing `lipan-bridge.exe`.
 
 ### Local package installs
 
-Build the local wheel, npm tarball and binary archive (no registry publish or
-credentials):
+Use Rust, Node.js with npm and a Python 3.11+ build environment with pip and
+setuptools 77.0.3 or later. These commands create local files without registry
+credentials.
 
 ```sh
 python3 crates/lipan-bridge/scripts/build-artifacts.py --all --dry-run   # preview
@@ -242,7 +243,8 @@ these scripts without explicit maintainer action.
    python3 crates/lipan-bridge/scripts/build-artifacts.py --check-versions
    ```
 2. Run the full Rust and client verification suite below.
-3. Build release artifacts for each target platform (`--binary --target <triple>
+3. Start with a clean output directory. Stage each target in that directory
+   to include all archives of this version in the checksum list. Build each platform (`--binary --target <triple>
    --profile release-size`) plus `--python` and `--node`, generating `SHA256SUMS.txt`:
    ```sh
    python3 crates/lipan-bridge/scripts/build-artifacts.py --all --profile release-size --out-dir dist
@@ -251,7 +253,7 @@ these scripts without explicit maintainer action.
    publishing anything:
    ```sh
    python3 crates/lipan-bridge/scripts/smoke-install.py \
-     --archive dist/lipan-bridge-v0.1.0-<target>.tar.gz \
+     --archive dist/lipan-bridge-v0.1.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
      --checksums dist/SHA256SUMS.txt \
      --wheel dist/lipan_bridge-0.1.0-py3-none-any.whl \
      --tarball dist/tui-lipan-bridge-0.1.0.tgz

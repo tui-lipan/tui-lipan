@@ -211,8 +211,20 @@ def write_checksums(artifacts: list[Path], out_dir: Path, *, dry_run: bool) -> P
         names = ", ".join(path.name for path in artifacts)
         print(f"[dry-run] write {checksums} for: {names}")
         return checksums
+    # A release stages several targets in one clean directory. Include
+    # earlier builds of this version when the next target is added.
+    version = check_versions()
+    staged = set(artifacts)
+    for pattern in (
+        f"lipan-bridge-v{version}-*.tar.gz",
+        f"lipan-bridge-v{version}-*.zip",
+        f"lipan_bridge-{version}-*.whl",
+        f"lipan_bridge-{version}.tar.gz",
+        f"tui-lipan-bridge-{version}.tgz",
+    ):
+        staged.update(out_dir.glob(pattern))
     lines = []
-    for path in sorted(artifacts, key=lambda item: item.name):
+    for path in sorted(staged, key=lambda item: item.name):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         lines.append(f"{digest}  {path.name}\n")
     checksums.write_text("".join(lines), encoding="utf-8")

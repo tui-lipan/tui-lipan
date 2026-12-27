@@ -71,9 +71,10 @@ DEST="${INSTALL_DIR}/lipan-bridge"
 verify_sha256() {
   archive_path="$1"
   sums_path="$2"
-  expected=$(awk -v name="$ARCHIVE_NAME" '$2 == name { print $1 }' "$sums_path" | head -n 1)
+  archive_name=${archive_path##*/}
+  expected=$(awk -v name="$archive_name" '$2 == name { print $1 }' "$sums_path" | head -n 1)
   if [ -z "$expected" ]; then
-    echo "install-binary.sh: ${ARCHIVE_NAME} not listed in ${sums_path}" >&2
+    echo "install-binary.sh: ${archive_name} not listed in ${sums_path}" >&2
     exit 1
   fi
   if command -v sha256sum >/dev/null 2>&1; then
@@ -120,13 +121,14 @@ else
 fi
 
 tar -xzf "$ARCHIVE_PATH" -C "$TMP_DIR" lipan-bridge
-mkdir -p "$INSTALL_DIR"
-install -m 0755 "${TMP_DIR}/lipan-bridge" "$DEST"
-
-installed=$("$DEST" --version)
+# Validate before touching an existing installation. A local archive may
+# target a different architecture or contain an older protocol version.
+candidate=$("$TMP_DIR/lipan-bridge" --version)
 expected_version="lipan-bridge ${VERSION}"
-if [ "$installed" != "$expected_version" ]; then
-  echo "install-binary.sh: installed '${installed}', expected '${expected_version}'" >&2
+if [ "$candidate" != "$expected_version" ]; then
+  echo "install-binary.sh: archive contains '${candidate}', expected '${expected_version}'" >&2
   exit 1
 fi
-echo "installed ${installed} -> ${DEST}"
+mkdir -p "$INSTALL_DIR"
+install -m 0755 "$TMP_DIR/lipan-bridge" "$DEST"
+echo "installed ${candidate} -> ${DEST}"

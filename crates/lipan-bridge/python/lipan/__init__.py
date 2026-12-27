@@ -371,23 +371,19 @@ class _Mount:
             self.handlers[str(props["id"]), name] = handler
         return props
 
-    def respond(self, stream: IO[bytes], event: dict[str, Any] | None = None) -> None:
+    def response(self, event: dict[str, Any] | None = None) -> dict[str, object]:
         effect = None
         if event is not None:
             handler = self.handlers[event["id"], event["event"]]
             effect = handler(event["value"]) if "value" in event else handler()
         if isinstance(effect, Quit):
-            _send(stream, {"op": "quit"})
-            return
+            return {"op": "quit"}
         self.handlers.clear()
-        _send(
-            stream,
-            {
-                "op": "view",
-                "root": self.encode(self.view()),
-                "focus": effect.id if isinstance(effect, Focus) else None,
-            },
-        )
+        return {
+            "op": "view",
+            "root": self.encode(self.view()),
+            "focus": effect.id if isinstance(effect, Focus) else None,
+        }
 
 
 def run(view: Component) -> None:
@@ -400,9 +396,9 @@ def run(view: Component) -> None:
             f"bridge version mismatch: binary is {binary_version}, client is {__version__}"
         )
     app = _Mount(view)
-    app.respond(sys.stdout.buffer)
+    _send(sys.stdout.buffer, app.response())
     for line in sys.stdin.buffer:
-        app.respond(sys.stdout.buffer, json.loads(line))
+        _send(sys.stdout.buffer, app.response(json.loads(line)))
 
 
 @final
@@ -451,11 +447,17 @@ class Session:
         try:
             _send(writer, action)
             if "op" not in action:
-                self._app.respond(writer)
+                view = self._app.response()
+                try:
+                    _send(writer, view)
+                except BrokenPipeError:
+                    # An invalid size or mismatched binary can reject the
+                    # handshake before the view is ready. Read its error below.
+                    pass
             for line in reader:
                 reply = json.loads(line)
                 if "event" in reply:
-                    self._app.respond(writer, reply)
+                    _send(writer, self._app.response(reply))
                 elif "error" in reply:
                     raise BridgeError(reply["error"])
                 elif "quit" in reply:

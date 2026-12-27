@@ -245,8 +245,10 @@ class BindingTests(unittest.TestCase):
             render(lambda: number_input("qty", "Qty", float("inf"), lambda _: None))
         with self.assertRaisesRegex(BridgeError, "duplicate"):
             render(lambda: row(button("x", "A", Quit), button("x", "B", Quit)))
-        with self.assertRaises(BridgeError):
-            render(lambda: text("overflow"), width=65535)
+        # Force the view write to exceed the pipe capacity. The bridge
+        # rejects the size without reading the view.
+        with self.assertRaisesRegex(BridgeError, "expected width"):
+            render(lambda: text("x" * 2_000_000), width=65535)
         with Session(lambda: button("off", "Off", Quit, disabled=True)) as app:
             with self.assertRaises(BridgeError):
                 app.click("off")
