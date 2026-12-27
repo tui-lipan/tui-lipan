@@ -210,7 +210,7 @@ impl<T> TileMap<T> {
         text: &str,
         mut tile: impl FnMut(Point, u32) -> Option<T>,
     ) -> Result<Self, TileMapError> {
-        let trimmed = text.trim_matches(|ch| ch == '\n' || ch == '\r');
+        let trimmed = text.trim();
         if trimmed.is_empty() {
             return Err(TileMapError::Empty);
         }
@@ -411,20 +411,25 @@ impl TiledObject {
     /// Convert the object's rectangle to cell [`Bounds`].
     ///
     /// Point objects (`width == 0` or `height == 0`) produce a zero-sized extent
-    /// on that axis. Non-zero extents round up to at least one cell.
+    /// on that axis. Non-zero extents span every cell touched by
+    /// `[x, x + width)` and `[y, y + height)`, clamped to `1..=u16::MAX`.
     pub fn cell_bounds(&self, tile_width: u16, tile_height: u16) -> Bounds {
         let origin = self.cell(tile_width, tile_height);
         let tw = f64::from(tile_width.max(1));
         let th = f64::from(tile_height.max(1));
-        let extent = |size: f64, step: f64| -> u16 {
-            if !size.is_finite() || size <= 0.0 {
-                0
-            } else {
-                let cells = (size / step).ceil();
-                cells.clamp(1.0, f64::from(u16::MAX)) as u16
+        let extent = |coord: f64, origin_cell: i32, size: f64, step: f64| -> u16 {
+            if !coord.is_finite() || !size.is_finite() || size <= 0.0 {
+                return 0;
             }
+            let end = clamp_f64_to_i32(((coord + size) / step).ceil());
+            let span = i64::from(end) - i64::from(origin_cell);
+            span.clamp(1, i64::from(u16::MAX)) as u16
         };
-        Bounds::new(origin, extent(self.width, tw), extent(self.height, th))
+        Bounds::new(
+            origin,
+            extent(self.x, origin.x, self.width, tw),
+            extent(self.y, origin.y, self.height, th),
+        )
     }
 }
 
@@ -870,13 +875,21 @@ mod tests {
     }
 
     #[test]
-    fn csv_import_accepts_tiled_trailing_commas_and_rejects_bad_cells() {
-        let csv = "1, 2, 3,\n4, 0, 5\n";
+    fn csv_import_accepts_tiled_trailing_commas_indented_lines_and_rejects_bad_cells() {
+        let csv = "\n  1, 2, 3,\n  4, 0, 5\n  ";
         let map = TileMap::from_csv(csv, |_, id| Some(id)).unwrap();
         assert_eq!(map.bounds(), Bounds::new(Point::new(0, 0), 3, 2));
         assert_eq!(map.get(Point::new(2, 0)), Some(&3));
         assert_eq!(map.get(Point::new(1, 1)), Some(&0));
 
+        assert_eq!(
+            TileMap::from_csv("1,2\n\n3,4", |_, id| Some(id)).unwrap_err(),
+            TileMapError::RaggedRow {
+                row: 1,
+                expected: 2,
+                actual: 0,
+            }
+        );
         assert_eq!(
             TileMap::from_csv("1,2\n3,abc", |_, id| Some(id)).unwrap_err(),
             TileMapError::InvalidInteger { row: 1, column: 1 }
@@ -952,6 +965,22 @@ mod tests {
         assert_eq!(
             tiled.object_bounds(dock),
             Bounds::new(Point::new(2, 1), 2, 1)
+        );
+
+        // Non-tile-aligned object crossing a tile boundary includes all covered cells.
+        let trigger = TiledObject {
+            id: 3,
+            name: "trigger".to_owned(),
+            kind: "zone".to_owned(),
+            x: 12.0,
+            y: -4.0,
+            width: 16.0,
+            height: 8.0,
+            visible: true,
+        };
+        assert_eq!(
+            trigger.cell_bounds(16, 16),
+            Bounds::new(Point::new(0, -1), 2, 2)
         );
     }
 

@@ -378,6 +378,14 @@ impl AtlasHarbor {
         }
     }
 
+    fn adopt_replay_prefix(state: &mut State, replay: &InputReplay<Action>) {
+        let mut recorder = InputRecorder::with_seed(replay.recording().seed());
+        for entry in &replay.recording().entries()[..replay.cursor()] {
+            let _ = recorder.record(entry.tick, entry.input);
+        }
+        state.recorder = recorder;
+    }
+
     fn advance_sim(&self, state: &mut State, now: Duration) {
         let delta = now.saturating_sub(state.sim.last);
         state.sim.last = now;
@@ -389,7 +397,9 @@ impl AtlasHarbor {
                     break;
                 };
                 if replay.is_finished(state.sim.tick) {
-                    state.replay = None;
+                    if let Some(done) = state.replay.take() {
+                        Self::adopt_replay_prefix(state, &done);
+                    }
                     break;
                 }
                 state.sim.tick += 1;
@@ -402,7 +412,9 @@ impl AtlasHarbor {
                     state.sim.apply(&self.assets, action);
                 }
                 if replay.is_finished(state.sim.tick) {
-                    state.replay = None;
+                    if let Some(done) = state.replay.take() {
+                        Self::adopt_replay_prefix(state, &done);
+                    }
                     break;
                 }
             }
@@ -422,6 +434,7 @@ impl AtlasHarbor {
         if !replay.is_finished(0) {
             state.replay = Some(replay);
         } else {
+            Self::adopt_replay_prefix(state, &replay);
             state.replay = None;
         }
     }
@@ -437,8 +450,8 @@ impl AtlasHarbor {
                 state.gamepad_map.reset();
             }
             Action::ToggleReplay => {
-                if state.replay.is_some() {
-                    state.replay = None;
+                if let Some(active) = state.replay.take() {
+                    Self::adopt_replay_prefix(state, &active);
                 } else {
                     let candidate = if !state.recorder.is_empty() {
                         let total = state.sim.tick.max(state.recorder.last_tick().unwrap_or(0));
@@ -888,5 +901,48 @@ mod tests {
                     .as_deref()
                     .is_some_and(|s| s.contains("0 of 3 beacons"))
         }));
+    }
+
+    #[test]
+    fn canceling_replay_mid_run_adopts_prefix_and_records_manual_takeover() {
+        let mut backend = TestBackend::new_with_viewport(AtlasHarbor::new(), viewport());
+        backend.render();
+
+        // Initial 5-tick run sailing east.
+        for _ in 0..5 {
+            press(&mut backend, 'd');
+            backend.advance(STEP);
+            backend.pump().unwrap();
+        }
+        assert_eq!(backend.state().sim.tick, 5);
+
+        // Start replay, let 1 tick play (ticks 0 and 1 move east twice), then cancel with 'v'.
+        press(&mut backend, 'v');
+        backend.advance(STEP);
+        backend.pump().unwrap();
+        assert_eq!(backend.state().sim.tick, 1);
+        press(&mut backend, 'v');
+        assert!(backend.state().replay.is_none());
+
+        // Steer north during ticks 1..4; every input must be recorded without dropping.
+        for _ in 0..3 {
+            press(&mut backend, 'w');
+            backend.advance(STEP);
+            backend.pump().unwrap();
+        }
+        let takeover_boat = backend.state().sim.boat;
+        let takeover_tick = backend.state().sim.tick;
+        assert_eq!(takeover_tick, 4);
+        assert_eq!(backend.state().recorder.len(), 5); // 2 replayed east + 3 manual north
+
+        // Replaying the newly spliced timeline reproduces the exact takeover position.
+        press(&mut backend, 'v');
+        for _ in 0..takeover_tick {
+            backend.advance(STEP);
+            backend.pump().unwrap();
+        }
+        assert!(backend.state().replay.is_none());
+        assert_eq!(backend.state().sim.boat, takeover_boat);
+        assert_eq!(backend.state().sim.tick, takeover_tick);
     }
 }

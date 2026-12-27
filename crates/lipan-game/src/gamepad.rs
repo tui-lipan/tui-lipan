@@ -271,7 +271,8 @@ impl<A> GamepadMap<A> {
 
     /// Configure analog axis activation (`press`) and hysteresis re-arm (`release`) thresholds.
     ///
-    /// Clamps `press` to at least `1` and `release` to `<= press`.
+    /// Clamps `press` to at least `1` and `release` to `<= press`. Neutral `0`
+    /// always clears an active axis zone even when `release == 0`.
     #[must_use]
     pub fn with_thresholds(mut self, press: u16, release: u16) -> Self {
         let press = press.max(1);
@@ -353,9 +354,9 @@ impl<A> GamepadMap<A> {
                     1
                 } else if v <= -press {
                     -1
-                } else if prev == 1 && v >= release {
+                } else if prev == 1 && v > 0 && v >= release {
                     1
-                } else if prev == -1 && v <= -release {
+                } else if prev == -1 && v < 0 && v <= -release {
                     -1
                 } else {
                     0
@@ -521,6 +522,12 @@ pub enum LinuxJsAxisTarget {
         /// Invert the signed `i16` value (`saturating_neg`).
         invert: bool,
     },
+    /// Map a signed Linux trigger axis (`-32767` released .. `+32767` pressed)
+    /// into the standard unipolar `0..=32767` trigger range.
+    Trigger {
+        /// Destination trigger axis.
+        axis: GamepadAxis,
+    },
     /// Map a Linux D-pad horizontal hat axis (`< 0` = left, `> 0` = right).
     DPadHorizontal,
     /// Map a Linux D-pad vertical hat axis (`< 0` = up, `> 0` = down).
@@ -547,8 +554,8 @@ impl LinuxJsMapping {
 
     /// Standard Linux xpad / modern USB & Bluetooth controller layout:
     /// buttons 0..=10 (`South`, `East`, `West`, `North`, bumpers, `Select`,
-    /// `Start`, `Guide`, stick clicks) and axes 0..=7 (left stick, triggers,
-    /// right stick, D-pad hat axes 6 and 7).
+    /// `Start`, `Guide`, stick clicks) and axes 0..=7 (left stick, unipolar-remapped
+    /// triggers on axes 2 and 5, right stick, and D-pad hat axes 6 and 7).
     pub fn standard() -> Self {
         Self::new()
             .bind_button(0, GamepadButton::South)
@@ -564,10 +571,10 @@ impl LinuxJsMapping {
             .bind_button(10, GamepadButton::RightStick)
             .bind_axis(0, GamepadAxis::LeftX, false)
             .bind_axis(1, GamepadAxis::LeftY, false)
-            .bind_axis(2, GamepadAxis::LeftTrigger, false)
+            .bind_trigger(2, GamepadAxis::LeftTrigger)
             .bind_axis(3, GamepadAxis::RightX, false)
             .bind_axis(4, GamepadAxis::RightY, false)
-            .bind_axis(5, GamepadAxis::RightTrigger, false)
+            .bind_trigger(5, GamepadAxis::RightTrigger)
             .bind_dpad_axes(6, 7)
     }
 
@@ -583,6 +590,15 @@ impl LinuxJsMapping {
     pub fn bind_axis(mut self, number: u8, axis: GamepadAxis, invert: bool) -> Self {
         self.axes
             .insert(number, LinuxJsAxisTarget::Axis { axis, invert });
+        self
+    }
+
+    /// Map a signed Linux joystick trigger axis (`-32767..=+32767`) to a
+    /// unipolar `0..=32767` [`GamepadAxis`].
+    #[must_use]
+    pub fn bind_trigger(mut self, number: u8, axis: GamepadAxis) -> Self {
+        self.axes
+            .insert(number, LinuxJsAxisTarget::Trigger { axis });
         self
     }
 
@@ -636,6 +652,15 @@ impl LinuxJsMapping {
                     } else {
                         value
                     };
+                    vec![GamepadEvent::Axis {
+                        id,
+                        axis,
+                        value: mapped,
+                    }]
+                }
+                Some(LinuxJsAxisTarget::Trigger { axis }) => {
+                    let mapped = ((i32::from(value) + i32::from(i16::MAX)) / 2)
+                        .clamp(0, i32::from(i16::MAX)) as i16;
                     vec![GamepadEvent::Axis {
                         id,
                         axis,
@@ -880,5 +905,114 @@ mod tests {
         assert_eq!(axis_from_f32(-2.0), -i16::MAX);
         assert_eq!(axis_to_f32(i16::MIN), -1.0);
         assert_eq!(axis_to_f32(i16::MAX), 1.0);
+    }
+
+    #[test]
+    fn zero_release_threshold_clears_at_neutral_for_triggers_and_sticks() {
+        let mut map = GamepadMap::new()
+            .with_thresholds(16_000, 0)
+            .bind_axis_positive(GamepadAxis::LeftTrigger, Action::Pause)
+            .bind_axis_negative(GamepadAxis::LeftX, Action::Left);
+        let pad = GamepadId(0);
+
+        // Unipolar trigger activates, stays latched while > 0, and re-arms at neutral 0.
+        assert_eq!(
+            map.map_event(GamepadEvent::Axis {
+                id: pad,
+                axis: GamepadAxis::LeftTrigger,
+                value: 20_000,
+            }),
+            Some(Action::Pause)
+        );
+        assert_eq!(
+            map.map_event(GamepadEvent::Axis {
+                id: pad,
+                axis: GamepadAxis::LeftTrigger,
+                value: 1,
+            }),
+            None
+        );
+        assert_eq!(
+            map.map_event(GamepadEvent::Axis {
+                id: pad,
+                axis: GamepadAxis::LeftTrigger,
+                value: 0,
+            }),
+            None
+        );
+        assert_eq!(
+            map.map_event(GamepadEvent::Axis {
+                id: pad,
+                axis: GamepadAxis::LeftTrigger,
+                value: 20_000,
+            }),
+            Some(Action::Pause)
+        );
+
+        // Negative stick deflection also clears at neutral 0.
+        assert_eq!(
+            map.map_event(GamepadEvent::Axis {
+                id: pad,
+                axis: GamepadAxis::LeftX,
+                value: -20_000,
+            }),
+            Some(Action::Left)
+        );
+        assert_eq!(
+            map.map_event(GamepadEvent::Axis {
+                id: pad,
+                axis: GamepadAxis::LeftX,
+                value: 0,
+            }),
+            None
+        );
+        assert_eq!(
+            map.map_event(GamepadEvent::Axis {
+                id: pad,
+                axis: GamepadAxis::LeftX,
+                value: -20_000,
+            }),
+            Some(Action::Left)
+        );
+    }
+
+    #[test]
+    fn linux_js_standard_triggers_remap_signed_range_to_unipolar() {
+        let mapping = LinuxJsMapping::standard();
+        let pad = GamepadId(0);
+
+        // Released (-32767 and i16::MIN) -> 0, half pull (0) -> 16383, full pull -> 32767.
+        for (raw, expected) in [
+            (i16::MIN, 0),
+            (-i16::MAX, 0),
+            (0, 16_383),
+            (i16::MAX, i16::MAX),
+        ] {
+            assert_eq!(
+                mapping.decode(pad, js_packet(raw, 0x02, 2), true),
+                vec![GamepadEvent::Axis {
+                    id: pad,
+                    axis: GamepadAxis::LeftTrigger,
+                    value: expected,
+                }]
+            );
+            assert_eq!(
+                mapping.decode(pad, js_packet(raw, 0x02, 5), true),
+                vec![GamepadEvent::Axis {
+                    id: pad,
+                    axis: GamepadAxis::RightTrigger,
+                    value: expected,
+                }]
+            );
+        }
+
+        // Standard trigger works directly with GamepadMap default thresholds (~50% pull).
+        let mut map = GamepadMap::new().bind_axis_positive(GamepadAxis::LeftTrigger, Action::Pause);
+        let released = mapping.decode(pad, js_packet(-i16::MAX, 0x02, 2), true)[0];
+        let pulled = mapping.decode(pad, js_packet(100, 0x02, 2), true)[0];
+        assert_eq!(map.map_event(released), None);
+        assert_eq!(map.map_event(pulled), Some(Action::Pause));
+        assert_eq!(map.map_event(released), None);
+        assert_eq!(map.map_event(pulled), Some(Action::Pause));
     }
 }
