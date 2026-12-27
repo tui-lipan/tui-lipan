@@ -2,7 +2,7 @@
 
 Every widget entry point below is available via `use tui_lipan::prelude::*;` along with a small set of high-frequency companion types; specialised companion types import from the crate root (`tui_lipan::*`).
 
-For video and mixed audio, the optional `lipan-media` companion exports [`VideoView`](display.md#videoview) and a native file player.
+For video and mixed audio, the optional `lipan-media` companion exports [`VideoView` and `TimelineView`](display.md#videoview), waveform data and a native file player.
 
 For third-party or team widget catalogs, see the offline [widget registry](../widget-registry.md) (`lipan widgets --registry PATH` and `lipan describe NAME --registry PATH`).
 
