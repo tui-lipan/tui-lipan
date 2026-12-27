@@ -106,7 +106,7 @@ scene.clip(&beacon, Duration::from_millis(800), Point::new(1, 1));
 
 ## Import tilemaps and slice sprite atlases
 
-Import maps without external parsers using three formats:
+Import maps using three formats:
 
 - `TileMap::from_text` parses rectangular character maps (handling `\n` and `\r\n`)
   and passes each `(Point, char)` to your mapper so you can collect spawns or markers

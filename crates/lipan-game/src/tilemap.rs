@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
+
+use serde_json::{Map, Value};
 
 use crate::{Bounds, Point, TileMap};
 
@@ -8,7 +9,6 @@ const TILED_FLIP_H: u32 = 0x8000_0000;
 const TILED_FLIP_V: u32 = 0x4000_0000;
 const TILED_FLIP_D: u32 = 0x2000_0000;
 const TILED_GID_MASK: u32 = 0x0FFF_FFFF;
-const MAX_JSON_DEPTH: usize = 64;
 
 /// Failure returned when importing a [`TileMap`] or [`TiledMap`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,12 +45,14 @@ pub enum TileMapError {
         /// Zero-based column index.
         column: usize,
     },
-    /// Input JSON was syntactically invalid or too deeply nested.
+    /// Input JSON was syntactically invalid or exceeded parser limits.
     InvalidJson {
-        /// Byte offset where parsing failed.
-        offset: usize,
-        /// Short description of the syntax error.
-        message: &'static str,
+        /// One-based line number where parsing failed.
+        line: usize,
+        /// One-based column number where parsing failed.
+        column: usize,
+        /// Description reported by `serde_json`.
+        message: String,
     },
     /// A required Tiled JSON field was absent.
     MissingField(&'static str),
@@ -100,9 +102,11 @@ impl fmt::Display for TileMapError {
             Self::InvalidInteger { row, column } => {
                 write!(f, "invalid tile integer at row {row}, column {column}")
             }
-            Self::InvalidJson { offset, message } => {
-                write!(f, "invalid JSON at byte {offset}: {message}")
-            }
+            Self::InvalidJson {
+                line,
+                column,
+                message,
+            } => write!(f, "invalid JSON at {line}:{column}: {message}"),
             Self::MissingField(field) => write!(f, "missing required field '{field}'"),
             Self::InvalidField { field, expected } => {
                 write!(f, "invalid field '{field}': expected {expected}")
@@ -462,8 +466,8 @@ impl TiledObjectLayer {
 /// A parsed Tiled JSON map (`.tmj` / `.json`) containing tile and object layers.
 ///
 /// Supports uncompressed JSON array tile layers, CSV string tile layers, and
-/// object layers without external dependencies. Compressed/base64 tile layers
-/// return [`TileMapError::UnsupportedEncoding`].
+/// object layers via `serde_json`. Compressed/base64 tile layers return
+/// [`TileMapError::UnsupportedEncoding`].
 #[derive(Clone, Debug)]
 pub struct TiledMap {
     width: u16,
@@ -477,7 +481,11 @@ pub struct TiledMap {
 impl TiledMap {
     /// Parse a Tiled JSON map document.
     pub fn from_json(json: &str) -> Result<Self, TileMapError> {
-        let root = parse_json(json)?;
+        let root: Value = serde_json::from_str(json).map_err(|err| TileMapError::InvalidJson {
+            line: err.line(),
+            column: err.column(),
+            message: err.to_string(),
+        })?;
         let obj = root.as_object().ok_or(TileMapError::InvalidField {
             field: "<root>",
             expected: "JSON object",
@@ -488,13 +496,14 @@ impl TiledMap {
         let tile_width = optional_positive_u16(obj, "tilewidth", 1)?;
         let tile_height = optional_positive_u16(obj, "tileheight", 1)?;
 
-        let layers_val = obj
+        let layers = obj
             .get("layers")
-            .ok_or(TileMapError::MissingField("layers"))?;
-        let layers = layers_val.as_array().ok_or(TileMapError::InvalidField {
-            field: "layers",
-            expected: "array",
-        })?;
+            .ok_or(TileMapError::MissingField("layers"))?
+            .as_array()
+            .ok_or(TileMapError::InvalidField {
+                field: "layers",
+                expected: "array",
+            })?;
 
         let mut tile_layers = Vec::new();
         let mut object_layers = Vec::new();
@@ -506,140 +515,21 @@ impl TiledMap {
             })?;
             let kind = layer
                 .get("type")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .ok_or(TileMapError::MissingField("layers[].type"))?;
             let name = layer
                 .get("name")
-                .and_then(JsonValue::as_str)
+                .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned();
             let visible = optional_bool(layer, "visible", true)?;
 
             match kind {
                 "tilelayer" => {
-                    let lw = optional_positive_u16(layer, "width", width)?;
-                    let lh = optional_positive_u16(layer, "height", height)?;
-                    if let Some(compression) = layer
-                        .get("compression")
-                        .and_then(JsonValue::as_str)
-                        .filter(|s| !s.is_empty())
-                    {
-                        return Err(TileMapError::UnsupportedEncoding {
-                            layer: name,
-                            encoding: compression.to_owned(),
-                        });
-                    }
-                    let encoding = layer.get("encoding").and_then(JsonValue::as_str);
-                    if let Some(enc) = encoding
-                        && enc != "csv"
-                    {
-                        return Err(TileMapError::UnsupportedEncoding {
-                            layer: name,
-                            encoding: enc.to_owned(),
-                        });
-                    }
-                    let data_val = layer
-                        .get("data")
-                        .ok_or(TileMapError::MissingField("layers[].data"))?;
-                    let expected = usize::from(lw) * usize::from(lh);
-                    let gids = match data_val {
-                        JsonValue::Array(items) => {
-                            if items.len() != expected {
-                                return Err(TileMapError::LayerLengthMismatch {
-                                    layer: name,
-                                    expected,
-                                    actual: items.len(),
-                                });
-                            }
-                            let mut out = Vec::with_capacity(expected);
-                            for item in items {
-                                let raw = item.as_u32().ok_or(TileMapError::InvalidField {
-                                    field: "layers[].data[]",
-                                    expected: "non-negative u32 integer",
-                                })?;
-                                out.push(TiledGid::new(raw));
-                            }
-                            TileMap::from_vec(lw, lh, out).expect("validated length")
-                        }
-                        JsonValue::String(csv) if encoding == Some("csv") => {
-                            let parsed = TileMap::from_csv(csv, |_, raw| Some(TiledGid::new(raw)))?;
-                            let b = parsed.bounds();
-                            if b.width != lw || b.height != lh {
-                                return Err(TileMapError::LayerLengthMismatch {
-                                    layer: name,
-                                    expected,
-                                    actual: usize::from(b.width) * usize::from(b.height),
-                                });
-                            }
-                            parsed
-                        }
-                        JsonValue::String(_) => {
-                            return Err(TileMapError::UnsupportedEncoding {
-                                layer: name,
-                                encoding: encoding.unwrap_or("string").to_owned(),
-                            });
-                        }
-                        _ => {
-                            return Err(TileMapError::InvalidField {
-                                field: "layers[].data",
-                                expected: "array of tile IDs",
-                            });
-                        }
-                    };
-                    tile_layers.push(TiledLayer {
-                        name,
-                        visible,
-                        tiles: gids,
-                    });
+                    tile_layers.push(parse_tile_layer(layer, name, visible, width, height)?);
                 }
                 "objectgroup" => {
-                    let objs_val = layer
-                        .get("objects")
-                        .ok_or(TileMapError::MissingField("layers[].objects"))?;
-                    let objs = objs_val.as_array().ok_or(TileMapError::InvalidField {
-                        field: "layers[].objects",
-                        expected: "array",
-                    })?;
-                    let mut parsed = Vec::with_capacity(objs.len());
-                    for item in objs {
-                        let o = item.as_object().ok_or(TileMapError::InvalidField {
-                            field: "layers[].objects[]",
-                            expected: "object",
-                        })?;
-                        let id = optional_u32(o, "id", 0)?;
-                        let obj_name = o
-                            .get("name")
-                            .and_then(JsonValue::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        let obj_kind = o
-                            .get("class")
-                            .and_then(JsonValue::as_str)
-                            .filter(|s| !s.is_empty())
-                            .or_else(|| o.get("type").and_then(JsonValue::as_str))
-                            .unwrap_or_default()
-                            .to_owned();
-                        let x = optional_f64(o, "x", 0.0)?;
-                        let y = optional_f64(o, "y", 0.0)?;
-                        let ow = optional_f64(o, "width", 0.0)?;
-                        let oh = optional_f64(o, "height", 0.0)?;
-                        let obj_visible = optional_bool(o, "visible", true)?;
-                        parsed.push(TiledObject {
-                            id,
-                            name: obj_name,
-                            kind: obj_kind,
-                            x,
-                            y,
-                            width: ow,
-                            height: oh,
-                            visible: obj_visible,
-                        });
-                    }
-                    object_layers.push(TiledObjectLayer {
-                        name,
-                        visible,
-                        objects: parsed,
-                    });
+                    object_layers.push(parse_object_layer(layer, name, visible)?);
                 }
                 _ => {}
             }
@@ -706,6 +596,144 @@ impl TiledMap {
     }
 }
 
+fn parse_tile_layer(
+    layer: &Map<String, Value>,
+    name: String,
+    visible: bool,
+    map_width: u16,
+    map_height: u16,
+) -> Result<TiledLayer, TileMapError> {
+    let lw = optional_positive_u16(layer, "width", map_width)?;
+    let lh = optional_positive_u16(layer, "height", map_height)?;
+    if let Some(compression) = layer
+        .get("compression")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        return Err(TileMapError::UnsupportedEncoding {
+            layer: name,
+            encoding: compression.to_owned(),
+        });
+    }
+    let encoding = layer.get("encoding").and_then(Value::as_str);
+    if let Some(enc) = encoding
+        && enc != "csv"
+    {
+        return Err(TileMapError::UnsupportedEncoding {
+            layer: name,
+            encoding: enc.to_owned(),
+        });
+    }
+    let data_val = layer
+        .get("data")
+        .ok_or(TileMapError::MissingField("layers[].data"))?;
+    let expected = usize::from(lw) * usize::from(lh);
+    let tiles = match data_val {
+        Value::Array(items) => {
+            if items.len() != expected {
+                return Err(TileMapError::LayerLengthMismatch {
+                    layer: name,
+                    expected,
+                    actual: items.len(),
+                });
+            }
+            let mut out = Vec::with_capacity(expected);
+            for item in items {
+                let raw = value_as_u32(item).ok_or(TileMapError::InvalidField {
+                    field: "layers[].data[]",
+                    expected: "non-negative u32 integer",
+                })?;
+                out.push(TiledGid::new(raw));
+            }
+            TileMap::from_vec(lw, lh, out).expect("validated length")
+        }
+        Value::String(csv) if encoding == Some("csv") => {
+            let parsed = TileMap::from_csv(csv, |_, raw| Some(TiledGid::new(raw)))?;
+            let b = parsed.bounds();
+            if b.width != lw || b.height != lh {
+                return Err(TileMapError::LayerLengthMismatch {
+                    layer: name,
+                    expected,
+                    actual: usize::from(b.width) * usize::from(b.height),
+                });
+            }
+            parsed
+        }
+        Value::String(_) => {
+            return Err(TileMapError::UnsupportedEncoding {
+                layer: name,
+                encoding: encoding.unwrap_or("string").to_owned(),
+            });
+        }
+        _ => {
+            return Err(TileMapError::InvalidField {
+                field: "layers[].data",
+                expected: "array of tile IDs",
+            });
+        }
+    };
+    Ok(TiledLayer {
+        name,
+        visible,
+        tiles,
+    })
+}
+
+fn parse_object_layer(
+    layer: &Map<String, Value>,
+    name: String,
+    visible: bool,
+) -> Result<TiledObjectLayer, TileMapError> {
+    let objs = layer
+        .get("objects")
+        .ok_or(TileMapError::MissingField("layers[].objects"))?
+        .as_array()
+        .ok_or(TileMapError::InvalidField {
+            field: "layers[].objects",
+            expected: "array",
+        })?;
+    let mut parsed = Vec::with_capacity(objs.len());
+    for item in objs {
+        let o = item.as_object().ok_or(TileMapError::InvalidField {
+            field: "layers[].objects[]",
+            expected: "object",
+        })?;
+        let id = optional_u32(o, "id", 0)?;
+        let obj_name = o
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let obj_kind = o
+            .get("class")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| o.get("type").and_then(Value::as_str))
+            .unwrap_or_default()
+            .to_owned();
+        let x = optional_f64(o, "x", 0.0)?;
+        let y = optional_f64(o, "y", 0.0)?;
+        let ow = optional_f64(o, "width", 0.0)?;
+        let oh = optional_f64(o, "height", 0.0)?;
+        let obj_visible = optional_bool(o, "visible", true)?;
+        parsed.push(TiledObject {
+            id,
+            name: obj_name,
+            kind: obj_kind,
+            x,
+            y,
+            width: ow,
+            height: oh,
+            visible: obj_visible,
+        });
+    }
+    Ok(TiledObjectLayer {
+        name,
+        visible,
+        objects: parsed,
+    })
+}
+
 fn clamp_f64_to_i32(value: f64) -> i32 {
     if !value.is_finite() {
         0
@@ -714,8 +742,12 @@ fn clamp_f64_to_i32(value: f64) -> i32 {
     }
 }
 
+fn value_as_u32(val: &Value) -> Option<u32> {
+    val.as_u64().and_then(|n| u32::try_from(n).ok())
+}
+
 fn required_positive_u16(
-    obj: &BTreeMap<String, JsonValue>,
+    obj: &Map<String, Value>,
     field: &'static str,
 ) -> Result<u16, TileMapError> {
     let val = obj.get(field).ok_or(TileMapError::MissingField(field))?;
@@ -723,7 +755,7 @@ fn required_positive_u16(
 }
 
 fn optional_positive_u16(
-    obj: &BTreeMap<String, JsonValue>,
+    obj: &Map<String, Value>,
     field: &'static str,
     default: u16,
 ) -> Result<u16, TileMapError> {
@@ -733,8 +765,8 @@ fn optional_positive_u16(
     }
 }
 
-fn parse_positive_u16(val: &JsonValue, field: &'static str) -> Result<u16, TileMapError> {
-    let n = val.as_u32().ok_or(TileMapError::InvalidField {
+fn parse_positive_u16(val: &Value, field: &'static str) -> Result<u16, TileMapError> {
+    let n = value_as_u32(val).ok_or(TileMapError::InvalidField {
         field,
         expected: "positive u16 integer",
     })?;
@@ -751,13 +783,13 @@ fn parse_positive_u16(val: &JsonValue, field: &'static str) -> Result<u16, TileM
 }
 
 fn optional_u32(
-    obj: &BTreeMap<String, JsonValue>,
+    obj: &Map<String, Value>,
     field: &'static str,
     default: u32,
 ) -> Result<u32, TileMapError> {
     match obj.get(field) {
         None => Ok(default),
-        Some(val) => val.as_u32().ok_or(TileMapError::InvalidField {
+        Some(val) => value_as_u32(val).ok_or(TileMapError::InvalidField {
             field,
             expected: "non-negative u32 integer",
         }),
@@ -765,7 +797,7 @@ fn optional_u32(
 }
 
 fn optional_f64(
-    obj: &BTreeMap<String, JsonValue>,
+    obj: &Map<String, Value>,
     field: &'static str,
     default: f64,
 ) -> Result<f64, TileMapError> {
@@ -779,346 +811,17 @@ fn optional_f64(
 }
 
 fn optional_bool(
-    obj: &BTreeMap<String, JsonValue>,
+    obj: &Map<String, Value>,
     field: &'static str,
     default: bool,
 ) -> Result<bool, TileMapError> {
     match obj.get(field) {
         None => Ok(default),
-        Some(JsonValue::Bool(b)) => Ok(*b),
+        Some(Value::Bool(b)) => Ok(*b),
         Some(_) => Err(TileMapError::InvalidField {
             field,
             expected: "boolean",
         }),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Minimal zero-dependency RFC 8259 JSON parser for Tiled maps.
-// ---------------------------------------------------------------------------
-
-#[derive(Debug)]
-enum JsonNumber {
-    Uint(u64),
-    Float(f64),
-}
-
-#[derive(Debug)]
-enum JsonValue {
-    Null,
-    Bool(bool),
-    Number(JsonNumber),
-    String(String),
-    Array(Vec<JsonValue>),
-    Object(BTreeMap<String, JsonValue>),
-}
-
-impl JsonValue {
-    fn as_object(&self) -> Option<&BTreeMap<String, JsonValue>> {
-        match self {
-            Self::Object(map) => Some(map),
-            _ => None,
-        }
-    }
-
-    fn as_array(&self) -> Option<&[JsonValue]> {
-        match self {
-            Self::Array(items) => Some(items),
-            _ => None,
-        }
-    }
-
-    fn as_str(&self) -> Option<&str> {
-        match self {
-            Self::String(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    fn as_u32(&self) -> Option<u32> {
-        match self {
-            Self::Number(JsonNumber::Uint(n)) => u32::try_from(*n).ok(),
-            _ => None,
-        }
-    }
-
-    fn as_f64(&self) -> Option<f64> {
-        match self {
-            Self::Number(JsonNumber::Uint(n)) => Some(*n as f64),
-            Self::Number(JsonNumber::Float(f)) => Some(*f),
-            _ => None,
-        }
-    }
-}
-
-fn parse_json(input: &str) -> Result<JsonValue, TileMapError> {
-    let mut parser = JsonParser {
-        bytes: input.as_bytes(),
-        pos: 0,
-        depth: 0,
-    };
-    let value = parser.parse_value()?;
-    parser.skip_ws();
-    if parser.pos != parser.bytes.len() {
-        return Err(parser.err("trailing characters after JSON value"));
-    }
-    Ok(value)
-}
-
-struct JsonParser<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    depth: usize,
-}
-
-impl<'a> JsonParser<'a> {
-    fn err(&self, message: &'static str) -> TileMapError {
-        TileMapError::InvalidJson {
-            offset: self.pos,
-            message,
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.pos).copied()
-    }
-
-    fn skip_ws(&mut self) {
-        while let Some(b) = self.peek() {
-            if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
-    }
-
-    fn expect_bytes(&mut self, lit: &[u8], msg: &'static str) -> Result<(), TileMapError> {
-        if self.bytes[self.pos..].starts_with(lit) {
-            self.pos += lit.len();
-            Ok(())
-        } else {
-            Err(self.err(msg))
-        }
-    }
-
-    fn parse_value(&mut self) -> Result<JsonValue, TileMapError> {
-        self.skip_ws();
-        let Some(b) = self.peek() else {
-            return Err(self.err("unexpected end of input"));
-        };
-        match b {
-            b'{' => self.parse_object(),
-            b'[' => self.parse_array(),
-            b'"' => self.parse_string().map(JsonValue::String),
-            b't' => {
-                self.expect_bytes(b"true", "expected 'true'")?;
-                Ok(JsonValue::Bool(true))
-            }
-            b'f' => {
-                self.expect_bytes(b"false", "expected 'false'")?;
-                Ok(JsonValue::Bool(false))
-            }
-            b'n' => {
-                self.expect_bytes(b"null", "expected 'null'")?;
-                Ok(JsonValue::Null)
-            }
-            b'-' | b'0'..=b'9' => self.parse_number().map(JsonValue::Number),
-            _ => Err(self.err("unexpected token")),
-        }
-    }
-
-    fn parse_object(&mut self) -> Result<JsonValue, TileMapError> {
-        self.depth += 1;
-        if self.depth > MAX_JSON_DEPTH {
-            return Err(self.err("maximum nesting depth exceeded"));
-        }
-        self.pos += 1; // '{'
-        let mut map = BTreeMap::new();
-        self.skip_ws();
-        if self.peek() == Some(b'}') {
-            self.pos += 1;
-            self.depth -= 1;
-            return Ok(JsonValue::Object(map));
-        }
-        loop {
-            self.skip_ws();
-            if self.peek() != Some(b'"') {
-                return Err(self.err("expected object key string"));
-            }
-            let key = self.parse_string()?;
-            self.skip_ws();
-            if self.peek() != Some(b':') {
-                return Err(self.err("expected ':' after object key"));
-            }
-            self.pos += 1;
-            let val = self.parse_value()?;
-            map.insert(key, val);
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => self.pos += 1,
-                Some(b'}') => {
-                    self.pos += 1;
-                    self.depth -= 1;
-                    return Ok(JsonValue::Object(map));
-                }
-                _ => return Err(self.err("expected ',' or '}' in object")),
-            }
-        }
-    }
-
-    fn parse_array(&mut self) -> Result<JsonValue, TileMapError> {
-        self.depth += 1;
-        if self.depth > MAX_JSON_DEPTH {
-            return Err(self.err("maximum nesting depth exceeded"));
-        }
-        self.pos += 1; // '['
-        let mut items = Vec::new();
-        self.skip_ws();
-        if self.peek() == Some(b']') {
-            self.pos += 1;
-            self.depth -= 1;
-            return Ok(JsonValue::Array(items));
-        }
-        loop {
-            items.push(self.parse_value()?);
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => self.pos += 1,
-                Some(b']') => {
-                    self.pos += 1;
-                    self.depth -= 1;
-                    return Ok(JsonValue::Array(items));
-                }
-                _ => return Err(self.err("expected ',' or ']' in array")),
-            }
-        }
-    }
-
-    fn parse_string(&mut self) -> Result<String, TileMapError> {
-        self.pos += 1; // '"'
-        let mut out = String::new();
-        while self.pos < self.bytes.len() {
-            let b = self.bytes[self.pos];
-            match b {
-                b'"' => {
-                    self.pos += 1;
-                    return Ok(out);
-                }
-                b'\\' => {
-                    self.pos += 1;
-                    let Some(&esc) = self.bytes.get(self.pos) else {
-                        return Err(self.err("unterminated escape sequence"));
-                    };
-                    self.pos += 1;
-                    match esc {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{0008}'),
-                        b'f' => out.push('\u{000C}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => {
-                            let code = self.parse_hex4()?;
-                            if (0xD800..=0xDBFF).contains(&code) {
-                                self.expect_bytes(b"\\u", "expected low surrogate escape")?;
-                                let low = self.parse_hex4()?;
-                                if !(0xDC00..=0xDFFF).contains(&low) {
-                                    return Err(self.err("invalid low surrogate"));
-                                }
-                                let cp = 0x10000
-                                    + ((u32::from(code) - 0xD800) << 10)
-                                    + (u32::from(low) - 0xDC00);
-                                let ch = char::from_u32(cp)
-                                    .ok_or_else(|| self.err("invalid unicode scalar"))?;
-                                out.push(ch);
-                            } else {
-                                let ch = char::from_u32(u32::from(code))
-                                    .ok_or_else(|| self.err("invalid unicode scalar"))?;
-                                out.push(ch);
-                            }
-                        }
-                        _ => return Err(self.err("invalid escape character")),
-                    }
-                }
-                0x00..=0x1F => return Err(self.err("unescaped control character in string")),
-                _ => {
-                    let rest = std::str::from_utf8(&self.bytes[self.pos..])
-                        .map_err(|_| self.err("invalid UTF-8"))?;
-                    let ch = rest
-                        .chars()
-                        .next()
-                        .ok_or_else(|| self.err("invalid UTF-8"))?;
-                    out.push(ch);
-                    self.pos += ch.len_utf8();
-                }
-            }
-        }
-        Err(self.err("unterminated string"))
-    }
-
-    fn parse_hex4(&mut self) -> Result<u16, TileMapError> {
-        let slice = self
-            .bytes
-            .get(self.pos..self.pos + 4)
-            .ok_or_else(|| self.err("truncated \\u escape"))?;
-        let text = std::str::from_utf8(slice).map_err(|_| self.err("invalid \\u escape"))?;
-        let val = u16::from_str_radix(text, 16).map_err(|_| self.err("invalid hex in \\u"))?;
-        self.pos += 4;
-        Ok(val)
-    }
-
-    fn parse_number(&mut self) -> Result<JsonNumber, TileMapError> {
-        let start = self.pos;
-        let mut is_float = false;
-        if self.peek() == Some(b'-') {
-            is_float = true;
-            self.pos += 1;
-        }
-        match self.peek() {
-            Some(b'0') => self.pos += 1,
-            Some(b'1'..=b'9') => {
-                while matches!(self.peek(), Some(b'0'..=b'9')) {
-                    self.pos += 1;
-                }
-            }
-            _ => return Err(self.err("invalid number")),
-        }
-        if self.peek() == Some(b'.') {
-            is_float = true;
-            self.pos += 1;
-            if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(self.err("expected digit after decimal point"));
-            }
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
-        }
-        if matches!(self.peek(), Some(b'e' | b'E')) {
-            is_float = true;
-            self.pos += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.pos += 1;
-            }
-            if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(self.err("expected digit in exponent"));
-            }
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                self.pos += 1;
-            }
-        }
-        let text = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|_| self.err("invalid number bytes"))?;
-        if !is_float && let Ok(u) = text.parse::<u64>() {
-            return Ok(JsonNumber::Uint(u));
-        }
-        let f = text.parse::<f64>().map_err(|_| self.err("invalid float"))?;
-        if !f.is_finite() {
-            return Err(self.err("number out of range"));
-        }
-        Ok(JsonNumber::Float(f))
     }
 }
 
@@ -1253,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn tiled_json_rejects_compressed_or_mismatched_layers_and_deep_nesting() {
+    fn tiled_json_rejects_compressed_mismatched_and_malformed_inputs() {
         let compressed = r#"{
             "width": 2, "height": 2,
             "layers": [{
@@ -1283,7 +986,17 @@ mod tests {
             }
         );
 
-        let deep = "[".repeat(80) + &"]".repeat(80);
+        let syntax = TiledMap::from_json("{\n  \"width\": ,\n}").unwrap_err();
+        assert!(matches!(
+            syntax,
+            TileMapError::InvalidJson {
+                line: 2,
+                column: 12,
+                ..
+            }
+        ));
+
+        let deep = "[".repeat(200) + &"]".repeat(200);
         assert!(matches!(
             TiledMap::from_json(&deep).unwrap_err(),
             TileMapError::InvalidJson { .. }

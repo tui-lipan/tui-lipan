@@ -16,7 +16,7 @@
   the right and bottom edges of each rectangle. Sweep X before Y. Include
   transparent cells in sprite bounds. See [Draw a scene](README.md#draw-a-scene).
 - Keep [tilemap import](src/tilemap.rs), [input replay](src/replay.rs) and
-  [gamepad handling](src/gamepad.rs) deterministic and dependency-free with
+  [gamepad handling](src/gamepad.rs) deterministic and lightweight with
   `#![forbid(unsafe_code)]`. Index recordings strictly by monotonic simulation
   tick, quantize gamepad axes to `i16` with explicit mapping and deadzone
   hysteresis, and never own timers or threads in the library crate.
