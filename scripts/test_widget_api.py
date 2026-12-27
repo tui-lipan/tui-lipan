@@ -120,6 +120,70 @@ class WidgetApiTests(unittest.TestCase):
     def test_joining_lines_keeps_string_contents(self):
         self.assertEqual(generator["squash"]('Some(\n    "[ ] //",\n)'), 'Some("[ ] //")')
 
+    def test_rsx_metadata_extracts_macro_and_children_rules(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        rsx_expand = root / "crates/tui-lipan-macro/src/rsx_expand.rs"
+        rsx_expand.parent.mkdir(parents=True, exist_ok=True)
+        rsx_expand.write_text(
+            """
+            const ELEMENT_CONSTRAINTS: &[&str] = &["min_width", "automation_id"];
+            const WIDGET_OWNED_CONSTRAINTS: &[(&str, &str)] = &[("Modal", "max_height")];
+            const KEY_OWNED_TYPES: &[&str] = &["ListItem", "TreeNode"];
+            const DEFAULT_CONSTRUCTED_WIDGETS: &[&str] = &["Animated"];
+            const CONSTRUCTOR_KEYS: &[(&str, &str)] = &[("Button", "label"), ("ListItem", "label")];
+            fn finish() {
+                if matches!(ty, "Tab" | "GraphNode") {
+                    return Err(syn::Error::new(span, format!("`key:` is not supported for `{ty}`")));
+                }
+                if name_str == "precision" && matches!(ty.as_str(), "Slider" | "ProgressBar") {}
+            }
+            """,
+            encoding="utf-8",
+        )
+        ui_children = root / "src/core/ui_children.rs"
+        ui_children.parent.mkdir(parents=True, exist_ok=True)
+        ui_children.write_text(
+            """
+            convertible_children! {
+                many:
+                VStack => child(Element),
+                List => item(ListItem),
+            }
+            convertible_children! {
+                one:
+                Frame => child,
+            }
+            impl<T: ContextValue, C: Into<Element>> UiChildren<C> for ContextProvider<T> {}
+            impl<const ADDITIONAL: bool> UiChildren<TreeNode, ADDITIONAL> for TreeNode {}
+            #[cfg(test)]
+            mod tests {
+                impl UiChildren<Element> for Ignored {}
+            }
+            """,
+            encoding="utf-8",
+        )
+        meta = generator["rsx_metadata"](root, "src/core/element.rs")
+        self.assertEqual(meta["constructor_keys"], {"Button": "label", "ListItem": "label"})
+        self.assertEqual(meta["default_constructed"], ["Animated"])
+        self.assertEqual(meta["element_constraints"], ["automation_id", "min_width"])
+        self.assertEqual(meta["element_source"], "src/core/element.rs")
+        self.assertEqual(meta["widget_owned_constraints"], {"Modal": ["max_height"]})
+        self.assertEqual(meta["key_owned_types"], ["ListItem", "TreeNode"])
+        self.assertEqual(meta["no_key_types"], ["GraphNode", "Tab"])
+        self.assertEqual(meta["terminal_builders"], {"ProgressBar": ["precision"], "Slider": ["precision"]})
+        self.assertEqual(
+            meta["children"],
+            {
+                "ContextProvider": {"child": "Element", "multiple": False},
+                "Frame": {"child": "Element", "multiple": False},
+                "List": {"child": "ListItem", "multiple": True},
+                "TreeNode": {"child": "TreeNode", "multiple": True},
+                "VStack": {"child": "Element", "multiple": True},
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

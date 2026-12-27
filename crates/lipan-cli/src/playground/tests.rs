@@ -1582,3 +1582,157 @@ fn emitted_code_skips_defaults_and_previews_are_deterministic() {
         assert_eq!(before, after, "{name} drifted after virtual time advance");
     }
 }
+
+#[test]
+fn registry_catalog_view_is_searchable_non_executing_and_copies_snippet() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest_path = dir.path().join("team-widgets.json");
+    let manifest = serde_json::json!({
+        "schema": "tui-lipan.widget-registry/1",
+        "name": "acme-widgets",
+        "widgets": [
+            {
+                "name": "MetricCard",
+                "category": "Team Dashboards",
+                "description": "Compact KPI card with delta badge",
+                "crate": "acme-lipan-widgets",
+                "version": "0.3.0",
+                "import": "acme_lipan_widgets::MetricCard",
+                "features": ["metrics"],
+                "tags": ["kpi", "dashboard"],
+                "compatibility": {
+                    "tui_lipan": ">=0.62",
+                    "rust": "1.96",
+                    "platforms": ["unix", "windows"],
+                    "notes": "Uses halfblock glyphs without truecolor."
+                },
+                "docs": "Displays a titled metric with an optional trend delta.",
+                "properties": [
+                    {
+                        "name": "delta",
+                        "type": "impl Into<Arc<str>>",
+                        "default": "None",
+                        "description": "Optional trend badge"
+                    }
+                ],
+                "callbacks": [
+                    {
+                        "name": "on_select",
+                        "payload": "MetricSelectEvent",
+                        "description": "Fired when activated"
+                    }
+                ],
+                "example": "MetricCard::new(\"Requests\", \"1,240/s\").delta(\"+4.2%\").into()"
+            }
+        ]
+    });
+    fs::write(&manifest_path, manifest.to_string()).unwrap();
+    let loaded = crate::widgets::load_registries(&[manifest_path]).unwrap();
+
+    let (clipboard, copied) = RecordingClipboard::new();
+    let mut app = TestBackend::new_with_app_and_viewport(
+        test_app(clipboard),
+        Playground::with_registries(loaded),
+        (),
+        Rect {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 36,
+        },
+    );
+    app.render();
+
+    // Toolbar advertises the Registry catalog when --registry is loaded.
+    let initial = app.capture_frame().plain_text();
+    assert!(initial.contains("Registry R"), "{initial}");
+
+    // 1. Dedicated Registry catalog search (`R`) matches by tag and opens non-executing detail view.
+    send_key(&mut app, KeyCode::Char('R'));
+    let search_frame = app.capture_frame().plain_text();
+    assert!(search_frame.contains("Registry catalog"), "{search_frame}");
+    assert!(search_frame.contains("no code executed"), "{search_frame}");
+    type_text(&mut app, "kpi");
+    send_key(&mut app, KeyCode::Enter);
+
+    let detail = app.capture_frame().plain_text();
+    assert!(detail.contains("MetricCard"), "{detail}");
+    assert!(
+        detail.contains("Read-only offline registry entry"),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("acme_lipan_widgets::MetricCard"),
+        "{detail}"
+    );
+    assert!(detail.contains("Compatibility"), "{detail}");
+    assert!(detail.contains(">=0.62"), "{detail}");
+
+    // Scroll down to verify docs, properties, callbacks and example are rendered.
+    send_key(&mut app, KeyCode::End);
+    let bottom = app.capture_frame().plain_text();
+    assert!(
+        bottom.contains("MetricCard::new(\"Requests\", \"1,240/s\")")
+            || detail.contains("MetricCard::new(\"Requests\", \"1,240/s\")"),
+        "top:\n{detail}\nbottom:\n{bottom}"
+    );
+    assert!(
+        bottom.contains("on_select") || detail.contains("on_select"),
+        "top:\n{detail}\nbottom:\n{bottom}"
+    );
+
+    // Copy snippet copies feature comment, import and example without executing anything.
+    send_key(&mut app, KeyCode::Char('c'));
+    let payload = copied
+        .borrow()
+        .last()
+        .cloned()
+        .expect("copied registry snippet");
+    assert!(payload.contains("// Cargo feature: metrics"), "{payload}");
+    assert!(
+        payload.contains("use acme_lipan_widgets::MetricCard;"),
+        "{payload}"
+    );
+    assert!(
+        payload.contains("MetricCard::new(\"Requests\""),
+        "{payload}"
+    );
+
+    // Esc returns to Registry search, second Esc returns to Demo playground.
+    send_key(&mut app, KeyCode::Esc);
+    assert!(
+        app.capture_frame()
+            .plain_text()
+            .contains("Registry catalog")
+    );
+    send_key(&mut app, KeyCode::Esc);
+    assert!(app.capture_frame().plain_text().contains("Playground"));
+
+    // 2. Unified widget search (`f`) and docs reference (`/`) also find registry widgets.
+    send_key(&mut app, KeyCode::Char('f'));
+    type_text(&mut app, "MetricCard");
+    send_key(&mut app, KeyCode::Enter);
+    assert!(app.capture_frame().plain_text().contains("catalog only"));
+    send_key(&mut app, KeyCode::Esc);
+    send_key(&mut app, KeyCode::Esc);
+
+    send_key(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, "MetricCard");
+    send_key(&mut app, KeyCode::Enter);
+    assert!(
+        app.capture_frame()
+            .plain_text()
+            .contains("acme_lipan_widgets::MetricCard")
+    );
+
+    // 3. Narrow terminal stays readable.
+    app.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 48,
+        h: 20,
+    });
+    app.render();
+    let narrow = app.capture_frame().plain_text();
+    assert!(narrow.contains("MetricCard"), "{narrow}");
+}

@@ -1,7 +1,8 @@
 # Offline widget registry
 
-Use `--registry PATH` with `lipan widgets` and `lipan describe` to index
-third-party or internal team widgets alongside the built-in catalog.
+Use `--registry PATH` with `lipan widgets`, `lipan describe`, `lipan lsp`, and
+`lipan playground` to index third-party or internal team widgets alongside the
+built-in catalog.
 
 The registry is opt-in and strict data only. `lipan` reads only the JSON
 file(s) you pass explicitly. It never installs crates, fetches URLs, runs code,
@@ -24,7 +25,25 @@ lipan widgets --registry team-widgets.json --registry vendor-widgets.json
 # Inspect a registry widget's docs, features, compatibility and example
 lipan describe MetricCard --registry team-widgets.json
 lipan describe metric-card --registry team-widgets.json --json
+
+# Browse registry docs, examples and compatibility in the interactive playground (read-only)
+lipan playground --registry team-widgets.json
+
+# Serve completion, hover and go-to-definition for registry widgets inside rsx!
+lipan lsp --registry team-widgets.json
 ```
+
+In `lipan playground --registry PATH`, press `R` to open the searchable
+read-only registry catalog, or use `f` (Find widget) and `/` (Widget reference)
+to search built-in and registry widgets together. Selecting a registry widget
+opens a non-executing detail view with its import path, compatibility,
+documentation, properties, callbacks and example snippet (`c` copies the
+snippet). No third-party code is compiled or executed.
+
+In [`lipan lsp`](lsp.md#team-and-third-party-widgets), passing one or more
+`--registry PATH` arguments enables offline completion, hover and
+go-to-definition (jumping straight to the widget or member entry in the local
+JSON file) using the same validated catalog.
 
 Lookups ignore case and separators (`MetricCard`, `metric-card`, and
 `acme_lipan_widgets::MetricCard` resolve to the same entry). Built-in widgets

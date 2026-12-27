@@ -220,6 +220,7 @@ export default defineConfig({
         items: [
           { text: "Enum & Type Reference", link: "/enums" },
           { text: "Widget Discovery", link: "/design/developer-tools#look-up-widgets-without-a-terminal" },
+          { text: "Widget Registry", link: "/widget-registry" },
           { text: "Widget Defaults", link: "/widget-defaults" },
         ],
       },

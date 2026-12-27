@@ -20,16 +20,21 @@
   at compile time through the `widgets` symlink, which `cargo package` turns into
   files. [build.rs](build.rs) covers checkouts without symlinks. The guide splits topics at level-two headings. Keep matching
   synchronous so pressing Enter immediately after typing opens the right topic.
+  Optional `--registry PATH` catalogs in the playground ([registry_view](src/playground/registry_view.rs))
+  stay strictly data-only and non-executing.
 - `lipan widgets` and `lipan describe` ([widgets](src/widgets/mod.rs)) join
   [api.json](src/widgets/api.json) with those guides. Never edit that file by hand.
   Fix the Rust source or [the generator](../../scripts/generate-widget-api.py) and
   run it with `--write`. Keep the [JSON format](../../docs/design/developer-tools.md#json-format)
   compatible within its `version`.
 - `lipan lsp` ([server](src/lsp/mod.rs)) must work on unfinished code, offline and without
-  reading the project. Its [scanner](src/lsp/scan.rs) follows the entry rules in
-  [rsx_ast.rs](../tui-lipan-macro/src/rsx_ast.rs), and its [catalog](src/lsp/catalog.rs) the
-  constructor keys and element properties in [rsx_expand.rs](../tui-lipan-macro/src/rsx_expand.rs).
-  Update them together. Only protocol messages may go to stdout.
+  running Cargo or scanning directories. Its [scanner](src/lsp/scan.rs) follows the entry rules in
+  [rsx_ast.rs](../tui-lipan-macro/src/rsx_ast.rs), and its [catalog](src/lsp/catalog.rs) consumes
+  the `rsx` metadata generated into [api.json](src/widgets/api.json) from
+  [rsx_expand.rs](../tui-lipan-macro/src/rsx_expand.rs) and [ui_children.rs](../../src/core/ui_children.rs)
+  alongside any explicit `--registry PATH` catalogs. Keep [diagnostics](src/lsp/diagnostics.rs)
+  conservative and [definitions](src/lsp/definition.rs) free of bogus URIs. Only protocol messages
+  may go to stdout.
 
 Run `cargo test -p lipan-cli` for destination safety, playground interactions
 and the [starter](src/starter.rs) against the workspace framework.

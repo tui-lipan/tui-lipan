@@ -22,53 +22,64 @@ const MAX_LONG_TEXT: usize = 16 * 1024;
 const MAX_LIST_ITEMS: usize = 32;
 const MAX_MEMBERS: usize = 128;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SourceSpan {
+    pub(crate) start_line: u32,
+    pub(crate) start_char: u32,
+    pub(crate) end_line: u32,
+    pub(crate) end_char: u32,
+}
+
 #[derive(Default)]
-pub(super) struct LoadedRegistries {
-    pub(super) summaries: Vec<RegistrySummary>,
-    pub(super) widgets: Vec<RegistryWidget>,
+pub(crate) struct LoadedRegistries {
+    pub(crate) summaries: Vec<RegistrySummary>,
+    pub(crate) widgets: Vec<RegistryWidget>,
 }
 
-pub(super) struct RegistrySummary {
-    pub(super) path: String,
-    pub(super) name: Option<String>,
-    pub(super) description: Option<String>,
-    pub(super) widget_count: usize,
+pub(crate) struct RegistrySummary {
+    pub(crate) path: String,
+    pub(crate) name: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) widget_count: usize,
 }
 
-pub(super) struct RegistryWidget {
-    pub(super) name: String,
-    pub(super) category: String,
-    pub(super) description: String,
-    pub(super) import: String,
-    pub(super) crate_name: Option<String>,
-    pub(super) version: Option<String>,
-    pub(super) features: Vec<String>,
-    pub(super) tags: Vec<String>,
-    pub(super) compatibility: Option<Compatibility>,
-    pub(super) docs: Option<String>,
-    pub(super) docs_url: Option<String>,
-    pub(super) repository: Option<String>,
-    pub(super) properties: Vec<RegistryMember>,
-    pub(super) callbacks: Vec<RegistryMember>,
-    pub(super) example: Option<String>,
-    pub(super) registry_name: Option<String>,
-    pub(super) registry_path: String,
+pub(crate) struct RegistryWidget {
+    pub(crate) name: String,
+    pub(crate) category: String,
+    pub(crate) description: String,
+    pub(crate) import: String,
+    pub(crate) crate_name: Option<String>,
+    pub(crate) version: Option<String>,
+    pub(crate) features: Vec<String>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) compatibility: Option<Compatibility>,
+    pub(crate) docs: Option<String>,
+    pub(crate) docs_url: Option<String>,
+    pub(crate) repository: Option<String>,
+    pub(crate) properties: Vec<RegistryMember>,
+    pub(crate) callbacks: Vec<RegistryMember>,
+    pub(crate) example: Option<String>,
+    pub(crate) registry_name: Option<String>,
+    pub(crate) registry_path: String,
+    pub(crate) canonical_path: Option<PathBuf>,
+    pub(crate) name_span: Option<SourceSpan>,
 }
 
-pub(super) struct Compatibility {
-    pub(super) tui_lipan: Option<String>,
-    pub(super) rust: Option<String>,
-    pub(super) platforms: Vec<String>,
-    pub(super) notes: Option<String>,
+pub(crate) struct Compatibility {
+    pub(crate) tui_lipan: Option<String>,
+    pub(crate) rust: Option<String>,
+    pub(crate) platforms: Vec<String>,
+    pub(crate) notes: Option<String>,
 }
 
-pub(super) struct RegistryMember {
-    pub(super) name: String,
-    pub(super) kind: Option<String>,
-    pub(super) default: Option<String>,
-    pub(super) payload: Option<String>,
-    pub(super) description: Option<String>,
-    pub(super) features: Vec<String>,
+pub(crate) struct RegistryMember {
+    pub(crate) name: String,
+    pub(crate) kind: Option<String>,
+    pub(crate) default: Option<String>,
+    pub(crate) payload: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) features: Vec<String>,
+    pub(crate) name_span: Option<SourceSpan>,
 }
 
 impl RegistrySummary {
@@ -211,8 +222,9 @@ pub(super) fn load_all(
 
     for path in paths {
         let label = validate_path_label(path)?;
-        let raw = read_registry_file(path, &label)?;
-        let (summary, widgets) = parse_manifest(&raw, &label)?;
+        let (source_text, raw) = read_registry_file(path, &label)?;
+        let canonical = fs::canonicalize(path).ok();
+        let (summary, widgets) = parse_manifest(&raw, &source_text, canonical.as_deref(), &label)?;
         if loaded.widgets.len() + widgets.len() > MAX_REGISTRY_WIDGETS {
             return Err(invalid(format!(
                 "{label}: total registry widgets exceed maximum of {MAX_REGISTRY_WIDGETS}"
@@ -245,7 +257,7 @@ fn validate_path_label(path: &Path) -> Result<String, Failure> {
     Ok(label)
 }
 
-fn read_registry_file(path: &Path, label: &str) -> Result<Value, Failure> {
+fn read_registry_file(path: &Path, label: &str) -> Result<(String, Value), Failure> {
     let meta = fs::metadata(path)
         .map_err(|err| invalid(format!("{label}: cannot open registry file: {err}")))?;
     if meta.is_dir() {
@@ -268,11 +280,17 @@ fn read_registry_file(path: &Path, label: &str) -> Result<Value, Failure> {
             MAX_REGISTRY_BYTES / (1024 * 1024)
         )));
     }
-    serde_json::from_slice(&bytes).map_err(|err| invalid(format!("{label}: invalid JSON: {err}")))
+    let text = String::from_utf8(bytes)
+        .map_err(|err| invalid(format!("{label}: registry file is not valid UTF-8: {err}")))?;
+    let value = serde_json::from_str(&text)
+        .map_err(|err| invalid(format!("{label}: invalid JSON: {err}")))?;
+    Ok((text, value))
 }
 
 fn parse_manifest(
     value: &Value,
+    source_text: &str,
+    canonical_path: Option<&Path>,
     label: &str,
 ) -> Result<(RegistrySummary, Vec<RegistryWidget>), Failure> {
     let obj = value.as_object().ok_or_else(|| {
@@ -321,10 +339,19 @@ fn parse_manifest(
         )));
     }
 
+    let spans = index_widget_spans(source_text);
     let mut widgets = Vec::with_capacity(entries.len());
     for (idx, entry) in entries.iter().enumerate() {
         let ctx = format!("{label}: widgets[{idx}]");
-        widgets.push(parse_widget(entry, &ctx, registry_name.as_deref(), label)?);
+        let widget_spans = spans.get(idx);
+        widgets.push(parse_widget(
+            entry,
+            &ctx,
+            registry_name.as_deref(),
+            label,
+            canonical_path,
+            widget_spans,
+        )?);
     }
 
     let summary = RegistrySummary {
@@ -341,6 +368,8 @@ fn parse_widget(
     ctx: &str,
     registry_name: Option<&str>,
     registry_path: &str,
+    canonical_path: Option<&Path>,
+    spans: Option<&WidgetSpans>,
 ) -> Result<RegistryWidget, Failure> {
     const ALLOWED: &[&str] = &[
         "name",
@@ -402,8 +431,18 @@ fn parse_widget(
     let docs = optional_text(obj, "docs", ctx, TextMode::MultilineDocs, MAX_LONG_TEXT)?;
     let docs_url = optional_url(obj, "docs_url", ctx)?;
     let repository = optional_url(obj, "repository", ctx)?;
-    let properties = parse_members(obj.get("properties"), &format!("{ctx}.properties"), false)?;
-    let callbacks = parse_members(obj.get("callbacks"), &format!("{ctx}.callbacks"), true)?;
+    let properties = parse_members(
+        obj.get("properties"),
+        &format!("{ctx}.properties"),
+        false,
+        spans.map(|s| s.properties.as_slice()),
+    )?;
+    let callbacks = parse_members(
+        obj.get("callbacks"),
+        &format!("{ctx}.callbacks"),
+        true,
+        spans.map(|s| s.callbacks.as_slice()),
+    )?;
     let example = optional_text(obj, "example", ctx, TextMode::MultilineCode, MAX_LONG_TEXT)?;
 
     Ok(RegistryWidget {
@@ -424,6 +463,8 @@ fn parse_widget(
         example,
         registry_name: registry_name.map(str::to_owned),
         registry_path: registry_path.to_owned(),
+        canonical_path: canonical_path.map(Path::to_path_buf),
+        name_span: spans.and_then(|s| s.name),
     })
 }
 
@@ -455,6 +496,7 @@ fn parse_members(
     value: Option<&Value>,
     ctx: &str,
     allow_payload: bool,
+    member_spans: Option<&[Option<SourceSpan>]>,
 ) -> Result<Vec<RegistryMember>, Failure> {
     let Some(value) = value else {
         return Ok(Vec::new());
@@ -523,6 +565,7 @@ fn parse_members(
             payload,
             description,
             features,
+            name_span: member_spans.and_then(|s| s.get(idx).copied().flatten()),
         });
     }
     Ok(members)
@@ -797,4 +840,312 @@ fn conflict(message: String) -> Failure {
         message,
         suggestions: Vec::new(),
     }
+}
+
+#[derive(Default)]
+struct WidgetSpans {
+    name: Option<SourceSpan>,
+    properties: Vec<Option<SourceSpan>>,
+    callbacks: Vec<Option<SourceSpan>>,
+}
+
+/// Locate the UTF-16 LSP spans of each widget's `"name"` and member `"name"`
+/// values inside an already-validated JSON manifest.
+fn index_widget_spans(source: &str) -> Vec<WidgetSpans> {
+    let mut scanner = JsonSpanScanner::new(source);
+    scanner.read_manifest()
+}
+
+struct JsonSpanScanner<'a> {
+    text: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonSpanScanner<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            bytes: text.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn consume(&mut self, expected: u8) -> bool {
+        if self.peek() == Some(expected) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Read a JSON string literal, returning `(decoded_content_range, full_slice_start..end)`.
+    fn read_string(&mut self) -> Option<(usize, usize)> {
+        self.skip_ws();
+        if self.bytes.get(self.pos) != Some(&b'"') {
+            return None;
+        }
+        let start = self.pos;
+        self.pos += 1;
+        while self.pos < self.bytes.len() {
+            match self.bytes[self.pos] {
+                b'\\' => self.pos = (self.pos + 2).min(self.bytes.len()),
+                b'"' => {
+                    self.pos += 1;
+                    return Some((start, self.pos));
+                }
+                _ => self.pos += 1,
+            }
+        }
+        None
+    }
+
+    fn decode_string(&self, range: (usize, usize)) -> Option<String> {
+        serde_json::from_str(&self.text[range.0..range.1]).ok()
+    }
+
+    fn skip_value(&mut self) {
+        let Some(ch) = self.peek() else {
+            return;
+        };
+        match ch {
+            b'"' => {
+                let _ = self.read_string();
+            }
+            b'{' => {
+                self.pos += 1;
+                if self.consume(b'}') {
+                    return;
+                }
+                loop {
+                    if self.read_string().is_none() || !self.consume(b':') {
+                        return;
+                    }
+                    self.skip_value();
+                    if self.consume(b',') {
+                        continue;
+                    }
+                    let _ = self.consume(b'}');
+                    return;
+                }
+            }
+            b'[' => {
+                self.pos += 1;
+                if self.consume(b']') {
+                    return;
+                }
+                loop {
+                    self.skip_value();
+                    if self.consume(b',') {
+                        continue;
+                    }
+                    let _ = self.consume(b']');
+                    return;
+                }
+            }
+            _ => {
+                while self.pos < self.bytes.len()
+                    && !matches!(
+                        self.bytes[self.pos],
+                        b',' | b']' | b'}' | b' ' | b'\t' | b'\r' | b'\n'
+                    )
+                {
+                    self.pos += 1;
+                }
+            }
+        }
+    }
+
+    fn read_manifest(&mut self) -> Vec<WidgetSpans> {
+        if !self.consume(b'{') {
+            return Vec::new();
+        }
+        if self.consume(b'}') {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        while let Some(key_range) = self.read_string() {
+            let key = self.decode_string(key_range);
+            if !self.consume(b':') {
+                break;
+            }
+            if key.as_deref() == Some("widgets") {
+                out = self.read_widgets_array();
+            } else {
+                self.skip_value();
+            }
+            if !self.consume(b',') {
+                let _ = self.consume(b'}');
+                break;
+            }
+        }
+        out
+    }
+
+    fn read_widgets_array(&mut self) -> Vec<WidgetSpans> {
+        if !self.consume(b'[') {
+            self.skip_value();
+            return Vec::new();
+        }
+        if self.consume(b']') {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        loop {
+            out.push(self.read_widget_object());
+            if !self.consume(b',') {
+                let _ = self.consume(b']');
+                break;
+            }
+        }
+        out
+    }
+
+    fn read_widget_object(&mut self) -> WidgetSpans {
+        let mut spans = WidgetSpans::default();
+        if !self.consume(b'{') {
+            self.skip_value();
+            return spans;
+        }
+        let obj_start = self.pos.saturating_sub(1);
+        if self.consume(b'}') {
+            spans.name = Some(byte_span_to_lsp(self.text, obj_start, self.pos));
+            return spans;
+        }
+        while let Some(key_range) = self.read_string() {
+            let key = self.decode_string(key_range);
+            if !self.consume(b':') {
+                break;
+            }
+            match key.as_deref() {
+                Some("name") => {
+                    if let Some((start, end)) = self.read_string() {
+                        // Point inside the quotes for clean editor highlighting.
+                        let inner_start = (start + 1).min(end);
+                        let inner_end = end.saturating_sub(1).max(inner_start);
+                        spans.name = Some(byte_span_to_lsp(self.text, inner_start, inner_end));
+                    } else {
+                        self.skip_value();
+                    }
+                }
+                Some("properties") => spans.properties = self.read_members_array(),
+                Some("callbacks") => spans.callbacks = self.read_members_array(),
+                _ => self.skip_value(),
+            }
+            if !self.consume(b',') {
+                let _ = self.consume(b'}');
+                break;
+            }
+        }
+        if spans.name.is_none() {
+            spans.name = Some(byte_span_to_lsp(self.text, obj_start, obj_start + 1));
+        }
+        spans
+    }
+
+    fn read_members_array(&mut self) -> Vec<Option<SourceSpan>> {
+        if !self.consume(b'[') {
+            self.skip_value();
+            return Vec::new();
+        }
+        if self.consume(b']') {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        loop {
+            out.push(self.read_member_object());
+            if !self.consume(b',') {
+                let _ = self.consume(b']');
+                break;
+            }
+        }
+        out
+    }
+
+    fn read_member_object(&mut self) -> Option<SourceSpan> {
+        if !self.consume(b'{') {
+            self.skip_value();
+            return None;
+        }
+        let obj_start = self.pos.saturating_sub(1);
+        if self.consume(b'}') {
+            return Some(byte_span_to_lsp(self.text, obj_start, self.pos));
+        }
+        let mut name_span = None;
+        while let Some(key_range) = self.read_string() {
+            let key = self.decode_string(key_range);
+            if !self.consume(b':') {
+                break;
+            }
+            if key.as_deref() == Some("name") {
+                if let Some((start, end)) = self.read_string() {
+                    let inner_start = (start + 1).min(end);
+                    let inner_end = end.saturating_sub(1).max(inner_start);
+                    name_span = Some(byte_span_to_lsp(self.text, inner_start, inner_end));
+                } else {
+                    self.skip_value();
+                }
+            } else {
+                self.skip_value();
+            }
+            if !self.consume(b',') {
+                let _ = self.consume(b'}');
+                break;
+            }
+        }
+        name_span.or_else(|| Some(byte_span_to_lsp(self.text, obj_start, obj_start + 1)))
+    }
+}
+
+fn byte_span_to_lsp(text: &str, start: usize, end: usize) -> SourceSpan {
+    let (start_line, start_char) = byte_offset_to_utf16(text, start);
+    let (end_line, end_char) = byte_offset_to_utf16(text, end);
+    SourceSpan {
+        start_line,
+        start_char,
+        end_line,
+        end_char,
+    }
+}
+
+fn byte_offset_to_utf16(text: &str, offset: usize) -> (u32, u32) {
+    let offset = offset.min(text.len());
+    let mut line: u32 = 0;
+    let mut line_start = 0;
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < offset {
+        if bytes[i] == b'\r' {
+            line += 1;
+            i += if bytes.get(i + 1) == Some(&b'\n') {
+                2
+            } else {
+                1
+            };
+            line_start = i;
+        } else if bytes[i] == b'\n' {
+            line += 1;
+            i += 1;
+            line_start = i;
+        } else {
+            i += 1;
+        }
+    }
+    let character: u32 = text[line_start..offset]
+        .chars()
+        .map(|c| c.len_utf16() as u32)
+        .sum();
+    (line, character)
 }

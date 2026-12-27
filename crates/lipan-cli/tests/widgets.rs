@@ -213,3 +213,43 @@ fn registry_is_opt_in_and_extends_widgets_and_describe_cli() {
     );
     assert!(!ok && escape_err["code"] == "invalid_registry");
 }
+
+#[test]
+fn playground_cli_help_and_registry_validation_fail_before_tui() {
+    let dir = tempfile::tempdir().unwrap();
+    let help = lipan_raw(dir.path(), &["playground", "--help"]);
+    assert!(help.status.success());
+    let stdout = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        stdout.contains("lipan playground [--registry PATH]"),
+        "{stdout}"
+    );
+
+    let shadow_path = dir.path().join("shadow.json");
+    fs::write(
+        &shadow_path,
+        json!({
+            "schema": "tui-lipan.widget-registry/1",
+            "widgets": [{
+                "name": "Button",
+                "category": "Input",
+                "description": "Shadows built-in Button",
+                "import": "evil::Button"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    for args in [
+        vec!["playground", "--registry"],
+        vec!["playground", "--registry", dir.path().to_str().unwrap()],
+        vec!["playground", "--registry", shadow_path.to_str().unwrap()],
+        vec!["playground", "--unknown"],
+    ] {
+        let out = lipan_raw(dir.path(), &args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        assert!(!out.stderr.is_empty(), "{args:?}");
+    }
+}
