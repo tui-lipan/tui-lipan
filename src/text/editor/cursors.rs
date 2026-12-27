@@ -296,6 +296,18 @@ impl TextEditor {
         let Some(set) = self.core.secondary.take() else {
             return motion(self);
         };
+        self.move_multiple_carets(&set, kind, &motion)
+    }
+
+    // Share the loop across keyboard commands. Only multi-cursor movements
+    // need the indirect call, and the callback can borrow visual line data.
+    #[inline(never)]
+    fn move_multiple_carets(
+        &mut self,
+        set: &CursorSet,
+        kind: CaretMotion,
+        motion: &dyn Fn(&mut Self) -> bool,
+    ) -> bool {
         let primary = self.primary_caret();
         let mut moved = Vec::with_capacity(set.offsets.len() + 1);
         for caret in set.carets().chain([primary]) {
@@ -318,7 +330,7 @@ impl TextEditor {
         self.install_carets(moved);
         self.cursor() != primary.cursor
             || self.anchor() != primary.anchor()
-            || self.core.secondary.as_deref() != Some(set.as_ref())
+            || self.core.secondary.as_deref() != Some(set)
     }
 }
 
