@@ -1,7 +1,14 @@
 {
   "name": "@tui-lipan/web",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "React and Solid components for tui-lipan WebAssembly terminals",
+  "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tui-lipan/tui-lipan.git",
+    "directory": "examples/web"
+  },
+  "publishConfig": { "access": "public" },
   "type": "module",
   "files": [
     "adapters/*.js",
@@ -9,8 +16,8 @@
     "shared/sgr_mouse.js"
   ],
   "exports": {
-    "./react": "./adapters/react.js",
-    "./solid": "./adapters/solid.js"
+    "./react": { "types": "./adapters/react.d.ts", "default": "./adapters/react.js" },
+    "./solid": { "types": "./adapters/solid.d.ts", "default": "./adapters/solid.js" }
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
@@ -39,6 +46,7 @@
     "typescript": "^6"
   },
   "scripts": {
+    "test:package": "node adapters/test-package.mjs",
     "test": "tsc --noEmit --strict --module nodenext --target esnext adapters/fixture.ts && node adapters/check.mjs"
   }
 }

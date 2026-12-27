@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 // Bundle the two real consumers and serve the example WASM inside Chromium.
 // No server process, open ports, external requests or shared browser state.
 const bundle = await build({
-  entryPoints: ["adapters/fixture.ts"],
+  entryPoints: [process.argv[2] ?? "adapters/fixture.ts"],
   bundle: true,
   format: "esm",
   write: false,
