@@ -250,6 +250,10 @@ name = "managed_terminal"
 required-features = ["terminal"]
 
 [[example]]
+name = "ssh_resume"
+required-features = ["terminal"]
+
+[[example]]
 name = "terminal_filetree_devtools"
 required-features = ["terminal"]
 

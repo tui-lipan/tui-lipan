@@ -76,11 +76,54 @@ the process abruptly, so keep durable data outside per-connection UI state.
 
 ## Reconnect over SSH
 
-Use [`resume-ssh-host`](https://github.com/tui-lipan/tui-lipan/blob/main/scripts/resume-ssh-host) with a personal Unix shell
-account and tmux on the **remote** machine. The app keeps its own PTY, so a
-network drop leaves its state, focus and background work in the same process.
-OpenSSH still handles each login. This launcher assumes you already have shell
-access. Keep the restricted `ForceCommand` account above separate.
+Use a personal Unix shell account on the remote machine. OpenSSH handles
+each login. Both launchers below keep your app running in its own PTY
+through a network drop. Keep the restricted `ForceCommand` account above
+separate. Anyone with access to your account can take over your sessions.
+
+### With the Terminal widget
+
+[`ssh_resume`](../examples/ssh_resume/main.rs) needs only the two binaries
+on the remote host. Build and install them there.
+
+```bash
+cargo build --release --no-default-features --features terminal --example ssh_host --example ssh_resume
+mkdir -p "$HOME/bin"
+install -m 755 target/release/examples/ssh_host target/release/examples/ssh_resume "$HOME/bin/"
+```
+
+Connect from your local terminal. Keep the single quotes so the remote shell
+expands `$HOME`.
+
+```bash
+ssh -t user@example.org 'bin/ssh_resume counter "$HOME/bin/ssh_host"'
+```
+
+Press **Enter** a few times. Press **Ctrl+G** to detach, then run the same
+command in a different window. Your count survives. Resizing the window
+resizes the app. A new connection takes over from the previous one.
+Press **q** in the counter to end the session and remove its socket.
+
+- Replace the counter executable with the absolute path to a trusted
+  full-screen text app that takes no arguments. The name selects the running
+  app until it exits. Use up to 32 ASCII letters, digits, underscores or hyphens.
+- A background process owns the PTY and a `TerminalScreen`. It keeps reading
+  output and answering terminal queries while detached. Each login gets
+  a fresh `Terminal` widget with the current screen. **Ctrl+G** is reserved
+  for detach. Clipboard requests and scrollback stay disabled.
+- The process listens on a local Unix socket at `~/.lipan-sessions/NAME`.
+  The directory must be private and owned by the account. Use a short path
+  that fits in a Unix socket address. The host must allow processes to survive
+  logout. Save durable data separately to survive restarts.
+
+For a local check, run the build above without `--release`, then run
+`python3 scripts/smoke-ssh-host.py --native target/debug/examples/ssh_resume`.
+It exercises private PTYs without an SSH server.
+
+### With tmux
+
+[`resume-ssh-host`](https://github.com/tui-lipan/tui-lipan/blob/main/scripts/resume-ssh-host)
+uses tmux on the remote machine.
 
 From the checkout on the remote machine, install the launcher and the counter
 in your home directory.
