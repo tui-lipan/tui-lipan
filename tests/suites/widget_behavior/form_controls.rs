@@ -204,6 +204,100 @@ fn submit_names_and_focuses_invalid_input_without_unmasking_or_moving_controls()
     );
 }
 
+#[test]
+fn keyboard_form_focus_and_validation_agree_across_hosts() {
+    // A native window may announce the old control if a focus request is
+    // committed one presentation later than the validation error.
+    use tui_lipan::host::HostSize;
+    let app = || App::new().focus_policy(FocusPolicy::Auto);
+    let mut session = AutomationSession::with_app(
+        app(),
+        Editor,
+        (),
+        AutomationOptions::default().viewport(36, 18),
+    )
+    .unwrap();
+    let mut profile = HostProfile::new(
+        36,
+        18,
+        PixelSize {
+            width: 10,
+            height: 20,
+        },
+    );
+    profile.clock = tui_lipan::ClockMode::Controlled;
+    let mut window = HostedApp::new(app(), Editor, (), profile, ()).unwrap();
+    let compare = |window: &mut HostedApp<Editor>, session: &AutomationSession<Editor>, role| {
+        while window.advance().unwrap() == Wait::Now {
+            if let Some(frame) = window.frame().unwrap() {
+                let generation = frame.generation;
+                window.presented(generation, PresentOutcome::Presented);
+            }
+        }
+        let actual = window.semantics();
+        let expected = &session.snapshot().semantics;
+        assert_eq!(actual.viewport, expected.viewport);
+        // IDs and generation counters belong to each host. Compare the
+        // controls as a screen reader encounters them, in traversal order.
+        let controls = |tree: &SemanticTree| {
+            tree.nodes()
+                .filter(|n| {
+                    matches!(
+                        n.role,
+                        SemanticRole::SpinButton | SemanticRole::TextBox | SemanticRole::Button
+                    )
+                })
+                .map(|n| {
+                    (
+                        n.role,
+                        n.name.clone(),
+                        n.description.clone(),
+                        n.value.clone(),
+                        n.range,
+                        n.focused,
+                        n.enabled,
+                        n.invalid,
+                        n.actions.clone(),
+                        n.clipped_bounds,
+                        n.text.as_ref().map(|text| text.masked),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(controls(&actual), controls(expected));
+        assert_eq!(
+            actual
+                .nodes()
+                .filter(|n| n.focused)
+                .map(|n| n.role)
+                .collect::<Vec<_>>(),
+            [role]
+        );
+        actual
+    };
+    compare(&mut window, &session, SemanticRole::SpinButton);
+    for (code, role) in [
+        (KeyCode::Up, SemanticRole::SpinButton),
+        (KeyCode::Tab, SemanticRole::TextBox),
+        (KeyCode::Tab, SemanticRole::Button),
+    ] {
+        let event = KeyEvent::new(code, KeyMods::NONE);
+        session.execute(AutomationStep::key(event)).unwrap();
+        window.dispatch(HostEvent::Key(event));
+        compare(&mut window, &session, role);
+    }
+    session.execute(AutomationStep::resize(24, 18)).unwrap();
+    window.dispatch(HostEvent::Resize(HostSize::new(24, 18)));
+    compare(&mut window, &session, SemanticRole::Button);
+    let enter = KeyEvent::new(KeyCode::Enter, KeyMods::NONE);
+    session.execute(AutomationStep::key(enter)).unwrap();
+    window.dispatch(HostEvent::Key(enter));
+    let tree = compare(&mut window, &session, SemanticRole::TextBox);
+    let pin = tree.nodes().find(|node| node.focused).unwrap();
+    assert!(pin.invalid && pin.text.as_ref().unwrap().masked);
+    assert_eq!(pin.description.as_deref(), Some("Too short"));
+}
+
 fn date(month: u32, day: u32) -> DateEvent {
     DateEvent::new(2024, month, day).unwrap()
 }
