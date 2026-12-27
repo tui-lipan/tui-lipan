@@ -728,122 +728,7 @@ pub(crate) fn gather_hit_actions(
 
     let draggable_tab_bar_action = match &node.kind {
         NodeKind::DraggableTabBar(node_tabs) => {
-            let len = node_tabs.tabs.len();
-            if len == 0 || node_tabs.disabled {
-                None
-            } else {
-                let has_handlers = node_tabs.on_select.is_some()
-                    || node_tabs.on_action.is_some()
-                    || node_tabs.on_close.is_some()
-                    || (node_tabs.draggable
-                        && (node_tabs.on_reorder.is_some()
-                            || node_tabs.on_transfer.is_some()
-                            || node_tabs.on_drag_start.is_some()))
-                    || node_tabs.show_overflow_controls;
-                if !has_handlers {
-                    None
-                } else {
-                    let selected = node_tabs.selected.map(|s| s.min(len.saturating_sub(1)));
-                    let inner = node.rect.inner(node_tabs.border, node_tabs.padding);
-                    if !inner.contains(x_i16, y_i16) || y_i16 != inner.y {
-                        None
-                    } else {
-                        let col = (x_i16 as i32).saturating_sub(inner.x as i32) as usize;
-                        crate::widgets::DraggableTabBar::hit_target_at_view_col(
-                            &node_tabs.tabs,
-                            &node_tabs.display_options(),
-                            &node_tabs.viewport_options(inner.w as usize),
-                            col,
-                        )
-                        .filter(|target| match target {
-                            crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(hit) => {
-                                let tab = &node_tabs.tabs[hit.index];
-                                crate::widgets::draggable_tab_bar::is_selectable_tab(tab)
-                                    || (!tab.disabled
-                                        && tab.kind == crate::widgets::DraggableTabKind::Action)
-                            }
-                            _ => true,
-                        })
-                        .map(|target| match target {
-                            crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Overflow(
-                                crate::widgets::draggable_tab_bar::OverflowControlSide::Left,
-                            ) => DraggableTabBarAction {
-                                node_id: node.id,
-                                overflow_scroll_step: -1,
-                                tab_index: selected.unwrap_or(0),
-                                action_hit: false,
-                                close_hit: false,
-                                selected,
-                                bar_id: node_tabs.bar_id.clone(),
-                                drag_group: node_tabs.drag_group.clone(),
-                                draggable: false,
-                                reorder_mode: node_tabs.reorder_mode,
-                                drag_threshold: node_tabs.drag_threshold,
-                                on_select: node_tabs.on_select.clone(),
-                                on_action: node_tabs.on_action.clone(),
-                                on_close: node_tabs.on_close.clone(),
-                                on_transfer: node_tabs.on_transfer.clone(),
-                                on_drag_start: node_tabs.on_drag_start.clone(),
-                                on_drag_end: node_tabs.on_drag_end.clone(),
-                            },
-                            crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Overflow(
-                                crate::widgets::draggable_tab_bar::OverflowControlSide::Right,
-                            ) => DraggableTabBarAction {
-                                node_id: node.id,
-                                overflow_scroll_step: 1,
-                                tab_index: selected.unwrap_or(0),
-                                action_hit: false,
-                                close_hit: false,
-                                selected,
-                                bar_id: node_tabs.bar_id.clone(),
-                                drag_group: node_tabs.drag_group.clone(),
-                                draggable: false,
-                                reorder_mode: node_tabs.reorder_mode,
-                                drag_threshold: node_tabs.drag_threshold,
-                                on_select: node_tabs.on_select.clone(),
-                                on_action: node_tabs.on_action.clone(),
-                                on_close: node_tabs.on_close.clone(),
-                                on_transfer: node_tabs.on_transfer.clone(),
-                                on_drag_start: node_tabs.on_drag_start.clone(),
-                                on_drag_end: node_tabs.on_drag_end.clone(),
-                            },
-                            crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(hit) => {
-                                let tab = node_tabs.tabs.get(hit.index);
-                                let action_hit = tab.is_some_and(|tab| {
-                                    tab.kind == crate::widgets::DraggableTabKind::Action
-                                });
-                                // A fixed selectable tab still selects, but it must not arm a drag.
-                                let draggable = node_tabs.draggable
-                                    && tab.is_some_and(
-                                        crate::widgets::draggable_tab_bar::is_reorderable_tab,
-                                    );
-                                DraggableTabBarAction {
-                                    node_id: node.id,
-                                    overflow_scroll_step: 0,
-                                    tab_index: hit.index,
-                                    action_hit,
-                                    close_hit: matches!(
-                                        hit.part,
-                                        crate::widgets::DraggableTabHitPart::Close
-                                    ),
-                                    selected,
-                                    bar_id: node_tabs.bar_id.clone(),
-                                    drag_group: node_tabs.drag_group.clone(),
-                                    draggable,
-                                    reorder_mode: node_tabs.reorder_mode,
-                                    drag_threshold: node_tabs.drag_threshold,
-                                    on_select: node_tabs.on_select.clone(),
-                                    on_action: node_tabs.on_action.clone(),
-                                    on_close: node_tabs.on_close.clone(),
-                                    on_transfer: node_tabs.on_transfer.clone(),
-                                    on_drag_start: node_tabs.on_drag_start.clone(),
-                                    on_drag_end: node_tabs.on_drag_end.clone(),
-                                }
-                            }
-                        })
-                    }
-                }
-            }
+            (node_tabs.dispatch.gather_action)(node, node_tabs, x_i16, y_i16)
         }
         _ => None,
     };
@@ -976,6 +861,123 @@ pub(crate) fn gather_border_tabs_change(node: &Node, x: i16, y: i16) -> Option<T
         cb: on_tab_change.clone()?,
         next: border_tab_at(node, x, y)?,
         selected: Some(active_tab.min(tab_titles.len().saturating_sub(1))),
+    })
+}
+
+pub(crate) fn gather_draggable_tab_bar_action(
+    node: &Node,
+    node_tabs: &crate::widgets::internal::DraggableTabBarNode,
+    x_i16: i16,
+    y_i16: i16,
+) -> Option<DraggableTabBarAction> {
+    let len = node_tabs.tabs.len();
+    if len == 0 || node_tabs.disabled {
+        return None;
+    }
+    let has_handlers = node_tabs.on_select.is_some()
+        || node_tabs.on_action.is_some()
+        || node_tabs.on_close.is_some()
+        || (node_tabs.draggable
+            && (node_tabs.on_reorder.is_some()
+                || node_tabs.on_transfer.is_some()
+                || node_tabs.on_drag_start.is_some()))
+        || node_tabs.show_overflow_controls;
+    if !has_handlers {
+        return None;
+    }
+    let selected = node_tabs.selected.map(|s| s.min(len.saturating_sub(1)));
+    let inner = node.rect.inner(node_tabs.border, node_tabs.padding);
+    if !inner.contains(x_i16, y_i16) || y_i16 != inner.y {
+        return None;
+    }
+    let col = (x_i16 as i32).saturating_sub(inner.x as i32) as usize;
+    crate::widgets::DraggableTabBar::hit_target_at_view_col(
+        &node_tabs.tabs,
+        &node_tabs.display_options(),
+        &node_tabs.viewport_options(inner.w as usize),
+        col,
+    )
+    .filter(|target| match target {
+        crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(hit) => {
+            let tab = &node_tabs.tabs[hit.index];
+            crate::widgets::draggable_tab_bar::is_selectable_tab(tab)
+                || (!tab.disabled && tab.kind == crate::widgets::DraggableTabKind::Action)
+        }
+        _ => true,
+    })
+    .map(|target| match target {
+        crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Overflow(
+            crate::widgets::draggable_tab_bar::OverflowControlSide::Left,
+        ) => DraggableTabBarAction {
+            dispatch: node_tabs.dispatch,
+            node_id: node.id,
+            overflow_scroll_step: -1,
+            tab_index: selected.unwrap_or(0),
+            action_hit: false,
+            close_hit: false,
+            selected,
+            bar_id: node_tabs.bar_id.clone(),
+            drag_group: node_tabs.drag_group.clone(),
+            draggable: false,
+            reorder_mode: node_tabs.reorder_mode,
+            drag_threshold: node_tabs.drag_threshold,
+            on_select: node_tabs.on_select.clone(),
+            on_action: node_tabs.on_action.clone(),
+            on_close: node_tabs.on_close.clone(),
+            on_transfer: node_tabs.on_transfer.clone(),
+            on_drag_start: node_tabs.on_drag_start.clone(),
+            on_drag_end: node_tabs.on_drag_end.clone(),
+        },
+        crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Overflow(
+            crate::widgets::draggable_tab_bar::OverflowControlSide::Right,
+        ) => DraggableTabBarAction {
+            dispatch: node_tabs.dispatch,
+            node_id: node.id,
+            overflow_scroll_step: 1,
+            tab_index: selected.unwrap_or(0),
+            action_hit: false,
+            close_hit: false,
+            selected,
+            bar_id: node_tabs.bar_id.clone(),
+            drag_group: node_tabs.drag_group.clone(),
+            draggable: false,
+            reorder_mode: node_tabs.reorder_mode,
+            drag_threshold: node_tabs.drag_threshold,
+            on_select: node_tabs.on_select.clone(),
+            on_action: node_tabs.on_action.clone(),
+            on_close: node_tabs.on_close.clone(),
+            on_transfer: node_tabs.on_transfer.clone(),
+            on_drag_start: node_tabs.on_drag_start.clone(),
+            on_drag_end: node_tabs.on_drag_end.clone(),
+        },
+        crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(hit) => {
+            let tab = node_tabs.tabs.get(hit.index);
+            let action_hit =
+                tab.is_some_and(|tab| tab.kind == crate::widgets::DraggableTabKind::Action);
+            // A fixed selectable tab still selects, but it must not arm a drag.
+            let draggable = node_tabs.draggable
+                && tab.is_some_and(crate::widgets::draggable_tab_bar::is_reorderable_tab);
+            DraggableTabBarAction {
+                dispatch: node_tabs.dispatch,
+                node_id: node.id,
+                overflow_scroll_step: 0,
+                tab_index: hit.index,
+                action_hit,
+                close_hit: matches!(hit.part, crate::widgets::DraggableTabHitPart::Close),
+                selected,
+                bar_id: node_tabs.bar_id.clone(),
+                drag_group: node_tabs.drag_group.clone(),
+                draggable,
+                reorder_mode: node_tabs.reorder_mode,
+                drag_threshold: node_tabs.drag_threshold,
+                on_select: node_tabs.on_select.clone(),
+                on_action: node_tabs.on_action.clone(),
+                on_close: node_tabs.on_close.clone(),
+                on_transfer: node_tabs.on_transfer.clone(),
+                on_drag_start: node_tabs.on_drag_start.clone(),
+                on_drag_end: node_tabs.on_drag_end.clone(),
+            }
+        }
     })
 }
 

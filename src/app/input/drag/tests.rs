@@ -22,6 +22,7 @@ use super::{
 fn on_drop_transfer_carries_destination_selection_callback() {
     let on_change = crate::callback::Callback::new(|_: crate::widgets::TabsEvent| {});
     let event = finish_draggable_tab_bar_drag(DraggableTabBarDrag {
+        dispatch: crate::widgets::draggable_tab_bar::draggable_tab_bar_dispatch(),
         source_id: NodeId::INVALID,
         source_bar_id: Some(Arc::from("left")),
         source_index: 1,

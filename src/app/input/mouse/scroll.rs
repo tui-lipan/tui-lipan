@@ -236,7 +236,10 @@ pub(crate) fn scroll_wheel_n(
             #[cfg(feature = "terminal")]
             ScrollableTag::Terminal => handlers::terminal::handle_scroll(tree, id, action),
             ScrollableTag::DraggableTabBar => {
-                handlers::tabs::handle_tab_bar_scroll(tree, id, action)
+                let NodeKind::DraggableTabBar(bar) = &tree.node(id).kind else {
+                    unreachable!()
+                };
+                (bar.dispatch.handle_scroll)(tree, id, action)
             }
             ScrollableTag::DocumentView => handlers::document_view::handle_scroll(tree, id, action),
             ScrollableTag::PanView if wheel.lines => {
@@ -338,7 +341,12 @@ fn node_can_scroll(
         ScrollableTag::HexArea => handlers::hex_area::can_scroll(tree, id, action),
         #[cfg(feature = "terminal")]
         ScrollableTag::Terminal => handlers::terminal::can_scroll(tree, id, action),
-        ScrollableTag::DraggableTabBar => handlers::tabs::can_scroll_tab_bar(tree, id, action),
+        ScrollableTag::DraggableTabBar => {
+            let NodeKind::DraggableTabBar(bar) = &tree.node(id).kind else {
+                unreachable!()
+            };
+            (bar.dispatch.can_scroll)(tree, id, action)
+        }
         ScrollableTag::DocumentView => handlers::document_view::can_scroll(tree, id, action),
         ScrollableTag::PanView if wheel_lines => {
             handlers::pan_view::can_scroll_by(tree, id, action, (1, 1))

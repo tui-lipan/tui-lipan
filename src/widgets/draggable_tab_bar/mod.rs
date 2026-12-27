@@ -2,14 +2,16 @@
 
 mod layout;
 mod node;
+pub(crate) use node::DraggableTabBarDispatch;
 pub(crate) use node::TabLabelClocks;
+#[cfg(test)]
+pub(crate) use node::draggable_tab_bar_dispatch;
 
 use super::{LabelPresentation, Marquee, MarqueeTrigger};
 mod reconcile;
 
 pub use layout::measure_draggable_tab_bar;
 pub use node::DraggableTabBarNode;
-pub use reconcile::reconcile_draggable_tab_bar;
 
 use super::item_ids::ItemIds;
 use super::tabs::{TabIdEvent, TabSelection, with_identity};
@@ -717,6 +719,7 @@ pub(crate) enum DraggableTabHitTarget {
 /// A draggable tab bar suitable for editor-like UIs.
 #[derive(Clone)]
 pub struct DraggableTabBar {
+    pub(crate) dispatch: &'static node::DraggableTabBarDispatch,
     pub(crate) tabs: Arc<[DraggableTab]>,
     pub(crate) selected: Option<usize>,
     on_action_id: Option<Callback<TabIdEvent>>,
@@ -792,6 +795,7 @@ pub struct DraggableTabBar {
 impl Default for DraggableTabBar {
     fn default() -> Self {
         Self {
+            dispatch: &node::DRAGGABLE_TAB_BAR_DISPATCH,
             tabs: Arc::default(),
             selected: Some(0),
             on_action_id: None,

@@ -248,7 +248,7 @@ impl<C: Component> AppRunner<C> {
         if !drag.started {
             return false;
         }
-        let handled = drag::cancel_draggable_tab_bar_drag(&mut self.core.tree, drag);
+        let handled = (drag.dispatch.cancel_drag)(&mut self.core.tree, drag);
         self.clear_dnd_snapshot_cache();
         self.drag.clear();
         handled
@@ -921,102 +921,6 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    fn maybe_scroll_draggable_tab_bar_drag_edge(
-        &mut self,
-        x: u16,
-        y: u16,
-        drag_state: &crate::app::input::drag::DraggableTabBarDrag,
-    ) -> bool {
-        if !drag_state.started && x.abs_diff(drag_state.start_x) < drag_state.threshold {
-            return false;
-        }
-
-        let target_id = self
-            .core
-            .tree
-            .hit_test(x as i16, y as i16)
-            .filter(|id| self.core.tree.is_valid(*id))
-            .and_then(|id| match &self.core.tree.node(id).kind {
-                NodeKind::DraggableTabBar(_) => Some(id),
-                _ => None,
-            })
-            .unwrap_or(drag_state.id);
-
-        if !self.core.tree.is_valid(target_id) {
-            return false;
-        }
-
-        let next_offset = {
-            let target_node = self.core.tree.node(target_id);
-            let NodeKind::DraggableTabBar(target_bar) = &target_node.kind else {
-                return false;
-            };
-
-            if target_bar.tabs.is_empty() {
-                return false;
-            }
-
-            let target_inner = target_node
-                .rect
-                .inner(target_bar.border, target_bar.padding);
-            if target_inner.w == 0 || target_inner.h == 0 {
-                return false;
-            }
-            let y_dist = ((y as i16) - target_inner.y).unsigned_abs();
-            let y_tolerance = target_inner.h.max(1) + 2;
-            if y_dist >= y_tolerance {
-                return false;
-            }
-
-            let max_col = target_inner.w.saturating_sub(1) as usize;
-            let rel = (x as i32).saturating_sub(target_inner.x as i32);
-            let view_col = rel.clamp(0, max_col as i32) as usize;
-
-            let drag_disp_opts = target_bar.display_options();
-            let drag_vp_opts = target_bar.viewport_options(target_inner.w as usize);
-            let layout = crate::widgets::DraggableTabBar::viewport_layout(
-                &target_bar.tabs,
-                &drag_disp_opts,
-                &drag_vp_opts,
-            );
-
-            let edge_margin = 2usize.min(max_col);
-            let step_right = if view_col <= edge_margin && layout.hidden_left > 0 {
-                Some(false)
-            } else if view_col >= max_col.saturating_sub(edge_margin) && layout.hidden_right > 0 {
-                Some(true)
-            } else {
-                None
-            };
-
-            let Some(step_right) = step_right else {
-                return false;
-            };
-
-            let next = crate::widgets::DraggableTabBar::scroll_offset_for_step(
-                &target_bar.tabs,
-                &drag_disp_opts,
-                &drag_vp_opts,
-                step_right,
-                crate::widgets::draggable_tab_bar::TAB_SCROLL_STEP_CHARS,
-            );
-
-            (next != target_bar.scroll_offset).then_some(next)
-        };
-
-        let Some(next_offset) = next_offset else {
-            return false;
-        };
-
-        if let NodeKind::DraggableTabBar(node) = &mut self.core.tree.node_mut(target_id).kind {
-            node.scroll_offset = next_offset;
-            node.scroll_override = Some(next_offset);
-            true
-        } else {
-            false
-        }
-    }
-
     pub(crate) fn handle_slider_drag(
         &mut self,
         x: u16,
@@ -1111,16 +1015,15 @@ impl<C: Component> AppRunner<C> {
         y: u16,
         drag_state: crate::app::input::drag::DraggableTabBarDrag,
     ) -> (bool, crate::app::input::drag::DraggableTabBarDrag) {
-        let edge_scrolled = self.maybe_scroll_draggable_tab_bar_drag_edge(x, y, &drag_state);
+        let dispatch = drag_state.dispatch;
+        let edge_scrolled = (dispatch.scroll_drag_edge)(&mut self.core.tree, x, y, &drag_state);
 
-        let Some(step) =
-            drag::handle_draggable_tab_bar_drag(&mut self.core.tree, x, y, drag_state.clone())
+        let Some(step) = (dispatch.handle_drag)(&mut self.core.tree, x, y, drag_state.clone())
         else {
             return (edge_scrolled, drag_state);
         };
         let next_drag = step.drag;
-        let swap_preview_changed =
-            drag::sync_draggable_tab_bar_pending_swap(&mut self.core.tree, &next_drag);
+        let swap_preview_changed = (dispatch.sync_pending_swap)(&mut self.core.tree, &next_drag);
 
         if let Some(event) = step.event {
             match event {
@@ -1157,7 +1060,7 @@ impl<C: Component> AppRunner<C> {
         x: u16,
         y: u16,
     ) -> bool {
-        drag::release_draggable_tab_bar_drag(&mut self.core.tree, drag_state, x, y)
+        (drag_state.dispatch.release_drag)(&mut self.core.tree, drag_state, x, y)
     }
 
     /// Handle textarea mouse drag selection.
@@ -1802,7 +1705,7 @@ impl<C: Component> AppRunner<C> {
             ActiveDrag::DraggableTabBar(drag) => {
                 let drag = drag.clone();
                 if !self.core.tree.is_valid(drag.id) {
-                    let cancelled = drag::cancel_draggable_tab_bar_drag(&mut self.core.tree, drag);
+                    let cancelled = (drag.dispatch.cancel_drag)(&mut self.core.tree, drag);
                     self.clear_dnd_snapshot_cache();
                     self.drag.clear();
                     return Some(cancelled);
@@ -1815,7 +1718,7 @@ impl<C: Component> AppRunner<C> {
                     && (next_drag.preview_label.is_some()
                         || next_drag.preview_snapshot_anchor.is_some());
                 if next_drag.started && self.mouse.pointer_outside.get() {
-                    drag::report_draggable_tab_outside(&self.core.tree, &next_drag);
+                    (next_drag.dispatch.report_outside)(&self.core.tree, &next_drag);
                 }
                 self.drag.active = ActiveDrag::DraggableTabBar(next_drag);
                 Some(handled || hover_cleared || preview_dirty)

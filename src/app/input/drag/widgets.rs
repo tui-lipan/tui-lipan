@@ -745,6 +745,98 @@ pub(crate) fn release_draggable_tab_bar_drag(
     handled || was_started || swap_cleared
 }
 
+/// Auto-scroll a [`DraggableTabBar`] when a dragged tab hovers near its horizontal edge.
+pub(crate) fn scroll_draggable_tab_bar_drag_edge(
+    tree: &mut NodeTree,
+    x: u16,
+    y: u16,
+    drag_state: &DraggableTabBarDrag,
+) -> bool {
+    if !drag_state.started && x.abs_diff(drag_state.start_x) < drag_state.threshold {
+        return false;
+    }
+
+    let target_id = tree
+        .hit_test(x as i16, y as i16)
+        .filter(|id| tree.is_valid(*id))
+        .and_then(|id| match &tree.node(id).kind {
+            NodeKind::DraggableTabBar(_) => Some(id),
+            _ => None,
+        })
+        .unwrap_or(drag_state.id);
+
+    if !tree.is_valid(target_id) {
+        return false;
+    }
+
+    let next_offset = {
+        let target_node = tree.node(target_id);
+        let NodeKind::DraggableTabBar(target_bar) = &target_node.kind else {
+            return false;
+        };
+
+        if target_bar.tabs.is_empty() {
+            return false;
+        }
+
+        let target_inner = target_node
+            .rect
+            .inner(target_bar.border, target_bar.padding);
+        if target_inner.w == 0 || target_inner.h == 0 {
+            return false;
+        }
+        let y_dist = ((y as i16) - target_inner.y).unsigned_abs();
+        let y_tolerance = target_inner.h.max(1) + 2;
+        if y_dist >= y_tolerance {
+            return false;
+        }
+
+        let max_col = target_inner.w.saturating_sub(1) as usize;
+        let rel = (x as i32).saturating_sub(target_inner.x as i32);
+        let view_col = rel.clamp(0, max_col as i32) as usize;
+
+        let drag_disp_opts = target_bar.display_options();
+        let drag_vp_opts = target_bar.viewport_options(target_inner.w as usize);
+        let layout =
+            DraggableTabBar::viewport_layout(&target_bar.tabs, &drag_disp_opts, &drag_vp_opts);
+
+        let edge_margin = 2usize.min(max_col);
+        let step_right = if view_col <= edge_margin && layout.hidden_left > 0 {
+            Some(false)
+        } else if view_col >= max_col.saturating_sub(edge_margin) && layout.hidden_right > 0 {
+            Some(true)
+        } else {
+            None
+        };
+
+        let Some(step_right) = step_right else {
+            return false;
+        };
+
+        let next = DraggableTabBar::scroll_offset_for_step(
+            &target_bar.tabs,
+            &drag_disp_opts,
+            &drag_vp_opts,
+            step_right,
+            crate::widgets::draggable_tab_bar::TAB_SCROLL_STEP_CHARS,
+        );
+
+        (next != target_bar.scroll_offset).then_some(next)
+    };
+
+    let Some(next_offset) = next_offset else {
+        return false;
+    };
+
+    if let NodeKind::DraggableTabBar(node) = &mut tree.node_mut(target_id).kind {
+        node.scroll_offset = next_offset;
+        node.scroll_override = Some(next_offset);
+        true
+    } else {
+        false
+    }
+}
+
 /// Tell the bar that started tab drag `drag` that the pointer is outside the window.
 pub(crate) fn report_draggable_tab_outside(tree: &NodeTree, drag: &DraggableTabBarDrag) {
     if tree.is_valid(drag.source_id)

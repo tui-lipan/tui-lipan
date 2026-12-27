@@ -4,9 +4,11 @@ use std::time::Duration;
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::event::MouseEvent;
-use crate::core::node::SecondaryPress;
-use crate::core::node::WidgetNode;
-use crate::style::{BorderStyle, FileIconPalette, Padding, Style, StyleSlot, Theme, ThemeRole};
+use crate::core::node::{Node, NodeId, NodeTree, SecondaryPress, WidgetNode};
+use crate::render::tree::RenderState;
+use crate::style::{
+    BorderStyle, FileIconPalette, Padding, Rect, Style, StyleSlot, Theme, ThemeRole,
+};
 use crate::widgets::label::{FullPaint, LabelClock, LabelSpec, LabelWindow};
 use crate::widgets::{LabelPresentation, TabsEvent};
 use std::collections::HashMap;
@@ -71,8 +73,107 @@ impl TabLabelClocks {
     }
 }
 
+type ProjectSemanticChildrenFn = fn(
+    &Node,
+    &DraggableTabBarNode,
+    Rect,
+    Rect,
+    bool,
+    Option<u64>,
+    &mut std::collections::HashSet<u64>,
+) -> Vec<crate::automation::SemanticNode>;
+
+/// Layout, paint, input, drag and semantic entry points for `DraggableTabBar`.
+///
+/// Shared dispatchers call through this table so the linker can drop the tab
+/// bar implementation from apps that never construct a `DraggableTabBar`.
+pub(crate) struct DraggableTabBarDispatch {
+    pub(crate) measure: fn(&DraggableTabBar) -> (u16, u16),
+    pub(crate) reconcile: fn(&mut NodeTree, NodeId, &DraggableTabBar, Rect) -> NodeId,
+    pub(crate) paint: fn(
+        &mut RenderState<'_, '_, '_>,
+        NodeId,
+        &DraggableTabBarNode,
+        Rect,
+        crate::render::layout::Rect,
+        Option<Rect>,
+    ),
+    pub(crate) hit_test_refinement: fn(&DraggableTabBarNode, i16, i16, Rect) -> Option<bool>,
+    pub(crate) dispatch_context_menu: fn(&DraggableTabBarNode, SecondaryPress) -> bool,
+    pub(crate) interactive_pointer_shape_at:
+        fn(&DraggableTabBarNode, i16, i16, Rect) -> Option<crate::PointerShape>,
+    pub(crate) handle_key: fn(&NodeTree, NodeId, crate::core::event::KeyEvent) -> bool,
+    pub(crate) can_scroll: fn(&NodeTree, NodeId, crate::widgets::internal::ScrollAction) -> bool,
+    pub(crate) handle_scroll:
+        fn(&mut NodeTree, NodeId, crate::widgets::internal::ScrollAction) -> bool,
+    pub(crate) gather_action: fn(
+        &Node,
+        &DraggableTabBarNode,
+        i16,
+        i16,
+    ) -> Option<crate::app::input::mouse::DraggableTabBarAction>,
+    pub(crate) middle_click: fn(&mut NodeTree, NodeId, u16, u16) -> bool,
+    pub(crate) scroll_step_overflow: fn(&mut NodeTree, NodeId, bool) -> bool,
+    pub(crate) lock_closed_tab_width: fn(&mut NodeTree, NodeId, usize),
+    pub(crate) ensure_tab_visible: fn(&mut NodeTree, NodeId, usize) -> bool,
+    pub(crate) hover_target: fn(
+        &Node,
+        &DraggableTabBarNode,
+        u16,
+        u16,
+    ) -> Option<crate::app::interaction_state::HoverPaintTarget>,
+    pub(crate) scroll_drag_edge:
+        fn(&mut NodeTree, u16, u16, &crate::app::input::drag::DraggableTabBarDrag) -> bool,
+    pub(crate) handle_drag: fn(
+        &mut NodeTree,
+        u16,
+        u16,
+        crate::app::input::drag::DraggableTabBarDrag,
+    ) -> Option<crate::app::input::drag::DraggableTabBarDragStep>,
+    pub(crate) sync_pending_swap:
+        fn(&mut NodeTree, &crate::app::input::drag::DraggableTabBarDrag) -> bool,
+    pub(crate) release_drag:
+        fn(&mut NodeTree, crate::app::input::drag::DraggableTabBarDrag, u16, u16) -> bool,
+    pub(crate) cancel_drag: fn(&mut NodeTree, crate::app::input::drag::DraggableTabBarDrag) -> bool,
+    pub(crate) report_outside: fn(&NodeTree, &crate::app::input::drag::DraggableTabBarDrag),
+    pub(crate) advance_spinners: fn(&mut DraggableTabBarNode, usize, &mut usize) -> bool,
+    pub(crate) project_semantic_children: ProjectSemanticChildrenFn,
+}
+
+pub(super) static DRAGGABLE_TAB_BAR_DISPATCH: DraggableTabBarDispatch = DraggableTabBarDispatch {
+    measure: super::layout::measure_draggable_tab_bar,
+    reconcile: super::reconcile::reconcile_draggable_tab_bar,
+    paint: crate::render::renderers::draggable_tab_bar::render_draggable_tab_bar_node,
+    hit_test_refinement: draggable_tab_bar_hit_test_refinement,
+    dispatch_context_menu: draggable_tab_bar_dispatch_context_menu,
+    interactive_pointer_shape_at: draggable_tab_bar_interactive_pointer_shape_at,
+    handle_key: crate::app::input::handlers::tabs::handle_draggable_tab_bar_key,
+    can_scroll: crate::app::input::handlers::tabs::can_scroll_tab_bar,
+    handle_scroll: crate::app::input::handlers::tabs::handle_tab_bar_scroll,
+    gather_action: crate::app::input::mouse::gather_draggable_tab_bar_action,
+    middle_click: middle_click_node,
+    scroll_step_overflow: scroll_step_overflow_node,
+    lock_closed_tab_width: lock_closed_tab_width_node,
+    ensure_tab_visible: ensure_tab_visible_node,
+    hover_target: hover_target_for_node,
+    scroll_drag_edge: crate::app::input::drag::scroll_draggable_tab_bar_drag_edge,
+    handle_drag: crate::app::input::drag::handle_draggable_tab_bar_drag,
+    sync_pending_swap: crate::app::input::drag::sync_draggable_tab_bar_pending_swap,
+    release_drag: crate::app::input::drag::release_draggable_tab_bar_drag,
+    cancel_drag: crate::app::input::drag::cancel_draggable_tab_bar_drag,
+    report_outside: crate::app::input::drag::report_draggable_tab_outside,
+    advance_spinners: crate::app::runner::advance_tab_spinners,
+    project_semantic_children: crate::automation::project_draggable_tab_bar_children,
+};
+
+#[cfg(test)]
+pub(crate) fn draggable_tab_bar_dispatch() -> &'static DraggableTabBarDispatch {
+    &DRAGGABLE_TAB_BAR_DISPATCH
+}
+
 #[derive(Clone)]
 pub struct DraggableTabBarNode {
+    pub(crate) dispatch: &'static DraggableTabBarDispatch,
     pub tabs: Arc<[DraggableTab]>,
     pub selected: Option<usize>,
     pub style: Style,
@@ -293,22 +394,217 @@ impl DraggableTabBarNode {
     }
 }
 
+fn draggable_tab_bar_hit_test_refinement(
+    bar: &DraggableTabBarNode,
+    x: i16,
+    y: i16,
+    rect: crate::Rect,
+) -> Option<bool> {
+    let inner = rect.inner(bar.border, bar.padding);
+    if y != inner.y || !inner.contains(x, y) || !bar.tabs.iter().any(|tab| tab.disabled) {
+        return None;
+    }
+    let super::DraggableTabHitTarget::Tab(hit) = DraggableTabBar::hit_target_at_view_col(
+        &bar.tabs,
+        &bar.display_options(),
+        &bar.viewport_options(inner.w as usize),
+        (x - inner.x) as usize,
+    )?
+    else {
+        return None;
+    };
+    bar.tabs[hit.index].disabled.then_some(false)
+}
+
+fn draggable_tab_bar_dispatch_context_menu(
+    bar: &DraggableTabBarNode,
+    press: SecondaryPress,
+) -> bool {
+    let SecondaryPress {
+        mouse,
+        rect,
+        parent_border_x: _parent_border_x,
+    } = press;
+    crate::widgets::context_menu::emit_context_menu(bar.on_context_menu.as_ref(), mouse, || {
+        let inner = rect.inner(bar.border, bar.padding);
+        let index = if inner.contains(mouse.x as i16, mouse.y as i16) && mouse.y as i16 == inner.y {
+            let col = (mouse.x as i16).saturating_sub(inner.x) as usize;
+            match crate::widgets::DraggableTabBar::hit_target_at_view_col(
+                &bar.tabs,
+                &bar.display_options(),
+                &bar.viewport_options(inner.w as usize),
+                col,
+            ) {
+                Some(crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(tab)) => {
+                    Some(tab.index)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        Some(index)
+    })
+}
+
+fn draggable_tab_bar_interactive_pointer_shape_at(
+    bar: &DraggableTabBarNode,
+    x: i16,
+    y: i16,
+    rect: crate::Rect,
+) -> Option<crate::PointerShape> {
+    if bar.disabled {
+        return None;
+    }
+    let inner = rect.inner(bar.border, bar.padding);
+    if y != inner.y || !inner.contains(x, y) {
+        return None;
+    }
+    let target = DraggableTabBar::hit_target_at_view_col(
+        &bar.tabs,
+        &bar.display_options(),
+        &bar.viewport_options(inner.w as usize),
+        (x - inner.x) as usize,
+    )?;
+    bar.pointer_target_is_actionable(target)
+        .then_some(crate::PointerShape::Pointer)
+}
+
+fn middle_click_node(tree: &mut NodeTree, hit: NodeId, x: u16, y: u16) -> bool {
+    let node = tree.node(hit);
+    let crate::core::node::NodeKind::DraggableTabBar(node_tabs) = &node.kind else {
+        return false;
+    };
+    if node_tabs.disabled || node_tabs.tabs.is_empty() {
+        return false;
+    }
+    let Some(on_close) = node_tabs.on_close.clone() else {
+        return false;
+    };
+    let inner = node.rect.inner(node_tabs.border, node_tabs.padding);
+    if !inner.contains(x as i16, y as i16) {
+        return false;
+    }
+    let col = (x as i32).saturating_sub(inner.x as i32) as usize;
+    let Some(super::DraggableTabHitTarget::Tab(tab_hit)) = DraggableTabBar::hit_target_at_view_col(
+        &node_tabs.tabs,
+        &node_tabs.display_options(),
+        &node_tabs.viewport_options(inner.w as usize),
+        col,
+    ) else {
+        return false;
+    };
+    if !node_tabs
+        .tabs
+        .get(tab_hit.index)
+        .is_some_and(super::is_closeable_tab)
+    {
+        return false;
+    }
+
+    let inner_w = inner.w as usize;
+    if let crate::core::node::NodeKind::DraggableTabBar(node_tabs) = &mut tree.node_mut(hit).kind {
+        node_tabs.lock_closed_tab_width(tab_hit.index, inner_w);
+    }
+    on_close.emit(DraggableTabCloseEvent {
+        index: tab_hit.index,
+    });
+    true
+}
+
+fn scroll_step_overflow_node(tree: &mut NodeTree, id: NodeId, step_right: bool) -> bool {
+    if !tree.is_valid(id) {
+        return false;
+    }
+    let rect = tree.node(id).rect;
+    let crate::core::node::NodeKind::DraggableTabBar(node_tabs) = &mut tree.node_mut(id).kind
+    else {
+        return false;
+    };
+    let inner = rect.inner(node_tabs.border, node_tabs.padding);
+    let next = DraggableTabBar::scroll_offset_for_step(
+        &node_tabs.tabs,
+        &node_tabs.display_options(),
+        &node_tabs.viewport_options(inner.w as usize),
+        step_right,
+        super::TAB_SCROLL_BUTTON_STEP_CHARS,
+    );
+    if next != node_tabs.scroll_offset {
+        node_tabs.scroll_offset = next;
+        node_tabs.scroll_override = Some(next);
+        return true;
+    }
+    false
+}
+
+fn lock_closed_tab_width_node(tree: &mut NodeTree, id: NodeId, tab_index: usize) {
+    if !tree.is_valid(id) {
+        return;
+    }
+    let rect = tree.node(id).rect;
+    if let crate::core::node::NodeKind::DraggableTabBar(node_tabs) = &mut tree.node_mut(id).kind {
+        let inner = rect.inner(node_tabs.border, node_tabs.padding);
+        node_tabs.lock_closed_tab_width(tab_index, inner.w as usize);
+    }
+}
+
+fn ensure_tab_visible_node(tree: &mut NodeTree, id: NodeId, tab_index: usize) -> bool {
+    if !tree.is_valid(id) {
+        return false;
+    }
+    let rect = tree.node(id).rect;
+    let crate::core::node::NodeKind::DraggableTabBar(node_tabs) = &mut tree.node_mut(id).kind
+    else {
+        return false;
+    };
+    let inner = rect.inner(node_tabs.border, node_tabs.padding);
+    if inner.w == 0 {
+        return false;
+    }
+    let next = DraggableTabBar::scroll_offset_to_reveal_tab(
+        &node_tabs.tabs,
+        &node_tabs.display_options(),
+        &node_tabs.viewport_options(inner.w as usize),
+        tab_index,
+    );
+    if next != node_tabs.scroll_offset {
+        node_tabs.scroll_offset = next;
+        node_tabs.scroll_override = Some(next);
+        return true;
+    }
+    false
+}
+
+fn hover_target_for_node(
+    node: &Node,
+    tabs: &DraggableTabBarNode,
+    x: u16,
+    y: u16,
+) -> Option<crate::app::interaction_state::HoverPaintTarget> {
+    if tabs.disabled || tabs.tabs.is_empty() {
+        return None;
+    }
+    let inner = node.rect.inner(tabs.border, tabs.padding);
+    if y as i16 != inner.y || !inner.contains(x as i16, y as i16) {
+        return None;
+    }
+    let display = tabs.display_options();
+    let viewport = tabs.viewport_options(inner.w as usize);
+    let layout = DraggableTabBar::viewport_layout(&tabs.tabs, &display, &viewport);
+    let normalized_viewport = TabViewportOptions {
+        scroll_offset: layout.offset,
+        viewport_width: inner.w as usize,
+        show_overflow_controls: tabs.show_overflow_controls,
+        overflow_labels: tabs.overflow_labels.clone(),
+    };
+    let col = (x as i32).saturating_sub(inner.x as i32).max(0) as usize;
+    DraggableTabBar::hit_target_at_view_col(&tabs.tabs, &display, &normalized_viewport, col)
+        .map(crate::app::interaction_state::HoverPaintTarget::DraggableTabBar)
+}
+
 impl WidgetNode for DraggableTabBarNode {
     fn hit_test_refinement(&self, x: i16, y: i16, rect: crate::Rect) -> Option<bool> {
-        let inner = rect.inner(self.border, self.padding);
-        if y != inner.y || !inner.contains(x, y) || !self.tabs.iter().any(|tab| tab.disabled) {
-            return None;
-        }
-        let super::DraggableTabHitTarget::Tab(hit) = DraggableTabBar::hit_target_at_view_col(
-            &self.tabs,
-            &self.display_options(),
-            &self.viewport_options(inner.w as usize),
-            (x - inner.x) as usize,
-        )?
-        else {
-            return None;
-        };
-        self.tabs[hit.index].disabled.then_some(false)
+        (self.dispatch.hit_test_refinement)(self, x, y, rect)
     }
 
     fn has_secondary_click(
@@ -322,37 +618,7 @@ impl WidgetNode for DraggableTabBarNode {
     }
 
     fn dispatch_context_menu(&self, press: SecondaryPress) -> bool {
-        let SecondaryPress {
-            mouse,
-            rect,
-            parent_border_x: _parent_border_x,
-        } = press;
-        crate::widgets::context_menu::emit_context_menu(
-            self.on_context_menu.as_ref(),
-            mouse,
-            || {
-                let inner = rect.inner(self.border, self.padding);
-                let index = if inner.contains(mouse.x as i16, mouse.y as i16)
-                    && mouse.y as i16 == inner.y
-                {
-                    let col = (mouse.x as i16).saturating_sub(inner.x) as usize;
-                    match crate::widgets::DraggableTabBar::hit_target_at_view_col(
-                        &self.tabs,
-                        &self.display_options(),
-                        &self.viewport_options(inner.w as usize),
-                        col,
-                    ) {
-                        Some(crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(
-                            tab,
-                        )) => Some(tab.index),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-                Some(index)
-            },
-        )
+        (self.dispatch.dispatch_context_menu)(self, press)
     }
 
     fn interactive_pointer_shape_at(
@@ -361,21 +627,7 @@ impl WidgetNode for DraggableTabBarNode {
         y: i16,
         rect: crate::Rect,
     ) -> Option<crate::PointerShape> {
-        if self.disabled {
-            return None;
-        }
-        let inner = rect.inner(self.border, self.padding);
-        if y != inner.y || !inner.contains(x, y) {
-            return None;
-        }
-        let target = DraggableTabBar::hit_target_at_view_col(
-            &self.tabs,
-            &self.display_options(),
-            &self.viewport_options(inner.w as usize),
-            (x - inner.x) as usize,
-        )?;
-        self.pointer_target_is_actionable(target)
-            .then_some(crate::PointerShape::Pointer)
+        (self.dispatch.interactive_pointer_shape_at)(self, x, y, rect)
     }
 
     fn is_disabled(&self) -> bool {
@@ -436,6 +688,7 @@ impl WidgetNode for DraggableTabBarNode {
 impl From<DraggableTabBar> for DraggableTabBarNode {
     fn from(value: DraggableTabBar) -> Self {
         Self {
+            dispatch: value.dispatch,
             tabs: value.tabs,
             selected: value.selected,
             style: value.style,

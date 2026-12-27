@@ -345,47 +345,11 @@ fn middle_click_draggable_tab_bar<C: Component, T: MouseDispatchCtx<C>>(
     if ctx.drag_is_active() {
         return false;
     }
-    let node = ctx.tree().node(hit);
-    let NodeKind::DraggableTabBar(node_tabs) = &node.kind else {
-        return false;
+    let dispatch = match &ctx.tree().node(hit).kind {
+        NodeKind::DraggableTabBar(node_tabs) => node_tabs.dispatch,
+        _ => return false,
     };
-    if node_tabs.disabled || node_tabs.tabs.is_empty() {
-        return false;
-    }
-    let Some(on_close) = node_tabs.on_close.clone() else {
-        return false;
-    };
-    let inner = node.rect.inner(node_tabs.border, node_tabs.padding);
-    if !inner.contains(x as i16, y as i16) {
-        return false;
-    }
-    let col = (x as i32).saturating_sub(inner.x as i32) as usize;
-    let Some(crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(tab_hit)) =
-        crate::widgets::DraggableTabBar::hit_target_at_view_col(
-            &node_tabs.tabs,
-            &node_tabs.display_options(),
-            &node_tabs.viewport_options(inner.w as usize),
-            col,
-        )
-    else {
-        return false;
-    };
-    if !node_tabs
-        .tabs
-        .get(tab_hit.index)
-        .is_some_and(crate::widgets::draggable_tab_bar::is_closeable_tab)
-    {
-        return false;
-    }
-
-    let inner_w = inner.w as usize;
-    if let NodeKind::DraggableTabBar(node_tabs) = &mut ctx.tree_mut().node_mut(hit).kind {
-        node_tabs.lock_closed_tab_width(tab_hit.index, inner_w);
-    }
-    on_close.emit(crate::widgets::DraggableTabCloseEvent {
-        index: tab_hit.index,
-    });
-    true
+    (dispatch.middle_click)(ctx.tree_mut(), hit, x, y)
 }
 
 /// Run the configured right-click clipboard action against the widget under the pointer.

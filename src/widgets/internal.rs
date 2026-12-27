@@ -38,9 +38,7 @@ pub(crate) use super::drag_drop::{
     DragSourceNode, DropTargetNode, drag_source_is_snapshot_collapsed, measure_drag_source_within,
     measure_drop_target, reconcile_drag_source, reconcile_drop_target,
 };
-pub(crate) use super::draggable_tab_bar::{
-    DraggableTabBarNode, measure_draggable_tab_bar, reconcile_draggable_tab_bar,
-};
+pub(crate) use super::draggable_tab_bar::DraggableTabBarNode;
 pub(crate) use super::effect_scope::{
     EffectScopeNode, measure_effect_scope, reconcile_effect_scope,
 };

@@ -991,6 +991,7 @@ Source: `src/widgets/draggable_tab_bar/mod.rs` (`DraggableTabBar`).
 
 | Field | Default initializer |
 |---|---|
+| `dispatch` | `&node::DRAGGABLE_TAB_BAR_DISPATCH` |
 | `tabs` | `Arc::default()` |
 | `selected` | `Some(0)` |
 | `on_action_id` | `None` |

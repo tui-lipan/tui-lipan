@@ -137,6 +137,7 @@ pub(crate) struct FrameLabelClick {
 }
 
 pub(crate) struct DraggableTabBarAction {
+    pub(crate) dispatch: &'static crate::widgets::draggable_tab_bar::DraggableTabBarDispatch,
     pub node_id: NodeId,
     pub overflow_scroll_step: i8,
     pub tab_index: usize,

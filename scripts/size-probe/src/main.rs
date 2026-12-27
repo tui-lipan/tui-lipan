@@ -41,11 +41,26 @@ impl Component for Probe {
                 .child(Heatmap::new([[1.0, 2.0]]))
                 .into()
         }
+        #[cfg(all(
+            feature = "tabs",
+            not(any(
+                feature = "flowchart",
+                feature = "editor",
+                feature = "collections",
+                feature = "charts"
+            ))
+        ))]
+        {
+            DraggableTabBar::new()
+                .tabs([DraggableTab::new("Hello").closeable(true)])
+                .into()
+        }
         #[cfg(not(any(
             feature = "flowchart",
             feature = "editor",
             feature = "collections",
-            feature = "charts"
+            feature = "charts",
+            feature = "tabs"
         )))]
         Text::new("Hello").into()
     }

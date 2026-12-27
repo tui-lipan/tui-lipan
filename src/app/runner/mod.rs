@@ -53,6 +53,7 @@ use crate::app::input::runtime_dispatch::{
 };
 
 mod animation;
+pub(crate) use animation::advance_tab_spinners;
 mod animation_ticker;
 #[cfg(not(target_arch = "wasm32"))]
 mod control;

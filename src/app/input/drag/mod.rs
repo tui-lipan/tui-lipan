@@ -27,6 +27,7 @@ pub(crate) struct SliderDrag {
 /// Draggable tab bar drag state.
 #[derive(Clone)]
 pub(crate) struct DraggableTabBarDrag {
+    pub(crate) dispatch: &'static crate::widgets::draggable_tab_bar::DraggableTabBarDispatch,
     pub source_id: NodeId,
     pub source_bar_id: Option<Arc<str>>,
     pub source_index: usize,

@@ -269,31 +269,7 @@ impl<C: Component> AppRunner<C> {
         let NodeKind::DraggableTabBar(tabs) = &node.kind else {
             return None;
         };
-        if tabs.disabled || tabs.tabs.is_empty() {
-            return None;
-        }
-        let inner = node.rect.inner(tabs.border, tabs.padding);
-        if y as i16 != inner.y || !inner.contains(x as i16, y as i16) {
-            return None;
-        }
-        let display = tabs.display_options();
-        let viewport = tabs.viewport_options(inner.w as usize);
-        let layout =
-            crate::widgets::DraggableTabBar::viewport_layout(&tabs.tabs, &display, &viewport);
-        let normalized_viewport = crate::widgets::draggable_tab_bar::TabViewportOptions {
-            scroll_offset: layout.offset,
-            viewport_width: inner.w as usize,
-            show_overflow_controls: tabs.show_overflow_controls,
-            overflow_labels: tabs.overflow_labels.clone(),
-        };
-        let col = (x as i32).saturating_sub(inner.x as i32).max(0) as usize;
-        crate::widgets::DraggableTabBar::hit_target_at_view_col(
-            &tabs.tabs,
-            &display,
-            &normalized_viewport,
-            col,
-        )
-        .map(HoverPaintTarget::DraggableTabBar)
+        (tabs.dispatch.hover_target)(node, tabs, x, y)
     }
 
     fn text_area_hover_target(&self, id: NodeId, x: u16, y: u16) -> Option<HoverPaintTarget> {
@@ -595,30 +571,11 @@ impl<C: Component> AppRunner<C> {
         if !self.core.tree.is_valid(id) {
             return false;
         }
-        let rect = self.core.tree.node(id).rect;
-        let NodeKind::DraggableTabBar(node_tabs) = &mut self.core.tree.node_mut(id).kind else {
-            return false;
+        let dispatch = match &self.core.tree.node(id).kind {
+            NodeKind::DraggableTabBar(node_tabs) => node_tabs.dispatch,
+            _ => return false,
         };
-
-        let inner = rect.inner(node_tabs.border, node_tabs.padding);
-        if inner.w == 0 {
-            return false;
-        }
-
-        let next = crate::widgets::DraggableTabBar::scroll_offset_to_reveal_tab(
-            &node_tabs.tabs,
-            &node_tabs.display_options(),
-            &node_tabs.viewport_options(inner.w as usize),
-            tab_index,
-        );
-
-        if next != node_tabs.scroll_offset {
-            node_tabs.scroll_offset = next;
-            node_tabs.scroll_override = Some(next);
-            return true;
-        }
-
-        false
+        (dispatch.ensure_tab_visible)(&mut self.core.tree, id, tab_index)
     }
 
     fn ensure_draggable_tab_bar_active_visible(&mut self, id: NodeId) -> bool {

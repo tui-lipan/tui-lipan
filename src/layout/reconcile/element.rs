@@ -16,12 +16,12 @@ use crate::widgets::internal::{
     ScrollViewReconcile, SplitterReconcile, StatusBarLayoutReconcile, VStackReconcile,
     measure_input, reconcile_animated, reconcile_ascii_canvas, reconcile_button, reconcile_canvas,
     reconcile_center, reconcile_center_pin, reconcile_checkbox, reconcile_divider,
-    reconcile_document_view, reconcile_drag_source, reconcile_draggable_tab_bar,
-    reconcile_drop_target, reconcile_effect_scope, reconcile_flow, reconcile_frame, reconcile_grid,
-    reconcile_hex_area, reconcile_hstack, reconcile_mouse_region, reconcile_pan_view,
-    reconcile_progress_bar, reconcile_scroll_view, reconcile_scrollbar, reconcile_slider,
-    reconcile_spacer, reconcile_spinner, reconcile_status_bar_layout, reconcile_tabs,
-    reconcile_text, reconcile_vstack, reconcile_zstack,
+    reconcile_document_view, reconcile_drag_source, reconcile_drop_target, reconcile_effect_scope,
+    reconcile_flow, reconcile_frame, reconcile_grid, reconcile_hex_area, reconcile_hstack,
+    reconcile_mouse_region, reconcile_pan_view, reconcile_progress_bar, reconcile_scroll_view,
+    reconcile_scrollbar, reconcile_slider, reconcile_spacer, reconcile_spinner,
+    reconcile_status_bar_layout, reconcile_tabs, reconcile_text, reconcile_vstack,
+    reconcile_zstack,
 };
 
 pub(crate) struct ElementReconcile<'a> {
@@ -270,7 +270,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         ElementKind::List(list) => (list.dispatch.reconcile)(ctx.tree, id, list, rect),
         ElementKind::Table(table) => (table.dispatch.reconcile)(ctx.tree, id, table, rect),
         ElementKind::Tabs(tabs) => reconcile_tabs(ctx.tree, id, tabs, rect, &resolved_layout),
-        ElementKind::DraggableTabBar(bar) => reconcile_draggable_tab_bar(ctx.tree, id, bar, rect),
+        ElementKind::DraggableTabBar(bar) => (bar.dispatch.reconcile)(ctx.tree, id, bar, rect),
         ElementKind::Component(_component) => {
             if cfg!(debug_assertions) {
                 panic!("component elements must be expanded before layout");
