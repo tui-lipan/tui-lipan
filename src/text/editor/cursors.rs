@@ -92,24 +92,26 @@ fn overlap(a: Caret, b: Caret) -> bool {
 
 // These methods are also available on the single-line TextBufferCore.
 macro_rules! horizontal_motions {
-    ($($name:ident),*) => {$(
-        #[doc = concat!("Apply [`TextBufferCore::", stringify!($name), "`] to each caret.")]
-        pub fn $name(&mut self) -> bool {
-            self.move_carets(CaretMotion::Horizontal,|editor|editor.core.$name())
-        }
-    )*};
+    ($($name:ident => $doc:literal),* $(,)?) => {
+        $(
+            #[doc = $doc]
+            pub fn $name(&mut self) -> bool {
+                self.move_carets(CaretMotion::Horizontal, |editor| editor.core.$name())
+            }
+        )*
+    };
 }
 
 impl TextEditor {
     horizontal_motions!(
-        move_left,
-        move_right,
-        select_left,
-        select_right,
-        move_word_left,
-        move_word_right,
-        select_word_left,
-        select_word_right
+        move_left => "Move each caret left one character or collapse its selection to the start.",
+        move_right => "Move each caret right one character or collapse its selection to the end.",
+        select_left => "Extend each selection one character to the left.",
+        select_right => "Extend each selection one character to the right.",
+        move_word_left => "Move each caret to the previous word start and clear selections.",
+        move_word_right => "Move each caret to the next word end and clear selections.",
+        select_word_left => "Extend each selection to the previous word start.",
+        select_word_right => "Extend each selection to the next word end.",
     );
 
     fn primary_caret(&self) -> Caret {
