@@ -48,7 +48,7 @@ tui-lipan is **approaching stability**. The widget set, runtime model, and
 public API surface are mature. While the crate is on `0.x.y`:
 
 - A **minor** bump (`0.1` → `0.2`) signals breaking changes.
-- A **patch** bump (`0.1.0` → `0.1.1`) is backward-compatible only.
+- A **patch** bump (`0.1.0` → `0.1.1`) is backward-compatible only. It can add features.
 
 All changes are tracked in
 [GitHub Releases](https://github.com/tui-lipan/tui-lipan/releases).

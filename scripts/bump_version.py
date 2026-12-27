@@ -17,6 +17,14 @@ the release halfway.
 
     python3 scripts/bump_version.py --check-published   # that check alone
 
+It also checks that the version number says what the release does. A patch must
+not break anything, and a new series (0.12 -> 0.13) needs a breaking change,
+because every crate that exposes tui-lipan types has to release along with it.
+A change counts as breaking when its PR says so or when cargo-semver-checks finds
+it in the public API. `--allow-minor` starts a new series without one.
+
+    python3 scripts/bump_version.py --check-compatibility   # the patch rule, for the manifest's version
+
 With `--commit` it creates the signed-off `release: vX.Y.Z` commit and the
 `vX.Y.Z` tag on `main`. Pushing is left to the maintainer; the command to run is
 printed at the end.
@@ -32,7 +40,13 @@ import json
 import tomllib
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
+
+if __package__:
+    from scripts.release_notes import is_breaking
+else:
+    from release_notes import is_breaking
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -184,6 +198,87 @@ def run(*args: str, capture: bool = False) -> str:
     return result.stdout.strip() if capture else ""
 
 
+def previous_release(tags: list[str], version: str) -> str:
+    """The newest released version before this one."""
+    older = [
+        tag[1:]
+        for tag in tags
+        if tag.startswith("v") and VERSION_RE.match(tag[1:]) and parse_version(tag[1:]) < parse_version(version)
+    ]
+    if not older:
+        raise BumpError(f"no release tag before {version}; fetch the tags first")
+    return max(older, key=parse_version)
+
+
+def released_tags() -> list[str]:
+    return run("git", "tag", "--list", "v*", "--merged", "HEAD", capture=True).splitlines()
+
+
+def marked_breaking(previous: str) -> list[str]:
+    """Subjects of the commits since that release that say they break something."""
+    log = run("git", "log", "--format=%s%x1f%b%x1e", f"v{previous}..HEAD", capture=True)
+    commits = (entry.strip().partition("\x1f") for entry in log.split("\x1e") if entry.strip())
+    return [subject for subject, _, body in commits if is_breaking(subject, body)]
+
+
+def api_breaks(previous: str) -> bool:
+    """Whether cargo-semver-checks finds a breaking change in a published library."""
+    libraries = ["tui-lipan"] + [
+        manifest.parent.name
+        for manifest in companion_manifests()
+        if (manifest.parent / "src" / "lib.rs").exists()
+    ]
+    packages = [argument for name in libraries for argument in ("--package", name)]
+    try:
+        result = subprocess.run(
+            [
+                "cargo", "semver-checks", *packages,
+                "--baseline-version", previous, "--release-type", "patch",
+            ],
+            cwd=ROOT,
+            check=False,
+        )
+    except FileNotFoundError as error:
+        raise BumpError("cargo is not installed") from error
+    # It exits with 100 for a finding. Anything else, such as a missing subcommand, is no answer.
+    if result.returncode not in (0, 100):
+        raise BumpError(
+            "cargo-semver-checks could not compare the API; see its output above. "
+            "To install or update it, run `cargo install cargo-semver-checks --locked`"
+        )
+    return result.returncode == 100
+
+
+def check_compatibility(
+    previous: str,
+    version: str,
+    marked: list[str],
+    find_api_breaks: Callable[[str], bool],
+    allow_minor: bool,
+) -> None:
+    """Refuse a patch that breaks something, and a new series that breaks nothing."""
+    old, new = parse_version(previous), parse_version(version)
+    # Before 1.0 Cargo takes the minor version for the breaking one.
+    same_series = old[:2] == new[:2] if new[0] == 0 else old[0] == new[0]
+    if marked:
+        if same_series:
+            raise BumpError(
+                f"{version} cannot hold breaking changes; start a new series for:\n  " + "\n  ".join(marked)
+            )
+        return
+    if not same_series and allow_minor:
+        return
+    if find_api_breaks(previous):
+        if same_series:
+            raise BumpError(f"{version} breaks the public API of {previous}, as listed above; start a new series")
+        print("warning: no PR explains the API breaks listed above, so the release notes will not either")
+    elif not same_series:
+        raise BumpError(
+            f"nothing since {previous} is breaking, so release {old[0]}.{old[1]}.{old[2] + 1}. If the behavior "
+            "changed in a way apps must adapt to, pass --allow-minor"
+        )
+
+
 def check_git_state(tag: str, commit: bool) -> None:
     if run("git", "status", "--porcelain", capture=True):
         raise BumpError("the working tree has uncommitted changes")
@@ -207,6 +302,16 @@ def main() -> int:
         help="only check that crates.io has the path dependencies and companion names",
     )
     parser.add_argument(
+        "--check-compatibility",
+        action="store_true",
+        help="only check that the version in the manifest, if it is a patch, breaks nothing",
+    )
+    parser.add_argument(
+        "--allow-minor",
+        action="store_true",
+        help="start a new series although no change is marked or found as breaking",
+    )
+    parser.add_argument(
         "--commit",
         action="store_true",
         help="commit as `release: vX.Y.Z` with a sign-off and create the tag",
@@ -215,13 +320,20 @@ def main() -> int:
         "--dry-run", action="store_true", help="report the bump without writing"
     )
     args = parser.parse_args()
-    if not args.check_published and not args.version:
+    if not (args.check_published or args.check_compatibility) and not args.version:
         parser.error("a version is required")
 
     try:
         if args.check_published:
             check_published()
             print("crates.io has every path dependency and companion name")
+            return 0
+        if args.check_compatibility:
+            version = package_version(ROOT_MANIFEST)
+            previous = previous_release(released_tags(), version)
+            # Whether a new series is worth it was decided before it was tagged.
+            check_compatibility(previous, version, marked_breaking(previous), api_breaks, allow_minor=True)
+            print(f"{version} keeps the compatibility its number promises since {previous}")
             return 0
         new = parse_version(args.version)
         current_version = package_version(ROOT_MANIFEST)
@@ -248,6 +360,8 @@ def main() -> int:
         for manifest in companions:
             print(f"{manifest.relative_to(ROOT)}: version and tui-lipan requirement", flush=True)
         check_published()
+        previous = previous_release(released_tags(), args.version)
+        check_compatibility(previous, args.version, marked_breaking(previous), api_breaks, args.allow_minor)
         if args.dry_run:
             return 0
 

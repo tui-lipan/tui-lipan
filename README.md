@@ -380,7 +380,7 @@ tui-lipan is **approaching stability**: the runtime model, widget set, and
 public API are mature enough to carry full applications like Rozi.
 
 Releases follow semver under `0.x.y`. A minor bump (`0.33` → `0.34`) may break
-the API; a patch bump never does. Every breaking change ships with migration
+the API; a patch bump never does, and can add features. Every breaking change ships with migration
 steps in [GitHub Releases](https://github.com/tui-lipan/tui-lipan/releases),
 which is the changelog.
 

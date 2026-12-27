@@ -147,12 +147,38 @@ jobs:
       - name: Run cargo tests
         run: cargo test --workspace --all-features
 
+  compatibility:
+    name: Check compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@v7
+        with:
+          # The commits and tags since the previous release.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      # Not pinned: each version reads the rustdoc output of recent stable toolchains only.
+      - name: Install cargo-semver-checks
+        run: cargo install cargo-semver-checks --locked
+
+      - name: Check that a patch release breaks nothing
+        run: python3 scripts/bump_version.py --check-compatibility
+
   publish:
     name: Publish to crates.io
     runs-on: ubuntu-latest
     # Five publishes, each with a crates.io index wait of up to 30 polls.
     timeout-minutes: 60
-    needs: [verify, release-notes]
+    needs: [verify, compatibility, release-notes]
     environment: release
     permissions:
       contents: read

@@ -10,10 +10,12 @@ from scripts.bump_version import (
     bump_companion_manifest,
     bump_macro_manifest,
     bump_root_manifest,
+    check_compatibility,
     companion_manifests,
     package_version,
     parse_version,
     path_dependencies,
+    previous_release,
 )
 
 
@@ -76,6 +78,37 @@ class ManifestRewriteTests(unittest.TestCase):
         self.assertEqual(bumped.count('"99.0.0"'), 2)
         macro = bump_macro_manifest(MACRO_MANIFEST.read_text("utf-8"), "99.0.0")
         self.assertEqual(macro.count('"99.0.0"'), 1)
+
+
+class CompatibilityTests(unittest.TestCase):
+    def check(self, old, new, *, marked=(), api=False, allow_minor=False):
+        check_compatibility(old, new, list(marked), lambda _: api, allow_minor)
+
+    def test_a_patch_breaks_nothing(self):
+        self.check("0.62.0", "0.62.1")
+        with self.assertRaisesRegex(BumpError, "feat!: drop it"):
+            self.check("0.62.0", "0.62.1", marked=["feat!: drop it"])
+        with self.assertRaisesRegex(BumpError, "public API"):
+            self.check("0.62.0", "0.62.1", api=True)
+
+    def test_a_new_series_breaks_something(self):
+        self.check("0.62.3", "0.63.0", marked=["feat!: drop it"])
+        self.check("0.62.3", "0.63.0", api=True)
+        self.check("0.62.3", "0.63.0", allow_minor=True)
+        with self.assertRaisesRegex(BumpError, r"release 0\.62\.4"):
+            self.check("0.62.3", "0.63.0")
+
+    def test_from_1_0_the_major_version_is_the_series(self):
+        self.check("1.2.0", "1.3.0")
+        with self.assertRaises(BumpError):
+            self.check("1.2.0", "1.3.0", api=True)
+        self.check("1.2.0", "2.0.0", api=True)
+
+    def test_the_previous_release_is_the_newest_older_tag(self):
+        tags = ["v0.9.0", "v0.10.0", "v0.10.1", "v0.11.0", "v0.10.2-rc.1", "vt-lab"]
+        self.assertEqual(previous_release(tags, "0.11.0"), "0.10.1")
+        with self.assertRaises(BumpError):
+            previous_release(tags, "0.9.0")
 
 
 class CompanionTests(unittest.TestCase):

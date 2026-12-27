@@ -245,6 +245,18 @@ companion, publish it by hand with `cargo publish -p <crate>` and an API token,
 then add this repository's `release.yml` workflow and `release` environment as
 its trusted publisher on crates.io. `--check-published` fails until the name exists.
 
+Release additions and fixes as a patch (`0.62.0` → `0.62.1`). Start a new series
+(`0.63.0`) only for a breaking change, and collect several breaking changes in one
+series where possible. Cargo treats each `0.x` series as incompatible, so
+tui-lipan-desktop and every other crate that exposes tui-lipan types must release
+again for each one. `bump_version.py` enforces this. It looks for breaking PRs since the
+last release and compares the public API with
+[cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks), which you
+install once with `cargo install cargo-semver-checks --locked`. That tool does not
+see changed behavior, macros or the CLI, so mark those breaks in the PR title.
+Pass `--allow-minor` for a break that no PR was marked for. The release workflow checks again
+that a patch breaks nothing before it publishes.
+
 1. Keep `OPENAI_API_KEY` configured in the protected `release`
    environment. Rosie uses `openai/gpt-6-luna`; OpenCode receives no
    GitHub or crates.io publication token.

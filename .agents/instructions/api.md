@@ -1,7 +1,9 @@
 # Public changes
 
 In `0.x.y`, keep patch releases compatible. Reserve breaking changes for a minor
-release when the new design is clearly better. Remove deprecated code and document
+release when the new design is clearly better. Release additions and fixes as patches,
+because every crate that exposes tui-lipan types must release again for a new minor.
+Remove deprecated code and document
 its replacement. Update consumers, tests, examples and the relevant guide together.
 
 Mark breaks with `!` after the commit or PR type and optional scope. Put a
