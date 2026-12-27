@@ -385,8 +385,17 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Build web hello example
-        run: cargo build --manifest-path examples/web/hello/Cargo.toml --target wasm32-unknown-unknown
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Build web hello and test the packaged React and Solid adapters
+        working-directory: examples/web
+        run: |
+          npm ci --ignore-scripts
+          (cd hello && npm exec --yes --package=wasm-pack@0.15.0 -- wasm-pack build --dev --target web)
+          export CHROME_BIN="$(command -v google-chrome)"
+          npm run test:package
 
       - name: Build web search palette example
         run: cargo build --manifest-path examples/web/search_palette/Cargo.toml --target wasm32-unknown-unknown

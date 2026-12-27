@@ -109,12 +109,16 @@ the same constructor and methods as the [counter](../examples/web/hello/src/lib.
 For a keyboard-only app you can omit `on_mouse`. Export `prime_clipboard_text`
 to pass plain text from a browser paste event to the web clipboard cache.
 
-The package lives in [examples/web](../examples/web/package.json). In an existing
-React or Solid project, install it from your checkout. The `--install-links` flag
-copies the package so it uses the page's copy of your framework.
+The [npm package](../examples/web/package.json) has separate React and Solid
+entry points. Install the archive in an app with either React 18+ or Solid 1.9.
+The package includes the components and their TypeScript declarations. Your
+app supplies the WASM handle and its matching binary.
 
 ```bash
-npm install --install-links /path/to/tui-lipan/examples/web @xterm/xterm@6.0.0
+# From the tui-lipan checkout
+(cd examples/web && npm pack)
+# In your app
+npm install /path/to/tui-lipan/examples/web/tui-lipan-web-0.1.0.tgz @xterm/xterm@6.0.0
 ```
 
 Initialize WASM once in your browser entry point, before rendering the component.
@@ -153,13 +157,13 @@ Mode may repeat them. Changing `handle` starts a fresh app. The adapter owns
 
 To check both adapters against the real counter with Node, wasm-pack and Chromium,
 run from the repository root. The [fixture](../examples/web/adapters/fixture.ts)
-includes both framework entry points.
+includes both framework entry points. The check installs the packed archive in a temporary consumer before compiling and running that fixture.
 
 ```bash
 cd examples/web
 npm ci
 (cd hello && wasm-pack build --dev --target web)
-CHROME_BIN=/path/to/chromium npm test
+CHROME_BIN=/path/to/chromium npm run test:package
 ```
 
 ## Writing a web app
