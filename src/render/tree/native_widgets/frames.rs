@@ -1,7 +1,7 @@
 //! Pixel accents follow the bands already allocated and painted by Frame.
 //! Check the final cells first. A child, merged seam or scrollbar may have
 //! taken over a band, in which case that paint must survive intact.
-use super::{Control, colors};
+use super::{Control, colors, overlay::Heading};
 use crate::app::presentation::OverlaySurfaceKey;
 use crate::automation::SemanticRole;
 use crate::core::node::{Node, NodeTree};
@@ -79,15 +79,20 @@ pub(super) fn paint(
     let outer = paint.rect;
     paint.rect = paint.translated(node.rect, inner);
     let body = if panel.border {
-        paint.outline(panel, radius, None, bar.is_some())
+        let heading = match bar {
+            Some(_) if panel.detached_heading => Heading::Detached,
+            Some((_, Some(_))) => Heading::Joined,
+            _ => Heading::None,
+        };
+        paint.outline(panel, radius, None, heading)
     } else {
         Some((paint.rect, radius))
     };
     paint.rect = outer;
     if body
         .and_then(|(body, radius)| {
-            if let Some((area, fill)) = bar {
-                bar_corners(paint, area, body, radius, fill);
+            if let Some((area, Some(fill))) = bar {
+                bar_corners(paint, area, body, radius, fill, panel.detached_heading);
             }
             decorations(paint, panel, body, radius, start)
         })
@@ -97,16 +102,15 @@ pub(super) fn paint(
     }
 }
 
-/// A separate heading can join an unlabeled frame without moving either
-/// widget. Only a flush, padded, single-row heading qualifies. A custom
-/// end cap, clipped row or merged seam retains its own shape.
+/// Only a flush, single-row heading participates. A padded heading can
+/// share the outline. Custom caps always keep their own paint.
 fn preceding_bar(
     tree: &NodeTree,
     node: &Node,
     frame: &PresentationFrame<'_>,
     index: usize,
     paint: &Control<'_, '_>,
-) -> Option<(NativeRect, Color)> {
+) -> Option<(NativeRect, Option<Color>)> {
     let siblings = &tree.node(node.parent?).children;
     let at = siblings.iter().position(|&id| id == node.id)?;
     let heading = tree.node(*siblings.get(at.checked_sub(1)?)?);
@@ -122,8 +126,7 @@ fn preceding_bar(
     {
         return None;
     }
-    let fill = cap_fill(paint, area, false)?;
-    Some((area, fill))
+    Some((area, cap_fill(paint, area, false)))
 }
 
 fn cap_fill(paint: &Control<'_, '_>, bar: NativeRect, integrated: bool) -> Option<Color> {
@@ -145,8 +148,10 @@ fn bar_corners(
     body: NativeRect,
     radius: f32,
     fill: Color,
+    detached: bool,
 ) {
-    let rect = NativeRect::new(body.x, bar.y, body.width, bar.height + radius);
+    let extension = if detached { 0. } else { radius };
+    let rect = NativeRect::new(body.x, bar.y, body.width, bar.height + extension);
     for x in [bar.x, bar.x + bar.width - paint.cw] {
         let clip = NativeRect::new(x, bar.y, paint.cw, bar.height);
         paint.mask(clip, true);
@@ -226,7 +231,9 @@ pub(super) fn decorations(
             && decoration.placement == DecorationPlacement::Border
         {
             let fill = cap_fill(paint, area, true)?;
-            bar_corners(paint, area, body, radius, fill);
+            if paint.at(area.x, area.y)?.symbol() == " " {
+                bar_corners(paint, area, body, radius, fill, false);
+            }
             continue;
         }
         let border = decoration.placement == DecorationPlacement::Border;
@@ -603,6 +610,8 @@ mod tests {
         border: bool,
         style: BorderStyle,
         placement: DecorationPlacement,
+        detached: bool,
+        footer: bool,
     }
 
     impl Component for Pane {
@@ -622,6 +631,7 @@ mod tests {
                 .into();
             let body = Frame::new()
                 .border(self.border)
+                .detached_heading(self.detached)
                 .border_style(self.style)
                 .padding(1)
                 .style(Style::new().fg(Color::White).bg(PANEL))
@@ -631,7 +641,7 @@ mod tests {
                         .style(Style::new().fg(INK)),
                 )
                 .child(VStack::new().padding((0, 1)).child(Text::new("log")));
-            let body = if self.border {
+            let body = if self.border && self.footer {
                 body.footer_left("Ready")
             } else {
                 body
@@ -641,6 +651,149 @@ mod tests {
                 .child(bar.semantic_role(SemanticRole::Heading))
                 .child(body)
                 .into()
+        }
+    }
+
+    #[test]
+    fn detached_heading_keeps_the_same_cells_and_rounds_both_facing_edges() {
+        let mut profile = HostProfile::new(
+            26,
+            9,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        profile.native_rendering = true;
+        let cells = [false, true].map(|detached| {
+            let pane = Pane {
+                border: true,
+                style: BorderStyle::Rounded,
+                placement: DecorationPlacement::Inside,
+                detached,
+                footer: false,
+            };
+            let mut app = HostedApp::new(App::new(), pane, (), profile, ()).unwrap();
+            let frame = app.frame().unwrap().unwrap();
+            let surface = &frame.surfaces[0];
+            let (height, top, radius) = if detached {
+                (20., 24., 8.)
+            } else {
+                (28., 20., 0.)
+            };
+            assert!(surface.primitives.iter().any(|op| matches!(op,
+                NativePrimitive::Box { rect, fill: INK, radius: 8., .. }
+                if rect.y == 0. && rect.height == height
+            )));
+            assert!(surface.primitives.iter().any(|op| matches!(op,
+                NativePrimitive::Box { rect, clip, radius: r, stroke: Some(_), .. }
+                if rect.y == top && clip.y == 20. && *r == radius
+                    && rect.y + rect.height == if detached { 176. } else { 180. }
+            )));
+            (0..9)
+                .map(|y| {
+                    (0..26)
+                        .map(|x| surface.cells.cell(x, y).unwrap().symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(cells[0], cells[1]);
+    }
+
+    #[test]
+    fn integrated_header_keeps_its_caps_and_native_side_strokes() {
+        use crate::widgets::DecorationGlyph::Custom;
+        struct Header {
+            half: bool,
+            modal: bool,
+        }
+        impl Component for Header {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                let mut frame = Frame::new()
+                    .border_style(BorderStyle::Rounded)
+                    .style(Style::new().fg(Color::White).bg(PANEL))
+                    .title_content(
+                        Text::new(if self.half { "Build" } else { "<Build>" })
+                            .style(Style::new().bg(INK)),
+                    );
+                if self.half {
+                    frame = frame.decoration(
+                        EdgeDecoration::new(Edge::Top)
+                            .glyph(Custom(' '))
+                            .cap_start(Custom('▐'))
+                            .cap_end(Custom('▌'))
+                            .style(Style::new().fg(INK).bg(PANEL)),
+                    );
+                }
+                let frame = frame.child(Text::new("log"));
+                if self.modal {
+                    Modal::new()
+                        .chrome(crate::style::OverlayChrome::soft())
+                        .border(false)
+                        .padding(0)
+                        .width(Length::Px(9))
+                        .height(Length::Px(5))
+                        .child(frame)
+                        .into()
+                } else {
+                    frame.into()
+                }
+            }
+        }
+        let mut profile = HostProfile::new(
+            9,
+            5,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        profile.native_rendering = true;
+        profile.max_surfaces = 4;
+        for (half, modal) in [(false, false), (true, false), (true, true)] {
+            let mut app =
+                HostedApp::new(App::new(), Header { half, modal }, (), profile, ()).unwrap();
+            let frame = app.frame().unwrap().unwrap();
+            let surface = &frame.surfaces[usize::from(modal)];
+            let (left, right, cap) = if half {
+                (0, 8, ("▐", "▌"))
+            } else {
+                (1, 7, ("<", ">"))
+            };
+            assert_eq!(
+                (
+                    surface.cells.cell(left, 0).unwrap().symbol(),
+                    surface.cells.cell(right, 0).unwrap().symbol()
+                ),
+                cap
+            );
+            for x in [left, right] {
+                let x = f32::from(x) * 10.;
+                assert!(!surface.primitives.iter().any(|op| matches!(op,
+                    NativePrimitive::Mask { rect, .. } if rect.y == 0. && rect.x < x+10. && rect.x+rect.width > x
+                )));
+            }
+            if modal {
+                assert!(
+                    !surface.primitives.iter().any(|op| matches!(op,
+                        NativePrimitive::Contour { rect, .. } if rect.y > 0.
+                    )),
+                    "the overlay clip must include the full live title"
+                );
+                continue;
+            }
+            assert!(surface.primitives.iter().any(|op| matches!(op,
+                NativePrimitive::Box { rect, clip, stroke: Some((Color::White, 1.)), .. }
+                if rect.y == 10. && clip.x == 0. && clip.y == 20.
+            )));
         }
     }
 
@@ -724,6 +877,8 @@ mod tests {
                         border,
                         style,
                         placement,
+                        detached: false,
+                        footer: true,
                     },
                     (),
                     profile,

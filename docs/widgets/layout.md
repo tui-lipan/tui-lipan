@@ -368,6 +368,7 @@ over clickable labels.
 | `border_merge_mode` | `BorderMergeMode` | `Replace` \| `Exact` \| `Fuzzy` (default `Exact`) |
 | `border_gradient` | `Option<ColorGradient>` | Horizontal RGB gradient for border glyphs in `BorderMergeMode::Replace`. Labels and merged borders retain their solid style. |
 | `join_frame` | `bool` | Draw junction caps when adjacent to another bordered Frame |
+| `detached_heading` | `bool` | Leave a visual gap below a preceding heading on native hosts (default `false`) |
 | `active_tab` | `usize` | Active border tab index |
 | `tab_titles` | `IntoIterator<Item = impl Into<RichText>>` | Border-embedded tab titles |
 | `on_tab_change` | `Callback<TabsEvent>` | Border tab click |
@@ -416,8 +417,15 @@ interrupt it for embedded header and footer labels. Each edge moves inward
 only when it carries a label. A padded, single-row heading marked with
 `Element::semantic_role(SemanticRole::Heading)` immediately above an unlabeled
 frame can share its rounded outline when the two siblings are flush and equally
-wide. Custom caps, merged seams, gradients and clipped frames keep their cell
-paint when a native stroke would cover detail.
+wide. Set `.detached_heading(true)` on the frame to give the bar its own
+corners and a small gap above the border. The bottom edge also leaves room for
+the next bar in a stack. Both gaps fit inside existing border rows, so terminal
+cells, content height and pointer targets stay put.
+
+A full-width `title_content` header keeps its own end caps between the frame
+corners. Half-block caps on a header decoration keep their half-cell width.
+Merged seams, gradients and clipped frames keep their cell paint when a
+native stroke would cover detail.
 
 **Clipping**: Children are automatically clipped to the Frame's inner content area (inside borders and padding).
 

@@ -56,7 +56,7 @@ pub(super) fn collect(
             node.rect,
             node.rect.inset(panel.decoration_outside_padding()),
         );
-        let body = paint.outline(panel, radius, Some(overlay.layer), false);
+        let body = paint.outline(panel, radius, Some(overlay.layer), Heading::None);
         paint.rect = rect;
         if let Some((_, radius)) = body.filter(|&(r, radius)| {
             frames::decorations(&mut paint, panel, r, radius, start).is_some()
@@ -67,6 +67,13 @@ pub(super) fn collect(
             paint.output.truncate(start);
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Heading {
+    None,
+    Joined,
+    Detached,
 }
 
 struct Thumb {
@@ -99,12 +106,13 @@ impl Control<'_, '_> {
         panel: &FrameNode,
         radius: f32,
         layer: Option<OverlayLayer>,
-        joined: bool,
+        heading: Heading,
     ) -> Option<(NativeRect, f32)> {
         let r = self.rect;
         let w = (r.width / self.cw).round() as u16;
         let h = (r.height / self.ch).round() as u16;
         let decorated = |edge| frames::border_decoration(panel, edge);
+        let content = panel.has_header && !decorated(Edge::Top);
         if w < 3
             || h < 3
             || !panel.border
@@ -112,8 +120,22 @@ impl Control<'_, '_> {
             || !panel.tab_titles.is_empty()
             || panel.border_gradient.is_some()
             || panel.compact
-            || (panel.has_header && !decorated(Edge::Top))
+            || (panel.has_header && panel.header.has_labels())
+            || (content && (panel.header.padding.left != 0 || panel.header.padding.right != 0))
         {
+            return None;
+        }
+
+        // A content header owns its cells between the two corners. A filled
+        // top decoration may also occupy both corners (padded or half caps).
+        let half_caps = panel.has_header
+            && decorated(Edge::Top)
+            && self.relative_cell(0, 0)?.symbol() == "▐"
+            && self.relative_cell(w - 1, 0)?.symbol() == "▌";
+
+        // Unlike a label, a live header stays in the cell layer. Insetting
+        // an overlay's clip would cut off the top half of those glyphs.
+        if layer.is_some() && (content || half_caps) {
             return None;
         }
 
@@ -173,6 +195,9 @@ impl Control<'_, '_> {
         .into_iter()
         .enumerate()
         {
+            if row == 0 && content {
+                continue;
+            }
             if decorated(edge) {
                 if labels.has_labels() {
                     return None;
@@ -235,8 +260,21 @@ impl Control<'_, '_> {
                 0.
             }
         };
-        let top = inset(Edge::Top, 0);
-        let bottom = inset(Edge::Bottom, 1);
+        // A detached bar needs clearance from both its own frame and the
+        // frame above it in a stack. Use only space inside the border rows.
+        let gap = if heading == Heading::Detached {
+            (self.ch * 0.2)
+                .round()
+                .min((self.ch - radius - weight).max(0.))
+        } else {
+            0.
+        };
+        let top = if content || half_caps {
+            (self.ch * 0.5).floor()
+        } else {
+            inset(Edge::Top, 0).max(gap)
+        };
+        let bottom = inset(Edge::Bottom, 1).max(gap);
         let body = NativeRect::new(
             r.x + side,
             r.y + top,
@@ -250,7 +288,7 @@ impl Control<'_, '_> {
             radius,
             weight,
             double: style == BorderStyle::Double,
-            joined: joined || panel.has_header,
+            joined: heading == Heading::Joined || (panel.has_header && !content && !half_caps),
             overlay: layer.is_some(),
         };
         if layer.is_some() {
@@ -261,6 +299,18 @@ impl Control<'_, '_> {
         }
         for (i, labels) in rows.iter().enumerate() {
             if i == 0 && panel.has_header {
+                if content || half_caps {
+                    // Preserve the live header, including the shaped caps.
+                    // Half blocks occupy the inner half of each corner cell.
+                    let end = if half_caps { self.cw * 0.5 } else { self.cw };
+                    for x in [r.x, r.x + r.width - end] {
+                        let corner = NativeRect::new(x, r.y, end, self.ch);
+                        if !half_caps {
+                            self.mask(corner, true);
+                        }
+                        self.band(&outline, corner, true);
+                    }
+                }
                 continue;
             }
             let interactive = if i == 0 {

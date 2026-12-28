@@ -785,6 +785,17 @@ impl Frame {
         self
     }
 
+    /// Leave a small gap under a flush, single-row sibling marked as a heading.
+    ///
+    /// Native drawing uses space within both border rows so a bar below the
+    /// frame also stays clear of its bottom edge. The heading and
+    /// content keep their layout, hit regions and terminal cells. By default
+    /// a padded heading joins the frame.
+    pub fn detached_heading(mut self, detached: bool) -> Self {
+        self.props.detached_heading = detached;
+        self
+    }
+
     /// Join borders with neighboring frames when edges touch.
     pub fn join_frame(mut self, join: bool) -> Self {
         self.props.join_frame = join;
@@ -1020,6 +1031,7 @@ impl crate::layout::hash::LayoutHash for Frame {
         self.props.border_edges.hash(hasher);
         self.props.border_merge_mode.hash(hasher);
         self.props.join_frame.hash(hasher);
+        self.props.detached_heading.hash(hasher);
         self.props.padding.hash(hasher);
         self.props.compact.hash(hasher);
         self.props.collapsible.hash(hasher);
