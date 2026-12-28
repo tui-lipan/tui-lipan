@@ -24,8 +24,11 @@ configuration. Inline and headless runs do not connect.
 The app keeps one widget tree and one terminal layout. The desktop can draw
 rounded controls, fractional progress and slider positions, image pixels,
 scrolling layers and overlay shadows. It shapes labels and document prose
-within the original line bounds. Code, complex selections and unsupported
-controls keep their cell paint. [Overlay chrome](#frames) applies to the
+within the original line bounds. A borderless search field keeps its blank
+padding on focus. A list item's description stays aligned to the right edge
+of its column, including on rows with a gutter or extra padding. Code,
+custom glyphs and captions that no longer match their visible cells keep
+their cell paint. [Overlay chrome](#frames) applies to the
 same widgets in a standalone desktop window.
 
 Shortcuts, focus and paste still travel through the terminal. The desktop can
