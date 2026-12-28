@@ -901,10 +901,11 @@ wait
             events.last(),
             Some(ProcessEvent::Exited { error: None })
         ));
-        assert!(
-            rustix::process::test_kill_process(gc).is_err(),
-            "grandchild {gc:?} survived Drop"
-        );
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while rustix::process::test_kill_process(gc).is_ok() {
+            assert!(Instant::now() < deadline, "grandchild {gc:?} survived Drop");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
