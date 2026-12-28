@@ -102,7 +102,7 @@ size and twelve grid renderers.
 
 ```toml
 [dependencies]
-tui-lipan = "0.62"
+tui-lipan = "0.63"
 ```
 
 ```rust
@@ -325,7 +325,7 @@ paints the same cell grid for terminals, desktop hosts, the browser and headless
 To build without the system clipboard dependency:
 
 ```toml
-tui-lipan = { version = "0.62", default-features = false }
+tui-lipan = { version = "0.63", default-features = false }
 ```
 
 For smaller shipping binaries, [define a size-optimized profile](docs/quick-start.md#smaller-binaries)
