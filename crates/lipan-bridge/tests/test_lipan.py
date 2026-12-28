@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -14,6 +17,7 @@ from lipan import (
     column,
     input_field,
     number_input,
+    progress,
     radio,
     render,
     row,
@@ -253,6 +257,177 @@ class BindingTests(unittest.TestCase):
             with self.assertRaises(BridgeError):
                 app.click("off")
             self.assertTrue(app.closed)
+
+    def test_tone_and_progress(self) -> None:
+        frame = render(
+            lambda: column(
+                text("Ready", tone="success"),
+                progress(0.5, label="50%", tone="accent"),
+            ),
+            30,
+            4,
+        )
+        self.assertIn("Ready", frame.text)
+        self.assertIn("50%", frame.text)
+        with self.assertRaises(BridgeError):
+            render(lambda: text("Bad", color="#fff", tone="error"))
+        with self.assertRaises(BridgeError):
+            render(lambda: progress(1.5))
+
+    def _embedded(self, script: str) -> subprocess.Popen[str]:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent / "python")
+        proc = subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        assert proc.stdin is not None
+        init = {"op": "init", "protocol": 1, "host": {"name": "t", "version": "1"}, "settings": None}
+        proc.stdin.write(json.dumps(init) + "\n")
+        proc.stdin.flush()
+        return proc
+
+    def test_messages_sent_during_setup_arrive_in_order(self) -> None:
+        proc = self._embedded("""
+import time
+from lipan import connect
+app = connect()
+time.sleep(0.3)
+seen = []
+def on_message(name, data):
+    time.sleep(0.05 if data == 0 else 0)
+    seen.append(data)
+    if name == "last":
+        app.send("seen", seen)
+app.on_message(on_message)
+app.wait()
+""")
+        assert proc.stdin is not None and proc.stdout is not None
+        for index in range(5):
+            message = {"op": "message", "name": "last" if index == 4 else "n", "data": index}
+            proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+        self.assertEqual(json.loads(proc.stdout.readline())["op"], "ready")
+        self.assertEqual(json.loads(proc.stdout.readline())["data"], [0, 1, 2, 3, 4])
+        proc.communicate(timeout=5)
+        self.assertEqual(proc.returncode, 0)
+
+    def test_failed_setup_ends_the_process(self) -> None:
+        for failure, code in (("raise RuntimeError('no key')", 1), ("raise SystemExit(3)", 3)):
+            proc = self._embedded(f"import time\nfrom lipan import connect\napp = connect()\ntime.sleep(0.1)\n{failure}\n")
+            # The host keeps stdin open.
+            self.assertEqual(proc.wait(timeout=5), code)
+            proc.communicate()
+
+    def test_connect_embedded_protocol(self) -> None:
+        script = """
+import asyncio
+from lipan import connect, column, text, button, progress
+
+app = connect()
+print("py-debug-to-stderr")
+count = 0
+
+async def inc() -> None:
+    global count
+    await asyncio.sleep(0.01)
+    count += 1
+
+async def boom() -> None:
+    raise RuntimeError("py-handler-boom")
+
+app.surface("main", lambda: column(
+    text(f"host:{app.host['name']} count:{count}", tone="accent"),
+    progress(min(1.0, count / 10.0), label=f"{count}/10", tone="success"),
+    button("inc", "Inc", inc),
+    button("boom", "Boom", boom),
+))
+
+async def on_msg(name: str, data: object) -> None:
+    if name == "ping":
+        app.send("pong", {"seen": data, "settings": app.settings})
+    elif name == "remove":
+        app.remove_surface("main")
+
+app.on_message(on_msg)
+app.wait()
+"""
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent / "python")
+        proc = subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+        )
+        assert proc.stdin and proc.stdout and proc.stderr
+        try:
+            proc.stdin.write(
+                json.dumps(
+                    {
+                        "op": "init",
+                        "protocol": 1,
+                        "host": {"name": "opencode", "version": "0.9.0"},
+                        "settings": {"flag": True},
+                    }
+                ).encode("utf-8")
+                + b"\n"
+            )
+            proc.stdin.flush()
+
+            self.assertEqual(json.loads(proc.stdout.readline()), {"op": "ready", "protocol": 1})
+            first = json.loads(proc.stdout.readline())
+            self.assertEqual(first["op"], "view")
+            self.assertEqual(first["surface"], "main")
+            self.assertEqual(first["ack"], 0)
+            self.assertEqual(first["root"]["children"][0]["value"], "host:opencode count:0")
+
+            proc.stdin.write(
+                b'{"op":"event","surface":"main","seq":1,"event":"press","id":"inc"}\n'
+            )
+            proc.stdin.flush()
+            after_inc = json.loads(proc.stdout.readline())
+            self.assertEqual(after_inc["ack"], 1)
+            self.assertEqual(after_inc["root"]["children"][0]["value"], "host:opencode count:1")
+
+            proc.stdin.write(
+                b'{"op":"event","surface":"main","seq":2,"event":"press","id":"boom"}\n'
+            )
+            proc.stdin.flush()
+            after_boom = json.loads(proc.stdout.readline())
+            self.assertEqual(after_boom["ack"], 2)
+
+            proc.stdin.write(b'{"op":"message","name":"ping","data":{"k":7}}\n')
+            proc.stdin.flush()
+            self.assertEqual(
+                json.loads(proc.stdout.readline()),
+                {"op": "message", "name": "pong", "data": {"seen": {"k": 7}, "settings": {"flag": True}}},
+            )
+
+            proc.stdin.write(b'{"op":"message","name":"remove","data":null}\n')
+            proc.stdin.flush()
+            self.assertEqual(
+                json.loads(proc.stdout.readline()),
+                {"op": "view", "surface": "main", "ack": 2, "root": None},
+            )
+
+            proc.stdin.close()
+            stderr_text = proc.stderr.read().decode("utf-8")
+            self.assertEqual(proc.wait(timeout=3), 0)
+            self.assertIn("py-debug-to-stderr", stderr_text)
+            self.assertIn("py-handler-boom", stderr_text)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdin.close()
+            proc.stdout.close()
+            proc.stderr.close()
 
 
 if __name__ == "__main__":

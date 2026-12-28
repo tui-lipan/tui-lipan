@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lipan-bridge"
-version = "0.1.0"
+version = "0.62.0"
 description = "Declarative tui-lipan terminal UI components for Python"
 readme = "README.md"
 license = "MPL-2.0"

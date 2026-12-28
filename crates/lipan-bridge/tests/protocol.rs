@@ -219,3 +219,44 @@ fn number_input_keeps_draft_locally_and_only_commits_valid_changes() {
     );
     assert_eq!(messages[6]["controls"][0]["value"], 3.0);
 }
+
+#[test]
+fn tone_and_progress_validate_and_render_and_bundled_clients_match() {
+    // Rejects text specifying both color and tone, unknown tone, or out-of-range progress.
+    for root in [
+        json!({"kind": "text", "value": "x", "bold": false, "color": "#ff0000", "tone": "error"}),
+        json!({"kind": "text", "value": "x", "bold": false, "color": null, "tone": "neon"}),
+        json!({"kind": "progress", "value": -0.1, "label": null, "tone": null}),
+        json!({"kind": "progress", "value": 1.5, "label": "Over", "tone": "warning"}),
+    ] {
+        let messages = exchange(&[json!({"op":"view","root":root})]);
+        assert!(messages[0]["error"].is_string(), "{messages:?}");
+    }
+
+    // Valid tone text + one-line progress bar render cleanly.
+    let messages = exchange(&[
+        json!({
+            "op": "view",
+            "root": {
+                "kind": "stack", "horizontal": false, "gap": 0, "padding": 0, "border": false,
+                "children": [
+                    {"kind": "text", "value": "OK", "bold": false, "color": null, "tone": "success"},
+                    {"kind": "progress", "value": 0.5, "label": "50%", "tone": "accent"}
+                ]
+            }
+        }),
+        json!({"op": "close"}),
+    ]);
+    let text = messages[0]["text"].as_str().unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "OK");
+    assert!(
+        lines[1].contains("50%"),
+        "missing progress label in {text:?}"
+    );
+    assert!(messages[0]["ansi"].as_str().unwrap().contains("\x1b["));
+
+    assert!(lipan_bridge::clients::NODE.contains("export async function connect("));
+    assert!(lipan_bridge::clients::NODE_TYPES.contains("export function connect("));
+    assert!(lipan_bridge::clients::PYTHON.contains("def connect("));
+}

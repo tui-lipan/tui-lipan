@@ -8,7 +8,29 @@ use tui_lipan::{NumberInputAction, NumberInputEvent, NumberInputState, TabIdEven
 
 use crate::Result;
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    Muted,
+    Accent,
+    Success,
+    Warning,
+    Error,
+}
+
+impl Tone {
+    fn style(self, theme: &Theme) -> Style {
+        match self {
+            Self::Muted => theme.muted,
+            Self::Accent => theme.accent,
+            Self::Success => Style::new().fg(theme.status.success),
+            Self::Warning => Style::new().fg(theme.status.warning),
+            Self::Error => Style::new().fg(theme.status.error),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Node {
     Stack {
@@ -21,7 +43,17 @@ pub enum Node {
     Text {
         value: Arc<str>,
         bold: bool,
+        #[serde(default)]
         color: Option<String>,
+        #[serde(default)]
+        tone: Option<Tone>,
+    },
+    Progress {
+        value: f64,
+        #[serde(default)]
+        label: Option<Arc<str>>,
+        #[serde(default)]
+        tone: Option<Tone>,
     },
     Button {
         id: Arc<str>,
@@ -99,7 +131,7 @@ pub enum Node {
     },
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "event", rename_all = "lowercase")]
 pub enum Event {
     Press { id: Arc<str> },
@@ -124,9 +156,31 @@ pub enum BridgeMsg {
     Ignore,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum LocalValue {
+    Text(Arc<str>),
+    Bool(bool),
+    Float(f64),
+    Choice(Arc<str>),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PendingEdit {
+    pub(crate) seq: u64,
+    pub(crate) value: Option<LocalValue>,
+}
+
+#[derive(Default)]
+pub(crate) struct RenderOptions<'a> {
+    pub(crate) scope: Option<&'a str>,
+    pub(crate) pending: Option<&'a HashMap<Arc<str>, PendingEdit>>,
+    pub(crate) embedded: bool,
+}
+
 struct NumberEntry {
     state: NumberInputState,
     prop_value: Option<f64>,
+    emitted_value: Option<f64>,
     pending_sync: bool,
 }
 
@@ -146,12 +200,20 @@ fn opt_f64_eq(a: Option<f64>, b: Option<f64>) -> bool {
 
 impl WidgetState {
     pub fn sync(&mut self, root: &Node) {
+        self.sync_with_pending(root, None);
+    }
+
+    pub(crate) fn sync_with_pending(
+        &mut self,
+        root: &Node,
+        pending: Option<&HashMap<Arc<str>, PendingEdit>>,
+    ) {
         let mut enabled_selects = HashSet::new();
         let mut seen_numbers = HashSet::new();
-        let mut pending = vec![root];
-        while let Some(node) = pending.pop() {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
             match node {
-                Node::Stack { children, .. } => pending.extend(children),
+                Node::Stack { children, .. } => stack.extend(children),
                 Node::Select {
                     id,
                     disabled: false,
@@ -161,16 +223,24 @@ impl WidgetState {
                 }
                 Node::Number { id, value, .. } => {
                     seen_numbers.insert(id.clone());
+                    let is_pending = pending.is_some_and(|map| map.contains_key(id));
                     match self.numbers.get_mut(id) {
                         Some(entry) => {
+                            if is_pending {
+                                continue;
+                            }
                             if !opt_f64_eq(entry.prop_value, *value) {
-                                entry.state = NumberInputState::new(*value);
+                                if !opt_f64_eq(entry.state.value(), *value) {
+                                    entry.state = NumberInputState::new(*value);
+                                }
                                 entry.prop_value = *value;
+                                entry.emitted_value = *value;
                                 entry.pending_sync = false;
                             } else if entry.pending_sync {
                                 if !opt_f64_eq(entry.state.value(), *value) {
                                     entry.state = NumberInputState::new(*value);
                                 }
+                                entry.emitted_value = *value;
                                 entry.pending_sync = false;
                             }
                         }
@@ -180,6 +250,7 @@ impl WidgetState {
                                 NumberEntry {
                                     state: NumberInputState::new(*value),
                                     prop_value: *value,
+                                    emitted_value: *value,
                                     pending_sync: false,
                                 },
                             );
@@ -209,6 +280,7 @@ impl WidgetState {
             .or_insert_with(|| NumberEntry {
                 state: NumberInputState::new(event.value),
                 prop_value: event.value,
+                emitted_value: event.value,
                 pending_sync: false,
             });
         entry.state.apply(&event);
@@ -219,7 +291,8 @@ impl WidgetState {
         {
             return None;
         }
-        if !opt_f64_eq(event.value, entry.prop_value) {
+        if !opt_f64_eq(event.value, entry.emitted_value) {
+            entry.emitted_value = event.value;
             entry.pending_sync = true;
             return Some(Event::Number {
                 id,
@@ -252,8 +325,16 @@ fn validate_choices(
     Ok(())
 }
 
+pub(crate) fn scoped_automation_id(scope: &str, id: &str) -> String {
+    format!("{scope}/{id}")
+}
+
 impl Node {
     pub fn validate(&self) -> Result<()> {
+        self.validate_for_surface(None)
+    }
+
+    pub fn validate_for_surface(&self, surface: Option<&str>) -> Result<()> {
         let mut ids = HashSet::new();
         let mut pending = vec![(self, 1)];
         while let Some((node, depth)) = pending.pop() {
@@ -264,12 +345,20 @@ impl Node {
                 Self::Stack { children, .. } => {
                     pending.extend(children.iter().map(|child| (child, depth + 1)));
                 }
-                Self::Text { color, .. } => {
+                Self::Text { color, tone, .. } => {
+                    if color.is_some() && tone.is_some() {
+                        return Err("text cannot specify both color and tone".into());
+                    }
                     if color
                         .as_ref()
                         .is_some_and(|hex| Color::hex(hex) == Color::Reset)
                     {
                         return Err("expected an RGB hex color".into());
+                    }
+                }
+                Self::Progress { value, .. } => {
+                    if !value.is_finite() || !(0.0..=1.0).contains(value) {
+                        return Err("expected progress value in 0..=1".into());
                     }
                 }
                 Self::Button { id, label, .. }
@@ -282,6 +371,9 @@ impl Node {
                 | Self::Select { id, label, .. }
                 | Self::Radio { id, label, .. } => {
                     AutomationId::try_new(id.clone())?;
+                    if let Some(surface) = surface {
+                        AutomationId::try_new(scoped_automation_id(surface, id))?;
+                    }
                     if !ids.insert(id) {
                         return Err(format!("duplicate control ID: {id}").into());
                     }
@@ -366,7 +458,43 @@ impl Node {
         Ok(())
     }
 
-    pub fn element(&self, link: &Link<BridgeMsg>, state: &WidgetState) -> Element {
+    pub(crate) fn collect_control_ids(&self, out: &mut HashSet<Arc<str>>) {
+        let mut stack = vec![self];
+        while let Some(node) = stack.pop() {
+            match node {
+                Self::Stack { children, .. } => stack.extend(children),
+                Self::Text { .. } | Self::Progress { .. } => {}
+                Self::Button { id, .. }
+                | Self::Checkbox { id, .. }
+                | Self::Tabs { id, .. }
+                | Self::Slider { id, .. }
+                | Self::Input { id, .. }
+                | Self::TextArea { id, .. }
+                | Self::Number { id, .. }
+                | Self::Select { id, .. }
+                | Self::Radio { id, .. } => {
+                    out.insert(id.clone());
+                }
+            }
+        }
+    }
+
+    pub fn element(&self, link: &Link<BridgeMsg>, state: &WidgetState, theme: &Theme) -> Element {
+        self.element_with(link, state, theme, &RenderOptions::default())
+    }
+
+    pub(crate) fn element_with(
+        &self,
+        link: &Link<BridgeMsg>,
+        state: &WidgetState,
+        theme: &Theme,
+        opts: &RenderOptions<'_>,
+    ) -> Element {
+        let local_value = |id: &Arc<str>| -> Option<&LocalValue> {
+            opts.pending
+                .and_then(|map| map.get(id))
+                .and_then(|edit| edit.value.as_ref())
+        };
         match self {
             Self::Stack {
                 horizontal,
@@ -375,7 +503,9 @@ impl Node {
                 padding,
                 border,
             } => {
-                let items = children.iter().map(|child| child.element(link, state));
+                let items = children
+                    .iter()
+                    .map(|child| child.element_with(link, state, theme, opts));
                 if *horizontal {
                     HStack::new()
                         .height(Length::Auto)
@@ -385,23 +515,48 @@ impl Node {
                         .border(*border)
                         .into()
                 } else {
-                    VStack::new()
+                    let mut stack = VStack::new()
                         .children(items)
                         .padding(u16::from(*padding))
                         .gap(u16::from(*gap))
-                        .border(*border)
-                        .into()
+                        .border(*border);
+                    if opts.embedded {
+                        stack = stack.height(Length::Auto);
+                    }
+                    stack.into()
                 }
             }
-            Self::Text { value, bold, color } => {
-                let mut style = Style::new();
+            Self::Text {
+                value,
+                bold,
+                color,
+                tone,
+            } => {
+                let mut style = match (color, tone) {
+                    (Some(hex), None) => Style::new().fg(Color::hex(hex)),
+                    (None, Some(tone)) => tone.style(theme),
+                    _ => Style::new(),
+                };
                 if *bold {
                     style = style.bold();
                 }
-                if let Some(hex) = color {
-                    style = style.fg(Color::hex(hex));
+                let mut text = Text::new(value.clone()).style(style);
+                if opts.embedded {
+                    text = text.overflow(Overflow::Wrap);
                 }
-                Text::new(value.clone()).style(style).into()
+                text.into()
+            }
+            Self::Progress { value, label, tone } => {
+                let mut bar = ProgressBar::new(*value).height(Length::Px(1));
+                if let Some(label) = label
+                    && !label.is_empty()
+                {
+                    bar = bar.label(label.to_string());
+                }
+                if let Some(tone) = tone {
+                    bar = bar.filled_style(tone.style(theme));
+                }
+                bar.into()
             }
             Self::Button {
                 id,
@@ -412,7 +567,7 @@ impl Node {
                 let button = Button::new(label.clone()).disabled(*disabled).on_click(
                     link.callback(move |_| BridgeMsg::Peer(Event::Press { id: target.clone() })),
                 );
-                control(button, id, label)
+                control(button, id, label, opts.scope)
             }
             Self::Checkbox {
                 id,
@@ -420,8 +575,12 @@ impl Node {
                 checked,
                 disabled,
             } => {
+                let effective = match local_value(id) {
+                    Some(LocalValue::Bool(val)) => *val,
+                    _ => *checked,
+                };
                 let target = id.clone();
-                let checkbox = Checkbox::new(*checked)
+                let checkbox = Checkbox::new(effective)
                     .label(label.clone())
                     .disabled(*disabled)
                     .on_toggle(link.callback(move |e: CheckboxEvent| {
@@ -430,7 +589,7 @@ impl Node {
                             value: e.state.is_checked(),
                         })
                     }));
-                control(checkbox, id, label)
+                control(checkbox, id, label, opts.scope)
             }
             Self::Tabs {
                 id,
@@ -439,6 +598,10 @@ impl Node {
                 selected,
                 disabled,
             } => {
+                let effective = match local_value(id) {
+                    Some(LocalValue::Choice(choice)) if items.contains(choice) => choice.clone(),
+                    _ => selected.clone(),
+                };
                 let target = id.clone();
                 let tabs = Tabs::new()
                     .tabs(
@@ -446,7 +609,7 @@ impl Node {
                             .iter()
                             .map(|item| Tab::new(item.clone()).id(item.clone())),
                     )
-                    .selected_id(ItemId::from(selected.clone()))
+                    .selected_id(ItemId::from(effective))
                     .overflow(TabsOverflow::Ellipsis)
                     .focusable(true)
                     .disabled(*disabled)
@@ -456,7 +619,7 @@ impl Node {
                             value: e.id.to_string(),
                         })
                     }));
-                control(tabs, id, label)
+                control(tabs, id, label, opts.scope)
             }
             Self::Slider {
                 id,
@@ -467,8 +630,12 @@ impl Node {
                 step,
                 disabled,
             } => {
+                let effective = match local_value(id) {
+                    Some(LocalValue::Float(val)) => val.clamp(*min, *max),
+                    _ => *value,
+                };
                 let target = id.clone();
-                let slider = Slider::new(*value)
+                let slider = Slider::new(effective)
                     .label(label.to_string())
                     .min(*min)
                     .max(*max)
@@ -480,7 +647,7 @@ impl Node {
                             value,
                         })
                     }));
-                control(slider, id, label)
+                control(slider, id, label, opts.scope)
             }
             Self::Input {
                 id,
@@ -491,8 +658,12 @@ impl Node {
                 masked,
                 disabled,
             } => {
+                let effective = match local_value(id) {
+                    Some(LocalValue::Text(text)) => text.clone(),
+                    _ => value.clone(),
+                };
                 let target = id.clone();
-                let mut input = Input::new(value.clone())
+                let mut input = Input::new(effective)
                     .placeholder(placeholder.clone())
                     .disabled(*disabled)
                     .mask(masked.then_some('•'))
@@ -511,7 +682,7 @@ impl Node {
                         })
                     }));
                 }
-                control(input, id, label).sensitive_value(*masked)
+                control(input, id, label, opts.scope).sensitive_value(*masked)
             }
             Self::TextArea {
                 id,
@@ -524,9 +695,13 @@ impl Node {
                 read_only,
                 disabled,
             } => {
+                let effective = match local_value(id) {
+                    Some(LocalValue::Text(text)) => text.clone(),
+                    _ => value.clone(),
+                };
                 let target = id.clone();
-                let current = value.clone();
-                let mut area = TextArea::new(value.clone())
+                let current = effective.clone();
+                let mut area = TextArea::new(effective)
                     .wrap(*wrap)
                     .border(*border)
                     .read_only(*read_only)
@@ -548,7 +723,7 @@ impl Node {
                     let height = rows.saturating_add(if *border { 2 } else { 0 });
                     area = area.height(Length::Px(height));
                 }
-                control(area, id, label)
+                control(area, id, label, opts.scope)
             }
             Self::Number {
                 id,
@@ -591,7 +766,7 @@ impl Node {
                 if let Some(hi) = *max {
                     number = number.max(hi);
                 }
-                control(number, id, label)
+                control(number, id, label, opts.scope)
             }
             Self::Select {
                 id,
@@ -601,6 +776,12 @@ impl Node {
                 placeholder,
                 disabled,
             } => {
+                let effective = match local_value(id) {
+                    Some(LocalValue::Choice(choice)) if options.contains(choice) => {
+                        Some(choice.clone())
+                    }
+                    _ => selected.clone(),
+                };
                 let toggle_target = id.clone();
                 let select_target = id.clone();
                 let expanded = !*disabled && state.open_selects.contains(id);
@@ -615,7 +796,7 @@ impl Node {
                             .iter()
                             .map(|opt| Choice::new(opt.clone(), opt.clone())),
                     )
-                    .selected_id(selected.clone().map(ItemId::from))
+                    .selected_id(effective.map(ItemId::from))
                     .placeholder(placeholder)
                     .expanded(expanded)
                     .disabled(*disabled)
@@ -629,7 +810,7 @@ impl Node {
                             value: e.label.to_string(),
                         })
                     }));
-                control(select, id, label)
+                control(select, id, label, opts.scope)
             }
             Self::Radio {
                 id,
@@ -639,14 +820,24 @@ impl Node {
                 horizontal,
                 disabled,
             } => {
+                let effective = match local_value(id) {
+                    Some(LocalValue::Choice(choice)) if options.contains(choice) => {
+                        Some(choice.clone())
+                    }
+                    _ => selected.clone(),
+                };
+                let focus_key = match opts.scope {
+                    Some(scope) => format!("{scope}/{id}:active"),
+                    None => format!("{id}:active"),
+                };
                 let target = id.clone();
                 let radio = Radio::choices(
                     options
                         .iter()
                         .map(|opt| Choice::new(opt.clone(), opt.clone())),
                 )
-                .selected_id(selected.clone().map(ItemId::from))
-                .focus_key(format!("{id}:active"))
+                .selected_id(effective.map(ItemId::from))
+                .focus_key(focus_key)
                 .layout(if *horizontal {
                     RadioLayout::Horizontal
                 } else {
@@ -659,16 +850,28 @@ impl Node {
                         value: e.label.to_string(),
                     })
                 }));
-                control(radio, id, label)
+                control(radio, id, label, opts.scope)
             }
         }
     }
 }
 
-fn control(widget: impl Into<Element>, id: &Arc<str>, label: &Arc<str>) -> Element {
-    widget
+fn control(
+    widget: impl Into<Element>,
+    id: &Arc<str>,
+    label: &Arc<str>,
+    scope: Option<&str>,
+) -> Element {
+    let scoped: Arc<str> = match scope {
+        Some(scope) => Arc::from(scoped_automation_id(scope, id)),
+        None => id.clone(),
+    };
+    let mut element = widget
         .into()
-        .key(id.clone())
-        .automation_id(id.clone())
-        .semantic_name(label.clone())
+        .key(scoped.clone())
+        .semantic_name(label.clone());
+    if let Ok(aid) = AutomationId::try_new(scoped) {
+        element = element.automation_id(aid);
+    }
+    element
 }

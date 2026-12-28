@@ -6,7 +6,9 @@ from pathlib import Path
 from scripts.bump_version import (
     ROOT_MANIFEST,
     MACRO_MANIFEST,
+    BRIDGE,
     BumpError,
+    bump_bridge_files,
     bump_companion_manifest,
     bump_macro_manifest,
     bump_root_manifest,
@@ -139,6 +141,13 @@ class CompanionTests(unittest.TestCase):
         for manifest in publishable:
             with self.subTest(manifest=manifest):
                 self.assertEqual(package_version(manifest), package_version(ROOT_MANIFEST))
+
+    def test_the_bridge_clients_share_its_version(self):
+        version = package_version(BRIDGE / "Cargo.toml")
+        for path, text in bump_bridge_files("99.0.0").items():
+            with self.subTest(path=path):
+                self.assertIn("99.0.0", text)
+                self.assertNotIn(version, text)
 
     def test_path_dependencies_name_published_crates_by_package(self):
         with tempfile.TemporaryDirectory() as tmp:

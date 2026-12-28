@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
+import { Console } from "node:console";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.62.0";
+const PROTOCOL_VERSION = 1;
 
 function assertFinite(name, values) {
   for (const value of values) {
@@ -20,8 +22,13 @@ export function row(children, { gap = 1, padding = 0, border = false } = {}) {
   return { kind: "stack", horizontal: true, children, gap, padding, border };
 }
 
-export function text(value, { bold = false, color } = {}) {
-  return { kind: "text", value, bold, color };
+export function text(value, { bold = false, color = null, tone = null } = {}) {
+  return { kind: "text", value, bold, color, tone };
+}
+
+export function progress(value, { label = null, tone = null } = {}) {
+  assertFinite("progress", [value]);
+  return { kind: "progress", value, label, tone };
 }
 
 export function button(id, label, onPress, { disabled = false } = {}) {
@@ -252,4 +259,144 @@ export async function render(view, width, height) {
   const session = await Session.open(view, width, height);
   await session.close();
   return session.frame;
+}
+
+function encodeTree(node, handlers) {
+  const { handlers: nodeHandlers, children, ...props } = node;
+  if (nodeHandlers) handlers.set(props.id, nodeHandlers);
+  if (children) props.children = children.map((child) => encodeTree(child, handlers));
+  return props;
+}
+
+function redirectConsoleToStderr() {
+  const errConsole = new Console(process.stderr, process.stderr);
+  for (const method of ["log", "info", "debug", "warn", "dir", "table", "trace"]) {
+    console[method] = errConsole[method].bind(errConsole);
+  }
+}
+
+export async function connect() {
+  redirectConsoleToStderr();
+  const out = process.stdout;
+  out.on("error", () => {});
+
+  const rl = createInterface({ input: process.stdin });
+  const lines = rl[Symbol.asyncIterator]();
+  const first = await lines.next();
+  if (first.done) {
+    rl.close();
+    throw new BridgeError("stdin closed before init handshake");
+  }
+  const init = JSON.parse(first.value);
+  if (init?.op !== "init" || init?.protocol !== PROTOCOL_VERSION) {
+    rl.close();
+    throw new BridgeError(
+      `unsupported protocol handshake: expected init protocol ${PROTOCOL_VERSION}`,
+    );
+  }
+
+  let closed = false;
+  const write = (message) => {
+    if (!closed) {
+      send(out, message);
+    }
+  };
+  write({ op: "ready", protocol: PROTOCOL_VERSION });
+
+  const surfaces = new Map();
+  const messageHandlers = [];
+  // Messages that arrive before the first handler. The host cannot know when setup is done.
+  const earlyMessages = [];
+  const dispatch = (handler, msg) => {
+    Promise.resolve()
+      .then(() => handler(msg.name, msg.data))
+      .catch((error) => console.error(error));
+  };
+
+  const drawSurface = (name, entry) => {
+    try {
+      const nextHandlers = new Map();
+      const root = encodeTree(entry.view(), nextHandlers);
+      entry.handlers = nextHandlers;
+      write({ op: "view", surface: name, ack: entry.lastAck, root });
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
+  const app = {
+    host: init.host,
+    settings: init.settings,
+    surface(name, view) {
+      const entry = { view, handlers: new Map(), lastAck: 0, chain: Promise.resolve() };
+      surfaces.set(name, entry);
+      drawSurface(name, entry);
+    },
+    redraw(name) {
+      const entry = surfaces.get(name);
+      if (!entry) return;
+      drawSurface(name, entry);
+    },
+    removeSurface(name) {
+      const entry = surfaces.get(name);
+      surfaces.delete(name);
+      write({ op: "view", surface: name, ack: entry?.lastAck ?? 0, root: null });
+    },
+    onMessage(handler) {
+      messageHandlers.push(handler);
+      for (const msg of earlyMessages.splice(0)) dispatch(handler, msg);
+    },
+    send(name, data = null) {
+      write({ op: "message", name, data });
+    },
+  };
+
+  (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await lines.next();
+        if (done) break;
+        let msg;
+        try {
+          msg = JSON.parse(value);
+        } catch (error) {
+          console.error(error);
+          continue;
+        }
+        if (msg.op === "event") {
+          const entry = surfaces.get(msg.surface);
+          if (!entry) continue;
+          const seq = typeof msg.seq === "number" ? msg.seq : entry.lastAck;
+          entry.chain = entry.chain.then(async () => {
+            if (surfaces.get(msg.surface) !== entry) return;
+            try {
+              const handler = entry.handlers.get(msg.id)?.[msg.event];
+              if (handler) {
+                await (msg.event === "press" ? handler() : handler(msg.value));
+              }
+            } catch (error) {
+              console.error(error);
+            } finally {
+              if (seq > entry.lastAck) entry.lastAck = seq;
+              if (surfaces.get(msg.surface) === entry) {
+                drawSurface(msg.surface, entry);
+              }
+            }
+          });
+        } else if (msg.op === "message") {
+          for (const handler of messageHandlers) dispatch(handler, msg);
+          if (messageHandlers.length === 0) {
+            if (earlyMessages.length === 256) earlyMessages.shift();
+            earlyMessages.push(msg);
+          }
+        }
+      }
+    } finally {
+      closed = true;
+      rl.close();
+      process.exit(0);
+    }
+  })();
+
+  return app;
 }

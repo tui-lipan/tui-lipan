@@ -8,11 +8,16 @@ There is no native extension to compile.
 
 ## Install
 
-`lipan-bridge` ships as three matching artifacts that share one version number
-(currently `0.1.0`):
+To host extensions in your own app, run `cargo add lipan-bridge` and read
+[Embed in an app](#embed-in-an-app). It bundles the Node and Python clients, so
+extensions need nothing else.
+
+To build whole components in Python or Node, `lipan-bridge` ships as three
+matching artifacts that share tui-lipan's version (currently `0.62.0`):
 
 1. **Standalone binary (`lipan-bridge`)**: native Rust executable on `PATH`, or
-   pointed to by `LIPAN_BRIDGE`. Check with `lipan-bridge --version`.
+   pointed to by `LIPAN_BRIDGE`. Install it with `cargo install lipan-bridge`
+   and check it with `lipan-bridge --version`.
 2. **Python package (`lipan-bridge`, import name `lipan`)**: pure-Python wheel
    with PEP 561 `py.typed` metadata (`python/pyproject.toml`).
 3. **Node / TypeScript package (`@tui-lipan/bridge`)**: pure-ESM package with
@@ -31,7 +36,7 @@ To install a locally built release archive offline with SHA-256 verification:
 
 ```sh
 sh crates/lipan-bridge/scripts/install-binary.sh \
-  --from-archive dist/lipan-bridge-v0.1.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
+  --from-archive dist/lipan-bridge-v0.62.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
   --checksums dist/SHA256SUMS.txt \
   --dir "$HOME/.local/bin"
 ```
@@ -55,8 +60,8 @@ python3 crates/lipan-bridge/scripts/build-artifacts.py --all --out-dir /tmp/lipa
 Install the locally built packages into any external project:
 
 ```sh
-pip install --no-deps /tmp/lipan-dist/lipan_bridge-0.1.0-py3-none-any.whl
-npm install /tmp/lipan-dist/tui-lipan-bridge-0.1.0.tgz
+pip install --no-deps /tmp/lipan-dist/lipan_bridge-0.62.0-py3-none-any.whl
+npm install /tmp/lipan-dist/tui-lipan-bridge-0.62.0.tgz
 ```
 
 Then import `from lipan import ...` in Python or `import { ... } from "@tui-lipan/bridge"`
@@ -172,7 +177,8 @@ and automation. Keep it with the item when a list changes order.
 | --- | --- | --- |
 | `column(*items)` | `column(items)` | Vertical stack, fills available space. Default gap 0. |
 | `row(*items)` | `row(items)` | Horizontal stack, content height. Default gap 1. Both stacks take `gap`, `padding` (0–255 cells) and `border`. |
-| `text(value)` | `text(value)` | Optional `bold` and RGB hex `color`, such as `"#6ee7cf"`. |
+| `text(value)` | `text(value)` | Optional `bold`, RGB hex `color` (such as `"#6ee7cf"`), or host theme `tone` (`"muted"`, `"accent"`, `"success"`, `"warning"`, `"error"`). `color` and `tone` are mutually exclusive. |
+| `progress(value)` | `progress(value)` | Single-line progress bar for `value` in `0..1`. Optional `label` and host theme `tone`. |
 | `button(id, label, on_press)` | `button(id, label, onPress)` | Click, Enter or Space calls the handler with no arguments. |
 | `checkbox(id, label, checked, on_toggle)` | `checkbox(id, label, checked, onToggle)` | Handler receives the new boolean. |
 | `tabs(id, label, items, selected, on_select)` | `tabs(id, label, items, selected, onSelect)` | Handler receives the selected tab label. Left and Right move between tabs. Home and End select the first and last. |
@@ -231,14 +237,95 @@ the last frame and sets `closed` on an offscreen session.
   (`None` / `null` when unset). Text inputs and text areas leave `value` unset
   (`None` in Python, `undefined` in Node).
 
+## Embed in an app
+
+Use the `lipan_bridge` library target (`lipan_bridge::embed`) to host small
+extension views inside an existing `tui-lipan` application without letting the
+extension block or crash the UI thread.
+
+### Host side (Rust)
+
+- Spawn a child process with `ExtensionProcess::spawn(command, init, on_event)`.
+  `on_event` runs on background threads and delivers `ProcessEvent::Ready`,
+  `View`, `Message`, `Stderr` (one line truncated to 2 KiB) and a single final
+  `Exited { error }`.
+- Send UI events or app-specific payloads with `ExtensionProcess::send(HostMessage)`.
+  `send` never blocks; it returns `EmbedError::QueueFull` when the bounded
+  outgoing queue is full or `EmbedError::Closed` after exit.
+- Mount each surface with `tui_lipan::child(|| RemoteSurface, RemoteSurfaceProps { surface, scope, view, on_event })`.
+  `scope` prefixes control IDs as `<scope>/<id>` and must be unique among mounted
+  surfaces. Include the extension in it when several share a surface name.
+  `RemoteSurface` takes its natural content height with wrapped text and applies optimistic local edits keyed
+  by event sequence number (`seq`) until the extension's `ack` catches up.
+- Dropping `ExtensionProcess` closes stdin without blocking the caller, allows
+  250 ms for a clean exit, then terminates the child (and its whole process
+  group on Unix) and reaps it.
+- Before the host exits, call `ExtensionProcess::shutdown_all(processes, timeout)`. It waits until the
+  processes are gone, so one that ignores its closed stdin cannot outlive the host.
+- Protocol safety: `ready` must arrive first within 10 s on protocol version 1,
+  each inbound line is capped at 1 MiB, views for the same surface coalesce to
+  the newest, and an extension sending more than 200 messages/s for 5 s, or 1,000 within one second, is
+  stopped.
+- Host apps that scaffold new extensions can copy the bundled client files from
+  `lipan_bridge::clients::{NODE, NODE_TYPES, PYTHON}`. Embedded mode checks
+  only the wire `protocol` number, not the package version.
+
+Try the interactive host example from the workspace root (requires Node.js):
+
+```sh
+cargo run -p lipan-bridge --example embed
+```
+
+See [examples/embed.rs](examples/embed.rs) and [examples/clock.mjs](examples/clock.mjs).
+
+### Extension side (Node and Python)
+
+In Node / TypeScript:
+
+```js
+import { button, column, connect, progress, text } from "@tui-lipan/bridge";
+
+const app = await connect();
+let count = 0;
+
+app.surface("main", () => column([
+  text(`Host: ${app.host.name}`, { tone: "accent" }),
+  progress(Math.min(1, count / 10), { label: `${count}/10`, tone: "success" }),
+  button("add", "Add", async () => { count += 1; }),
+]));
+
+app.onMessage(async (name, data) => {
+  if (name === "reset") {
+    count = 0;
+    app.redraw("main");
+  }
+});
+app.send("toast", { text: "Ready" });
+```
+
+Python offers the same API (`connect()`, `app.surface`, `app.redraw`,
+`app.remove_surface`, `app.on_message`, `app.send`, `app.host`, `app.settings`)
+using only the standard library. Handlers may be `async`; after each event
+handler finishes, its surface redraws with the matching `ack`. Exceptions in
+handlers are logged to stderr while the extension keeps running, `console.log`
+and `print` are redirected to stderr so stdout stays valid JSON, and the
+process exits when stdin closes.
+
+Messages that arrive before the first `onMessage` / `on_message` handler are kept
+and handed to it (the newest 256), so an extension can load its data after
+`connect()`. End a Python extension with `app.wait()`: it runs until the host
+closes stdin, and a script that ends or fails earlier exits. Python runs each
+message handler one message at a time, in order.
+
 ## Release procedure
 
-Releases are manual and local-first; no registry publish runs in CI or from
-these scripts without explicit maintainer action.
+The crate is released with tui-lipan by the [release workflow](../../CONTRIBUTING.md#releasing-maintainers).
+The binary archives and the Python and Node packages are manual and local-first:
+no publish runs in CI or from these scripts without explicit maintainer action.
 
-1. Bump the version identically in all five places (`Cargo.toml`,
+1. `scripts/bump_version.py` moves all five versions (`Cargo.toml`,
    `python/pyproject.toml`, `python/lipan/__init__.py`, `node/package.json`,
-   `node/lipan.mjs`) and confirm:
+   `node/lipan.mjs`) with tui-lipan's. Confirm:
    ```sh
    python3 crates/lipan-bridge/scripts/build-artifacts.py --check-versions
    ```
@@ -253,10 +340,10 @@ these scripts without explicit maintainer action.
    publishing anything:
    ```sh
    python3 crates/lipan-bridge/scripts/smoke-install.py \
-     --archive dist/lipan-bridge-v0.1.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
+     --archive dist/lipan-bridge-v0.62.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
      --checksums dist/SHA256SUMS.txt \
-     --wheel dist/lipan_bridge-0.1.0-py3-none-any.whl \
-     --tarball dist/tui-lipan-bridge-0.1.0.tgz
+     --wheel dist/lipan_bridge-0.62.0-py3-none-any.whl \
+     --tarball dist/tui-lipan-bridge-0.62.0.tgz
    ```
 5. Publish in dependency order so installers always find the matching binary:
    1. Tag `lipan-bridge-v<version>` and upload platform binary archives + `SHA256SUMS.txt` to the GitHub Release.
@@ -270,9 +357,10 @@ these scripts without explicit maintainer action.
   the package.
 - **Matching versions**: the pipe protocol is internal; binary and client
   versions must match exactly.
-- **Supported surface**: only the builders in the table above and synchronous
-  event-driven updates are supported. Browser execution, independent background
-  redraws and arbitrary Rust widgets are outside this binding.
+- **Supported surface**: only the builders in the table above are supported.
+  Standalone `run` and `Session` use synchronous event-driven updates; embedded
+  mode (`connect()`) supports async handlers and unprompted background redraws.
+  Browser execution and arbitrary Rust widgets are outside this binding.
 - **Message and viewport bounds**: offscreen sizes range from 1 × 1 through
   1024 × 256 cells. Both terminal and offscreen modes limit inbound messages to
   1 MiB per line (including the newline) and views to 24 levels.
