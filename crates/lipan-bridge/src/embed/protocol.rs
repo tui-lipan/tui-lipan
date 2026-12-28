@@ -57,6 +57,14 @@ pub struct SurfaceEvent {
     pub(crate) event: Event,
 }
 
+impl SurfaceEvent {
+    /// Whether a button was pressed, rather than a value edited. A host whose main input should keep
+    /// the keyboard can take focus back here.
+    pub fn is_press(&self) -> bool {
+        matches!(self.event, Event::Press { .. })
+    }
+}
+
 /// Messages sent from the host application to an extension process.
 #[derive(Debug, Clone)]
 pub enum HostMessage {
