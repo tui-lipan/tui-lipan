@@ -172,7 +172,7 @@ pub(crate) struct PendingEdit {
 
 #[derive(Default)]
 pub(crate) struct RenderOptions<'a> {
-    pub(crate) surface: Option<&'a str>,
+    pub(crate) scope: Option<&'a str>,
     pub(crate) pending: Option<&'a HashMap<Arc<str>, PendingEdit>>,
     pub(crate) embedded: bool,
 }
@@ -325,8 +325,8 @@ fn validate_choices(
     Ok(())
 }
 
-pub(crate) fn scoped_automation_id(surface: &str, id: &str) -> String {
-    format!("{surface}/{id}")
+pub(crate) fn scoped_automation_id(scope: &str, id: &str) -> String {
+    format!("{scope}/{id}")
 }
 
 impl Node {
@@ -567,7 +567,7 @@ impl Node {
                 let button = Button::new(label.clone()).disabled(*disabled).on_click(
                     link.callback(move |_| BridgeMsg::Peer(Event::Press { id: target.clone() })),
                 );
-                control(button, id, label, opts.surface)
+                control(button, id, label, opts.scope)
             }
             Self::Checkbox {
                 id,
@@ -589,7 +589,7 @@ impl Node {
                             value: e.state.is_checked(),
                         })
                     }));
-                control(checkbox, id, label, opts.surface)
+                control(checkbox, id, label, opts.scope)
             }
             Self::Tabs {
                 id,
@@ -619,7 +619,7 @@ impl Node {
                             value: e.id.to_string(),
                         })
                     }));
-                control(tabs, id, label, opts.surface)
+                control(tabs, id, label, opts.scope)
             }
             Self::Slider {
                 id,
@@ -647,7 +647,7 @@ impl Node {
                             value,
                         })
                     }));
-                control(slider, id, label, opts.surface)
+                control(slider, id, label, opts.scope)
             }
             Self::Input {
                 id,
@@ -682,7 +682,7 @@ impl Node {
                         })
                     }));
                 }
-                control(input, id, label, opts.surface).sensitive_value(*masked)
+                control(input, id, label, opts.scope).sensitive_value(*masked)
             }
             Self::TextArea {
                 id,
@@ -723,7 +723,7 @@ impl Node {
                     let height = rows.saturating_add(if *border { 2 } else { 0 });
                     area = area.height(Length::Px(height));
                 }
-                control(area, id, label, opts.surface)
+                control(area, id, label, opts.scope)
             }
             Self::Number {
                 id,
@@ -766,7 +766,7 @@ impl Node {
                 if let Some(hi) = *max {
                     number = number.max(hi);
                 }
-                control(number, id, label, opts.surface)
+                control(number, id, label, opts.scope)
             }
             Self::Select {
                 id,
@@ -810,7 +810,7 @@ impl Node {
                             value: e.label.to_string(),
                         })
                     }));
-                control(select, id, label, opts.surface)
+                control(select, id, label, opts.scope)
             }
             Self::Radio {
                 id,
@@ -826,8 +826,8 @@ impl Node {
                     }
                     _ => selected.clone(),
                 };
-                let focus_key = match opts.surface {
-                    Some(surface) => format!("{}/{id}:active", surface),
+                let focus_key = match opts.scope {
+                    Some(scope) => format!("{scope}/{id}:active"),
                     None => format!("{id}:active"),
                 };
                 let target = id.clone();
@@ -850,7 +850,7 @@ impl Node {
                         value: e.label.to_string(),
                     })
                 }));
-                control(radio, id, label, opts.surface)
+                control(radio, id, label, opts.scope)
             }
         }
     }
@@ -860,10 +860,10 @@ fn control(
     widget: impl Into<Element>,
     id: &Arc<str>,
     label: &Arc<str>,
-    surface: Option<&str>,
+    scope: Option<&str>,
 ) -> Element {
-    let scoped: Arc<str> = match surface {
-        Some(surface) => Arc::from(scoped_automation_id(surface, id)),
+    let scoped: Arc<str> = match scope {
+        Some(scope) => Arc::from(scoped_automation_id(scope, id)),
         None => id.clone(),
     };
     let mut element = widget

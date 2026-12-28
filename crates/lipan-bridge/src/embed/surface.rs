@@ -12,8 +12,11 @@ use super::protocol::{SurfaceEvent, SurfaceView};
 /// Properties for [`RemoteSurface`].
 #[derive(Clone, PartialEq)]
 pub struct RemoteSurfaceProps {
-    /// Surface name used to tag emitted events and scope automation IDs.
+    /// Surface name the extension knows. Tags emitted events.
     pub surface: Arc<str>,
+    /// Prefix for control and automation IDs. Must be unique among mounted surfaces, so include the
+    /// extension when several can use the same surface name.
+    pub scope: Arc<str>,
     /// Latest validated view received from the extension.
     pub view: Arc<SurfaceView>,
     /// Called whenever the user interacts with a control in this surface.
@@ -123,7 +126,7 @@ impl Component for RemoteSurface {
         old_props: &Self::Properties,
         ctx: &mut Context<Self>,
     ) -> Update {
-        if old_props.surface != ctx.props.surface {
+        if old_props.surface != ctx.props.surface || old_props.scope != ctx.props.scope {
             ctx.state.next_seq = ctx.props.view.ack.saturating_add(1);
             ctx.state.pending.clear();
             ctx.state.widgets = WidgetState::default();
@@ -138,7 +141,7 @@ impl Component for RemoteSurface {
     fn view(&self, ctx: &Context<Self>) -> Element {
         let theme = ctx.theme_ref();
         let opts = RenderOptions {
-            surface: Some(&ctx.props.surface),
+            scope: Some(&ctx.props.scope),
             pending: Some(&ctx.state.pending),
             embedded: true,
         };
@@ -244,6 +247,7 @@ mod tests {
                     || RemoteSurface,
                     RemoteSurfaceProps {
                         surface: Arc::from("main"),
+                        scope: Arc::from("main"),
                         view: ctx.state.clone(),
                         on_event: link.callback(SingleMsg::Surface),
                     },
@@ -592,6 +596,7 @@ mod tests {
                     || RemoteSurface,
                     RemoteSurfaceProps {
                         surface: Arc::from("main"),
+                        scope: Arc::from("main"),
                         view: ctx.state.clone(),
                         on_event: Callback::new(|_| {}),
                     },
@@ -683,7 +688,8 @@ mod tests {
                         tui_lipan::child(
                             || RemoteSurface,
                             RemoteSurfaceProps {
-                                surface: Arc::from("alpha"),
+                                surface: Arc::from("sidebar"),
+                                scope: Arc::from("alpha"),
                                 view: self.alpha.clone(),
                                 on_event: link.callback(|ev| ev),
                             },
@@ -694,7 +700,8 @@ mod tests {
                         tui_lipan::child(
                             || RemoteSurface,
                             RemoteSurfaceProps {
-                                surface: Arc::from("beta"),
+                                surface: Arc::from("sidebar"),
+                                scope: Arc::from("beta"),
                                 view: self.beta.clone(),
                                 on_event: link.callback(|ev| ev),
                             },
@@ -732,8 +739,12 @@ mod tests {
 
         let events = emitted.borrow();
         assert_eq!(events.len(), 2);
-        assert_eq!(events[0].surface.as_ref(), "beta");
-        assert_eq!(events[1].surface.as_ref(), "alpha");
+        // Each surface counts its own events, so two first events mean each got one click.
+        assert!(
+            events
+                .iter()
+                .all(|ev| ev.surface.as_ref() == "sidebar" && ev.seq == 1)
+        );
     }
 
     #[test]
@@ -760,6 +771,7 @@ mod tests {
                         || RemoteSurface,
                         RemoteSurfaceProps {
                             surface: Arc::from("side"),
+                            scope: Arc::from("side"),
                             view: self.0.clone(),
                             on_event: Callback::new(|_| {}),
                         },

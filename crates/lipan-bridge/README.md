@@ -247,9 +247,10 @@ extension block or crash the UI thread.
 - Send UI events or app-specific payloads with `ExtensionProcess::send(HostMessage)`.
   `send` never blocks; it returns `EmbedError::QueueFull` when the bounded
   outgoing queue is full or `EmbedError::Closed` after exit.
-- Mount each surface with `tui_lipan::child(|| RemoteSurface, RemoteSurfaceProps { surface, view, on_event })`.
-  `RemoteSurface` takes its natural content height with wrapped text, scopes
-  automation IDs as `<surface>/<id>`, and applies optimistic local edits keyed
+- Mount each surface with `tui_lipan::child(|| RemoteSurface, RemoteSurfaceProps { surface, scope, view, on_event })`.
+  `scope` prefixes control IDs as `<scope>/<id>` and must be unique among mounted
+  surfaces. Include the extension in it when several share a surface name.
+  `RemoteSurface` takes its natural content height with wrapped text and applies optimistic local edits keyed
   by event sequence number (`seq`) until the extension's `ack` catches up.
 - Dropping `ExtensionProcess` closes stdin without blocking the caller, allows
   250 ms for a clean exit, then terminates the child (and its whole process

@@ -107,6 +107,7 @@ impl Component for EmbedHost {
                     || RemoteSurface,
                     RemoteSurfaceProps {
                         surface: surface.clone(),
+                        scope: surface.clone(),
                         view: view.clone(),
                         on_event: link.callback(HostMsg::SurfaceEvent),
                     },
