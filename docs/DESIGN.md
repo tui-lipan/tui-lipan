@@ -417,6 +417,12 @@ keymap state, clocks, animation registries, clipboard replies, host services, wi
 requests, image scenes, presentation generations, and wakeups per app. Host callbacks can drive
 another app on that thread.
 
+For [native drawing](hosting.md#native-drawing-in-a-window), each retained
+surface owns its cell fallback and the pixel operations derived from that paint.
+The runner compares operations before settling damage. An in-process window
+borrows the result and a native pane serializes it. Composing embedded panes
+after local drawing keeps each app responsible for its own surfaces.
+
 | Shared state | Behavior with multiple hosted apps |
 | --- | --- |
 | `HOSTED` in terminal handoff | Counts live hosted apps on the thread. Construction acquires a guard before component code runs. Teardown releases it after unmount and destructors. |

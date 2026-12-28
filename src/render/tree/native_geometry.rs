@@ -4,9 +4,9 @@
 use super::{offset::render_offset_for_node, surfaces::clip_bounds};
 use crate::{
     app::presentation::OverlaySurfaceKey,
-    core::node::{NodeId, NodeTree},
+    core::node::{NodeId, NodeKind, NodeTree},
     host::{NativeRect, PixelSize, PresentationFrame},
-    style::Rect,
+    style::{Rect, VisualEffect},
 };
 
 pub(super) fn cells(rect: Rect, cell: PixelSize) -> NativeRect {
@@ -73,11 +73,30 @@ pub(super) fn chrome_rect(
     let placed = |n| render_offset_for_node(tree, n).apply_to_rect(tree.node(n).rect);
     let mut rect = placed(id);
     let mut clip = rect;
-    let mut cursor = Some(id);
     let mut index = 0;
     let mut origin = (0, 0);
-    while let Some(parent) = cursor {
+    for parent in std::iter::successors(Some(id), |&id| tree.node(id).parent) {
         let n = tree.node(parent);
+        // A flat control sampled from one cell would erase a spatial
+        // effect such as a gradient or shimmer. Keep the affected grid.
+        if let NodeKind::EffectScope(scope) = &n.kind
+            && scope.effects.iter().any(|effect| {
+                !matches!(
+                    effect,
+                    VisualEffect::ColorTransform { .. }
+                        | VisualEffect::Monochrome { .. }
+                        | VisualEffect::PaletteQuantize { .. }
+                        | VisualEffect::ContrastPolicy(_)
+                )
+            })
+        {
+            return None;
+        }
+        // Geometry stops at the owning surface. Effects above it still
+        // apply to a split overlay in the cell painter.
+        if index != 0 {
+            continue;
+        }
         let overlay = tree.overlay_roots().iter().find(|o| o.id == parent);
         let owner = frame
             .surfaces
@@ -101,7 +120,7 @@ pub(super) fn chrome_rect(
                     plan.viewport.y.saturating_sub_unsigned(plan.extra_top),
                 )
             });
-            break;
+            continue;
         }
         // An overlay flattened into the base may hide arbitrary parts of the
         // underlying app. Keep that paint intact.
@@ -113,7 +132,6 @@ pub(super) fn chrome_rect(
         {
             clip = clip.intersection(&render_offset_for_node(tree, parent).apply_to_rect(bounds));
         }
-        cursor = n.parent;
     }
     if index == 0
         && tree.overlay_roots().iter().any(|o| {

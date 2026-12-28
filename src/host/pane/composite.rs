@@ -192,9 +192,15 @@ impl PaneFrame {
             for item in &mut primitives {
                 item.scale(scale.x as f32, scale.y as f32);
             }
-            if let Some(bg) = background
+            if let Some(bg) = self.header.background
                 && info.glass.is_none_or(|glass| glass.cells != Color::Reset)
             {
+                // A reset background belongs to the child app. Resolve it
+                // before applying child backdrops and host focus effects.
+                for item in &mut primitives {
+                    item.resolve_background(bg);
+                }
+                let bg = to_cell_color(bg);
                 for cell in Arc::make_mut(&mut cells).as_mut_slice() {
                     if cell.bg == CellColor::Reset && !cell.transparent {
                         cell.bg = bg;

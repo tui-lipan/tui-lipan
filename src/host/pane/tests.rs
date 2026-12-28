@@ -81,7 +81,7 @@ fn capture() -> PaneFrame {
     );
     let area = NativeRect::new(0.0, 0.0, 32.0, 16.0);
     let list = [NativePrimitive::Text {
-        backdrop: None,
+        backdrop: Some(Color::Reset),
         rect: area.inset(0.25, 0.25),
         clip: area,
         text: "界ab".into(),
@@ -170,6 +170,7 @@ fn desktop_panes_reconstruct_independent_layers_images_and_caret() {
         NativePrimitive::Text {
             rect,
             clip: local_clip,
+            backdrop,
             color,
             size,
             text,
@@ -191,6 +192,7 @@ fn desktop_panes_reconstruct_independent_layers_images_and_caret() {
     assert_eq!(glyph.modifiers().underline, Some(UnderlineStyle::Curly));
     assert_eq!(glyph.fg(), Color::Red);
     assert_eq!(glyph.bg(), Color::Rgb(50, 40, 20));
+    assert_eq!(*backdrop, Some(glyph.bg()));
     assert!(base.cells.cell(1, 0).unwrap().is_continuation());
     assert_eq!(overlay.origin, PixelPoint { x: 106, y: 98 });
     assert_eq!(overlay.opacity, 0.75);

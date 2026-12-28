@@ -17,9 +17,9 @@ pub(crate) use pane::PreparedPane;
 mod pane_input;
 #[cfg(all(feature = "native-pane", any(unix, feature = "terminal")))]
 pub use pane_input::PaneInput;
-#[cfg(feature = "native-pane")]
+#[cfg(feature = "native-render")]
 mod primitive;
-#[cfg(feature = "native-pane")]
+#[cfg(feature = "native-render")]
 pub use primitive::{NativeAlign, NativeFont, NativePrimitive, NativeRect, NativeSpan};
 mod profile;
 mod reply;

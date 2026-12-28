@@ -34,6 +34,8 @@ pub(crate) struct HostScreen {
     cell: PixelSize,
     images: ImageTarget,
     max_surfaces: usize,
+    #[cfg(feature = "native-render")]
+    pub(in crate::app::runner) native_rendering: bool,
     #[cfg(test)]
     pub(crate) surface_motion_draws: u64,
 }
@@ -45,6 +47,8 @@ impl HostScreen {
             cell,
             images: ImageTarget::host(cell),
             max_surfaces: max_surfaces.max(1),
+            #[cfg(feature = "native-render")]
+            native_rendering: false,
             #[cfg(test)]
             surface_motion_draws: 0,
         }
@@ -216,6 +220,15 @@ impl<C: Component> AppRunner<C> {
             }
         });
         presentation.take_images(&self.images);
+        #[cfg(feature = "native-render")]
+        if screen.native_rendering {
+            presentation.update_native(
+                &self.core.tree,
+                self.focus.focused,
+                self.mouse.hovered,
+                screen.cell,
+            );
+        }
         self.presentation = presentation;
 
         if let Some((key, local, screen_pos)) = overlay_cursor
@@ -308,24 +321,20 @@ impl<C: Component> AppRunner<C> {
         });
         presentation.take_images(&screen.images);
         presentation.set_cursor(cursor);
-        presentation.mark_native_paint();
+        presentation.update_native(
+            &self.core.tree,
+            self.focus.focused,
+            self.mouse.hovered,
+            screen.cell,
+        );
         let background = self
             .resolved_screen_background()
             .and_then(|style| style.bg)
             .map(crate::render::common::from_cell_color);
-        let Some(mut frame) = presentation.frame(screen.cell, background) else {
+        let Some(frame) = presentation.frame(screen.cell, background) else {
             return Ok(None);
         };
         let generation = frame.generation;
-        let display = crate::render::tree::native_display_list(
-            &self.core.tree,
-            self.focus.focused,
-            self.mouse.hovered,
-            &frame,
-        );
-        for (surface, operations) in frame.surfaces.iter_mut().zip(&display) {
-            surface.primitives = operations;
-        }
         let captured =
             crate::host::PaneFrame::capture(&frame).ok_or(std::io::ErrorKind::InvalidData)?;
         presentation.presented(generation, crate::host::PresentOutcome::Presented);
@@ -354,6 +363,15 @@ impl<C: Component> AppRunner<C> {
         })?;
         self.presentation.frame = Some(retained);
         self.presentation.take_images(&self.images);
+        #[cfg(feature = "native-render")]
+        if screen.native_rendering {
+            self.presentation.update_native(
+                &self.core.tree,
+                self.focus.focused,
+                self.mouse.hovered,
+                screen.cell,
+            );
+        }
 
         if plan.keeps_caret && cursor_position.get().is_none() {
             cursor_position.set(self.recorded_caret);

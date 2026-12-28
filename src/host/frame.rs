@@ -116,11 +116,14 @@ impl SurfaceGlass {
 #[non_exhaustive]
 pub struct Surface<'a> {
     /// Pixel operations above this surface's cells and below its foreground images.
-    #[cfg(feature = "native-pane")]
+    /// Hosts that request [`native_rendering`](super::HostProfile::native_rendering)
+    /// receive [`Damage::Full`] when these operations change, including their removal.
+    /// An embedded app can supply its own operations independently of the outer host.
+    #[cfg(feature = "native-render")]
     pub primitives: &'a [super::NativePrimitive],
-    #[cfg(all(feature = "native-pane", unix))]
+    #[cfg(feature = "native-render")]
     pub(crate) native_scroll: Option<crate::app::presentation::ScrollSurfaceMeta>,
-    #[cfg(all(feature = "native-pane", unix))]
+    #[cfg(feature = "native-render")]
     pub(crate) native_owner: Option<crate::app::presentation::OverlaySurfaceKey>,
     /// Stable while the surface lives, and never reused for another.
     pub id: SurfaceId,
@@ -169,11 +172,11 @@ impl<'a> Surface<'a> {
         cell: PixelSize,
     ) -> Self {
         Self {
-            #[cfg(feature = "native-pane")]
+            #[cfg(feature = "native-render")]
             primitives: &[],
-            #[cfg(all(feature = "native-pane", unix))]
+            #[cfg(feature = "native-render")]
             native_scroll: None,
-            #[cfg(all(feature = "native-pane", unix))]
+            #[cfg(feature = "native-render")]
             native_owner: None,
             id: SurfaceId::FRAME,
             origin: PixelPoint::default(),

@@ -82,6 +82,9 @@ jobs:
       - name: Fetch dependencies
         run: cargo fetch
 
+      - name: Test standalone native rendering without pane transport
+        run: cargo test --lib --no-default-features --features native-render -- native_
+
       - name: Check the embedded terminal
         run: |
           cargo check --lib --features terminal

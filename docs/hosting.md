@@ -13,6 +13,27 @@ For a host that only needs to draw a cell grid or emit ANSI, see
 still receive the framework's borrowed presentation surfaces and acknowledge
 each generation. No application changes are required.
 
+## Native drawing in a window
+
+Enable the `native-render` feature and set `profile.native_rendering = true`
+on the `HostProfile` you pass to `HostedApp::new`. The app uses the same
+widgets, theme, layout and hit regions as in a terminal. Each surface borrows
+a list of `NativePrimitive` operations for controls and shaped text alongside
+its complete cell grid. Standalone hosts need no pane connection or serializer.
+Leave the setting off (the default) for a grid-only host.
+
+Draw the operations in order above the cells and below foreground images.
+Coordinates are physical pixels relative to the surface. Apply its origin,
+clip and opacity. Suppress only the fallback glyphs in the `replace` area of
+operations you draw. Keep the cell backgrounds and map shaped text hits back
+to the original cells. A changed or removed list gives that surface
+`Damage::Full`, even when the cells are identical. Acknowledge the frame
+as usual so skipped updates can be retried.
+
+[Native application panes](#native-application-panes) use the same drawing
+path. An embedded app supplies its own operations independently of the
+outer window's setting.
+
 ## Native application panes
 
 A fullscreen Unix app built with the experimental `native-pane` feature can run
