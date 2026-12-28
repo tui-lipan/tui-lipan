@@ -62,6 +62,7 @@ struct Lifecycle {
     stdout_done: bool,
     stderr_done: bool,
     dropped: bool,
+    reaped: bool,
     failure: Option<String>,
 }
 
@@ -298,6 +299,30 @@ impl ExtensionProcess {
             Err(TrySendError::Full(_)) => Err(EmbedError::QueueFull),
             Err(TrySendError::Disconnected(_)) => Err(EmbedError::Closed),
         }
+    }
+
+    /// Stops every process and waits until all are gone, for at most `timeout` in total.
+    ///
+    /// Use this before the host exits. Dropping returns at once and leaves the 250 ms grace period
+    /// to a background thread, so a child that ignores its closed stdin would outlive a host that
+    /// exits right after. Returns whether every process was reaped in time.
+    pub fn shutdown_all(processes: impl IntoIterator<Item = Self>, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        // Dropping each one first lets all grace periods run at the same time.
+        let stopping: Vec<_> = processes
+            .into_iter()
+            .map(|process| process.shared.clone())
+            .collect();
+        stopping.iter().all(|shared| {
+            let state = shared.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            let wait = deadline.saturating_duration_since(Instant::now());
+            shared
+                .lifecycle_cv
+                .wait_timeout_while(state, wait, |state| !state.reaped)
+                .unwrap_or_else(|e| e.into_inner())
+                .0
+                .reaped
+        })
     }
 }
 
@@ -537,6 +562,11 @@ fn spawn_supervisor(mut child: Child, shared: Arc<Shared>, limits: ProcessLimits
                 limits.shutdown_grace,
                 has_failure || child_already_exited,
             );
+            {
+                let mut state = shared.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+                state.reaped = true;
+                shared.lifecycle_cv.notify_all();
+            }
 
             // Wait briefly for stdout/stderr readers to drain buffered output. A descendant that
             // left the process group (e.g. via setsid) may keep pipes open; bound the wait so
@@ -894,6 +924,68 @@ done
             }
             other => panic!("expected crash Exited, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn shutdown_all_returns_once_children_ignoring_stdin_close_are_gone() {
+        let script = r#"
+printf '{"op":"ready","protocol":1}\n'
+printf '{"op":"message","name":"pid","data":%d}\n' "$$"
+exec sleep 60
+"#;
+        let (tx, rx) = mpsc::channel();
+        let processes: Vec<_> = (0..3)
+            .map(|_| {
+                let tx = tx.clone();
+                ExtensionProcess::spawn(sh(script), test_init(), move |ev| {
+                    let _ = tx.send(ev);
+                })
+                .unwrap()
+            })
+            .collect();
+        let mut pids = Vec::new();
+        while pids.len() < processes.len() {
+            if let ProcessEvent::Message { data, .. } =
+                rx.recv_timeout(Duration::from_secs(3)).unwrap()
+            {
+                pids.push(data.as_i64().unwrap() as i32);
+            }
+        }
+
+        let started = Instant::now();
+        assert!(ExtensionProcess::shutdown_all(
+            processes,
+            Duration::from_secs(5)
+        ));
+        // One shared grace period, not one per process.
+        assert!(
+            started.elapsed() < Duration::from_millis(700),
+            "took {:?}",
+            started.elapsed()
+        );
+        for pid in pids {
+            let pid = rustix::process::Pid::from_raw(pid).unwrap();
+            assert!(rustix::process::test_kill_process(pid).is_err());
+        }
+    }
+
+    #[test]
+    fn flood_stops_as_soon_as_the_window_allowance_is_used() {
+        let script = r#"
+printf '{"op":"ready","protocol":1}\n'
+while true; do printf '{"op":"message","name":"spam","data":1}\n'; done
+"#;
+        let (tx, rx) = mpsc::channel();
+        let _proc = ExtensionProcess::spawn(sh(script), test_init(), move |ev| {
+            let _ = tx.send(ev);
+        })
+        .unwrap();
+        let events = collect_until_exit(&rx, Duration::from_secs(4));
+        assert!(matches!(
+            events.last(),
+            Some(ProcessEvent::Exited { error: Some(err) }) if err.contains("exceeded")
+        ));
+        assert!(events.len() <= 1002, "{} events", events.len());
     }
 
     #[test]

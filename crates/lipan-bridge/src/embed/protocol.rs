@@ -281,7 +281,8 @@ pub(crate) fn read_truncated_stderr_line(
     Ok(Some(text))
 }
 
-/// Detects sustained message rates exceeding `max_per_sec` across `window`.
+/// Detects sustained message rates exceeding `max_per_sec` across `window`, and a burst that uses the
+/// whole window's allowance at once.
 pub(crate) struct RateLimiter {
     bucket_duration: Duration,
     bucket_limit: usize,
@@ -326,5 +327,6 @@ impl RateLimiter {
         }
         self.bucket_count += 1;
         self.streak >= self.required_buckets
+            || self.bucket_count > self.bucket_limit * self.required_buckets
     }
 }

@@ -255,9 +255,11 @@ extension block or crash the UI thread.
 - Dropping `ExtensionProcess` closes stdin without blocking the caller, allows
   250 ms for a clean exit, then terminates the child (and its whole process
   group on Unix) and reaps it.
+- Before the host exits, call `ExtensionProcess::shutdown_all(processes, timeout)`. It waits until the
+  processes are gone, so one that ignores its closed stdin cannot outlive the host.
 - Protocol safety: `ready` must arrive first within 10 s on protocol version 1,
   each inbound line is capped at 1 MiB, views for the same surface coalesce to
-  the newest, and an extension sending more than 200 messages/s for 5 s is
+  the newest, and an extension sending more than 200 messages/s for 5 s, or 1,000 within one second, is
   stopped.
 - Host apps that scaffold new extensions can copy the bundled client files from
   `lipan_bridge::clients::{NODE, NODE_TYPES, PYTHON}`. Embedded mode checks
