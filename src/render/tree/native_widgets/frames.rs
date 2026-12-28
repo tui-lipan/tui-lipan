@@ -89,7 +89,7 @@ pub(super) fn paint(
             if let Some((area, fill)) = bar {
                 bar_corners(paint, area, body, radius, fill);
             }
-            decorations(paint, panel, body, radius)
+            decorations(paint, panel, body, radius, start)
         })
         .is_none()
     {
@@ -173,6 +173,7 @@ pub(super) fn decorations(
     panel: &FrameNode,
     mut body: NativeRect,
     radius: f32,
+    start: usize,
 ) -> Option<()> {
     if panel.decorations.is_empty() {
         return Some(());
@@ -199,6 +200,7 @@ pub(super) fn decorations(
     if !panel.border && radius > 0. && panel.style.bg.is_some() {
         panel_corners(paint, body, radius, half);
     }
+    let outline = start..paint.output.len();
     for decoration in &panel.decorations {
         let mut band = decoration_band(&geometry, decoration, &mut offsets);
         if footer(decoration) {
@@ -241,6 +243,14 @@ pub(super) fn decorations(
                     stroke: None,
                     replace: Some(area),
                 });
+            } else if border && panel.border && radius > 0. {
+                let taper = Taper {
+                    edge: decoration.edge,
+                    ink,
+                    width: accent_width(paint, decoration, area),
+                    reach: paint.cw.min(area.width.min(area.height)),
+                };
+                taper.apply(paint, outline.clone(), body);
             } else {
                 accent(paint, decoration, body, area, ink, radius, panel.border);
             }
@@ -409,6 +419,119 @@ fn band_ink(
     ink.filter(|v| v.to_rgb().is_some())
 }
 
+fn accent_width(paint: &Control<'_, '_>, d: &EdgeDecoration, area: NativeRect) -> f32 {
+    let fraction = match d.glyph.resolve(d.edge) {
+        '│' | '─' => 0.2,
+        _ => 0.5,
+    };
+    (paint.cw * fraction)
+        .round()
+        .max(1.)
+        .min(area.width.min(area.height))
+}
+
+// The wide edge and the adjoining rule share the same outside arc. Vary
+// just the inside stroke within the corner cell, preserving existing label
+// gaps and the single antialiased boundary of an overlay.
+struct Taper {
+    edge: Edge,
+    ink: Color,
+    width: f32,
+    reach: f32,
+}
+
+impl Taper {
+    fn apply(
+        &self,
+        paint: &mut Control<'_, '_>,
+        outline: std::ops::Range<usize>,
+        body: NativeRect,
+    ) {
+        let vertical = matches!(self.edge, Edge::Left | Edge::Right);
+        let far = matches!(self.edge, Edge::Right | Edge::Bottom);
+        let extent = if vertical { body.width } else { body.height };
+        // Distance into the panel, measured from the decorated edge.
+        let slice = |from: f32, to: f32| {
+            let at = if far { extent - to } else { from };
+            if vertical {
+                NativeRect::new(body.x + at, body.y, to - from, body.height)
+            } else {
+                NativeRect::new(body.x, body.y + at, body.width, to - from)
+            }
+        };
+        for index in outline {
+            let NativePrimitive::Box {
+                rect,
+                clip,
+                radius,
+                stroke: Some((_, thin)),
+                fill,
+                ..
+            } = &mut paint.output[index]
+            else {
+                continue;
+            };
+            if *rect != body {
+                continue;
+            }
+            let (radius, thin, fill) = (*radius, *thin, *fill);
+            // The join under a separate title bar has square corners.
+            let reach = if radius == 0. { self.width } else { self.reach };
+            let band = clip.intersection(slice(0., reach));
+            if band.width <= 0. || band.height <= 0. {
+                continue;
+            }
+
+            // Leave the rest of the rule available for another decorated
+            // edge. Each pixel gets the original fill and just one stroke.
+            *clip = clip.intersection(slice(reach, extent));
+            let mut draw = |clip: NativeRect, weight| {
+                if clip.width > 0. && clip.height > 0. {
+                    paint.output.push(NativePrimitive::Box {
+                        rect: body,
+                        clip,
+                        fill,
+                        stroke: Some((self.ink, weight)),
+                        radius,
+                        replace: None,
+                    });
+                }
+            };
+            let straight = if vertical {
+                band.y >= body.y + radius && band.y + band.height <= body.y + body.height - radius
+            } else {
+                band.x >= body.x + radius && band.x + band.width <= body.x + body.width - radius
+            };
+            if straight || reach <= self.width {
+                draw(band, self.width);
+                continue;
+            }
+
+            draw(band.intersection(slice(0., self.width)), self.width);
+            // Sample once per physical pixel, bounding work for huge fonts.
+            let span = reach - self.width;
+            let steps = (span as u16).min(32);
+            let mut from = self.width;
+            for i in 1..=steps {
+                let to = self.width + (span * f32::from(i) / f32::from(steps)).round();
+                let weight = self.weight_at((from + to) * 0.5, radius, thin);
+                draw(band.intersection(slice(from, to)), weight);
+                from = to;
+            }
+        }
+    }
+
+    fn weight_at(&self, at: f32, radius: f32, thin: f32) -> f32 {
+        // The inside is a quarter ellipse tangent to the accent and the
+        // adjoining rule. Convert its height into the radial stroke width
+        // used by a rounded box. Past the bend the outside edge is flat.
+        let t = (self.reach - at) / (self.reach - self.width);
+        let dy = (radius - thin) * (1. - t * t).sqrt();
+        let dx = (radius - at).max(0.);
+        (radius - dx.hypot(dy)).max(thin).min(self.width)
+    }
+}
+
 fn accent(
     paint: &mut Control<'_, '_>,
     d: &EdgeDecoration,
@@ -419,26 +542,14 @@ fn accent(
     bordered: bool,
 ) {
     let vertical = matches!(d.edge, Edge::Left | Edge::Right);
-    let width = match d.glyph.resolve(d.edge) {
-        '│' | '─' => 0.2,
-        _ => 0.5,
-    };
-    let width = (paint.cw * width)
-        .round()
-        .max(1.0)
-        .min(area.width.min(area.height));
+    let width = accent_width(paint, d, area);
     let on_edge = d.placement == DecorationPlacement::Border;
     let mut axis = if on_edge { body } else { area };
     if vertical && !on_edge && d.cap_end == Some(DecorationGlyph::CapBottom) {
         // The terminal cap occupies the top half of its last cell.
         axis.height -= paint.ch * 0.5;
     }
-    let trim = if on_edge && bordered { radius } else { 0.0 };
-    let mut stripe = if vertical {
-        axis.inset(0., trim)
-    } else {
-        axis.inset(trim, 0.)
-    };
+    let mut stripe = axis;
     if vertical {
         stripe.x += if !on_edge {
             (axis.width - width) * 0.5
@@ -639,6 +750,12 @@ mod tests {
                         } => Some(*rect),
                         NativePrimitive::Box {
                             rect,
+                            clip,
+                            stroke: Some((INK, _)),
+                            ..
+                        } => Some(rect.intersection(*clip)),
+                        NativePrimitive::Box {
+                            rect,
                             fill: INK,
                             clip,
                             ..
@@ -700,10 +817,37 @@ mod tests {
                         )));
                         continue;
                     }
-                    assert!(
-                        stripe.y > 20. && stripe.y + stripe.height < 180.,
-                        "finish before both corners"
-                    );
+                    // Follow one stroke from the flush heading through the
+                    // bottom bend to the thin footer line, with no overdraw.
+                    let stroke_at = |x: f32, y: f32| {
+                        let mut strokes = surface.primitives.iter().filter_map(|op| {
+                            let NativePrimitive::Box {
+                                rect,
+                                clip,
+                                stroke: Some(stroke),
+                                ..
+                            } = op
+                            else {
+                                return None;
+                            };
+                            let area = rect.intersection(*clip);
+                            (x >= area.x
+                                && x < area.x + area.width
+                                && y >= area.y
+                                && y < area.y + area.height)
+                                .then_some(*stroke)
+                        });
+                        let stroke = strokes.next().expect("unbroken border");
+                        assert!(strokes.next().is_none(), "overlapping corner strokes");
+                        stroke
+                    };
+                    assert_eq!(stroke_at(0.5, 20.5), (INK, 5.));
+                    assert_eq!(stroke_at(0.5, 161.5), (INK, 5.));
+                    let (ink, bend) = stroke_at(6.5, 169.5);
+                    assert_eq!(ink, INK);
+                    assert!((1.0..5.0).contains(&bend));
+                    assert!(stroke_at(9.5, 169.5).1 < bend);
+                    assert_eq!(stroke_at(10.5, 169.5), (Color::White, 1.));
                     assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Box{rect,radius,fill:INK,..} if rect.y==0. && rect.width==260. && *radius>0.)));
                     assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Box{rect,radius,stroke:Some(_),..} if rect.y==20. && rect.width==260. && *radius==0.)));
                 }

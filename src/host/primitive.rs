@@ -297,6 +297,27 @@ impl NativePrimitive {
                 *radius *= x.min(y);
                 if let Some((_, w)) = stroke {
                     *w *= x.min(y);
+                    // Neighboring stroke clips must meet on one pixel boundary
+                    // during pane zoom. Preserve subpixel coverage at the outer
+                    // contour, where the renderer antialiases the stroke.
+                    if replace.is_none() && (x != 1. || y != 1.) {
+                        let span = |start: f32, len: f32, origin: f32, size: f32, factor: f32| {
+                            let snap = |p: f32| {
+                                let scaled = p * factor;
+                                if p > origin && p < origin + size {
+                                    scaled.round()
+                                } else {
+                                    scaled
+                                }
+                            };
+                            let from = snap(start);
+                            (from, (snap(start + len) - from).max(0.))
+                        };
+                        (clip.x, clip.width) = span(clip.x, clip.width, rect.x, rect.width, x);
+                        (clip.y, clip.height) = span(clip.y, clip.height, rect.y, rect.height, y);
+                        scale(rect);
+                        return;
+                    }
                 }
                 (rect, clip, replace)
             }

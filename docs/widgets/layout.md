@@ -432,8 +432,10 @@ Fixed frame dimensions include the outside band, leaving less room for content.
 With `border: false`, `DecorationPlacement::Border` still draws on the frame body edge; the layout engine reserves those cells so children (and full-width list selection) do not paint over the decoration band.
 
 On native hosts, a standard one-cell `Border` accent runs the full length of
-a square edge and stops before the curves of a rounded border. `Inside` and
-`Outside` accents stay in their allocated bands. A borderless inline frame
+a square edge. On a rounded border it follows the curve, narrowing to the
+adjacent line's thickness by the end of the corner cell. The accent keeps
+its own color through the bend. `Inside` and `Outside` accents stay in their
+allocated bands. A borderless inline frame
 stays square in all three placements. A borderless overlay follows its
 [overlay chrome](../styling.md#overlay-chrome-native-hosts-only).
 On a borderless panel, an outside bottom `HalfBlock` extends the

@@ -279,6 +279,49 @@ fn desktop_panes_reconstruct_independent_layers_images_and_caret() {
 }
 
 #[test]
+fn fractional_pane_zoom_preserves_shared_stroke_boundaries() {
+    let mut child = capture();
+    let band = |x, width| NativePrimitive::Box {
+        rect: NativeRect::new(0., 8., 32., 16.),
+        clip: NativeRect::new(x, 8., width, 16.),
+        fill: Color::Reset,
+        stroke: Some((Color::Red, 2.)),
+        radius: 6.,
+        replace: None,
+    };
+    child.layers[0].primitives = vec![band(0., 5.), band(5., 1.), band(6., 26.)];
+    let cell = PixelSize {
+        width: 12,
+        height: 21,
+    };
+    let pane = child.prepare(cell, &[]);
+    let surfaces = pane.surfaces(
+        PixelPoint { x: 0, y: 0 },
+        PixelRect {
+            x: 0,
+            y: 0,
+            width: 48,
+            height: 42,
+        },
+        cell,
+        1,
+    );
+    let clips: Vec<_> = surfaces[0]
+        .primitives
+        .iter()
+        .filter_map(|op| match op {
+            NativePrimitive::Box { clip, .. } => {
+                // Both labeled edges intersect a half-covered row.
+                assert_eq!((clip.y, clip.y + clip.height), (10.5, 31.5));
+                Some((clip.x.floor(), (clip.x + clip.width).ceil()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clips, [(0., 8.), (8., 9.), (9., 48.)]);
+}
+
+#[test]
 fn reject_oversized_truncated_and_inconsistent_frames() {
     let mut frame = capture();
     let mut bytes = Vec::new();

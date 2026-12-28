@@ -58,9 +58,9 @@ pub(super) fn collect(
         );
         let body = paint.outline(panel, radius, Some(overlay.layer), false);
         paint.rect = rect;
-        if let Some((_, radius)) =
-            body.filter(|&(r, radius)| frames::decorations(&mut paint, panel, r, radius).is_some())
-        {
+        if let Some((_, radius)) = body.filter(|&(r, radius)| {
+            frames::decorations(&mut paint, panel, r, radius, start).is_some()
+        }) {
             output[index].square_contour = radius == 0.;
         } else {
             // An overlap or unsupported edge keeps the entire original paint.
