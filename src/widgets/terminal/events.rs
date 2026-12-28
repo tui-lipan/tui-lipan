@@ -624,6 +624,10 @@ fn button_to_code(btn: MouseButton) -> u8 {
         MouseButton::Left => 0,
         MouseButton::Middle => 1,
         MouseButton::Right => 2,
+        MouseButton::Back => 128,
+        MouseButton::Forward => 129,
+        MouseButton::Button10 => 130,
+        MouseButton::Button11 => 131,
     }
 }
 
@@ -775,6 +779,10 @@ mod forwarded_mouse_tests {
             (MouseKind::Drag(MouseButton::Left), 32, false),
             (MouseKind::Drag(MouseButton::Middle), 33, false),
             (MouseKind::Drag(MouseButton::Right), 34, false),
+            (MouseKind::Down(MouseButton::Back), 128, false),
+            (MouseKind::Up(MouseButton::Forward), 129, true),
+            (MouseKind::Drag(MouseButton::Button10), 162, false),
+            (MouseKind::Down(MouseButton::Button11), 131, false),
             (MouseKind::Moved, 35, false),
             (MouseKind::ScrollUp, 64, false),
             (MouseKind::ScrollDown, 65, false),

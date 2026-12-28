@@ -501,6 +501,11 @@ pub struct MouseEvent {
 
 In inline mode, tui-lipan removes the viewport's terminal-row offset before delivering the event.
 
+`MouseButton` is `Left`, `Right`, `Middle`, `Back`, `Forward`, `Button10` or `Button11`. Terminals
+number the last four 8 to 11. `MouseButton` and `MouseKind` can gain variants, so match them with a
+wildcard arm. No widget acts on the side and extra buttons: they reach the program of a
+mouse-tracking terminal, and commands with [mouse shortcuts](keybindings.md#mouse-shortcuts).
+
 ### `GraphNodeEvent`
 
 Emitted by: `Graph::on_node_click`, `Graph::on_node_hover`,
@@ -1207,6 +1212,7 @@ Quick lookup - which callbacks does each widget support?
 | Callback | Payload | When |
 |----------|---------|------|
 | `on_key` | `KeyHandler` | Every key while focused, before chords and other handling; declined keys continue |
+| `on_mouse_binding` | `KeyBinding` | A wheel notch or a press of the middle, a side or an extra button while focused, as the shortcut it can be bound as |
 | `on_focus` / `on_blur` | `()` | Focus gained / lost |
 
 ### TextArea

@@ -91,6 +91,7 @@ mod late_paste;
 mod mcp;
 mod messages;
 mod mouse_clicks;
+mod mouse_commands;
 #[cfg(all(unix, feature = "native-pane"))]
 mod native_pane;
 mod off_screen;
@@ -315,6 +316,7 @@ pub struct AppRunner<C: Component> {
     shift_pause: crate::app::input::convert::ShiftPause,
     pointer_modifiers: crate::app::input::convert::PointerModifiers,
     scroll_left: scroll_input::ScrollLeft,
+    bound_wheel: mouse_commands::BoundWheel,
     pub(crate) discrete_scroll_left: crate::app::input::mouse::DiscreteScrollLeft,
     pixel_scroll: scroll_input::PixelScrollState,
     /// Maximum presentation surfaces supported by the active host (`1` on terminal).
@@ -733,6 +735,7 @@ impl<C: Component> AppRunner<C> {
             shift_pause: Default::default(),
             pointer_modifiers: Default::default(),
             scroll_left: Default::default(),
+            bound_wheel: Default::default(),
             discrete_scroll_left: Default::default(),
             pixel_scroll: Default::default(),
             max_surfaces: 1,

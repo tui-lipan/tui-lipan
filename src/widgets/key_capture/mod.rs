@@ -10,6 +10,7 @@ pub use reconcile::reconcile_key_capture;
 
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::{Element, ElementKind};
+use crate::input::KeyBinding;
 use crate::style::Length;
 
 /// An invisible focus target that hands every key to one handler.
@@ -24,6 +25,7 @@ use crate::style::Length;
 #[derive(Clone)]
 pub struct KeyCapture {
     pub(crate) on_key: Option<KeyHandler>,
+    pub(crate) on_mouse_binding: Option<Callback<KeyBinding>>,
     pub(crate) tab_stop: bool,
     pub(crate) disabled: bool,
     pub(crate) on_focus: Option<Callback<()>>,
@@ -36,6 +38,7 @@ impl Default for KeyCapture {
     fn default() -> Self {
         Self {
             on_key: None,
+            on_mouse_binding: None,
             tab_stop: true,
             disabled: false,
             on_focus: None,
@@ -56,6 +59,16 @@ impl KeyCapture {
     /// the handler to consume the key.
     pub fn on_key(mut self, handler: KeyHandler) -> Self {
         self.on_key = Some(handler);
+        self
+    }
+
+    /// Set the callback that receives mouse input as the shortcut it can be bound as.
+    ///
+    /// While this target is focused it takes every notch of the wheel and every press of the
+    /// middle, side and extra buttons, wherever the pointer is, so set it only while a shortcut is
+    /// being recorded. Left and right clicks work as usual.
+    pub fn on_mouse_binding(mut self, cb: Callback<KeyBinding>) -> Self {
+        self.on_mouse_binding = Some(cb);
         self
     }
 

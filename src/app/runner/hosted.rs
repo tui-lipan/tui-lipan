@@ -833,6 +833,8 @@ mod answer_tests;
 mod contract_tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(all(test, feature = "terminal"))]
+mod mouse_command_tests;
 #[cfg(all(test, feature = "native-render"))]
 mod native_render_tests;
 #[cfg(test)]

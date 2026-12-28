@@ -145,6 +145,8 @@ impl Recording {
                     MouseButton::Left => "click",
                     MouseButton::Middle => "mclick",
                     MouseButton::Right => "rclick",
+                    // Action scripts have no verb for the side buttons.
+                    _ => return self.redact(),
                 };
                 self.action(format!("{verb}:cell:{x},{y}"))
             }

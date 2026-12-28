@@ -100,19 +100,22 @@ fn valid_composition(text: &str, cursor: Option<(usize, usize)>) -> bool {
 impl PaneInput {
     #[cfg(feature = "terminal")]
     pub(crate) fn from_event(event: HostEvent) -> Option<Self> {
-        fn button(b: MouseButton) -> u8 {
+        // An app closes the connection on a button it does not know, so the others reach it as
+        // terminal input instead.
+        fn button(b: MouseButton) -> Option<u8> {
             match b {
-                MouseButton::Left => 0,
-                MouseButton::Right => 1,
-                MouseButton::Middle => 2,
+                MouseButton::Left => Some(0),
+                MouseButton::Right => Some(1),
+                MouseButton::Middle => Some(2),
+                _ => None,
             }
         }
         let packet = match event {
             HostEvent::Pointer(p) => {
                 let action = match p.kind {
-                    HostPointerKind::Down(b) => Action::Down(button(b)),
-                    HostPointerKind::Up(b) => Action::Up(button(b)),
-                    HostPointerKind::Drag(b) => Action::Drag(button(b)),
+                    HostPointerKind::Down(b) => Action::Down(button(b)?),
+                    HostPointerKind::Up(b) => Action::Up(button(b)?),
+                    HostPointerKind::Drag(b) => Action::Drag(button(b)?),
                     HostPointerKind::Moved => Action::Move,
                     _ => return None,
                 };

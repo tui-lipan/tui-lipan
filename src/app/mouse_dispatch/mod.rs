@@ -411,6 +411,15 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
         return result;
     }
 
+    // Only a terminal program has a use for the side and extra buttons.
+    if matches!(
+        mouse.kind,
+        MouseKind::Down(button)
+            if !matches!(button, MouseButton::Left | MouseButton::Right | MouseButton::Middle)
+    ) {
+        return ctx.forward_terminal_mouse(mouse) || hover_dirty;
+    }
+
     if let Some(result) = transition_middle_click(ctx, mouse, x, y, hover_dirty) {
         return result;
     }

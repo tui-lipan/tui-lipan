@@ -1,13 +1,95 @@
 //! One chord step. Parsing and recording both produce this same identity.
 
 use super::{KeyEventExpansionError, normalize_ctrl_char, shifted_us_layout_glyph};
-use crate::core::event::{KeyCode, KeyEvent, KeyMods};
+use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton, MouseEvent, MouseKind};
 
-/// A step can specify up to three simultaneous keys. An event always has one.
+/// Keys or a mouse input, with the modifiers held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct KeyStep {
     mods: KeyMods,
-    codes: [Option<KeyCode>; 3],
+    input: StepInput,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum StepInput {
+    /// Up to three simultaneous keys. An event always has one.
+    Keys([Option<KeyCode>; 3]),
+    Mouse(MouseTrigger),
+}
+
+/// Mouse input a shortcut can name.
+///
+/// The left and right buttons are not among them: they act on what is under the pointer, and a
+/// shortcut on either would leave the app unusable with a mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum MouseTrigger {
+    WheelUp,
+    WheelDown,
+    WheelLeft,
+    WheelRight,
+    Middle,
+    Back,
+    Forward,
+    Button10,
+    Button11,
+}
+
+impl MouseTrigger {
+    pub(crate) fn from_event(mouse: &MouseEvent) -> Option<Self> {
+        Some(match mouse.kind {
+            MouseKind::ScrollUp => Self::WheelUp,
+            MouseKind::ScrollDown => Self::WheelDown,
+            MouseKind::Down(button) => match button {
+                MouseButton::Left | MouseButton::Right => return None,
+                MouseButton::Middle => Self::Middle,
+                MouseButton::Back => Self::Back,
+                MouseButton::Forward => Self::Forward,
+                MouseButton::Button10 => Self::Button10,
+                MouseButton::Button11 => Self::Button11,
+            },
+            MouseKind::Up(_) | MouseKind::Drag(_) | MouseKind::Moved => return None,
+        })
+    }
+
+    /// `raw` is in lowercase. The part after `wheel` or `mouse` may be set off by a separator.
+    fn parse(raw: &str) -> Option<Self> {
+        let part = |name| {
+            let rest = raw.strip_prefix(name)?;
+            Some(rest.strip_prefix(['-', '+']).unwrap_or(rest))
+        };
+        if let Some(part) = part("wheel") {
+            return Some(match part {
+                "up" => Self::WheelUp,
+                "down" => Self::WheelDown,
+                "left" => Self::WheelLeft,
+                "right" => Self::WheelRight,
+                "click" => Self::Middle,
+                _ => return None,
+            });
+        }
+        Some(match part("mouse")? {
+            "middle" => Self::Middle,
+            "back" => Self::Back,
+            "forward" => Self::Forward,
+            "10" => Self::Button10,
+            "11" => Self::Button11,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::WheelUp => "WheelUp",
+            Self::WheelDown => "WheelDown",
+            Self::WheelLeft => "WheelLeft",
+            Self::WheelRight => "WheelRight",
+            Self::Middle => "MouseMiddle",
+            Self::Back => "MouseBack",
+            Self::Forward => "MouseForward",
+            Self::Button10 => "Mouse10",
+            Self::Button11 => "Mouse11",
+        }
+    }
 }
 
 impl KeyStep {
@@ -27,6 +109,10 @@ impl KeyStep {
                 _ => break,
             }
             rest = tail;
+        }
+
+        if let Some(trigger) = MouseTrigger::parse(rest) {
+            return Some(Self::mouse(trigger, mods));
         }
 
         let mut codes = [None; 3];
@@ -55,7 +141,21 @@ impl KeyStep {
         if count > 1 {
             codes[..count].sort_unstable_by_key(|code| code.map(code_order));
         }
-        Some(Self { mods, codes })
+        Some(Self {
+            mods,
+            input: StepInput::Keys(codes),
+        })
+    }
+
+    pub(crate) fn mouse(trigger: MouseTrigger, mods: KeyMods) -> Self {
+        Self {
+            mods,
+            input: StepInput::Mouse(trigger),
+        }
+    }
+
+    pub(crate) fn from_mouse_event(mouse: &MouseEvent) -> Option<Self> {
+        MouseTrigger::from_event(mouse).map(|trigger| Self::mouse(trigger, mouse.mods))
     }
 
     pub(crate) fn from_event(mut key: KeyEvent) -> Self {
@@ -69,13 +169,19 @@ impl KeyStep {
         let code = normalize_code(code, &mut mods);
         Self {
             mods,
-            codes: [Some(code), None, None],
+            input: StepInput::Keys([Some(code), None, None]),
         }
     }
 
     pub(super) fn key_event(&self) -> Result<KeyEvent, KeyEventExpansionError> {
-        let [Some(code), None, None] = self.codes else {
-            return Err(KeyEventExpansionError::MultiKeyCombination);
+        let code = match self.input {
+            StepInput::Keys([Some(code), None, None]) => code,
+            StepInput::Keys(_) => return Err(KeyEventExpansionError::MultiKeyCombination),
+            StepInput::Mouse(trigger) => {
+                return Err(KeyEventExpansionError::UnsupportedKeyCode(
+                    trigger.name().into(),
+                ));
+            }
         };
         let mut mods = self.mods;
         if !code.is_dispatched() {
@@ -110,17 +216,12 @@ impl KeyStep {
         if !out.is_empty() {
             out.push('+');
         }
-        for (i, &code) in self.codes.iter().flatten().enumerate() {
-            if i != 0 {
-                out.push('-');
-            }
-            out.push_str(&key_name(code));
-        }
+        self.push_input(&mut out, key_name);
         out
     }
 
     pub(super) fn label(&self) -> String {
-        if let [Some(KeyCode::Char(c)), None, None] = self.codes
+        if let StepInput::Keys([Some(KeyCode::Char(c)), None, None]) = self.input
             && c != ' '
         {
             if self.mods.is_empty() {
@@ -151,13 +252,25 @@ impl KeyStep {
                 out.push('-');
             }
         }
-        for (i, &code) in self.codes.iter().flatten().enumerate() {
-            if i != 0 {
-                out.push('-');
-            }
-            out.push_str(&source_name(code));
+        self.push_input(&mut out, source_name);
+        if matches!(self.input, StepInput::Mouse(_)) {
+            out.make_ascii_lowercase();
         }
         out
+    }
+
+    fn push_input(&self, out: &mut String, name: fn(KeyCode) -> String) {
+        match self.input {
+            StepInput::Keys(codes) => {
+                for (i, code) in codes.into_iter().flatten().enumerate() {
+                    if i != 0 {
+                        out.push('-');
+                    }
+                    out.push_str(&name(code));
+                }
+            }
+            StepInput::Mouse(trigger) => out.push_str(trigger.name()),
+        }
     }
 }
 

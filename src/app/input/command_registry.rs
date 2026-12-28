@@ -11,7 +11,7 @@ use crate::app::input::keymap::{Action, Keymap};
 use crate::callback::Callback;
 use crate::callback::ScopeId;
 use crate::core::event::KeyEvent;
-use crate::input::{ChordMatcher, ChordResult, KeyBinding, KeyBindings};
+use crate::input::{ChordMatcher, ChordResult, KeyBinding, KeyBindings, KeyStep};
 
 /// Stable identifier for a registered command.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -61,7 +61,7 @@ pub struct CommandEntry {
     pub category: Option<Arc<str>>,
     /// Optional keybinding hint shown on the right.
     pub keybinding_hint: Option<Arc<str>>,
-    /// Executable keyboard shortcuts for this command.
+    /// Executable keyboard and mouse shortcuts for this command.
     pub shortcuts: KeyBindings,
     /// Relative priority when resolving shortcut conflicts.
     pub priority: i32,
@@ -178,13 +178,17 @@ impl CommandBuilder {
         self
     }
 
-    /// Add an executable keyboard shortcut.
+    /// Add an executable shortcut.
+    ///
+    /// Besides keys, a shortcut can name the wheel and the middle, side and extra mouse buttons,
+    /// as in `alt-wheelup` or `mouseback`. Bound mouse input runs the command wherever the pointer
+    /// is, before widgets and terminal programs see it. Each notch of the wheel runs it once.
     pub fn shortcut(mut self, binding: KeyBinding) -> Self {
         self.shortcut_bindings.push(binding);
         self
     }
 
-    /// Add multiple executable keyboard shortcuts.
+    /// Add multiple executable shortcuts.
     pub fn shortcuts(mut self, bindings: KeyBindings) -> Self {
         self.shortcut_bindings.extend(bindings.iter().cloned());
         self
@@ -564,8 +568,6 @@ pub(crate) struct CommandShortcutRuntime {
     matcher: ChordMatcher<CommandId>,
     registry_generation: u64,
     conflict_policy: CommandConflictPolicy,
-    /// The keys of the pending chord, replayed into a matcher rebuilt for a changed registry.
-    pending_keys: Vec<KeyEvent>,
     /// Whether a key started a chord since [`take_started`](Self::take_started) last ran.
     started: bool,
 }
@@ -576,7 +578,6 @@ impl CommandShortcutRuntime {
             matcher: registry.shortcut_matcher(conflict_policy),
             registry_generation: registry.generation(),
             conflict_policy,
-            pending_keys: Vec::new(),
             started: false,
         }
     }
@@ -590,26 +591,14 @@ impl CommandShortcutRuntime {
         if self.registry_generation == generation {
             return;
         }
-        self.matcher = registry.shortcut_matcher(self.conflict_policy);
+        let mut matcher = registry.shortcut_matcher(self.conflict_policy);
+        matcher.resume(&self.matcher);
+        self.matcher = matcher;
         self.registry_generation = generation;
-        let keys = std::mem::take(&mut self.pending_keys);
-        let Some((first, rest)) = keys.split_first() else {
-            return;
-        };
-        let continued = matches!(self.matcher.feed(first), ChordResult::Pending)
-            && rest
-                .iter()
-                .all(|key| matches!(self.matcher.continue_chord(key), ChordResult::Pending));
-        if continued {
-            self.pending_keys = keys;
-        } else {
-            self.matcher.reset();
-        }
     }
 
     pub(crate) fn reset(&mut self) {
         self.matcher.reset();
-        self.pending_keys.clear();
     }
 
     pub(crate) fn feed(
@@ -618,15 +607,6 @@ impl CommandShortcutRuntime {
         registry: &CommandRegistry,
     ) -> CommandShortcutResult {
         self.sync_registry(registry);
-        let result = self.feed_matcher(key);
-        match &result {
-            CommandShortcutResult::Pending => self.pending_keys.push(key),
-            _ => self.pending_keys.clear(),
-        }
-        result
-    }
-
-    fn feed_matcher(&mut self, key: KeyEvent) -> CommandShortcutResult {
         let was_pending = self.matcher.is_pending();
         // A key that does not continue a pending chord is a mismatch, never the start of another
         // chord: the dispatcher applies the mismatch policy and offers it to widgets first.
@@ -647,6 +627,29 @@ impl CommandShortcutRuntime {
                 }
             }
             ChordResult::Pending => CommandShortcutResult::Pending,
+            ChordResult::Matched(id) => CommandShortcutResult::Matched(id.clone()),
+        }
+    }
+
+    /// Whether `step` goes on with the pending chord, or runs or starts a shortcut of its own.
+    pub(crate) fn accepts(&self, step: KeyStep) -> bool {
+        self.matcher.accepts(step)
+    }
+
+    /// Feed a step [`accepts`](Self::accepts) allowed. One that does not go on with a pending chord
+    /// ends it and runs or starts its own.
+    pub(crate) fn feed_step(
+        &mut self,
+        step: KeyStep,
+        registry: &CommandRegistry,
+    ) -> CommandShortcutResult {
+        self.sync_registry(registry);
+        match self.matcher.advance(step, true) {
+            ChordResult::None => CommandShortcutResult::None,
+            ChordResult::Pending => {
+                self.started |= self.matcher.pending_len() == 1;
+                CommandShortcutResult::Pending
+            }
             ChordResult::Matched(id) => CommandShortcutResult::Matched(id.clone()),
         }
     }
