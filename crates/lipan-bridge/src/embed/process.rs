@@ -18,6 +18,8 @@ const OUTGOING_QUEUE_CAP: usize = 128;
 const INCOMING_QUEUE_CAP: usize = 256;
 const STDERR_QUEUE_CAP: usize = 64;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+const CHILD_WATCH_INTERVAL: Duration = Duration::from_millis(50);
+const IO_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
 pub(crate) struct ProcessLimits {
@@ -58,6 +60,7 @@ struct Shared {
 struct Lifecycle {
     ready: bool,
     stdout_done: bool,
+    stderr_done: bool,
     dropped: bool,
     failure: Option<String>,
 }
@@ -93,7 +96,8 @@ struct QueueState {
     latest_views: HashMap<Arc<str>, Option<Arc<SurfaceView>>>,
     stderr_count: usize,
     producers_aborted: bool,
-    finished: Option<Option<String>>,
+    closed: bool,
+    exit_error: Option<Option<String>>,
 }
 
 struct EventQueue {
@@ -110,7 +114,8 @@ impl EventQueue {
                 latest_views: HashMap::new(),
                 stderr_count: 0,
                 producers_aborted: false,
-                finished: None,
+                closed: false,
+                exit_error: None,
             }),
             not_empty: Condvar::new(),
             not_full: Condvar::new(),
@@ -128,7 +133,7 @@ impl EventQueue {
     fn push_view(&self, surface: Arc<str>, view: Option<Arc<SurfaceView>>) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if state.producers_aborted || state.finished.is_some() {
+            if state.producers_aborted || state.closed {
                 return false;
             }
             if let Some(slot) = state.latest_views.get_mut(&surface) {
@@ -147,7 +152,8 @@ impl EventQueue {
 
     fn push_stderr(&self, line: String) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.finished.is_some()
+        if state.closed
+            || state.producers_aborted
             || state.stderr_count >= STDERR_QUEUE_CAP
             || state.items.len() >= INCOMING_QUEUE_CAP
         {
@@ -161,7 +167,7 @@ impl EventQueue {
     fn push_blocking(&self, item: QueuedItem) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if state.producers_aborted || state.finished.is_some() {
+            if state.producers_aborted || state.closed {
                 return false;
             }
             if state.items.len() < INCOMING_QUEUE_CAP {
@@ -181,8 +187,9 @@ impl EventQueue {
 
     fn finish(&self, error: Option<String>) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.finished.is_none() {
-            state.finished = Some(error);
+        if !state.closed {
+            state.closed = true;
+            state.exit_error = Some(error);
             state.producers_aborted = true;
             self.not_empty.notify_all();
             self.not_full.notify_all();
@@ -208,7 +215,7 @@ impl EventQueue {
                 self.not_full.notify_one();
                 return event;
             }
-            if let Some(error) = state.finished.take() {
+            if let Some(error) = state.exit_error.take() {
                 return ProcessEvent::Exited { error };
             }
             state = self
@@ -271,10 +278,10 @@ impl ExtensionProcess {
         });
 
         spawn_writer(stdin, rx_out);
-        spawn_dispatcher(queue.clone(), on_event);
-        let stderr_handle = spawn_stderr(stderr, queue, limits.max_stderr_line_bytes);
-        let stdout_handle = spawn_stdout(stdout, shared.clone(), limits);
-        spawn_supervisor(child, stdout_handle, stderr_handle, shared.clone(), limits);
+        spawn_dispatcher(queue, on_event);
+        spawn_stderr(stderr, shared.clone(), limits.max_stderr_line_bytes);
+        spawn_stdout(stdout, shared.clone(), limits);
+        spawn_supervisor(child, shared.clone(), limits);
 
         Ok(Self { shared })
     }
@@ -341,28 +348,22 @@ fn spawn_dispatcher(
         });
 }
 
-fn spawn_stderr(
-    stderr: std::process::ChildStderr,
-    queue: Arc<EventQueue>,
-    max_line_bytes: usize,
-) -> thread::JoinHandle<()> {
-    thread::Builder::new()
+fn spawn_stderr(stderr: std::process::ChildStderr, shared: Arc<Shared>, max_line_bytes: usize) {
+    let _ = thread::Builder::new()
         .name("lipan-ext-stderr".into())
         .spawn(move || {
             let mut reader = BufReader::new(stderr);
             while let Ok(Some(line)) = read_truncated_stderr_line(&mut reader, max_line_bytes) {
-                queue.push_stderr(line);
+                shared.queue.push_stderr(line);
             }
-        })
-        .expect("spawn stderr reader thread")
+            let mut state = shared.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            state.stderr_done = true;
+            shared.lifecycle_cv.notify_all();
+        });
 }
 
-fn spawn_stdout(
-    stdout: std::process::ChildStdout,
-    shared: Arc<Shared>,
-    limits: ProcessLimits,
-) -> thread::JoinHandle<()> {
-    thread::Builder::new()
+fn spawn_stdout(stdout: std::process::ChildStdout, shared: Arc<Shared>, limits: ProcessLimits) {
+    let _ = thread::Builder::new()
         .name("lipan-ext-stdout".into())
         .spawn(move || {
             run_stdout_loop(stdout, &shared, limits);
@@ -374,8 +375,7 @@ fn spawn_stdout(
             drop(state);
             shared.close_stdin();
             shared.lifecycle_cv.notify_all();
-        })
-        .expect("spawn stdout reader thread")
+        });
 }
 
 fn run_stdout_loop(stdout: std::process::ChildStdout, shared: &Shared, limits: ProcessLimits) {
@@ -466,23 +466,19 @@ fn run_stdout_loop(stdout: std::process::ChildStdout, shared: &Shared, limits: P
     }
 }
 
-fn spawn_supervisor(
-    mut child: Child,
-    stdout_handle: thread::JoinHandle<()>,
-    stderr_handle: thread::JoinHandle<()>,
-    shared: Arc<Shared>,
-    limits: ProcessLimits,
-) {
+fn spawn_supervisor(mut child: Child, shared: Arc<Shared>, limits: ProcessLimits) {
     let _ = thread::Builder::new()
         .name("lipan-ext-supervisor".into())
         .spawn(move || {
             let ready_deadline = Instant::now() + limits.ready_timeout;
+            let mut child_already_exited = false;
             {
                 let mut state = shared.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
                 while !state.ready
                     && !state.stdout_done
                     && !state.dropped
                     && state.failure.is_none()
+                    && !child_already_exited
                 {
                     let now = Instant::now();
                     if now >= ready_deadline {
@@ -494,17 +490,38 @@ fn spawn_supervisor(
                         shared.queue.abort_producers();
                         break;
                     }
+                    let wait_for = (ready_deadline - now).min(CHILD_WATCH_INTERVAL);
                     let (next, _) = shared
                         .lifecycle_cv
-                        .wait_timeout(state, ready_deadline - now)
+                        .wait_timeout(state, wait_for)
                         .unwrap_or_else(|e| e.into_inner());
                     state = next;
+                    if !state.ready
+                        && !state.stdout_done
+                        && !state.dropped
+                        && state.failure.is_none()
+                        && child_exited_unreaped(&mut child)
+                    {
+                        child_already_exited = true;
+                    }
                 }
-                while !state.stdout_done && !state.dropped && state.failure.is_none() {
-                    state = shared
+                while !state.stdout_done
+                    && !state.dropped
+                    && state.failure.is_none()
+                    && !child_already_exited
+                {
+                    let (next, _) = shared
                         .lifecycle_cv
-                        .wait(state)
+                        .wait_timeout(state, CHILD_WATCH_INTERVAL)
                         .unwrap_or_else(|e| e.into_inner());
+                    state = next;
+                    if !state.stdout_done
+                        && !state.dropped
+                        && state.failure.is_none()
+                        && child_exited_unreaped(&mut child)
+                    {
+                        child_already_exited = true;
+                    }
                 }
             }
 
@@ -515,37 +532,42 @@ fn spawn_supervisor(
                 (state.dropped, state.failure.is_some())
             };
 
-            let status = if has_failure {
-                kill_process_group(&mut child);
-                child.wait()
-            } else {
-                wait_or_kill(&mut child, limits.shutdown_grace)
-            };
+            let status = terminate_and_reap(
+                &mut child,
+                limits.shutdown_grace,
+                has_failure || child_already_exited,
+            );
 
-            // If a grandchild still holds stdout/stderr open after child exit, terminate the group.
-            if !shared
-                .lifecycle
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .stdout_done
+            // Wait briefly for stdout/stderr readers to drain buffered output. A descendant that
+            // left the process group (e.g. via setsid) may keep pipes open; bound the wait so
+            // Exited is always delivered and no events can follow it.
+            let drain_deadline = Instant::now() + IO_DRAIN_TIMEOUT;
             {
-                kill_process_group(&mut child);
+                let mut state = shared.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+                while !(state.stdout_done && state.stderr_done) {
+                    let now = Instant::now();
+                    if now >= drain_deadline {
+                        break;
+                    }
+                    let (next, _) = shared
+                        .lifecycle_cv
+                        .wait_timeout(state, drain_deadline - now)
+                        .unwrap_or_else(|e| e.into_inner());
+                    state = next;
+                }
             }
 
-            let _ = stdout_handle.join();
-            let _ = stderr_handle.join();
-
-            let failure = shared
-                .lifecycle
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .failure
-                .clone();
+            let (ready, failure) = {
+                let state = shared.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+                (state.ready, state.failure.clone())
+            };
 
             let final_error = if let Some(err) = failure {
                 Some(err)
             } else if dropped {
                 None
+            } else if !ready {
+                Some("extension exited before sending ready".into())
             } else {
                 match status {
                     Ok(exit) if exit.success() => None,
@@ -558,18 +580,70 @@ fn spawn_supervisor(
         });
 }
 
-fn wait_or_kill(child: &mut Child, grace: Duration) -> std::io::Result<std::process::ExitStatus> {
-    let deadline = Instant::now() + grace;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
+#[cfg(unix)]
+fn child_exited_unreaped(child: &mut Child) -> bool {
+    let Ok(raw) = i32::try_from(child.id()) else {
+        return false;
+    };
+    let Some(pid) = rustix::process::Pid::from_raw(raw) else {
+        return false;
+    };
+    matches!(
+        rustix::process::waitid(
+            rustix::process::WaitId::Pid(pid),
+            rustix::process::WaitIdOptions::EXITED
+                | rustix::process::WaitIdOptions::NOHANG
+                | rustix::process::WaitIdOptions::NOWAIT,
+        ),
+        Ok(Some(_))
+    )
+}
+
+#[cfg(not(unix))]
+fn child_exited_unreaped(_child: &mut Child) -> bool {
+    false
+}
+
+/// On Unix, wait for the leader to exit without reaping it, kill the entire process group while
+/// the leader's PID/PGID is still reserved, then reap the leader.
+fn terminate_and_reap(
+    child: &mut Child,
+    grace: Duration,
+    immediate_kill: bool,
+) -> std::io::Result<std::process::ExitStatus> {
+    #[cfg(unix)]
+    {
+        if !immediate_kill {
+            let deadline = Instant::now() + grace;
+            while !child_exited_unreaped(child) {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                thread::sleep((deadline - now).min(POLL_INTERVAL));
+            }
         }
-        let now = Instant::now();
-        if now >= deadline {
-            kill_process_group(child);
+        kill_process_group(child);
+        child.wait()
+    }
+    #[cfg(not(unix))]
+    {
+        if immediate_kill {
+            let _ = child.kill();
             return child.wait();
         }
-        thread::sleep((deadline - now).min(POLL_INTERVAL));
+        let deadline = Instant::now() + grace;
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                let _ = child.kill();
+                return child.wait();
+            }
+            thread::sleep((deadline - now).min(POLL_INTERVAL));
+        }
     }
 }
 
@@ -944,5 +1018,101 @@ done
             "expected coalesced views, received all {}: {acks:?}",
             acks.len()
         );
+    }
+
+    #[test]
+    fn clean_exit_kills_background_grandchild_with_redirected_stdio() {
+        let script = r#"
+printf '{"op":"ready","protocol":1}\n'
+sleep 60 </dev/null >/dev/null 2>&1 &
+gc=$!
+printf '{"op":"message","name":"gc","data":%d}\n' "$gc"
+exit 0
+"#;
+        let (tx, rx) = mpsc::channel();
+        let _proc = ExtensionProcess::spawn(sh(script), test_init(), move |ev| {
+            let _ = tx.send(ev);
+        })
+        .unwrap();
+
+        let events = collect_until_exit(&rx, Duration::from_secs(3));
+        assert!(matches!(
+            events.last(),
+            Some(ProcessEvent::Exited { error: None })
+        ));
+        let gc_pid = events
+            .iter()
+            .find_map(|e| match e {
+                ProcessEvent::Message { name, data } if name == "gc" => {
+                    data.as_i64().map(|v| v as i32)
+                }
+                _ => None,
+            })
+            .expect("missing grandchild pid");
+        let gc = rustix::process::Pid::from_raw(gc_pid).unwrap();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while rustix::process::test_kill_process(gc).is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "redirected grandchild {gc:?} survived clean exit"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn setsid_descendant_holding_stdout_still_yields_exited_with_no_trailing_events() {
+        if !Command::new("/bin/sh")
+            .arg("-c")
+            .arg("command -v setsid >/dev/null 2>&1")
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return;
+        }
+        let script = r#"
+printf '{"op":"ready","protocol":1}\n'
+setsid /bin/sh -c 'sleep 0.45; printf "{\"op\":\"message\",\"name\":\"late\",\"data\":1}\n"' </dev/null &
+sid=$!
+printf '{"op":"message","name":"sid","data":%d}\n' "$sid"
+exit 0
+"#;
+        let (tx, rx) = mpsc::channel();
+        let _proc = ExtensionProcess::spawn(sh(script), test_init(), move |ev| {
+            let _ = tx.send(ev);
+        })
+        .unwrap();
+
+        let started = Instant::now();
+        let events = collect_until_exit(&rx, Duration::from_secs(3));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "Exited waited too long for setsid descendant: {:?}",
+            started.elapsed()
+        );
+        assert!(matches!(
+            events.last(),
+            Some(ProcessEvent::Exited { error: None })
+        ));
+        let sid_raw = events
+            .iter()
+            .find_map(|e| match e {
+                ProcessEvent::Message { name, data } if name == "sid" => {
+                    data.as_i64().map(|v| v as i32)
+                }
+                _ => None,
+            })
+            .expect("missing setsid descendant pid");
+        let sid = rustix::process::Pid::from_raw(sid_raw).unwrap();
+        assert!(
+            rustix::process::test_kill_process(sid).is_ok(),
+            "expected setsid descendant {sid:?} to still be alive holding stdout when Exited arrived"
+        );
+        // Nothing may arrive after Exited (and dispatcher has already exited).
+        assert!(
+            rx.recv_timeout(Duration::from_millis(600)).is_err(),
+            "received event after Exited from setsid descendant"
+        );
+        let _ = rustix::process::kill_process_group(sid, rustix::process::Signal::KILL);
     }
 }
