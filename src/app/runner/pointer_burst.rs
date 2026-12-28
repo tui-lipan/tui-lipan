@@ -3,12 +3,15 @@ use super::input_queue::{EventSource, InputQueue};
 use crate::Result;
 use crate::core::event::{MouseEvent, MouseKind};
 use crate::host::HostPointer;
+use crate::input::MouseTrigger;
 
 /// A host pointer report mapped into app coordinates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CoalescedPointer {
     Inside(MouseEvent),
     OutsideViewport,
+    /// A notch of a horizontal wheel that runs an app shortcut.
+    BoundWheel(MouseTrigger, MouseEvent),
     Ignored,
 }
 
@@ -34,6 +37,8 @@ pub(super) enum BurstEnd {
     Drained,
     /// The pointer left the viewport.
     Left,
+    /// A horizontal wheel ran an app shortcut.
+    BoundWheel(MouseTrigger, MouseEvent),
     /// The pointer did something else.
     Then(MouseEvent, SubCell, bool),
 }
@@ -60,7 +65,7 @@ impl PointerBurst {
         };
         while let Some(pointer) = input.next_pointer()? {
             match classify(pointer) {
-                CoalescedPointer::Inside(next) if carries_on(burst.mouse.kind, next.kind) => {
+                CoalescedPointer::Inside(next) if carries_on(burst.mouse, next) => {
                     burst.mouse = next;
                     burst.sub_cell = pointer.sub_cell;
                     burst.outside = pointer.outside;
@@ -74,6 +79,10 @@ impl PointerBurst {
                     burst.end = BurstEnd::Left;
                     break;
                 }
+                CoalescedPointer::BoundWheel(trigger, mouse) => {
+                    burst.end = BurstEnd::BoundWheel(trigger, mouse);
+                    break;
+                }
                 CoalescedPointer::Ignored => {}
             }
         }
@@ -81,10 +90,14 @@ impl PointerBurst {
     }
 }
 
-fn carries_on(kind: MouseKind, next: MouseKind) -> bool {
-    match kind {
-        MouseKind::Moved | MouseKind::ScrollUp | MouseKind::ScrollDown => next == kind,
-        MouseKind::Drag(_) => matches!(next, MouseKind::Drag(_)),
+fn carries_on(mouse: MouseEvent, next: MouseEvent) -> bool {
+    match mouse.kind {
+        MouseKind::Moved => next.kind == mouse.kind,
+        // The modifiers decide what the wheel does, so notches with others are not added up.
+        MouseKind::ScrollUp | MouseKind::ScrollDown => {
+            (next.kind, next.mods) == (mouse.kind, mouse.mods)
+        }
+        MouseKind::Drag(_) => matches!(next.kind, MouseKind::Drag(_)),
         MouseKind::Down(_) | MouseKind::Up(_) => false,
     }
 }

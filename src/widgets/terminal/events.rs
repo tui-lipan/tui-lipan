@@ -574,13 +574,14 @@ pub fn mouse_event_to_bytes(
             Some(vec![0x1b, b'[', b'M', cb, cx, cy])
         }
         MouseEncoding::Utf8 => {
-            // Each coordinate is one UTF-8 character of at most two bytes: 2047 - 32.
+            // The side buttons take the code past ASCII, so it is a character too. Each coordinate
+            // is one of at most two bytes: 2047 - 32.
             if cx > 2015 || cy > 2015 {
                 return None;
             }
             let mut out = Vec::with_capacity(6);
             out.extend_from_slice(b"\x1b[M");
-            out.push(cb.saturating_add(32));
+            push_utf8_coord(&mut out, u32::from(cb) + 32)?;
             push_utf8_coord(&mut out, cx + 32)?;
             push_utf8_coord(&mut out, cy + 32)?;
             Some(out)
@@ -624,6 +625,10 @@ fn button_to_code(btn: MouseButton) -> u8 {
         MouseButton::Left => 0,
         MouseButton::Middle => 1,
         MouseButton::Right => 2,
+        MouseButton::Back => 128,
+        MouseButton::Forward => 129,
+        MouseButton::Button10 => 130,
+        MouseButton::Button11 => 131,
     }
 }
 
@@ -775,6 +780,10 @@ mod forwarded_mouse_tests {
             (MouseKind::Drag(MouseButton::Left), 32, false),
             (MouseKind::Drag(MouseButton::Middle), 33, false),
             (MouseKind::Drag(MouseButton::Right), 34, false),
+            (MouseKind::Down(MouseButton::Back), 128, false),
+            (MouseKind::Up(MouseButton::Forward), 129, true),
+            (MouseKind::Drag(MouseButton::Button10), 162, false),
+            (MouseKind::Down(MouseButton::Button11), 131, false),
             (MouseKind::Moved, 35, false),
             (MouseKind::ScrollUp, 64, false),
             (MouseKind::ScrollDown, 65, false),
@@ -834,8 +843,9 @@ mod forwarded_mouse_tests {
                         MouseEncoding::SgrPixels => {
                             format!("\x1b[<{code};20;70{suffix}").into_bytes()
                         }
-                        MouseEncoding::X10 | MouseEncoding::Utf8 => {
-                            vec![27, b'[', b'M', code + 32, 35, 37]
+                        MouseEncoding::X10 => vec![27, b'[', b'M', code + 32, 35, 37],
+                        MouseEncoding::Utf8 => {
+                            format!("\x1b[M{}#%", char::from(code + 32)).into_bytes()
                         }
                         MouseEncoding::Urxvt => format!("\x1b[{};3;5M", code + 32).into_bytes(),
                     };

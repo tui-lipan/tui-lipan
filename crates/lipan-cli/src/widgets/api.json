@@ -1644,6 +1644,7 @@
    ],
    "callbacks": [
     {"name": "on_key", "description": "Set the handler that receives every key while this target is focused. Return `true` from the handler to consume the key.", "parameters": [{"name": "handler", "type": "KeyHandler"}], "default": "None", "payload": "KeyEvent", "returns": "bool"},
+    {"name": "on_mouse_binding", "description": "Set the callback that receives mouse input as the shortcut it can be bound as.", "parameters": [{"name": "cb", "type": "Callback<KeyBinding>"}], "default": "None", "payload": "KeyBinding"},
     {"name": "on_focus", "description": "Set the callback fired when the target gains focus.", "parameters": [{"name": "cb", "type": "Callback<()>"}], "default": "None", "payload": "()"},
     {"name": "on_blur", "description": "Set the callback fired when the target loses focus.", "parameters": [{"name": "cb", "type": "Callback<()>"}], "default": "None", "payload": "()"}
    ],
@@ -1652,7 +1653,7 @@
    "examples": [
     {"name": "keyboard_workspace", "path": "examples/keyboard_workspace.rs"}
    ],
-   "types": ["Length", "KeyHandler", "KeyEvent", "Callback"]
+   "types": ["Length", "KeyHandler", "KeyEvent", "Callback", "KeyBinding"]
   },
   "Hyperlink": {
    "source": "src/widgets/hyperlink.rs",
@@ -7405,6 +7406,16 @@
    "kind": "struct",
    "source": "src/core/element.rs",
    "description": "A stable identity used for reconciliation and focus."
+  },
+  "KeyBinding": {
+   "import": "tui_lipan::KeyBinding",
+   "kind": "struct",
+   "source": "src/input/mod.rs",
+   "description": "One parsed shortcut, possibly a multi-key chord (e.g. \"ctrl+x b\").",
+   "constructors": [
+    {"name": "from_key_event", "signature": "pub fn from_key_event(key: KeyEvent) -> Self", "description": "Builds the one-step binding a key event stands for."},
+    {"name": "from_mouse_event", "signature": "pub fn from_mouse_event(mouse: &MouseEvent) -> Option<Self>", "description": "Builds the one-step binding a mouse event stands for: a notch of the wheel, or a press of the middle, a side or an extra button."}
+   ]
   },
   "KeyBindings": {
    "import": "tui_lipan::KeyBindings",

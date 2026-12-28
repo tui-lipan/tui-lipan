@@ -320,7 +320,7 @@ impl<C: Component> AppRunner<C> {
     /// that is all it was.
     pub(super) fn handle_scroll<S: EventSource>(
         &mut self,
-        scroll: HostScroll,
+        mut scroll: HostScroll,
         input: &mut InputQueue<S>,
         dirty: &mut DirtyTracker,
     ) -> Result<bool> {
@@ -332,9 +332,14 @@ impl<C: Component> AppRunner<C> {
                 self.apply_pointer_leave(dirty);
                 return Ok(false);
             }
-            CoalescedPointer::Ignored => return Ok(false),
+            CoalescedPointer::BoundWheel(..) | CoalescedPointer::Ignored => return Ok(false),
         };
         if self.pick_mouse(mouse) {
+            return Ok(false);
+        }
+        if !self.take_bound_scroll(&mut scroll, mouse, dirty) {
+            self.forget_scroll(dirty);
+            self.sync_pointer_modifiers(dirty);
             return Ok(false);
         }
         // Preserve both axes and every OS momentum sample before either host
@@ -370,7 +375,8 @@ impl<C: Component> AppRunner<C> {
         raw_y += dy0;
         let (mut x, mut y) = self.add_scroll(&scroll, mouse);
         let mut last = scroll;
-        while let Some(next) = input.next_scroll(&last)? {
+        while let Some(mut next) = input.next_scroll(&last)? {
+            self.take_bound_scroll(&mut next, mouse, dirty);
             let (dx, dy) = self.scroll_delta_cells(next.delta);
             raw_x += dx;
             raw_y += dy;

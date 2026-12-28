@@ -223,7 +223,7 @@ fn mouse_region_drag_target(tree: &NodeTree, node_id: NodeId, button: MouseButto
             region.on_right_drag.clone(),
             region.on_right_drag_end.clone(),
         ),
-        MouseButton::Middle => (None, None, None),
+        _ => (None, None, None),
     };
     RegionLookup::Alive(MouseRegionDragTarget {
         rect: node.rect,

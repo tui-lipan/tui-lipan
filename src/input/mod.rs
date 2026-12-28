@@ -2,7 +2,7 @@
 
 mod step;
 
-use crate::core::event::{KeyCode, KeyEvent, KeyMods};
+use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseEvent};
 use rustc_hash::FxHashMap;
 use std::borrow::Borrow;
 use std::fmt;
@@ -10,9 +10,11 @@ use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::str::FromStr;
 use std::sync::Arc;
-pub(crate) use step::KeyStep;
+pub(crate) use step::{KeyStep, MouseTrigger};
 
-/// One parsed keyboard shortcut, possibly a multi-key chord (e.g. "ctrl+x b").
+/// One parsed shortcut, possibly a multi-key chord (e.g. "ctrl+x b").
+///
+/// A step can also be mouse input, such as "alt-wheelup" or "mouseback".
 #[derive(Clone, Debug)]
 pub struct KeyBinding {
     steps: Vec<KeyStep>,
@@ -56,7 +58,7 @@ pub enum KeyEventExpansionError {
     /// The step presses several key codes at once.
     #[error("multi-key combinations cannot be expanded into a single key event")]
     MultiKeyCombination,
-    /// The recorded event uses a key outside the shortcut vocabulary.
+    /// The step is mouse input, or a recorded event uses a key outside the shortcut vocabulary.
     #[error("unsupported key code for event expansion: {0}")]
     UnsupportedKeyCode(String),
 }
@@ -177,6 +179,22 @@ impl KeyBinding {
     /// With Shift held, a character uses the unshifted key when the host reports it.
     pub fn from_key_event(key: KeyEvent) -> Self {
         Self::from_steps(vec![KeyStep::from_event(key)])
+    }
+
+    /// Builds the one-step binding a mouse event stands for: a notch of the wheel, or a press of
+    /// the middle, a side or an extra button.
+    ///
+    /// A [`MouseEvent`] never carries a horizontal wheel, so `wheelleft` and `wheelright` come only
+    /// from [`KeyCapture::on_mouse_binding`](crate::prelude::KeyCapture::on_mouse_binding).
+    ///
+    /// Returns `None` for anything else. The left and right buttons act on what is under the
+    /// pointer and cannot be bound.
+    pub fn from_mouse_event(mouse: &MouseEvent) -> Option<Self> {
+        KeyStep::from_mouse_event(mouse).map(Self::from_step)
+    }
+
+    pub(crate) fn from_step(step: KeyStep) -> Self {
+        Self::from_steps(vec![step])
     }
 
     pub(crate) fn single_step(&self) -> Option<KeyStep> {
@@ -433,6 +451,13 @@ impl ChordIndex {
             Self::Large(edges) => edges.get(&key).copied(),
         }
     }
+
+    fn mentions(&self, step: KeyStep) -> bool {
+        match self {
+            Self::Small(edges) => edges.iter().any(|((_, s), _)| *s == step),
+            Self::Large(edges) => edges.keys().any(|(_, s)| *s == step),
+        }
+    }
 }
 
 /// Stateful matcher for key chord sequences.
@@ -537,7 +562,42 @@ impl<T> ChordMatcher<T> {
         self.advance(KeyStep::from_event(*key), false)
     }
 
-    fn advance(&mut self, step: KeyStep, restart: bool) -> ChordResult<&T> {
+    /// Feeds a mouse event into the matcher, advancing chord state.
+    ///
+    /// Works as [`Self::feed`], except that mouse input no binding takes, such as motion or a
+    /// scroll, returns [`ChordResult::None`] and leaves a pending chord waiting for its next key.
+    /// A [`MouseEvent`] never carries a horizontal wheel, so nothing here matches `wheelleft` or
+    /// `wheelright`. Shortcuts of registered commands do.
+    pub fn feed_mouse(&mut self, mouse: &MouseEvent) -> ChordResult<&T> {
+        match KeyStep::from_mouse_event(mouse) {
+            Some(step) if self.accepts(step) => self.advance(step, true),
+            _ => ChordResult::None,
+        }
+    }
+
+    /// Whether `step` continues the pending chord, or matches or starts a binding of its own.
+    pub(crate) fn accepts(&self, step: KeyStep) -> bool {
+        self.index.lookup(self.prefix, step).is_some() || self.index.lookup(0, step).is_some()
+    }
+
+    /// Whether `step` is a part of any binding, wherever in it.
+    pub(crate) fn mentions(&self, step: KeyStep) -> bool {
+        self.index.mentions(step)
+    }
+
+    /// Rebuilt with other bindings, take up the chord pending in `previous` if they still
+    /// continue it.
+    pub(crate) fn resume(&mut self, previous: &Self) {
+        self.reset();
+        for &step in &previous.pending {
+            if !matches!(self.advance(step, false), ChordResult::Pending) {
+                self.reset();
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn advance(&mut self, step: KeyStep, restart: bool) -> ChordResult<&T> {
         let mut edge = self.index.lookup(self.prefix, step);
         if edge.is_none() && restart && self.is_pending() {
             self.reset();
@@ -578,6 +638,10 @@ impl<T> ChordMatcher<T> {
     /// Returns true if the matcher is waiting for more keys to complete a chord.
     pub fn is_pending(&self) -> bool {
         self.prefix != 0
+    }
+
+    pub(crate) fn pending_len(&self) -> usize {
+        self.pending.len()
     }
 
     /// The keys accepted so far while a chord is pending, or `None` when none is.
@@ -1260,5 +1324,90 @@ mod tests {
         assert!(matcher.is_pending());
         matcher.reset();
         assert!(!matcher.is_pending());
+    }
+
+    #[test]
+    fn mouse_bindings_parse_record_and_round_trip() {
+        use crate::core::event::{MouseButton, MouseKind};
+
+        let mouse = |kind, mods| MouseEvent {
+            x: 1,
+            y: 1,
+            kind,
+            mods,
+        };
+        let down = MouseKind::Down;
+        for (raw, event, source, label) in [
+            (
+                "Alt+Wheel-Up",
+                mouse(MouseKind::ScrollUp, KeyMods::ALT),
+                "alt-wheelup",
+                "Alt+WheelUp",
+            ),
+            (
+                "wheel-click",
+                mouse(down(MouseButton::Middle), KeyMods::NONE),
+                "mousemiddle",
+                "MouseMiddle",
+            ),
+            (
+                "ctrl-mouse-back",
+                mouse(down(MouseButton::Back), KeyMods::CTRL),
+                "ctrl-mouseback",
+                "Ctrl+MouseBack",
+            ),
+            (
+                "mouse-11",
+                mouse(down(MouseButton::Button11), KeyMods::NONE),
+                "mouse11",
+                "Mouse11",
+            ),
+        ] {
+            let binding = KeyBinding::from_str(raw).unwrap();
+            assert_eq!(KeyBinding::from_mouse_event(&event), Some(binding.clone()));
+            assert_eq!(binding.to_source(), source);
+            assert_eq!(binding.label(), label);
+            assert_eq!(KeyBinding::from_str(source).unwrap(), binding);
+            assert!(binding.key_events().is_err());
+        }
+
+        // The left and right buttons act on what is under the pointer.
+        for kind in [down(MouseButton::Left), down(MouseButton::Right)] {
+            assert_eq!(
+                KeyBinding::from_mouse_event(&mouse(kind, KeyMods::ALT)),
+                None
+            );
+        }
+        for raw in ["mouse-left", "alt-mouse-right", "wheel", "mouse-back-x"] {
+            assert!(KeyBinding::from_str(raw).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn mouse_input_joins_chords_and_leaves_others_alone() {
+        use crate::core::event::MouseKind;
+
+        let mouse = |kind| MouseEvent {
+            x: 1,
+            y: 1,
+            kind,
+            mods: KeyMods::NONE,
+        };
+        let mut matcher = ChordMatcher::new(vec![(
+            KeyBinding::from_str("ctrl+x wheelup").unwrap(),
+            "up",
+        )]);
+        assert_eq!(
+            matcher.feed_mouse(&mouse(MouseKind::ScrollUp)),
+            ChordResult::None
+        );
+        assert_eq!(matcher.feed(&ctrl_key('x')), ChordResult::Pending);
+        for passed_by in [MouseKind::Moved, MouseKind::ScrollDown] {
+            assert_eq!(matcher.feed_mouse(&mouse(passed_by)), ChordResult::None);
+        }
+        assert_eq!(
+            matcher.feed_mouse(&mouse(MouseKind::ScrollUp)),
+            ChordResult::Matched(&"up")
+        );
     }
 }

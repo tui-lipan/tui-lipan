@@ -48,7 +48,7 @@ impl MouseRegionNode {
         match button {
             crate::core::event::MouseButton::Left => self.drag_required_mods,
             crate::core::event::MouseButton::Right => self.right_drag_required_mods,
-            crate::core::event::MouseButton::Middle => None,
+            _ => None,
         }
     }
 
@@ -74,7 +74,7 @@ impl MouseRegionNode {
                     || self.on_right_drag.is_some()
                     || self.on_right_drag_end.is_some()
             }
-            crate::core::event::MouseButton::Middle => false,
+            _ => false,
         };
         has_callbacks && self.drag_accepts_mods(button, mods)
     }
@@ -108,7 +108,7 @@ impl WidgetNode for MouseRegionNode {
                     self.on_context_menu.is_some() || self.accepts_drag_press(button, mods)
                 }
                 crate::core::event::MouseButton::Middle => self.on_middle_click.is_some(),
-                crate::core::event::MouseButton::Left => false,
+                _ => false,
             }
     }
 

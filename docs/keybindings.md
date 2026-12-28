@@ -275,9 +275,39 @@ Native and web builds parse and match the same shortcuts. Within a step, use `-`
 - Named keys include `delete` (`del`), `insert` (`ins`), `pageup` (`page-up`),
   `pagedown` (`page-down`), `backtab` (`shift-tab`) and `f1` through `f35`.
   Unknown names such as `ctrl-foo` return `KeyBindingParseError`.
+- `wheelup`, `wheeldown`, `wheelleft` and `wheelright` are notches of the wheel. `mousemiddle`
+  (`wheel-click`), `mouseback`, `mouseforward`, `mouse10` and `mouse11` are presses of a mouse
+  button. Each also takes a separator, as in `alt-wheel-up`. See [Mouse shortcuts](#mouse-shortcuts).
 - A step can describe up to three simultaneous keys, such as `a-b`. A single
   `KeyEvent` cannot represent them. To bind a sequence, separate the steps
   with spaces, as in `a b`.
+
+### Mouse shortcuts
+
+A command shortcut can be mouse input, alone, with modifiers or as a step of a chord:
+
+```rust
+CommandEntry::builder("app.next_tab")
+    .label("Next tab")
+    .shortcuts("ctrl-tab, alt-wheeldown, mouseforward".parse()?)
+```
+
+- Bound input runs its command wherever the pointer is, before widgets and terminal programs see
+  it. A plain `wheelup` therefore stops everything from scrolling up, so give the wheel a modifier.
+  Input without a binding works as before.
+- Commands run where keyboard shortcuts would: not while a modal with nothing focused is open, nor
+  over a focused terminal that takes every key. One that only sees keys first, as with
+  `TerminalKeyPolicy::TerminalFirst`, still leaves bound mouse input to the app.
+- Each notch runs the command once. A trackpad that reports pixels runs it once per three lines.
+  Terminals that turn a trackpad into wheel notches decide themselves how many to send.
+- A press runs the command, and its drag and release go nowhere else.
+- The left and right buttons act on what is under the pointer and cannot be bound.
+- Only `CommandRegistry` shortcuts and `ChordMatcher` take mouse input. Actions in `keymap.conf`
+  and widget key bindings stay with the keyboard.
+
+What arrives depends on the terminal. Many keep the wheel with Shift for selecting or
+scrolling, few report Super, and some use the side buttons themselves. Side and extra buttons are not
+reported in a Windows console.
 
 ### Matching
 
@@ -297,6 +327,8 @@ Native and web builds parse and match the same shortcuts. Within a step, use `-`
 - **`ChordResult::None`** - no match (after reset behavior for failed continuations).
 
 `feed` retries a key that continues no pending chord as the start of a new one. `continue_chord(&KeyEvent)` only continues: a key that continues nothing returns `None` and resets the matcher, so the caller can send it elsewhere, such as to a focused widget. App command chords work this way, so a mismatching key goes through the [`ChordMismatchPolicy`](enums.md#chordmismatchpolicy) and never opens an unrelated chord.
+
+`feed_mouse(&MouseEvent)` does the same for mouse input, except that input no binding takes leaves a pending chord waiting. A `MouseEvent` never carries a horizontal wheel, so `wheelleft` and `wheelright` match only as shortcuts of registered commands.
 
 If one key is both a full single-step binding and a prefix of a longer chord, the matcher stays **pending** until the next key disambiguates. `pending_prefix()` returns the keys accepted so far while it is pending.
 
@@ -403,6 +435,11 @@ produces capitals without it and legacy terminal encodings cannot report Shift a
 `Char('A')` with Ctrl alone records as `ctrl-a`. Raw control characters become their Ctrl chord,
 and `BackTab` becomes `shift-tab`, exactly as `matches_sequence` treats the same events.
 
+`KeyBinding::from_mouse_event(&event)` does the same for a wheel notch or a press of a button that
+can be bound, and returns `None` for other mouse events. A focused `KeyCapture` with
+[`on_mouse_binding`](widgets/input.md#keycapture) records them wherever the pointer is, and the
+horizontal wheel too.
+
 `KeyBinding::conflicts_with(&other)` is true when one binding would fire before the other could
 finish: they are equal, or one's steps start the other's (`ctrl+x` and `ctrl+x b`). Run it before
 assigning a binding to a second command.
@@ -440,7 +477,7 @@ expands to `Char('?')` with `/` as the unshifted key.
 
 Bindings that cannot be expressed as discrete events fail with `KeyEventExpansionError`:
 `MultiKeyCombination` for steps pressing several key codes at once (such as `a-b`), and
-`UnsupportedKeyCode` for recorded keys outside shortcut dispatch, such as media keys. This is separate from
+`UnsupportedKeyCode` for mouse input and recorded keys outside shortcut dispatch, such as media keys. This is separate from
 `KeyBindingParseError` - the binding parsed fine, it just cannot be replayed.
 
 ---

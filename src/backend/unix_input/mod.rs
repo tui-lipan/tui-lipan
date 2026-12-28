@@ -118,9 +118,17 @@ fn pointer(flags: u8, x: u16, y: u16, release: bool) -> Option<HostEvent> {
         65 => ScrollDown,
         66 => ScrollLeft,
         67 => ScrollRight,
-        n @ (0..=2 | 32..=34) => {
-            let button =
-                [MouseButton::Left, MouseButton::Middle, MouseButton::Right][(n & 3) as usize];
+        // Bit 7 marks buttons 8 to 11, the first two of which are the side buttons.
+        n @ (0..=2 | 32..=34 | 128..=131 | 160..=163) => {
+            let button = match n & !32 {
+                0 => MouseButton::Left,
+                1 => MouseButton::Middle,
+                2 => MouseButton::Right,
+                128 => MouseButton::Back,
+                129 => MouseButton::Forward,
+                130 => MouseButton::Button10,
+                _ => MouseButton::Button11,
+            };
             if release {
                 Up(button)
             } else if n & 32 != 0 {
@@ -179,6 +187,30 @@ mod tests {
         assert!(decoder.advance(27).is_none());
         assert!(matches!(decoder.settle(),Some(HostEvent::Key(k)) if k.code==KeyCode::Esc));
         assert!(decoder.settle().is_none());
+    }
+
+    #[test]
+    fn side_and_extra_buttons_are_told_from_the_first_three() {
+        let mut decoder = Decoder::default();
+        for (report, kind) in [
+            ("<128;3;4M", HostPointerKind::Down(MouseButton::Back)),
+            ("<129;3;4m", HostPointerKind::Up(MouseButton::Forward)),
+            ("<162;3;4M", HostPointerKind::Drag(MouseButton::Button10)),
+            ("<139;3;4M", HostPointerKind::Down(MouseButton::Button11)),
+            // The oldest form counts from 32.
+            ("160;3;4M", HostPointerKind::Down(MouseButton::Back)),
+        ] {
+            let bytes = format!("\x1b[{report}");
+            let (&last, rest) = bytes.as_bytes().split_last().unwrap();
+            for &byte in rest {
+                assert!(decoder.advance(byte).is_none());
+            }
+            let Some(Report::Host(HostEvent::Pointer(pointer))) = decoder.advance(last) else {
+                panic!("missing {report}")
+            };
+            assert_eq!(pointer.kind, kind, "{report}");
+            assert_eq!(pointer.modifiers.alt, report.contains("139"), "{report}");
+        }
     }
 
     #[test]

@@ -99,18 +99,7 @@ impl<C: Component> AppRunner<C> {
         // After the KeyCapture, which takes keys before everything else, a repeat of a key whose
         // shortcut ran a command stays with that command.
         let registry = self.core.ctx.command_registry();
-        let focused_terminal = self
-            .focus
-            .focused
-            .is_some_and(|id| self.core.tree.is_valid(id) && self.focused_is_terminal(id));
-        let commands_allowed = crate::app::input::runtime_dispatch::focus_allows_commands(
-            focused_terminal,
-            self.key_dispatch_config.terminal_key_policy,
-        ) && !focus_service::overlay_blocks_commands(
-            &self.core.tree,
-            self.focus.focused,
-            matches!(key.code, KeyCode::Esc),
-        );
+        let commands_allowed = self.commands_allowed(matches!(key.code, KeyCode::Esc));
         if self
             .key_dispatch_state
             .dispatch_held_repeat(key, commands_allowed, &registry)
@@ -391,7 +380,7 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    fn focused_is_terminal(&self, id: NodeId) -> bool {
+    pub(super) fn focused_is_terminal(&self, id: NodeId) -> bool {
         #[cfg(feature = "terminal")]
         {
             matches!(

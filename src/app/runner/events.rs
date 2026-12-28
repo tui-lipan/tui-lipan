@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use super::AppRunner;
 use super::inspector::AppInput;
+use super::mouse_commands::MouseCommand;
 
 #[cfg(feature = "diff-view")]
 fn node_has_diff_context_separator_hover(kind: &NodeKind) -> bool {
@@ -629,6 +630,9 @@ impl<C: Component> AppRunner<C> {
         if self.pick_mouse(mouse) {
             return false;
         }
+        if let MouseCommand::Taken { repaint } = self.dispatch_mouse_command(mouse) {
+            return repaint;
+        }
         #[cfg(all(feature = "terminal", feature = "native-pane"))]
         {
             if self.presentation.grab_pointer(
@@ -1072,6 +1076,7 @@ impl<C: Component> AppRunner<C> {
         self.presentation.leave_other_panes(u16::MAX, u16::MAX);
         self.forget_scroll(dirty);
         self.discrete_scroll_left.clear();
+        self.bound_wheel = Default::default();
         // Its release may never be reported.
         #[cfg(feature = "devtools")]
         {

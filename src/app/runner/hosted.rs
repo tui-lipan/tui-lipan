@@ -833,6 +833,8 @@ mod answer_tests;
 mod contract_tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(all(test, feature = "terminal"))]
+mod mouse_command_tests;
 #[cfg(all(test, feature = "native-render"))]
 mod native_render_tests;
 #[cfg(test)]
@@ -2373,6 +2375,13 @@ mod tests {
             };
             let mut app =
                 HostedApp::new(App::new(), root, (), HostProfile::new(20, 8, size), ()).unwrap();
+            // Scrolling this list is asked for, not turning a wheel that means something else.
+            app.runner.core.ctx.command_registry().register(
+                crate::CommandEntry::builder("wheel")
+                    .shortcut("wheeldown".parse().unwrap())
+                    .handler(Callback::new(|()| panic!("the wheel's command ran")))
+                    .build(),
+            );
             app.advance().unwrap();
             let tree = app.semantics();
             let has_id = |node: &&crate::SemanticNode| node.automation_id == Some("list".into());

@@ -296,6 +296,7 @@ keys are all app-defined.
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
 | `on_key` | `KeyHandler` | none | Receives each key while focused; return `true` to consume it |
+| `on_mouse_binding` | `Callback<KeyBinding>` | none | Receives each wheel notch and each press of the middle, a side or an extra button while focused, as a [mouse shortcut](../keybindings.md#mouse-shortcuts) |
 | `tab_stop` | `bool` | `true` | When `false`, focusable by key or click but skipped by Tab |
 | `disabled` | `bool` | `false` | A disabled target cannot take focus |
 | `on_focus` | `Callback<()>` | none | Fired when the target gains focus |
@@ -316,6 +317,9 @@ KeyCapture::new()
     .on_key(ctx.link().key_handler(|key| Some(Msg::Recorded(KeyBinding::from_key_event(key)))))
     .key("recorder")
 ```
+
+`on_mouse_binding` takes the wheel from everything under the pointer, so set it only while a shortcut
+is being recorded. Left and right clicks still work.
 
 Give it a `semantic_name` to announce what it records. Scripts can focus it by
 `automation_id` even though it has no area to click.

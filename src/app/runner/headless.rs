@@ -1,5 +1,6 @@
 //! Runs without a terminal: snapshots, recordings and automation.
 
+use super::mouse_commands::MouseCommand;
 use super::*;
 
 #[cfg(unix)]
@@ -115,7 +116,9 @@ impl<C: Component> crate::session::OperationHost for HeadlessActionHost<'_, C> {
                 self.runner.dispatch_mouse(event);
             }
             crate::core::event::MouseKind::ScrollUp | crate::core::event::MouseKind::ScrollDown => {
-                self.runner.dispatch_mouse_scroll(event, 1);
+                if self.runner.dispatch_mouse_command(event) == MouseCommand::None {
+                    self.runner.dispatch_mouse_scroll(event, 1);
+                }
             }
             _ => {
                 self.runner.dispatch_mouse(event);

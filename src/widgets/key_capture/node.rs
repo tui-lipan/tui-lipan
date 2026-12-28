@@ -1,11 +1,13 @@
 use crate::callback::{Callback, KeyHandler};
 use crate::core::node::{NodeKind, WidgetNode};
+use crate::input::KeyBinding;
 
 use super::KeyCapture;
 
 #[derive(Clone)]
 pub struct KeyCaptureNode {
     pub on_key: Option<KeyHandler>,
+    pub on_mouse_binding: Option<Callback<KeyBinding>>,
     pub tab_stop: bool,
     pub disabled: bool,
     pub on_focus: Option<Callback<()>>,
@@ -34,6 +36,7 @@ impl From<KeyCapture> for KeyCaptureNode {
     fn from(capture: KeyCapture) -> Self {
         Self {
             on_key: capture.on_key,
+            on_mouse_binding: capture.on_mouse_binding,
             tab_stop: capture.tab_stop,
             disabled: capture.disabled,
             on_focus: capture.on_focus,

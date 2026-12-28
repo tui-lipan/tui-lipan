@@ -463,6 +463,12 @@ mod on {
                     .is_some_and(|rect| rect.contains(x, y))
         }
 
+        /// Whether the DevTools panel is what the pointer is on, rather than the app.
+        pub(crate) fn devtools_has_pointer(&self, mouse: MouseEvent) -> bool {
+            let (x, y) = self.to_content_coords(mouse.x, mouse.y);
+            self.over_devtools_panel(x, y)
+        }
+
         /// Remember who a held button was pressed on, for as long as its events go there.
         fn follow_hold(&mut self, mouse: MouseEvent) {
             let (x, y) = self.to_content_coords(mouse.x, mouse.y);
@@ -903,6 +909,10 @@ mod off {
         }
 
         pub(crate) fn pick_key(&mut self, _key: &KeyEvent, _dirty: &mut DirtyTracker) -> bool {
+            false
+        }
+
+        pub(crate) fn devtools_has_pointer(&self, _mouse: MouseEvent) -> bool {
             false
         }
 

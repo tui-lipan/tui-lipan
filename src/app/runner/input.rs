@@ -232,8 +232,12 @@ impl<C: Component> AppRunner<C> {
         crate::debug::increment_mouse_events();
         self.mouse.sub_cell.set(pointer.sub_cell);
         self.mouse.pointer_outside.set(pointer.outside);
-        let motion_only = match self.convert_pointer(pointer) {
+        let motion_only = match self.receive_pointer(pointer) {
             CoalescedPointer::Ignored => false,
+            CoalescedPointer::BoundWheel(trigger, mouse) => {
+                self.run_wheel_step(trigger, mouse, dirty);
+                false
+            }
             CoalescedPointer::OutsideViewport => {
                 self.apply_pointer_leave(dirty);
                 false
@@ -284,17 +288,24 @@ impl<C: Component> AppRunner<C> {
         let sub_cell = self.mouse.sub_cell.get();
         let outside = self.mouse.pointer_outside.get();
         let burst = PointerBurst::gather(mouse, sub_cell, outside, input, |pointer| {
-            self.convert_pointer(pointer)
+            self.receive_pointer(pointer)
         })?;
         // Forwarded with the report that is kept: stale pixels within the right cell are a pointer
         // that jitters where it should glide.
         self.mouse.sub_cell.set(burst.sub_cell);
         self.mouse.pointer_outside.set(burst.outside);
-        let motion_only = !matches!(burst.end, BurstEnd::Then(..));
+        let bound_wheel = match burst.end {
+            BurstEnd::BoundWheel(trigger, mouse) => Some((trigger, mouse)),
+            _ => None,
+        };
+        let motion_only = bound_wheel.is_none() && !matches!(burst.end, BurstEnd::Then(..));
         match kind {
             MouseKind::Moved => self.finish_motion(burst, dirty),
             MouseKind::ScrollUp | MouseKind::ScrollDown => self.finish_scroll(burst, dirty),
             _ => self.finish_drag(burst, dirty),
+        }
+        if let Some((trigger, mouse)) = bound_wheel {
+            self.run_wheel_step(trigger, mouse, dirty);
         }
         Ok(motion_only)
     }
@@ -303,7 +314,7 @@ impl<C: Component> AppRunner<C> {
         // A terminal forwards drags to its program, so what was gathered is still dispatched.
         self.dispatch_pointer_drag(burst.mouse, "input:drag", dirty);
         match burst.end {
-            BurstEnd::Drained => {}
+            BurstEnd::Drained | BurstEnd::BoundWheel(..) => {}
             BurstEnd::Left => self.apply_pointer_leave(dirty),
             BurstEnd::Then(next, sub_cell, outside) => {
                 self.mouse.sub_cell.set(sub_cell);
@@ -333,18 +344,29 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
+    /// Run the commands `notches` of the wheel are bound to and scroll by the rest.
+    fn turn_wheel(&mut self, mouse: MouseEvent, notches: u16, dirty: &mut DirtyTracker) {
+        let notches = self.run_wheel_commands(mouse, notches, dirty);
+        if notches > 0 {
+            // A scrolled view is re-reconciled from the cached element tree so newly visible
+            // children are laid out, and a scrolled terminal is only repainted; neither reruns
+            // view().
+            self.scroll_wheel(mouse, Wheel::notches(notches), dirty);
+        }
+    }
+
     fn finish_scroll(&mut self, burst: PointerBurst, dirty: &mut DirtyTracker) {
         self.forget_scroll(dirty);
-        // A scrolled view is re-reconciled from the cached element tree so newly visible children
-        // are laid out, and a scrolled terminal is only repainted; neither reruns view().
-        self.scroll_wheel(burst.mouse, Wheel::notches(burst.count), dirty);
+        self.turn_wheel(burst.mouse, burst.count, dirty);
         match burst.end {
-            BurstEnd::Drained => {}
+            BurstEnd::Drained | BurstEnd::BoundWheel(..) => {}
             BurstEnd::Left => self.apply_pointer_leave(dirty),
             BurstEnd::Then(next, sub_cell, outside) => {
                 self.mouse.sub_cell.set(sub_cell);
                 self.mouse.pointer_outside.set(outside);
-                if self.dispatch_mouse(next) {
+                if matches!(next.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+                    self.turn_wheel(next, 1, dirty);
+                } else if self.dispatch_mouse(next) {
                     self.mark_input_dirty(dirty, DirtyLevel::Full, "input:mouse");
                 }
             }

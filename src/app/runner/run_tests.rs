@@ -15309,6 +15309,39 @@ fn framework_focus_command_during_an_exit_animation_outlasts_it() {
 }
 
 #[test]
+fn a_scripted_scroll_runs_the_command_of_the_wheel() {
+    use crate::session::OperationHost;
+
+    let mut runner = closing_modal_runner();
+    finish_closing_modal(&mut runner);
+    let runs = Rc::new(Cell::new(0));
+    let counted = runs.clone();
+    runner.core.ctx.command_registry().register(
+        crate::CommandEntry::builder("up")
+            .shortcut("alt-wheelup".parse().unwrap())
+            .handler(Callback::new(move |()| counted.set(counted.get() + 1)))
+            .build(),
+    );
+    let mut host = super::headless::HeadlessActionHost {
+        runner: &mut runner,
+        bounds: CLOSING_MODAL_VIEWPORT,
+        deadline: None,
+        cancelled: None,
+        controlled_operations: true,
+    };
+    for (mods, expected) in [(KeyMods::NONE, 0), (KeyMods::ALT, 1)] {
+        host.send_mouse(MouseEvent {
+            kind: MouseKind::ScrollUp,
+            x: 1,
+            y: 1,
+            mods,
+        })
+        .unwrap();
+        assert_eq!(runs.get(), expected);
+    }
+}
+
+#[test]
 fn scripted_focus_during_an_exit_animation_outlasts_it() {
     use crate::session::OperationHost;
 

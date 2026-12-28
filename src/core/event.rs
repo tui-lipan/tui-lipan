@@ -1,16 +1,26 @@
 /// Mouse button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum MouseButton {
     /// Left mouse button.
     Left,
     /// Right mouse button.
     Right,
-    /// Middle mouse button.
+    /// Middle mouse button, usually a press on the wheel.
     Middle,
+    /// The side button that goes back, which terminals report as button 8.
+    Back,
+    /// The side button that goes forward, which terminals report as button 9.
+    Forward,
+    /// The extra button terminals report as button 10.
+    Button10,
+    /// The extra button terminals report as button 11.
+    Button11,
 }
 
 /// High-level mouse event kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum MouseKind {
     /// Button pressed.
     Down(MouseButton),
