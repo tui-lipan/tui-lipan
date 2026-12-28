@@ -787,9 +787,12 @@ to `None` (off: square corners, no shadow), and terminal frontends ignore `Overl
 
 With [native drawing](hosting.md#native-drawing-in-a-window), a plain, rounded,
 thick or double border around the whole overlay follows the outer edge and
-uses the current border color, including focus changes. Borderless overlays
-stay borderless. Partial, decorated, tabbed and gradient borders keep their
-cell rendering.
+uses the current border color, including focus changes. Plain (the default
+for `Frame` and `Modal`), thick and double borders keep square corners even
+with soft shadows. To round a bordered modal, set
+`.border_style(BorderStyle::Rounded)` and use a positive chrome radius.
+Borderless overlays follow their chrome. Partial, tabbed and gradient borders
+and unsupported custom decorations keep their cell rendering.
 
 Chrome needs an overlay that paints a background in every cell. A cell left on the default
 background shows what is beneath it, so the host draws the overlay with the screen instead,

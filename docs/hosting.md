@@ -41,7 +41,9 @@ clip and opacity. Interpret the operations together with the original cells.
   outline where the backdrop would obscure it.
 
 Only a frame flush with a separate modal, popover or toast surface defines
-its outer contour. Each labeled edge moves in half a row to cross the label.
+its outer contour. The surface reports a zero corner radius for a sharp
+border, including when a focused frame switches to a sharp style.
+Each labeled edge moves in half a row to cross the label.
 Padding and content stay in place. Inset frames keep their own borders.
 The complete grid remains available for terminal output and grid-only hosts.
 A changed or removed list gives the surface `Damage::Full`, even when cells

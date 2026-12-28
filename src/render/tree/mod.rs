@@ -3459,13 +3459,21 @@ mod native_text;
 #[cfg(feature = "native-render")]
 mod native_widgets;
 #[cfg(feature = "native-render")]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct NativeDrawing {
+    pub(crate) primitives: Vec<crate::host::NativePrimitive>,
+    // A validated sharp border also determines the panel clip and shadow.
+    pub(crate) square_contour: bool,
+}
+
+#[cfg(feature = "native-render")]
 pub(crate) fn native_display_list(
     tree: &NodeTree,
     focused: Option<NodeId>,
     hovered: Option<NodeId>,
     frame: &crate::host::PresentationFrame<'_>,
-) -> Vec<Vec<crate::host::NativePrimitive>> {
-    let mut output = vec![Vec::new(); frame.surfaces.len()];
+) -> Vec<NativeDrawing> {
+    let mut output = vec![NativeDrawing::default(); frame.surfaces.len()];
     // A window can temporarily have no drawable area during resize.
     if frame.cell_size.width == 0 || frame.cell_size.height == 0 {
         return output;

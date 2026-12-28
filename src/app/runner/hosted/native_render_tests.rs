@@ -147,7 +147,7 @@ fn assert_outer_border(surface: &Surface<'_>, cell: PixelSize) -> NativeRect {
         f32::from(surface.cells.width()) * cw,
         f32::from(surface.cells.height()) * ch,
     );
-    assert!(surface.corner_radius > 0.0);
+
     let body = surface
         .primitives
         .iter()
@@ -163,7 +163,14 @@ fn assert_outer_border(surface: &Surface<'_>, cell: PixelSize) -> NativeRect {
         "the unlabeled footer stays at the outer edge"
     );
     let corner = surface.cells.cell(0, 0).unwrap();
-    assert!(matches!(corner.symbol(), "┌" | "╭"));
+    match corner.symbol() {
+        "┌" => assert_eq!(
+            surface.corner_radius, 0.0,
+            "plain border clipped by a rounded layer"
+        ),
+        "╭" => assert!(surface.corner_radius > 0.0),
+        other => panic!("unexpected corner {other:?}"),
+    }
     assert!(surface.primitives.iter().any(|op| matches!(op,
         NativePrimitive::Box { rect, radius, stroke: Some((color, width)), .. }
             if *rect == body && *radius == surface.corner_radius && *color == corner.fg() && *width > 0.0

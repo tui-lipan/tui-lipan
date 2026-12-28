@@ -15,7 +15,7 @@ use std::ops::Range;
 pub(super) fn collect(
     tree: &NodeTree,
     frame: &PresentationFrame<'_>,
-    output: &mut [Vec<NativePrimitive>],
+    output: &mut [super::super::NativeDrawing],
 ) {
     for overlay in tree.overlay_roots() {
         // A borderless modal may delegate its whole panel to a child Frame.
@@ -58,10 +58,11 @@ pub(super) fn collect(
         );
         let body = paint.outline(panel, radius, Some(overlay.layer), false);
         paint.rect = rect;
-        if body
-            .and_then(|r| frames::decorations(&mut paint, panel, r, radius))
-            .is_none()
+        if let Some((_, radius)) =
+            body.filter(|&(r, radius)| frames::decorations(&mut paint, panel, r, radius).is_some())
         {
+            output[index].square_contour = radius == 0.;
+        } else {
             // An overlap or unsupported edge keeps the entire original paint.
             paint.output.truncate(start);
         }
@@ -99,7 +100,7 @@ impl Control<'_, '_> {
         radius: f32,
         layer: Option<OverlayLayer>,
         joined: bool,
-    ) -> Option<NativeRect> {
+    ) -> Option<(NativeRect, f32)> {
         let r = self.rect;
         let w = (r.width / self.cw).round() as u16;
         let h = (r.height / self.ch).round() as u16;
@@ -146,6 +147,11 @@ impl Control<'_, '_> {
             BorderStyle::Plain | BorderStyle::Rounded | BorderStyle::Double => pixel,
             BorderStyle::Thick => 2. * pixel,
             _ => return None,
+        };
+        let radius = if style == BorderStyle::Rounded {
+            radius
+        } else {
+            0.
         };
         let g = style.glyphs();
         let mut thumbs = Vec::new();
@@ -302,7 +308,7 @@ impl Control<'_, '_> {
                 radius: rect.width.min(rect.height) * 0.5,
             });
         }
-        Some(body)
+        Some((body, radius))
     }
 
     pub(super) fn mask(&mut self, rect: NativeRect, glyphs: bool) {

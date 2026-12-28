@@ -25,7 +25,7 @@ pub(crate) fn collect(
     focused: Option<NodeId>,
     hovered: Option<NodeId>,
     frame: &PresentationFrame<'_>,
-    output: &mut [Vec<NativePrimitive>],
+    output: &mut [super::NativeDrawing],
 ) {
     overlay::collect(tree, frame, output);
     for node in tree.iter() {
@@ -133,7 +133,7 @@ impl<'a, 'b> Control<'a, 'b> {
         node: &'a Node,
         focused: Option<NodeId>,
         frame: &PresentationFrame<'a>,
-        output: &'b mut [Vec<NativePrimitive>],
+        output: &'b mut [super::NativeDrawing],
         (index, rect, clip): (usize, NativeRect, NativeRect),
     ) -> Self {
         let theme = node.active_theme();
@@ -146,7 +146,7 @@ impl<'a, 'b> Control<'a, 'b> {
             backdrop: Color::Transparent,
             cw: frame.cell_size.width.max(1) as f32,
             ch: frame.cell_size.height.max(1) as f32,
-            output: &mut output[index],
+            output: &mut output[index].primitives,
         }
     }
 
@@ -869,10 +869,10 @@ mod tests {
             .filter(|&x| grid.cell(x, 2).unwrap().symbol() == "*")
             .count();
         assert_eq!(masked, 6);
-        let mut output = vec![Vec::new(); frame.surfaces.len()];
+        let mut output = vec![super::super::NativeDrawing::default(); frame.surfaces.len()];
         collect(&layout.runner.core.tree, None, None, &frame, &mut output);
         let mut masks = Vec::new();
-        for primitive in &output[0] {
+        for primitive in &output[0].primitives {
             match primitive {
                 NativePrimitive::Box {
                     replace: Some(r), ..
@@ -890,6 +890,7 @@ mod tests {
         assert!(masks.contains(&NativeRect::new(30.0, 0.0, 160.0, 20.0)));
         assert!(
             output[0]
+                .primitives
                 .iter()
                 .any(|op| matches!(op, NativePrimitive::Box {
             rect, stroke:Some(_), ..
@@ -959,7 +960,7 @@ mod tests {
         let frame = host.frame().unwrap().unwrap();
         let first = frame.surfaces[0].cells.cell(0, 0).unwrap();
         assert_eq!((first.symbol(), first.bg()), ("e", PANEL));
-        let mut output = vec![Vec::new(); frame.surfaces.len()];
+        let mut output = vec![super::super::NativeDrawing::default(); frame.surfaces.len()];
         collect(
             &layout.runner.core.tree,
             layout.focused(),
@@ -967,7 +968,7 @@ mod tests {
             &frame,
             &mut output,
         );
-        let ops = &output[0];
+        let ops = &output[0].primitives;
         assert!(
             !ops.iter()
                 .any(|op| matches!(op, NativePrimitive::Box {rect, ..} if rect.x < 30.0)),
@@ -1036,7 +1037,8 @@ mod tests {
             layout.focused(),
             None,
             &frame,
-        )[0];
+        )[0]
+        .primitives;
         assert!(
             !ops.iter()
                 .any(|op| matches!(op, NativePrimitive::Box { rect,.. } if rect.y < 40.0)),
@@ -1106,8 +1108,9 @@ mod tests {
         let mut host = HostedApp::new(App::new(), Controls, (), profile, ()).unwrap();
         let frame = host.frame().unwrap().unwrap();
         let grid = frame.surfaces[0].cells;
-        let ops =
-            &super::super::native_display_list(&layout.runner.core.tree, None, None, &frame)[0];
+        let ops = &super::super::native_display_list(&layout.runner.core.tree, None, None, &frame)
+            [0]
+        .primitives;
         assert_eq!(grid.cell(19, 0).unwrap().symbol(), "]");
         assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text{rect, text, align:NativeAlign::Right, ..} if text == "Back" && rect.x + rect.width == 160.)));
         assert!(
@@ -1176,7 +1179,7 @@ mod tests {
         assert_eq!(frame.surfaces.len(), 2);
         let output =
             super::super::native_display_list(&layout.runner.core.tree, None, None, &frame);
-        assert!(output[0].iter().any(|op| matches!(op, NativePrimitive::Box { replace: Some(r), .. } if r.width == 10.0 && r.y == 0.0 && r.height > 0.0 && r.height < 160.0)));
-        assert!(output[1].iter().any(|op| matches!(op, NativePrimitive::Text { text, rect, clip, .. } if text.contains("Entry 8") && rect.y == 160.0 && clip.height == 180.0)));
+        assert!(output[0].primitives.iter().any(|op| matches!(op, NativePrimitive::Box { replace: Some(r), .. } if r.width == 10.0 && r.y == 0.0 && r.height > 0.0 && r.height < 160.0)));
+        assert!(output[1].primitives.iter().any(|op| matches!(op, NativePrimitive::Text { text, rect, clip, .. } if text.contains("Entry 8") && rect.y == 160.0 && clip.height == 180.0)));
     }
 }

@@ -408,7 +408,10 @@ height. Top tabs on a bottom-anchored panel shift every time the content resizes
 frame has only one line and draws its tabs there whatever the edge says.
 
 **Native frames** keep the same layout, label actions and scrollbar targets as
-their terminal cells. Hosts can draw the outline around a pane or dialog and
+their terminal cells. Plain, thick and double borders keep square corners,
+including the background and shadow of a matching overlay. For curved edges
+use `BorderStyle::Rounded` and give overlays a nonzero chrome radius.
+Hosts can draw the outline around a pane or dialog and
 interrupt it for embedded header and footer labels. Each edge moves inward
 only when it carries a label. A padded, single-row heading marked with
 `Element::semantic_role(SemanticRole::Heading)` immediately above an unlabeled
@@ -431,7 +434,9 @@ With `border: false`, `DecorationPlacement::Border` still draws on the frame bod
 On native hosts, a standard one-cell `Border` accent ends before the corners
 of a bordered frame and follows the rounded silhouette of a borderless panel.
 `Inside` and `Outside` accents stay in their allocated bands with either border
-setting. Custom glyphs and bands occupied by content retain their cell paint.
+setting. On a borderless panel, an outside bottom `HalfBlock` extends the
+background half a row. A separate side accent with a `CapBottom` ends at
+the same height. Custom glyphs and bands occupied by content retain their cell paint.
 
 Integrated scrollbars (`ScrollbarVariant::Integrated`) treat those bands like a drawn border: a **right** or **left** `Border` decoration is the vertical track; **bottom** or **top** is the horizontal track (e.g. `TextArea` with an integrated horizontal scrollbar inside a borderless framed panel).
 
