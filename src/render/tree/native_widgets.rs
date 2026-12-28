@@ -147,6 +147,11 @@ impl<'a, 'b> Control<'a, 'b> {
         }
     }
 
+    /// One thin rule in physical pixels, shared by frame borders and decorations.
+    fn rule_width(&self) -> f32 {
+        (self.cw / 10.).round().max(1.)
+    }
+
     fn at(&self, x: f32, y: f32) -> Option<CellRef<'a>> {
         if x < 0.0 || y < 0.0 {
             return None;

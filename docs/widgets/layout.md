@@ -439,7 +439,11 @@ Fixed frame dimensions include the outside band, leaving less room for content.
 
 With `border: false`, `DecorationPlacement::Border` still draws on the frame body edge; the layout engine reserves those cells so children (and full-width list selection) do not paint over the decoration band.
 
-On native hosts, a standard one-cell `Border` accent runs the full length of
+Native hosts draw thin and heavy lines at the same weights as plain and thick
+borders. `AutoBlock` draws a heavy line on vertical edges and a block on
+horizontal edges, matching the terminal glyphs.
+
+A standard one-cell `Border` accent runs the full length of
 a square edge. On a rounded border it follows the curve, narrowing to the
 adjacent line's thickness by the end of the corner cell. The accent keeps
 its own color through the bend. `Inside` and `Outside` accents stay in their

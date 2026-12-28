@@ -427,14 +427,14 @@ fn band_ink(
 }
 
 fn accent_width(paint: &Control<'_, '_>, d: &EdgeDecoration, area: NativeRect) -> f32 {
-    let fraction = match d.glyph.resolve(d.edge) {
-        '│' | '─' => 0.2,
-        _ => 0.5,
+    // AutoBlock resolves to a heavy line on vertical edges and a block on
+    // horizontal edges. Follow the actual glyph, including at a tapered join.
+    let width = match d.glyph.resolve(d.edge) {
+        '│' | '─' => paint.rule_width(),
+        '┃' | '━' => 2. * paint.rule_width(),
+        _ => (paint.cw * 0.5).round().max(1.),
     };
-    (paint.cw * fraction)
-        .round()
-        .max(1.)
-        .min(area.width.min(area.height))
+    width.min(area.width.min(area.height))
 }
 
 // The wide edge and the adjoining rule share the same outside arc. Vary
@@ -557,9 +557,10 @@ fn accent(
         axis.height -= paint.ch * 0.5;
     }
     let mut stripe = axis;
+    // Center on whole pixels like the cell glyph, even for an odd remainder.
     if vertical {
         stripe.x += if !on_edge {
-            (axis.width - width) * 0.5
+            ((axis.width - width) * 0.5).floor()
         } else if d.edge == Edge::Right {
             axis.width - width
         } else {
@@ -568,7 +569,7 @@ fn accent(
         stripe.width = width;
     } else {
         stripe.y += if !on_edge {
-            (axis.height - width) * 0.5
+            ((axis.height - width) * 0.5).floor()
         } else if d.edge == Edge::Bottom {
             axis.height - width
         } else {
@@ -600,7 +601,7 @@ mod tests {
     use crate::automation::SemanticRole;
     use crate::host::{HostProfile, HostedApp, NativePrimitive, PixelSize};
     use crate::prelude::*;
-    use crate::widgets::{DecorationPlacement, EdgeDecoration};
+    use crate::widgets::{DecorationGlyph, DecorationPlacement, EdgeDecoration};
 
     const INK: Color = Color::Rgb(241, 53, 120);
     const BASE: Color = Color::Rgb(5, 6, 12);
@@ -610,6 +611,7 @@ mod tests {
         border: bool,
         style: BorderStyle,
         placement: DecorationPlacement,
+        glyph: DecorationGlyph,
         detached: bool,
         footer: bool,
     }
@@ -638,6 +640,7 @@ mod tests {
                 .decoration(
                     EdgeDecoration::new(Edge::Left)
                         .placement(self.placement)
+                        .glyph(self.glyph)
                         .style(Style::new().fg(INK)),
                 )
                 .child(VStack::new().padding((0, 1)).child(Text::new("log")));
@@ -670,6 +673,7 @@ mod tests {
                 border: true,
                 style: BorderStyle::Rounded,
                 placement: DecorationPlacement::Inside,
+                glyph: DecorationGlyph::AutoHeavy,
                 detached,
                 footer: false,
             };
@@ -799,7 +803,6 @@ mod tests {
 
     #[test]
     fn outside_accent_ends_with_the_square_half_row_and_preserves_terminal_caps() {
-        use crate::widgets::DecorationGlyph;
         struct Dock;
         impl Component for Dock {
             type Properties = ();
@@ -843,7 +846,14 @@ mod tests {
         assert_eq!(surface.cells.cell(0, 4).unwrap().symbol(), "╹");
         assert_eq!(surface.cells.cell(1, 4).unwrap().symbol(), "▀");
         let ops = surface.primitives;
-        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Accent { rect,fill:INK,radius:0.,.. } if rect.x>0. && rect.x+rect.width<10. && rect.height==94.5)));
+        assert_eq!(surface.cells.cell(0, 1).unwrap().symbol(), "┃");
+        assert!(
+            ops.iter().any(|op| matches!(op,
+                NativePrimitive::Accent { rect, fill: INK, radius: 0., .. }
+                    if rect.x == 4. && rect.width == 2. && rect.height == 94.5
+            )),
+            "the heavy line leaves four pixels clear on either side"
+        );
         assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Box { rect,clip,fill:PANEL,radius:0.,.. } if rect.x==10. && rect.height==94.5 && clip.y==84.)));
         assert!(
             !ops.iter().any(
@@ -851,6 +861,54 @@ mod tests {
             ),
             "the square top corners keep their painted cells"
         );
+    }
+
+    #[test]
+    fn narrow_accents_replace_the_whole_thick_or_double_border() {
+        let mut profile = HostProfile::new(
+            26,
+            9,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        profile.native_rendering = true;
+        for (style, glyph, width) in [
+            (BorderStyle::Thick, DecorationGlyph::AutoThin, 1.),
+            (BorderStyle::Double, DecorationGlyph::AutoHeavy, 2.),
+        ] {
+            let pane = Pane {
+                border: true,
+                style,
+                placement: DecorationPlacement::Border,
+                glyph,
+                detached: false,
+                footer: false,
+            };
+            let mut app = HostedApp::new(App::new(), pane, (), profile, ()).unwrap();
+            let frame = app.frame().unwrap().unwrap();
+            let ops = frame.surfaces[0].primitives;
+            assert!(ops.iter().any(|op| matches!(op,
+                NativePrimitive::Accent { rect,fill:INK,.. } if rect.x == 0. && rect.width == width
+            )));
+            for op in ops {
+                if let NativePrimitive::Box {
+                    rect,
+                    clip,
+                    stroke: Some((Color::White, weight)),
+                    ..
+                } = op
+                {
+                    let left = crate::host::NativeRect::new(rect.x, rect.y, *weight, rect.height);
+                    let visible = left.intersection(*clip);
+                    assert!(
+                        visible.width == 0. || visible.height == 0.,
+                        "{style:?} left a second stripe alongside the accent"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -877,6 +935,7 @@ mod tests {
                         border,
                         style,
                         placement,
+                        glyph: DecorationGlyph::AutoHeavy,
                         detached: false,
                         footer: true,
                     },
@@ -922,6 +981,9 @@ mod tests {
                     stripe.x >= f32::from(col) * 10.
                         && stripe.x + stripe.width <= f32::from(col + 1) * 10.
                 );
+                if !border || placement != Border {
+                    assert_eq!(stripe.width, 2., "heavy rule in {placement:?}");
+                }
                 if style == BorderStyle::Plain {
                     assert!(surface.primitives.iter().all(|op| !matches!(op,
                         NativePrimitive::Box { radius, .. } | NativePrimitive::Accent { radius, .. }
@@ -996,11 +1058,11 @@ mod tests {
                         assert!(strokes.next().is_none(), "overlapping corner strokes");
                         stroke
                     };
-                    assert_eq!(stroke_at(0.5, 20.5), (INK, 5.));
-                    assert_eq!(stroke_at(0.5, 161.5), (INK, 5.));
+                    assert_eq!(stroke_at(0.5, 20.5), (INK, 2.));
+                    assert_eq!(stroke_at(0.5, 161.5), (INK, 2.));
                     let (ink, bend) = stroke_at(6.5, 169.5);
                     assert_eq!(ink, INK);
-                    assert!((1.0..5.0).contains(&bend));
+                    assert!((1.0..2.0).contains(&bend));
                     assert!(stroke_at(9.5, 169.5).1 < bend);
                     assert_eq!(stroke_at(10.5, 169.5), (Color::White, 1.));
                     assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Box{rect,radius,fill:INK,..} if rect.y==0. && rect.width==260. && *radius>0.)));

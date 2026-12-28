@@ -84,6 +84,7 @@ struct Thumb {
 
 struct Outline {
     body: NativeRect,
+    stroke_rect: NativeRect,
     ink: Color,
     paper: Color,
     radius: f32,
@@ -164,7 +165,7 @@ impl Control<'_, '_> {
                         .is_some_and(|c| c.symbol() == glyphs[i] && colors(c).0 == ink)
                 })
             })?;
-        let pixel = (self.cw / 10.).round().max(1.);
+        let pixel = self.rule_width();
         let weight = match style {
             BorderStyle::Plain | BorderStyle::Rounded | BorderStyle::Double => pixel,
             BorderStyle::Thick => 2. * pixel,
@@ -281,8 +282,31 @@ impl Control<'_, '_> {
             r.width - 2. * side,
             r.height - top - bottom,
         );
+        // A decoration replaces the entire rule. On a square edge, push
+        // both rails of a double border (or the full thick stroke) past
+        // the clip so a narrower accent cannot expose a second color.
+        let mut stroke_rect = body;
+        if matches!(style, BorderStyle::Thick | BorderStyle::Double) {
+            let depth = if style == BorderStyle::Double {
+                3. * weight
+            } else {
+                weight
+            };
+            let extend = |edge| if decorated(edge) { depth } else { 0. };
+            let left = extend(Edge::Left);
+            let top = if panel.has_header {
+                0.
+            } else {
+                extend(Edge::Top)
+            };
+            stroke_rect.x -= left;
+            stroke_rect.y -= top;
+            stroke_rect.width += left + extend(Edge::Right);
+            stroke_rect.height += top + extend(Edge::Bottom);
+        }
         let outline = Outline {
             body,
+            stroke_rect,
             ink,
             paper,
             radius,
@@ -395,17 +419,31 @@ impl Control<'_, '_> {
         } else {
             outline.radius
         };
+        // Glass hosts identify the panel fill by its original contour.
+        // Only the stroke may extend beyond it to clear a decorated edge.
+        let separate = line && outline.stroke_rect != outline.body;
         self.output.push(NativePrimitive::Box {
             rect: outline.body,
             clip,
             radius,
             fill: outline.paper,
-            stroke: line.then_some((outline.ink, outline.weight)),
+            stroke: (line && !separate).then_some((outline.ink, outline.weight)),
             replace: None,
         });
+        let clip = clip.intersection(outline.body);
+        if separate {
+            self.output.push(NativePrimitive::Box {
+                rect: outline.stroke_rect,
+                clip,
+                radius,
+                fill: Color::Transparent,
+                stroke: Some((outline.ink, outline.weight)),
+                replace: None,
+            });
+        }
         if line && outline.double {
             let gap = 2. * outline.weight;
-            let inner = outline.body.inset(gap, gap);
+            let inner = outline.stroke_rect.inset(gap, gap);
             if inner.width > 0. && inner.height > 0. {
                 self.output.push(NativePrimitive::Box {
                     rect: inner,
