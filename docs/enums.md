@@ -1533,6 +1533,8 @@ config files, and `canonical()` the identity string; see
 - `format_binding(...)` / `format_bindings(...)` return labels
 - `format_binding_lowercase(...)` / `format_bindings_lowercase(...)` return lowercase canonical text
 - `KeyMods::label()` writes held modifiers in label order (`Ctrl+Shift`)
+- `set_modifier_names(...)` picks what labels call Alt and Super: `ModifierNames::Standard` (`Alt`,
+  `Super`), `Mac` (`Option`, `Cmd`) or `native()` for the current system
 
 ### `SentinelId`
 

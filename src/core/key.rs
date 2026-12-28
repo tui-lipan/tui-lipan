@@ -1,5 +1,7 @@
 //! Keys: what was pressed, where it sits, what it typed, and which modifiers were held.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// Key modifiers.
 ///
 /// Shortcuts compare these exactly. Which physical side was held is in [`ModifierSides`] and the
@@ -65,15 +67,17 @@ impl KeyMods {
     ///
     /// A shortcut recorder can show `Ctrl+Shift+` while keys are held and the finished
     /// `Ctrl+Shift+A` label afterwards without the modifiers reordering.
+    ///
+    /// Alt and Super follow the names chosen with [`set_modifier_names`].
     pub fn label(&self) -> String {
-        self.label_with_meta_name("Meta")
+        self.label_with(ModifierNames::current(), "Meta")
     }
 
-    pub(crate) fn label_with_meta_name(&self, meta_name: &str) -> String {
+    pub(crate) fn label_with(&self, names: ModifierNames, meta_name: &str) -> String {
         [
             (self.ctrl, "Ctrl"),
-            (self.alt, "Alt"),
-            (self.super_key, "Super"),
+            (self.alt, names.alt()),
+            (self.super_key, names.super_key()),
             (self.hyper, "Hyper"),
             (self.meta, meta_name),
             (self.shift, "Shift"),
@@ -83,6 +87,65 @@ impl KeyMods {
         .collect::<Vec<_>>()
         .join("+")
     }
+}
+
+/// What shortcut labels call the Alt and Super keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ModifierNames {
+    /// `Alt` and `Super`.
+    #[default]
+    Standard,
+    /// `Option` and `Cmd`, as on a Mac keyboard.
+    Mac,
+}
+
+static MAC_MODIFIER_NAMES: AtomicBool = AtomicBool::new(false);
+
+impl ModifierNames {
+    /// The names for the system the app was built for: [`Self::Mac`] on macOS and
+    /// [`Self::Standard`] elsewhere.
+    pub const fn native() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else {
+            Self::Standard
+        }
+    }
+
+    /// The names labels use now.
+    pub fn current() -> Self {
+        if MAC_MODIFIER_NAMES.load(Ordering::Relaxed) {
+            Self::Mac
+        } else {
+            Self::Standard
+        }
+    }
+
+    /// What the Alt key is called.
+    pub const fn alt(self) -> &'static str {
+        match self {
+            Self::Standard => "Alt",
+            Self::Mac => "Option",
+        }
+    }
+
+    /// What the Super key is called.
+    pub const fn super_key(self) -> &'static str {
+        match self {
+            Self::Standard => "Super",
+            Self::Mac => "Cmd",
+        }
+    }
+}
+
+/// Choose the modifier names every shortcut label in this process uses.
+///
+/// Call it once before starting the app, usually with [`ModifierNames::native`]. It changes
+/// display text only: [`KeyMods::label`] and the labels of
+/// [`KeyBinding`](crate::input::KeyBinding) and [`KeyBindings`](crate::input::KeyBindings).
+/// Parsing, matching, canonical strings and config spelling stay the same.
+pub fn set_modifier_names(names: ModifierNames) {
+    MAC_MODIFIER_NAMES.store(names == ModifierNames::Mac, Ordering::Relaxed);
 }
 
 /// Which physical key of a modifier pair is held. `Unknown` means the host did not say, or the

@@ -367,6 +367,19 @@ this notation.
 can show `Ctrl+Shift+` while keys are held and `Ctrl+Shift+A` once one is pressed, without the
 modifiers moving.
 
+Labels say `Alt` and `Super` on every system by default. To show `Option` and `Cmd` on macOS, choose
+the native names once before starting the app:
+
+```rust
+use tui_lipan::{ModifierNames, set_modifier_names};
+
+set_modifier_names(ModifierNames::native());
+```
+
+This applies to every label in the process, including command palette hints. Parsing, matching,
+`canonical()` and `to_source()` do not change. An app running over SSH uses the names of the system
+it runs on.
+
 #### Source spelling
 
 For parsed bindings, `to_source()` always parses back to an equal binding. Its format
