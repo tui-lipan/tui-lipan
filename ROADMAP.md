@@ -23,9 +23,8 @@ across terminals, web, embedded hosts and headless tests.
 These ideas are open for discussion and carry no commitment.
 
 - **[Native application panes](docs/hosting.md#native-application-panes).**
-  Try desktop controls, shaped text and trackpad input in an ordinary Rozi
-  Desktop shell. Explore paragraph reflow and a shared accessibility tree
-  for embedded apps while preserving terminal fallback.
+  Explore paragraph reflow and a shared accessibility tree for embedded apps
+  while preserving terminal fallback.
 
 ## Contribute
 
