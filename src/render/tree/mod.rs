@@ -3462,10 +3462,11 @@ mod native_widgets;
 pub(crate) fn native_display_list(
     tree: &NodeTree,
     focused: Option<NodeId>,
+    hovered: Option<NodeId>,
     frame: &crate::host::PresentationFrame<'_>,
 ) -> Vec<Vec<crate::host::NativePrimitive>> {
     let mut output = vec![Vec::new(); frame.surfaces.len()];
-    native_widgets::collect(tree, focused, frame, &mut output);
+    native_widgets::collect(tree, focused, hovered, frame, &mut output);
     native_text::collect(tree, frame, &mut output);
     output
 }

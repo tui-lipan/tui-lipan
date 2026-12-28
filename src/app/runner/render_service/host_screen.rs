@@ -317,8 +317,12 @@ impl<C: Component> AppRunner<C> {
             return Ok(None);
         };
         let generation = frame.generation;
-        let display =
-            crate::render::tree::native_display_list(&self.core.tree, self.focus.focused, &frame);
+        let display = crate::render::tree::native_display_list(
+            &self.core.tree,
+            self.focus.focused,
+            self.mouse.hovered,
+            &frame,
+        );
         for (surface, operations) in frame.surfaces.iter_mut().zip(&display) {
             surface.primitives = operations;
         }

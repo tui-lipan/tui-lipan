@@ -3,6 +3,10 @@
 //! visible paint before promoting a line: clipped, highlighted or occluded
 //! text must never resurrect hidden content.
 use super::native_geometry::surface_rect;
+use crate::widgets::{
+    internal::ListNode,
+    list::{ListRows, utils},
+};
 use crate::{
     core::node::{NodeKind, NodeTree},
     host::{
@@ -12,6 +16,7 @@ use crate::{
     style::{Color, Span, Style},
     widgets::document_view::node::VisualLineKind,
 };
+use unicode_width::UnicodeWidthStr;
 
 pub(super) fn collect(
     tree: &NodeTree,
@@ -21,7 +26,13 @@ pub(super) fn collect(
     let cw = frame.cell_size.width as f32;
     let ch = frame.cell_size.height as f32;
     for node in tree.iter() {
-        if !matches!(node.kind, NodeKind::Text(_) | NodeKind::DocumentView(_)) {
+        if !matches!(
+            node.kind,
+            NodeKind::Text(_)
+                | NodeKind::DocumentView(_)
+                | NodeKind::List(_)
+                | NodeKind::Checkbox(_)
+        ) {
             continue;
         }
         let Some((index, bounds, clip)) = surface_rect(tree, node.id, frame) else {
@@ -37,6 +48,55 @@ pub(super) fn collect(
             document: None,
         };
         match &node.kind {
+            NodeKind::List(list) => {
+                let scroll = surface.native_scroll.filter(|_| {
+                    matches!(surface.native_owner,
+                    Some(crate::app::presentation::OverlaySurfaceKey::Scroll(id)) if id == node.id)
+                });
+                let (area, first) = if let Some(plan) = scroll {
+                    // Overscan above a list includes the entire preceding item.
+                    (
+                        bounds,
+                        list.offset.saturating_sub(usize::from(plan.extra_top > 0)),
+                    )
+                } else {
+                    let inner = list.content_rect(
+                        node.rect,
+                        tree.ancestor_frame_integrated_vscrollbar_x(node.parent),
+                    );
+                    (
+                        NativeRect::new(
+                            bounds.x + (f32::from(inner.x) - f32::from(node.rect.x)) * cw,
+                            bounds.y + (f32::from(inner.y) - f32::from(node.rect.y)) * ch,
+                            f32::from(inner.w) * cw,
+                            f32::from(inner.h) * ch,
+                        ),
+                        list.offset,
+                    )
+                };
+                line.list(
+                    area,
+                    list,
+                    first,
+                    scroll.is_none() && list.show_scroll_indicators,
+                );
+            }
+            NodeKind::Checkbox(check) => {
+                if let Some(label) = &check.label {
+                    let left = (f32::from(check.padding.left)
+                        + f32::from(check.variant.width())
+                        + f32::from(check.gap))
+                        * cw;
+                    let width = bounds.width - left - f32::from(check.padding.right) * cw;
+                    let rect = NativeRect::new(
+                        bounds.x + left,
+                        bounds.y + f32::from(check.padding.top) * ch,
+                        width,
+                        ch,
+                    );
+                    line.emit(rect, &[Span::new(label.clone())], None, 0.73, Column::Text);
+                }
+            }
             NodeKind::DocumentView(doc)
                 if doc.table_rect_selection.is_none()
                     && doc.h_scroll_offset == 0
@@ -111,7 +171,13 @@ pub(super) fn collect(
                         Some(_) => 0.88,
                         None => 0.78,
                     };
-                    line.emit(rect, spans, Some(doc.doc_styles.code_inline_style), size);
+                    line.emit(
+                        rect,
+                        spans,
+                        Some(doc.doc_styles.code_inline_style),
+                        size,
+                        Column::Text,
+                    );
                 }
             }
             // Only replace an exact, single-line label. Preserve alignment, indicators,
@@ -119,11 +185,17 @@ pub(super) fn collect(
             NodeKind::Text(label)
                 if label.source.is_none() && node.rect.h == 1 && node.rect.w >= 3 =>
             {
-                line.emit(bounds, &label.spans, None, 0.75);
+                line.emit(bounds, &label.spans, None, 0.75, Column::Text);
             }
             _ => {}
         }
     }
+}
+
+enum Column {
+    Text,
+    ListLabel,
+    ListDescription,
 }
 
 struct Line<'a, 'b> {
@@ -135,7 +207,50 @@ struct Line<'a, 'b> {
     document: Option<(Option<Color>, bool)>,
 }
 impl Line<'_, '_> {
-    fn emit(&mut self, area: NativeRect, spans: &[Span], code: Option<Style>, scale: f32) {
+    // Keep the label and the trailing description as independent shaped runs.
+    // The grid determines the actual bounds, including gutters, caps and insets.
+    fn list(&mut self, area: NativeRect, list: &ListNode, offset: usize, indicators: bool) {
+        let rows = (area.height / self.ch) as usize;
+        let (start, end, top, bottom) = utils::calc_list_window_for_items_with_indicators(
+            offset,
+            &list.items,
+            rows,
+            indicators,
+        );
+        let mut row = usize::from(top);
+        for item in list.items.iter_from(start).take(end - start) {
+            if item.rule.is_none() && item.content.is_none() {
+                let primary = (item.spans.as_slice(), item.description_spans.as_slice());
+                let extra = item
+                    .extra_lines
+                    .iter()
+                    .map(|l| (l.spans.as_slice(), l.description_spans.as_slice()));
+                for (i, (label, description)) in std::iter::once(primary).chain(extra).enumerate() {
+                    if row + i >= rows.saturating_sub(usize::from(bottom)) {
+                        return;
+                    }
+                    let rect = NativeRect::new(
+                        area.x,
+                        area.y + (row + i) as f32 * self.ch,
+                        area.width,
+                        self.ch,
+                    );
+                    self.emit(rect, label, None, 0.73, Column::ListLabel);
+                    self.emit(rect, description, None, 0.73, Column::ListDescription);
+                }
+            }
+            row += utils::list_item_height(item);
+        }
+    }
+
+    fn emit(
+        &mut self,
+        area: NativeRect,
+        spans: &[Span],
+        code: Option<Style>,
+        scale: f32,
+        column: Column,
+    ) {
         if area.x < self.clip.x
             || area.y < self.clip.y
             || area.y + self.ch > self.clip.y + self.clip.height
@@ -160,11 +275,32 @@ impl Line<'_, '_> {
         let start = (area.x / self.cw) as u16;
         let end = (((area.x + area.width).min(self.clip.x + self.clip.width) / self.cw) as u16)
             .min(self.grid.width());
-        let Some(left) = (start..end).find(|&x| {
-            self.grid
-                .cell(x, row)
-                .is_some_and(|c| !c.symbol().trim().is_empty())
-        }) else {
+        let mut columns = start..end;
+        // Look past list markers, but never shape a truncated or covered caption.
+        // Match every glyph below before replacing anything in the grid.
+        let left = match column {
+            Column::Text => columns.find(|&x| {
+                self.grid
+                    .cell(x, row)
+                    .is_some_and(|c| !c.symbol().trim().is_empty())
+            }),
+            Column::ListLabel => columns.find(|&x| {
+                self.grid
+                    .cell(x, row)
+                    .is_some_and(|c| !c.is_continuation() && label.starts_with(c.symbol()))
+            }),
+            Column::ListDescription => columns
+                .rfind(|&x| {
+                    self.grid
+                        .cell(x, row)
+                        .is_some_and(|c| !c.is_continuation() && label.ends_with(c.symbol()))
+                })
+                .and_then(|x| {
+                    (x + self.grid.cell(x, row)?.width())
+                        .checked_sub(u16::try_from(label.width()).ok()?)
+                }),
+        };
+        let Some(left) = left.filter(|&x| x >= start) else {
             return;
         };
         let mut pos = left;
@@ -261,18 +397,24 @@ impl Line<'_, '_> {
             return;
         }
         let backdrop = if mixed || self.document.is_some_and(|(_, selected)| selected) {
-            // Recover the surface color from the unused part of the row.
-            // A selection may cover even the first and last glyphs.
-            let trailing = (pos < end)
-                .then(|| self.grid.cell(pos, row))
-                .flatten()
-                .filter(|cell| cell.symbol().trim().is_empty())
+            // The spare space on a shaped description is to its left. Read the
+            // gap inside the row, not a trailing cap or an unrelated surface.
+            let gap = if matches!(column, Column::ListDescription) {
+                (left > start).then(|| left - 1)
+            } else {
+                (pos < end).then_some(pos)
+            };
+            let background = gap
+                .and_then(|x| self.grid.cell(x, row))
+                .filter(|cell| {
+                    !cell.is_transparent() && cell.symbol() == " " && !cell.modifiers().reverse
+                })
                 .map(|cell| cell.bg());
-            Some(
-                trailing
-                    .or_else(|| self.document.and_then(|(bg, _)| bg))
-                    .unwrap_or(Color::Reset),
-            )
+            match (background, self.document) {
+                (Some(bg), _) => Some(bg),
+                (None, Some((bg, _))) => Some(bg.unwrap_or(Color::Reset)),
+                (None, None) => return,
+            }
         } else {
             runs.remove(0);
             for span in &mut runs {
@@ -290,7 +432,11 @@ impl Line<'_, '_> {
             size: (self.ch * scale).max(1.0),
             bold: first.bold,
             italic: first.italic,
-            align: NativeAlign::Left,
+            align: if matches!(column, Column::ListDescription) {
+                NativeAlign::Right
+            } else {
+                NativeAlign::Left
+            },
             replace: Some(rect),
             spans: runs,
         });
@@ -301,6 +447,47 @@ impl Line<'_, '_> {
 mod tests {
     use super::*;
     use crate::render::{buffer::Buffer, common::to_cell_color, layout::Rect, style::Style as Ink};
+
+    #[test]
+    fn trailing_highlight_uses_the_row_background_or_preserves_the_cells() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 1));
+        let base = Ink::new().bg(to_cell_color(Color::Blue));
+        buffer.put(0, 0, " ", 1, base);
+        buffer.put(1, 0, "F", 1, base);
+        buffer.put(2, 0, "1", 1, base.bg(to_cell_color(Color::Red)));
+        buffer.put(3, 0, "2", 1, base);
+        for (start, expected) in [(0., true), (10., false)] {
+            let area = NativeRect::new(start, 0., 40. - start, 20.);
+            let mut output = Vec::new();
+            Line {
+                grid: CellGrid::new(&buffer),
+                cw: 10.,
+                ch: 20.,
+                clip: area,
+                output: &mut output,
+                document: None,
+            }
+            .emit(
+                area,
+                &[Span::new("F12")],
+                None,
+                0.73,
+                Column::ListDescription,
+            );
+            if expected {
+                assert!(matches!(
+                    output.as_slice(),
+                    [NativePrimitive::Text {
+                        backdrop: Some(Color::Blue),
+                        align: NativeAlign::Right,
+                        ..
+                    }]
+                ));
+            } else {
+                assert!(output.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn selection_tracks_shaped_clusters_without_resurrecting_covered_text() {
@@ -323,7 +510,7 @@ mod tests {
                 output: &mut output,
                 document: Some((None, true)),
             }
-            .emit(area, &[Span::new("界 a")], None, 0.78);
+            .emit(area, &[Span::new("界 a")], None, 0.78, Column::Text);
             output
         }
         let output = collect_line(CellGrid::new(&buffer), area);

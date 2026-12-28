@@ -5,7 +5,7 @@
 
 use unicode_width::UnicodeWidthStr;
 
-use super::native_geometry::{chrome_rect, scroll_content};
+use super::native_geometry::chrome_rect;
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree, ScrollbarAxis, WidgetNode};
 use crate::host::{
     CellGrid, CellRef, NativeAlign, NativeFont, NativePrimitive, NativeRect, NativeSpan,
@@ -21,6 +21,7 @@ use crate::widgets::{
 pub(crate) fn collect(
     tree: &NodeTree,
     focused: Option<NodeId>,
+    hovered: Option<NodeId>,
     frame: &PresentationFrame<'_>,
     output: &mut [Vec<NativePrimitive>],
 ) {
@@ -44,28 +45,24 @@ pub(crate) fn collect(
         {
             continue;
         }
-        let scrolling_list = matches!(node.kind, NodeKind::List(_))
-            .then(|| scroll_content(node.id, frame))
-            .flatten();
-        if let Some((index, buffer)) = scrolling_list {
-            Control::new(node, focused, frame, output, (index, buffer, buffer)).captions(buffer);
-        }
         let Some(bounds) = chrome_rect(tree, node.id, frame) else {
             continue;
         };
         let mut paint = Control::new(node, focused, frame, output, bounds);
         match &node.kind {
-            NodeKind::Button(button) => paint.button(button),
+            NodeKind::Button(button) => {
+                paint.button(button, focused == Some(node.id), hovered == Some(node.id))
+            }
             NodeKind::Checkbox(check) => paint.checkbox(check),
             NodeKind::Slider(slider) => paint.slider(slider, node.rect),
             NodeKind::ProgressBar(progress) => paint.progress(progress, node.rect),
             NodeKind::Input(input) => {
-                if input.reserve_error_row || input.error.is_some() {
-                    paint.rect.height -= paint.ch;
+                let field = input.geometry(node.rect);
+                if field.draws_border {
+                    paint.border(paint.translated(node.rect, field.field));
                 }
-                paint.editor(input.border, input.disabled, input.error.is_some());
             }
-            NodeKind::TextArea(input) => paint.editor(input.border, input.disabled, false),
+            NodeKind::TextArea(input) if input.border => paint.border(paint.rect),
             NodeKind::Frame(panel)
                 if !panel.border && panel.style.bg.is_some() && !panel.decorations.is_empty() =>
             {
@@ -82,10 +79,6 @@ pub(crate) fn collect(
                 if left {
                     paint.panel(foot);
                 }
-            }
-            NodeKind::List(list) if scrolling_list.is_none() => {
-                let inner = node.rect.inner(list.border, list.padding);
-                paint.captions(paint.translated(node.rect, inner));
             }
             _ => {}
         }
@@ -185,15 +178,6 @@ impl<'a, 'b> Control<'a, 'b> {
         )
     }
 
-    fn accent(&self) -> Color {
-        self.theme.accent.resolved_fg().unwrap_or(Color::Reset)
-    }
-
-    fn ink(&self, rect: NativeRect) -> Option<Color> {
-        self.at(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5)
-            .map(|c| c.fg())
-    }
-
     fn paint(
         &mut self,
         rect: NativeRect,
@@ -253,12 +237,24 @@ impl<'a, 'b> Control<'a, 'b> {
         });
     }
 
-    fn button(&mut self, button: &ButtonNode) {
+    fn button(&mut self, button: &ButtonNode, focused: bool, hovered: bool) {
         let rect = self.rect;
         if rect.width < self.cw * 2.0 || rect.height < self.ch {
             return;
         }
-        let y = rect.y + ((rect.height / self.ch - 1.0) * 0.5).floor() * self.ch;
+        let (top, bottom) = if button.variant == ButtonVariant::Bracket {
+            (0., 0.)
+        } else {
+            (
+                f32::from(button.padding.top),
+                f32::from(button.padding.bottom),
+            )
+        };
+        let y =
+            rect.y + (top + ((rect.height / self.ch - top - bottom - 1.0) * 0.5).floor()) * self.ch;
+        if y < rect.y || y + self.ch > rect.y + rect.height {
+            return;
+        }
         let mut text = String::new();
         let mut sample = None;
         let mut spans = Vec::new();
@@ -301,8 +297,11 @@ impl<'a, 'b> Control<'a, 'b> {
             {
                 return;
             }
-            sample.get_or_insert(cell);
+            sample.get_or_insert((cell, x - self.cw));
             let flags = cell.modifiers();
+            if flags.underline.is_some() || flags.strikethrough || cell.hyperlink().is_some() {
+                return;
+            }
             let span = NativeSpan {
                 start: text.len() as u32,
                 color: colors(cell).0,
@@ -323,7 +322,9 @@ impl<'a, 'b> Control<'a, 'b> {
             }
             text.push_str(symbol);
         }
-        let Some(cell) = sample else { return };
+        let Some((cell, label_x)) = sample else {
+            return;
+        };
         let text = text.trim_end();
         if spans.len() > 256
             || text.len() > 16384
@@ -332,38 +333,18 @@ impl<'a, 'b> Control<'a, 'b> {
         {
             return;
         }
-        let (fg, bg) = colors(cell);
-        let fg = concrete(fg, self.accent());
-        let color = if self.focused && !button.disabled {
-            self.accent()
-        } else {
-            fg
-        };
-        let fill = match button.variant {
-            ButtonVariant::Outlined => Color::Transparent,
-            ButtonVariant::Filled => concrete(bg, self.theme.surface.element),
-            ButtonVariant::Bracket => {
-                concrete(bg, self.theme.surface.panel).blend_toward(color, 0.1)
-            }
-        };
-        let stroke = if self.focused || button.variant != ButtonVariant::Filled {
-            Some((
-                if self.focused || outlined {
-                    color
-                } else {
-                    color.blend_toward(fill, 0.63)
-                },
-                if self.focused { 1.5 } else { 1.0 },
-            ))
-        } else {
-            None
-        };
-        let body = rect.inset(self.cw * 0.10, self.ch * 0.055);
-        let radius = self.ch * 0.35;
-        // The fallback still fills square corners, even when its glyphs are
-        // suppressed. Clear only a button's own fill, using the adjacent backdrop.
-        if button.variant == ButtonVariant::Filled && bg.to_rgb().is_some() {
-            let behind = [
+        // A foreground-only action owns no corners or focus ring. Keep bracket
+        // glyphs and custom caps as drawn, and never fabricate a missing outline.
+        if outlined {
+            self.border(rect);
+        } else if button.variant == ButtonVariant::Filled
+            && button.cap.chars().is_none()
+            && crate::render::renderers::button::paints_fill(button, self.theme, focused, hovered)
+        {
+            let fill = colors(cell).1;
+            // Keep the cell paint when neighbouring surfaces disagree. In
+            // particular, never borrow another button's fill or the app backdrop.
+            let mut adjacent = [
                 (rect.x - self.cw, y),
                 (rect.x + rect.width, y),
                 (rect.x, rect.y - self.ch),
@@ -371,19 +352,30 @@ impl<'a, 'b> Control<'a, 'b> {
             ]
             .into_iter()
             .filter_map(|(x, y)| self.at(x, y))
-            .map(|c| colors(c).1)
-            .find(|color| *color != bg && color.to_rgb().is_some())
-            .unwrap_or(self.theme.surface.backdrop);
-            self.paint(rect, behind, None, 0.0, None);
+            .map(|c| colors(c).1);
+            if let Some(behind) = adjacent.next()
+                && behind != fill
+                && behind.to_rgb().is_some()
+                && fill.to_rgb().is_some()
+                && adjacent.all(|bg| bg == behind)
+            {
+                self.paint(rect, behind, None, 0.0, None);
+                self.paint(
+                    rect.inset(self.cw * 0.10, self.ch * 0.055),
+                    fill,
+                    None,
+                    self.ch * 0.35,
+                    None,
+                );
+            }
         }
-        self.paint(body, fill, stroke, radius, Some(rect));
         let align = match button.align {
             Align::Start => NativeAlign::Left,
             Align::End => NativeAlign::Right,
             _ => NativeAlign::Center,
         };
         self.label(
-            body.inset(self.cw * 0.50, 0.0),
+            NativeRect::new(label_x, y, text.width() as f32 * self.cw, self.ch),
             text.to_owned(),
             align,
             cell,
@@ -420,7 +412,9 @@ impl<'a, 'b> Control<'a, 'b> {
         }
         let (fg, bg) = colors(cell);
         let bg = concrete(bg, self.theme.surface.backdrop);
-        let fg = concrete(fg, self.accent());
+        if fg.to_rgb().is_none() {
+            return;
+        }
         let active = check.state != CheckboxState::Unchecked;
         let mark = if active { bg } else { fg };
         let fill = if active {
@@ -480,13 +474,6 @@ impl<'a, 'b> Control<'a, 'b> {
                 });
             }
         }
-        if check.label.is_some() {
-            let x = rect.x + rect.width + self.cw * f32::from(check.gap);
-            let end = self.rect.x + self.rect.width - self.cw * f32::from(check.padding.right);
-            if end > x {
-                self.captions(NativeRect::new(x, rect.y, end - x, self.ch));
-            }
-        }
     }
 
     fn slider(&mut self, slider: &SliderNode, outer: Rect) {
@@ -518,8 +505,11 @@ impl<'a, 'b> Control<'a, 'b> {
         let Some(thumb) = self.at(x + f32::from(pos) * self.cw, y) else {
             return;
         };
-        if thumb.symbol() != slider.thumb_symbol
-            && slider.hover_thumb_symbol.as_deref() != Some(thumb.symbol())
+        // Preserve custom symbols, including a distinct hover thumb.
+        if thumb.symbol() != "●"
+            || slider.thumb_symbol != "●"
+            || slider.track_symbol != "─"
+            || slider.filled_track_symbol != "━"
         {
             return;
         }
@@ -539,12 +529,16 @@ impl<'a, 'b> Control<'a, 'b> {
                 return;
             }
         }
-        let bg = concrete(thumb.bg(), self.theme.surface.backdrop);
-        let fg = concrete(thumb.fg(), self.accent());
-        let filled = self.at(x, y).map_or(fg, |c| concrete(c.fg(), fg));
+        let (fg, bg) = colors(thumb);
+        let filled = self.at(x, y).map_or(fg, |c| colors(c).0);
+        let rail = self.at(x + length, y).map_or(fg, |c| colors(c).0);
+        // A box resolves Reset against the background, unlike a glyph.
+        if [fg, filled, rail].iter().any(|c| c.to_rgb().is_none()) {
+            return;
+        }
         let height = (self.ch * 0.17).max(1.0);
         let line = NativeRect::new(x, y - height * 0.5, length, height);
-        self.pill(line, bg.blend_toward(fg, 0.28), Some(track));
+        self.pill(line, rail, Some(track));
         self.pill(
             NativeRect {
                 width: length * fraction,
@@ -558,7 +552,7 @@ impl<'a, 'b> Control<'a, 'b> {
         self.paint(
             knob,
             fg,
-            Some((if self.focused { self.accent() } else { bg }, 1.0)),
+            Some((bg, 1.0)),
             d,
             (length <= 0.0).then_some(track),
         );
@@ -587,7 +581,7 @@ impl<'a, 'b> Control<'a, 'b> {
             (
                 progress
                     .show_percentage
-                    .then(|| progress.format.percentage(progress.progress).len()),
+                    .then(|| progress.format.percentage(progress.progress).width()),
                 progress.percentage_position,
             ),
         ] {
@@ -636,96 +630,122 @@ impl<'a, 'b> Control<'a, 'b> {
                 return;
             }
         }
-        let fg = concrete(if block { sample.bg() } else { sample.fg() }, self.accent());
-        let bg = progress
-            .style
-            .resolved_bg()
-            .unwrap_or(self.theme.surface.backdrop);
-        if block {
-            self.paint(track, bg, None, 0.0, None);
+        // Both ends carry the resolved paint, including custom empty/filled
+        // colors. A block track already covers its background edge to edge.
+        let Some(other) = self.at(
+            if progress.inverted {
+                track.x
+            } else {
+                track.x + track.width - self.cw
+            },
+            track.y,
+        ) else {
+            return;
+        };
+        let ink = |cell| {
+            if block {
+                colors(cell).1
+            } else {
+                colors(cell).0
+            }
+        };
+        let fg = ink(sample);
+        let empty = ink(other);
+        if fg.to_rgb().is_none() || empty.to_rgb().is_none() {
+            return;
         }
-        let line = center(
-            track,
-            track.width,
-            self.ch * if block { 0.38 } else { 0.18 },
-        );
-        self.pill(line, bg.blend_toward(fg, 0.24), Some(track));
+        let line = if block {
+            track
+        } else {
+            center(track, track.width, self.ch * 0.18)
+        };
+        let radius = if block { 0.0 } else { line.height * 0.5 };
+        self.paint(line, empty, None, radius, Some(track));
         let width = (progress.progress.clamp(0.0, 1.0) as f32) * line.width;
         let x = if progress.inverted {
             line.x + line.width - width
         } else {
             line.x
         };
-        self.pill(NativeRect { x, width, ..line }, fg, None);
+        self.paint(NativeRect { x, width, ..line }, fg, None, radius, None);
     }
 
-    fn editor(&mut self, bordered: bool, disabled: bool, error: bool) {
-        let rect = self.rect;
-        if rect.width < self.cw * 3.0 || rect.height < self.ch {
+    // A borderless field already has its application-defined focus and error cues.
+    // Replace only a border the cell renderer actually drew.
+    fn border(&mut self, rect: NativeRect) {
+        if rect.width < self.cw * 3.0 || rect.height < self.ch * 3.0 {
             return;
         }
-        let line = if error {
-            self.theme.status.error
-        } else if self.focused {
-            self.accent()
-        } else {
-            self.theme.border.resolved_fg().unwrap_or(self.accent())
-        };
         let Some(sample) = self.at(rect.x, rect.y) else {
             return;
         };
-        if bordered && rect.height >= 3.0 * self.ch {
-            if !sample.symbol().starts_with(|ch| matches!(ch, '─'..='╿')) {
-                return;
-            }
-            // Suppress only the original border. Preserve anything painted inside it,
-            // including the editor's gutter, annotations, preedit and placeholders.
-            let color = concrete(sample.fg(), line);
-            for edge in [
-                NativeRect {
-                    height: self.ch,
-                    ..rect
-                },
-                NativeRect {
-                    y: rect.y + rect.height - self.ch,
-                    height: self.ch,
-                    ..rect
-                },
-                NativeRect {
-                    width: self.cw,
-                    ..rect
-                },
-                NativeRect {
-                    x: rect.x + rect.width - self.cw,
-                    width: self.cw,
-                    ..rect
-                },
-            ] {
-                self.paint(edge, Color::Transparent, None, 0.0, Some(edge));
-            }
-            self.paint(
-                rect.inset(self.cw * 0.23, self.ch * 0.2),
-                Color::Transparent,
-                Some((color, if self.focused { 1.6 } else { 1.0 })),
-                self.ch * 0.38,
-                None,
-            );
-        } else if (self.focused || error) && !disabled {
-            // An unbordered editor often sits on the same baseline as other controls.
-            // Keep the focus cue below its text, inside the existing hit target.
-            let bg = concrete(sample.bg(), self.theme.surface.element);
-            let line = if error {
-                line
-            } else {
-                bg.blend_toward(line, 0.58)
-            };
-            let h = (self.ch * 0.065).max(1.0);
-            self.pill(
-                NativeRect::new(rect.x, rect.y + rect.height - h, rect.width, h),
-                line,
-                None,
-            );
+        let color = colors(sample).0;
+        if color.to_rgb().is_none() {
+            return;
         }
+        let radius = match sample.symbol() {
+            "┌" => 0.0,
+            "╭" => self.ch * 0.38,
+            _ => return,
+        };
+        // A title, integrated scrollbar, custom edge or overlapping widget
+        // must not be erased by the square border mask.
+        let plain = |x, y, symbol| {
+            self.at(x, y)
+                .is_some_and(|c| c.symbol() == symbol && colors(c).0 == color)
+        };
+        let right = rect.x + rect.width - self.cw;
+        let bottom = rect.y + rect.height - self.ch;
+        let (tr, bl, br) = if radius == 0.0 {
+            ("┐", "└", "┘")
+        } else {
+            ("╮", "╰", "╯")
+        };
+        if !plain(right, rect.y, tr)
+            || !plain(rect.x, bottom, bl)
+            || !plain(right, bottom, br)
+            || !(1..(rect.width / self.cw) as u16 - 1).all(|i| {
+                let x = rect.x + f32::from(i) * self.cw;
+                plain(x, rect.y, "─") && plain(x, bottom, "─")
+            })
+            || !(1..(rect.height / self.ch) as u16 - 1).all(|i| {
+                let y = rect.y + f32::from(i) * self.ch;
+                plain(rect.x, y, "│") && plain(right, y, "│")
+            })
+        {
+            return;
+        }
+        // Suppress only the original border. Preserve anything painted inside it,
+        // including the editor's gutter, annotations, preedit and placeholders.
+        for edge in [
+            NativeRect {
+                height: self.ch,
+                ..rect
+            },
+            NativeRect {
+                y: rect.y + rect.height - self.ch,
+                height: self.ch,
+                ..rect
+            },
+            NativeRect {
+                width: self.cw,
+                ..rect
+            },
+            NativeRect {
+                x: rect.x + rect.width - self.cw,
+                width: self.cw,
+                ..rect
+            },
+        ] {
+            self.paint(edge, Color::Transparent, None, 0.0, Some(edge));
+        }
+        self.paint(
+            rect.inset(self.cw * 0.23, self.ch * 0.2),
+            Color::Transparent,
+            Some((color, if self.focused { 1.6 } else { 1.0 })),
+            radius,
+            None,
+        );
     }
 
     fn panel(&mut self, foot: bool) {
@@ -740,7 +760,8 @@ impl<'a, 'b> Control<'a, 'b> {
         let Some(rule) = self.at(r.x, r.y) else {
             return;
         };
-        if !matches!(rule.symbol(), "┃" | "│" | "╻" | "╽" | "╿") {
+        if !matches!(rule.symbol(), "┃" | "│" | "╻" | "╽" | "╿") || rule.fg().to_rgb().is_none()
+        {
             return;
         }
         let h = r.height - if foot { self.ch * 0.5 } else { 0.0 };
@@ -812,86 +833,6 @@ impl<'a, 'b> Control<'a, 'b> {
         self.pill(stripe, rule.fg(), Some(edge));
     }
 
-    fn captions(&mut self, rect: NativeRect) {
-        let visible = rect.intersection(self.clip);
-        if visible.width < self.cw || visible.height < self.ch {
-            return;
-        }
-        let first = visible.x.max(0.0).ceil();
-        let end = (visible.x + visible.width).min(self.cw * f32::from(self.grid.width()));
-        let mut y = visible.y.max(0.0);
-        let bottom = (visible.y + visible.height).min(self.ch * f32::from(self.grid.height()));
-        while y + self.ch <= bottom {
-            // Keep individual caption columns independent so shortcuts remain aligned.
-            let mut x = first;
-            while x + self.cw <= end {
-                let left = x;
-                x += self.cw;
-                let Some(cell) = self.at(left, y) else {
-                    continue;
-                };
-                let flags = cell.modifiers();
-                if cell.is_continuation()
-                    || cell.symbol() == " "
-                    || flags.reverse
-                    || flags.dim
-                    || flags.underline.is_some()
-                    || flags.strikethrough
-                    || cell.hyperlink().is_some()
-                {
-                    continue;
-                }
-                let mut text = cell.symbol().to_owned();
-                let mut space = false;
-                let mut right = x;
-                while x + self.cw <= end {
-                    let Some(next) = self.at(x, y) else { break };
-                    if !next.is_continuation()
-                        && (cell.fg() != next.fg()
-                            || cell.bg() != next.bg()
-                            || flags != next.modifiers()
-                            || next.hyperlink().is_some())
-                    {
-                        break;
-                    }
-                    if next.symbol() == " " {
-                        if space {
-                            break;
-                        }
-                        space = true;
-                    } else {
-                        if space {
-                            text.push(' ');
-                        }
-                        space = false;
-                        text.push_str(next.symbol());
-                        right = x + self.cw;
-                    }
-                    x += self.cw;
-                }
-                // Do not turn marker glyphs, box borders or colour swatches into text.
-                if !text.chars().any(char::is_alphanumeric)
-                    || text.chars().any(|c| matches!(c, '─'..='▟'))
-                {
-                    continue;
-                }
-                let tail = end - right <= self.cw * 2.0 && left > first + visible.width * 0.5;
-                self.label(
-                    NativeRect::new(left, y, right - left, self.ch),
-                    text,
-                    if tail {
-                        NativeAlign::Right
-                    } else {
-                        NativeAlign::Left
-                    },
-                    cell,
-                    Vec::new(),
-                );
-            }
-            y += self.ch;
-        }
-    }
-
     fn scrollbars(&mut self, tree: &NodeTree, node: &Node) {
         let vertical = tree.ancestor_frame_integrated_vscrollbar_x(node.parent);
         let horizontal = tree.ancestor_frame_integrated_hscrollbar_y(node.parent);
@@ -932,12 +873,30 @@ impl<'a, 'b> Control<'a, 'b> {
                     ..bar
                 }
             };
-            let Some(color) = self.ink(thumb) else {
+            let Some(cell) = self.at(thumb.x + thumb.width * 0.5, thumb.y + thumb.height * 0.5)
+            else {
                 continue;
             };
-            let rail = self.theme.surface.backdrop.blend_toward(color, 0.12);
-            self.pill(bar, rail, Some(track));
-            self.pill(thumb, color, None);
+            if !matches!(cell.symbol(), "█" | "▀" | "▄" | "▌" | "▐")
+                || colors(cell).0.to_rgb().is_none()
+            {
+                continue;
+            }
+            // Leave the actual track background and integrated borders intact.
+            let mask = if vertical {
+                NativeRect {
+                    y: thumb.y,
+                    height: thumb.height,
+                    ..track
+                }
+            } else {
+                NativeRect {
+                    x: thumb.x,
+                    width: thumb.width,
+                    ..track
+                }
+            };
+            self.pill(thumb, colors(cell).0, Some(mask));
         }
     }
 }
@@ -1001,7 +960,7 @@ mod tests {
             .count();
         assert_eq!(masked, 6);
         let mut output = vec![Vec::new(); frame.surfaces.len()];
-        collect(&layout.runner.core.tree, None, &frame, &mut output);
+        collect(&layout.runner.core.tree, None, None, &frame, &mut output);
         let mut masks = Vec::new();
         for primitive in &output[0] {
             match primitive {
@@ -1032,6 +991,224 @@ mod tests {
             let overlap = editor.intersection(*r);
             overlap.width * overlap.height == 0.0
         }));
+    }
+
+    #[test]
+    fn inline_button_keeps_its_modal_background_and_label_width() {
+        use crate::style::Style;
+        use crate::widgets::{Button, HStack};
+
+        const PANEL: Color = Color::Rgb(20, 20, 20);
+        const ACTION: Color = Color::Rgb(50, 80, 150);
+        struct Header;
+        impl Component for Header {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> crate::core::element::Element {
+                HStack::new()
+                    .style(Style::new().bg(PANEL))
+                    .child(
+                        Button::filled("esc")
+                            .style(Style::new().fg(Color::Gray))
+                            .padding(0)
+                            .focusable(false),
+                    )
+                    .child(Text::new("   "))
+                    .child(
+                        Button::filled("OK")
+                            .style(Style::new().fg(Color::Gray))
+                            .focus_style(Style::new().bg(ACTION)),
+                    )
+                    .into()
+            }
+        }
+
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 14,
+            h: 1,
+        };
+        let app = || App::new().focus_policy(crate::FocusPolicy::Auto);
+        let mut layout = TestBackend::new_with_app_and_viewport(app(), Header, (), area);
+        layout.render();
+        let profile = HostProfile::new(
+            area.w,
+            area.h,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        let mut host = HostedApp::new(app(), Header, (), profile, ()).unwrap();
+        let frame = host.frame().unwrap().unwrap();
+        let first = frame.surfaces[0].cells.cell(0, 0).unwrap();
+        assert_eq!((first.symbol(), first.bg()), ("e", PANEL));
+        let mut output = vec![Vec::new(); frame.surfaces.len()];
+        collect(
+            &layout.runner.core.tree,
+            layout.focused(),
+            None,
+            &frame,
+            &mut output,
+        );
+        let ops = &output[0];
+        assert!(
+            !ops.iter()
+                .any(|op| matches!(op, NativePrimitive::Box {rect, ..} if rect.x < 30.0)),
+            "a foreground-only button must not repaint the modal"
+        );
+        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text {text, rect, ..} if text == "esc" && rect.width == 30.0)));
+        assert!(ops.iter().any(
+            |op| matches!(op, NativePrimitive::Box {fill: ACTION, radius, ..} if *radius > 0.0)
+        ));
+    }
+
+    #[test]
+    fn borderless_search_keeps_the_gap_and_list_columns_follow_their_content() {
+        use crate::style::{Span, Style};
+        use crate::widgets::{List, ListItem, ListItemLine};
+        struct Palette;
+        impl Component for Palette {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> crate::core::element::Element {
+                VStack::new()
+                    .child(Input::new("find").border(false).padding((0, 4, 1, 4)))
+                    .child(
+                        List::new()
+                            .item_horizontal_padding((0, 4, 0, 0))
+                            .selection_symbol(Some("┃ "))
+                            .items([
+                                ListItem::from_spans([
+                                    Span::new("Sw").style(Style::new().bold()),
+                                    Span::new("itch session"),
+                                ])
+                                .description("ctrl+x l")
+                                .lines([ListItemLine::new("Open").description("ctrl+o")]),
+                                ListItem::new("A long caption that ends here"),
+                            ]),
+                    )
+                    .into()
+            }
+        }
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 36,
+            h: 5,
+        };
+        let app = || App::new().focus_policy(crate::FocusPolicy::Auto);
+        let mut layout = TestBackend::new_with_app_and_viewport(app(), Palette, (), area);
+        layout.render();
+        let profile = HostProfile::new(
+            area.w,
+            area.h,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        let mut host = HostedApp::new(app(), Palette, (), profile, ()).unwrap();
+        let frame = host.frame().unwrap().unwrap();
+        let ops = &super::super::native_display_list(
+            &layout.runner.core.tree,
+            layout.focused(),
+            None,
+            &frame,
+        )[0];
+        assert!(
+            !ops.iter()
+                .any(|op| matches!(op, NativePrimitive::Box { rect,.. } if rect.y < 40.0)),
+            "focus must not draw a line under a borderless input"
+        );
+        for key in ["ctrl+x l", "ctrl+o"] {
+            assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text {text, rect, align: NativeAlign::Right, ..}
+                 if text == key && rect.x + rect.width == 320.0)), "lost right edge for {key}");
+        }
+        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text {text, spans, align: NativeAlign::Left,..} if text == "Switch session" && !spans.is_empty())));
+    }
+
+    #[test]
+    fn native_controls_preserve_custom_symbols_insets_and_track_colors() {
+        use crate::style::{Length, Style};
+        use crate::widgets::{Button, ProgressBar};
+        struct Controls;
+        impl Component for Controls {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> crate::core::element::Element {
+                VStack::new()
+                    .child(
+                        Button::new("Back")
+                            .width(Length::Flex(1))
+                            .align(Align::End)
+                            .padding((0, 3)),
+                    )
+                    .child(Slider::new(33.).show_value(false).thumb_symbol("◆"))
+                    .child(
+                        Slider::new(50.)
+                            .show_value(false)
+                            .thumb_style(Style::new().fg(Color::Reset)),
+                    )
+                    .child(
+                        ProgressBar::new(0.25)
+                            .progress_style(ProgressStyle::Line)
+                            .show_percentage(false)
+                            .inverted(true)
+                            .empty_style(Style::new().fg(Color::Rgb(70, 120, 130)))
+                            .filled_style(Style::new().fg(Color::Rgb(120, 220, 230))),
+                    )
+                    .into()
+            }
+        }
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 4,
+        };
+        let mut layout = TestBackend::new_with_viewport(Controls, area);
+        layout.render();
+        let profile = HostProfile::new(
+            area.w,
+            area.h,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        let mut host = HostedApp::new(App::new(), Controls, (), profile, ()).unwrap();
+        let frame = host.frame().unwrap().unwrap();
+        let grid = frame.surfaces[0].cells;
+        let ops =
+            &super::super::native_display_list(&layout.runner.core.tree, None, None, &frame)[0];
+        assert_eq!(grid.cell(19, 0).unwrap().symbol(), "]");
+        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text{rect, text, align:NativeAlign::Right, ..} if text == "Back" && rect.x + rect.width == 160.)));
+        assert!(
+            !ops.iter()
+                .any(|op| matches!(op, NativePrimitive::Box{rect,..} if rect.y < 60.)),
+            "custom symbols and default-ink thumbs must remain visible"
+        );
+        for (x, width) in [(0, 200.), (15, 50.)] {
+            let paint = grid.cell(x, 3).unwrap().fg();
+            assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Box{rect,fill,..} if rect.x == f32::from(x)*10. && rect.width == width && *fill == paint)));
+        }
     }
 
     #[test]
@@ -1087,9 +1264,9 @@ mod tests {
         assert_eq!(host.advance().unwrap(), Wait::Now);
         let frame = host.frame().unwrap().unwrap();
         assert_eq!(frame.surfaces.len(), 2);
-        let mut output = vec![Vec::new(); frame.surfaces.len()];
-        collect(&layout.runner.core.tree, None, &frame, &mut output);
-        assert!(output[0].iter().any(|op| matches!(op, NativePrimitive::Box { replace: Some(r), .. } if r.width == 10.0 && r.height == 160.0)));
+        let output =
+            super::super::native_display_list(&layout.runner.core.tree, None, None, &frame);
+        assert!(output[0].iter().any(|op| matches!(op, NativePrimitive::Box { replace: Some(r), .. } if r.width == 10.0 && r.y == 0.0 && r.height > 0.0 && r.height < 160.0)));
         assert!(output[1].iter().any(|op| matches!(op, NativePrimitive::Text { text, rect, clip, .. } if text.contains("Entry 8") && rect.y == 160.0 && clip.height == 180.0)));
     }
 }
