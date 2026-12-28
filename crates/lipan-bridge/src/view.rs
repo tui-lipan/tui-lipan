@@ -8,7 +8,7 @@ use tui_lipan::{NumberInputAction, NumberInputEvent, NumberInputState, TabIdEven
 
 use crate::Result;
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Node {
     Stack {
@@ -99,7 +99,7 @@ pub enum Node {
     },
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "event", rename_all = "lowercase")]
 pub enum Event {
     Press { id: Arc<str> },
@@ -252,8 +252,16 @@ fn validate_choices(
     Ok(())
 }
 
+pub(crate) fn scoped_automation_id(surface: &str, id: &str) -> String {
+    format!("{surface}/{id}")
+}
+
 impl Node {
     pub fn validate(&self) -> Result<()> {
+        self.validate_for_surface(None)
+    }
+
+    pub fn validate_for_surface(&self, surface: Option<&str>) -> Result<()> {
         let mut ids = HashSet::new();
         let mut pending = vec![(self, 1)];
         while let Some((node, depth)) = pending.pop() {
@@ -282,6 +290,9 @@ impl Node {
                 | Self::Select { id, label, .. }
                 | Self::Radio { id, label, .. } => {
                     AutomationId::try_new(id.clone())?;
+                    if let Some(surface) = surface {
+                        AutomationId::try_new(scoped_automation_id(surface, id))?;
+                    }
                     if !ids.insert(id) {
                         return Err(format!("duplicate control ID: {id}").into());
                     }
