@@ -92,7 +92,7 @@ impl DamageLog {
 pub(crate) struct RetainedFrame {
     cells: Rc<Buffer>,
     #[cfg(feature = "native-render")]
-    primitives: Vec<crate::host::NativePrimitive>,
+    drawing: crate::render::tree::NativeDrawing,
     damage: DamageLog,
 }
 
@@ -132,7 +132,7 @@ impl RetainedFrame {
         Self {
             cells: Rc::new(cells),
             #[cfg(feature = "native-render")]
-            primitives: Vec::new(),
+            drawing: Default::default(),
             damage: DamageLog::Full,
         }
     }
@@ -145,7 +145,7 @@ impl RetainedFrame {
         Self {
             cells: Rc::clone(cells),
             #[cfg(feature = "native-render")]
-            primitives: Vec::new(),
+            drawing: Default::default(),
             damage: DamageLog::Full,
         }
     }
@@ -529,22 +529,21 @@ impl Presentation {
         &mut self,
         tree: &crate::core::node::NodeTree,
         focused: Option<NodeId>,
-        hovered: Option<NodeId>,
         cell_size: PixelSize,
     ) {
         let Some(frame) = self.local_frame(cell_size, None, &self.pending) else {
             return;
         };
-        let lists = crate::render::tree::native_display_list(tree, focused, hovered, &frame);
+        let lists = crate::render::tree::native_display_list(tree, focused, &frame);
         let layers = self
             .frame
             .iter_mut()
             .chain(self.overlays.iter_mut().map(|o| &mut o.frame));
         for (layer, list) in layers.zip(lists) {
-            if layer.primitives != list {
+            if layer.drawing != list {
                 // A slider can move less than a cell. Removing a replacement
                 // also needs to restore any glyphs the host had suppressed.
-                layer.primitives = list;
+                layer.drawing = list;
                 layer.damage = DamageLog::Full;
             }
         }
@@ -943,6 +942,16 @@ impl Presentation {
         }
         self.begin_presentation()?;
         let frame = self.local_frame(cell_size, background, self.in_flight.as_ref()?)?;
+        #[cfg(feature = "native-render")]
+        let frame = {
+            let mut frame = frame;
+            for (surface, overlay) in frame.surfaces.iter_mut().skip(1).zip(&self.overlays) {
+                if overlay.frame.drawing.square_contour {
+                    surface.corner_radius = 0.0;
+                }
+            }
+            frame
+        };
         #[cfg(all(feature = "native-pane", feature = "terminal"))]
         let frame = {
             let mut frame = frame;
@@ -969,7 +978,7 @@ impl Presentation {
         ));
         #[cfg(feature = "native-render")]
         {
-            surfaces[0].primitives = &frame.primitives;
+            surfaces[0].primitives = &frame.drawing.primitives;
         }
         for overlay in &self.overlays {
             let damage = changes
@@ -983,7 +992,7 @@ impl Presentation {
                 .unwrap_or(false);
             surfaces.push(Surface {
                 #[cfg(feature = "native-render")]
-                primitives: &overlay.frame.primitives,
+                primitives: &overlay.frame.drawing.primitives,
                 #[cfg(feature = "native-render")]
                 native_scroll: overlay.scroll_meta,
                 #[cfg(feature = "native-render")]

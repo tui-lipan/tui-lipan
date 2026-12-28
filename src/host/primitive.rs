@@ -101,7 +101,7 @@ pub struct NativeSpan {
 ///
 /// `replace` names the corresponding fallback glyphs to suppress when drawing
 /// this primitive. It also locates the original input targets of shaped text.
-/// Keep cell backgrounds, except where covered by the primitive itself.
+/// Keep cell backgrounds except where explicitly cleared by a mask.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub enum NativePrimitive {
@@ -147,6 +147,51 @@ pub enum NativePrimitive {
         /// Corresponding glyph bounds.
         replace: Option<NativeRect>,
     },
+    /// Use this silhouette for the outer surface background, shadow and rounded
+    /// clip. Labels and accents can extend beyond it within the surface clip.
+    Contour {
+        /// Bounds of the visible panel, using the surface's corner radius.
+        rect: NativeRect,
+        /// Original allocation of the surface.
+        clip: NativeRect,
+    },
+    /// Clear cell backgrounds before drawing a replacement.
+    Mask {
+        /// Affected cell bounds.
+        rect: NativeRect,
+        /// Visible subset of the surface.
+        clip: NativeRect,
+        /// Also suppress the original glyphs.
+        glyphs: bool,
+    },
+    /// Lift an embedded border label out of the rounded clip. Reuse its
+    /// original glyphs, styles and positions, including any clickable spans.
+    Label {
+        /// Source cells.
+        rect: NativeRect,
+        /// Room for an outline around the glyphs inside the border gap.
+        clip: NativeRect,
+        /// Horizontal shift in pixels after selecting the source cells. Zero
+        /// for interactive labels so hit targets stay aligned.
+        offset_x: f32,
+        /// Panel color for contrast protection.
+        background: Color,
+        /// The exposed side is below the label when true, above otherwise.
+        footer: bool,
+        /// The label crosses an overlay's outer contour.
+        overlay: bool,
+    },
+    /// A rounded accent that can straddle the surface contour.
+    Accent {
+        /// Outer bounds.
+        rect: NativeRect,
+        /// Visible subset of the surface.
+        clip: NativeRect,
+        /// Accent color.
+        fill: Color,
+        /// Corner radius in pixels.
+        radius: f32,
+    },
 }
 
 #[cfg(feature = "native-pane")]
@@ -154,6 +199,18 @@ impl NativePrimitive {
     /// Whether this operation can be safely shaped and drawn by another process.
     pub(super) fn valid(&self) -> bool {
         let (r, c, repl) = match self {
+            Self::Contour { rect, clip } | Self::Mask { rect, clip, .. } => {
+                return rect.valid() && clip.valid();
+            }
+            Self::Label {
+                rect,
+                clip,
+                offset_x,
+                ..
+            } => return rect.valid() && clip.valid() && offset_x.abs() <= 1048576.0,
+            Self::Accent {
+                rect, clip, radius, ..
+            } => return rect.valid() && clip.valid() && (0.0..=4096.0).contains(radius),
             Self::Box {
                 rect,
                 clip,
@@ -205,6 +262,30 @@ impl NativePrimitive {
             r.height *= y;
         };
         let (rect, clip, replace) = match self {
+            Self::Contour { rect, clip } | Self::Mask { rect, clip, .. } => {
+                scale(rect);
+                scale(clip);
+                return;
+            }
+            Self::Label {
+                rect,
+                clip,
+                offset_x,
+                ..
+            } => {
+                scale(rect);
+                scale(clip);
+                *offset_x *= x;
+                return;
+            }
+            Self::Accent {
+                rect, clip, radius, ..
+            } => {
+                scale(rect);
+                scale(clip);
+                *radius *= x.min(y);
+                return;
+            }
             Self::Box {
                 rect,
                 clip,
@@ -216,6 +297,27 @@ impl NativePrimitive {
                 *radius *= x.min(y);
                 if let Some((_, w)) = stroke {
                     *w *= x.min(y);
+                    // Neighboring stroke clips must meet on one pixel boundary
+                    // during pane zoom. Preserve subpixel coverage at the outer
+                    // contour, where the renderer antialiases the stroke.
+                    if replace.is_none() && (x != 1. || y != 1.) {
+                        let span = |start: f32, len: f32, origin: f32, size: f32, factor: f32| {
+                            let snap = |p: f32| {
+                                let scaled = p * factor;
+                                if p > origin && p < origin + size {
+                                    scaled.round()
+                                } else {
+                                    scaled
+                                }
+                            };
+                            let from = snap(start);
+                            (from, (snap(start + len) - from).max(0.))
+                        };
+                        (clip.x, clip.width) = span(clip.x, clip.width, rect.x, rect.width, x);
+                        (clip.y, clip.height) = span(clip.y, clip.height, rect.y, rect.height, y);
+                        scale(rect);
+                        return;
+                    }
                 }
                 (rect, clip, replace)
             }
@@ -245,6 +347,9 @@ impl NativePrimitive {
             }
         };
         match self {
+            Self::Contour { .. } | Self::Mask { .. } => {}
+            Self::Label { background, .. } => resolve(background),
+            Self::Accent { fill, .. } => resolve(fill),
             Self::Box { fill, stroke, .. } => {
                 resolve(fill);
                 if let Some((color, _)) = stroke {
@@ -269,6 +374,13 @@ impl NativePrimitive {
             }
         };
         match self {
+            Self::Contour { .. } | Self::Mask { .. } => {}
+            Self::Label { background, .. } => apply(background),
+            Self::Accent { fill, .. } => {
+                if all {
+                    apply(fill);
+                }
+            }
             Self::Box { fill, stroke, .. } => {
                 apply(fill);
                 if all && let Some((c, _)) = stroke {

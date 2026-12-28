@@ -422,6 +422,10 @@ surface owns its cell fallback and the pixel operations derived from that paint.
 The runner compares operations before settling damage. An in-process window
 borrows the result and a native pane serializes it. Composing embedded panes
 after local drawing keeps each app responsible for its own surfaces.
+Frame operations use the label and decoration geometry from cell paint.
+Only a complete outer frame can change a surface contour. A native host can
+draw the exposed half of a label or integrated thumb outside that contour
+while retaining the original surface clip and the framework's hit regions.
 
 | Shared state | Behavior with multiple hosted apps |
 | --- | --- |

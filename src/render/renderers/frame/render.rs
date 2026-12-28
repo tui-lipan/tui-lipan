@@ -120,7 +120,6 @@ fn snapshot_transparent_decoration_backgrounds(
         return Vec::new();
     }
 
-    let content_rect = geometry.content_rect;
     let mut outside_offsets = crate::style::Padding::default();
     let mut snapshots = Vec::new();
     let buf = f.buffer_mut();
@@ -132,15 +131,7 @@ fn snapshot_transparent_decoration_backgrounds(
             continue;
         }
 
-        let mut band_rect = match decoration.placement {
-            DecorationPlacement::Outside => {
-                decoration_band_outside(geometry.outer_rect, decoration, &mut outside_offsets)
-            }
-            DecorationPlacement::Border => {
-                decoration_band_border(geometry.outer_rect, geometry.body_rect, decoration)
-            }
-            DecorationPlacement::Inside => decoration_band_on_rect(content_rect, decoration),
-        };
+        let mut band_rect = decoration_band(geometry, decoration, &mut outside_offsets);
 
         if let Some(clip) = ctx.clip_rect {
             band_rect = band_rect.intersection(&clip);
@@ -218,8 +209,6 @@ fn render_frame_decorations(
         return;
     }
 
-    let content_rect = geometry.content_rect;
-
     let buf = f.buffer_mut();
     let clip = ctx
         .clip_rect
@@ -230,15 +219,7 @@ fn render_frame_decorations(
     let mut outside_offsets = crate::style::Padding::default();
 
     for decoration in &props.decorations {
-        let band_rect = match decoration.placement {
-            DecorationPlacement::Outside => {
-                decoration_band_outside(geometry.outer_rect, decoration, &mut outside_offsets)
-            }
-            DecorationPlacement::Border => {
-                decoration_band_border(geometry.outer_rect, geometry.body_rect, decoration)
-            }
-            DecorationPlacement::Inside => decoration_band_on_rect(content_rect, decoration),
-        };
+        let band_rect = decoration_band(geometry, decoration, &mut outside_offsets);
 
         if band_rect.w == 0 || band_rect.h == 0 {
             continue;
@@ -368,6 +349,21 @@ pub(crate) fn resolve_edge_decoration_style(
     style
 }
 
+/// All renderers use the same cell allocation, including stacked outside bands.
+pub(crate) fn decoration_band(
+    geometry: &FrameGeometry,
+    decoration: &EdgeDecoration,
+    offsets: &mut crate::style::Padding,
+) -> Rect {
+    match decoration.placement {
+        DecorationPlacement::Outside => {
+            decoration_band_outside(geometry.outer_rect, decoration, offsets)
+        }
+        DecorationPlacement::Border => decoration_band_on_rect(geometry.outer_rect, decoration),
+        DecorationPlacement::Inside => decoration_band_on_rect(geometry.content_rect, decoration),
+    }
+}
+
 fn decoration_band_outside(
     rect: Rect,
     decoration: &EdgeDecoration,
@@ -460,42 +456,6 @@ fn decoration_band_on_rect(rect: Rect, decoration: &EdgeDecoration) -> Rect {
             y: rect.y,
             w: thickness.min(rect.w),
             h: rect.h,
-        },
-    }
-}
-
-fn decoration_band_border(frame_rect: Rect, _body_rect: Rect, decoration: &EdgeDecoration) -> Rect {
-    let thickness = decoration.thickness.max(1);
-    match decoration.edge {
-        Edge::Top => Rect {
-            x: frame_rect.x,
-            y: frame_rect.y,
-            w: frame_rect.w,
-            h: thickness.min(frame_rect.h),
-        },
-        Edge::Bottom => Rect {
-            x: frame_rect.x,
-            y: frame_rect
-                .y
-                .saturating_add(frame_rect.h as i16)
-                .saturating_sub(thickness.min(frame_rect.h) as i16),
-            w: frame_rect.w,
-            h: thickness.min(frame_rect.h),
-        },
-        Edge::Left => Rect {
-            x: frame_rect.x,
-            y: frame_rect.y,
-            w: thickness.min(frame_rect.w),
-            h: frame_rect.h,
-        },
-        Edge::Right => Rect {
-            x: frame_rect
-                .x
-                .saturating_add(frame_rect.w as i16)
-                .saturating_sub(thickness.min(frame_rect.w) as i16),
-            y: frame_rect.y,
-            w: thickness.min(frame_rect.w),
-            h: frame_rect.h,
         },
     }
 }

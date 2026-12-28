@@ -109,6 +109,27 @@ fn capture() -> PaneFrame {
         false,
         CELL,
     );
+    let labels = [
+        NativePrimitive::Contour {
+            rect: area.inset(0., 2.),
+            clip: area,
+        },
+        NativePrimitive::Label {
+            rect: area,
+            clip: area,
+            offset_x: 2.,
+            background: Color::Reset,
+            footer: false,
+            overlay: true,
+        },
+        NativePrimitive::Accent {
+            rect: NativeRect::new(28., 0., 4., 16.),
+            clip: area,
+            fill: Color::Red,
+            radius: 2.,
+        },
+    ];
+    overlay.primitives = &labels;
     overlay.id = SurfaceId::new(1);
     overlay.opacity = 0.75;
     overlay.origin = PixelPoint { x: 3, y: -1 };
@@ -196,6 +217,24 @@ fn desktop_panes_reconstruct_independent_layers_images_and_caret() {
     assert!(base.cells.cell(1, 0).unwrap().is_continuation());
     assert_eq!(overlay.origin, PixelPoint { x: 106, y: 98 });
     assert_eq!(overlay.opacity, 0.75);
+    let [
+        NativePrimitive::Contour { rect: body, .. },
+        NativePrimitive::Label {
+            offset_x,
+            clip: label_clip,
+            ..
+        },
+        NativePrimitive::Accent {
+            rect: thumb,
+            radius,
+            ..
+        },
+    ] = overlay.primitives
+    else {
+        panic!("missing overlay chrome")
+    };
+    assert_eq!((body.y, *offset_x, label_clip.width), (4., 4., 64.));
+    assert_eq!((thumb.x, thumb.width, *radius), (56., 8., 4.));
     assert_eq!(overlay.clip, clip);
     assert_eq!(overlay.shadow_clip, Some(clip));
     assert_eq!(overlay.shadow.unwrap().blur, 8.);
@@ -237,6 +276,49 @@ fn desktop_panes_reconstruct_independent_layers_images_and_caret() {
     );
     let source = base.images.source(image.source).unwrap();
     assert_eq!(source.pixels().unwrap().data(), &[1, 2, 3, 255]);
+}
+
+#[test]
+fn fractional_pane_zoom_preserves_shared_stroke_boundaries() {
+    let mut child = capture();
+    let band = |x, width| NativePrimitive::Box {
+        rect: NativeRect::new(0., 8., 32., 16.),
+        clip: NativeRect::new(x, 8., width, 16.),
+        fill: Color::Reset,
+        stroke: Some((Color::Red, 2.)),
+        radius: 6.,
+        replace: None,
+    };
+    child.layers[0].primitives = vec![band(0., 5.), band(5., 1.), band(6., 26.)];
+    let cell = PixelSize {
+        width: 12,
+        height: 21,
+    };
+    let pane = child.prepare(cell, &[]);
+    let surfaces = pane.surfaces(
+        PixelPoint { x: 0, y: 0 },
+        PixelRect {
+            x: 0,
+            y: 0,
+            width: 48,
+            height: 42,
+        },
+        cell,
+        1,
+    );
+    let clips: Vec<_> = surfaces[0]
+        .primitives
+        .iter()
+        .filter_map(|op| match op {
+            NativePrimitive::Box { clip, .. } => {
+                // Both labeled edges intersect a half-covered row.
+                assert_eq!((clip.y, clip.y + clip.height), (10.5, 31.5));
+                Some((clip.x.floor(), (clip.x + clip.width).ceil()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clips, [(0., 8.), (8., 9.), (9., 48.)]);
 }
 
 #[test]

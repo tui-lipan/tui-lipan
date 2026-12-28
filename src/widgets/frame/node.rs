@@ -71,6 +71,8 @@ pub struct FrameNode {
     pub border_gradient: Option<crate::ColorGradient>,
     /// Join borders with neighboring frames when edges touch.
     pub join_frame: bool,
+    /// Visually separate a preceding heading from the top stroke.
+    pub detached_heading: bool,
     /// Base style (border + background).
     pub style: Style,
     /// Optional width override.
@@ -378,6 +380,7 @@ impl Default for FrameNode {
             border_merge_mode: BorderMergeMode::Exact,
             border_gradient: None,
             join_frame: false,
+            detached_heading: false,
             style: Style::default(),
             width: Length::Flex(1),
             height: Length::Flex(1),

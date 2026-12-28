@@ -22,13 +22,34 @@ a list of `NativePrimitive` operations for controls and shaped text alongside
 its complete cell grid. Standalone hosts need no pane connection or serializer.
 Leave the setting off (the default) for a grid-only host.
 
-Draw the operations in order above the cells and below foreground images.
 Coordinates are physical pixels relative to the surface. Apply its origin,
-clip and opacity. Suppress only the fallback glyphs in the `replace` area of
-operations you draw. Keep the cell backgrounds and map shaped text hits back
-to the original cells. A changed or removed list gives that surface
-`Damage::Full`, even when the cells are identical. Acknowledge the frame
-as usual so skipped updates can be retried.
+clip and opacity. Interpret the operations together with the original cells.
+
+- Before painting, use `Contour` for the outer panel background, rounded
+  clip and shadow. Its bounds can be smaller than the surface allocation.
+- Suppress fallback glyphs in the `replace` area of each operation you draw.
+  A `Mask` clears the original cell backgrounds and clears glyphs only when
+  `glyphs` is true. Keep all other cell backgrounds.
+- Draw boxes and text in order above the cells and below foreground images.
+  For `Label`, lift the glyphs from the source `rect` once, apply `offset_x`,
+  then clip to the label gap. A noninteractive title can move one cell away
+  from a corner. Interactive labels and toast actions keep their hit regions.
+  Map shaped text hits back to the original cells.
+- Let labels and `Accent` marks extend past the contour within their
+  own clip and the enclosing surface clip. An integrated thumb straddles the
+  stroke. An overlay title or footer can use the panel background as a glyph
+  outline where the backdrop would obscure it.
+
+Use the supplied radii for [frames and overlays](styling.md#overlay-chrome-native-hosts-only).
+A host should keep inline cell backgrounds square when drawing a label or
+accent over them. Only a frame flush with a separate modal, popover or toast surface defines
+its outer contour. The surface reports a zero corner radius for a sharp
+border, including when a focused frame switches to a sharp style.
+Each labeled edge moves in half a row to cross the label.
+Padding and content stay in place. Inset frames keep their own borders.
+The complete grid remains available for terminal output and grid-only hosts.
+A changed or removed list gives the surface `Damage::Full`, even when cells
+are identical. Acknowledge the frame as usual so skipped updates can be retried.
 
 [Native application panes](#native-application-panes) use the same drawing
 path. An embedded app supplies its own operations independently of the

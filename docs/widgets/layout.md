@@ -368,6 +368,7 @@ over clickable labels.
 | `border_merge_mode` | `BorderMergeMode` | `Replace` \| `Exact` \| `Fuzzy` (default `Exact`) |
 | `border_gradient` | `Option<ColorGradient>` | Horizontal RGB gradient for border glyphs in `BorderMergeMode::Replace`. Labels and merged borders retain their solid style. |
 | `join_frame` | `bool` | Draw junction caps when adjacent to another bordered Frame |
+| `detached_heading` | `bool` | Leave a visual gap below a preceding heading on native hosts (default `false`) |
 | `active_tab` | `usize` | Active border tab index |
 | `tab_titles` | `IntoIterator<Item = impl Into<RichText>>` | Border-embedded tab titles |
 | `on_tab_change` | `Callback<TabsEvent>` | Border tab click |
@@ -407,6 +408,25 @@ one that stays put, so the strip keeps its screen position even as the body abov
 height. Top tabs on a bottom-anchored panel shift every time the content resizes. A `compact`
 frame has only one line and draws its tabs there whatever the edge says.
 
+**Native frames** keep the same layout, label actions and scrollbar targets as
+their terminal cells. Plain, thick and double borders keep square corners,
+including the background and shadow of a matching overlay. For curved edges
+use `BorderStyle::Rounded` and give overlays a nonzero chrome radius.
+Hosts can draw the outline around a pane or dialog and
+interrupt it for embedded header and footer labels. Each edge moves inward
+only when it carries a label. A padded, single-row heading marked with
+`Element::semantic_role(SemanticRole::Heading)` immediately above an unlabeled
+frame can share its rounded outline when the two siblings are flush and equally
+wide. Set `.detached_heading(true)` on the frame to give the bar its own
+corners and a small gap above the border. The bottom edge also leaves room for
+the next bar in a stack. Both gaps fit inside existing border rows, so terminal
+cells, content height and pointer targets stay put.
+
+A full-width `title_content` header keeps its own end caps between the frame
+corners. Half-block caps on a header decoration keep their half-cell width.
+Merged seams, gradients and clipped frames keep their cell paint when a
+native stroke would cover detail.
+
 **Clipping**: Children are automatically clipped to the Frame's inner content area (inside borders and padding).
 
 **Horizontal caps**: `Frame::border_edges(BorderEdges::HorizontalCaps)` draws the top and bottom border rows with corner caps, but does not reserve left/right columns for content. Use it for lighter panel chrome when full vertical borders feel too heavy.
@@ -418,6 +438,21 @@ the content edge after padding or `Outside` to reserve a band around the frame.
 Fixed frame dimensions include the outside band, leaving less room for content.
 
 With `border: false`, `DecorationPlacement::Border` still draws on the frame body edge; the layout engine reserves those cells so children (and full-width list selection) do not paint over the decoration band.
+
+Native hosts draw thin and heavy lines at the same weights as plain and thick
+borders. `AutoBlock` draws a heavy line on vertical edges and a block on
+horizontal edges, matching the terminal glyphs.
+
+A standard one-cell `Border` accent runs the full length of
+a square edge. On a rounded border it follows the curve, narrowing to the
+adjacent line's thickness by the end of the corner cell. The accent keeps
+its own color through the bend. `Inside` and `Outside` accents stay in their
+allocated bands. A borderless inline frame
+stays square in all three placements. A borderless overlay follows its
+[overlay chrome](../styling.md#overlay-chrome-native-hosts-only).
+On a borderless panel, an outside bottom `HalfBlock` extends the
+background half a row. A separate side accent with a `CapBottom` ends at
+the same height. Custom glyphs and bands occupied by content retain their cell paint.
 
 Integrated scrollbars (`ScrollbarVariant::Integrated`) treat those bands like a drawn border: a **right** or **left** `Border` decoration is the vertical track; **bottom** or **top** is the horizontal track (e.g. `TextArea` with an integrated horizontal scrollbar inside a borderless framed panel).
 

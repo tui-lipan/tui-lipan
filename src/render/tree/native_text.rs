@@ -21,7 +21,7 @@ use unicode_width::UnicodeWidthStr;
 pub(super) fn collect(
     tree: &NodeTree,
     frame: &PresentationFrame<'_>,
-    output: &mut [Vec<NativePrimitive>],
+    output: &mut [super::NativeDrawing],
 ) {
     let cw = frame.cell_size.width as f32;
     let ch = frame.cell_size.height as f32;
@@ -44,7 +44,7 @@ pub(super) fn collect(
             cw,
             ch,
             clip,
-            output: &mut output[index],
+            output: &mut output[index].primitives,
             document: None,
         };
         match &node.kind {
