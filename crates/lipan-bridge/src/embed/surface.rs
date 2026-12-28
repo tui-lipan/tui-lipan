@@ -36,7 +36,7 @@ impl RemoteSurfaceState {
         let mut widgets = WidgetState::default();
         widgets.sync(&view.root);
         Self {
-            next_seq: 1,
+            next_seq: view.ack.saturating_add(1),
             pending: HashMap::new(),
             widgets,
         }
@@ -44,6 +44,7 @@ impl RemoteSurfaceState {
 
     fn apply_view(&mut self, view: &SurfaceView) {
         let ack = view.ack;
+        self.next_seq = self.next_seq.max(ack.saturating_add(1));
         self.pending.retain(|_, edit| edit.seq > ack);
 
         if !self.pending.is_empty() {
@@ -123,6 +124,7 @@ impl Component for RemoteSurface {
         ctx: &mut Context<Self>,
     ) -> Update {
         if old_props.surface != ctx.props.surface {
+            ctx.state.next_seq = ctx.props.view.ack.saturating_add(1);
             ctx.state.pending.clear();
             ctx.state.widgets = WidgetState::default();
             ctx.state.widgets.sync(&ctx.props.view.root);
@@ -792,5 +794,58 @@ mod tests {
             "expected Below directly under wrapped text, got bounds {:?} in:\n{rendered}",
             below.clipped_bounds
         );
+    }
+
+    #[test]
+    fn remount_at_nonzero_ack_preserves_typing_against_stale_views() {
+        let input_node = |val: &str| {
+            json!({
+                "kind": "stack", "horizontal": false, "gap": 0, "padding": 0, "border": false,
+                "children": [
+                    {
+                        "kind": "input", "id": "q", "label": "Query", "value": val,
+                        "placeholder": "", "submit": false, "masked": false, "disabled": false
+                    }
+                ]
+            })
+        };
+        let emitted = Rc::new(RefCell::new(Vec::new()));
+        let next_view = Rc::new(RefCell::new(None));
+        let host = SingleHost {
+            initial: make_view(50, input_node("")),
+            emitted: emitted.clone(),
+            next_view: next_view.clone(),
+        };
+        let mut session =
+            AutomationSession::new(host, AutomationOptions::default().viewport(40, 8)).unwrap();
+
+        session
+            .execute(AutomationStep::focus(Selector::id(
+                AutomationId::try_new("main/q").unwrap(),
+            )))
+            .unwrap();
+        session.execute(AutomationStep::type_text("hi")).unwrap();
+
+        assert_eq!(emitted.borrow().len(), 2);
+        assert_eq!(emitted.borrow()[0].seq, 51);
+        assert_eq!(emitted.borrow()[1].seq, 52);
+
+        // Stale view with ack=50 must not overwrite what the user typed after remount.
+        *next_view.borrow_mut() = Some(make_view(50, input_node("")));
+        session
+            .execute(AutomationStep::click(Selector::id(
+                AutomationId::try_new("host/push").unwrap(),
+            )))
+            .unwrap();
+        assert!(frame_text(&session).contains("hi"));
+
+        // Once ack catches up, the extension's value wins.
+        *next_view.borrow_mut() = Some(make_view(52, input_node("HI")));
+        session
+            .execute(AutomationStep::click(Selector::id(
+                AutomationId::try_new("host/push").unwrap(),
+            )))
+            .unwrap();
+        assert!(frame_text(&session).contains("HI"));
     }
 }
