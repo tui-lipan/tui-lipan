@@ -2037,6 +2037,83 @@ mod tests {
         }
     }
 
+    #[cfg(all(unix, feature = "native-pane"))]
+    #[test]
+    fn native_pane_repaints_an_idle_tty_on_attach_and_after_handoff() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use crate::app::runner::native_pane::NativePane;
+        use crate::host::PaneFrame;
+
+        let mut runner = make_runner();
+        runner.core.init();
+        let mut terminal = crate::backend::create_test_terminal(40, 10).unwrap();
+        runner.render(&mut terminal).unwrap();
+        runner.frame_rendered = false;
+        let cells = terminal.previous().as_slice().to_vec();
+
+        const LIMIT: Duration = Duration::from_secs(3);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = dir.path().join("pane");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (send, peers) = mpsc::channel();
+        let desktop = std::thread::spawn(move || {
+            for attempt in 0..3 {
+                let (mut peer, _) = listener.accept().unwrap();
+                peer.set_read_timeout(Some(LIMIT)).unwrap();
+                if attempt < 2 {
+                    peer.write_all(b"LIPN\x02\0\0\0\x08\0\x10\0").unwrap();
+                }
+                send.send(peer).unwrap();
+            }
+        });
+        let (wake, wakes) = mpsc::channel();
+        let mut pane = NativePane::start(path, || true, move || wake.send(()).is_ok()).unwrap();
+        for _ in 0..2 {
+            let mut peer = peers.recv_timeout(LIMIT).unwrap();
+            wakes.recv_timeout(LIMIT).unwrap();
+            pane.publish(&runner);
+            assert_eq!(PaneFrame::read_from(&peer).unwrap().size(), (40, 10));
+            assert_eq!(terminal.previous().as_slice(), cells.as_slice());
+            #[cfg(feature = "terminal")]
+            {
+                use crate::host::{HostEvent, HostScroll, PaneInput, ScrollDelta};
+                let event = HostEvent::Scroll(HostScroll::new(
+                    ScrollDelta::Pixels { x: 0., y: -3.5 },
+                    3,
+                    1,
+                ));
+                PaneInput::from_event(event.clone())
+                    .unwrap()
+                    .write_to(&peer)
+                    .unwrap();
+                wakes.recv_timeout(LIMIT).unwrap();
+                let mut dirty = crate::app::interaction_state::DirtyTracker::default();
+                pane.sync_profile(&mut runner, &mut dirty);
+                assert_eq!(pane.control.next_input(), Some(event));
+                assert_eq!(runner.max_surfaces, PaneFrame::MAX_LAYERS);
+            }
+            pane.control.pause(true);
+            assert_eq!(peer.read(&mut [0]).unwrap(), 0, "shell regains the pane");
+            wakes.recv_timeout(LIMIT).unwrap();
+            pane.control.pause(false);
+        }
+        // The last desktop never sends its hello. App exit must still free its connection
+        // immediately, so the shell can launch another application in this pane.
+        let mut stalled = peers.recv_timeout(LIMIT).unwrap();
+        stalled
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        drop(pane);
+        assert_eq!(stalled.read(&mut [0]).unwrap(), 0);
+        desktop.join().unwrap();
+    }
+
     /// The native frame shows where a handler's focus request moved focus, not where it was.
     #[test]
     fn focus_request_restyles_the_native_frame() {

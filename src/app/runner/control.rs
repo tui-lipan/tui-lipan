@@ -256,7 +256,7 @@ pub(crate) fn spawn(
 
 /// Refuse a directory that another user owns or can enter.
 #[cfg(unix)]
-fn require_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+pub(super) fn require_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::metadata(dir)?;
     // SAFETY: geteuid has no preconditions.

@@ -4226,6 +4226,7 @@
     {"name": "caret_color", "description": "Set the hardware caret color through OSC 12.", "parameters": [{"name": "color", "type": "Color"}], "default": "None"},
     {"name": "color_lines", "description": "Set precomputed colored lines (must match `content` line lengths).", "parameters": [{"name": "color_lines", "type": "Arc<[Vec<Span>]>"}, {"name": "cache_key", "type": "u64"}]},
     {"name": "screen", "description": "Read a live `TerminalScreen` instead of being handed a snapshot.", "parameters": [{"name": "screen", "type": "impl Into<TerminalScreenHandle>"}], "default": "None"},
+    {"name": "pane_frame", "description": "Present a local application's native surfaces over its matching terminal viewport.", "features": ["native-pane"], "parameters": [{"name": "frame", "type": "impl Into<PaneFrameHandle>"}]},
     {"name": "decorations", "description": "Overlay decorations on the live screen's snapshot (search hits, hint labels).", "parameters": [{"name": "decorations", "type": "impl Into<Arc<[TerminalDecoration]>>"}]},
     {"name": "snapshot", "description": "Apply a full terminal render snapshot.", "parameters": [{"name": "snapshot", "type": "TerminalRenderSnapshot"}]},
     {"name": "key_modes", "description": "Set the child's input-affecting DEC modes directly.", "parameters": [{"name": "key_modes", "type": "TerminalKeyModes"}], "default": "TerminalKeyModes::default()"},
@@ -4294,7 +4295,7 @@
     {"name": "terminal_images", "path": "examples/terminal_images.rs", "features": ["terminal-images"]},
     {"name": "terminal_patch_layers", "path": "examples/terminal_patch_layers.rs", "features": ["terminal-images"]}
    ],
-   "types": ["CaretShape", "Color", "Span", "TerminalScreenHandle", "TerminalDecoration", "TerminalRenderSnapshot", "TerminalKeyModes", "TerminalPasteShortcutBehavior", "Style", "StyleSlot", "BorderStyle", "Padding", "ScrollbarConfig", "ScrollbarVariant", "TerminalSelection", "TerminalContextMenuPolicy", "Key", "KeyMods", "TerminalPathFilter", "HintScanner", "TerminalLinkPattern", "Length", "Callback", "ScrollEvent", "TerminalSelectionEvent", "TerminalViewport", "MouseEvent", "ForwardedMouseEvent", "TerminalLinkEvent", "KeyHandler", "KeyEvent", "TerminalPasteEvent", "TerminalInputEvent"]
+   "types": ["CaretShape", "Color", "Span", "TerminalScreenHandle", "PaneFrameHandle", "TerminalDecoration", "TerminalRenderSnapshot", "TerminalKeyModes", "TerminalPasteShortcutBehavior", "Style", "StyleSlot", "BorderStyle", "Padding", "ScrollbarConfig", "ScrollbarVariant", "TerminalSelection", "TerminalContextMenuPolicy", "Key", "KeyMods", "TerminalPathFilter", "HintScanner", "TerminalLinkPattern", "Length", "Callback", "ScrollEvent", "TerminalSelectionEvent", "TerminalViewport", "MouseEvent", "ForwardedMouseEvent", "TerminalLinkEvent", "KeyHandler", "KeyEvent", "TerminalPasteEvent", "TerminalInputEvent"]
   },
   "TerminalPty": {
    "source": "src/widgets/terminal/pty.rs",
@@ -8384,6 +8385,16 @@
     {"name": "viewport_h", "type": "u16", "description": "Viewport height in cells."},
     {"name": "max_x", "type": "i32", "description": "Maximum horizontal offset when clamped."},
     {"name": "max_y", "type": "i32", "description": "Maximum vertical offset when clamped."}
+   ]
+  },
+  "PaneFrameHandle": {
+   "import": "tui_lipan::host::PaneFrameHandle",
+   "kind": "struct",
+   "source": "src/host/pane.rs",
+   "description": "Shared UI-thread snapshot for a terminal showing a local app.",
+   "features": ["native-pane", "terminal"],
+   "constructors": [
+    {"name": "new", "signature": "pub fn new(frame: Arc<PaneFrame>) -> Self", "description": "Start showing the first complete frame received from an app."}
    ]
   },
   "PasteOrigin": {

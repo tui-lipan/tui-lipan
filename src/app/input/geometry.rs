@@ -61,7 +61,7 @@ pub(crate) fn slider_track_geometry(slider: &SliderNode, rect: Rect) -> Option<S
 /// Compute the progress bar value from a mouse x-coordinate.
 ///
 /// Returns `None` if the progress bar has zero width after padding.
-pub(crate) fn progress_value_at_x(progress: &ProgressNode, rect: Rect, x: u16) -> Option<f64> {
+pub(crate) fn progress_value_at_x(progress: &ProgressNode, rect: Rect, x: f64) -> Option<f64> {
     let inner = rect.inset(progress.padding);
     if inner.w == 0 {
         return None;
@@ -116,17 +116,10 @@ pub(crate) fn progress_value_at_x(progress: &ProgressNode, rect: Rect, x: u16) -
         track_offset += label_reserved as i32;
     }
 
-    let rel_x = (x as i32)
-        .saturating_sub(inner.x as i32)
-        .saturating_sub(track_offset);
-
-    let mut p_value: f64 = if bar_w <= 1 {
-        if rel_x > 0 { 1.0 } else { 0.0 }
-    } else if rel_x >= bar_w as i32 {
-        1.0
-    } else {
-        (rel_x as f64 / bar_w as f64).clamp(0.0, 1.0)
-    };
+    // Progress fills the entire bar, from the left edge of its first cell
+    // to the right edge of its last cell (including a single-cell bar).
+    let rel_x = x - f64::from(inner.x) - f64::from(track_offset);
+    let mut p_value = (rel_x / bar_w as f64).clamp(0.0, 1.0);
 
     if progress.inverted {
         p_value = 1.0 - p_value;

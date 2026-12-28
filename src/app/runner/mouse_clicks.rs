@@ -119,15 +119,18 @@ impl<C: Component> AppRunner<C> {
 
     /// Handle left-click on a ProgressBar.
     pub(crate) fn handle_progress_click(&mut self, change: ProgressChange) -> bool {
-        // Start drag tracking
+        let x = f64::from(change.x) + self.pointer_cell_fraction().unwrap_or_default();
+        let Some((progress, on_change)) =
+            crate::app::input::drag::handle_progress_drag(&self.core.tree, x, change.node_id)
+        else {
+            return false;
+        };
         if change.draggable {
             self.drag.active =
                 ActiveDrag::Progress(crate::app::input::drag::ProgressDrag { id: change.node_id });
         }
-        if let Some(cb) = change.on_change {
-            cb.emit(crate::widgets::ProgressEvent {
-                progress: change.progress,
-            });
+        if let Some(cb) = on_change {
+            cb.emit(crate::widgets::ProgressEvent { progress });
             return true;
         }
         false

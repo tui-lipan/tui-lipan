@@ -1448,6 +1448,7 @@ Source: `src/widgets/terminal/mod.rs` (`Terminal`).
 
 | Field | Default initializer |
 |---|---|
+| `pane_frame` | `None` |
 | `scale` | `1.0` |
 | `content` | `Arc::from("")` |
 | `cursor_row` | `0` |

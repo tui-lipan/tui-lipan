@@ -140,6 +140,12 @@ screen or report a stale exit. See [shutdown](#shutdown) for platform limits.
 
 The low-level terminal viewport widget. Use when you need custom PTY handling, multiple terminals, or specialized input routing.
 
+With `native-pane`, a desktop multiplexer can display an application's original surfaces in the
+terminal's content rectangle. Pass a `host::PaneFrameHandle` to `Terminal::pane_frame` together
+with the live screen. Use `PaneFrameHandle::on_input` to forward pointer, scroll and IME events.
+The terminal still handles shortcuts, paste, selection and fallback. See
+[native application panes](../hosting.md#native-application-panes) for the connection and lifetime.
+
 For a preview, set the smaller bounds in the layout and use `Terminal::new().screen(handle).scale(0.5)`.
 A preview takes no focus or program input and emits no resize events. Put a `MouseRegion` around
 it to handle clicks. Cell views show rows around the cursor. With `terminal-images` and

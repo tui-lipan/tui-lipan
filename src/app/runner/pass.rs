@@ -223,6 +223,21 @@ impl<C: Component> AppRunner<C> {
         pass: &mut Pass,
     ) -> Result<()> {
         let dirty = &mut pass.dirty;
+        #[cfg(all(feature = "terminal", feature = "native-pane"))]
+        match &event {
+            HostEvent::Preedit(_)
+                if self
+                    .presentation
+                    .send_composition(self.focus.focused, &event) =>
+            {
+                if self.preedit.take().is_some() {
+                    dirty.mark_paint();
+                }
+                return Ok(());
+            }
+            HostEvent::Focus(false) => self.presentation.cancel_composition(),
+            _ => {}
+        }
         match event {
             HostEvent::Focus(true) => {
                 self.set_window_focused(true, dirty);

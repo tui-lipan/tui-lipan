@@ -177,6 +177,8 @@ pub(crate) fn reconcile_terminal(
     node.rect = rect;
     node.children.clear();
     node.kind.set_terminal(TerminalNode {
+        #[cfg(feature = "native-pane")]
+        pane_frame: terminal.pane_frame.clone(),
         scale: terminal.scale,
         text,
         lines,

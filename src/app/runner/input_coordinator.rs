@@ -105,6 +105,8 @@ impl UnixInputCoordinator {
                 wake: Arc::new(writer),
             },
             paused: AtomicBool::new(false),
+            #[cfg(feature = "native-pane")]
+            pane: Default::default(),
             ui_thread: std::thread::current().id(),
         });
         let handoff_control: Arc<dyn InputHandoffControl + Send + Sync> = control.clone();
@@ -124,6 +126,13 @@ impl UnixInputCoordinator {
         &self.events
     }
 
+    #[cfg(feature = "native-pane")]
+    pub(super) fn attach_pane(&self) -> Option<super::native_pane::NativePane> {
+        let pane = super::native_pane::NativePane::attach(self.sender())?;
+        self.control.pane.set(pane.control.clone()).ok()?;
+        Some(pane)
+    }
+
     pub(super) fn sender(&self) -> EventSender {
         self.control.sender.clone()
     }
@@ -137,6 +146,11 @@ impl UnixInputCoordinator {
         if matches!(queued, Some(RunnerEvent::Host(_))) {
             return Ok(queued);
         }
+        // Drain the active connection with the ordinary pointer coalescer
+        // and keyboard update passes. Still poll the PTY for each report.
+        #[cfg(feature = "native-pane")]
+        let queued =
+            queued.or_else(|| self.control.pane.get()?.next_input().map(RunnerEvent::Host));
         let mut reader = self.control.reader();
         if reader.stopped || self.control.is_paused() {
             // A hung-up descriptor stays readable. Only application wakes and
@@ -208,6 +222,8 @@ struct InputControl {
     reader: Mutex<Reader>,
     sender: EventSender,
     paused: AtomicBool,
+    #[cfg(feature = "native-pane")]
+    pane: std::sync::OnceLock<super::native_pane::PaneControl>,
     ui_thread: std::thread::ThreadId,
 }
 
@@ -220,6 +236,10 @@ impl InputControl {
 impl InputHandoffControl for InputControl {
     fn pause(&self) -> io::Result<()> {
         self.paused.store(true, Ordering::SeqCst);
+        #[cfg(feature = "native-pane")]
+        if let Some(pane) = self.pane.get() {
+            pane.pause(true);
+        }
         // Handoff normally runs between reads on the UI thread. A panic
         // elsewhere must wake and join any read in flight before restoring
         // the terminal. A panic inside the reader must never wait on itself.
@@ -242,6 +262,10 @@ impl InputHandoffControl for InputControl {
             reader.input.ask_cell_size(&mut QueryWriter::default());
             reader.input.sync_pixel_mouse(&mut QueryWriter::default());
             self.paused.store(false, Ordering::SeqCst);
+            #[cfg(feature = "native-pane")]
+            if let Some(pane) = self.pane.get() {
+                pane.pause(false);
+            }
             let _ = self
                 .sender
                 .events

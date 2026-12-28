@@ -631,6 +631,7 @@ enum StackScenario {
     SpotlightBackdropModal,
     SpotlightOverModal,
     TintBackdropModal,
+    FullTintBackdropModal,
     FullDimBackdropModal,
     CustomBackdropEffectModal,
     TranslucentAlphaModal,
@@ -749,6 +750,17 @@ impl Component for ScenarioApp {
                                 .transform_bg(ColorTransform::tint(Color::Rgb(16, 28, 64), 0.4)),
                         )
                         .child(Text::new("Modal over tint backdrop")),
+                );
+            }
+            StackScenario::FullTintBackdropModal => {
+                root = root.child(
+                    Modal::new()
+                        .border(false)
+                        .chrome(crate::style::OverlayChrome::soft())
+                        .width(Length::Px(30))
+                        .frame_style(Style::new().bg(Color::Rgb(24, 28, 38)))
+                        .backdrop_style(Style::new().tint_by(Color::Rgb(0, 0, 0), 0.6))
+                        .child(Text::new("Commands")),
                 );
             }
             StackScenario::FullDimBackdropModal => {
@@ -881,6 +893,7 @@ fn merge_first_and_surface_limits_flatten_to_single_surface() {
         (StackScenario::SpotlightBackdropModal, 16, 2),
         (StackScenario::SpotlightOverModal, 16, 2),
         (StackScenario::TintBackdropModal, 16, 2),
+        (StackScenario::FullTintBackdropModal, 16, 2),
         (StackScenario::FullDimBackdropModal, 16, 2),
         (StackScenario::CustomBackdropEffectModal, 16, 1),
         (StackScenario::TranslucentAlphaModal, 16, 2),
@@ -911,6 +924,10 @@ fn merge_first_and_surface_limits_flatten_to_single_surface() {
             assert!(modal.corner_radius > 0.0);
             assert!(modal.shadow.is_some());
             assert!(modal.backdrop.is_none(), "the base already carries the dim");
+        }
+        if matches!(scenario, StackScenario::FullTintBackdropModal) {
+            let modal = &frame.surfaces[1];
+            assert!(modal.corner_radius > 0.0 && modal.shadow.is_some());
         }
         if matches!(scenario, StackScenario::TransparentRootModal) {
             let modal = &frame.surfaces[1];
@@ -4274,4 +4291,143 @@ fn promoted_pane_integrated_scrollbar_renders_on_frame_border() {
             "{kind:?}: promoted pane surface with integrated scrollbar must match single-surface render"
         );
     }
+}
+
+#[cfg(all(feature = "native-pane", feature = "terminal"))]
+#[test]
+fn connected_terminal_keeps_the_child_palette_inside_the_pty_and_restores_its_cells() {
+    use crate::host::PaneFrame;
+    use crate::widgets::Terminal;
+
+    struct Parent {
+        snapshot: crate::host::PaneFrameHandle,
+        open: Arc<PaneFrame>,
+    }
+    impl Component for Parent {
+        type Message = char;
+        type Properties = ();
+        type State = char;
+
+        fn create_state(&self, _: &()) -> char {
+            'c'
+        }
+        fn update(&mut self, msg: char, ctx: &mut Context<Self>) -> Update {
+            if msg == 'o' {
+                self.snapshot.set(self.open.clone());
+                return Update::paint();
+            }
+            ctx.state = msg;
+            Update::render()
+        }
+        fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+            if let KeyCode::Char(c) = key.code {
+                ctx.link().send(c);
+                return KeyUpdate::handled(Update::render());
+            }
+            KeyUpdate::unhandled(Update::none())
+        }
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let tty = Terminal::new()
+                .content("PTY")
+                .focusable(false)
+                .scrollbar(false)
+                .h_scrollbar(false)
+                .border(true);
+            let tty = match ctx.state {
+                'd' => tty,
+                _ => tty.pane_frame(self.snapshot.clone()),
+            };
+            let alert = if ctx.state == 'a' {
+                EffectScope::new()
+                    .cells_only()
+                    .tint_by(Color::Rgb(0, 255, 0), 0.1)
+            } else {
+                EffectScope::new()
+            };
+            // Rozi keeps this extra border layer mounted after opening a pane.
+            let border = Frame::new()
+                .border(ctx.state == 'b')
+                .style(Style::new().fg(Color::White))
+                .child(Text::new(""));
+            ZStack::new()
+                .passthrough(true)
+                .child(alert.child(tty))
+                .child(Animated::new(border))
+                .into()
+        }
+    }
+
+    let mut child = make_host(PaletteApp, 80, 24, 16);
+    let mut snapshot = || {
+        assert_eq!(child.advance().unwrap(), Wait::Now);
+        let frame = child.frame().unwrap().unwrap();
+        let data = Arc::new(PaneFrame::capture(&frame).unwrap());
+        let generation = frame.generation;
+        child.presented(generation, PresentOutcome::Presented);
+        child.dispatch(key_event(KeyCode::Char('p')));
+        data
+    };
+    let closed = snapshot();
+    let open = snapshot();
+    let parent = || Parent {
+        snapshot: crate::host::PaneFrameHandle::new(closed.clone()),
+        open: open.clone(),
+    };
+    let mut desktop = make_host(parent(), 82, 26, 16);
+    assert_eq!(desktop.advance().unwrap(), Wait::Now);
+    let frame = desktop.frame().unwrap().unwrap();
+    assert_eq!(frame.surfaces.len(), 2);
+    let app = &frame.surfaces[1];
+    let id = app.id;
+    assert_eq!((app.origin.x, app.origin.y), (10, 20));
+    assert_eq!((app.clip.width, app.clip.height), (800, 480));
+    let generation = frame.generation;
+    desktop.presented(generation, PresentOutcome::Presented);
+
+    // Updating only the nested app still needs a presentation, even with an unchanged PTY.
+    desktop.dispatch(key_event(KeyCode::Char('o')));
+    assert_eq!(desktop.advance().unwrap(), Wait::Now);
+    let frame = desktop.frame().unwrap().unwrap();
+    assert_eq!(frame.surfaces.len(), 3);
+    assert_eq!(frame.surfaces[1].id, id);
+    let modal = &frame.surfaces[2];
+    assert!(modal.clip.x >= 10 && modal.clip.y >= 20);
+    assert_ne!(modal.id, id);
+    let generation = frame.generation;
+    desktop.presented(generation, PresentOutcome::Presented);
+
+    // A redraw of the host alone must not trigger re-uploading another app's content.
+    desktop.request_redraw();
+    assert_eq!(desktop.advance().unwrap(), Wait::Now);
+    let frame = desktop.frame().unwrap().unwrap();
+    assert_eq!(frame.surfaces[1].damage, Damage::Rows(&[]));
+    assert!(!frame.surfaces[1].images_changed);
+    let generation = frame.generation;
+    desktop.presented(generation, PresentOutcome::Lost);
+    let frame = desktop.frame().unwrap().unwrap();
+    assert_eq!(frame.surfaces[1].damage, Damage::Full);
+    let generation = frame.generation;
+    desktop.presented(generation, PresentOutcome::Presented);
+
+    // A job finishing in a pane must not switch a visible dialog back
+    // to the terminal or cut off the app's input channel.
+    desktop.dispatch(key_event(KeyCode::Char('a')));
+    assert_eq!(desktop.advance().unwrap(), Wait::Now);
+    let frame = desktop.frame().unwrap().unwrap();
+    assert_eq!(frame.surfaces.len(), 3);
+    assert_eq!(frame.surfaces[1].id, id);
+    assert_eq!(frame.surfaces[1].damage, Damage::Full);
+    let generation = frame.generation;
+    desktop.presented(generation, PresentOutcome::Presented);
+
+    desktop.dispatch(key_event(KeyCode::Char('b')));
+    let bordered = drive_to_rest(&mut desktop);
+    assert_eq!(bordered.cells[83].symbol, "P");
+
+    desktop.dispatch(key_event(KeyCode::Char('d')));
+    let fallback = drive_to_rest(&mut desktop);
+    assert_eq!(fallback.cells[83].symbol, "P");
+    assert_eq!(drive_to_rest(&mut make_host(parent(), 82, 26, 1)), fallback);
+    let resized = drive_to_rest(&mut make_host(parent(), 72, 26, 16));
+    assert_eq!(resized.cells[73].symbol, "P");
 }

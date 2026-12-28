@@ -629,6 +629,27 @@ impl<C: Component> AppRunner<C> {
         if self.pick_mouse(mouse) {
             return false;
         }
+        #[cfg(all(feature = "terminal", feature = "native-pane"))]
+        {
+            if self.presentation.grab_pointer(
+                mouse,
+                self.mouse.sub_cell.get(),
+                self.mouse.pointer_outside.get(),
+            ) {
+                // Capture skips shared dispatch. Preserve host release semantics
+                // without forwarding the event to the underlying terminal again.
+                self.mouse
+                    .last_mouse
+                    .set(Some(self.to_content_coords(mouse.x, mouse.y)));
+                self.mouse.last_pointer_mods = mouse.mods;
+                if matches!(mouse.kind, MouseKind::Up(_)) {
+                    self.reset_command_chord();
+                    self.revalidate_terminal_link_hover();
+                }
+                return true;
+            }
+            self.presentation.leave_other_panes(mouse.x, mouse.y);
+        }
         let trace = self.trace_input(AppInput::Mouse(mouse));
         let handled = self.route_mouse(mouse);
         self.finish_target_trace(trace, handled);
@@ -1047,6 +1068,8 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn apply_pointer_leave(&mut self, dirty: &mut super::DirtyTracker) {
+        #[cfg(all(feature = "terminal", feature = "native-pane"))]
+        self.presentation.leave_other_panes(u16::MAX, u16::MAX);
         self.forget_scroll(dirty);
         self.discrete_scroll_left.clear();
         // Its release may never be reported.
@@ -1244,6 +1267,10 @@ pub(crate) fn terminal_mouse_cell_size(
 pub(crate) struct TerminalMouseForward {
     pub(crate) hit: crate::core::node::NodeId,
     pub(crate) event: ForwardedMouseEvent,
+    #[cfg(feature = "native-pane")]
+    pub(crate) native: Option<crate::host::PaneFrameHandle>,
+    #[cfg(feature = "native-pane")]
+    sub_cell: Option<(u16, u16)>,
     pub(crate) callback: crate::widgets::internal::TerminalMouseCallback,
     /// Clicks, drags, and scrolls focus the terminal they act on; plain motion must not, or
     /// hovering an any-event pane would steal focus.
@@ -1253,6 +1280,38 @@ pub(crate) struct TerminalMouseForward {
 #[cfg(feature = "terminal")]
 impl TerminalMouseForward {
     pub(crate) fn emit(mut self, ticks: u16) {
+        #[cfg(feature = "native-pane")]
+        if let Some(route) = &self.native {
+            use crate::host::{HostEvent, HostPointer, HostPointerKind, HostScroll, ScrollDelta};
+            let (col, row) = self.event.cell;
+            let kind = match self.event.kind {
+                MouseKind::Down(b) => Some(HostPointerKind::Down(b)),
+                MouseKind::Up(b) => Some(HostPointerKind::Up(b)),
+                MouseKind::Drag(b) => Some(HostPointerKind::Drag(b)),
+                MouseKind::Moved => Some(HostPointerKind::Moved),
+                MouseKind::ScrollUp | MouseKind::ScrollDown => None,
+            };
+            let report = if let Some(kind) = kind {
+                let mut pointer = HostPointer::new(kind, col, row);
+                pointer.modifiers = self.event.mods;
+                pointer.sub_cell = self.sub_cell;
+                HostEvent::Pointer(pointer)
+            } else {
+                let dy = f64::from(ticks.max(1));
+                let y = if self.event.kind == MouseKind::ScrollUp {
+                    dy
+                } else {
+                    -dy
+                };
+                let mut scroll = HostScroll::new(ScrollDelta::Notches { x: 0., y }, col, row);
+                scroll.modifiers = self.event.mods;
+                scroll.sub_cell = self.sub_cell;
+                HostEvent::Scroll(scroll)
+            };
+            if route.send(report) {
+                return;
+            }
+        }
         self.event.repeat_count = ticks.max(1);
         if self.event.repeat_count > 1 {
             self.event.bytes = self
@@ -1367,6 +1426,10 @@ pub(crate) fn terminal_mouse_forward_plan_at(
     };
     let event = crate::widgets::encode_mouse_event(mouse, mouse_mode, geometry).ok()?;
     Some(TerminalMouseForward {
+        #[cfg(feature = "native-pane")]
+        native: term.pane_frame.clone(),
+        #[cfg(feature = "native-pane")]
+        sub_cell,
         hit,
         event,
         callback,

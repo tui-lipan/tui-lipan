@@ -22,11 +22,10 @@ across terminals, web, embedded hosts and headless tests.
 
 These ideas are open for discussion and carry no commitment.
 
-- **Native app panes in Rozi Desktop.** Embed a [`HostedApp`](docs/hosting.md#driving-an-app)
-  alongside terminal panes with GPU-rendered images, animations and smooth scrolling.
-  Prototype focus and resizing in one process, then explore a reusable protocol
-  so apps launched from a shell can use the pane directly and fall back to
-  terminal rendering when the host lacks support.
+- **[Native application panes](docs/hosting.md#native-application-panes).**
+  Try desktop controls, shaped text and trackpad input in an ordinary Rozi
+  Desktop shell. Explore paragraph reflow and a shared accessibility tree
+  for embedded apps while preserving terminal fallback.
 
 ## Contribute
 

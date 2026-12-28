@@ -364,6 +364,22 @@ impl<C: Component> HostedApp<C> {
         self.runner
             .draw_pass(&mut self.screen, &pass, &mut self.turn)?;
         self.tell_host();
+        #[cfg(all(feature = "native-pane", feature = "terminal"))]
+        if let Some(cell) = self.runner.core.ctx.env().host_cell.get() {
+            let env = self.runner.core.ctx.env();
+            let _registry = crate::animation::registry::set_render_registry(
+                std::rc::Rc::clone(&env.animations),
+                env.clock.elapsed(),
+                crate::animation::registry::PaintExtent::Partial,
+            );
+            self.runner.presentation.sync_panes(
+                &self.runner.core.tree,
+                self.runner.focus.focused,
+                cell,
+                self.runner.max_surfaces,
+                self.runner.focused_preedit().is_some(),
+            );
+        }
         Ok(self.runner.presentation_frame())
     }
 

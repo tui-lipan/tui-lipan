@@ -135,6 +135,22 @@ impl Screen for HostScreen {
     }
 }
 
+fn paint_host_trail(
+    base: &mut Buffer,
+    overlays: &mut Vec<PaintedOverlay>,
+    trail: Option<&CursorTrailFrame>,
+    host: Option<HostTerminalColors>,
+    cell: PixelSize,
+    max_surfaces: usize,
+) {
+    let Some(trail) = trail else { return };
+    if overlays.is_empty() || overlays.len() + 1 >= max_surfaces {
+        trail.paint(base, host);
+    } else if let Some(surface) = paint_cursor_trail_surface(base, overlays, trail, host, cell) {
+        overlays.push(surface);
+    }
+}
+
 impl<C: Component> AppRunner<C> {
     fn draw_tree_to_host(&mut self, screen: &mut HostScreen) -> Result<Duration> {
         self.animation.paint_damage.clear();
@@ -182,21 +198,14 @@ impl<C: Component> AppRunner<C> {
                         .map(crate::render::common::caret_settles_at)
                 });
                 trail.advance_frame(screen_caret);
-                if let Some(trail_frame) = trail.painted.as_ref() {
-                    if painted.overlays.is_empty()
-                        || painted.overlays.len() + 1 >= screen.max_surfaces
-                    {
-                        trail_frame.paint(frame.buffer_mut(), trail.host);
-                    } else if let Some(trail_surface) = paint_cursor_trail_surface(
-                        frame.buffer_mut(),
-                        &painted.overlays,
-                        trail_frame,
-                        trail.host,
-                        screen.cell,
-                    ) {
-                        painted.overlays.push(trail_surface);
-                    }
-                }
+                paint_host_trail(
+                    frame.buffer_mut(),
+                    &mut painted.overlays,
+                    trail.painted.as_ref(),
+                    trail.host,
+                    screen.cell,
+                    screen.max_surfaces,
+                );
                 presentation.exchange_host_frame(frame.buffer_mut());
                 presentation.set_overlays(painted.overlays);
                 overlay_cursor = painted.overlay_cursor;
@@ -240,6 +249,83 @@ impl<C: Component> AppRunner<C> {
         {
             Ok(Duration::ZERO)
         }
+    }
+
+    /// Repaint the reconciled terminal tree as host surfaces. The terminal owns the draw
+    /// lifecycle, including cursor motion and presentation tokens. This pass only observes it.
+    #[cfg(all(unix, feature = "native-pane"))]
+    pub(in crate::app::runner) fn capture_native_pane(
+        &self,
+        screen: &mut HostScreen,
+        presentation: &mut crate::app::presentation::Presentation,
+    ) -> std::io::Result<Option<crate::host::PaneFrame>> {
+        let Some(retained) = self.presentation.frame.as_ref() else {
+            return Ok(None);
+        };
+        let area = retained.area();
+        screen.resized(HostSize::new(area.width, area.height));
+        #[cfg(feature = "terminal")]
+        let _tokens = crate::widgets::presentation::PresentationScope::suspend();
+        let _animations = crate::animation::registry::set_render_registry(
+            std::rc::Rc::clone(&self.core.ctx.env().animations),
+            self.core.ctx.env().clock.elapsed(),
+            crate::animation::registry::PaintExtent::Partial,
+        );
+        let mut frame = crate::render::Frame::fresh(&mut screen.scratch);
+        let mut cursor = self.presentation.cursor();
+        self.with_render_context(&StdCell::new(None), |ctx| {
+            let ctx = crate::render::RenderContext {
+                images: screen.images.clone(),
+                paint_glyph_caches: ctx.paint_glyph_caches.clone(),
+                ..*ctx
+            };
+            crate::render::common::forget_caret_slide();
+            let mut painted = render_host_surfaces(
+                &mut frame,
+                &ctx,
+                screen.max_surfaces,
+                screen.cell,
+                self.active_pixel_scroll(),
+            );
+            paint_host_trail(
+                frame.buffer_mut(),
+                &mut painted.overlays,
+                self.cursor_trail.painted(),
+                self.cursor_trail_host_colors(),
+                screen.cell,
+                screen.max_surfaces,
+            );
+            presentation.exchange_host_frame(frame.buffer_mut());
+            presentation.set_overlays(painted.overlays);
+            if let Some((key, local, _)) = painted.overlay_cursor
+                && let Some(surface) = presentation.overlay_surface_id(key)
+                && let Some(caret) = &mut cursor
+            {
+                caret.surface = surface;
+                caret.column = local.x;
+                caret.row = local.y;
+            }
+        });
+        presentation.take_images(&screen.images);
+        presentation.set_cursor(cursor);
+        presentation.mark_native_paint();
+        let background = self
+            .resolved_screen_background()
+            .and_then(|style| style.bg)
+            .map(crate::render::common::from_cell_color);
+        let Some(mut frame) = presentation.frame(screen.cell, background) else {
+            return Ok(None);
+        };
+        let generation = frame.generation;
+        let display =
+            crate::render::tree::native_display_list(&self.core.tree, self.focus.focused, &frame);
+        for (surface, operations) in frame.surfaces.iter_mut().zip(&display) {
+            surface.primitives = operations;
+        }
+        let captured =
+            crate::host::PaneFrame::capture(&frame).ok_or(std::io::ErrorKind::InvalidData)?;
+        presentation.presented(generation, crate::host::PresentOutcome::Presented);
+        Ok(Some(captured))
     }
 
     fn draw_rows_to_host(&mut self, screen: &mut HostScreen, plan: &RowDamagePlan) -> Result<()> {

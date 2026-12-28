@@ -91,6 +91,8 @@ mod late_paste;
 mod mcp;
 mod messages;
 mod mouse_clicks;
+#[cfg(all(unix, feature = "native-pane"))]
+mod native_pane;
 mod off_screen;
 mod overlay;
 mod pass;

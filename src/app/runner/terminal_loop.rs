@@ -573,6 +573,11 @@ impl<C: Component> AppRunner<C> {
                     }
                 }) as Rc<dyn Fn()>
             });
+            #[cfg(all(unix, feature = "native-pane"))]
+            let mut native_pane = platform_input
+                .fullscreen
+                .as_ref()
+                .and_then(|input| input.attach_pane());
             let mut input = InputQueue::new(PlatformEvents {
                 input: &platform_input,
                 inline: self.surface.is_inline(),
@@ -730,6 +735,10 @@ impl<C: Component> AppRunner<C> {
                     event = input.wait(Duration::ZERO)?;
                 }
                 let handled_input = matches!(event, Some(RunnerEvent::Host(_)));
+                #[cfg(all(unix, feature = "native-pane"))]
+                if let Some(pane) = &native_pane {
+                    pane.sync_profile(&mut self, &mut pass.dirty);
+                }
                 match event {
                     #[cfg(unix)]
                     Some(RunnerEvent::HostTerminalColorRefreshRequested) => {
@@ -845,7 +854,13 @@ impl<C: Component> AppRunner<C> {
                     continue;
                 }
                 self.draw_pass(&mut terminal, &pass, &mut turn)?;
+                #[cfg(all(unix, feature = "native-pane"))]
+                if let Some(pane) = &mut native_pane {
+                    pane.publish(&self);
+                }
             }
+            #[cfg(all(unix, feature = "native-pane"))]
+            drop(native_pane);
 
             if let Some(f) = &self.exit_view_fn {
                 exit_element = Some((f)(&self.core.component, &self.core.ctx));

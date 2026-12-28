@@ -31,6 +31,8 @@ use super::selection::{
 /// Runtime node for terminal rendering.
 #[derive(Clone)]
 pub(crate) struct TerminalNode {
+    #[cfg(feature = "native-pane")]
+    pub pane_frame: Option<crate::host::PaneFrameHandle>,
     pub scale: f32,
     pub text: Arc<str>,
     pub lines: Arc<[Vec<Span>]>,

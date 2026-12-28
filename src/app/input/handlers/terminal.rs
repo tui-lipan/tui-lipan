@@ -614,6 +614,12 @@ pub(crate) fn handle_text(tree: &mut NodeTree, id: NodeId, text: &str) -> bool {
     let NodeKind::Terminal(node) = &tree.node(id).kind else {
         return false;
     };
+    #[cfg(feature = "native-pane")]
+    if let Some(route) = &node.pane_frame
+        && route.send(crate::host::HostEvent::Text(text.to_owned()))
+    {
+        return false;
+    }
     let Some(on_input) = node.on_input.clone() else {
         return false;
     };
