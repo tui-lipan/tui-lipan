@@ -100,7 +100,10 @@ impl KeyStep {
 
     pub(super) fn canonical(&self) -> String {
         // Parsing "Meta" selects Super, so keep the distinct Meta key unambiguous.
-        self.keycap(self.mods.label_with_meta_name("MetaKey"))
+        self.keycap(
+            self.mods
+                .label_with(crate::core::key::ModifierNames::Standard, "MetaKey"),
+        )
     }
 
     fn keycap(&self, mut out: String) -> String {

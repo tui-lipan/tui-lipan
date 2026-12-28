@@ -141,6 +141,8 @@ impl KeyBinding {
     /// - A named key always writes its modifiers out (`Tab`, `Shift+Tab`, `Ctrl+Shift+Left`).
     ///
     /// Chord steps are separated by spaces (`Ctrl+X b`). Matching and identity are unaffected.
+    /// [`set_modifier_names`](crate::set_modifier_names) can show Alt and Super as `Option` and
+    /// `Cmd`.
     pub fn label(&self) -> String {
         self.steps
             .iter()

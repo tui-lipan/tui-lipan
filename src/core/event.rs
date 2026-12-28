@@ -229,5 +229,5 @@ pub struct UnhandledScrollEvent {
 
 pub use super::key::{
     KeyCode, KeyEvent, KeyEventKind, KeyLocks, KeyMods, KeyText, MediaKey, ModifierKey,
-    ModifierSide, ModifierSides, PhysicalKey,
+    ModifierNames, ModifierSide, ModifierSides, PhysicalKey, set_modifier_names,
 };
