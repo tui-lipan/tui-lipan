@@ -17,7 +17,7 @@ use super::*;
 #[allow(clippy::type_complexity)]
 pub(crate) fn handle_slider_drag(
     tree: &NodeTree,
-    x: u16,
+    x: f64,
     y: u16,
     id: NodeId,
     require_track_y: bool,
@@ -38,15 +38,12 @@ pub(crate) fn handle_slider_drag(
                 return None;
             }
 
-            let rel_x = (x as i32).saturating_sub(track.track_x as i32);
+            let rel_x = x - f64::from(track.track_x);
             let track_len = track.track_w.saturating_sub(1);
-
             let fraction = if track_len == 0 {
                 0.0
-            } else if rel_x >= track.track_w as i32 {
-                1.0
             } else {
-                (rel_x as f64 / track_len as f64).clamp(0.0, 1.0)
+                (rel_x / f64::from(track_len)).clamp(0.0, 1.0)
             };
 
             let raw_value = slider.min + fraction * (slider.max - slider.min);
@@ -62,7 +59,7 @@ pub(crate) fn handle_slider_drag(
 /// Handle progress bar drag at the given x position.
 pub(crate) fn handle_progress_drag(
     tree: &NodeTree,
-    x: u16,
+    x: f64,
     id: NodeId,
 ) -> Option<(f64, Option<Callback<ProgressEvent>>)> {
     if !tree.is_valid(id) {

@@ -1,0 +1,231 @@
+//! Reverse half of the local pane connection. Only pointer reports, scroll
+//! gestures and input-method composition cross this channel. The PTY keeps
+//! keyboard shortcuts, terminal focus, paste and session ownership.
+use std::io::{self, Write};
+
+use serde::{Deserialize, Serialize};
+
+use super::{HostEvent, HostPointerKind, ScrollDelta};
+#[cfg(unix)]
+use super::{HostPointer, HostScroll, Preedit};
+use crate::core::event::{KeyMods, MouseButton};
+
+const MAX_TEXT: usize = 4096;
+const MAX_MESSAGE: usize = 16 * 1024;
+
+/// One desktop event accepted by a connected native pane.
+///
+/// A multiplexer queues these on the connection that supplied the displayed
+/// frame. A worker sends them in order using [`write_to`](Self::write_to).
+pub struct PaneInput(Packet);
+
+#[cfg(feature = "terminal")]
+#[derive(Default)]
+pub(super) struct Route {
+    pub(super) visible: std::cell::Cell<bool>,
+    pub(super) hovering: std::cell::Cell<bool>,
+    pub(super) composing: std::cell::Cell<bool>,
+    pub(super) grab: std::cell::Cell<Option<MouseButton>>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Packet {
+    Pointer(Location, Action, bool),
+    Scroll(Location, bool, f64, f64),
+    Leave,
+    Preedit(String, Option<(usize, usize)>),
+    Commit(String),
+}
+
+#[derive(Serialize, Deserialize)]
+enum Action {
+    Down(u8),
+    Up(u8),
+    Drag(u8),
+    Move,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Location {
+    col: u16,
+    row: u16,
+    sub: Option<(u16, u16)>,
+    mods: [bool; 6],
+}
+
+impl Location {
+    #[cfg(feature = "terminal")]
+    fn new(col: u16, row: u16, sub: Option<(u16, u16)>, mods: KeyMods) -> Self {
+        Self {
+            col,
+            row,
+            sub,
+            mods: [
+                mods.ctrl,
+                mods.alt,
+                mods.shift,
+                mods.super_key,
+                mods.hyper,
+                mods.meta,
+            ],
+        }
+    }
+
+    fn modifiers(&self) -> KeyMods {
+        let [ctrl, alt, shift, super_key, hyper, meta] = self.mods;
+        KeyMods {
+            ctrl,
+            alt,
+            shift,
+            super_key,
+            hyper,
+            meta,
+        }
+    }
+}
+
+fn valid_text(text: &str) -> bool {
+    text.len() <= MAX_TEXT && !text.chars().any(char::is_control)
+}
+
+fn valid_scroll(x: f64, y: f64) -> bool {
+    x.abs() <= 65535.0 && y.abs() <= 65535.0
+}
+
+fn valid_composition(text: &str, cursor: Option<(usize, usize)>) -> bool {
+    valid_text(text)
+        && cursor.is_none_or(|(a, b)| text.is_char_boundary(a) && text.is_char_boundary(b))
+}
+
+impl PaneInput {
+    #[cfg(feature = "terminal")]
+    pub(crate) fn from_event(event: HostEvent) -> Option<Self> {
+        fn button(b: MouseButton) -> u8 {
+            match b {
+                MouseButton::Left => 0,
+                MouseButton::Right => 1,
+                MouseButton::Middle => 2,
+            }
+        }
+        let packet = match event {
+            HostEvent::Pointer(p) => {
+                let action = match p.kind {
+                    HostPointerKind::Down(b) => Action::Down(button(b)),
+                    HostPointerKind::Up(b) => Action::Up(button(b)),
+                    HostPointerKind::Drag(b) => Action::Drag(button(b)),
+                    HostPointerKind::Moved => Action::Move,
+                    _ => return None,
+                };
+                Packet::Pointer(
+                    Location::new(p.column, p.row, p.sub_cell, p.modifiers),
+                    action,
+                    p.outside,
+                )
+            }
+            HostEvent::PointerLeft => Packet::Leave,
+            HostEvent::Scroll(s) => {
+                let (pixels, x, y) = match s.delta {
+                    ScrollDelta::Pixels { x, y } => (true, x, y),
+                    ScrollDelta::Notches { x, y } => (false, x, y),
+                };
+                if !valid_scroll(x, y) {
+                    return None;
+                }
+                Packet::Scroll(
+                    Location::new(s.column, s.row, s.sub_cell, s.modifiers),
+                    pixels,
+                    x,
+                    y,
+                )
+            }
+            HostEvent::Preedit(p) if valid_composition(&p.text, p.cursor) => {
+                Packet::Preedit(p.text, p.cursor)
+            }
+            HostEvent::Text(t) if valid_text(&t) => Packet::Commit(t),
+            _ => return None,
+        };
+        Some(Self(packet))
+    }
+
+    /// Pointer modifiers for button, motion and scroll reports. A host can
+    /// apply its focus-follows-mouse policy without inspecting wire bytes.
+    pub fn pointer_modifiers(&self) -> Option<KeyMods> {
+        match &self.0 {
+            Packet::Pointer(location, ..) | Packet::Scroll(location, ..) => {
+                Some(location.modifiers())
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether this report answers a pane's attention mark: a press, scroll
+    /// or committed text. Motion, release and composition alone do not.
+    pub fn is_activation(&self) -> bool {
+        matches!(
+            self.0,
+            Packet::Pointer(_, Action::Down(_), _) | Packet::Scroll(..) | Packet::Commit(_)
+        )
+    }
+
+    /// Write one length-prefixed message. Close the connection on any error.
+    pub fn write_to(&self, mut writer: impl Write) -> io::Result<()> {
+        let bytes = serde_json::to_vec(&self.0)?;
+        if bytes.len() > MAX_MESSAGE {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        writer.write_all(&(bytes.len() as u16).to_le_bytes())?;
+        writer.write_all(&bytes)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn read_from(mut reader: impl io::Read) -> io::Result<HostEvent> {
+        fn button(index: u8) -> io::Result<MouseButton> {
+            match index {
+                0 => Ok(MouseButton::Left),
+                1 => Ok(MouseButton::Right),
+                2 => Ok(MouseButton::Middle),
+                _ => Err(io::ErrorKind::InvalidData.into()),
+            }
+        }
+        let mut size = [0; 2];
+        reader.read_exact(&mut size)?;
+        let len = usize::from(u16::from_le_bytes(size));
+        if len > MAX_MESSAGE {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut bytes = vec![0; len];
+        reader.read_exact(&mut bytes)?;
+        Ok(match serde_json::from_slice(&bytes)? {
+            Packet::Pointer(l, action, outside) => {
+                let kind = match action {
+                    Action::Down(i) => HostPointerKind::Down(button(i)?),
+                    Action::Up(i) => HostPointerKind::Up(button(i)?),
+                    Action::Drag(i) => HostPointerKind::Drag(button(i)?),
+                    Action::Move => HostPointerKind::Moved,
+                };
+                let mut p = HostPointer::new(kind, l.col, l.row);
+                p.modifiers = l.modifiers();
+                p.sub_cell = l.sub;
+                p.outside = outside;
+                HostEvent::Pointer(p)
+            }
+            Packet::Scroll(l, pixels, x, y) if valid_scroll(x, y) => {
+                let delta = if pixels {
+                    ScrollDelta::Pixels { x, y }
+                } else {
+                    ScrollDelta::Notches { x, y }
+                };
+                let mut s = HostScroll::new(delta, l.col, l.row);
+                s.modifiers = l.modifiers();
+                s.sub_cell = l.sub;
+                HostEvent::Scroll(s)
+            }
+            Packet::Leave => HostEvent::PointerLeft,
+            Packet::Preedit(t, c) if valid_composition(&t, c) => {
+                HostEvent::Preedit(Preedit::new(t, c))
+            }
+            Packet::Commit(t) if valid_text(&t) => HostEvent::Text(t),
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        })
+    }
+}

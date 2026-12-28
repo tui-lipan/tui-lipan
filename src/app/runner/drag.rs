@@ -921,6 +921,14 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
+    /// The horizontal fraction inside the pointer's cell, if the host
+    /// reported both a pixel position and a cell size.
+    pub(super) fn pointer_cell_fraction(&self) -> Option<f64> {
+        let (offset, _) = self.mouse.sub_cell.get()?;
+        let width = self.core.ctx.env().host_cell.get()?.width;
+        (width > 0).then(|| (f64::from(offset) / f64::from(width)).min(1.0))
+    }
+
     pub(crate) fn handle_slider_drag(
         &mut self,
         x: u16,
@@ -928,6 +936,8 @@ impl<C: Component> AppRunner<C> {
         id: NodeId,
         require_track_y: bool,
     ) -> bool {
+        // The slider thumb moves between the centers of the end cells.
+        let x = f64::from(x) + self.pointer_cell_fraction().unwrap_or(0.5) - 0.5;
         if let Some((value, on_change, on_click)) =
             drag::handle_slider_drag(&self.core.tree, x, y, id, require_track_y)
         {
@@ -961,6 +971,7 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn handle_progress_drag(&mut self, x: u16, id: NodeId) -> bool {
+        let x = f64::from(x) + self.pointer_cell_fraction().unwrap_or_default();
         if let Some((progress, Some(cb))) = drag::handle_progress_drag(&self.core.tree, x, id) {
             // Only emit if progress actually changed
             let current_progress =

@@ -28,6 +28,9 @@ use crate::widgets::PresentedTerminal;
 #[cfg(feature = "image")]
 use super::host_images::{HostImages, ImageKeyRegistry};
 
+#[cfg(all(feature = "native-pane", feature = "terminal"))]
+mod panes;
+
 /// What changed, as a hull of columns for each row that did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum DamageLog {
@@ -460,6 +463,8 @@ impl Changes {
 /// The retained frame on its way to a host.
 #[derive(Default)]
 pub(crate) struct Presentation {
+    #[cfg(all(feature = "native-pane", feature = "terminal"))]
+    panes: panes::Panes,
     /// The latest paint of surface 0. `None` when nothing painted so far still holds.
     pub(crate) frame: Option<RetainedFrame>,
     /// Split overlay surfaces above surface 0, ordered back to front.
@@ -506,6 +511,12 @@ impl Presentation {
             let empty = Buffer::empty(scratch.area());
             self.frame = Some(RetainedFrame::new(std::mem::replace(scratch, empty)));
         }
+    }
+
+    /// A native control can move by less than a cell without causing grid damage.
+    #[cfg(all(feature = "native-pane", unix))]
+    pub(crate) fn mark_native_paint(&mut self) {
+        self.pending.structure = true;
     }
 
     /// Drop any active split overlay surfaces (used when a frame falls back to a single surface).
@@ -914,6 +925,12 @@ impl Presentation {
                 .copied()
                 .unwrap_or(false);
             surfaces.push(Surface {
+                #[cfg(feature = "native-pane")]
+                primitives: &[],
+                #[cfg(all(feature = "native-pane", unix))]
+                native_scroll: overlay.scroll_meta,
+                #[cfg(all(feature = "native-pane", unix))]
+                native_owner: Some(overlay.key),
                 id: overlay.id,
                 origin: overlay.origin,
                 clip: overlay.clip,
@@ -931,10 +948,13 @@ impl Presentation {
                 images_changed,
             });
         }
+        let cursor = self.cursor;
+        #[cfg(all(feature = "native-pane", feature = "terminal"))]
+        let cursor = self.panes.compose(&mut surfaces, cursor);
         Some(PresentationFrame {
             generation,
             surfaces,
-            cursor: self.cursor,
+            cursor,
             background,
             cell_size,
         })
@@ -950,6 +970,8 @@ impl Presentation {
             return None;
         }
         let mut changes = self.in_flight.take()?;
+        #[cfg(all(feature = "native-pane", feature = "terminal"))]
+        self.panes.presented(outcome);
         if outcome == PresentOutcome::Presented {
             return Some(Released {
                 #[cfg(feature = "terminal")]

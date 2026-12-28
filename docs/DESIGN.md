@@ -431,6 +431,19 @@ another app on that thread.
 | Identity counters and deferred callbacks | Runtime, terminal stream, file and text sentinel counters assign unique IDs. Deferred text metadata callbacks are looked up by their operation's token. |
 | Diagnostic counters | Mouse, terminal graphics, allocation and cache counters are deliberate aggregates at process or thread level. The runner does not use them to schedule a window. |
 
+### Local application panes
+
+The [optional local connection](hosting.md#native-application-panes) keeps a
+second presentation of the foreground app on its UI thread. The terminal
+paint remains authoritative for PTY output and presentation acknowledgments.
+A worker sends bounded snapshots and receives pointer, scrolling and input
+method events. The app maps visible widget state to clipped pixel primitives
+alongside the cells. The desktop can shape and measure the text, then map
+glyph positions back to the original cell targets. The desktop owns the
+surface identifiers, placement, clipping and damage for each connected pane.
+The shared handle lets a new app frame trigger paint without rebuilding
+the multiplexer layout. A disconnected pane needs no new output to show its PTY.
+
 ## Motion
 
 The [motion preference](components.md#motion-preference) belongs to one app. The tree

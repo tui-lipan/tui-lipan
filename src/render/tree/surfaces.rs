@@ -328,7 +328,7 @@ fn can_split_frame(
     true
 }
 
-fn overlay_key(overlay: &OverlayRoot) -> OverlaySurfaceKey {
+pub(super) fn overlay_key(overlay: &OverlayRoot) -> OverlaySurfaceKey {
     match overlay.overlay_id {
         Some(id) => OverlaySurfaceKey::Managed(id),
         None => OverlaySurfaceKey::Node(overlay.id),
@@ -420,7 +420,14 @@ fn compositable_backdrop(
         || style.reverse.is_some()
         || style.strikethrough.is_some()
         || style.underline_color.is_some()
-        || style.tint.is_some()
+    {
+        return None;
+    }
+    // tint_by records the same fixed tint both in the cell painter's hook and in
+    // both transforms. The host can apply that once, just as the cell painter does.
+    if let Some((color, amount)) = style.tint
+        && (channels != BackdropChannels::All
+            || bg_transform != ColorTransform::tint(color, amount))
     {
         return None;
     }
@@ -1114,6 +1121,25 @@ fn has_later_overlapping_node_skipping(
         let node = tree.node(id);
         if *after_target {
             let paints_cells = match &node.kind {
+                // A scale animation can leave its border frame mounted above the
+                // pane even when its border is turned off. An empty frame with only
+                // foreground color has no fill. Visit its children as usual.
+                NodeKind::Frame(frame)
+                    if !frame.border
+                        && frame.decorations.is_empty()
+                        && !frame.header.has_labels()
+                        && !frame.footer.has_labels()
+                        && frame.tab_titles.is_empty()
+                        && frame.style.bg.is_none()
+                        && frame.style_overrides.is_none()
+                        && !node.is_focusable()
+                        && node.children.iter().all(|&child| {
+                            let child = tree.node(child);
+                            matches!(child.kind, NodeKind::Text(_)) && !child.is_focusable()
+                        }) =>
+                {
+                    false
+                }
                 NodeKind::Canvas(canvas) => {
                     canvas_paints_cells(resolve_base_style(node.active_theme(), canvas.style))
                 }
@@ -1645,7 +1671,7 @@ fn pane_ancestor_clip_px(
 }
 
 /// The cells a clipping container keeps its children within, in layout coordinates.
-fn clip_bounds(node: &crate::core::node::Node) -> Option<Rect> {
+pub(super) fn clip_bounds(node: &crate::core::node::Node) -> Option<Rect> {
     match &node.kind {
         NodeKind::Canvas(_) | NodeKind::PanView(_) => Some(node.rect),
         NodeKind::Frame(frame) => Some(node.rect.inner(frame.border, frame.padding)),
@@ -1654,6 +1680,53 @@ fn clip_bounds(node: &crate::core::node::Node) -> Option<Rect> {
         }
         _ => None,
     }
+}
+
+/// A child presentation must occupy the same visible area as its PTY input target.
+/// Leave merged effects, moving panes and overlapping controls to the terminal painter.
+#[cfg(all(feature = "native-pane", feature = "terminal"))]
+pub(crate) fn native_pane_rect(
+    tree: &NodeTree,
+    id: NodeId,
+    viewport: Rect,
+) -> Option<(Rect, Rect, Vec<ColorTransform>)> {
+    let rect = crate::widgets::internal::terminal_mouse_content_rect(tree, id)?;
+    let rect = render_offset_for_node(tree, id).apply_to_rect(rect);
+    let clip = clip_pane_to_ancestors(tree, id, rect.intersection(&viewport));
+    if clip.w == 0 || clip.h == 0 || has_later_overlapping_node(tree, tree.root, id, clip) {
+        return None;
+    }
+    let mut transforms = Vec::new();
+    let mut parent = tree.node(id).parent;
+    while let Some(ancestor) = parent {
+        let node = tree.node(ancestor);
+        match &node.kind {
+            NodeKind::EffectScope(scope) => {
+                for effect in &scope.effects {
+                    let crate::style::VisualEffect::ColorTransform { fg, bg } = effect else {
+                        return None;
+                    };
+                    // A host can retain an idle dimming scope after a focus change.
+                    if [fg, bg].into_iter().flatten().all(|transform| {
+                        matches!(transform, ColorTransform::OpacityToward { factor, .. }
+                            if factor.resolved() == 1.0)
+                    }) {
+                        continue;
+                    }
+                    // Host attention pulses tint the text and controls, leaving
+                    // image pixels alone. Keep the app interactive throughout.
+                    if !scope.cells_only || fg != bg {
+                        return None;
+                    }
+                    transforms.push((*fg)?.resolved());
+                }
+            }
+            NodeKind::Animated(animated) if animated.motion_is_animating() => return None,
+            _ => {}
+        }
+        parent = node.parent;
+    }
+    Some((rect, clip, transforms))
 }
 
 fn clip_pane_to_ancestors(tree: &NodeTree, pane_id: NodeId, mut clip: Rect) -> Rect {

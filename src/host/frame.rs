@@ -34,6 +34,7 @@ pub struct PresentationFrame<'a> {
 /// scaled by the overlay's visibility progress while animating. Which colors it reaches is
 /// [`Surface::backdrop_channels`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub enum BackdropTransform {
     /// Scale each sRGB channel by `(1.0 - amount)` (`amount` in `0.0..=1.0`).
     Dim(f32),
@@ -49,6 +50,7 @@ pub enum BackdropTransform {
 /// Which colors of the surfaces below a [`BackdropTransform`] reaches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub enum BackdropChannels {
     /// Cell backgrounds, the window background and images; text and decorations keep their
     /// colors. Matches `Style::transform_bg`.
@@ -62,6 +64,7 @@ pub enum BackdropChannels {
 ///
 /// All linear dimensions are in physical pixels, scaled from the frame's `cell_size`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub struct SurfaceShadow {
     /// Horizontal offset in physical pixels (positive right).
     pub offset_x: f32,
@@ -88,6 +91,7 @@ pub struct SurfaceShadow {
 /// The surface is damaged in full when its glass changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub struct SurfaceGlass {
     /// The background that marks a cell as glass. [`Color::Reset`] for an overlay that sets no
     /// background of its own and takes the one below.
@@ -111,6 +115,13 @@ impl SurfaceGlass {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Surface<'a> {
+    /// Pixel operations above this surface's cells and below its foreground images.
+    #[cfg(feature = "native-pane")]
+    pub primitives: &'a [super::NativePrimitive],
+    #[cfg(all(feature = "native-pane", unix))]
+    pub(crate) native_scroll: Option<crate::app::presentation::ScrollSurfaceMeta>,
+    #[cfg(all(feature = "native-pane", unix))]
+    pub(crate) native_owner: Option<crate::app::presentation::OverlaySurfaceKey>,
     /// Stable while the surface lives, and never reused for another.
     pub id: SurfaceId,
     /// Where the surface's top-left cell goes. Aligned to cells unless the surface is moving.
@@ -158,6 +169,12 @@ impl<'a> Surface<'a> {
         cell: PixelSize,
     ) -> Self {
         Self {
+            #[cfg(feature = "native-pane")]
+            primitives: &[],
+            #[cfg(all(feature = "native-pane", unix))]
+            native_scroll: None,
+            #[cfg(all(feature = "native-pane", unix))]
+            native_owner: None,
             id: SurfaceId::FRAME,
             origin: PixelPoint::default(),
             clip: PixelRect {
@@ -197,6 +214,7 @@ impl SurfaceId {
 
 /// A position in physical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub struct PixelPoint {
     /// Pixels from the left.
     pub x: i32,
@@ -206,6 +224,7 @@ pub struct PixelPoint {
 
 /// A size in physical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub struct PixelSize {
     /// Width in pixels.
     pub width: u32,
@@ -215,6 +234,7 @@ pub struct PixelSize {
 
 /// A rectangle in physical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub struct PixelRect {
     /// Pixels from the left.
     pub x: i32,
@@ -308,6 +328,11 @@ impl std::fmt::Debug for CellGrid<'_> {
 impl<'a> CellGrid<'a> {
     pub(crate) fn new(cells: &'a Buffer) -> Self {
         Self { cells }
+    }
+
+    #[cfg(feature = "native-pane")]
+    pub(super) fn buffer(&self) -> &'a Buffer {
+        self.cells
     }
 
     /// Columns.

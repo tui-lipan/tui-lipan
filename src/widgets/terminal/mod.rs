@@ -152,6 +152,8 @@ use std::sync::Arc;
 impl Default for Terminal {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "native-pane")]
+            pane_frame: None,
             scale: 1.0,
             content: Arc::from(""),
             cursor_row: 0,
@@ -338,6 +340,18 @@ impl Terminal {
     /// [`Update::paint`]: crate::Update::paint
     pub fn screen(mut self, screen: impl Into<TerminalScreenHandle>) -> Self {
         self.screen = Some(screen.into());
+        self
+    }
+
+    /// Present a local application's native surfaces over its matching terminal viewport.
+    ///
+    /// Use [`crate::host::PaneFrameHandle::on_input`] for pointer, scrolling and IME events.
+    /// The live screen handles shortcuts, paste and fallback during selection, history,
+    /// resize or when the host cannot fit the application's surfaces.
+    /// Omit this on the next view when the application disconnects.
+    #[cfg(feature = "native-pane")]
+    pub fn pane_frame(mut self, frame: impl Into<crate::host::PaneFrameHandle>) -> Self {
+        self.pane_frame = Some(frame.into());
         self
     }
 

@@ -13,6 +13,57 @@ For a host that only needs to draw a cell grid or emit ANSI, see
 still receive the framework's borrowed presentation surfaces and acknowledge
 each generation. No application changes are required.
 
+## Native application panes
+
+A fullscreen Unix app built with the experimental `native-pane` feature can run
+from a normal shell in a compatible desktop multiplexer. The app still calls
+`App::new().mount(root).run()`. The shell, app process and input stay attached to
+the same PTY when a desktop connects or goes away. An ordinary terminal needs no
+configuration. Inline and headless runs do not connect.
+
+The app keeps one widget tree and one terminal layout. The desktop can draw
+rounded controls, fractional progress and slider positions, image pixels,
+scrolling layers and overlay shadows. It shapes labels and document prose
+within the original line bounds. Code, complex selections and unsupported
+controls keep their cell paint. [Overlay chrome](#frames) applies to the
+same widgets in a standalone desktop window.
+
+Shortcuts, focus and paste still travel through the terminal. The desktop can
+forward pointer positions within a cell, two-axis scrolling including trackpad
+momentum, and input method composition and commits over the local connection.
+The app processes these through its existing event loop. There is no remote
+widget tree or command execution protocol.
+
+### Embedding a local app
+
+1. Give each PTY incarnation its own absolute Unix socket path in
+   `TUI_LIPAN_PANE`. Use a private directory owned by the user. Restrict
+   connections to the local user and bind the peer to the correct PTY.
+   Do not forward this environment variable to a different machine.
+2. When displaying the pane, listen at that path. Send the eight bytes
+   `LIPN\x02\x00\x00\x00` and two little-endian `u16` values for cell
+   width and height in physical pixels, each from 1 to 512. Close and renegotiate
+   if the metrics change. Use matching framework versions at both ends.
+3. Read `host::PaneFrame::read_from` on a worker. Each frame is self-contained.
+   Keep the latest complete frame, wake the UI and discard obsolete snapshots.
+   The reader bounds the payload to 24 MiB, 16 layers, 262,144 cells, 16,384 drawing operations and
+   4,194,304 image pixels. Close the stream on a decoding failure.
+4. Enable both `terminal` and `native-pane` on the host. On the UI thread, create
+   a `host::PaneFrameHandle` with the first frame and pass a clone to
+   [`Terminal::pane_frame`](widgets/terminal.md#terminal-low-level) while the app
+   owns the alternate screen. Call `handle.set(frame)` and return `Update::paint()`
+   for later frames. Drop the handle from the view on EOF, handoff or pane exit.
+5. For direct input, install `PaneFrameHandle::on_input` before sharing the
+   handle. Queue each `host::PaneInput` on the same connection and return
+   whether it was accepted. Call `PaneInput::write_to` on a worker in order.
+   Leave the callback unset to use terminal input only.
+
+The host needs room in `HostProfile::max_surfaces` for every layer of the
+app and the host's own surfaces. A partial set could lose a dialog, so the
+terminal remains visible until the complete set fits. The same fallback covers
+mismatched dimensions, history, selection, text composition and overlapping
+host controls. The app can reconnect while idle.
+
 ## OpenSSH forced command
 
 [The SSH example](../examples/ssh_host.rs) runs one session counter per login.

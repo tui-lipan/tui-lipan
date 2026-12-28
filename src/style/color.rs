@@ -2,7 +2,7 @@ use core::fmt;
 
 /// Terminal colors with support for ANSI 16, 256, and true color.
 #[cfg_attr(
-    feature = "terminal-serde",
+    any(feature = "terminal-serde", feature = "native-pane"),
     derive(serde::Serialize, serde::Deserialize)
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -303,6 +303,7 @@ tui-lipan = { version = "*", features = ["image", "big-text"] }
 | `syntax-lipan` | No | [`LipanSyntax`](text-editing.md#syntax-highlighting) for `TextArea` and `DocumentView`. Add `markdown` for fenced code or `diff-view` for diffs |
 | `syntax-syntect` | No | Syntect grammars and themes for `TextArea`, `DocumentView`, and `DiffView`. WASM uses pure-Rust `fancy-regex` |
 | `syntax-extra` | No | Opt-in bat-curated syntax set with broad grammar coverage; adds about 0.6 MiB and includes `syntax-syntect` |
+| `native-pane` | No | Native presentation for applications inside compatible local desktop panes (includes `image`) |
 | `terminal` | No | Embedded PTY widgets powered by lipan-vt |
 | `terminal-images` | No | Kitty graphics in terminal panes: the program running in a pane can draw images, whatever the host terminal supports; includes `terminal` and `image` |
 | `terminal-serde` | No | Serde derives for terminal snapshot leaf style/mouse types used by external, versioned snapshot transports; includes `terminal` |

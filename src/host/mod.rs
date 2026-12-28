@@ -5,6 +5,22 @@ mod font;
 mod frame;
 mod gate;
 mod image;
+#[cfg(feature = "native-pane")]
+mod pane;
+#[cfg(feature = "native-pane")]
+pub use pane::PaneFrame;
+#[cfg(all(feature = "native-pane", feature = "terminal"))]
+pub use pane::PaneFrameHandle;
+#[cfg(all(feature = "native-pane", feature = "terminal"))]
+pub(crate) use pane::PreparedPane;
+#[cfg(all(feature = "native-pane", any(unix, feature = "terminal")))]
+mod pane_input;
+#[cfg(all(feature = "native-pane", any(unix, feature = "terminal")))]
+pub use pane_input::PaneInput;
+#[cfg(feature = "native-pane")]
+mod primitive;
+#[cfg(feature = "native-pane")]
+pub use primitive::{NativeAlign, NativeFont, NativePrimitive, NativeRect, NativeSpan};
 mod profile;
 mod reply;
 mod services;

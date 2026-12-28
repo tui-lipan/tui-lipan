@@ -337,6 +337,32 @@ impl<C: Component> AppRunner<C> {
         if self.pick_mouse(mouse) {
             return Ok(false);
         }
+        // Preserve both axes and every OS momentum sample before either host
+        // quantizes it. Honour the terminal's ordinary modifier/selection rules.
+        #[cfg(all(feature = "terminal", feature = "native-pane"))]
+        {
+            let (x, y) = self.to_content_coords(mouse.x, mouse.y);
+            if let Some(plan) = super::events::terminal_mouse_forward_plan(
+                &self.core.tree,
+                MouseEvent { x, y, ..mouse },
+                scroll.sub_cell,
+            ) && let Some(route) = &plan.native
+            {
+                let mut local = scroll;
+                (local.column, local.row) = plan.event.cell;
+                if route.send(crate::host::HostEvent::Scroll(local)) {
+                    self.forget_scroll(dirty);
+                    self.discrete_scroll_left.clear();
+                    self.mouse.last_mouse.set(Some((x, y)));
+                    self.mouse.last_pointer_mods = scroll.modifiers;
+                    if self.focus_for_node(plan.hit) {
+                        dirty.mark_layout();
+                    }
+                    self.sync_pointer_modifiers(dirty);
+                    return Ok(true);
+                }
+            }
+        }
         let mut raw_x = 0.0_f64;
         let mut raw_y = 0.0_f64;
         let (dx0, dy0) = self.scroll_delta_cells(scroll.delta);

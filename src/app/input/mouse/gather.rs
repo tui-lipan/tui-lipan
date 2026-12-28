@@ -497,23 +497,15 @@ pub(crate) fn gather_hit_actions(
     };
 
     let progress_change = match &node.kind {
-        NodeKind::ProgressBar(progress) => {
-            if progress.draggable || progress.on_change.is_some() {
-                if node.rect.contains(x_i16, y_i16) {
-                    crate::app::input::geometry::progress_value_at_x(progress, node.rect, x).map(
-                        |p_value| ProgressChange {
-                            on_change: progress.on_change.clone(),
-                            progress: p_value,
-                            node_id: node.id,
-                            draggable: progress.draggable,
-                        },
-                    )
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
+        NodeKind::ProgressBar(progress)
+            if (progress.draggable || progress.on_change.is_some())
+                && node.rect.contains(x_i16, y_i16) =>
+        {
+            Some(ProgressChange {
+                x,
+                node_id: node.id,
+                draggable: progress.draggable,
+            })
         }
         _ => None,
     };

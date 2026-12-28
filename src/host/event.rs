@@ -21,8 +21,8 @@ pub enum HostEvent {
     /// reports what was entered as this or as keys, not both.
     Text(String),
     /// An input method is composing `text`, which the focused text widget or terminal pane shows
-    /// at its caret until it is committed as [`HostEvent::Text`] or cleared with empty text. It
-    /// never reaches a pane's program.
+    /// at its caret until it is committed as [`HostEvent::Text`] or cleared with empty text.
+    /// A connected native pane can display its own composition. The PTY receives no preedit bytes.
     Preedit(Preedit),
     /// Text was pasted.
     Paste(String),

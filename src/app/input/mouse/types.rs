@@ -7,7 +7,7 @@ use crate::widgets::{
     CheckboxEvent, CheckboxState, DocumentClickEvent, DragReorderMode, DraggableTabActionEvent,
     DraggableTabCloseEvent, DraggableTabDragEndEvent, DraggableTabDragStartEvent,
     DraggableTabTransferEvent, FlowchartEdgeEvent, FlowchartNodeEvent, FlowchartSubgraphEvent,
-    InputEvent, ListEvent, ProgressEvent, TabsEvent, TextAreaSentinelClickEvent,
+    InputEvent, ListEvent, TabsEvent, TextAreaSentinelClickEvent,
 };
 #[cfg(feature = "diff-view")]
 use crate::widgets::{DiffContextSeparatorEvent, DiffLineClickEvent, DiffLineRangeEvent};
@@ -163,8 +163,7 @@ pub(crate) struct CheckboxToggle {
 }
 
 pub(crate) struct ProgressChange {
-    pub on_change: Option<Callback<ProgressEvent>>,
-    pub progress: f64,
+    pub x: u16,
     pub node_id: NodeId,
     pub draggable: bool,
 }

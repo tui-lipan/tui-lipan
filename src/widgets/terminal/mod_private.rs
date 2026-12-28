@@ -21,6 +21,8 @@ use super::selection::{TerminalSelection, TerminalSelectionEvent};
 /// Terminal-like widget backed by a read-only `TextArea`.
 #[derive(Clone)]
 pub struct Terminal {
+    #[cfg(feature = "native-pane")]
+    pub(crate) pane_frame: Option<crate::host::PaneFrameHandle>,
     pub(crate) scale: f32,
     pub(crate) content: Arc<str>,
     pub(crate) cursor_row: u16,

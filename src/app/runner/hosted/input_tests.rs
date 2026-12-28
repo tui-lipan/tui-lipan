@@ -632,3 +632,226 @@ fn discrete_fractional_scroll_multiplier_accumulates_remainders_without_double_s
     settle(&mut overridden);
     assert_eq!(log.take(), ["ov 4"]);
 }
+
+#[cfg(all(feature = "native-pane", feature = "terminal"))]
+fn pane_host(view: View) -> HostedApp<Shown> {
+    let mut profile = HostProfile::new(20, 4, CELL);
+    profile.max_surfaces = 4;
+    HostedApp::new(
+        App::new().focus_policy(crate::FocusPolicy::Auto),
+        Shown {
+            view,
+            log: Log::default(),
+        },
+        (),
+        profile,
+        (),
+    )
+    .unwrap()
+}
+
+#[cfg(all(feature = "native-pane", feature = "terminal"))]
+fn child_frame() -> std::sync::Arc<crate::host::PaneFrame> {
+    let mut child = pane_host(Rc::new(|_, _| Text::new("app").into()));
+    assert_eq!(child.advance().unwrap(), Wait::Now);
+    std::sync::Arc::new(crate::host::PaneFrame::capture(&child.frame().unwrap().unwrap()).unwrap())
+}
+
+#[cfg(all(feature = "native-pane", feature = "terminal"))]
+#[test]
+fn connected_terminal_defers_to_the_local_ime_then_restores_the_app() {
+    use crate::widgets::{TerminalInputEvent, TerminalScreen};
+
+    let native = child_frame();
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 100)));
+    screen.borrow_mut().process_bytes(b"$ ");
+    let mut parent = pane_host(Rc::new(move |_, log| {
+        Terminal::new()
+            .screen(crate::widgets::TerminalScreenHandle::new(screen.clone()))
+            .scrollbar(false)
+            .h_scrollbar(false)
+            .pane_frame(native.clone())
+            .on_input(log_to(log, |input: TerminalInputEvent| {
+                String::from_utf8_lossy(&input.bytes).into_owned()
+            }))
+            .into()
+    }));
+    assert_eq!(parent.advance().unwrap(), Wait::Now);
+    let frame = parent.frame().unwrap().unwrap();
+    assert_eq!(frame.surfaces.len(), 2);
+    let generation = frame.generation;
+    parent.presented(generation, PresentOutcome::Presented);
+    parent.dispatch(HostEvent::Preedit(crate::host::Preedit::new(
+        "ka",
+        Some((2, 2)),
+    )));
+    assert_eq!(parent.advance().unwrap(), Wait::Now);
+    let frame = parent.frame().unwrap().unwrap();
+    assert_eq!(frame.surfaces.len(), 1);
+    let line: String = frame.surfaces[0].cells.row(0).map(|c| c.symbol()).collect();
+    assert!(line.starts_with("$ ka"));
+    let generation = frame.generation;
+    parent.presented(generation, PresentOutcome::Presented);
+    parent.dispatch(HostEvent::Preedit(crate::host::Preedit::default()));
+    assert_eq!(parent.advance().unwrap(), Wait::Now);
+    assert_eq!(parent.frame().unwrap().unwrap().surfaces.len(), 2);
+}
+
+#[cfg(all(unix, feature = "native-pane", feature = "terminal"))]
+#[test]
+fn connected_terminal_routes_pointer_scroll_and_ime_once_then_falls_back() {
+    use crate::core::event::MouseButton;
+    use crate::host::{PaneFrameHandle, PaneInput, Preedit};
+    use crate::widgets::{TerminalInputEvent, TerminalScreen};
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 100)));
+    screen.borrow_mut().process_bytes(b"\x1b[?1003h\x1b[?1006h");
+    let received = Rc::new(RefCell::new(Vec::new()));
+    let native = PaneFrameHandle::new(child_frame()).on_input({
+        let received = received.clone();
+        move |input| {
+            let mut bytes = Vec::new();
+            input.write_to(&mut bytes).unwrap();
+            received
+                .borrow_mut()
+                .push(PaneInput::read_from(&bytes[..]).unwrap());
+            true
+        }
+    });
+    let pty = Log::default();
+    let mut parent = pane_host(Rc::new({
+        let pty = pty.clone();
+        move |ctx, _| {
+            let route = if ctx.state.is_empty() {
+                native.clone()
+            } else {
+                native.clone().on_input(|_| false)
+            };
+            Terminal::new()
+                .screen(crate::widgets::TerminalScreenHandle::new(screen.clone()))
+                .scrollbar(false)
+                .h_scrollbar(false)
+                .pane_frame(route)
+                .on_mouse_forward(log_to(&pty, |bytes: Vec<u8>| {
+                    String::from_utf8_lossy(&bytes).into_owned()
+                }))
+                .on_input(log_to(&pty, |input: TerminalInputEvent| {
+                    String::from_utf8_lossy(&input.bytes).into_owned()
+                }))
+                .into()
+        }
+    }));
+    settle(&mut parent);
+    let point = |kind, col| {
+        let mut p = HostPointer::new(kind, col, 1);
+        p.sub_cell = Some((4, 9));
+        HostEvent::Pointer(p)
+    };
+    let mut scroll = HostScroll::new(ScrollDelta::Pixels { x: -1.25, y: 2.5 }, 3, 1);
+    scroll.sub_cell = Some((1, 5));
+    let events = [
+        point(HostPointerKind::Moved, 2),
+        point(HostPointerKind::Down(MouseButton::Left), 2),
+        point(HostPointerKind::Drag(MouseButton::Left), 3),
+        point(HostPointerKind::Up(MouseButton::Left), 3),
+        HostEvent::Scroll(scroll),
+        HostEvent::Preedit(Preedit::new("ka", Some((2, 2)))),
+        HostEvent::Text("か".into()),
+    ];
+    for event in &events {
+        parent.dispatch(event.clone());
+        settle(&mut parent);
+    }
+    assert_eq!(*received.borrow(), events);
+    assert!(pty.borrow().is_empty());
+    // A window can report a release after leaving its content area.
+    received.borrow_mut().clear();
+    let down = point(HostPointerKind::Down(MouseButton::Left), 3);
+    let mut up = HostPointer::new(HostPointerKind::Up(MouseButton::Left), 19, 3);
+    up.sub_cell = Some((9, 19));
+    up.outside = true;
+    let drag = HostEvent::Pointer(HostPointer {
+        kind: HostPointerKind::Drag(MouseButton::Left),
+        ..up
+    });
+    for event in [down.clone(), drag.clone(), HostEvent::Pointer(up)] {
+        if event == drag {
+            parent
+                .runner
+                .core
+                .ctx
+                .env()
+                .set_command_chord(Some("ctrl-x".parse().unwrap()), true);
+        }
+        parent.dispatch(event);
+        settle(&mut parent);
+    }
+    assert_eq!(
+        *received.borrow(),
+        [down, drag, HostEvent::Pointer(up), HostEvent::PointerLeft]
+    );
+    assert!(!parent.runner.core.ctx.command_chord_pending());
+    // The host can switch to PTY input without replacing the connection.
+    parent.runner.core.ctx.link().send("synchronized".into());
+    settle(&mut parent);
+    assert_eq!(parent.runner.core.ctx.state, "synchronized");
+    parent.dispatch(HostEvent::Text("改".into()));
+    settle(&mut parent);
+    assert_eq!(*pty.borrow(), ["改"]);
+}
+
+#[test]
+fn slider_and_progress_use_pixels_within_a_cell_on_press_and_drag() {
+    use crate::core::event::MouseButton::Left;
+    use HostPointerKind::{Down, Drag, Up};
+
+    // Each label and its gap occupy ten columns, leaving ten for each track.
+    let (mut app, log) = host(|_, log| {
+        VStack::new()
+            .child(
+                Slider::new(0.0)
+                    .label("Intensity")
+                    .show_value(false)
+                    .on_change(log_to(log, |value: f64| format!("slider {value}"))),
+            )
+            .child(
+                ProgressBar::new(0.0)
+                    .label("Remaining")
+                    .label_position(ProgressTextPosition::Left)
+                    .height(Length::Px(1))
+                    .inverted(true)
+                    .draggable(true)
+                    .on_change(log_to(log, |event: ProgressEvent| {
+                        format!("progress {:.0}", event.progress * 100.0)
+                    })),
+            )
+            .into()
+    });
+
+    for row in [0, 1] {
+        for (kind, offset) in [
+            (Down(Left), Some(1)),
+            (Drag(Left), Some(9)),
+            (Up(Left), Some(9)),
+            (Down(Left), None),
+            (Up(Left), None),
+        ] {
+            let mut p = HostPointer::new(kind, 14, row);
+            p.sub_cell = offset.map(|x| (x, 5));
+            app.dispatch(HostEvent::Pointer(p));
+            settle(&mut app);
+        }
+    }
+    // Slider spans center to center, progress spans edge to edge. Reports
+    // without pixels keep the existing cell-based values.
+    assert_eq!(
+        *log.borrow(),
+        [
+            "slider 40",
+            "slider 49",
+            "slider 44",
+            "progress 59",
+            "progress 51",
+            "progress 60"
+        ]
+    );
+}
