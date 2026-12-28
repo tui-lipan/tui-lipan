@@ -232,6 +232,77 @@ the last frame and sets `closed` on an offscreen session.
   (`None` / `null` when unset). Text inputs and text areas leave `value` unset
   (`None` in Python, `undefined` in Node).
 
+## Embed in an app
+
+Use the `lipan_bridge` library target (`lipan_bridge::embed`) to host small
+extension views inside an existing `tui-lipan` application without letting the
+extension block or crash the UI thread.
+
+### Host side (Rust)
+
+- Spawn a child process with `ExtensionProcess::spawn(command, init, on_event)`.
+  `on_event` runs on background threads and delivers `ProcessEvent::Ready`,
+  `View`, `Message`, `Stderr` (one line truncated to 2 KiB) and a single final
+  `Exited { error }`.
+- Send UI events or app-specific payloads with `ExtensionProcess::send(HostMessage)`.
+  `send` never blocks; it returns `EmbedError::QueueFull` when the bounded
+  outgoing queue is full or `EmbedError::Closed` after exit.
+- Mount each surface with `tui_lipan::child(|| RemoteSurface, RemoteSurfaceProps { surface, view, on_event })`.
+  `RemoteSurface` takes its natural content height with wrapped text, scopes
+  automation IDs as `<surface>/<id>`, and applies optimistic local edits keyed
+  by event sequence number (`seq`) until the extension's `ack` catches up.
+- Dropping `ExtensionProcess` closes stdin without blocking the caller, allows
+  250 ms for a clean exit, then terminates the child (and its whole process
+  group on Unix) and reaps it.
+- Protocol safety: `ready` must arrive first within 10 s on protocol version 1,
+  each inbound line is capped at 1 MiB, views for the same surface coalesce to
+  the newest, and an extension sending more than 200 messages/s for 5 s is
+  stopped.
+- Host apps that scaffold new extensions can copy the bundled client files from
+  `lipan_bridge::clients::{NODE, NODE_TYPES, PYTHON}`. Embedded mode checks
+  only the wire `protocol` number, not the package version.
+
+Try the interactive host example from the workspace root (requires Node.js):
+
+```sh
+cargo run -p lipan-bridge --example embed
+```
+
+See [examples/embed.rs](examples/embed.rs) and [examples/clock.mjs](examples/clock.mjs).
+
+### Extension side (Node and Python)
+
+In Node / TypeScript:
+
+```js
+import { button, column, connect, progress, text } from "@tui-lipan/bridge";
+
+const app = await connect();
+let count = 0;
+
+app.surface("main", () => column([
+  text(`Host: ${app.host.name}`, { tone: "accent" }),
+  progress(Math.min(1, count / 10), { label: `${count}/10`, tone: "success" }),
+  button("add", "Add", async () => { count += 1; }),
+]));
+
+app.onMessage(async (name, data) => {
+  if (name === "reset") {
+    count = 0;
+    app.redraw("main");
+  }
+});
+app.send("toast", { text: "Ready" });
+```
+
+Python offers the same API (`connect()`, `app.surface`, `app.redraw`,
+`app.remove_surface`, `app.on_message`, `app.send`, `app.host`, `app.settings`)
+using only the standard library. Handlers may be `async`; after each event
+handler finishes, its surface redraws with the matching `ack`. Exceptions in
+handlers are logged to stderr while the extension keeps running, `console.log`
+and `print` are redirected to stderr so stdout stays valid JSON, and the
+process exits when stdin closes.
+
 ## Release procedure
 
 Releases are manual and local-first; no registry publish runs in CI or from
@@ -271,9 +342,10 @@ these scripts without explicit maintainer action.
   the package.
 - **Matching versions**: the pipe protocol is internal; binary and client
   versions must match exactly.
-- **Supported surface**: only the builders in the table above and synchronous
-  event-driven updates are supported. Browser execution, independent background
-  redraws and arbitrary Rust widgets are outside this binding.
+- **Supported surface**: only the builders in the table above are supported.
+  Standalone `run` and `Session` use synchronous event-driven updates; embedded
+  mode (`connect()`) supports async handlers and unprompted background redraws.
+  Browser execution and arbitrary Rust widgets are outside this binding.
 - **Message and viewport bounds**: offscreen sizes range from 1 × 1 through
   1024 × 256 cells. Both terminal and offscreen modes limit inbound messages to
   1 MiB per line (including the newline) and views to 24 levels.
