@@ -407,6 +407,15 @@ one that stays put, so the strip keeps its screen position even as the body abov
 height. Top tabs on a bottom-anchored panel shift every time the content resizes. A `compact`
 frame has only one line and draws its tabs there whatever the edge says.
 
+**Native frames** keep the same layout, label actions and scrollbar targets as
+their terminal cells. Hosts can draw the outline around a pane or dialog and
+interrupt it for embedded header and footer labels. Each edge moves inward
+only when it carries a label. A padded, single-row heading marked with
+`Element::semantic_role(SemanticRole::Heading)` immediately above an unlabeled
+frame can share its rounded outline when the two siblings are flush and equally
+wide. Custom caps, merged seams, gradients and clipped frames keep their cell
+paint when a native stroke would cover detail.
+
 **Clipping**: Children are automatically clipped to the Frame's inner content area (inside borders and padding).
 
 **Horizontal caps**: `Frame::border_edges(BorderEdges::HorizontalCaps)` draws the top and bottom border rows with corner caps, but does not reserve left/right columns for content. Use it for lighter panel chrome when full vertical borders feel too heavy.
@@ -418,6 +427,11 @@ the content edge after padding or `Outside` to reserve a band around the frame.
 Fixed frame dimensions include the outside band, leaving less room for content.
 
 With `border: false`, `DecorationPlacement::Border` still draws on the frame body edge; the layout engine reserves those cells so children (and full-width list selection) do not paint over the decoration band.
+
+On native hosts, a standard one-cell `Border` accent ends before the corners
+of a bordered frame and follows the rounded silhouette of a borderless panel.
+`Inside` and `Outside` accents stay in their allocated bands with either border
+setting. Custom glyphs and bands occupied by content retain their cell paint.
 
 Integrated scrollbars (`ScrollbarVariant::Integrated`) treat those bands like a drawn border: a **right** or **left** `Border` decoration is the vertical track; **bottom** or **top** is the horizontal track (e.g. `TextArea` with an integrated horizontal scrollbar inside a borderless framed panel).
 

@@ -1743,7 +1743,11 @@ fn clip_pane_to_ancestors(tree: &NodeTree, pane_id: NodeId, mut clip: Rect) -> R
 }
 
 /// Find the background color inherited from `node_id` or its ancestors for seeding a scroll surface.
-fn inherited_surface_bg(tree: &NodeTree, node_id: NodeId, terminal_bg: Option<RColor>) -> RColor {
+pub(super) fn inherited_surface_bg(
+    tree: &NodeTree,
+    node_id: NodeId,
+    terminal_bg: Option<RColor>,
+) -> RColor {
     let mut cur = Some(node_id);
     while let Some(id) = cur {
         if !tree.is_valid(id) {

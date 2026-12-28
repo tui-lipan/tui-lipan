@@ -109,6 +109,27 @@ fn capture() -> PaneFrame {
         false,
         CELL,
     );
+    let labels = [
+        NativePrimitive::Contour {
+            rect: area.inset(0., 2.),
+            clip: area,
+        },
+        NativePrimitive::Label {
+            rect: area,
+            clip: area,
+            offset_x: 2.,
+            background: Color::Reset,
+            footer: false,
+            overlay: true,
+        },
+        NativePrimitive::Accent {
+            rect: NativeRect::new(28., 0., 4., 16.),
+            clip: area,
+            fill: Color::Red,
+            radius: 2.,
+        },
+    ];
+    overlay.primitives = &labels;
     overlay.id = SurfaceId::new(1);
     overlay.opacity = 0.75;
     overlay.origin = PixelPoint { x: 3, y: -1 };
@@ -196,6 +217,24 @@ fn desktop_panes_reconstruct_independent_layers_images_and_caret() {
     assert!(base.cells.cell(1, 0).unwrap().is_continuation());
     assert_eq!(overlay.origin, PixelPoint { x: 106, y: 98 });
     assert_eq!(overlay.opacity, 0.75);
+    let [
+        NativePrimitive::Contour { rect: body, .. },
+        NativePrimitive::Label {
+            offset_x,
+            clip: label_clip,
+            ..
+        },
+        NativePrimitive::Accent {
+            rect: thumb,
+            radius,
+            ..
+        },
+    ] = overlay.primitives
+    else {
+        panic!("missing overlay chrome")
+    };
+    assert_eq!((body.y, *offset_x, label_clip.width), (4., 4., 64.));
+    assert_eq!((thumb.x, thumb.width, *radius), (56., 8., 4.));
     assert_eq!(overlay.clip, clip);
     assert_eq!(overlay.shadow_clip, Some(clip));
     assert_eq!(overlay.shadow.unwrap().blur, 8.);

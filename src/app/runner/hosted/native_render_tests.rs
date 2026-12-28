@@ -138,7 +138,7 @@ fn fractional_slider_motion_survives_a_busy_host_without_changing_cells() {
     );
 }
 
-fn assert_outer_border(surface: &Surface<'_>, cell: PixelSize) {
+fn assert_outer_border(surface: &Surface<'_>, cell: PixelSize) -> NativeRect {
     let cw = cell.width as f32;
     let ch = cell.height as f32;
     let bounds = NativeRect::new(
@@ -148,11 +148,25 @@ fn assert_outer_border(surface: &Surface<'_>, cell: PixelSize) {
         f32::from(surface.cells.height()) * ch,
     );
     assert!(surface.corner_radius > 0.0);
+    let body = surface
+        .primitives
+        .iter()
+        .find_map(|op| match op {
+            NativePrimitive::Contour { rect, clip } if *clip == bounds => Some(*rect),
+            _ => None,
+        })
+        .expect("outer contour");
+    assert_eq!(body.y, ch * 0.5);
+    assert_eq!(
+        body.y + body.height,
+        bounds.height,
+        "the unlabeled footer stays at the outer edge"
+    );
     let corner = surface.cells.cell(0, 0).unwrap();
     assert!(matches!(corner.symbol(), "┌" | "╭"));
     assert!(surface.primitives.iter().any(|op| matches!(op,
         NativePrimitive::Box { rect, radius, stroke: Some((color, width)), .. }
-            if *rect == bounds && *radius == surface.corner_radius && *color == corner.fg() && *width > 0.0
+            if *rect == body && *radius == surface.corner_radius && *color == corner.fg() && *width > 0.0
     )), "the border must follow the surface and its resolved cell color");
 
     // Keep the terminal fallback complete. Only the border glyphs should
@@ -162,10 +176,10 @@ fn assert_outer_border(surface: &Surface<'_>, cell: PixelSize) {
     let title = NativeRect::new(left.chars().count() as f32 * cw, 0.0, 8.0 * cw, ch);
     let masked = |area: NativeRect| {
         surface.primitives.iter().any(|op| {
-            let NativePrimitive::Box {
-                replace: Some(mask),
+            let NativePrimitive::Mask {
+                rect: mask,
                 clip,
-                ..
+                glyphs: true,
             } = op
             else {
                 return false;
@@ -175,13 +189,9 @@ fn assert_outer_border(surface: &Surface<'_>, cell: PixelSize) {
         })
     };
     assert!(masked(NativeRect::new(0.0, 0.0, cw, ch)));
-    assert!(
-        !masked(title)
-            || surface.primitives.iter().any(|op| matches!(op,
-                NativePrimitive::Text { text, .. } if text == "Settings"
-            )),
-        "native border erased the embedded title"
-    );
+    assert!(!masked(title), "native border erased the embedded title");
+    assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Label {rect,clip,overlay:true,footer:false,offset_x,..} if *rect==title && clip.x<=rect.x+offset_x && clip.x+clip.width>=rect.x+offset_x+rect.width )), "the title must be visible across the stroke");
+    body
 }
 
 #[test]
@@ -341,7 +351,7 @@ fn only_a_frame_flush_with_the_overlay_becomes_its_outline() {
             )), "an inset frame must not add a border to a borderless dialog");
             continue;
         }
-        assert_outer_border(surface, frame.cell_size);
+        let body = assert_outer_border(surface, frame.cell_size);
         let cw = frame.cell_size.width as f32;
         let width = surface.cells.width();
         match panel {
@@ -349,9 +359,9 @@ fn only_a_frame_flush_with_the_overlay_becomes_its_outline() {
                 let thumb = surface.cells.cell(width - 1, 1).unwrap();
                 assert_eq!(thumb.symbol(), "▐");
                 assert!(surface.primitives.iter().any(|op| matches!(op,
-                    NativePrimitive::Box { rect, fill, .. }
-                    if *fill == thumb.fg() && (rect.x + rect.width - f32::from(width)*cw).abs() < 0.01
-                )), "integrated scrollbar must reach the right edge");
+                    NativePrimitive::Accent { rect, fill, .. }
+                    if *fill == thumb.fg() && rect.width==5. && rect.x+rect.width==f32::from(width)*cw && rect.x+0.5*rect.width==body.x+body.width-0.5
+                )), "integrated scrollbar must be centered on the stroke");
             }
             Panel::Toast => {
                 let mut visible = String::new();
@@ -359,7 +369,7 @@ fn only_a_frame_flush_with_the_overlay_becomes_its_outline() {
                     let px = x as f32 * cw;
                     if !surface.primitives.iter().any(|op| {
                         matches!(op,
-                            NativePrimitive::Box { replace:Some(r),.. }
+                            NativePrimitive::Mask {rect:r,glyphs:true,..}
                             if r.y == 0.0 && r.x <= px && r.x + r.width > px
                         )
                     }) {
@@ -372,6 +382,71 @@ fn only_a_frame_flush_with_the_overlay_becomes_its_outline() {
                 assert_eq!(visible, "Settings⧉", "one clickable copy action");
             }
             Panel::Popover => {}
+        }
+    }
+}
+
+#[test]
+fn footer_and_header_move_independently_without_reflowing_content() {
+    struct Dialog(bool, bool);
+    impl Component for Dialog {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let style = Style::new().fg(Color::Red).bg(Color::Blue);
+            let mut frame = Frame::new().style(style).padding((0, 1));
+            if self.0 {
+                frame = frame.title("Keybindings");
+            }
+            if self.1 {
+                frame = frame.footer_right("Options");
+            }
+            Modal::new()
+                .border(false)
+                .padding(0)
+                .width(Length::Px(24))
+                .height(Length::Px(5))
+                .frame_style(style)
+                .chrome(OverlayChrome::soft())
+                .child(frame.child(Text::new("Search")))
+                .into()
+        }
+    }
+    let mut profile = profile();
+    profile.native_rendering = true;
+    for (header, footer) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut app = HostedApp::new(App::new(), Dialog(header, footer), (), profile, ()).unwrap();
+        let frame = app.frame().unwrap().unwrap();
+        let overlay = &frame.surfaces[1];
+        assert_eq!(overlay.cells.cell(2, 1).unwrap().symbol(), "S");
+        let body = overlay
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                NativePrimitive::Contour { rect, .. } => Some(rect),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(body.y, if header { 10. } else { 0. });
+        assert_eq!(body.y + body.height, if footer { 90. } else { 100. });
+        assert_eq!(
+            overlay.primitives.iter().any(|op| matches!(
+                op,
+                NativePrimitive::Label {
+                    footer: true,
+                    overlay: true,
+                    ..
+                }
+            )),
+            footer
+        );
+        if header {
+            assert!(overlay.primitives.iter().any(|op|matches!(op,NativePrimitive::Label{footer:false,rect,offset_x,..} if rect.x+offset_x==20.)), "the title aligns with the field");
         }
     }
 }

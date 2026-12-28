@@ -3,6 +3,7 @@
 //! A primitive masks only the glyphs it supersedes. In particular we never read an
 //! editor's unmasked value or cover its text, caret, IME or selected ranges.
 
+mod frames;
 mod overlay;
 
 use unicode_width::UnicodeWidthStr;
@@ -13,11 +14,10 @@ use crate::host::{
     CellGrid, CellRef, NativeAlign, NativeFont, NativePrimitive, NativeRect, NativeSpan,
     PresentationFrame,
 };
-use crate::style::{Align, Color, Edge, Rect, Theme};
+use crate::style::{Align, Color, Rect, Theme};
 use crate::widgets::internal::{ButtonNode, CheckboxNode, ProgressNode, SliderNode};
 use crate::widgets::{
-    ButtonVariant, CheckboxState, CheckboxVariant, DecorationGlyph, DecorationPlacement,
-    ProgressStyle, ProgressTextPosition,
+    ButtonVariant, CheckboxState, CheckboxVariant, ProgressStyle, ProgressTextPosition,
 };
 
 pub(crate) fn collect(
@@ -66,23 +66,7 @@ pub(crate) fn collect(
                 }
             }
             NodeKind::TextArea(input) if input.border => paint.border(paint.rect),
-            NodeKind::Frame(panel)
-                if !panel.border && panel.style.bg.is_some() && !panel.decorations.is_empty() =>
-            {
-                let left = panel.decorations.iter().any(|d| {
-                    d.edge == Edge::Left
-                        && d.placement == DecorationPlacement::Border
-                        && d.glyph == DecorationGlyph::AutoBlock
-                });
-                let foot = panel.decorations.iter().any(|d| {
-                    d.edge == Edge::Bottom
-                        && d.placement == DecorationPlacement::Outside
-                        && d.glyph == DecorationGlyph::HalfBlock
-                });
-                if left {
-                    paint.panel(foot);
-                }
-            }
+            NodeKind::Frame(panel) => frames::paint(&mut paint, tree, node, panel, frame, bounds.0),
             _ => {}
         }
         if matches!(
@@ -107,6 +91,8 @@ struct Control<'a, 'b> {
     cw: f32,
     ch: f32,
     focused: bool,
+    // Color revealed behind rounded corners on the same cell grid.
+    backdrop: Color,
     output: &'b mut Vec<NativePrimitive>,
 }
 
@@ -157,6 +143,7 @@ impl<'a, 'b> Control<'a, 'b> {
             theme,
             grid: frame.surfaces[index].cells,
             focused: focused == Some(node.id) && theme.focus_decoration,
+            backdrop: Color::Transparent,
             cw: frame.cell_size.width.max(1) as f32,
             ch: frame.cell_size.height.max(1) as f32,
             output: &mut output[index],
@@ -749,91 +736,6 @@ impl<'a, 'b> Control<'a, 'b> {
             radius,
             None,
         );
-    }
-
-    fn panel(&mut self, foot: bool) {
-        let r = self.rect;
-        if r.width < self.cw * 4.0
-            || r.height < self.ch * 2.0
-            || (r.width >= self.cw * f32::from(self.grid.width())
-                && r.height >= self.ch * f32::from(self.grid.height()))
-        {
-            return;
-        }
-        let Some(rule) = self.at(r.x, r.y) else {
-            return;
-        };
-        if !matches!(rule.symbol(), "┃" | "│" | "╻" | "╽" | "╿") || rule.fg().to_rgb().is_none()
-        {
-            return;
-        }
-        let h = r.height - if foot { self.ch * 0.5 } else { 0.0 };
-        let body = NativeRect {
-            x: r.x + self.cw,
-            width: r.width - self.cw,
-            height: h,
-            ..r
-        };
-        let background = concrete(rule.bg(), self.theme.surface.backdrop);
-        let Some(sample) = self.at(body.x, body.y) else {
-            return;
-        };
-        let fill = sample.bg();
-        if fill.to_rgb().is_none() {
-            return;
-        }
-        if foot {
-            let band = NativeRect {
-                x: body.x,
-                y: r.y + r.height - self.ch,
-                width: body.width,
-                height: self.ch,
-            };
-            if self
-                .at(band.x + band.width * 0.5, band.y)
-                .is_some_and(|c| c.symbol() == "▀")
-            {
-                self.paint(band, background, None, 0.0, Some(band));
-                self.paint(
-                    NativeRect {
-                        height: self.ch * 0.5,
-                        ..band
-                    },
-                    fill,
-                    None,
-                    0.0,
-                    None,
-                );
-            }
-        }
-        // Cut the corners only in blank padding. Drawing a filled panel would
-        // obscure child elements that still use their original terminal glyphs.
-        let radius = (self.ch * 0.45).min(self.cw * 0.95);
-        let clip = self.clip;
-        for x in [body.x, body.x + body.width - radius] {
-            for y in [body.y, body.y + body.height - radius] {
-                let corner = NativeRect::new(x, y, radius, radius);
-                if self
-                    .at(x, y)
-                    .is_some_and(|c| c.symbol() == " " || (foot && c.symbol() == "▀"))
-                {
-                    self.clip = clip.intersection(corner);
-                    self.paint(corner, background, None, 0.0, None);
-                    self.paint(body, fill, None, radius, None);
-                }
-            }
-        }
-        self.clip = clip;
-        let edge = NativeRect {
-            width: self.cw,
-            ..r
-        };
-        let stripe = center(
-            NativeRect { height: h, ..edge },
-            self.cw * 0.30,
-            h - self.ch * 0.30,
-        );
-        self.pill(stripe, rule.fg(), Some(edge));
     }
 
     fn scrollbars(&mut self, tree: &NodeTree, node: &Node) {

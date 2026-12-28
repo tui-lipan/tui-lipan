@@ -1,15 +1,16 @@
 //! Use the overlay's own silhouette for its outer frame. A title, footer or
 //! copy action keeps the exact glyphs and hit regions laid out by Frame.
-use super::{Control, colors};
-use crate::core::node::{NodeKind, NodeTree, ScrollbarAxis};
+use super::{Control, colors, frames};
+use crate::core::node::{NodeKind, NodeTree};
 use crate::host::{NativePrimitive, NativeRect, PresentationFrame};
 use crate::overlay::OverlayLayer;
 use crate::render::tree::{native_geometry::chrome_rect, surfaces::overlay_key};
-use crate::style::{BorderEdges, BorderStyle, Color};
+use crate::style::{BorderEdges, BorderStyle, Color, Edge};
 use crate::widgets::internal::{
     FrameLabelEdge, FrameNode, LaidOutLabelPiece, layout_plain_label_row,
 };
 use crate::widgets::toast::COPY_GLYPH;
+use std::ops::Range;
 
 pub(super) fn collect(
     tree: &NodeTree,
@@ -35,15 +36,6 @@ pub(super) fn collect(
         let NodeKind::Frame(panel) = &node.kind else {
             continue;
         };
-        if !panel.border
-            || panel.border_edges != BorderEdges::All
-            || !panel.decorations.is_empty()
-            || !panel.tab_titles.is_empty()
-            || panel.border_gradient.is_some()
-            || panel.compact
-        {
-            continue;
-        }
         let Some(bounds @ (index, rect, clip)) = chrome_rect(tree, node.id, frame) else {
             continue;
         };
@@ -54,15 +46,20 @@ pub(super) fn collect(
             || rect.y != 0.0
             || node.rect.w != surface.cells.width()
             || node.rect.h != surface.cells.height()
-            || node.rect.w < 3
-            || node.rect.h < 3
         {
             continue;
         }
         let mut paint = Control::new(node, None, frame, output, bounds);
         let start = paint.output.len();
-        if paint
-            .outline(panel, surface.corner_radius, overlay.layer)
+        let radius = surface.corner_radius;
+        paint.rect = paint.translated(
+            node.rect,
+            node.rect.inset(panel.decoration_outside_padding()),
+        );
+        let body = paint.outline(panel, radius, Some(overlay.layer), false);
+        paint.rect = rect;
+        if body
+            .and_then(|r| frames::decorations(&mut paint, panel, r, radius))
             .is_none()
         {
             // An overlap or unsupported edge keeps the entire original paint.
@@ -71,121 +68,384 @@ pub(super) fn collect(
     }
 }
 
+struct Thumb {
+    edge: Edge,
+    range: Range<f32>,
+    color: Color,
+}
+
+struct Outline {
+    body: NativeRect,
+    ink: Color,
+    paper: Color,
+    radius: f32,
+    weight: f32,
+    double: bool,
+    joined: bool,
+    overlay: bool,
+}
+
 impl Control<'_, '_> {
-    fn outline(&mut self, panel: &FrameNode, radius: f32, layer: OverlayLayer) -> Option<()> {
-        let w = self.grid.width();
-        let h = self.grid.height();
-        let corner = self.grid.cell(0, 0)?;
-        let ink = colors(corner).0;
+    fn relative_cell(&self, x: u16, y: u16) -> Option<crate::host::CellRef<'_>> {
+        self.at(
+            self.rect.x + (f32::from(x) + 0.5) * self.cw,
+            self.rect.y + (f32::from(y) + 0.5) * self.ch,
+        )
+    }
+
+    pub(super) fn outline(
+        &mut self,
+        panel: &FrameNode,
+        radius: f32,
+        layer: Option<OverlayLayer>,
+        joined: bool,
+    ) -> Option<NativeRect> {
+        let r = self.rect;
+        let w = (r.width / self.cw).round() as u16;
+        let h = (r.height / self.ch).round() as u16;
+        let decorated = |edge| frames::border_decoration(panel, edge);
+        if w < 3
+            || h < 3
+            || !panel.border
+            || panel.border_edges != BorderEdges::All
+            || !panel.tab_titles.is_empty()
+            || panel.border_gradient.is_some()
+            || panel.compact
+            || (panel.has_header && !decorated(Edge::Top))
+        {
+            return None;
+        }
+
+        // Use the focused paint, validating exposed corners before replacing
+        // any glyphs. An accent can occupy a whole edge including its ends.
+        let corners = [
+            (0, 0, Edge::Left, Edge::Top),
+            (w - 1, 0, Edge::Right, Edge::Top),
+            (0, h - 1, Edge::Left, Edge::Bottom),
+            (w - 1, h - 1, Edge::Right, Edge::Bottom),
+        ]
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (_, _, a, b))| !decorated(*a) && !decorated(*b));
+        let (_, (x, y, _, _)) = corners.clone().next()?;
+        let (ink, paper) = colors(self.relative_cell(x, y)?);
         ink.to_rgb()?;
-        // Focus may override both the color and the line style.
         let style = [panel.focus_border_style(), Some(panel.border_style)]
             .into_iter()
             .flatten()
-            .find(|style| style.glyphs().top_left == corner.symbol())?;
-        let pixel = (self.cw / 10.0).round().max(1.0);
+            .find(|style| {
+                let g = style.glyphs();
+                let glyphs = [g.top_left, g.top_right, g.bottom_left, g.bottom_right];
+                corners.clone().all(|(i, (x, y, _, _))| {
+                    self.relative_cell(x, y)
+                        .is_some_and(|c| c.symbol() == glyphs[i] && colors(c).0 == ink)
+                })
+            })?;
+        let pixel = (self.cw / 10.).round().max(1.);
         let weight = match style {
             BorderStyle::Plain | BorderStyle::Rounded | BorderStyle::Double => pixel,
-            BorderStyle::Thick => 2.0 * pixel,
+            BorderStyle::Thick => 2. * pixel,
             _ => return None,
         };
-        let glyphs = style.glyphs();
-        for (x, y, glyph) in [
-            (0, 0, glyphs.top_left),
-            (w - 1, 0, glyphs.top_right),
-            (0, h - 1, glyphs.bottom_left),
-            (w - 1, h - 1, glyphs.bottom_right),
-        ] {
-            let cell = self.grid.cell(x, y)?;
-            if cell.symbol() != glyph || colors(cell).0 != ink || cell.is_transparent() {
-                return None;
+        let g = style.glyphs();
+        let mut thumbs = Vec::new();
+        for (edge, glyph) in [(Edge::Left, g.left), (Edge::Right, g.right)] {
+            if !decorated(edge) {
+                self.edge(edge, glyph, &[], &mut thumbs)?;
             }
         }
-        self.paint(
-            self.rect,
-            Color::Transparent,
-            Some((ink, weight)),
-            radius,
-            None,
-        );
-        if style == BorderStyle::Double {
-            let gap = 2.0 * pixel;
-            self.paint(
-                self.rect.inset(gap, gap),
-                Color::Transparent,
-                Some((ink, weight)),
-                (radius - gap).max(0.0),
-                None,
-            );
-        }
-
-        // Vertical masks include the corners. Horizontal masks skip all label
-        // spans, even if a title itself contains box drawing characters.
-        for (x, glyph) in [(0, glyphs.left), (w - 1, glyphs.right)] {
-            let mask = NativeRect::new(f32::from(x) * self.cw, 0.0, self.cw, self.rect.height);
-            self.paint(mask, Color::Transparent, None, 0.0, Some(mask));
-            self.edge(ScrollbarAxis::Vertical, x, glyph, &[])?;
-        }
-        for (y, edge, labels, glyph) in [
-            (0, FrameLabelEdge::Header, &panel.header, glyphs.top),
-            (h - 1, FrameLabelEdge::Footer, &panel.footer, glyphs.bottom),
-        ] {
-            let slots = layout_plain_label_row(edge, labels, 1, i32::from(y), i32::from(w - 2));
-            let mut keep = Vec::new();
-            for piece in slots.iter().flat_map(|slot| &slot.pieces) {
-                let (x, width) = match *piece {
-                    LaidOutLabelPiece::Span { x, width, .. } => (x, width),
-                    LaidOutLabelPiece::Ellipsis { x, .. } => (x, 1),
-                    LaidOutLabelPiece::Padding { .. } => continue,
-                };
-                let x = u16::try_from(x).ok()?;
-                keep.push(x..x.checked_add(u16::try_from(width).ok()?)?);
+        let mut rows = [Vec::new(), Vec::new()];
+        for (row, (edge, kind, labels, glyph)) in [
+            (Edge::Top, FrameLabelEdge::Header, &panel.header, g.top),
+            (
+                Edge::Bottom,
+                FrameLabelEdge::Footer,
+                &panel.footer,
+                g.bottom,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if decorated(edge) {
+                if labels.has_labels() {
+                    return None;
+                }
+                continue;
             }
-            self.edge(ScrollbarAxis::Horizontal, y, glyph, &keep)?;
+            let y = if row == 0 { 0 } else { h - 1 };
+            let ranges = &mut rows[row];
+            for slot in layout_plain_label_row(kind, labels, 1, i32::from(y), i32::from(w - 2)) {
+                let mut range = w..0;
+                for piece in slot.pieces {
+                    let (x, width) = match piece {
+                        LaidOutLabelPiece::Span { x, width, .. } => (x, width),
+                        LaidOutLabelPiece::Ellipsis { x, .. } => (x, 1),
+                        LaidOutLabelPiece::Padding { .. } => continue,
+                    };
+                    let x = u16::try_from(x).ok()?;
+                    range.start = range.start.min(x);
+                    range.end = range.end.max(x.checked_add(u16::try_from(width).ok()?)?);
+                }
+                if !range.is_empty() {
+                    ranges.push(range);
+                }
+            }
+            self.edge(edge, glyph, ranges, &mut thumbs)?;
             // A copyable toast puts a copy glyph in both the title suffix
             // and the right slot. Only the right slot is a click target.
-            if layer == OverlayLayer::Toast
-                && y == 0
-                && let [.., suffix, action] = keep.as_slice()
-                && self.grid.cell(action.start, 0)?.symbol() == COPY_GLYPH
-                && self.grid.cell(suffix.start, 0)?.symbol() == COPY_GLYPH
-                && suffix.len() == 1
+            if layer == Some(OverlayLayer::Toast)
+                && row == 0
+                && let [.., title, action] = ranges.as_mut_slice()
+                && self.relative_cell(action.start, 0)?.symbol() == COPY_GLYPH
+                && self.relative_cell(title.end - 1, 0)?.symbol() == COPY_GLYPH
             {
-                let separator = self.grid.cell(suffix.start - 1, 0)?.symbol() == "─";
-                self.hide_rule(0, suffix.start - u16::from(separator), suffix.end);
+                title.end -= 1;
+                if title.end > title.start && self.relative_cell(title.end - 1, 0)?.symbol() == "─"
+                {
+                    title.end -= 1;
+                }
+                ranges.retain(|r| !r.is_empty());
             }
         }
-        Some(())
+
+        // Reserve half a thumb on either side while keeping the stroke
+        // center and thumb center identical, including fractional scaling.
+        let overhang = (self.cw * 0.2).round().min((self.cw - weight).max(0.));
+        let side = if thumbs
+            .iter()
+            .any(|t| matches!(t.edge, Edge::Left | Edge::Right))
+        {
+            overhang
+        } else {
+            0.
+        };
+        let inset = |edge, i: usize| {
+            if !rows[i].is_empty() {
+                (self.ch * 0.5).floor()
+            } else if thumbs.iter().any(|t| t.edge == edge) {
+                overhang
+            } else {
+                0.
+            }
+        };
+        let top = inset(Edge::Top, 0);
+        let bottom = inset(Edge::Bottom, 1);
+        let body = NativeRect::new(
+            r.x + side,
+            r.y + top,
+            r.width - 2. * side,
+            r.height - top - bottom,
+        );
+        let outline = Outline {
+            body,
+            ink,
+            paper,
+            radius,
+            weight,
+            double: style == BorderStyle::Double,
+            joined: joined || panel.has_header,
+            overlay: layer.is_some(),
+        };
+        if layer.is_some() {
+            self.output.push(NativePrimitive::Contour {
+                rect: body,
+                clip: self.clip,
+            });
+        }
+        for (i, labels) in rows.iter().enumerate() {
+            if i == 0 && panel.has_header {
+                continue;
+            }
+            let interactive = if i == 0 {
+                panel.header.has_interactive_labels()
+            } else {
+                panel.footer.has_interactive_labels()
+            };
+            self.label_row(
+                &outline,
+                i == 1,
+                labels,
+                interactive || layer == Some(OverlayLayer::Toast),
+            );
+        }
+        for x in [r.x, r.x + r.width - self.cw] {
+            let strip = NativeRect::new(x, r.y + self.ch, self.cw, r.height - 2. * self.ch);
+            self.mask(strip, true);
+            self.band(&outline, strip, true);
+        }
+        for thumb in thumbs {
+            let thickness = 2. * overhang + weight;
+            let length = thumb.range.end - thumb.range.start;
+            let rect = match thumb.edge {
+                Edge::Left | Edge::Right => {
+                    let x = if thumb.edge == Edge::Left {
+                        body.x - overhang
+                    } else {
+                        body.x + body.width - weight - overhang
+                    };
+                    NativeRect::new(x, r.y + thumb.range.start, thickness, length)
+                }
+                Edge::Top | Edge::Bottom => {
+                    let y = if thumb.edge == Edge::Top {
+                        body.y - overhang
+                    } else {
+                        body.y + body.height - weight - overhang
+                    };
+                    NativeRect::new(r.x + thumb.range.start, y, length, thickness)
+                }
+            };
+            self.output.push(NativePrimitive::Accent {
+                rect,
+                clip: self.clip,
+                fill: thumb.color,
+                radius: rect.width.min(rect.height) * 0.5,
+            });
+        }
+        Some(body)
+    }
+
+    pub(super) fn mask(&mut self, rect: NativeRect, glyphs: bool) {
+        if rect.width > 0. && rect.height > 0. {
+            self.output.push(NativePrimitive::Mask {
+                rect,
+                clip: rect,
+                glyphs,
+            });
+            // A standalone frame clears cells painted over its parent. A
+            // promoted overlay already has the actual layers underneath.
+            if self.backdrop != Color::Transparent {
+                self.output.push(NativePrimitive::Box {
+                    rect,
+                    clip: rect,
+                    fill: self.backdrop,
+                    radius: 0.,
+                    stroke: None,
+                    replace: None,
+                });
+            }
+        }
+    }
+
+    // Repaint only the edge cells. Filling the entire frame would cover
+    // body highlights and images. A label interrupts the stroke, not the fill.
+    fn band(&mut self, outline: &Outline, clip: NativeRect, line: bool) {
+        let clip = clip.intersection(self.clip);
+        if clip.width <= 0. || clip.height <= 0. {
+            return;
+        }
+        let radius = if outline.joined && clip.y == self.rect.y {
+            0.
+        } else {
+            outline.radius
+        };
+        self.output.push(NativePrimitive::Box {
+            rect: outline.body,
+            clip,
+            radius,
+            fill: outline.paper,
+            stroke: line.then_some((outline.ink, outline.weight)),
+            replace: None,
+        });
+        if line && outline.double {
+            let gap = 2. * outline.weight;
+            let inner = outline.body.inset(gap, gap);
+            if inner.width > 0. && inner.height > 0. {
+                self.output.push(NativePrimitive::Box {
+                    rect: inner,
+                    clip,
+                    radius: (radius - gap).max(0.),
+                    fill: Color::Transparent,
+                    stroke: Some((outline.ink, outline.weight)),
+                    replace: None,
+                });
+            }
+        }
+    }
+
+    fn label_row(&mut self, outline: &Outline, footer: bool, labels: &[Range<u16>], fixed: bool) {
+        let r = self.rect;
+        let y = if footer {
+            r.y + r.height - self.ch
+        } else {
+            r.y
+        };
+        let right = r.x + r.width;
+        let ch = self.ch;
+        let strip = |start: f32, end: f32| NativeRect::new(start, y, end - start, ch);
+        // Restore the entire row before painting any gaps or shifted
+        // glyphs. A label can straddle two original cell masks.
+        let mut mask_start = r.x;
+        for label in labels {
+            let x = r.x + f32::from(label.start) * self.cw;
+            let end = r.x + f32::from(label.end) * self.cw;
+            self.mask(strip(mask_start, x), true);
+            self.mask(strip(x, end), false);
+            mask_start = end;
+        }
+        self.mask(strip(mask_start, right), true);
+
+        let mut line_start = r.x;
+        let gap = (self.cw * 0.5).floor();
+        for (i, label) in labels.iter().enumerate() {
+            let x = r.x + f32::from(label.start) * self.cw;
+            let end = r.x + f32::from(label.end) * self.cw;
+            let rect = strip(x, end);
+            // Leave room for the curve when a noninteractive title has no
+            // cell padding. Never move a hit target or crowd a neighbor.
+            let next = labels
+                .get(i + 1)
+                .map_or(right, |l| r.x + f32::from(l.start) * self.cw);
+            let offset_x = if !fixed && x == r.x + self.cw && next - end >= 3. * self.cw {
+                self.cw
+            } else if !fixed && end == right - self.cw && x - line_start >= 2. * self.cw {
+                -self.cw
+            } else {
+                0.
+            };
+            let from = (x + offset_x - gap).max(line_start);
+            // Do not clip a neighboring label when both slots truncate.
+            let to = (end + offset_x + gap).min(next);
+            self.band(outline, strip(line_start, from), true);
+            let clip = strip(from, to);
+            self.band(outline, clip, false);
+            self.output.push(NativePrimitive::Label {
+                rect,
+                clip,
+                background: outline.paper,
+                footer,
+                overlay: outline.overlay,
+                offset_x,
+            });
+            line_start = to;
+        }
+        self.band(outline, strip(line_start, right), true);
     }
 
     fn edge(
-        &mut self,
-        axis: ScrollbarAxis,
-        fixed: u16,
+        &self,
+        edge: Edge,
         glyph: &str,
-        labels: &[std::ops::Range<u16>],
+        labels: &[Range<u16>],
+        thumbs: &mut Vec<Thumb>,
     ) -> Option<()> {
-        let vertical = axis == ScrollbarAxis::Vertical;
-        let end = if vertical {
-            self.grid.height()
-        } else {
-            self.grid.width()
-        } - 1;
-        let mut start = 1;
+        let w = (self.rect.width / self.cw).round() as u16;
+        let h = (self.rect.height / self.ch).round() as u16;
+        let vertical = matches!(edge, Edge::Left | Edge::Right);
+        let end = if vertical { h } else { w } - 1;
+        let at = |i| match edge {
+            Edge::Left => self.relative_cell(0, i),
+            Edge::Right => self.relative_cell(w - 1, i),
+            Edge::Top => self.relative_cell(i, 0),
+            Edge::Bottom => self.relative_cell(i, h - 1),
+        };
         let mut i = 1;
         while i < end {
             if labels.iter().any(|label| label.contains(&i)) {
-                self.hide_rule(fixed, start, i);
                 i += 1;
-                start = i;
                 continue;
             }
-            let at = |i| if vertical { (fixed, i) } else { (i, fixed) };
-            let (x, y) = at(i);
-            let cell = self.grid.cell(x, y)?;
-            if cell.is_transparent() {
-                return None;
-            }
+            let cell = at(i)?;
             // An integrated track can repaint the rule with the unfocused
             // style. Keep the resolved corner color around the whole outline.
             if cell.symbol() == glyph {
@@ -199,8 +459,7 @@ impl Control<'_, '_> {
             let first = i;
             let mut last = cell.symbol();
             while i < end && !labels.iter().any(|label| label.contains(&i)) {
-                let (x, y) = at(i);
-                let next = self.grid.cell(x, y)?;
+                let next = at(i)?;
                 if !matches!(next.symbol(), "█" | "▀" | "▄" | "▌" | "▐")
                     || next.is_transparent()
                     || colors(next).0 != color
@@ -227,39 +486,13 @@ impl Control<'_, '_> {
             if last == leading {
                 to -= 0.5;
             }
-            let thickness = self.cw.min(self.ch) * 0.43;
-            let thumb = if vertical {
-                let x = if fixed == 0 {
-                    0.0
-                } else {
-                    self.rect.width - thickness
-                };
-                NativeRect::new(x, from * self.ch, thickness, (to - from) * self.ch)
-            } else {
-                let y = if fixed == 0 {
-                    0.0
-                } else {
-                    self.rect.height - thickness
-                };
-                NativeRect::new(from * self.cw, y, (to - from) * self.cw, thickness)
-            };
-            self.pill(thumb, color, None);
-        }
-        if !vertical {
-            self.hide_rule(fixed, start, end);
+            let unit = if vertical { self.ch } else { self.cw };
+            thumbs.push(Thumb {
+                edge,
+                range: from * unit..to * unit,
+                color,
+            });
         }
         Some(())
-    }
-
-    fn hide_rule(&mut self, row: u16, start: u16, end: u16) {
-        if start < end {
-            let mask = NativeRect::new(
-                f32::from(start) * self.cw,
-                f32::from(row) * self.ch,
-                f32::from(end - start) * self.cw,
-                self.ch,
-            );
-            self.paint(mask, Color::Transparent, None, 0.0, Some(mask));
-        }
     }
 }

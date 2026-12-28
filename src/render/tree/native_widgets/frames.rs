@@ -1,0 +1,592 @@
+//! Pixel accents follow the bands already allocated and painted by Frame.
+//! Check the final cells first. A child, merged seam or scrollbar may have
+//! taken over a band, in which case that paint must survive intact.
+use super::{Control, colors};
+use crate::app::presentation::OverlaySurfaceKey;
+use crate::automation::SemanticRole;
+use crate::core::node::{Node, NodeTree};
+use crate::host::{NativePrimitive, NativeRect, PresentationFrame};
+use crate::render::common::{from_cell_color, paint_to_cell_bg, to_cell_color};
+use crate::render::renderers::frame::render::decoration_band;
+use crate::render::tree::{native_geometry::chrome_rect, surfaces::inherited_surface_bg};
+use crate::style::{BorderEdges, Color, Edge, Padding, Rect};
+use crate::widgets::internal::{FrameNode, compute_frame_geometry};
+use crate::widgets::{DecorationGlyph, DecorationPlacement, EdgeDecoration};
+
+pub(super) fn paint(
+    paint: &mut Control<'_, '_>,
+    tree: &NodeTree,
+    node: &Node,
+    panel: &FrameNode,
+    frame: &PresentationFrame<'_>,
+    index: usize,
+) {
+    if (!panel.border && panel.decorations.is_empty())
+        || panel.compact
+        || panel.border_gradient.is_some()
+        || !panel.tab_titles.is_empty()
+        || (panel.border && panel.border_edges != BorderEdges::All)
+        || panel.join_overlap.top
+        || panel.join_overlap.left
+        || paint.rect != paint.clip
+    {
+        return;
+    }
+    let surface = &frame.surfaces[index];
+    let outer_overlay = matches!(
+        surface.native_owner,
+        Some(OverlaySurfaceKey::Managed(_) | OverlaySurfaceKey::Node(_))
+    ) && node.rect.w == surface.cells.width()
+        && node.rect.h == surface.cells.height();
+    // Outer borders own the overlay's clip and shadow, so overlay.rs
+    // collects those atomically, including their decorations.
+    if outer_overlay && panel.border {
+        return;
+    }
+
+    let inner = node.rect.inset(panel.decoration_outside_padding());
+    if inner.w < 3 || inner.h < 2 || (panel.border && inner.h < 3) {
+        return;
+    }
+    let radius = if outer_overlay {
+        surface.corner_radius
+    } else {
+        (paint.cw * 0.75).min(paint.ch * 0.45).round()
+    };
+    let bar =
+        if panel.border && !panel.has_header && !panel.header.has_labels() && node.rect == inner {
+            preceding_bar(tree, node, frame, index, paint)
+        } else {
+            None
+        };
+    if !outer_overlay && let Some(parent) = node.parent {
+        let color = from_cell_color(inherited_surface_bg(
+            tree,
+            parent,
+            frame.background.map(to_cell_color),
+        ));
+        if color.to_rgb().is_some() {
+            paint.backdrop = color;
+        }
+    }
+    let start = paint.output.len();
+    let outer = paint.rect;
+    paint.rect = paint.translated(node.rect, inner);
+    let body = if panel.border {
+        paint.outline(panel, radius, None, bar.is_some())
+    } else {
+        Some(paint.rect)
+    };
+    paint.rect = outer;
+    if body
+        .and_then(|body| {
+            if let Some((area, fill)) = bar {
+                bar_corners(paint, area, body, radius, fill);
+            }
+            decorations(paint, panel, body, radius)
+        })
+        .is_none()
+    {
+        paint.output.truncate(start);
+    }
+}
+
+/// A separate heading can join an unlabeled frame without moving either
+/// widget. Only a flush, padded, single-row heading qualifies. A custom
+/// end cap, clipped row or merged seam retains its own shape.
+fn preceding_bar(
+    tree: &NodeTree,
+    node: &Node,
+    frame: &PresentationFrame<'_>,
+    index: usize,
+    paint: &Control<'_, '_>,
+) -> Option<(NativeRect, Color)> {
+    let siblings = &tree.node(node.parent?).children;
+    let at = siblings.iter().position(|&id| id == node.id)?;
+    let heading = tree.node(*siblings.get(at.checked_sub(1)?)?);
+    if heading.semantic_role != Some(SemanticRole::Heading) || heading.rect.h != 1 {
+        return None;
+    }
+    let (owner, area, clip) = chrome_rect(tree, heading.id, frame)?;
+    if index != owner
+        || area != clip
+        || area.x != paint.rect.x
+        || area.width != paint.rect.width
+        || area.y + area.height != paint.rect.y
+    {
+        return None;
+    }
+    let fill = cap_fill(paint, area, false)?;
+    Some((area, fill))
+}
+
+fn cap_fill(paint: &Control<'_, '_>, bar: NativeRect, integrated: bool) -> Option<Color> {
+    let left = paint.at(bar.x, bar.y)?;
+    let right = paint.at(bar.x + bar.width - paint.cw, bar.y)?;
+    let (a, b) = match (left.symbol(), right.symbol()) {
+        (" ", " ") => (colors(left).1, colors(right).1),
+        ("▐", "▌") if integrated => (colors(left).0, colors(right).0),
+        _ => return None,
+    };
+    (a == b && a.to_rgb().is_some()).then_some(a)
+}
+
+// Only replace the padded end cells. The center retains all glyphs,
+// selection backgrounds, clickable badges and live title updates.
+fn bar_corners(
+    paint: &mut Control<'_, '_>,
+    bar: NativeRect,
+    body: NativeRect,
+    radius: f32,
+    fill: Color,
+) {
+    let rect = NativeRect::new(body.x, bar.y, body.width, bar.height + radius);
+    for x in [bar.x, bar.x + bar.width - paint.cw] {
+        let clip = NativeRect::new(x, bar.y, paint.cw, bar.height);
+        paint.mask(clip, true);
+        paint.output.push(NativePrimitive::Box {
+            rect,
+            clip,
+            fill,
+            radius,
+            stroke: None,
+            replace: None,
+        });
+    }
+}
+
+pub(super) fn border_decoration(panel: &FrameNode, edge: Edge) -> bool {
+    panel
+        .decorations
+        .iter()
+        .any(|d| d.edge == edge && d.placement == DecorationPlacement::Border)
+}
+
+pub(super) fn decorations(
+    paint: &mut Control<'_, '_>,
+    panel: &FrameNode,
+    mut body: NativeRect,
+    radius: f32,
+) -> Option<()> {
+    if panel.decorations.is_empty() {
+        return Some(());
+    }
+    let outer = Rect {
+        w: (paint.rect.width / paint.cw).round() as u16,
+        h: (paint.rect.height / paint.ch).round() as u16,
+        ..Rect::default()
+    };
+    let geometry = compute_frame_geometry(panel, outer, panel.join_overlap, true);
+    let mut offsets = Padding::default();
+    // A half-block footer extends the panel fill halfway through the
+    // reserved bottom row. An adjacent edge ends at that same height.
+    let footer = |d: &EdgeDecoration| {
+        !panel.border
+            && d.placement == DecorationPlacement::Outside
+            && d.edge == Edge::Bottom
+            && d.glyph == DecorationGlyph::HalfBlock
+    };
+    let half = panel.decorations.iter().any(footer);
+    if half {
+        body.height += paint.ch * 0.5;
+    }
+    if !panel.border && panel.style.bg.is_some() {
+        // Repaint only empty padding. The remaining panel can contain
+        // live images, highlights or text belonging to child widgets.
+        for x in [body.x, body.x + body.width - paint.cw] {
+            for y in [body.y, body.y + body.height - paint.ch] {
+                // The footer covers only half a cell. Its own paint controls
+                // the bottom bend without erasing the preceding whole row.
+                if half && y != body.y {
+                    continue;
+                }
+                let Some(cell) = paint.at(x, y) else {
+                    continue;
+                };
+                if cell.symbol() == " " && colors(cell).1.to_rgb().is_some() {
+                    let corner = NativeRect::new(x, y, paint.cw, paint.ch);
+                    paint.mask(corner, false);
+                    paint.output.push(NativePrimitive::Box {
+                        rect: body,
+                        clip: corner,
+                        fill: colors(cell).1,
+                        radius,
+                        stroke: None,
+                        replace: None,
+                    });
+                }
+            }
+        }
+    }
+    for decoration in &panel.decorations {
+        let mut band = decoration_band(&geometry, decoration, &mut offsets);
+        if footer(decoration) {
+            // A vertical accent can paint a cap over either end.
+            band = band.inset(Padding {
+                left: u16::from(border_decoration(panel, Edge::Left)),
+                right: u16::from(border_decoration(panel, Edge::Right)),
+                ..Padding::default()
+            });
+        }
+        if band.is_empty() {
+            continue;
+        }
+        let area = paint.translated(outer, band);
+        if panel.has_header
+            && panel.border
+            && decoration.edge == Edge::Top
+            && decoration.placement == DecorationPlacement::Border
+        {
+            let fill = cap_fill(paint, area, true)?;
+            bar_corners(paint, area, body, radius, fill);
+            continue;
+        }
+        let border = decoration.placement == DecorationPlacement::Border;
+        if let Some(ink) = band_ink(paint, panel, decoration, area, band) {
+            // Terminal decoration glyphs default to a reset background.
+            // A narrow accent exposes both sides of that cell, so restore
+            // the panel or the surrounding container underneath it.
+            if !(border && panel.border)
+                && decoration.style.bg.is_none()
+                && paint
+                    .at(area.x, area.y)
+                    .is_some_and(|c| colors(c).1 == Color::Reset)
+            {
+                let inside = decoration.placement == DecorationPlacement::Inside;
+                let fill = if decoration.placement == DecorationPlacement::Outside {
+                    None
+                } else {
+                    panel
+                        .inner_style()
+                        .filter(|_| inside)
+                        .and_then(|s| s.bg)
+                        .or(panel.style.bg)
+                        .and_then(|bg| paint_to_cell_bg(bg, Some(paint.backdrop)))
+                        .map(from_cell_color)
+                };
+                paint.mask(area, true);
+                if let Some(fill) = fill {
+                    paint.output.push(NativePrimitive::Box {
+                        rect: body,
+                        clip: area,
+                        fill,
+                        radius,
+                        stroke: None,
+                        replace: None,
+                    });
+                }
+            }
+            if footer(decoration) {
+                paint.output.push(NativePrimitive::Box {
+                    rect: body,
+                    clip: area,
+                    fill: ink,
+                    radius,
+                    stroke: None,
+                    replace: Some(area),
+                });
+            } else {
+                accent(paint, decoration, body, area, ink, radius, panel.border);
+            }
+        } else if border && panel.border {
+            // The outline would otherwise hide custom border art.
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn band_ink(
+    paint: &Control<'_, '_>,
+    panel: &FrameNode,
+    d: &EdgeDecoration,
+    area: NativeRect,
+    band: Rect,
+) -> Option<Color> {
+    if d.thickness != 1 || matches!(d.glyph, DecorationGlyph::Custom(_)) {
+        return None;
+    }
+    let vertical = matches!(d.edge, Edge::Left | Edge::Right);
+    let glyph = d.glyph.resolve(d.edge);
+    if !matches!(
+        (vertical, glyph),
+        (true, '┃' | '│') | (false, '━' | '─' | '▬' | '▀')
+    ) {
+        return None;
+    }
+    let length = if vertical { band.h } else { band.w };
+    let mut ink = None;
+    for i in 0..length {
+        let (x, y) = if vertical {
+            (area.x, area.y + f32::from(i) * paint.ch)
+        } else {
+            (area.x + f32::from(i) * paint.cw, area.y)
+        };
+        let c = paint.at(x, y)?;
+
+        let cap = if i == 0 {
+            d.cap_start
+        } else if i + 1 == length {
+            d.cap_end
+        } else {
+            None
+        };
+        let expected = cap.unwrap_or(d.glyph).resolve(d.edge);
+        if matches!(cap, Some(DecorationGlyph::Custom(_))) {
+            return None;
+        }
+        let mut bytes = [0; 4];
+        let expected = expected.encode_utf8(&mut bytes);
+        if c.symbol() != expected {
+            // The cell painter joins a border decoration to its two
+            // corners. Accept exactly that junction, preserving other art.
+            if !panel.border
+                || d.placement != DecorationPlacement::Border
+                || (i != 0 && i + 1 != length)
+            {
+                return None;
+            }
+            let joined = [Some(panel.border_style), panel.focus_border_style()]
+                .into_iter()
+                .flatten()
+                .any(|style| {
+                    let g = style.glyphs();
+                    let corner = match (d.edge, i == 0) {
+                        (Edge::Top | Edge::Left, true) => g.top_left,
+                        (Edge::Right, true) | (Edge::Top, false) => g.top_right,
+                        (Edge::Left, false) | (Edge::Bottom, true) => g.bottom_left,
+                        (Edge::Right | Edge::Bottom, false) => g.bottom_right,
+                    };
+                    let mut cell = crate::render::buffer::Cell::new(corner);
+                    crate::render::symbols::merge_symbol(
+                        &mut cell,
+                        expected,
+                        panel.border_merge_mode,
+                    );
+                    cell.symbol() == c.symbol()
+                });
+            if !joined {
+                return None;
+            }
+        }
+        let color = colors(c).0;
+        if ink.is_some_and(|v| v != color) {
+            return None;
+        }
+        ink = Some(color);
+    }
+    ink.filter(|v| v.to_rgb().is_some())
+}
+
+fn accent(
+    paint: &mut Control<'_, '_>,
+    d: &EdgeDecoration,
+    body: NativeRect,
+    area: NativeRect,
+    ink: Color,
+    radius: f32,
+    bordered: bool,
+) {
+    let vertical = matches!(d.edge, Edge::Left | Edge::Right);
+    let width = match d.glyph.resolve(d.edge) {
+        '│' | '─' => 0.2,
+        _ => 0.5,
+    };
+    let width = (paint.cw * width)
+        .round()
+        .max(1.0)
+        .min(area.width.min(area.height));
+    let on_edge = d.placement == DecorationPlacement::Border;
+    let axis = if on_edge { body } else { area };
+    let trim = if on_edge && bordered { radius } else { 0.0 };
+    let mut stripe = if vertical {
+        axis.inset(0., trim)
+    } else {
+        axis.inset(trim, 0.)
+    };
+    if vertical {
+        stripe.x += if !on_edge {
+            (axis.width - width) * 0.5
+        } else if d.edge == Edge::Right {
+            axis.width - width
+        } else {
+            0.
+        };
+        stripe.width = width;
+    } else {
+        stripe.y += if !on_edge {
+            (axis.height - width) * 0.5
+        } else if d.edge == Edge::Bottom {
+            axis.height - width
+        } else {
+            0.
+        };
+        stripe.height = width;
+    }
+    if on_edge && !bordered {
+        // Reveal only the stripe along the rounded panel silhouette.
+        let saved = paint.clip;
+        paint.clip = paint.clip.intersection(stripe);
+        paint.paint(body, ink, None, radius, None);
+        paint.clip = saved;
+    } else {
+        paint.output.push(NativePrimitive::Accent {
+            rect: stripe,
+            clip: paint.clip,
+            fill: ink,
+            radius: width * 0.5,
+        });
+    }
+    // A transparent replacement leaves the original cell backgrounds in
+    // place for inset accents and outside bands.
+    paint.paint(area, Color::Transparent, None, 0., Some(area));
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::automation::SemanticRole;
+    use crate::host::{HostProfile, HostedApp, NativePrimitive, PixelSize};
+    use crate::prelude::*;
+    use crate::widgets::{DecorationPlacement, EdgeDecoration};
+
+    const INK: Color = Color::Rgb(241, 53, 120);
+    const BASE: Color = Color::Rgb(5, 6, 12);
+    const PANEL: Color = Color::Rgb(19, 20, 32);
+
+    struct Pane {
+        border: bool,
+        placement: DecorationPlacement,
+    }
+
+    impl Component for Pane {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let bar: Element = HStack::new()
+                .padding((0, 1))
+                .height(Length::Px(1))
+                .style(Style::new().bg(INK))
+                .child(Text::new("Build"))
+                .into();
+            let body = Frame::new()
+                .border(self.border)
+                .padding(1)
+                .style(Style::new().fg(Color::White).bg(PANEL))
+                .decoration(
+                    EdgeDecoration::new(Edge::Left)
+                        .placement(self.placement)
+                        .style(Style::new().fg(INK)),
+                )
+                .child(VStack::new().padding((0, 1)).child(Text::new("log")));
+            let body = if self.border {
+                body.footer_left("Ready")
+            } else {
+                body
+            };
+            VStack::new()
+                .style(Style::new().bg(BASE))
+                .child(bar.semantic_role(SemanticRole::Heading))
+                .child(body)
+                .into()
+        }
+    }
+
+    #[test]
+    fn native_pane_uses_the_terminal_decoration_band_and_keeps_heading_glyphs() {
+        use DecorationPlacement::{Border, Inside, Outside};
+        let mut profile = HostProfile::new(
+            26,
+            9,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        profile.native_rendering = true;
+        for border in [false, true] {
+            for placement in [Border, Inside, Outside] {
+                let mut app =
+                    HostedApp::new(App::new(), Pane { border, placement }, (), profile, ())
+                        .unwrap();
+                let frame = app.frame().unwrap().unwrap();
+                let surface = &frame.surfaces[0];
+                assert_eq!(surface.cells.cell(1, 0).unwrap().symbol(), "B");
+                let col = match placement {
+                    Inside => 1 + u16::from(border),
+                    _ => 0,
+                };
+                assert_eq!(surface.cells.cell(col, 3).unwrap().symbol(), "┃");
+                let area = crate::host::NativeRect::new(f32::from(col) * 10., 60., 10., 20.);
+                let exposed = if placement == Outside { BASE } else { PANEL };
+                assert!(surface.primitives.iter().any(|op| matches!(op,NativePrimitive::Box{rect,clip,fill,..} if *fill==exposed && rect.intersection(*clip).intersection(area)==area)), "missing {placement:?} background with border={border}");
+                let stripe = surface
+                    .primitives
+                    .iter()
+                    .find_map(|op| match op {
+                        NativePrimitive::Accent {
+                            rect, fill: INK, ..
+                        } => Some(*rect),
+                        NativePrimitive::Box {
+                            rect,
+                            fill: INK,
+                            clip,
+                            ..
+                        } if clip.y >= 20. => Some(rect.intersection(*clip)),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {placement:?} accent with border={border}"));
+                assert!(
+                    stripe.x >= f32::from(col) * 10.
+                        && stripe.x + stripe.width <= f32::from(col + 1) * 10.
+                );
+                if border {
+                    let ops = surface.primitives;
+                    let index = ops
+                        .iter()
+                        .position(|op| {
+                            matches!(
+                                op,
+                                NativePrimitive::Label {
+                                    footer: true,
+                                    offset_x: 10.,
+                                    ..
+                                }
+                            )
+                        })
+                        .expect("flush footer clears the curve");
+                    let NativePrimitive::Label { clip: gap, .. } = ops[index] else {
+                        unreachable!()
+                    };
+                    for later in &ops[index + 1..] {
+                        if let NativePrimitive::Box {
+                            rect,
+                            clip,
+                            fill: BASE,
+                            ..
+                        } = later
+                        {
+                            let overlap = rect.intersection(*clip).intersection(gap);
+                            assert!(
+                                overlap.width == 0. || overlap.height == 0.,
+                                "the parent fill must not cover the shifted last glyph"
+                            );
+                        }
+                    }
+                }
+                if border && placement == Border {
+                    assert!(
+                        stripe.y > 20. && stripe.y + stripe.height < 180.,
+                        "finish before both corners"
+                    );
+                    assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Box{rect,radius,fill:INK,..} if rect.y==0. && rect.width==260. && *radius>0.)));
+                    assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Box{rect,radius,stroke:Some(_),..} if rect.y==20. && rect.width==260. && *radius==0.)));
+                }
+            }
+        }
+    }
+}
