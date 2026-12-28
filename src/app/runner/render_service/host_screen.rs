@@ -222,12 +222,7 @@ impl<C: Component> AppRunner<C> {
         presentation.take_images(&self.images);
         #[cfg(feature = "native-render")]
         if screen.native_rendering {
-            presentation.update_native(
-                &self.core.tree,
-                self.focus.focused,
-                self.mouse.hovered,
-                screen.cell,
-            );
+            presentation.update_native(&self.core.tree, self.focus.focused, screen.cell);
         }
         self.presentation = presentation;
 
@@ -321,12 +316,7 @@ impl<C: Component> AppRunner<C> {
         });
         presentation.take_images(&screen.images);
         presentation.set_cursor(cursor);
-        presentation.update_native(
-            &self.core.tree,
-            self.focus.focused,
-            self.mouse.hovered,
-            screen.cell,
-        );
+        presentation.update_native(&self.core.tree, self.focus.focused, screen.cell);
         let background = self
             .resolved_screen_background()
             .and_then(|style| style.bg)
@@ -365,12 +355,8 @@ impl<C: Component> AppRunner<C> {
         self.presentation.take_images(&self.images);
         #[cfg(feature = "native-render")]
         if screen.native_rendering {
-            self.presentation.update_native(
-                &self.core.tree,
-                self.focus.focused,
-                self.mouse.hovered,
-                screen.cell,
-            );
+            self.presentation
+                .update_native(&self.core.tree, self.focus.focused, screen.cell);
         }
 
         if plan.keeps_caret && cursor_position.get().is_none() {

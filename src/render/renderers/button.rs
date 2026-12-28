@@ -549,26 +549,6 @@ fn button_styles(
     ]
 }
 
-#[cfg(feature = "native-render")]
-pub(in crate::render) fn paints_fill(
-    node: &crate::widgets::internal::ButtonNode,
-    theme: &crate::style::Theme,
-    focused: bool,
-    hovered: bool,
-) -> bool {
-    let [base, focus, hover, disabled] = button_styles(node, theme);
-    let style = resolve_interactive_style_raw(
-        base,
-        focus,
-        hover,
-        disabled,
-        focused,
-        hovered,
-        node.disabled,
-    );
-    visible_fill(style).is_some()
-}
-
 pub(crate) fn render_button_node(
     state: &mut RenderState<'_, '_, '_>,
     node_id: NodeId,

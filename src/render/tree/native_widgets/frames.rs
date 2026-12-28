@@ -50,8 +50,12 @@ pub(super) fn paint(
     }
     let radius = if outer_overlay {
         surface.corner_radius
-    } else {
+    } else if panel.border {
+        // outline() applies this radius only to a resolved Rounded border.
         (paint.cw * 0.75).min(paint.ch * 0.45).round()
+    } else {
+        // An inline decoration occupies a band. It does not lift the panel.
+        0.
     };
     let bar =
         if panel.border && !panel.has_header && !panel.header.has_labels() && node.rect == inner {
@@ -192,7 +196,7 @@ pub(super) fn decorations(
     if half {
         body.height += paint.ch * 0.5;
     }
-    if !panel.border && panel.style.bg.is_some() {
+    if !panel.border && radius > 0. && panel.style.bg.is_some() {
         panel_corners(paint, body, radius, half);
     }
     for decoration in &panel.decorations {
@@ -455,7 +459,7 @@ fn accent(
         stripe.height = width;
     }
     if on_edge && !bordered {
-        // Reveal only the stripe along the rounded panel silhouette.
+        // Reveal only the stripe along the panel silhouette.
         let saved = paint.clip;
         paint.clip = paint.clip.intersection(stripe);
         paint.paint(body, ink, None, radius, None);
@@ -465,11 +469,7 @@ fn accent(
             rect: stripe,
             clip: paint.clip,
             fill: ink,
-            radius: if on_edge && radius == 0. {
-                0.
-            } else {
-                width * 0.5
-            },
+            radius: if radius == 0. { 0. } else { width * 0.5 },
         });
     }
     // A transparent replacement leaves the original cell backgrounds in
@@ -534,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn outside_accent_ends_with_the_rounded_half_row_and_preserves_terminal_caps() {
+    fn outside_accent_ends_with_the_square_half_row_and_preserves_terminal_caps() {
         use crate::widgets::DecorationGlyph;
         struct Dock;
         impl Component for Dock {
@@ -579,11 +579,14 @@ mod tests {
         assert_eq!(surface.cells.cell(0, 4).unwrap().symbol(), "╹");
         assert_eq!(surface.cells.cell(1, 4).unwrap().symbol(), "▀");
         let ops = surface.primitives;
-        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Accent { rect,fill:INK,.. } if rect.x>0. && rect.x+rect.width<10. && rect.height==94.5)));
-        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Box { rect,clip,fill:PANEL,radius,.. } if rect.x==10. && rect.height==94.5 && *radius>0. && clip.y==84.)));
-        for x in [10., 190.] {
-            assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Box { rect,fill:Color::Reset,.. } if rect.x==x && rect.y==0.)), "the app canvas hides the fallback at {x}");
-        }
+        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Accent { rect,fill:INK,radius:0.,.. } if rect.x>0. && rect.x+rect.width<10. && rect.height==94.5)));
+        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Box { rect,clip,fill:PANEL,radius:0.,.. } if rect.x==10. && rect.height==94.5 && clip.y==84.)));
+        assert!(
+            !ops.iter().any(
+                |op| matches!(op, NativePrimitive::Mask {rect, ..} if rect.x >= 10. && rect.y == 0.)
+            ),
+            "the square top corners keep their painted cells"
+        );
     }
 
     #[test]
@@ -647,6 +650,12 @@ mod tests {
                     stripe.x >= f32::from(col) * 10.
                         && stripe.x + stripe.width <= f32::from(col + 1) * 10.
                 );
+                if style == BorderStyle::Plain {
+                    assert!(surface.primitives.iter().all(|op| !matches!(op,
+                        NativePrimitive::Box { radius, .. } | NativePrimitive::Accent { radius, .. }
+                        if *radius > 0.
+                    )), "unexpected curve on {placement:?} with border={border}");
+                }
                 if border {
                     let ops = surface.primitives;
                     let index = ops
@@ -683,17 +692,12 @@ mod tests {
                 }
                 if border && placement == Border {
                     if style == BorderStyle::Plain {
-                        assert!(surface.primitives.iter().any(|op| matches!(
-                            op,
-                            NativePrimitive::Accent {
-                                radius: 0.,
-                                fill: INK,
-                                ..
-                            }
+                        // The footer brings the lower edge up half a row.
+                        // A square accent reaches both ends of that edge.
+                        assert!(surface.primitives.iter().any(|op| matches!(op,
+                            NativePrimitive::Box { rect, stroke: Some(_), .. }
+                                if rect.y == stripe.y && rect.height == stripe.height
                         )));
-                        assert!(surface.primitives.iter().all(
-                            |op| !matches!(op, NativePrimitive::Box{radius, ..} if *radius>0.)
-                        ));
                         continue;
                     }
                     assert!(

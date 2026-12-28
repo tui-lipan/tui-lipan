@@ -772,6 +772,16 @@ let full_custom = Theme::default()
 
 ### Overlay Chrome (Native Hosts Only)
 
+Use rounded corners and shadows to show that a modal, popover or toast
+floats above the current view. Inline surfaces keep the terminal's square
+edges. A background, accent stripe or half-block footer on a composer or
+message adds no rounding. Filled buttons keep their cell backgrounds,
+including inside dialogs. Only the outer surface uses overlay chrome.
+
+For a visible curved border on an inline frame, choose `BorderStyle::Rounded`.
+This also lets an application offer a pane border preference. The pane can
+have rounded corners while the controls inside it stay square.
+
 `Theme::overlay_chrome` (`OverlayChromePalette`) lets a theme opt in to host-drawn rounded corners
 and soft drop shadows for overlay surfaces (`modal`, `popover`, `toast`). All three slots default
 to `None` (off: square corners, no shadow), and terminal frontends ignore `OverlayChrome` and

@@ -529,13 +529,12 @@ impl Presentation {
         &mut self,
         tree: &crate::core::node::NodeTree,
         focused: Option<NodeId>,
-        hovered: Option<NodeId>,
         cell_size: PixelSize,
     ) {
         let Some(frame) = self.local_frame(cell_size, None, &self.pending) else {
             return;
         };
-        let lists = crate::render::tree::native_display_list(tree, focused, hovered, &frame);
+        let lists = crate::render::tree::native_display_list(tree, focused, &frame);
         let layers = self
             .frame
             .iter_mut()

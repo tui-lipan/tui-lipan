@@ -3470,7 +3470,6 @@ pub(crate) struct NativeDrawing {
 pub(crate) fn native_display_list(
     tree: &NodeTree,
     focused: Option<NodeId>,
-    hovered: Option<NodeId>,
     frame: &crate::host::PresentationFrame<'_>,
 ) -> Vec<NativeDrawing> {
     let mut output = vec![NativeDrawing::default(); frame.surfaces.len()];
@@ -3478,7 +3477,7 @@ pub(crate) fn native_display_list(
     if frame.cell_size.width == 0 || frame.cell_size.height == 0 {
         return output;
     }
-    native_widgets::collect(tree, focused, hovered, frame, &mut output);
+    native_widgets::collect(tree, focused, frame, &mut output);
     native_text::collect(tree, frame, &mut output);
     output
 }

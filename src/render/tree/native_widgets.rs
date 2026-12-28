@@ -23,7 +23,6 @@ use crate::widgets::{
 pub(crate) fn collect(
     tree: &NodeTree,
     focused: Option<NodeId>,
-    hovered: Option<NodeId>,
     frame: &PresentationFrame<'_>,
     output: &mut [super::NativeDrawing],
 ) {
@@ -53,9 +52,7 @@ pub(crate) fn collect(
         };
         let mut paint = Control::new(node, focused, frame, output, bounds);
         match &node.kind {
-            NodeKind::Button(button) => {
-                paint.button(button, focused == Some(node.id), hovered == Some(node.id))
-            }
+            NodeKind::Button(button) => paint.button(button),
             NodeKind::Checkbox(check) => paint.checkbox(check),
             NodeKind::Slider(slider) => paint.slider(slider, node.rect),
             NodeKind::ProgressBar(progress) => paint.progress(progress, node.rect),
@@ -227,7 +224,7 @@ impl<'a, 'b> Control<'a, 'b> {
         });
     }
 
-    fn button(&mut self, button: &ButtonNode, focused: bool, hovered: bool) {
+    fn button(&mut self, button: &ButtonNode) {
         let rect = self.rect;
         if rect.width < self.cw * 2.0 || rect.height < self.ch {
             return;
@@ -323,41 +320,10 @@ impl<'a, 'b> Control<'a, 'b> {
         {
             return;
         }
-        // A foreground-only action owns no corners or focus ring. Keep bracket
-        // glyphs and custom caps as drawn, and never fabricate a missing outline.
+        // The cells already carry the resolved fill, including hover and focus.
+        // Shape the label without replacing the background or custom caps.
         if outlined {
             self.border(rect);
-        } else if button.variant == ButtonVariant::Filled
-            && button.cap.chars().is_none()
-            && crate::render::renderers::button::paints_fill(button, self.theme, focused, hovered)
-        {
-            let fill = colors(cell).1;
-            // Keep the cell paint when neighbouring surfaces disagree. In
-            // particular, never borrow another button's fill or the app backdrop.
-            let mut adjacent = [
-                (rect.x - self.cw, y),
-                (rect.x + rect.width, y),
-                (rect.x, rect.y - self.ch),
-                (rect.x, rect.y + rect.height),
-            ]
-            .into_iter()
-            .filter_map(|(x, y)| self.at(x, y))
-            .map(|c| colors(c).1);
-            if let Some(behind) = adjacent.next()
-                && behind != fill
-                && behind.to_rgb().is_some()
-                && fill.to_rgb().is_some()
-                && adjacent.all(|bg| bg == behind)
-            {
-                self.paint(rect, behind, None, 0.0, None);
-                self.paint(
-                    rect.inset(self.cw * 0.10, self.ch * 0.055),
-                    fill,
-                    None,
-                    self.ch * 0.35,
-                    None,
-                );
-            }
         }
         let align = match button.align {
             Align::Start => NativeAlign::Left,
@@ -870,7 +836,7 @@ mod tests {
             .count();
         assert_eq!(masked, 6);
         let mut output = vec![super::super::NativeDrawing::default(); frame.surfaces.len()];
-        collect(&layout.runner.core.tree, None, None, &frame, &mut output);
+        collect(&layout.runner.core.tree, None, &frame, &mut output);
         let mut masks = Vec::new();
         for primitive in &output[0].primitives {
             match primitive {
@@ -964,20 +930,26 @@ mod tests {
         collect(
             &layout.runner.core.tree,
             layout.focused(),
-            None,
             &frame,
             &mut output,
         );
         let ops = &output[0].primitives;
+        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text {text, rect, ..} if text == "esc" && rect.width == 30.0)));
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, NativePrimitive::Text {text, ..} if text == "OK"))
+        );
+        assert!(
+            frame.surfaces[0]
+                .cells
+                .row(0)
+                .any(|cell| cell.symbol() == "O" && cell.bg() == ACTION)
+        );
         assert!(
             !ops.iter()
-                .any(|op| matches!(op, NativePrimitive::Box {rect, ..} if rect.x < 30.0)),
-            "a foreground-only button must not repaint the modal"
+                .any(|op| matches!(op, NativePrimitive::Box { .. })),
+            "both the hint and the focused action keep their cell backgrounds"
         );
-        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text {text, rect, ..} if text == "esc" && rect.width == 30.0)));
-        assert!(ops.iter().any(
-            |op| matches!(op, NativePrimitive::Box {fill: ACTION, radius, ..} if *radius > 0.0)
-        ));
     }
 
     #[test]
@@ -1032,13 +1004,10 @@ mod tests {
         );
         let mut host = HostedApp::new(app(), Palette, (), profile, ()).unwrap();
         let frame = host.frame().unwrap().unwrap();
-        let ops = &super::super::native_display_list(
-            &layout.runner.core.tree,
-            layout.focused(),
-            None,
-            &frame,
-        )[0]
-        .primitives;
+        let ops =
+            &super::super::native_display_list(&layout.runner.core.tree, layout.focused(), &frame)
+                [0]
+            .primitives;
         assert!(
             !ops.iter()
                 .any(|op| matches!(op, NativePrimitive::Box { rect,.. } if rect.y < 40.0)),
@@ -1108,9 +1077,8 @@ mod tests {
         let mut host = HostedApp::new(App::new(), Controls, (), profile, ()).unwrap();
         let frame = host.frame().unwrap().unwrap();
         let grid = frame.surfaces[0].cells;
-        let ops = &super::super::native_display_list(&layout.runner.core.tree, None, None, &frame)
-            [0]
-        .primitives;
+        let ops = &super::super::native_display_list(&layout.runner.core.tree, None, &frame)[0]
+            .primitives;
         assert_eq!(grid.cell(19, 0).unwrap().symbol(), "]");
         assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text{rect, text, align:NativeAlign::Right, ..} if text == "Back" && rect.x + rect.width == 160.)));
         assert!(
@@ -1177,8 +1145,7 @@ mod tests {
         assert_eq!(host.advance().unwrap(), Wait::Now);
         let frame = host.frame().unwrap().unwrap();
         assert_eq!(frame.surfaces.len(), 2);
-        let output =
-            super::super::native_display_list(&layout.runner.core.tree, None, None, &frame);
+        let output = super::super::native_display_list(&layout.runner.core.tree, None, &frame);
         assert!(output[0].primitives.iter().any(|op| matches!(op, NativePrimitive::Box { replace: Some(r), .. } if r.width == 10.0 && r.y == 0.0 && r.height > 0.0 && r.height < 160.0)));
         assert!(output[1].primitives.iter().any(|op| matches!(op, NativePrimitive::Text { text, rect, clip, .. } if text.contains("Entry 8") && rect.y == 160.0 && clip.height == 180.0)));
     }

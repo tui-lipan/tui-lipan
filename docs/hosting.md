@@ -35,12 +35,14 @@ clip and opacity. Interpret the operations together with the original cells.
   then clip to the label gap. A noninteractive title can move one cell away
   from a corner. Interactive labels and toast actions keep their hit regions.
   Map shaped text hits back to the original cells.
-- Let labels and rounded `Accent` marks extend past the contour within their
+- Let labels and `Accent` marks extend past the contour within their
   own clip and the enclosing surface clip. An integrated thumb straddles the
   stroke. An overlay title or footer can use the panel background as a glyph
   outline where the backdrop would obscure it.
 
-Only a frame flush with a separate modal, popover or toast surface defines
+Use the supplied radii for [frames and overlays](styling.md#overlay-chrome-native-hosts-only).
+A host should keep inline cell backgrounds square when drawing a label or
+accent over them. Only a frame flush with a separate modal, popover or toast surface defines
 its outer contour. The surface reports a zero corner radius for a sharp
 border, including when a focused frame switches to a sharp style.
 Each labeled edge moves in half a row to cross the label.
