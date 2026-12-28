@@ -661,8 +661,8 @@ pub(crate) struct MouseTrackingState {
         Option<crate::app::mouse_dispatch::terminal_right::TerminalRightPress>,
     /// A middle-click handler owns drag/release even after its subtree disappears.
     pub middle_click_press_consumed: bool,
-    /// The button whose press ran an app shortcut, which owns its drag and release.
-    pub bound_press: Option<MouseButton>,
+    /// The held buttons whose press ran an app shortcut, which owns their drag and release.
+    pub bound_presses: Vec<MouseButton>,
     /// A secondary press reached the clipboard paste fallback during this pointer dispatch.
     #[cfg(all(feature = "ui-snapshot-json", not(target_arch = "wasm32")))]
     pub pointer_paste_requested: bool,

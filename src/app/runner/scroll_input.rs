@@ -338,6 +338,7 @@ impl<C: Component> AppRunner<C> {
             return Ok(false);
         }
         if !self.take_bound_scroll(&mut scroll, mouse, dirty) {
+            self.forget_scroll(dirty);
             self.sync_pointer_modifiers(dirty);
             return Ok(false);
         }

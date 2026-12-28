@@ -30,6 +30,14 @@ pub(super) struct BoundWheel {
 }
 
 impl BoundWheel {
+    fn forget(&mut self, horizontal: bool) {
+        if horizontal {
+            self.x = 0.0;
+        } else {
+            self.y = 0.0;
+        }
+    }
+
     /// Add part of a notch and take the whole ones. Turning back starts over.
     fn add(&mut self, mods: KeyMods, horizontal: bool, notches: f64) -> u16 {
         if self.mods != mods {
@@ -118,26 +126,24 @@ impl<C: Component> AppRunner<C> {
     /// Offer a press or one notch of the wheel to app shortcuts. A press that ran one keeps its
     /// drag and release from widgets too.
     pub(super) fn dispatch_mouse_command(&mut self, mouse: MouseEvent) -> MouseCommand {
-        let bound = &mut self.mouse.bound_press;
+        let bound = &mut self.mouse.bound_presses;
         let command = match mouse.kind {
-            MouseKind::Drag(button) if *bound == Some(button) => {
+            MouseKind::Drag(button) if bound.contains(&button) => {
                 MouseCommand::Taken { repaint: false }
             }
-            MouseKind::Up(button) if *bound == Some(button) => {
-                *bound = None;
+            MouseKind::Up(button) if bound.contains(&button) => {
+                bound.retain(|held| *held != button);
                 MouseCommand::Taken { repaint: false }
             }
             MouseKind::Down(button) => {
-                if *bound == Some(button) {
-                    // The release was lost.
-                    *bound = None;
-                }
+                // Still held only if its release was lost.
+                bound.retain(|held| *held != button);
                 let Some(step) = KeyStep::from_mouse_event(&mouse) else {
                     return MouseCommand::None;
                 };
                 let command = self.run_mouse_step(step, mouse);
                 if command != MouseCommand::None {
-                    self.mouse.bound_press = Some(button);
+                    self.mouse.bound_presses.push(button);
                 }
                 command
             }
@@ -169,8 +175,20 @@ impl<C: Component> AppRunner<C> {
         0
     }
 
+    /// Whether a horizontal wheel may be recorded or run a command. Within a burst the notches
+    /// before it have yet to run, and they may start the chord it goes on with.
+    fn may_take_wheel(&mut self, step: KeyStep) -> bool {
+        if key_capture::mouse_recorder(&self.core.tree, self.focus.focused).is_some() {
+            return true;
+        }
+        let registry = self.core.ctx.command_registry();
+        let runtime = &mut self.key_dispatch_state.command_runtime;
+        runtime.sync_registry(&registry);
+        runtime.mentions(step)
+    }
+
     /// A pointer report in app coordinates, with its modifiers noted, or the shortcut a horizontal
-    /// wheel is about to run. Widgets are not told of one that runs none.
+    /// wheel may run. Widgets are not told of a horizontal wheel.
     pub(super) fn receive_pointer(&mut self, pointer: HostPointer) -> CoalescedPointer {
         let trigger = match pointer.kind {
             HostPointerKind::ScrollLeft => MouseTrigger::WheelLeft,
@@ -183,7 +201,7 @@ impl<C: Component> AppRunner<C> {
         };
         match self.convert_pointer(vertical) {
             CoalescedPointer::Inside(mouse)
-                if self.takes_mouse_step(KeyStep::mouse(trigger, mouse.mods), mouse) =>
+                if self.may_take_wheel(KeyStep::mouse(trigger, mouse.mods)) =>
             {
                 CoalescedPointer::BoundWheel(trigger, mouse)
             }
@@ -232,6 +250,8 @@ impl<C: Component> AppRunner<C> {
             }
         };
         let mut left = (x, y);
+        // A finger never moves quite straight, so of smooth scrolling only the main direction counts.
+        let main_is_horizontal = x.abs() > y.abs();
         for (horizontal, delta) in [(false, y), (true, x)] {
             if delta == 0.0 || !delta.is_finite() {
                 continue;
@@ -243,6 +263,7 @@ impl<C: Component> AppRunner<C> {
                 (true, false) => MouseTrigger::WheelRight,
             };
             if !self.takes_mouse_step(KeyStep::mouse(trigger, scroll.modifiers), mouse) {
+                self.bound_wheel.forget(horizontal);
                 continue;
             }
             if horizontal {
@@ -252,14 +273,27 @@ impl<C: Component> AppRunner<C> {
             }
             let notches = match line {
                 None => delta,
-                // A finger never moves quite straight, so only the main direction counts.
-                Some(_) if delta.abs() < if horizontal { y.abs() } else { x.abs() } => continue,
-                Some(line) => delta / (line * LINES_PER_NOTCH),
-            };
-            for _ in 0..self.bound_wheel.add(scroll.modifiers, horizontal, notches) {
-                if !self.run_wheel_step(trigger, mouse, dirty) {
-                    break;
+                Some(_) if horizontal != main_is_horizontal => continue,
+                Some(line) => {
+                    left = (0.0, 0.0);
+                    delta / (line * LINES_PER_NOTCH)
                 }
+            };
+            let whole = self.bound_wheel.add(scroll.modifiers, horizontal, notches);
+            for rest in (1..=whole).rev() {
+                if self.run_wheel_step(trigger, mouse, dirty) {
+                    continue;
+                }
+                // The chord is over, so the other notches scroll.
+                if line.is_none() {
+                    let rest = f64::from(rest).copysign(delta);
+                    if horizontal {
+                        left.0 = rest;
+                    } else {
+                        left.1 = rest;
+                    }
+                }
+                break;
             }
         }
         let (x, y) = left;

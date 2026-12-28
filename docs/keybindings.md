@@ -296,7 +296,8 @@ CommandEntry::builder("app.next_tab")
   it. A plain `wheelup` therefore stops everything from scrolling up, so give the wheel a modifier.
   Input without a binding works as before.
 - Commands run where keyboard shortcuts would: not while a modal with nothing focused is open, nor
-  over a focused terminal that takes every key.
+  over a focused terminal that takes every key. One that only sees keys first, as with
+  `TerminalKeyPolicy::TerminalFirst`, still leaves bound mouse input to the app.
 - Each notch runs the command once. A trackpad that reports pixels runs it once per three lines.
   Terminals that turn a trackpad into wheel notches decide themselves how many to send.
 - A press runs the command, and its drag and release go nowhere else.
@@ -327,7 +328,7 @@ reported in a Windows console.
 
 `feed` retries a key that continues no pending chord as the start of a new one. `continue_chord(&KeyEvent)` only continues: a key that continues nothing returns `None` and resets the matcher, so the caller can send it elsewhere, such as to a focused widget. App command chords work this way, so a mismatching key goes through the [`ChordMismatchPolicy`](enums.md#chordmismatchpolicy) and never opens an unrelated chord.
 
-`feed_mouse(&MouseEvent)` does the same for mouse input, except that input no binding takes leaves a pending chord waiting.
+`feed_mouse(&MouseEvent)` does the same for mouse input, except that input no binding takes leaves a pending chord waiting. A `MouseEvent` never carries a horizontal wheel, so `wheelleft` and `wheelright` match only as shortcuts of registered commands.
 
 If one key is both a full single-step binding and a prefix of a longer chord, the matcher stays **pending** until the next key disambiguates. `pending_prefix()` returns the keys accepted so far while it is pending.
 
@@ -436,7 +437,8 @@ and `BackTab` becomes `shift-tab`, exactly as `matches_sequence` treats the same
 
 `KeyBinding::from_mouse_event(&event)` does the same for a wheel notch or a press of a button that
 can be bound, and returns `None` for other mouse events. A focused `KeyCapture` with
-[`on_mouse_binding`](widgets/input.md#keycapture) records them wherever the pointer is.
+[`on_mouse_binding`](widgets/input.md#keycapture) records them wherever the pointer is, and the
+horizontal wheel too.
 
 `KeyBinding::conflicts_with(&other)` is true when one binding would fire before the other could
 finish: they are equal, or one's steps start the other's (`ctrl+x` and `ctrl+x b`). Run it before

@@ -3,8 +3,10 @@
 use std::sync::Arc;
 
 use super::input_queue::{EventSource, InputQueue};
+use super::pointer_burst::CoalescedPointer;
 use super::{AppRunner, DirtyTracker};
 use crate::Result;
+use crate::app::input::mouse::Wheel;
 use crate::automation::{SemanticAction, SemanticNode, SemanticRole, SemanticTree, click_point};
 use crate::core::component::Component;
 use crate::core::event::{KeyCode, KeyEvent, KeyMods, MouseButton};
@@ -89,7 +91,7 @@ impl<C: Component> AppRunner<C> {
                 }
             }
             HostSemanticActionKind::Scroll(direction) => {
-                self.scroll_semantic_node(node, direction, input, dirty)?;
+                self.scroll_semantic_node(node, direction, dirty);
             }
             HostSemanticActionKind::SetTextSelection { anchor, focus } => {
                 if let Some(runtime_id) = node.runtime_node {
@@ -239,28 +241,34 @@ impl<C: Component> AppRunner<C> {
         dirty.mark_layout();
     }
 
-    fn scroll_semantic_node<S: EventSource>(
+    /// Scroll `node` itself, past any command the wheel is bound to.
+    fn scroll_semantic_node(
         &mut self,
         node: &SemanticNode,
         direction: SemanticScrollDirection,
-        input: &mut InputQueue<S>,
         dirty: &mut DirtyTracker,
-    ) -> Result<()> {
+    ) {
         let (x, y) = click_point(node.clipped_bounds);
         if !node.in_view || !self.is_reached_by(node, PointerUse::Wheel, (x, y)) {
-            return Ok(());
+            return;
         }
         let (Ok(col), Ok(row)) = (u16::try_from(x), u16::try_from(y)) else {
-            return Ok(());
+            return;
         };
         let kind = match direction {
             SemanticScrollDirection::Up => HostPointerKind::ScrollUp,
             SemanticScrollDirection::Down => HostPointerKind::ScrollDown,
-            SemanticScrollDirection::Left => HostPointerKind::ScrollLeft,
-            SemanticScrollDirection::Right => HostPointerKind::ScrollRight,
+            // One notch of a horizontal wheel scrolls nothing.
+            SemanticScrollDirection::Left | SemanticScrollDirection::Right => return,
         };
-        self.handle_pointer(HostPointer::new(kind, col, row), input, dirty)?;
-        Ok(())
+        let pointer = HostPointer::new(kind, col, row);
+        self.mouse.sub_cell.set(None);
+        self.mouse.pointer_outside.set(false);
+        if let CoalescedPointer::Inside(mouse) = self.convert_pointer(pointer) {
+            self.forget_scroll(dirty);
+            self.scroll_wheel(mouse, Wheel::notches(1), dirty);
+        }
+        self.sync_pointer_modifiers(dirty);
     }
 
     /// Whether the event `pointer` sends to `cell` in `node` does what it does there, instead of

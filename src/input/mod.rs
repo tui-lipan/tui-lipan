@@ -184,6 +184,9 @@ impl KeyBinding {
     /// Builds the one-step binding a mouse event stands for: a notch of the wheel, or a press of
     /// the middle, a side or an extra button.
     ///
+    /// A [`MouseEvent`] never carries a horizontal wheel, so `wheelleft` and `wheelright` come only
+    /// from [`KeyCapture::on_mouse_binding`](crate::prelude::KeyCapture::on_mouse_binding).
+    ///
     /// Returns `None` for anything else. The left and right buttons act on what is under the
     /// pointer and cannot be bound.
     pub fn from_mouse_event(mouse: &MouseEvent) -> Option<Self> {
@@ -448,6 +451,13 @@ impl ChordIndex {
             Self::Large(edges) => edges.get(&key).copied(),
         }
     }
+
+    fn mentions(&self, step: KeyStep) -> bool {
+        match self {
+            Self::Small(edges) => edges.iter().any(|((_, s), _)| *s == step),
+            Self::Large(edges) => edges.keys().any(|(_, s)| *s == step),
+        }
+    }
 }
 
 /// Stateful matcher for key chord sequences.
@@ -556,6 +566,8 @@ impl<T> ChordMatcher<T> {
     ///
     /// Works as [`Self::feed`], except that mouse input no binding takes, such as motion or a
     /// scroll, returns [`ChordResult::None`] and leaves a pending chord waiting for its next key.
+    /// A [`MouseEvent`] never carries a horizontal wheel, so nothing here matches `wheelleft` or
+    /// `wheelright`. Shortcuts of registered commands do.
     pub fn feed_mouse(&mut self, mouse: &MouseEvent) -> ChordResult<&T> {
         match KeyStep::from_mouse_event(mouse) {
             Some(step) if self.accepts(step) => self.advance(step, true),
@@ -566,6 +578,11 @@ impl<T> ChordMatcher<T> {
     /// Whether `step` continues the pending chord, or matches or starts a binding of its own.
     pub(crate) fn accepts(&self, step: KeyStep) -> bool {
         self.index.lookup(self.prefix, step).is_some() || self.index.lookup(0, step).is_some()
+    }
+
+    /// Whether `step` is a part of any binding, wherever in it.
+    pub(crate) fn mentions(&self, step: KeyStep) -> bool {
+        self.index.mentions(step)
     }
 
     /// Rebuilt with other bindings, take up the chord pending in `previous` if they still

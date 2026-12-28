@@ -344,22 +344,29 @@ impl<C: Component> AppRunner<C> {
         }
     }
 
-    fn finish_scroll(&mut self, burst: PointerBurst, dirty: &mut DirtyTracker) {
-        self.forget_scroll(dirty);
-        let notches = self.run_wheel_commands(burst.mouse, burst.count, dirty);
+    /// Run the commands `notches` of the wheel are bound to and scroll by the rest.
+    fn turn_wheel(&mut self, mouse: MouseEvent, notches: u16, dirty: &mut DirtyTracker) {
+        let notches = self.run_wheel_commands(mouse, notches, dirty);
         if notches > 0 {
             // A scrolled view is re-reconciled from the cached element tree so newly visible
             // children are laid out, and a scrolled terminal is only repainted; neither reruns
             // view().
-            self.scroll_wheel(burst.mouse, Wheel::notches(notches), dirty);
+            self.scroll_wheel(mouse, Wheel::notches(notches), dirty);
         }
+    }
+
+    fn finish_scroll(&mut self, burst: PointerBurst, dirty: &mut DirtyTracker) {
+        self.forget_scroll(dirty);
+        self.turn_wheel(burst.mouse, burst.count, dirty);
         match burst.end {
             BurstEnd::Drained | BurstEnd::BoundWheel(..) => {}
             BurstEnd::Left => self.apply_pointer_leave(dirty),
             BurstEnd::Then(next, sub_cell, outside) => {
                 self.mouse.sub_cell.set(sub_cell);
                 self.mouse.pointer_outside.set(outside);
-                if self.dispatch_mouse(next) {
+                if matches!(next.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+                    self.turn_wheel(next, 1, dirty);
+                } else if self.dispatch_mouse(next) {
                     self.mark_input_dirty(dirty, DirtyLevel::Full, "input:mouse");
                 }
             }

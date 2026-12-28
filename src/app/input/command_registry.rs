@@ -636,6 +636,11 @@ impl CommandShortcutRuntime {
         self.matcher.accepts(step)
     }
 
+    /// Whether a shortcut has `step` anywhere in it.
+    pub(crate) fn mentions(&self, step: KeyStep) -> bool {
+        self.matcher.mentions(step)
+    }
+
     /// Feed a step [`accepts`](Self::accepts) allowed. One that does not go on with a pending chord
     /// ends it and runs or starts its own.
     pub(crate) fn feed_step(

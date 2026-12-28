@@ -1076,6 +1076,7 @@ impl<C: Component> AppRunner<C> {
         self.presentation.leave_other_panes(u16::MAX, u16::MAX);
         self.forget_scroll(dirty);
         self.discrete_scroll_left.clear();
+        self.bound_wheel = Default::default();
         // Its release may never be reported.
         #[cfg(feature = "devtools")]
         {

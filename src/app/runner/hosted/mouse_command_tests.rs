@@ -173,6 +173,19 @@ fn a_bound_press_keeps_its_drag_and_release() {
             .map(|kind| pointer(kind, KeyMods::NONE));
         assert_eq!(lab.after(gesture), [ran]);
     }
+    // Both held at once, the first let go first.
+    let (middle, back) = (MouseButton::Middle, MouseButton::Back);
+    let both = [
+        Kind::Down(middle),
+        Kind::Down(back),
+        Kind::Drag(middle),
+        Kind::Up(middle),
+        Kind::Up(back),
+    ];
+    assert_eq!(
+        lab.after(both.map(|kind| pointer(kind, KeyMods::NONE))),
+        ["wheel-click", "mouse-back"]
+    );
     let unbound = MouseButton::Forward;
     let gesture = [Kind::Down(unbound), Kind::Up(unbound)];
     assert_eq!(
@@ -183,7 +196,7 @@ fn a_bound_press_keeps_its_drag_and_release() {
 
 #[test]
 fn mouse_input_starts_and_finishes_chords() {
-    let mut lab = Lab::new(&["b wheelup", "mouseback n"]);
+    let mut lab = Lab::new(&["b wheelup", "mouseback n", "alt-wheelup alt-wheelright"]);
     let wheel = || pointer(Kind::ScrollUp, KeyMods::NONE);
     // Only the notch that finishes the chord is taken, however many arrive together.
     assert_eq!(
@@ -199,6 +212,16 @@ fn mouse_input_starts_and_finishes_chords() {
         .map(|kind| pointer(kind, KeyMods::NONE));
     assert_eq!(lab.after(back), Vec::<String>::new());
     assert_eq!(lab.after([key('n')]), ["mouseback n"]);
+    // Read in one burst, the first notch has yet to start the chord the second one ends.
+    assert_eq!(
+        lab.after([Kind::ScrollUp, Kind::ScrollRight].map(|kind| pointer(kind, KeyMods::ALT))),
+        ["alt-wheelup alt-wheelright"]
+    );
+    let notches = HostScroll::new(ScrollDelta::Notches { x: 0.0, y: 3.0 }, 3, 1);
+    assert_eq!(
+        lab.after([key('b'), HostEvent::Scroll(notches)]),
+        ["b wheelup", "ScrollUp", "ScrollUp"]
+    );
 }
 
 #[test]
@@ -217,6 +240,9 @@ fn smooth_scrolling_runs_a_command_per_notch() {
     // Turning back is not bound.
     let back = lab.after([scroll(ScrollDelta::Pixels { x: 0.0, y: -40.0 })]);
     assert_eq!(back, ["ScrollDown", "ScrollDown"]);
+    // It also gives up the part of a notch that was scrolled before it.
+    let up = |y| scroll(ScrollDelta::Notches { x: 0.0, y });
+    assert_eq!(lab.after([up(0.75), up(-1.0), up(0.5)]), ["ScrollDown"]);
 }
 
 #[test]
