@@ -21,6 +21,7 @@ use crate::widgets::{
 pub(crate) fn collect(
     tree: &NodeTree,
     focused: Option<NodeId>,
+    hovered: Option<NodeId>,
     frame: &PresentationFrame<'_>,
     output: &mut [Vec<NativePrimitive>],
 ) {
@@ -55,7 +56,9 @@ pub(crate) fn collect(
         };
         let mut paint = Control::new(node, focused, frame, output, bounds);
         match &node.kind {
-            NodeKind::Button(button) => paint.button(button),
+            NodeKind::Button(button) => {
+                paint.button(button, focused == Some(node.id), hovered == Some(node.id))
+            }
             NodeKind::Checkbox(check) => paint.checkbox(check),
             NodeKind::Slider(slider) => paint.slider(slider, node.rect),
             NodeKind::ProgressBar(progress) => paint.progress(progress, node.rect),
@@ -253,7 +256,7 @@ impl<'a, 'b> Control<'a, 'b> {
         });
     }
 
-    fn button(&mut self, button: &ButtonNode) {
+    fn button(&mut self, button: &ButtonNode, focused: bool, hovered: bool) {
         let rect = self.rect;
         if rect.width < self.cw * 2.0 || rect.height < self.ch {
             return;
@@ -301,7 +304,7 @@ impl<'a, 'b> Control<'a, 'b> {
             {
                 return;
             }
-            sample.get_or_insert(cell);
+            sample.get_or_insert((cell, x - self.cw));
             let flags = cell.modifiers();
             let span = NativeSpan {
                 start: text.len() as u32,
@@ -323,13 +326,40 @@ impl<'a, 'b> Control<'a, 'b> {
             }
             text.push_str(symbol);
         }
-        let Some(cell) = sample else { return };
+        let Some((cell, label_x)) = sample else {
+            return;
+        };
         let text = text.trim_end();
         if spans.len() > 256
             || text.len() > 16384
             || text.is_empty()
             || text.chars().any(char::is_control)
         {
+            return;
+        }
+        // The painted cells include the parent's background. A foreground-only
+        // action (such as a modal close hint) owns no fill or corners to clear.
+        // Leave the inherited paint intact and shape just its visible label.
+        if button.variant == ButtonVariant::Filled
+            && !crate::render::renderers::button::paints_fill(button, self.theme, focused, hovered)
+        {
+            if self.focused && !button.disabled {
+                self.paint(
+                    rect,
+                    Color::Transparent,
+                    Some((self.accent(), 1.5)),
+                    self.ch * 0.35,
+                    None,
+                );
+            }
+            let width = text.width() as f32 * self.cw;
+            self.label(
+                NativeRect::new(label_x, y, width, self.ch),
+                text.to_owned(),
+                NativeAlign::Center,
+                cell,
+                spans,
+            );
             return;
         }
         let (fg, bg) = colors(cell);
@@ -1001,7 +1031,7 @@ mod tests {
             .count();
         assert_eq!(masked, 6);
         let mut output = vec![Vec::new(); frame.surfaces.len()];
-        collect(&layout.runner.core.tree, None, &frame, &mut output);
+        collect(&layout.runner.core.tree, None, None, &frame, &mut output);
         let mut masks = Vec::new();
         for primitive in &output[0] {
             match primitive {
@@ -1032,6 +1062,82 @@ mod tests {
             let overlap = editor.intersection(*r);
             overlap.width * overlap.height == 0.0
         }));
+    }
+
+    #[test]
+    fn inline_button_keeps_its_modal_background_and_label_width() {
+        use crate::style::Style;
+        use crate::widgets::{Button, HStack};
+
+        const PANEL: Color = Color::Rgb(20, 20, 20);
+        const ACTION: Color = Color::Rgb(50, 80, 150);
+        struct Header;
+        impl Component for Header {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> crate::core::element::Element {
+                HStack::new()
+                    .style(Style::new().bg(PANEL))
+                    .child(
+                        Button::filled("esc")
+                            .style(Style::new().fg(Color::Gray))
+                            .padding(0)
+                            .focusable(false),
+                    )
+                    .child(Text::new("   "))
+                    .child(
+                        Button::filled("OK")
+                            .style(Style::new().fg(Color::Gray))
+                            .focus_style(Style::new().bg(ACTION)),
+                    )
+                    .into()
+            }
+        }
+
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 14,
+            h: 1,
+        };
+        let app = || App::new().focus_policy(crate::FocusPolicy::Auto);
+        let mut layout = TestBackend::new_with_app_and_viewport(app(), Header, (), area);
+        layout.render();
+        let profile = HostProfile::new(
+            area.w,
+            area.h,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        let mut host = HostedApp::new(app(), Header, (), profile, ()).unwrap();
+        let frame = host.frame().unwrap().unwrap();
+        let first = frame.surfaces[0].cells.cell(0, 0).unwrap();
+        assert_eq!((first.symbol(), first.bg()), ("e", PANEL));
+        let mut output = vec![Vec::new(); frame.surfaces.len()];
+        collect(
+            &layout.runner.core.tree,
+            layout.focused(),
+            None,
+            &frame,
+            &mut output,
+        );
+        let ops = &output[0];
+        assert!(
+            !ops.iter()
+                .any(|op| matches!(op, NativePrimitive::Box {rect, ..} if rect.x < 30.0)),
+            "a foreground-only button must not repaint the modal"
+        );
+        assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text {text, rect, ..} if text == "esc" && rect.width == 30.0)));
+        assert!(ops.iter().any(
+            |op| matches!(op, NativePrimitive::Box {fill: ACTION, radius, ..} if *radius > 0.0)
+        ));
     }
 
     #[test]
@@ -1088,7 +1194,7 @@ mod tests {
         let frame = host.frame().unwrap().unwrap();
         assert_eq!(frame.surfaces.len(), 2);
         let mut output = vec![Vec::new(); frame.surfaces.len()];
-        collect(&layout.runner.core.tree, None, &frame, &mut output);
+        collect(&layout.runner.core.tree, None, None, &frame, &mut output);
         assert!(output[0].iter().any(|op| matches!(op, NativePrimitive::Box { replace: Some(r), .. } if r.width == 10.0 && r.height == 160.0)));
         assert!(output[1].iter().any(|op| matches!(op, NativePrimitive::Text { text, rect, clip, .. } if text.contains("Entry 8") && rect.y == 160.0 && clip.height == 180.0)));
     }

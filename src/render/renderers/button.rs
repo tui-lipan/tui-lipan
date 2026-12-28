@@ -537,6 +537,38 @@ fn fit_padding(padding: Padding, width: u16, content: u16) -> Padding {
     }
 }
 
+fn button_styles(
+    node: &crate::widgets::internal::ButtonNode,
+    theme: &crate::style::Theme,
+) -> [Style; 4] {
+    [
+        with_theme_primary(theme, node.style),
+        resolve_slot(theme, ThemeRole::Focus, &node.focus_style),
+        resolve_slot(theme, ThemeRole::Accent, &node.hover_style),
+        with_theme_muted(theme, node.disabled_style),
+    ]
+}
+
+#[cfg(all(unix, feature = "native-pane"))]
+pub(in crate::render) fn paints_fill(
+    node: &crate::widgets::internal::ButtonNode,
+    theme: &crate::style::Theme,
+    focused: bool,
+    hovered: bool,
+) -> bool {
+    let [base, focus, hover, disabled] = button_styles(node, theme);
+    let style = resolve_interactive_style_raw(
+        base,
+        focus,
+        hover,
+        disabled,
+        focused,
+        hovered,
+        node.disabled,
+    );
+    visible_fill(style).is_some()
+}
+
 pub(crate) fn render_button_node(
     state: &mut RenderState<'_, '_, '_>,
     node_id: NodeId,
@@ -549,12 +581,9 @@ pub(crate) fn render_button_node(
     let is_hovered = Some(node_id) == state.ctx.hovered;
     let contrast_policy = state.ctx.contrast_policy;
     let theme = state.ctx.tree.node(node_id).active_theme();
-    let hover_style = resolve_slot(theme, ThemeRole::Accent, &node.hover_style);
-    let focus_style = resolve_slot(theme, ThemeRole::Focus, &node.focus_style);
-    let style = with_theme_primary(theme, node.style);
+    let [style, focus_style, hover_style, disabled_style] = button_styles(node, theme);
     let icon_style = with_theme_primary(theme, node.icon_style);
     let shortcut_style = with_theme_muted(theme, node.shortcut_style);
-    let disabled_style = with_theme_muted(theme, node.disabled_style);
     render_button(
         state.f,
         &node.label,
