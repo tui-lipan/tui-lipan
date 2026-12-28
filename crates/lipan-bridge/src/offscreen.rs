@@ -10,7 +10,8 @@ use tui_lipan::automation::{
     Selector, SemanticChecked, SemanticRole,
 };
 
-use crate::{Bridge, Peer, Result};
+use crate::Result;
+use crate::cli::{Bridge, Peer};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
