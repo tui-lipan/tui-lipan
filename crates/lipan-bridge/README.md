@@ -306,6 +306,12 @@ handlers are logged to stderr while the extension keeps running, `console.log`
 and `print` are redirected to stderr so stdout stays valid JSON, and the
 process exits when stdin closes.
 
+Messages that arrive before the first `onMessage` / `on_message` handler are kept
+and handed to it (the newest 256), so an extension can load its data after
+`connect()`. End a Python extension with `app.wait()`: it runs until the host
+closes stdin, and a script that ends or fails earlier exits. Python runs each
+message handler one message at a time, in order.
+
 ## Release procedure
 
 Releases are manual and local-first; no registry publish runs in CI or from

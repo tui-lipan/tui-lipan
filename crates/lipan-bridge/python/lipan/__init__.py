@@ -12,7 +12,8 @@ import subprocess
 import sys
 import threading
 import traceback
-from collections.abc import Awaitable, Callable
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import IO, Any, Literal, TypeAlias, final
 
@@ -548,6 +549,17 @@ def _run_maybe_async(result: Any) -> None:
         asyncio.run(_consume(result))
 
 
+def _read_lines(fd: int) -> Iterator[bytes]:
+    # Unbuffered on purpose: a daemon thread blocked in a buffered read of stdin holds its lock, and
+    # Python aborts when it cannot take that lock at exit.
+    pending = b""
+    while chunk := os.read(fd, 65536):
+        *lines, pending = (pending + chunk).split(b"\n")
+        yield from lines
+    if pending:
+        yield pending
+
+
 class _SurfaceEntry:
     def __init__(self, view: Component) -> None:
         self.view = view
@@ -565,7 +577,7 @@ class EmbeddedApp:
         self,
         host: dict[str, str],
         settings: Any,
-        proto_in: IO[bytes],
+        proto_in: Iterator[bytes],
         proto_out: IO[bytes],
     ) -> None:
         self.host = host
@@ -576,11 +588,13 @@ class EmbeddedApp:
         self._write_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._surfaces: dict[str, _SurfaceEntry] = {}
-        self._message_handlers: list[Callable[[str, Any], Any]] = []
+        self._message_queues: list[queue.Queue[tuple[str, Any]]] = []
+        # Messages that arrive before the first handler. The host cannot know when setup is done.
+        self._early_messages: deque[tuple[str, Any]] = deque(maxlen=256)
         self._reader = threading.Thread(
             target=self._read_loop,
             name="lipan-embed-stdin",
-            daemon=False,
+            daemon=True,
         )
         self._reader.start()
 
@@ -665,20 +679,38 @@ class EmbeddedApp:
         self._write({"op": "view", "surface": name, "ack": ack, "root": None})
 
     def on_message(self, handler: Callable[[str, Any], Any]) -> None:
+        """Handle host messages one at a time, in order. Start a thread for slow work.
+
+        The first handler also receives the messages that arrived before it was registered.
+        """
+        messages: queue.Queue[tuple[str, Any]] = queue.Queue()
         with self._state_lock:
-            self._message_handlers.append(handler)
+            while self._early_messages:
+                messages.put(self._early_messages.popleft())
+            self._message_queues.append(messages)
+        threading.Thread(
+            target=self._message_worker,
+            args=(handler, messages),
+            name="lipan-messages",
+            daemon=True,
+        ).start()
 
     def send(self, name: str, data: Any = None) -> None:
         self._write({"op": "message", "name": name, "data": data})
 
     def wait(self) -> None:
+        """Run until the host closes the connection. End the script with this call."""
         self._reader.join()
 
-    def _dispatch_message(self, handler: Callable[[str, Any], Any], name: str, data: Any) -> None:
-        try:
-            _run_maybe_async(handler(name, data))
-        except Exception:
-            traceback.print_exc(file=sys.stderr)
+    def _message_worker(
+        self, handler: Callable[[str, Any], Any], messages: queue.Queue[tuple[str, Any]]
+    ) -> None:
+        while True:
+            name, data = messages.get()
+            try:
+                _run_maybe_async(handler(name, data))
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
 
     def _read_loop(self) -> None:
         try:
@@ -703,13 +735,10 @@ class EmbeddedApp:
                         continue
                     msg_data = msg.get("data")
                     with self._state_lock:
-                        handlers = list(self._message_handlers)
-                    for handler in handlers:
-                        threading.Thread(
-                            target=self._dispatch_message,
-                            args=(handler, msg_name, msg_data),
-                            daemon=True,
-                        ).start()
+                        for messages in self._message_queues:
+                            messages.put((msg_name, msg_data))
+                        if not self._message_queues:
+                            self._early_messages.append((msg_name, msg_data))
         finally:
             self.closed = True
             with self._state_lock:
@@ -721,11 +750,11 @@ class EmbeddedApp:
 def connect() -> EmbeddedApp:
     """Connect to a host embedding this extension. Redirects stdout prints to stderr."""
     proto_out = sys.stdout.buffer
-    proto_in = sys.stdin.buffer
+    proto_in = _read_lines(sys.stdin.fileno())
     sys.stdout = sys.stderr
 
-    raw = proto_in.readline()
-    if not raw:
+    raw = next(proto_in, None)
+    if raw is None:
         raise BridgeError("stdin closed before init handshake")
     init = json.loads(raw)
     if init.get("op") != "init" or init.get("protocol") != _PROTOCOL_VERSION:

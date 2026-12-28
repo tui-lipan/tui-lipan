@@ -305,6 +305,13 @@ export async function connect() {
 
   const surfaces = new Map();
   const messageHandlers = [];
+  // Messages that arrive before the first handler. The host cannot know when setup is done.
+  const earlyMessages = [];
+  const dispatch = (handler, msg) => {
+    Promise.resolve()
+      .then(() => handler(msg.name, msg.data))
+      .catch((error) => console.error(error));
+  };
 
   const drawSurface = (name, entry) => {
     try {
@@ -337,6 +344,7 @@ export async function connect() {
     },
     onMessage(handler) {
       messageHandlers.push(handler);
+      for (const msg of earlyMessages.splice(0)) dispatch(handler, msg);
     },
     send(name, data = null) {
       write({ op: "message", name, data });
@@ -376,10 +384,10 @@ export async function connect() {
             }
           });
         } else if (msg.op === "message") {
-          for (const handler of messageHandlers) {
-            Promise.resolve()
-              .then(() => handler(msg.name, msg.data))
-              .catch((error) => console.error(error));
+          for (const handler of messageHandlers) dispatch(handler, msg);
+          if (messageHandlers.length === 0) {
+            if (earlyMessages.length === 256) earlyMessages.shift();
+            earlyMessages.push(msg);
           }
         }
       }

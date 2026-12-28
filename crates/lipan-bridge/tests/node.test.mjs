@@ -244,3 +244,24 @@ app.onMessage(async (name, data) => {
   assert.match(stderr, /debug-to-stderr/);
   assert.match(stderr, /handler-boom/);
 });
+
+test("messages sent during setup reach the first handler in order", async () => {
+  const modulePath = fileURLToPath(new URL("../node/lipan.mjs", import.meta.url));
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+import { connect } from ${JSON.stringify(modulePath)};
+const app = await connect();
+await new Promise((r) => setTimeout(r, 200));
+const seen = [];
+app.onMessage((name, data) => {
+  seen.push(data);
+  if (name === "last") app.send("seen", seen);
+});
+`], { stdio: ["pipe", "pipe", "inherit"] });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const write = (message) => child.stdin.write(JSON.stringify(message) + "\n");
+  write({ op: "init", protocol: 1, host: { name: "t", version: "1" }, settings: null });
+  assert.equal(JSON.parse((await lines.next()).value).op, "ready");
+  for (let i = 0; i < 5; i++) write({ op: "message", name: i === 4 ? "last" : "n", data: i });
+  assert.deepEqual(JSON.parse((await lines.next()).value).data, [0, 1, 2, 3, 4]);
+  child.stdin.end();
+});

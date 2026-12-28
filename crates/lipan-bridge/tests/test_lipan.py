@@ -274,6 +274,55 @@ class BindingTests(unittest.TestCase):
         with self.assertRaises(BridgeError):
             render(lambda: progress(1.5))
 
+    def _embedded(self, script: str) -> subprocess.Popen[str]:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent / "python")
+        proc = subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        assert proc.stdin is not None
+        init = {"op": "init", "protocol": 1, "host": {"name": "t", "version": "1"}, "settings": None}
+        proc.stdin.write(json.dumps(init) + "\n")
+        proc.stdin.flush()
+        return proc
+
+    def test_messages_sent_during_setup_arrive_in_order(self) -> None:
+        proc = self._embedded("""
+import time
+from lipan import connect
+app = connect()
+time.sleep(0.3)
+seen = []
+def on_message(name, data):
+    time.sleep(0.05 if data == 0 else 0)
+    seen.append(data)
+    if name == "last":
+        app.send("seen", seen)
+app.on_message(on_message)
+app.wait()
+""")
+        assert proc.stdin is not None and proc.stdout is not None
+        for index in range(5):
+            message = {"op": "message", "name": "last" if index == 4 else "n", "data": index}
+            proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+        self.assertEqual(json.loads(proc.stdout.readline())["op"], "ready")
+        self.assertEqual(json.loads(proc.stdout.readline())["data"], [0, 1, 2, 3, 4])
+        proc.communicate(timeout=5)
+        self.assertEqual(proc.returncode, 0)
+
+    def test_failed_setup_ends_the_process(self) -> None:
+        for failure, code in (("raise RuntimeError('no key')", 1), ("raise SystemExit(3)", 3)):
+            proc = self._embedded(f"import time\nfrom lipan import connect\napp = connect()\ntime.sleep(0.1)\n{failure}\n")
+            # The host keeps stdin open.
+            self.assertEqual(proc.wait(timeout=5), code)
+            proc.communicate()
+
     def test_connect_embedded_protocol(self) -> None:
         script = """
 import asyncio
@@ -305,6 +354,7 @@ async def on_msg(name: str, data: object) -> None:
         app.remove_surface("main")
 
 app.on_message(on_msg)
+app.wait()
 """
         env = os.environ.copy()
         env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent / "python")
