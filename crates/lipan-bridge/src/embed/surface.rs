@@ -134,6 +134,7 @@ impl Component for RemoteSurface {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
+        let theme = ctx.theme_ref();
         let opts = RenderOptions {
             surface: Some(&ctx.props.surface),
             pending: Some(&ctx.state.pending),
@@ -142,7 +143,7 @@ impl Component for RemoteSurface {
         ctx.props
             .view
             .root
-            .element_with(ctx.link(), &ctx.state.widgets, &opts)
+            .element_with(ctx.link(), &ctx.state.widgets, &theme, &opts)
     }
 
     fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {

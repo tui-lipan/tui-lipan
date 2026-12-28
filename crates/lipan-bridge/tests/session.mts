@@ -1,6 +1,7 @@
 import {
-  type Component, type Frame, Session, VERSION, button, checkbox, column, focus,
-  inputField, numberInput, quit, radio, render, row, select, slider, tabs, text, textArea,
+  type Component, type EmbeddedApp, type Frame, type Tone, Session, VERSION, button, checkbox,
+  column, connect, focus, inputField, numberInput, progress, quit, radio, render, row, select,
+  slider, tabs, text, textArea,
 } from "../node/lipan.mjs";
 import formScenario from "./form.json" with { type: "json" };
 import scenario from "./mixer.json" with { type: "json" };
@@ -140,3 +141,13 @@ try {
 } finally {
   await form.close();
 }
+
+const tone: Tone = "success";
+const tonedFrame = await render(() => column([
+  text("Done", { tone }),
+  progress(0.5, { label: "50%", tone: "accent" }),
+]), 30, 4);
+check(tonedFrame.text.includes("Done") && tonedFrame.text.includes("50%"), "tone/progress failed");
+
+const _checkConnectType: () => Promise<EmbeddedApp> = connect;
+void _checkConnectType;

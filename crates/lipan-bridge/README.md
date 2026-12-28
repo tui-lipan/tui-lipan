@@ -172,7 +172,8 @@ and automation. Keep it with the item when a list changes order.
 | --- | --- | --- |
 | `column(*items)` | `column(items)` | Vertical stack, fills available space. Default gap 0. |
 | `row(*items)` | `row(items)` | Horizontal stack, content height. Default gap 1. Both stacks take `gap`, `padding` (0–255 cells) and `border`. |
-| `text(value)` | `text(value)` | Optional `bold` and RGB hex `color`, such as `"#6ee7cf"`. |
+| `text(value)` | `text(value)` | Optional `bold`, RGB hex `color` (such as `"#6ee7cf"`), or host theme `tone` (`"muted"`, `"accent"`, `"success"`, `"warning"`, `"error"`). `color` and `tone` are mutually exclusive. |
+| `progress(value)` | `progress(value)` | Single-line progress bar for `value` in `0..1`. Optional `label` and host theme `tone`. |
 | `button(id, label, on_press)` | `button(id, label, onPress)` | Click, Enter or Space calls the handler with no arguments. |
 | `checkbox(id, label, checked, on_toggle)` | `checkbox(id, label, checked, onToggle)` | Handler receives the new boolean. |
 | `tabs(id, label, items, selected, on_select)` | `tabs(id, label, items, selected, onSelect)` | Handler receives the selected tab label. Left and Right move between tabs. Home and End select the first and last. |

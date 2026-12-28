@@ -116,7 +116,8 @@ impl Component for Bridge {
     fn create_state(&self, _: &()) {}
 
     fn view(&self, ctx: &Context<Self>) -> Element {
-        self.root.element(ctx.link(), &self.state)
+        let theme = ctx.theme_ref();
+        self.root.element(ctx.link(), &self.state, &theme)
     }
 
     fn update(&mut self, msg: BridgeMsg, ctx: &mut Context<Self>) -> Update {

@@ -3,7 +3,12 @@ export const VERSION: string;
 declare const element: unique symbol;
 export interface Element { readonly [element]: true }
 export type Component = () => Element;
-export type Effect = void | { readonly focus: string } | { readonly quit: true };
+export type Effect =
+  | void
+  | { readonly focus: string }
+  | { readonly quit: true }
+  | Promise<void | { readonly focus: string } | { readonly quit: true }>;
+export type Tone = "muted" | "accent" | "success" | "warning" | "error";
 
 export function focus(id: string): { readonly focus: string };
 export function quit(): { readonly quit: true };
@@ -51,9 +56,20 @@ export interface SliderOptions {
   disabled?: boolean;
 }
 
+export interface TextOptions {
+  bold?: boolean;
+  color?: string | null;
+  tone?: Tone | null;
+}
+export interface ProgressOptions {
+  label?: string | null;
+  tone?: Tone | null;
+}
+
 export function column(children: readonly Element[], options?: StackOptions): Element;
 export function row(children: readonly Element[], options?: StackOptions): Element;
-export function text(value: string, options?: { bold?: boolean; color?: string }): Element;
+export function text(value: string, options?: TextOptions): Element;
+export function progress(value: number, options?: ProgressOptions): Element;
 export function button(id: string, label: string, onPress: () => Effect,
   options?: { disabled?: boolean }): Element;
 export function checkbox(id: string, label: string, checked: boolean,
@@ -110,6 +126,22 @@ export interface Frame {
   control(id: string): Control;
 }
 
+export interface HostInfo {
+  readonly name: string;
+  readonly version: string;
+}
+
+export interface EmbeddedApp {
+  readonly host: HostInfo;
+  readonly settings: unknown;
+  surface(name: string, view: Component): void;
+  redraw(name: string): void;
+  removeSurface(name: string): void;
+  onMessage(handler: (name: string, data: unknown) => void | Promise<void>): void;
+  send(name: string, data?: unknown): void;
+}
+
+export function connect(): Promise<EmbeddedApp>;
 export function run(view: Component): Promise<void>;
 export function render(view: Component, width?: number, height?: number): Promise<Frame>;
 export class Session {

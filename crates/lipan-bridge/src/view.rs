@@ -8,6 +8,28 @@ use tui_lipan::{NumberInputAction, NumberInputEvent, NumberInputState, TabIdEven
 
 use crate::Result;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    Muted,
+    Accent,
+    Success,
+    Warning,
+    Error,
+}
+
+impl Tone {
+    fn style(self, theme: &Theme) -> Style {
+        match self {
+            Self::Muted => theme.muted,
+            Self::Accent => theme.accent,
+            Self::Success => Style::new().fg(theme.status.success),
+            Self::Warning => Style::new().fg(theme.status.warning),
+            Self::Error => Style::new().fg(theme.status.error),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Node {
@@ -21,7 +43,17 @@ pub enum Node {
     Text {
         value: Arc<str>,
         bold: bool,
+        #[serde(default)]
         color: Option<String>,
+        #[serde(default)]
+        tone: Option<Tone>,
+    },
+    Progress {
+        value: f64,
+        #[serde(default)]
+        label: Option<Arc<str>>,
+        #[serde(default)]
+        tone: Option<Tone>,
     },
     Button {
         id: Arc<str>,
@@ -313,12 +345,20 @@ impl Node {
                 Self::Stack { children, .. } => {
                     pending.extend(children.iter().map(|child| (child, depth + 1)));
                 }
-                Self::Text { color, .. } => {
+                Self::Text { color, tone, .. } => {
+                    if color.is_some() && tone.is_some() {
+                        return Err("text cannot specify both color and tone".into());
+                    }
                     if color
                         .as_ref()
                         .is_some_and(|hex| Color::hex(hex) == Color::Reset)
                     {
                         return Err("expected an RGB hex color".into());
+                    }
+                }
+                Self::Progress { value, .. } => {
+                    if !value.is_finite() || !(0.0..=1.0).contains(value) {
+                        return Err("expected progress value in 0..=1".into());
                     }
                 }
                 Self::Button { id, label, .. }
@@ -423,7 +463,7 @@ impl Node {
         while let Some(node) = stack.pop() {
             match node {
                 Self::Stack { children, .. } => stack.extend(children),
-                Self::Text { .. } => {}
+                Self::Text { .. } | Self::Progress { .. } => {}
                 Self::Button { id, .. }
                 | Self::Checkbox { id, .. }
                 | Self::Tabs { id, .. }
@@ -439,14 +479,15 @@ impl Node {
         }
     }
 
-    pub fn element(&self, link: &Link<BridgeMsg>, state: &WidgetState) -> Element {
-        self.element_with(link, state, &RenderOptions::default())
+    pub fn element(&self, link: &Link<BridgeMsg>, state: &WidgetState, theme: &Theme) -> Element {
+        self.element_with(link, state, theme, &RenderOptions::default())
     }
 
     pub(crate) fn element_with(
         &self,
         link: &Link<BridgeMsg>,
         state: &WidgetState,
+        theme: &Theme,
         opts: &RenderOptions<'_>,
     ) -> Element {
         let local_value = |id: &Arc<str>| -> Option<&LocalValue> {
@@ -464,7 +505,7 @@ impl Node {
             } => {
                 let items = children
                     .iter()
-                    .map(|child| child.element_with(link, state, opts));
+                    .map(|child| child.element_with(link, state, theme, opts));
                 if *horizontal {
                     HStack::new()
                         .height(Length::Auto)
@@ -485,19 +526,37 @@ impl Node {
                     stack.into()
                 }
             }
-            Self::Text { value, bold, color } => {
-                let mut style = Style::new();
+            Self::Text {
+                value,
+                bold,
+                color,
+                tone,
+            } => {
+                let mut style = match (color, tone) {
+                    (Some(hex), None) => Style::new().fg(Color::hex(hex)),
+                    (None, Some(tone)) => tone.style(theme),
+                    _ => Style::new(),
+                };
                 if *bold {
                     style = style.bold();
-                }
-                if let Some(hex) = color {
-                    style = style.fg(Color::hex(hex));
                 }
                 let mut text = Text::new(value.clone()).style(style);
                 if opts.embedded {
                     text = text.overflow(Overflow::Wrap);
                 }
                 text.into()
+            }
+            Self::Progress { value, label, tone } => {
+                let mut bar = ProgressBar::new(*value).height(Length::Px(1));
+                if let Some(label) = label
+                    && !label.is_empty()
+                {
+                    bar = bar.label(label.to_string());
+                }
+                if let Some(tone) = tone {
+                    bar = bar.filled_style(tone.style(theme));
+                }
+                bar.into()
             }
             Self::Button {
                 id,
