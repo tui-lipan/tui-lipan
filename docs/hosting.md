@@ -30,6 +30,13 @@ to the original cells. A changed or removed list gives that surface
 `Damage::Full`, even when the cells are identical. Acknowledge the frame
 as usual so skipped updates can be retried.
 
+When a bordered frame fills a separate modal, popover or toast surface,
+native drawing places the stroke on the surface boundary. Its corners follow
+the same radius as the background and shadow. Titles, footer labels, copy
+actions and padding keep their cell positions. An inset frame keeps its own
+border. The complete grid remains available for terminal output and hosts
+that disable native drawing.
+
 [Native application panes](#native-application-panes) use the same drawing
 path. An embedded app supplies its own operations independently of the
 outer window's setting.

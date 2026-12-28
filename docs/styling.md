@@ -785,6 +785,12 @@ to `None` (off: square corners, no shadow), and terminal frontends ignore `Overl
 - Per-widget `.chrome(...)` on `Modal`, `CommandPalette`, `Popover`, and `Toast` overrides the
   theme slot.
 
+With [native drawing](hosting.md#native-drawing-in-a-window), a plain, rounded,
+thick or double border around the whole overlay follows the outer edge and
+uses the current border color, including focus changes. Borderless overlays
+stay borderless. Partial, decorated, tabbed and gradient borders keep their
+cell rendering.
+
 Chrome needs an overlay that paints a background in every cell. A cell left on the default
 background shows what is beneath it, so the host draws the overlay with the screen instead,
 square and unshadowed. Give the frame a `bg`, such as

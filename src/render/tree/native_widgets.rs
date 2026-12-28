@@ -3,6 +3,8 @@
 //! A primitive masks only the glyphs it supersedes. In particular we never read an
 //! editor's unmasked value or cover its text, caret, IME or selected ranges.
 
+mod overlay;
+
 use unicode_width::UnicodeWidthStr;
 
 use super::native_geometry::chrome_rect;
@@ -25,6 +27,7 @@ pub(crate) fn collect(
     frame: &PresentationFrame<'_>,
     output: &mut [Vec<NativePrimitive>],
 ) {
+    overlay::collect(tree, frame, output);
     for node in tree.iter() {
         if node.portal_suppressed
             || !matches!(
