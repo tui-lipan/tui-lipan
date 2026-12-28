@@ -314,7 +314,8 @@ paints the same cell grid for terminals, desktop hosts, the browser and headless
 | `syntax-lipan` | [`LipanSyntax`](docs/text-editing.md#syntax-highlighting) for incremental editor highlighting, read-only source, Markdown fences and diffs in pure Rust |
 | `syntax-syntect` | Syntect grammars and themes for `TextArea`, `DocumentView`, and `DiffView`. Native uses Oniguruma and WASM uses `fancy-regex` |
 | `syntax-extra` | Opt-in bat-curated grammar set for broad language coverage; adds about 0.6 MiB to the binary and includes `syntax-syntect` |
-| `native-pane` | Native presentation for applications inside compatible local desktop panes (includes `image`) |
+| `native-render` | Pixel geometry and shaped text for hosts that request them |
+| `native-pane` | Present applications inside compatible local desktop panes (includes `native-render` and `image`) |
 | `terminal` | Embedded PTY widgets powered by lipan-vt |
 | `terminal-images` | Kitty graphics protocol in terminal panes: the program running in a pane can draw images, whatever the host terminal supports (includes `terminal` and `image`) |
 | `terminal-serde` | Serde derives for terminal snapshot leaf style/mouse types used by external, versioned snapshot transports; includes `terminal` |

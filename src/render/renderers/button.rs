@@ -549,7 +549,7 @@ fn button_styles(
     ]
 }
 
-#[cfg(all(unix, feature = "native-pane"))]
+#[cfg(feature = "native-render")]
 pub(in crate::render) fn paints_fill(
     node: &crate::widgets::internal::ButtonNode,
     theme: &crate::style::Theme,

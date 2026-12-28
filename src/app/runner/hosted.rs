@@ -198,6 +198,10 @@ impl<C: Component> HostedApp<C> {
             log_scope_on_drop: None,
             runner,
         };
+        #[cfg(feature = "native-render")]
+        {
+            hosted.screen.native_rendering = profile.native_rendering;
+        }
         hosted.sync_render_palette();
         Ok(hosted)
     }
@@ -829,6 +833,8 @@ mod answer_tests;
 mod contract_tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(all(test, feature = "native-render"))]
+mod native_render_tests;
 #[cfg(test)]
 mod paste_tests;
 #[cfg(test)]

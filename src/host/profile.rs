@@ -23,6 +23,11 @@ pub struct HostProfile {
     /// Maximum number of surfaces a frame may contain, including the base surface. Values below
     /// `1` are treated as `1`.
     pub max_surfaces: usize,
+    /// Request pixel geometry and text runs alongside each surface's complete cell grid.
+    /// Off by default. Enable only if the host draws [`Surface::primitives`](super::Surface::primitives)
+    /// and maps pointer positions through its shaped text.
+    #[cfg(feature = "native-render")]
+    pub native_rendering: bool,
 }
 
 impl HostProfile {
@@ -36,6 +41,8 @@ impl HostProfile {
             color_scheme: None,
             palette: None,
             max_surfaces: 1,
+            #[cfg(feature = "native-render")]
+            native_rendering: false,
         }
     }
 }

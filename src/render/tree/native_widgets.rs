@@ -928,6 +928,11 @@ mod tests {
                         .child(Slider::new(50.0))
                         .child(Text::new("Paused")),
                 )
+                .child(
+                    crate::widgets::EffectScope::new()
+                        .effect(crate::style::VisualEffect::shimmer(Color::Blue, 0.8))
+                        .child(Slider::new(25.0).show_value(false)),
+                )
                 .into()
         }
     }
@@ -938,7 +943,7 @@ mod tests {
             x: 0,
             y: 0,
             w: 19,
-            h: 5,
+            h: 6,
         };
         let mut layout = TestBackend::new_with_viewport(Settings, area);
         layout.render();
@@ -973,7 +978,7 @@ mod tests {
         }
         assert!(
             masks.iter().all(|r| r.y < 80.0),
-            "the covered slider must not replace the status"
+            "both the covered slider and the shimmer must keep their cells"
         );
         // The label takes two cells, then a gap. The thumb moves continuously
         // between the centres of the first and last track cells.

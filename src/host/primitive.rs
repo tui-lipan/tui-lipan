@@ -1,10 +1,10 @@
 //! Pixel geometry shared by the app and its host. The owning surface supplies
 //! origin, opacity and outer clip. Hosts keep the cell grid as a complete fallback.
 use crate::style::Color;
-use serde::{Deserialize, Serialize};
 
 /// Floating-point rectangle in physical pixels local to a presentation surface.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub struct NativeRect {
     /// Left edge.
     pub x: f32,
@@ -47,6 +47,7 @@ impl NativeRect {
         )
     }
 
+    #[cfg(feature = "native-pane")]
     fn valid(self) -> bool {
         const MAX: f32 = 1048576.0;
         self.x.abs() <= MAX
@@ -57,7 +58,8 @@ impl NativeRect {
 }
 
 /// Generic family to resolve against the host's available fonts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub enum NativeFont {
     /// Proportionally spaced UI and prose.
     Sans,
@@ -66,7 +68,8 @@ pub enum NativeFont {
 }
 
 /// Horizontal alignment of a single shaped line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub enum NativeAlign {
     /// Align to the leading edge of the rectangle.
     Left,
@@ -77,7 +80,8 @@ pub enum NativeAlign {
 }
 
 /// A change of appearance within a shaped line. Runs share a single baseline.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub struct NativeSpan {
     /// UTF-8 byte offset at which this appearance begins.
     pub start: u32,
@@ -98,7 +102,8 @@ pub struct NativeSpan {
 /// `replace` names the corresponding fallback glyphs to suppress when drawing
 /// this primitive. It also locates the original input targets of shaped text.
 /// Keep cell backgrounds, except where covered by the primitive itself.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub enum NativePrimitive {
     /// A filled or outlined rounded rectangle.
     Box {
@@ -144,6 +149,7 @@ pub enum NativePrimitive {
     },
 }
 
+#[cfg(feature = "native-pane")]
 impl NativePrimitive {
     /// Whether this operation can be safely shaped and drawn by another process.
     pub(super) fn valid(&self) -> bool {
@@ -228,6 +234,30 @@ impl NativePrimitive {
         scale(clip);
         if let Some(r) = replace {
             scale(r);
+        }
+    }
+
+    #[cfg(feature = "terminal")]
+    pub(super) fn resolve_background(&mut self, background: Color) {
+        let resolve = |color: &mut Color| {
+            if *color == Color::Reset {
+                *color = background;
+            }
+        };
+        match self {
+            Self::Box { fill, stroke, .. } => {
+                resolve(fill);
+                if let Some((color, _)) = stroke {
+                    resolve(color);
+                }
+            }
+            // Spans inherit the line backdrop. Foreground resets still
+            // refer to the palette's default ink.
+            Self::Text {
+                backdrop: Some(color),
+                ..
+            } => resolve(color),
+            Self::Text { backdrop: None, .. } => {}
         }
     }
 

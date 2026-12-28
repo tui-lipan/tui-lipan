@@ -91,6 +91,8 @@ impl DamageLog {
 #[derive(Clone, Debug)]
 pub(crate) struct RetainedFrame {
     cells: Rc<Buffer>,
+    #[cfg(feature = "native-render")]
+    primitives: Vec<crate::host::NativePrimitive>,
     damage: DamageLog,
 }
 
@@ -129,6 +131,8 @@ impl RetainedFrame {
         cells.discard_output();
         Self {
             cells: Rc::new(cells),
+            #[cfg(feature = "native-render")]
+            primitives: Vec::new(),
             damage: DamageLog::Full,
         }
     }
@@ -140,6 +144,8 @@ impl RetainedFrame {
     pub(crate) fn native(cells: &Rc<Buffer>) -> Self {
         Self {
             cells: Rc::clone(cells),
+            #[cfg(feature = "native-render")]
+            primitives: Vec::new(),
             damage: DamageLog::Full,
         }
     }
@@ -465,6 +471,8 @@ impl Changes {
 pub(crate) struct Presentation {
     #[cfg(all(feature = "native-pane", feature = "terminal"))]
     panes: panes::Panes,
+    /// The fill behind reset cells can change without altering the grid.
+    background: Option<Color>,
     /// The latest paint of surface 0. `None` when nothing painted so far still holds.
     pub(crate) frame: Option<RetainedFrame>,
     /// Split overlay surfaces above surface 0, ordered back to front.
@@ -513,10 +521,33 @@ impl Presentation {
         }
     }
 
-    /// A native control can move by less than a cell without causing grid damage.
-    #[cfg(all(feature = "native-pane", unix))]
-    pub(crate) fn mark_native_paint(&mut self) {
-        self.pending.structure = true;
+    /// Compute from this app's own painted layers, before appending any
+    /// embedded panes. Those already carry their own drawing operations.
+    /// Retain the result alongside the cells for motion-only frames and retries.
+    #[cfg(feature = "native-render")]
+    pub(crate) fn update_native(
+        &mut self,
+        tree: &crate::core::node::NodeTree,
+        focused: Option<NodeId>,
+        hovered: Option<NodeId>,
+        cell_size: PixelSize,
+    ) {
+        let Some(frame) = self.local_frame(cell_size, None, &self.pending) else {
+            return;
+        };
+        let lists = crate::render::tree::native_display_list(tree, focused, hovered, &frame);
+        let layers = self
+            .frame
+            .iter_mut()
+            .chain(self.overlays.iter_mut().map(|o| &mut o.frame));
+        for (layer, list) in layers.zip(lists) {
+            if layer.primitives != list {
+                // A slider can move less than a cell. Removing a replacement
+                // also needs to restore any glyphs the host had suppressed.
+                layer.primitives = list;
+                layer.damage = DamageLog::Full;
+            }
+        }
     }
 
     /// Drop any active split overlay surfaces (used when a frame falls back to a single surface).
@@ -903,9 +934,31 @@ impl Presentation {
         cell_size: PixelSize,
         background: Option<Color>,
     ) -> Option<PresentationFrame<'_>> {
-        let generation = self.begin_presentation()?;
+        if self.background != background {
+            self.background = background;
+            self.pending.damage = DamageLog::Full;
+            for overlay in &mut self.overlays {
+                overlay.frame.damage = DamageLog::Full;
+            }
+        }
+        self.begin_presentation()?;
+        let frame = self.local_frame(cell_size, background, self.in_flight.as_ref()?)?;
+        #[cfg(all(feature = "native-pane", feature = "terminal"))]
+        let frame = {
+            let mut frame = frame;
+            frame.cursor = self.panes.compose(&mut frame.surfaces, frame.cursor);
+            frame
+        };
+        Some(frame)
+    }
+
+    fn local_frame<'a>(
+        &'a self,
+        cell_size: PixelSize,
+        background: Option<Color>,
+        changes: &'a Changes,
+    ) -> Option<PresentationFrame<'a>> {
         let frame = self.frame.as_ref()?;
-        let changes = self.in_flight.as_ref()?;
         let mut surfaces = Vec::with_capacity(1 + self.overlays.len());
         surfaces.push(Surface::whole(
             frame.cell_grid(),
@@ -914,6 +967,10 @@ impl Presentation {
             changes.images,
             cell_size,
         ));
+        #[cfg(feature = "native-render")]
+        {
+            surfaces[0].primitives = &frame.primitives;
+        }
         for overlay in &self.overlays {
             let damage = changes
                 .overlay_damage
@@ -925,11 +982,11 @@ impl Presentation {
                 .copied()
                 .unwrap_or(false);
             surfaces.push(Surface {
-                #[cfg(feature = "native-pane")]
-                primitives: &[],
-                #[cfg(all(feature = "native-pane", unix))]
+                #[cfg(feature = "native-render")]
+                primitives: &overlay.frame.primitives,
+                #[cfg(feature = "native-render")]
                 native_scroll: overlay.scroll_meta,
-                #[cfg(all(feature = "native-pane", unix))]
+                #[cfg(feature = "native-render")]
                 native_owner: Some(overlay.key),
                 id: overlay.id,
                 origin: overlay.origin,
@@ -948,13 +1005,10 @@ impl Presentation {
                 images_changed,
             });
         }
-        let cursor = self.cursor;
-        #[cfg(all(feature = "native-pane", feature = "terminal"))]
-        let cursor = self.panes.compose(&mut surfaces, cursor);
         Some(PresentationFrame {
-            generation,
+            generation: self.generation,
             surfaces,
-            cursor,
+            cursor: self.cursor,
             background,
             cell_size,
         })
@@ -1127,6 +1181,24 @@ fn show(shown: &mut Option<RetainedFrame>, frame: &RetainedFrame, damage: &Damag
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_only_the_app_background_refreshes_reset_cells() {
+        let cell = PixelSize {
+            width: 10,
+            height: 20,
+        };
+        let mut app = Presentation {
+            frame: Some(RetainedFrame::new(Buffer::with_lines(["hello"]))),
+            ..Presentation::default()
+        };
+        let first = app.frame(cell, Some(Color::Black)).unwrap().generation;
+        app.presented(first, PresentOutcome::Presented);
+        assert!(app.frame(cell, Some(Color::Black)).is_none());
+        let next = app.frame(cell, Some(Color::Blue)).unwrap();
+        assert_eq!(next.background, Some(Color::Blue));
+        assert_eq!(next.surfaces[0].damage, Damage::Full);
+    }
 
     #[test]
     fn damage_never_splits_a_wide_glyph() {
