@@ -1,14 +1,20 @@
 [package]
 name = "lipan-bridge"
-version = "0.1.0"
+version = "0.62.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MPL-2.0"
-description = "Native and offscreen tui-lipan runner for Python and Node.js components"
-publish = false
+description = "Live Python and Node.js extensions for tui-lipan apps, plus a runner for standalone components"
+repository = "https://github.com/tui-lipan/tui-lipan"
+documentation = "https://docs.rs/lipan-bridge"
+readme = "README.md"
+keywords = ["tui", "terminal", "extensions", "python", "nodejs"]
+categories = ["command-line-interface", "development-tools::ffi"]
+authors = ["Adam Mikołajczyk <adam@tui-lipan.dev>"]
+exclude = ["AGENTS.md", "scripts/"]
 
 [dependencies]
-tui-lipan = { path = "../..", default-features = false }
+tui-lipan = { path = "../..", version = "0.62.0", default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2.0.21"

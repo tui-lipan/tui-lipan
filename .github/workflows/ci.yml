@@ -286,7 +286,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build the packages
-        run: cargo package --workspace --exclude lipan-bridge
+        run: cargo package --workspace
 
   test-macos-media:
     needs: changes

@@ -8,11 +8,16 @@ There is no native extension to compile.
 
 ## Install
 
-`lipan-bridge` ships as three matching artifacts that share one version number
-(currently `0.1.0`):
+To host extensions in your own app, run `cargo add lipan-bridge` and read
+[Embed in an app](#embed-in-an-app). It bundles the Node and Python clients, so
+extensions need nothing else.
+
+To build whole components in Python or Node, `lipan-bridge` ships as three
+matching artifacts that share tui-lipan's version (currently `0.62.0`):
 
 1. **Standalone binary (`lipan-bridge`)**: native Rust executable on `PATH`, or
-   pointed to by `LIPAN_BRIDGE`. Check with `lipan-bridge --version`.
+   pointed to by `LIPAN_BRIDGE`. Install it with `cargo install lipan-bridge`
+   and check it with `lipan-bridge --version`.
 2. **Python package (`lipan-bridge`, import name `lipan`)**: pure-Python wheel
    with PEP 561 `py.typed` metadata (`python/pyproject.toml`).
 3. **Node / TypeScript package (`@tui-lipan/bridge`)**: pure-ESM package with
@@ -31,7 +36,7 @@ To install a locally built release archive offline with SHA-256 verification:
 
 ```sh
 sh crates/lipan-bridge/scripts/install-binary.sh \
-  --from-archive dist/lipan-bridge-v0.1.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
+  --from-archive dist/lipan-bridge-v0.62.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
   --checksums dist/SHA256SUMS.txt \
   --dir "$HOME/.local/bin"
 ```
@@ -55,8 +60,8 @@ python3 crates/lipan-bridge/scripts/build-artifacts.py --all --out-dir /tmp/lipa
 Install the locally built packages into any external project:
 
 ```sh
-pip install --no-deps /tmp/lipan-dist/lipan_bridge-0.1.0-py3-none-any.whl
-npm install /tmp/lipan-dist/tui-lipan-bridge-0.1.0.tgz
+pip install --no-deps /tmp/lipan-dist/lipan_bridge-0.62.0-py3-none-any.whl
+npm install /tmp/lipan-dist/tui-lipan-bridge-0.62.0.tgz
 ```
 
 Then import `from lipan import ...` in Python or `import { ... } from "@tui-lipan/bridge"`
@@ -314,12 +319,13 @@ message handler one message at a time, in order.
 
 ## Release procedure
 
-Releases are manual and local-first; no registry publish runs in CI or from
-these scripts without explicit maintainer action.
+The crate is released with tui-lipan by the [release workflow](../../CONTRIBUTING.md#releasing-maintainers).
+The binary archives and the Python and Node packages are manual and local-first:
+no publish runs in CI or from these scripts without explicit maintainer action.
 
-1. Bump the version identically in all five places (`Cargo.toml`,
+1. `scripts/bump_version.py` moves all five versions (`Cargo.toml`,
    `python/pyproject.toml`, `python/lipan/__init__.py`, `node/package.json`,
-   `node/lipan.mjs`) and confirm:
+   `node/lipan.mjs`) with tui-lipan's. Confirm:
    ```sh
    python3 crates/lipan-bridge/scripts/build-artifacts.py --check-versions
    ```
@@ -334,10 +340,10 @@ these scripts without explicit maintainer action.
    publishing anything:
    ```sh
    python3 crates/lipan-bridge/scripts/smoke-install.py \
-     --archive dist/lipan-bridge-v0.1.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
+     --archive dist/lipan-bridge-v0.62.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
      --checksums dist/SHA256SUMS.txt \
-     --wheel dist/lipan_bridge-0.1.0-py3-none-any.whl \
-     --tarball dist/tui-lipan-bridge-0.1.0.tgz
+     --wheel dist/lipan_bridge-0.62.0-py3-none-any.whl \
+     --tarball dist/tui-lipan-bridge-0.62.0.tgz
    ```
 5. Publish in dependency order so installers always find the matching binary:
    1. Tag `lipan-bridge-v<version>` and upload platform binary archives + `SHA256SUMS.txt` to the GitHub Release.

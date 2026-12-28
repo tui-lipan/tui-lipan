@@ -237,8 +237,10 @@ Pin the exact published version in Cargo.toml. Use a local Cargo patch in
 a scratch workspace when testing a candidate before publication.
 
 The release workflow publishes the macro, the framework and the companions
-`lipan-media`, `lipan-game` and `lipan-cli`. Companions expose framework types,
-so all five share one version. `lipan-bridge` sets `publish = false`.
+`lipan-media`, `lipan-game`, `lipan-bridge` and `lipan-cli`. Companions expose
+framework types, so all six share one version. The Python and Node clients of
+`lipan-bridge` carry it too, but the workflow publishes only the crate. See its
+[release procedure](crates/lipan-bridge/README.md#release-procedure) for the rest.
 
 Trusted Publishing cannot create a crate. Before the first release with a new
 companion, publish it by hand with `cargo publish -p <crate>` and an API token,

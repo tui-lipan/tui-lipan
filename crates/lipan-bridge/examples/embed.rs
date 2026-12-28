@@ -155,6 +155,7 @@ impl Component for EmbedHost {
                     };
                     Update::render()
                 }
+                _ => Update::none(),
             },
             HostMsg::SurfaceEvent(event) => {
                 if let Some(proc) = &ctx.state.process

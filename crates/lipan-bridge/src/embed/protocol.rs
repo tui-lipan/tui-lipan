@@ -16,6 +16,7 @@ pub(crate) const MAX_STDERR_LINE_BYTES: usize = 2048;
 
 /// Errors returned synchronously by [`crate::embed::ExtensionProcess`].
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum EmbedError {
     /// Spawning the child process failed.
     #[error("failed to spawn extension process: {0}")]
@@ -81,6 +82,7 @@ pub enum HostMessage {
 
 /// Events emitted by an extension process on background threads.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum ProcessEvent {
     /// The extension completed the `init`/`ready` handshake.
     Ready,

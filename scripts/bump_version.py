@@ -6,8 +6,9 @@
     python3 scripts/bump_version.py 0.12.2 --dry-run  # show what would change
 
 Rewrites the `tui-lipan` and `tui-lipan-macro` package versions, the root
-`tui-lipan-macro` dependency, and the version and `tui-lipan` requirement of each
-published companion crate under `crates/`, then runs `check-install-snippets.py --fix` so a
+`tui-lipan-macro` dependency, the version and `tui-lipan` requirement of each
+published companion crate under `crates/`, and the Python and Node clients of
+`lipan-bridge`, then runs `check-install-snippets.py --fix` so a
 series bump (0.12 -> 0.13) also updates the documented install snippets, and
 finishes with `cargo check --workspace`. Before it writes anything, it asks
 crates.io whether every path dependency tui-lipan publishes with is already
@@ -64,10 +65,22 @@ MACRO_DEPENDENCY_RE = re.compile(
 )
 
 # A companion crate's path dependency on the framework. Published companions name a
-# version, which Cargo requires. lipan-bridge is unpublished and leaves it out.
+# version, which Cargo requires.
 FRAMEWORK_DEPENDENCY_RE = re.compile(
     r'^(tui-lipan\s*=\s*\{[^}\n]*\bversion\s*=\s*)"[^"]*"', re.MULTILINE
 )
+
+
+BRIDGE = ROOT / "crates" / "lipan-bridge"
+
+# Files that carry lipan-bridge's version besides its manifest, and where. Its clients
+# refuse to run with a binary of another version.
+BRIDGE_VERSIONS = {
+    BRIDGE / "python" / "pyproject.toml": PACKAGE_VERSION_RE,
+    BRIDGE / "python" / "lipan" / "__init__.py": re.compile(r'^(__version__\s*=\s*)"[^"]*"', re.MULTILINE),
+    BRIDGE / "node" / "package.json": re.compile(r'^(\s*"version":\s*)"[^"]*"', re.MULTILINE),
+    BRIDGE / "node" / "lipan.mjs": re.compile(r'^(export const VERSION\s*=\s*)"[^"]*"', re.MULTILINE),
+}
 
 
 class BumpError(Exception):
@@ -114,6 +127,18 @@ def bump_companion_manifest(text: str, version: str) -> str:
     """
     text = replace_once(PACKAGE_VERSION_RE, text, version, "companion package version")
     return FRAMEWORK_DEPENDENCY_RE.sub(rf'\g<1>"{version}"', text)
+
+
+def bump_bridge_files(version: str) -> dict[Path, str]:
+    """New contents of the bridge files that repeat its version, the README's examples included."""
+    files = {
+        path: replace_once(pattern, path.read_text("utf-8"), version, f"version in {path.name}")
+        for path, pattern in BRIDGE_VERSIONS.items()
+    }
+    readme = BRIDGE / "README.md"
+    current = package_version(BRIDGE / "Cargo.toml")
+    files[readme] = readme.read_text("utf-8").replace(current, version)
+    return files
 
 
 def companion_manifests() -> list[Path]:
@@ -355,6 +380,7 @@ def main() -> int:
             manifest: bump_companion_manifest(manifest.read_text("utf-8"), args.version)
             for manifest in companion_manifests()
         }
+        bridge = bump_bridge_files(args.version)
 
         print(f"{current_version} -> {args.version}", flush=True)
         for manifest in companions:
@@ -368,8 +394,8 @@ def main() -> int:
         check_git_state(tag, args.commit)
         ROOT_MANIFEST.write_text(root_text, "utf-8")
         MACRO_MANIFEST.write_text(macro_text, "utf-8")
-        for manifest, text in companions.items():
-            manifest.write_text(text, "utf-8")
+        for path, text in (companions | bridge).items():
+            path.write_text(text, "utf-8")
 
         snippets = [sys.executable, "scripts/check-install-snippets.py"]
         run(*snippets, "--fix")
