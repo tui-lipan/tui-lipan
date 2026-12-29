@@ -33,6 +33,7 @@ struct Transfer {
     files: bool,
     position: DragPosition,
     data: Vec<u8>,
+    revoked: bool,
 }
 
 impl Transfer {
@@ -62,6 +63,7 @@ fn hit(panes: &[Pane], at: DragPosition) -> Option<(&Pane, DragPosition)> {
     })?;
     let p = pane.placement;
     if !pane.route.drag_and_drop
+        || !pane.frame.accepts_direct_drops()
         || u32::try_from(at.pixel_x).ok()?.checked_div(p.cell.width)? != at.cell_x
         || u32::try_from(at.pixel_y).ok()?.checked_div(p.cell.height)? != at.cell_y
     {
@@ -99,6 +101,14 @@ fn finish(ok: bool) -> ProgramCommand {
 }
 
 impl Drops {
+    pub(super) fn revoke(&mut self, namespace: u64) {
+        if let Some(transfer) = &mut self.pending
+            && transfer.namespace == namespace
+        {
+            transfer.revoked = true;
+        }
+    }
+
     // None while reading more data, or when the host already ended the transfer.
     fn receive(&mut self, panes: &[Pane], event: TaggedEvent) -> Option<bool> {
         let mut pending = self.pending.take()?;
@@ -121,7 +131,9 @@ impl Drops {
             || remote
             || kind.is_some()
             || bytes.len() > MAX_BYTES - pending.data.len()
+            || pending.revoked
             || !pane.route.drag_and_drop
+            || !pane.frame.accepts_direct_drops()
         {
             pane.route.leave_drop();
             return Some(false);
@@ -146,7 +158,7 @@ impl Drops {
             .find_map(|mime| {
                 self.mimes
                     .iter()
-                    .position(|m| &**m == mime)
+                    .position(|m| m.eq_ignore_ascii_case(mime))
                     .map(|i| (mime, i))
             })
     }
@@ -265,6 +277,7 @@ impl Presentation {
                 files,
                 position,
                 data: Vec::new(),
+                revoked: false,
             });
             reply(ProgramCommand::RequestData(target));
         } else {
@@ -278,7 +291,8 @@ impl Presentation {
                 } else {
                     DropOperation::None
                 },
-                mimes: accepted.then(|| vec![mime.into()]),
+                // Request the exact spelling from the platform's offer.
+                mimes: accepted.then(|| vec![drops.mimes[index].clone()]),
             });
         }
     }

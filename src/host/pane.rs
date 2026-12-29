@@ -81,6 +81,8 @@ impl PaneFrameHandle {
     }
 
     /// Let this trusted local app take positioned copies of text and files.
+    /// Both sides opt in. The displayed [`PaneFrame`] must
+    /// [accept direct drops](PaneFrame::accepts_direct_drops).
     /// Off by default. The outer app registers for drops with
     /// [`AcceptDrops`](crate::dnd::ProgramCommand::AcceptDrops). While a native frame
     /// is visible the recipient gets [`Component::on_direct_drop`](crate::Component::on_direct_drop)
@@ -227,6 +229,22 @@ impl PaneFrame {
 }
 
 impl PaneFrame {
+    /// Advertise a receiver for positioned file and text copies in this frame.
+    /// Off by default. The terminal runner sets this from
+    /// [`Component::accepts_direct_drops`](crate::Component::accepts_direct_drops).
+    pub fn accept_direct_drops(&mut self, enabled: bool) {
+        self.header.direct_drops = enabled;
+        if enabled && !self.header.outline.is_empty() {
+            self.check_outline_budget();
+        }
+    }
+
+    /// Whether this frame advertises a receiver for positioned copies.
+    /// Older senders that omit this flag are treated as declining.
+    pub fn accepts_direct_drops(&self) -> bool {
+        self.header.direct_drops
+    }
+
     /// Include a read-only accessibility outline of the visible controls in this
     /// frame. Only share it with a trusted host that requested accessibility.
     /// Returns false and leaves plain terminal semantics if the outline exceeds
@@ -243,6 +261,10 @@ impl PaneFrame {
             return false;
         }
         self.header.outline = nodes;
+        self.check_outline_budget()
+    }
+
+    fn check_outline_budget(&mut self) -> bool {
         if serde_json::to_vec(&self.header).is_ok_and(|data| data.len() <= usize::from(u16::MAX)) {
             return true;
         }
@@ -267,6 +289,8 @@ impl fmt::Debug for PaneFrame {
 
 #[derive(Serialize, Deserialize)]
 struct Header {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    direct_drops: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outline: Vec<crate::automation::PaneNode>,
     cell: PixelSize,
@@ -451,6 +475,7 @@ impl PaneFrame {
             })
         });
         let header = Header {
+            direct_drops: false,
             outline: Vec::new(),
             cell: frame.cell_size,
             background: frame.background,

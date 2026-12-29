@@ -219,7 +219,8 @@ impl Presentation {
                 let mut pane = previous.swap_remove(index);
                 // The connection can outlive host policies captured by on_input,
                 // e.g. when synchronized typing is toggled on this pane.
-                if !route.drag_and_drop {
+                if !route.drag_and_drop || !frame.accepts_direct_drops() {
+                    panes.drops.revoke(pane.namespace);
                     pane.route.leave_drop();
                 }
                 self.pending.structure |= pane.route.accessibility != route.accessibility;

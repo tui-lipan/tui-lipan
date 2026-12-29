@@ -779,6 +779,13 @@ pub trait Component: Sized + 'static {
         Update::none()
     }
 
+    /// **Root only.** Allow a native pane host to forward positioned copies of
+    /// text and files to [`Self::on_direct_drop`]. Return true only if the
+    /// application handles both. Repaint when this answer changes.
+    fn accepts_direct_drops(&self, _ctx: &Context<Self>) -> bool {
+        false
+    }
+
     /// **Root only.** A host handles negotiation and delivers a positioned copy directly.
     /// The default forwards files to [`Self::on_files_dropped`] and ignores text and previews.
     /// No content is pasted into a focused widget or a terminal automatically.

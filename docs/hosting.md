@@ -159,9 +159,13 @@ semantics intact. The same applies during cell fallback.
 In the outer app, [register for drops](drag-and-drop.md#accept-drops) and set
 `PaneFrameHandle::drag_and_drop(true)` on each trusted local connection that
 can handle a copy. Install `on_input` before sharing the handle. Only enable
-this for a recipient that expects [direct drops](drag-and-drop.md#direct-drops).
-Leave it off to keep the outer app's current drag protocol, including any
-terminal multiplexer routing.
+this for a trusted recipient. The receiving root must also return true from
+`Component::accepts_direct_drops` and handle [direct drops](drag-and-drop.md#direct-drops).
+The terminal runner advertises this in each frame. If capturing frames
+yourself, call `frame.accept_direct_drops(true)` before transmission.
+`frame.accepts_direct_drops()` returns false by default, including for older senders.
+Without both opt-ins, the outer app keeps its current drag protocol, including
+any terminal multiplexer routing.
 
 A window sends `HostEvent::DragAndDrop` with matching zero-based cells and
 physical pixels within the content grid. Report positions outside the grid

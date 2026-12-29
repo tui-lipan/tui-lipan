@@ -80,8 +80,13 @@ Use the position to preview the target on `Over`, and clear that preview on
 is relative to this app, including when it runs [in a pane](hosting.md#routing-drops-between-panes).
 Inspect the complete payload before using it. No protocol reply is needed.
 
-By default, files go to `on_files_dropped` and text is ignored. The framework
-never turns dropped text into keystrokes or a paste.
+For a native pane, return true from `Component::accepts_direct_drops` only if
+the app handles both files and text. Repaint when this answer changes. The
+default is false. If a pane disconnects during a preview, the app receives
+one `Leave` before input resumes from the next connection.
+
+The default `on_direct_drop` forwards files to `on_files_dropped` and ignores
+text. The framework never turns a direct drop into keystrokes or a paste.
 
 ## Find the widget under a drag
 

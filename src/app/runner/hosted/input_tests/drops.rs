@@ -10,9 +10,17 @@ use crate::{
 
 type Events = Rc<RefCell<Vec<DirectDrop>>>;
 
+fn accepting_frame() -> std::sync::Arc<crate::host::PaneFrame> {
+    let mut frame = child_frame();
+    std::sync::Arc::get_mut(&mut frame)
+        .unwrap()
+        .accept_direct_drops(true);
+    frame
+}
+
 fn recipient(events: &Events) -> PaneFrameHandle {
     let events = events.clone();
-    PaneFrameHandle::new(child_frame())
+    PaneFrameHandle::new(accepting_frame())
         .drag_and_drop(true)
         .on_input(move |input| {
             let mut bytes = Vec::new();
@@ -33,6 +41,7 @@ struct Pair {
     host: RecordingHost,
     left: Events,
     right: Events,
+    right_handle: PaneFrameHandle,
     outer: Log,
 }
 
@@ -42,6 +51,7 @@ impl Pair {
         let right = Events::default();
         let a = recipient(&left);
         let b = recipient(&right);
+        let right_handle = b.clone();
         let screen =
             || TerminalScreenHandle::new(Rc::new(RefCell::new(TerminalScreen::new(4, 20, 0))));
         let screens = [screen(), screen()];
@@ -90,6 +100,7 @@ impl Pair {
             host,
             left,
             right,
+            right_handle,
             outer,
         }
     }
@@ -280,5 +291,93 @@ fn untrusted_targets_stay_with_the_host_and_bad_data_never_reaches_a_pane() {
         pair.send(data(2, b"late", true));
     }
     assert!(pair.outer.borrow().is_empty());
+    assert!(pair.right.borrow().is_empty());
+}
+
+#[test]
+fn the_offered_mime_spelling_and_index_survive_negotiation() {
+    let mut pair = Pair::new();
+    for (mime, files) in [("text/plain;charset=UTF-8", false), ("Text/URI-List", true)] {
+        let mimes = vec![TEXT_PLAIN.into(), mime.into()];
+        assert_eq!(
+            pair.send(TerminalEvent::DragOver {
+                position: at(234),
+                operations: DropOperations::COPY,
+                mimes: Some(mimes.clone()),
+            }),
+            [ProgramCommand::DropStatus {
+                operation: DropOperation::Copy,
+                mimes: Some(vec![mime.into()]),
+            }]
+        );
+        assert_eq!(
+            pair.right.take(),
+            [DirectDrop::Over {
+                position: at(24),
+                files
+            }]
+        );
+        assert_eq!(
+            pair.send(TerminalEvent::Drop {
+                position: at(234),
+                operations: DropOperations::COPY,
+                mimes,
+            }),
+            [ProgramCommand::RequestData(DataTarget::Mime { index: 2 })]
+        );
+        pair.send(data(2, b"file:///tmp/one", true));
+        assert_eq!(
+            pair.right.take(),
+            [if files {
+                DirectDrop::Files {
+                    position: at(24),
+                    paths: vec!["/tmp/one".into()],
+                }
+            } else {
+                DirectDrop::Text {
+                    position: at(24),
+                    text: "file:///tmp/one".into(),
+                }
+            }]
+        );
+    }
+    assert!(pair.outer.borrow().is_empty());
+}
+
+#[test]
+fn a_receivers_opt_in_must_last_through_the_entire_copy() {
+    let mut pair = Pair::new();
+    pair.send(over(214, true));
+    pair.send(release(false));
+    pair.right_handle.set(child_frame());
+    pair.app.request_redraw();
+    settle(&mut pair.app);
+    assert_eq!(
+        pair.right.take(),
+        [
+            DirectDrop::Over {
+                position: at(4),
+                files: false
+            },
+            DirectDrop::Leave
+        ]
+    );
+
+    pair.right_handle.set(accepting_frame());
+    pair.app.request_redraw();
+    settle(&mut pair.app);
+    assert_eq!(
+        pair.send(data(1, b"old transfer", true)),
+        [ProgramCommand::FinishDrop {
+            operation: DropOperation::None
+        }]
+    );
+    pair.right_handle.set(child_frame());
+    pair.app.request_redraw();
+    settle(&mut pair.app);
+    pair.send(over(214, true));
+    assert!(pair.send(release(false)).is_empty());
+    assert_eq!(pair.outer.borrow()[0], "over text/plain");
+    assert!(pair.outer.borrow()[1].starts_with("Drop"));
     assert!(pair.right.borrow().is_empty());
 }
