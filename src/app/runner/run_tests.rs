@@ -2026,7 +2026,7 @@ fn smooth_scroll_view_tick_marks_layout_dirty_and_updates_offset() {
     match &runner.core.tree.node(id).kind {
         NodeKind::ScrollView(node) => {
             assert!(node.offset > 0);
-            assert_eq!(node.scroll_offset as usize, node.offset);
+            assert_eq!(node.scroll_offset, node.offset);
             assert_eq!(node.scroll_override, Some(node.offset));
         }
         _ => panic!("expected ScrollView node"),

@@ -651,7 +651,7 @@ fn premeasure_stale_prefix_before_viewport(
         before_y,
         horizontal_overflow,
     } = params;
-    if before_y <= 0 {
+    if before_y == 0 {
         return;
     }
 
