@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tui_lipan::CancellationToken;
 use tui_lipan::prelude::*;
+use tui_lipan::{CancellationToken, Resource, ResourceEvent, ResourceState};
 
 const SERVICES: [(&str, &str); 6] = [
     ("auth", "Auth API"),

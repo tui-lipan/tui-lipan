@@ -233,7 +233,7 @@ Representative `prelude::*` re-exports:
 
 | Symbol | Category |
 |--------|----------|
-| `Component`, `Context`, `Update`, `Command`, `Breakpoint`, `KeyUpdate`, `TaskPolicy`, `NodeId`, `Memo`, `Resource`, `ResourceEvent`, `ResourceState` | Component model, node identity & async resources |
+| `Component`, `Context`, `Update`, `Command`, `Breakpoint`, `KeyUpdate`, `TaskPolicy`, `NodeId`, `Memo` | Component model & node identity |
 | `Element`, `IntoElement`, `Key` | Tree primitives |
 | `Callback`, `CommandLink`, `KeyHandler`, `Link` | Callbacks & messaging |
 | `Result`, `child`, `mockup!`, `Mockup`, `rsx!`, `ui!` | Macros & entry helpers |

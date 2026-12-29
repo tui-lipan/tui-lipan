@@ -200,6 +200,7 @@ impl<K: fmt::Debug, V, E, Msg: Send + 'static> fmt::Debug for ResourceTask<K, V,
 ///
 /// ```no_run
 /// use tui_lipan::prelude::*;
+/// use tui_lipan::{Resource, ResourceEvent, ResourceState};
 ///
 /// struct Viewer;
 ///
@@ -398,17 +399,18 @@ impl<K, V, E> Resource<K, V, E> {
     pub fn is_loading(&self) -> bool {
         self.active
             .as_ref()
-            .is_some_and(|active| active.in_flight.is_some())
+            .is_some_and(Active::has_active_in_flight)
     }
 
     /// Whether the latest fetch for the active key failed and no new load is in flight.
     pub fn is_error(&self) -> bool {
         self.active
             .as_ref()
-            .is_some_and(|active| active.in_flight.is_none() && active.error.is_some())
+            .is_some_and(|active| !active.has_active_in_flight() && active.error.is_some())
     }
 
-    /// Whether the active key has been invalidated and not yet reloaded.
+    /// Whether the active key has a pending invalidation that has not yet completed a reload
+    /// attempt.
     pub fn is_stale(&self) -> bool {
         self.active.as_ref().is_some_and(|active| active.stale)
     }
@@ -437,7 +439,7 @@ impl<K: Eq + Hash, V, E> Resource<K, V, E> {
             return ResourceState::Idle;
         };
         let value = self.active_value(active);
-        if active.in_flight.is_some() {
+        if active.has_active_in_flight() {
             match value {
                 Some(value) => ResourceState::Refreshing(value),
                 None => ResourceState::Loading,
@@ -568,9 +570,9 @@ impl<K: Eq + Hash, V, E> Resource<K, V, E> {
         }
 
         active.in_flight = None;
+        active.stale = false;
         match event.outcome {
             Ok(value) => {
-                active.stale = false;
                 active.error = None;
                 if self.cache_capacity > 0 {
                     self.cache.insert(event.key, value, self.cache_capacity);
@@ -643,7 +645,7 @@ impl<K: Eq + Hash, V, E> Resource<K, V, E> {
         if let Some(active) = &self.active
             && active.key == key
         {
-            if active.in_flight.is_some() {
+            if active.has_active_in_flight() {
                 return None;
             }
             if !active.stale {
@@ -772,7 +774,7 @@ impl<K: Eq + Hash, V, E> Resource<K, V, E> {
         Start: FnOnce(ResourceTask<K, V, E, Msg>) + Send + 'static,
     {
         let active = self.active.as_ref()?;
-        if active.in_flight.is_some() || active.error.is_none() {
+        if active.has_active_in_flight() || active.error.is_none() {
             return None;
         }
         Some(self.start_active_fetch(link, map, start))
@@ -849,10 +851,19 @@ struct Active<K, V, E> {
 }
 
 impl<K, V, E> Active<K, V, E> {
+    fn has_active_in_flight(&self) -> bool {
+        self.in_flight
+            .as_ref()
+            .is_some_and(|token| !token.is_cancelled())
+    }
+
     fn cancel_in_flight(&mut self) -> bool {
         let Some(token) = self.in_flight.take() else {
             return false;
         };
+        if token.is_cancelled() {
+            return false;
+        }
         token.cancel();
         true
     }

@@ -563,12 +563,14 @@ the detached task when newer work replaces it.
 ### Keyed async resources
 
 `Resource<K, V, E>` is an app-owned, single-threaded state helper stored directly in
-`Component::State` for keyed background loading. It layers on [`Link::command_keyed`] with
-[`TaskPolicy::LatestOnly`] and typed [`ResourceEvent<K, V, E>`] messages—no extra executor and
-no hidden global state.
+`Component::State` for keyed background loading. Import `Resource`, `ResourceEvent`,
+`ResourceState`, and `ResourceTask` from the crate root (`tui_lipan::*`). It layers on
+[`Link::command_keyed`] with [`TaskPolicy::LatestOnly`] and typed [`ResourceEvent<K, V, E>`]
+messages—no extra executor and no hidden global state.
 
 ```rust
 use tui_lipan::prelude::*;
+use tui_lipan::{Resource, ResourceEvent, ResourceState};
 
 #[derive(Default)]
 struct State {
@@ -596,7 +598,8 @@ Key operations (clone `let link = ctx.link().clone();` first when mutating `ctx.
   `ResourceState::Error`.
 - **`invalidate(&key)` / `invalidate_all()`** — evicts cached entries, marks the active key stale
   (keeping its displayed value visible until reloaded or switched away), and cancels any in-flight
-  pre-invalidation load.
+  pre-invalidation load. Completing the subsequent reload attempt consumes the pending invalidation
+  even on error, so further `load` calls still require explicit `retry`.
 - **`cancel()` / `clear()`** — cooperatively cancels an in-flight load (via the shared
   `CancellationToken`) or resets both active state and cache back to `Idle`. Dropping a `Resource`
   also cancels its active token.

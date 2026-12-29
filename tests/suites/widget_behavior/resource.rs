@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use tui_lipan::prelude::*;
 use tui_lipan::{
-    AutomationOptions, AutomationSession, CancellationToken, ResourceTask, Selector, TestBackend,
-    WaitCondition,
+    AutomationOptions, AutomationSession, CancellationToken, Resource, ResourceEvent,
+    ResourceState, ResourceTask, Selector, TestBackend, WaitCondition,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -635,6 +635,203 @@ fn invalidation_evicts_cache_cancels_pre_invalidation_load_and_triggers_reload()
     backend.dispatch(HarnessMsg::InvalidateAll).unwrap();
     assert_eq!(backend.state().resource.cached_len(), 0);
     assert!(backend.state().resource.is_stale());
+}
+
+#[test]
+fn failed_reload_after_invalidation_consumes_stale_and_requires_explicit_retry() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let fetcher: FetchFn = {
+        let attempts = Arc::clone(&attempts);
+        Arc::new(
+            move |key, _cancel| match attempts.fetch_add(1, Ordering::AcqRel) + 1 {
+                1 => Ok(NonCloneValue {
+                    key: *key,
+                    revision: 1,
+                }),
+                2 => Err("reload after invalidate failed".to_owned()),
+                3 => Ok(NonCloneValue {
+                    key: *key,
+                    revision: 3,
+                }),
+                n => unreachable!("unexpected attempt {n}"),
+            },
+        )
+    };
+
+    let mut backend = TestBackend::new(Harness::new(4, fetcher));
+    backend.dispatch(HarnessMsg::Load(1)).unwrap();
+    wait_for(&mut backend, "initial load ready", |s| {
+        s.resource.is_ready()
+    });
+    assert_eq!(backend.component().fetches.load(Ordering::Acquire), 1);
+
+    // Invalidate -> load -> failure must consume the invalidation flag.
+    backend.dispatch(HarnessMsg::Invalidate(1)).unwrap();
+    assert!(backend.state().resource.is_stale());
+    backend.dispatch(HarnessMsg::Load(1)).unwrap();
+    wait_for(&mut backend, "invalidated reload error", |s| {
+        s.resource.is_error()
+    });
+    assert!(!backend.state().resource.is_stale());
+    assert_eq!(backend.component().fetches.load(Ordering::Acquire), 2);
+    assert_eq!(
+        backend.state().resource.state(),
+        ResourceState::Error {
+            error: &"reload after invalidate failed".to_owned(),
+            stale: Some(&NonCloneValue {
+                key: 1,
+                revision: 1
+            }),
+        }
+    );
+
+    // Repeated load(1) must NOT start another fetch (no retry loop).
+    backend.dispatch(HarnessMsg::Load(1)).unwrap();
+    assert!(backend.state().resource.is_error());
+    assert_eq!(backend.component().fetches.load(Ordering::Acquire), 2);
+
+    // Only explicit retry restarts and recovers.
+    backend.dispatch(HarnessMsg::Retry).unwrap();
+    wait_for(&mut backend, "retry recovered", |s| s.resource.is_ready());
+    assert_eq!(backend.component().fetches.load(Ordering::Acquire), 3);
+    assert_eq!(
+        backend.state().resource.value(),
+        Some(&NonCloneValue {
+            key: 1,
+            revision: 3
+        })
+    );
+}
+
+#[test]
+fn shared_custom_task_key_external_cancellation_unblocks_state_and_load() {
+    struct SharedTaskKeyComponent {
+        first_started: mpsc::Sender<()>,
+        first_release: Arc<Mutex<mpsc::Receiver<()>>>,
+        first_attempts: Arc<AtomicUsize>,
+    }
+
+    struct SharedTaskKeyState {
+        first: Resource<u32, String, String>,
+        second: Resource<u32, String, String>,
+    }
+
+    enum SharedTaskKeyMsg {
+        LoadFirst,
+        LoadSecond,
+        First(ResourceEvent<u32, String, String>),
+        Second(ResourceEvent<u32, String, String>),
+    }
+
+    impl Component for SharedTaskKeyComponent {
+        type Properties = ();
+        type State = SharedTaskKeyState;
+        type Message = SharedTaskKeyMsg;
+
+        fn create_state(&self, _props: &()) -> SharedTaskKeyState {
+            SharedTaskKeyState {
+                first: Resource::new().task_key("shared-pool"),
+                second: Resource::new().task_key("shared-pool"),
+            }
+        }
+
+        fn update(&mut self, msg: SharedTaskKeyMsg, ctx: &mut Context<Self>) -> Update {
+            let link = ctx.link().clone();
+            match msg {
+                SharedTaskKeyMsg::LoadFirst => {
+                    let started = self.first_started.clone();
+                    let release = Arc::clone(&self.first_release);
+                    let attempts = Arc::clone(&self.first_attempts);
+                    let cmd = ctx.state.first.load(
+                        1,
+                        &link,
+                        SharedTaskKeyMsg::First,
+                        move |key, cancel| {
+                            let attempt = attempts.fetch_add(1, Ordering::AcqRel) + 1;
+                            if attempt == 1 {
+                                let _ = started.send(());
+                                let _ = release.lock().unwrap().recv_timeout(TIMEOUT);
+                            }
+                            if cancel.is_cancelled() {
+                                return Err("cancelled".to_owned());
+                            }
+                            Ok(format!("first-{key}-v{attempt}"))
+                        },
+                    );
+                    Update::render_with_command(cmd)
+                }
+                SharedTaskKeyMsg::LoadSecond => {
+                    let cmd = ctx.state.second.load(
+                        2,
+                        &link,
+                        SharedTaskKeyMsg::Second,
+                        |key, _cancel| Ok(format!("second-{key}")),
+                    );
+                    Update::render_with_command(cmd)
+                }
+                SharedTaskKeyMsg::First(event) => {
+                    if ctx.state.first.apply(event) {
+                        Update::render()
+                    } else {
+                        Update::none()
+                    }
+                }
+                SharedTaskKeyMsg::Second(event) => {
+                    if ctx.state.second.apply(event) {
+                        Update::render()
+                    } else {
+                        Update::none()
+                    }
+                }
+            }
+        }
+
+        fn view(&self, _ctx: &Context<Self>) -> Element {
+            Text::new("shared-task-key").into()
+        }
+    }
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let mut backend = TestBackend::new(SharedTaskKeyComponent {
+        first_started: started_tx,
+        first_release: Arc::new(Mutex::new(release_rx)),
+        first_attempts: Arc::new(AtomicUsize::new(0)),
+    });
+
+    // Start first.load(1) and hold it active on the shared task key.
+    backend.dispatch(SharedTaskKeyMsg::LoadFirst).unwrap();
+    started_rx
+        .recv_timeout(TIMEOUT)
+        .expect("first fetch should start");
+    assert!(backend.state().first.is_loading());
+    assert_eq!(backend.state().first.state(), ResourceState::Loading);
+
+    // second.load(2) shares "shared-pool" under LatestOnly and cancels first's token.
+    backend.dispatch(SharedTaskKeyMsg::LoadSecond).unwrap();
+    release_tx.send(()).unwrap();
+    wait_for(&mut backend, "second resource ready", |s| {
+        s.second.is_ready()
+    });
+    assert_eq!(
+        backend.state().second.value().map(String::as_str),
+        Some("second-2")
+    );
+
+    // First received no completion, yet must not remain stuck in Loading or suppress a reload.
+    assert!(!backend.state().first.is_loading());
+    assert_eq!(backend.state().first.state(), ResourceState::Idle);
+    assert!(!backend.state_mut().first.cancel());
+
+    // Calling load(1) again on first must start a new fetch and succeed.
+    backend.dispatch(SharedTaskKeyMsg::LoadFirst).unwrap();
+    wait_for(&mut backend, "first resource reloaded", |s| {
+        s.first.is_ready()
+    });
+    assert_eq!(
+        backend.state().first.value().map(String::as_str),
+        Some("first-1-v2")
+    );
 }
 
 #[test]

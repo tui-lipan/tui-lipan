@@ -26,7 +26,6 @@ pub use crate::core::component::{
 pub use crate::core::element::{Element, IntoElement, Key};
 pub use crate::core::memo::Memo;
 pub use crate::core::node::NodeId;
-pub use crate::resource::{Resource, ResourceEvent, ResourceState};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Macros & entry helpers

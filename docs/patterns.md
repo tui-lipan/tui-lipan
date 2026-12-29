@@ -195,8 +195,8 @@ Msg::QueryChanged(q) => {
 ### 4b. Keyed Async Resource State (`Resource<K, V, E>`)
 
 When a view loads keyed records with caching, refresh-while-visible, explicit retry, invalidation,
-and stale-result protection, store a `Resource<K, V, E>` directly in `Component::State` instead of
-hand-rolling loading flags, request counters, and caches:
+and stale-result protection, store a `tui_lipan::Resource<K, V, E>` directly in `Component::State`
+instead of hand-rolling loading flags, request counters, and caches:
 
 ```rust
 let link = ctx.link().clone();
