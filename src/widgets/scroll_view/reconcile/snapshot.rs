@@ -16,45 +16,35 @@ use crate::widgets::{
 
 pub(crate) fn recompute_scroll_content_height_with_reconciled_roots(
     children: &[Element],
-    content_layout: &ScrollContentLayout,
+    content_layout: &mut ScrollContentLayout,
     visible_indices: &[usize],
     visible_rects: &[Rect],
     reconciled_ids: &[NodeId],
     tree: &NodeTree,
     props_gap: u16,
-) -> ScrollContentLayout {
-    let mut rects = content_layout.rects.clone();
-    if !children
+) -> bool {
+    // The width and child order are already final. Patch only unclipped
+    // heights that actually changed, reusing the existing rectangle buffer.
+    let mut changed = false;
+    for ((&idx, visible), &id) in visible_indices
         .iter()
-        .any(|c| !matches!(c.kind, ElementKind::Portal(_)))
-        || rects.is_empty()
+        .zip(visible_rects)
+        .zip(reconciled_ids)
     {
-        return crate::layout::stack::make_scroll_content_layout(rects, 0);
-    }
-
-    let mut actual_h: Vec<Option<u16>> = vec![None; children.len()];
-    for (slot, &idx) in visible_indices.iter().enumerate() {
-        if let Some(&cid) = reconciled_ids.get(slot)
-            && idx < actual_h.len()
-            && tree.is_valid(cid)
-            && content_layout
-                .rects
-                .get(idx)
-                .zip(visible_rects.get(slot))
-                .is_some_and(|(content_rect, visible_rect)| visible_rect.h >= content_rect.h)
+        if let Some(rect) = content_layout.rects.get_mut(idx)
+            && visible.h >= rect.h
+            && tree.is_valid(id)
+            && rect.h != tree.node(id).rect.h
         {
-            actual_h[idx] = Some(tree.node(cid).rect.h);
+            rect.h = tree.node(id).rect.h;
+            changed = true;
         }
     }
-
-    for (i, rect) in rects.iter_mut().enumerate() {
-        if let Some(ah) = actual_h.get(i).copied().flatten() {
-            rect.h = ah;
-        }
+    if changed {
+        content_layout.content_height =
+            position_scroll_content_rects(children, &mut content_layout.rects, props_gap);
     }
-
-    let content_height = position_scroll_content_rects(children, &mut rects, props_gap);
-    crate::layout::stack::make_scroll_content_layout(rects, content_height)
+    changed
 }
 
 pub(crate) struct ScrollVisibleCollectCtx {
@@ -277,14 +267,26 @@ fn find_current_child_rect_by_identity(
 }
 
 fn classify_exited_scroll_child(
-    children: &[Element],
+    sv: &crate::ScrollView,
     content_layout: &ScrollContentLayout,
     effective_offset: usize,
     visible_rows: usize,
     child: &ScrollVisibleChild,
 ) -> ScrollChildExitDirection {
-    let Some(rect) = find_current_child_rect_by_identity(children, &content_layout.rects, child)
+    let Some(rect) =
+        find_current_child_rect_by_identity(&sv.children, &content_layout.rects, child)
     else {
+        if let Some(window) = &sv.window
+            && let Some(key) = &child.key
+            && let Some(index) = window.source.find(key, child.index)
+        {
+            if index < window.range.start {
+                return ScrollChildExitDirection::Above;
+            }
+            if index >= window.range.end {
+                return ScrollChildExitDirection::Below;
+            }
+        }
         return ScrollChildExitDirection::Removed;
     };
     if rect.w == 0 || rect.h == 0 {
@@ -307,7 +309,7 @@ fn classify_exited_scroll_child(
 pub(crate) fn build_scroll_viewport_event(
     snapshot: &ScrollViewportSnapshot,
     previous: Option<&ScrollViewportSnapshot>,
-    children: &[Element],
+    sv: &crate::ScrollView,
     content_layout: &ScrollContentLayout,
 ) -> ScrollViewportEvent {
     let entered = snapshot
@@ -337,7 +339,7 @@ pub(crate) fn build_scroll_viewport_event(
                 .map(|old| ScrollExitedChild {
                     child: old.clone(),
                     direction: classify_exited_scroll_child(
-                        children,
+                        sv,
                         content_layout,
                         snapshot.offset,
                         snapshot.metrics.visible,

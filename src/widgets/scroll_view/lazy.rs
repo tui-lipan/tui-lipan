@@ -70,6 +70,8 @@ struct Position {
     tail: bool,
     live_offset: usize,
     next: Option<Seek>,
+    request_pending: bool,
+    restore: Option<(usize, super::RememberedScrollAnchor)>,
 }
 
 #[derive(Clone, Copy)]
@@ -77,6 +79,8 @@ struct Seek {
     index: usize,
     delta: isize,
     tail: bool,
+    above: bool,
+    below: bool,
 }
 
 impl Position {
@@ -142,6 +146,7 @@ impl Component for LazyRows {
         let resume = position.next.take();
         let jump = resume
             .map(|seek| seek.index)
+            .or_else(|| position.restore.as_ref().map(|(index, _)| *index))
             .or_else(|| focus.as_ref().map(|(i, _)| *i))
             .or_else(|| position.navigation(sv, source, stride));
         let anchor = jump
@@ -166,6 +171,17 @@ impl Component for LazyRows {
             || range.end > count
         {
             range = anchor.saturating_sub(height)..anchor.saturating_add(height * 2).min(count);
+        }
+        // Zero-height rows can consume the whole overscan. Each refill
+        // must reach fresh indices on the missing side, even at Home/End.
+        if let Some(seek) = resume {
+            let previous = &position.range;
+            if seek.above && range.start >= previous.start {
+                range.start = previous.start.saturating_sub(previous.len());
+            }
+            if seek.below && range.end <= previous.end {
+                range.end = previous.end.saturating_add(previous.len()).min(count);
+            }
         }
         if jump.is_some() && !position.range.contains(&anchor) {
             // An unmeasured gap has no intermediate controls to animate.
@@ -224,6 +240,36 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    /// On reparenting, the remembered row can be far from the estimated
+    /// offset. Rebuild around its identity before applying the normal anchor.
+    pub(super) fn restore(&self, anchor: &super::RememberedScrollAnchor) -> bool {
+        if let Some(key) = &anchor.center_child_key
+            && let Some(index) = self.source.find(key, anchor.center_child_index)
+            && !self.range.contains(&index)
+        {
+            self.position.borrow_mut().restore = Some((index, anchor.clone()));
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn take_restore(&self) -> Option<super::RememberedScrollAnchor> {
+        self.position
+            .borrow_mut()
+            .restore
+            .take()
+            .map(|(_, anchor)| anchor)
+    }
+
+    /// A one-shot request is consumed during the first pass. Report it
+    /// exactly once, with the final metrics after any necessary refills.
+    pub(super) fn request_moved(&self, moved: bool, settled: bool) -> bool {
+        let mut position = self.position.borrow_mut();
+        let notify = position.request_pending || moved;
+        position.request_pending = notify && !settled;
+        notify && settled
+    }
+
     fn start(&self) -> usize {
         self.range.start.saturating_mul(self.stride)
     }
@@ -310,6 +356,8 @@ impl Window {
             index: index.min(self.count - 1),
             delta,
             tail: pos.tail,
+            above,
+            below,
         });
 
         false
@@ -333,6 +381,10 @@ mod tests {
         start: usize,
         count: usize,
         estimate: Option<u16>,
+        request: Option<ScrollRequest>,
+        offsets: Rc<RefCell<Vec<usize>>>,
+        reparent: bool,
+        smooth: bool,
     }
 
     fn key(i: usize) -> Key {
@@ -353,10 +405,16 @@ mod tests {
             let built = self.built.clone();
             let last = self.last.clone();
             let start = self.start;
+            let offsets = self.offsets.clone();
             let mut view = ScrollView::new()
                 .focusable(true)
                 .scrollbar(true)
                 .estimated_child_height(self.estimate.unwrap_or(2))
+                .smooth_wheel_scroll(self.smooth)
+                .scroll_state_key("feed-history")
+                .on_scroll(Callback::new(move |ev: crate::ScrollEvent| {
+                    offsets.borrow_mut().push(ev.offset)
+                }))
                 .on_viewport_change(Callback::new(move |ev| *last.borrow_mut() = Some(ev)))
                 .lazy_children(
                     self.count,
@@ -369,10 +427,13 @@ mod tests {
                             .into()
                     },
                 );
+            if let Some(request) = self.request {
+                view = view.scroll_request(request);
+            }
             if let Some(target) = self.target.clone() {
                 view = view.scroll_to(target);
             }
-            view.key("feed")
+            view.key(if self.reparent { "new-feed" } else { "feed" })
         }
     }
 
@@ -445,6 +506,98 @@ mod tests {
         }
     }
 
+    #[test]
+    fn lazy_rows_report_each_one_shot_request_after_refill() {
+        let mut backend = TestBackend::new_with_viewport(
+            Feed {
+                count: 100_000,
+                target: Some(ScrollTarget::Bottom),
+                ..Feed::default()
+            },
+            Rect {
+                x: 0,
+                y: 0,
+                w: 36,
+                h: 9,
+            },
+        );
+        backend.component_mut().target = None;
+        let offsets = backend.component().offsets.clone();
+        let last = backend.component().last.clone();
+        for _ in 0..15 {
+            backend.component_mut().request = Some(ScrollRequest::page_up());
+            backend.render();
+            assert_eq!(offsets.take(), vec![last.borrow().as_ref().unwrap().offset]);
+            backend.component_mut().request = None;
+            backend.render();
+        }
+    }
+
+    #[test]
+    fn lazy_rows_remount_at_the_remembered_key_with_inexact_estimates() {
+        let mut backend = TestBackend::new_with_viewport(
+            Feed {
+                count: 100_000,
+                estimate: Some(7),
+                target: Some(ScrollTarget::Key(key(70_000))),
+                ..Feed::default()
+            },
+            Rect {
+                x: 0,
+                y: 0,
+                w: 36,
+                h: 9,
+            },
+        );
+        backend.component_mut().target = None;
+        backend.component_mut().reparent = true;
+        backend.render();
+        assert_eq!(backend.rect_of_key(&key(70_000)).unwrap().y, 0);
+    }
+
+    #[test]
+    fn lazy_rows_keep_wheel_momentum_when_estimates_change() {
+        let mut backend = TestBackend::new_with_viewport(
+            Feed {
+                count: 100_000,
+                estimate: Some(8),
+                smooth: true,
+                ..Feed::default()
+            },
+            Rect {
+                x: 0,
+                y: 0,
+                w: 36,
+                h: 9,
+            },
+        );
+        let event = backend.component().last.clone();
+        let mut previous = 0;
+        for _ in 0..24 {
+            backend
+                .send_mouse(crate::MouseEvent {
+                    x: 2,
+                    y: 2,
+                    kind: crate::core::event::MouseKind::ScrollDown,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+            backend.advance_frame(std::time::Duration::from_millis(16));
+            let current = event
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .first_visible_index
+                .unwrap();
+            assert!(
+                current >= previous,
+                "jumped backwards from {previous} to {current}"
+            );
+            previous = current;
+        }
+        assert!(previous > 20);
+    }
+
     fn check_paging(estimate: u16) {
         let mut backend = TestBackend::new_with_viewport(
             Feed {
@@ -495,6 +648,15 @@ mod tests {
             event.borrow().as_ref().unwrap().last_visible_index,
             Some(99_999)
         );
+        assert!(
+            event
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .exited
+                .iter()
+                .all(|e| e.direction == crate::ScrollChildExitDirection::Above)
+        );
         backend.set_viewport(Rect {
             x: 0,
             y: 0,
@@ -513,14 +675,66 @@ mod tests {
             event.borrow().as_ref().unwrap().first_visible_index,
             Some(0)
         );
+        assert!(
+            event
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .exited
+                .iter()
+                .all(|e| e.direction == crate::ScrollChildExitDirection::Below)
+        );
     }
 
-    struct Nested;
+    #[test]
+    fn lazy_rows_cross_hidden_prefix_and_suffix() {
+        struct Hidden;
+        impl Component for Hidden {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                ScrollView::new()
+                    .focusable(true)
+                    .lazy_children(200, key, |i| {
+                        let h = u16::from((60..140).contains(&i));
+                        Text::new(format!("item {i}")).height(Length::Px(h)).into()
+                    })
+                    .key("hidden")
+            }
+        }
+        let mut backend = TestBackend::new_with_viewport(
+            Hidden,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 25,
+                h: 10,
+            },
+        );
+        assert!(backend.capture_frame().plain_text().contains("item 60"));
+        assert!(backend.focus_key(&"hidden".into()));
+        backend
+            .send_key(KeyEvent::new(KeyCode::End, KeyMods::NONE))
+            .unwrap();
+        assert!(backend.capture_frame().plain_text().contains("item 139"));
+    }
+
+    struct Nested(Rc<Cell<usize>>);
     impl Component for Nested {
         type Properties = usize;
         type State = ();
         type Message = ();
-        fn create_state(&self, _: &usize) {}
+        fn create_state(&self, _: &usize) {
+            self.0.set(self.0.get() + 1);
+        }
+        fn unmount(&mut self, _: &mut Context<Self>) {
+            self.0.set(self.0.get() - 1);
+        }
         fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
             Update::none()
         }
@@ -531,7 +745,7 @@ mod tests {
 
     #[test]
     fn lazy_rows_expand_nested_components_and_follow_the_tail() {
-        struct Root;
+        struct Root(Rc<Cell<usize>>);
         impl Component for Root {
             type Properties = ();
             type State = usize;
@@ -544,14 +758,20 @@ mod tests {
                 Update::render()
             }
             fn view(&self, ctx: &Context<Self>) -> Element {
+                let active = self.0.clone();
                 ScrollView::new()
-                    .lazy_children(ctx.state, key, |i| crate::child(|| Nested, i))
+                    .focusable(true)
+                    .lazy_children(ctx.state, key, move |i| {
+                        let counter = active.clone();
+                        crate::child(move || Nested(counter.clone()), i)
+                    })
                     .scroll_to_bottom()
-                    .into()
+                    .key("nested-feed")
             }
         }
+        let active = Rc::new(Cell::new(0));
         let mut backend = TestBackend::new_with_viewport(
-            Root,
+            Root(active.clone()),
             Rect {
                 x: 0,
                 y: 0,
@@ -562,5 +782,17 @@ mod tests {
         assert!(backend.capture_frame().plain_text().contains("entry 49999"));
         backend.dispatch(()).unwrap();
         assert!(backend.capture_frame().plain_text().contains("entry 50000"));
+        assert!(backend.focus_key(&"nested-feed".into()));
+        for _ in 0..18 {
+            backend
+                .send_key(KeyEvent::new(KeyCode::PageUp, KeyMods::NONE))
+                .unwrap();
+        }
+        assert!(!backend.capture_frame().plain_text().contains("entry 50000"));
+        assert!(
+            active.get() <= 24,
+            "retained {} mounted components",
+            active.get()
+        );
     }
 }

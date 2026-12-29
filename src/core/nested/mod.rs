@@ -1642,6 +1642,25 @@ impl ComponentRegistry {
         }
     }
 
+    /// A scroll-only frame can recycle rows without starting a full view
+    /// epoch. Mark descendants of the replaced scopes for the usual sweep.
+    /// Mount and memo retention renew the entries still present after expansion.
+    pub(crate) fn prepare_row_refresh(&mut self, scopes: &[ScopeId]) -> u32 {
+        let descendants: Vec<_> = self
+            .arena
+            .iter_active()
+            .filter(|entry| {
+                self.ancestor_scopes(entry.scope)
+                    .any(|s| scopes.contains(&s))
+            })
+            .map(|entry| entry.id)
+            .collect();
+        for id in descendants {
+            self.arena.get_mut(id).epoch = 0;
+        }
+        self.epoch
+    }
+
     pub(crate) fn sweep(&mut self, current_epoch: u32) {
         let scope_to_id = &mut self.scope_to_id;
         let state_key_index = &mut self.state_key_index;

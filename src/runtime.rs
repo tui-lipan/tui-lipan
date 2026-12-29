@@ -1255,9 +1255,12 @@ where
                 return true;
             }
             let scopes = std::mem::take(&mut self.tree.lazy_scroll_scopes);
-            if !self.refresh_cached_scopes(&scopes, bounds, hovered)
-                || !self.reconcile_cached_once(bounds, focused, focused_key, hovered)
-            {
+            let epoch = self.components.prepare_row_refresh(&scopes);
+            if !self.refresh_cached_scopes(&scopes, bounds, hovered) {
+                return false;
+            }
+            self.components.sweep(epoch);
+            if !self.reconcile_cached_once(bounds, focused, focused_key, hovered) {
                 return false;
             }
         }

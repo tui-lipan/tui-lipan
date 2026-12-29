@@ -96,7 +96,7 @@ pub(crate) fn reconcile_scroll_view(
             w
         };
         (
-            node.layout_cache.clone(),
+            std::mem::take(&mut node.layout_cache),
             node.virtual_cache.clone(),
             previous_viewport_w,
             node.viewport_height,
@@ -157,7 +157,11 @@ pub(crate) fn reconcile_scroll_view(
     // Compute scroll anchor from OLD virtual cache state before layout
     // modifies it. This lets us correct the offset after resize so the
     // user keeps seeing the same child.
-    let anchor = if had_scroll_view_state {
+    let restored = sv.window.as_ref().and_then(|window| window.take_restore());
+    let restoring = restored.is_some();
+    let anchor = if restoring {
+        restored
+    } else if had_scroll_view_state {
         if scroll_offset_hint == 0 || (old_max_offset > 0 && scroll_offset_hint >= old_max_offset) {
             compute_scroll_anchor(
                 &virtual_cache,
@@ -520,7 +524,7 @@ pub(crate) fn reconcile_scroll_view(
     let remount_seeks_tail = !had_scroll_view_state
         && layout_max_offset > 0
         && sv.offset.is_some_and(|o| o >= layout_max_offset);
-    let remount_has_anchor = !had_scroll_view_state && anchor.is_some();
+    let remount_has_anchor = (!had_scroll_view_state || restoring) && anchor.is_some();
 
     // Apply anchor-based scroll correction when viewport width or height
     // changed and no active explicit override (key request, fresh element
@@ -582,7 +586,8 @@ pub(crate) fn reconcile_scroll_view(
         || clamped_tail_catch_up
         || matches!(sv.scroll_request, Some(ScrollRequest::Bottom))
         || matches!(sv.scroll_target, Some(ScrollTarget::Bottom));
-    let geometry_stable_viewport = external_request.is_none()
+    let geometry_stable_viewport = !restoring
+        && external_request.is_none()
         && !handler_owns_offset
         && old_viewport_w > 0
         && viewport_w == old_viewport_w
@@ -634,6 +639,7 @@ pub(crate) fn reconcile_scroll_view(
     if let Some(window) = &sv.window
         && let Some(offset) = window.resume_offset(&content_layout, layout_max_offset)
     {
+        wheel_scroll.rebase(offset);
         corrected_offset = offset;
         target_offset = None;
     }
@@ -1029,21 +1035,20 @@ pub(crate) fn reconcile_scroll_view(
     // widgets (notably `DocumentView` with auto height) gain lines only after
     // full format + visual planning. Keep scrollbar / max_offset aligned with
     // reconciled root rects and refresh cached stack layout when totals drift.
-    let mut synced_layout = recompute_scroll_content_height_with_reconciled_roots(
+    let heights_changed = recompute_scroll_content_height_with_reconciled_roots(
         &sv.children,
-        &content_layout,
+        &mut content_layout,
         &visible_indices,
         &visible_rects,
         &new_children,
         tree,
         sv.props.gap,
     );
-    if let Some(window) = &sv.window {
-        window.extend(&mut synced_layout);
-    }
-    if synced_layout.content_height != content_height {
+    if heights_changed {
+        if let Some(window) = &sv.window {
+            window.extend(&mut content_layout);
+        }
         SCROLL_LAYOUT_CACHE_SYNC_DRIFTS.fetch_add(1, Ordering::Relaxed);
-        content_layout = synced_layout;
         content_height = content_layout.content_height;
         let offset_before_sync_anchor = effective_offset;
         if external_request.is_none() && !handler_owns_offset {
@@ -1222,13 +1227,17 @@ pub(crate) fn reconcile_scroll_view(
     }
 
     let settled = sv.window.as_ref().is_none_or(|window| {
-        let ready = window.observe(
-            sv,
-            &content_layout,
-            effective_offset,
-            visible_rows,
-            max_offset,
-        );
+        let needs_restore = !had_scroll_view_state
+            && external_request.is_none()
+            && anchor.as_ref().is_some_and(|anchor| window.restore(anchor));
+        let ready = !needs_restore
+            && window.observe(
+                sv,
+                &content_layout,
+                effective_offset,
+                visible_rows,
+                max_offset,
+            );
         if !ready {
             tree.lazy_scroll_scopes.push(window.scope);
         }
@@ -1275,7 +1284,7 @@ pub(crate) fn reconcile_scroll_view(
                 } else {
                     old_viewport_snapshot.as_ref()
                 },
-                &sv.children,
+                sv,
                 &content_layout,
             ))
         } else {
@@ -1297,10 +1306,14 @@ pub(crate) fn reconcile_scroll_view(
 
     let scroll_request_changed = sv.scroll_request != old_element_scroll_request;
     let controlled_offset_desynced = sv.offset.is_some_and(|prop| prop != effective_offset);
-    let scroll_request_moved_uncontrolled = sv.offset.is_none()
+    let mut scroll_request_moved_uncontrolled = sv.offset.is_none()
         && scroll_request_changed
         && request_offset.is_some()
         && effective_offset != old_offset;
+    if let Some(window) = &sv.window {
+        scroll_request_moved_uncontrolled =
+            window.request_moved(scroll_request_moved_uncontrolled, settled);
+    }
     if let Some(cb) = sv.on_scroll.as_ref()
         && settled
         && hidden_viewport_offset.is_none()

@@ -2563,7 +2563,7 @@ fn post_reconcile_height_sync_ignores_partially_visible_child_rects() {
     let full_content_height = 20;
     assert!(visible_rect.h < full_content_height);
 
-    let content_layout = crate::layout::stack::make_scroll_content_layout(
+    let mut content_layout = crate::layout::stack::make_scroll_content_layout(
         vec![ScrollRect {
             x: 0,
             y: 0,
@@ -2572,9 +2572,9 @@ fn post_reconcile_height_sync_ignores_partially_visible_child_rects() {
         }],
         usize::from(full_content_height),
     );
-    let synced = recompute_scroll_content_height_with_reconciled_roots(
+    recompute_scroll_content_height_with_reconciled_roots(
         &[child],
-        &content_layout,
+        &mut content_layout,
         &[0],
         &[visible_rect],
         &[child_id],
@@ -2583,7 +2583,7 @@ fn post_reconcile_height_sync_ignores_partially_visible_child_rects() {
     );
 
     assert_eq!(
-        synced.content_height,
+        content_layout.content_height,
         usize::from(full_content_height),
         "clipped visible child height must not replace full scroll content height",
     );
