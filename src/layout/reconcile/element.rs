@@ -3,7 +3,7 @@ use super::state::{
     ReconcileCtx, SingleChildReconcile, reconcile_single_child_required, resolve_rect_with_auto,
 };
 use crate::core::element::{Element, ElementKind};
-use crate::core::node::{NodeId, NodeKind};
+use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::layout::tag::can_reuse;
 #[cfg(feature = "big-text")]
 use crate::widgets::internal::reconcile_big_text;
@@ -28,6 +28,26 @@ pub(crate) struct ElementReconcile<'a> {
     pub parent: Option<NodeId>,
     pub el: &'a Element,
     pub rect: crate::style::Rect,
+}
+
+// Never move an exiting subtree. Its old parent may still need to paint
+// the frozen children while a new live instance is shown elsewhere.
+fn movable_group(tree: &NodeTree, scope: crate::callback::ScopeId) -> Option<NodeId> {
+    let id = *tree.movable_groups.get(&scope)?;
+    if !tree.is_valid(id) || tree.node(id).epoch == tree.epoch() || tree.node(id).inert {
+        return None;
+    }
+    let mut current = Some(id);
+    while let Some(ancestor) = current {
+        let node = tree.node(ancestor);
+        if node.key.is_some()
+            && crate::widgets::containers::exit_retention::has_exit_animation(tree, ancestor)
+        {
+            return None;
+        }
+        current = node.parent;
+    }
+    Some(id)
 }
 
 pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconcile<'_>) -> NodeId {
@@ -128,7 +148,12 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
 
     let id = match reuse {
         Some(id) if ctx.tree.is_valid(id) && can_reuse(ctx.tree.node(id), el) => id,
-        _ => ctx.tree.alloc(),
+        _ => match &el.kind {
+            ElementKind::Group(group) if group.movable => {
+                movable_group(ctx.tree, group.scope).unwrap_or_else(|| ctx.tree.alloc())
+            }
+            _ => ctx.tree.alloc(),
+        },
     };
 
     {
@@ -285,10 +310,16 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
             id
         }
         ElementKind::Group(group) => {
+            if group.movable {
+                ctx.tree.movable_groups.insert(group.scope, id);
+            }
             let old_children = {
                 let node = ctx.tree.node_mut(id);
                 node.rect = rect;
-                node.kind = NodeKind::Group(crate::core::node::GroupNode { scope: group.scope });
+                node.kind = NodeKind::Group(crate::core::node::GroupNode {
+                    scope: group.scope,
+                    movable: group.movable,
+                });
                 std::mem::take(&mut node.children)
             };
             debug_assert!(

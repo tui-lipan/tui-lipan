@@ -718,27 +718,42 @@ derived props), not transient UI state that already lives in `State`.
 
 ## Component State Keys
 
-`component_state_key` preserves a component's local state even when its ancestor container
-structure changes (for example, wrapping a widget in an extra `VStack` or moving it between
-branches). It is declared on the element that mounts the component:
+Use `component_state_key` when a mounted component can move between parent containers.
+For example, opening a terminal pane can put a session inside a `Splitter`. Closing the
+pane can return the session directly.
 
 ```rust
-fn view(&self, _ctx: &Context<Self>) -> Element {
-    VStack::new()
-        .child(
-            child(|| Modal, modal_props)
-                .component_state_key("modal")
-        )
-        .into()
+fn view(&self, ctx: &Context<Self>) -> Element {
+    let session = child(|| Session, ()).component_state_key("session");
+    if ctx.state.terminal_open {
+        Splitter::vertical()
+            .child(self.terminal_pane(ctx))
+            .child(session)
+            .into()
+    } else {
+        session
+    }
 }
 ```
 
+The same component instance keeps its local state and pending commands. Widgets
+that match inside the moved component also keep their live state, including the
+composer's cursor, selection and keyboard focus, and the transcript's scroll
+position. Normal layout and focus rules still apply. For example, a shorter
+transcript can clamp the scroll offset, and a modal can capture focus.
+
 ### Scoping and duplicate-key policy
 
-State keys are global within the app's component registry. Give each simultaneously mounted
-component a unique state key, even across different parents. When a component moves to
-another branch, the same state key and component type let the runtime reuse its instance.
-When the type differs, the state key cannot carry the old instance over.
+State keys are global within the app's component registry. Give each simultaneously
+mounted component a unique state key, even across different parents. For several
+open sessions, derive the key from a stable session ID. Use ordinary [widget keys](#key-attribute-reconciliation)
+to distinguish siblings inside the component.
+
+A different state key or component type starts a new instance, even at the same
+position. Removing a component for a render unmounts it. Keep data needed after
+unmounting in an ancestor or an app store. If an old parent can retain the
+subtree for an exit animation, the new parent gets fresh widget nodes so the
+old copy can finish animating separately.
 
 ## Snapshot / Visual Testing
 

@@ -410,6 +410,9 @@ pub(crate) struct NodeTree {
     /// where a component mirrors `on_scroll` into state and remounts the same
     /// logical scroll view under a fresh node id.
     pub(crate) scroll_input_offset_by_key: FxHashMap<Key, usize>,
+    /// Realized group roots for state-keyed components. A scope identifies
+    /// one mounted instance independently of its element key and parent path.
+    pub(crate) movable_groups: FxHashMap<crate::callback::ScopeId, NodeId>,
     /// Lazy scroll scopes whose visible rows fell outside the built range.
     pub(crate) lazy_scroll_scopes: Vec<crate::callback::ScopeId>,
     /// Last input-driven offset for keyed `PanView`s.
@@ -503,6 +506,7 @@ impl NodeTree {
             scroll_was_at_bottom_by_key: FxHashMap::default(),
             remembered_scroll_anchor_by_key: FxHashMap::default(),
             scroll_input_offset_by_key: FxHashMap::default(),
+            movable_groups: FxHashMap::default(),
             lazy_scroll_scopes: Vec::new(),
             pan_input_offset_by_key: FxHashMap::default(),
             offscreen_doc_restore_stack: Vec::new(),
@@ -2420,6 +2424,8 @@ impl NodeTree {
     pub(crate) fn sweep(&mut self, current_epoch: u32) {
         self.arena
             .sweep(|node| node.epoch != current_epoch, Node::reset_for_free);
+        self.movable_groups
+            .retain(|_, id| self.arena.is_valid(*id) && !self.arena.get(*id).inert);
 
         if !self.is_valid(self.root) {
             self.root = NodeId::INVALID;

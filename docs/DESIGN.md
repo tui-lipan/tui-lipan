@@ -156,6 +156,9 @@ Reconciliation lives under `src/layout/reconcile/` and is epoch-based:
 
 - Existing nodes are reused when shape, type, and key permit.
 - Keyed children preserve identity across reorder.
+- A [component state key](components.md#component-state-keys) reserves its instance
+  across parents. Reconciliation can locate the live group by component scope and
+  reuse its subtree at the new location. Exit animations keep their frozen copy.
 - Unkeyed children fall back to order-based matching.
 - Removed nodes and nested component instances are swept after the epoch.
 - Capability flags such as hoverability, mouse-move handlers, and animated nodes

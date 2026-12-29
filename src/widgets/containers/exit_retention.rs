@@ -481,7 +481,7 @@ fn exit_target(tree: &NodeTree, mut id: NodeId) -> NodeId {
     id
 }
 
-fn has_exit_animation(tree: &NodeTree, id: NodeId) -> bool {
+pub(crate) fn has_exit_animation(tree: &NodeTree, id: NodeId) -> bool {
     let target = exit_target(tree, id);
     match &tree.node(target).kind {
         NodeKind::Animated(animated) => id == target && animated.auto_exit.is_some(),

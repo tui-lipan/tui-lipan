@@ -1363,7 +1363,9 @@ impl ComponentRegistry {
 
         let mut specs = Vec::new();
         for child in &children {
-            if let ElementKind::Component(component) = &child.kind {
+            if let ElementKind::Component(component) = &child.kind
+                && component.state_key.is_none()
+            {
                 specs.push(ComponentSpec {
                     key: child.key.clone(),
                     type_id: component.type_id,
@@ -1379,7 +1381,7 @@ impl ComponentRegistry {
                 &specs,
                 |id| self.arena.get(*id).key.clone(),
                 |spec| spec.key.clone(),
-                |id| self.is_valid(*id),
+                |id| self.is_valid(*id) && self.arena.get(*id).state_key.is_none(),
                 |id, spec| self.arena.get(*id).type_id == spec.type_id,
             )
         };
@@ -1428,19 +1430,14 @@ impl ComponentRegistry {
             match kind {
                 ElementKind::Component(component) => {
                     crate::probe_bucket!(crate::alloc_probe::EXPAND_COMPONENT);
-                    let plan_reuse = plan.get(plan_cursor).copied().unwrap_or(None);
-                    plan_cursor += 1;
-
-                    // State-keyed components consult a registry-global index so
-                    // their instance (and state) survives ancestor reshaping.
-                    // Only override when the index points at a valid entry of
-                    // the matching type; otherwise fall through to the usual
-                    // path-based reuse plan.
+                    // Reserve movable instances for their state keys. A replacement at
+                    // the old slot must not take an instance before its new parent
+                    // has been visited.
                     #[cfg(debug_assertions)]
                     if let Some(state_key) = component.state_key.as_ref()
                         && let Some(&existing_id) = self.state_key_index.get(state_key)
                         && self.is_valid(existing_id)
-                        && self.arena.get(existing_id).parent == parent
+                        && self.arena.get(existing_id).epoch == epoch
                     {
                         crate::debug::internal_log!(
                             "Duplicate component_state_key {:?} detected; last-writer-wins",
@@ -1449,15 +1446,12 @@ impl ComponentRegistry {
                     }
 
                     let reuse = if let Some(state_key) = component.state_key.as_ref() {
-                        self.state_key_index
-                            .get(state_key)
-                            .copied()
-                            .filter(|id| {
-                                self.is_valid(*id)
-                                    && self.arena.get(*id).type_id == component.type_id
-                            })
-                            .or(plan_reuse)
+                        self.state_key_index.get(state_key).copied().filter(|id| {
+                            self.is_valid(*id) && self.arena.get(*id).type_id == component.type_id
+                        })
                     } else {
+                        let plan_reuse = plan.get(plan_cursor).copied().flatten();
+                        plan_cursor += 1;
                         plan_reuse
                     };
 
@@ -1494,6 +1488,7 @@ impl ComponentRegistry {
                         pointer_focus,
                         ElementKind::Group(Group {
                             scope,
+                            movable: component.state_key.is_some(),
                             child: Box::new(expanded),
                         }),
                         layout,
@@ -2235,12 +2230,11 @@ mod tests {
                 .is_dirty()
         );
 
-        // Render 2: wrap the Counter in an extra VStack. This changes its
-        // resolved ContainerPath (an extra VStack segment appears above it),
-        // which under pure path-based reuse would force a remount and reset
-        // the Counter's state back to 0. The state key should prevent that.
+        // Move under another parent and put an ordinary Counter in the old
+        // slot. Positional reuse must leave the moved instance alone.
         let epoch2 = registry.begin_epoch();
         let root2: Element = VStack::new()
+            .child(crate::child::<Counter, _>(|| Counter, 2))
             .child(
                 VStack::new()
                     .child(crate::child::<Counter, _>(|| Counter, 1).component_state_key("modal")),
@@ -2251,7 +2245,7 @@ mod tests {
 
         assert_eq!(
             texts_in_order(&expanded2),
-            vec!["1:1"],
+            vec!["2:0", "1:1"],
             "state-keyed component should preserve its state across ancestor reshaping",
         );
 
@@ -2264,6 +2258,19 @@ mod tests {
             id1, id2,
             "state-keyed component should reuse the same ComponentId",
         );
+
+        // A different key in the exact same slot starts a new instance.
+        let epoch3 = registry.begin_epoch();
+        let root3: Element = VStack::new()
+            .child(crate::child::<Counter, _>(|| Counter, 2))
+            .child(
+                VStack::new()
+                    .child(crate::child::<Counter, _>(|| Counter, 1).component_state_key("new")),
+            )
+            .into();
+        let expanded3 = registry.expand_in_host(&mut host, None, root3, epoch3, Rect::default());
+        registry.sweep(epoch3);
+        assert_eq!(texts_in_order(&expanded3), vec!["2:0", "1:0"]);
     }
 
     #[test]

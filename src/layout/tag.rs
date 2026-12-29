@@ -93,5 +93,10 @@ pub(crate) fn reuse_key_of_element(el: &Element) -> Option<crate::core::element:
 /// Check if a node can be reused for an element.
 pub(crate) fn can_reuse(node: &Node, el: &Element) -> bool {
     let el = unwrap_transparent_element(el);
+    if let (NodeKind::Group(old), ElementKind::Group(new)) = (&node.kind, &el.kind)
+        && (old.movable || new.movable)
+    {
+        return old.scope == new.scope;
+    }
     node.key == el.key && tag_of_node(node) == tag_of_element(el)
 }
