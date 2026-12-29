@@ -655,6 +655,9 @@ impl<C: Component> AppRunner<C> {
             self.presentation.leave_other_panes(mouse.x, mouse.y);
         }
         let trace = self.trace_input(AppInput::Mouse(mouse));
+        if !matches!(mouse.kind, crate::core::event::MouseKind::Moved) {
+            self.mouse.dismissed_hover = None;
+        }
         let handled = self.route_mouse(mouse);
         self.finish_target_trace(trace, handled);
         handled
@@ -800,7 +803,29 @@ impl<C: Component> AppRunner<C> {
             || mouse::mouse_region_hover_transition_affects_paint(previous_regions, current_regions)
     }
 
+    pub(crate) fn dismiss_keyboard_hover(&mut self, dirty: &mut super::DirtyTracker) {
+        if !self.dismiss_hover_on_key || self.drag.is_active() || self.mouse.left_down_pos.is_some()
+        {
+            return;
+        }
+        let Some(position) = self.mouse.hover_position() else {
+            return;
+        };
+        self.mouse.dismissed_hover = Some(position);
+        let overlays = std::rc::Rc::clone(&self.core.overlay_manager);
+        if mouse::dismiss_hover(
+            &mut self.mouse,
+            &mut self.core.tree,
+            &mut overlays.borrow_mut(),
+        ) {
+            super::apply_dirty_level(dirty, self.motion_hover_dirty_level());
+        }
+    }
+
     pub(crate) fn update_hover_impl(&mut self, x: u16, y: u16, force_recompute: bool) -> bool {
+        if !self.mouse.accept_hover_at(x, y) {
+            return false;
+        }
         let hovered_toast = crate::overlay::hovered_toast(&self.core.tree, x, y);
         if self
             .core
@@ -1159,6 +1184,7 @@ impl<C: Component> AppRunner<C> {
         mouse: MouseEvent,
         wheel: mouse::Wheel,
     ) -> (super::DirtyLevel, Option<Option<NodeId>>) {
+        self.mouse.dismissed_hover = None;
         self.note_pointer_for_trail(mouse);
         let (x, y) = self.to_content_coords(mouse.x, mouse.y);
         let adjusted_mouse = MouseEvent { x, y, ..mouse };

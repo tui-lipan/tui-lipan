@@ -345,6 +345,7 @@ pub struct AppRunner<C: Component> {
     pub(crate) text_area_newline_binding: TextAreaNewlineBinding,
     pub(crate) contrast_policy: ContrastPolicy,
     pub(crate) mouse_enabled: bool,
+    dismiss_hover_on_key: bool,
     require_utf8: bool,
     /// How often the loop wakes for content nothing asked it to draw - a terminal's child program
     /// writing, or geometry/layout animation advancing. See [`crate::app::App::frame_rate`].
@@ -760,6 +761,7 @@ impl<C: Component> AppRunner<C> {
             text_area_newline_binding: app.text_area_newline_binding,
             contrast_policy: app.contrast_policy,
             mouse_enabled,
+            dismiss_hover_on_key: app.dismiss_hover_on_key,
             require_utf8: app.require_utf8,
             frame_interval,
             color_animation_interval,

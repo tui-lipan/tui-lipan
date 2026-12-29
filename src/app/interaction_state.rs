@@ -628,6 +628,9 @@ pub(crate) struct MouseTrackingState {
     pub suppress_pointer_item_hover_nodes: std::collections::HashSet<NodeId>,
     /// Nodes whose row selection changed from a click this frame (not keyboard/programmatic).
     pub pointer_driven_item_hover_selection: std::collections::HashSet<NodeId>,
+    /// The cell where keyboard input dismissed hover. Keep the actual position for
+    /// context menus and shortcuts, but don't re-hover that cell on the next layout.
+    pub dismissed_hover: Option<(u16, u16)>,
     pub last_mouse: Rc<Cell<Option<(u16, u16)>>>,
     /// Where inside its cell the last pointer position was, when the host reported pixels.
     ///
@@ -740,6 +743,21 @@ pub(crate) struct TerminalLinkPress {
 }
 
 impl MouseTrackingState {
+    /// Repeated motion reports and layout passes at the dismissed cell keep hover off.
+    pub(crate) fn accept_hover_at(&mut self, x: u16, y: u16) -> bool {
+        if self.dismissed_hover == Some((x, y)) {
+            return false;
+        }
+        self.dismissed_hover = None;
+        true
+    }
+
+    pub(crate) fn hover_position(&self) -> Option<(u16, u16)> {
+        self.last_mouse
+            .get()
+            .filter(|pos| Some(*pos) != self.dismissed_hover)
+    }
+
     /// Consume drag/release even if the handler was removed or the pointer left it.
     /// A fresh right press abandons stale state from a lost release.
     pub(crate) fn consume_context_menu_gesture(&mut self, kind: MouseKind) -> bool {

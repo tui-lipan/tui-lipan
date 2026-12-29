@@ -4,6 +4,9 @@ Focus controls keyboard routing, traversal, pointer focus, focus scopes, and foc
 notifications. Configurable bindings and chords are documented in
 [`keybindings.md`](keybindings.md).
 
+[Dismiss pointer hover while typing](events.md#pointer-hover-and-typing) to keep
+the keyboard selection easy to see. This does not move focus.
+
 ## Host Window Focus
 
 Any mounted component can observe host window focus through

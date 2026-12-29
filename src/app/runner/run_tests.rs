@@ -6011,7 +6011,11 @@ fn mouse_region_hover_tracks_interactive_descendants() {
     let component = DescendantMouseRegionHover {
         changes: Rc::clone(&changes),
     };
-    let mut runner = AppRunner::new(App::new().mouse(false), component, ());
+    let mut runner = AppRunner::new(
+        App::new().mouse(false).dismiss_hover_on_key(true),
+        component,
+        (),
+    );
     init_runner(
         &mut runner,
         DescendantMouseRegionHover {
@@ -6028,8 +6032,18 @@ fn mouse_region_hover_tracks_interactive_descendants() {
     ));
     assert_eq!(&*changes.borrow(), &[true]);
 
-    assert!(runner.update_hover(8, 0));
+    let mut dirty = DirtyTracker::default();
+    let key = KeyEvent::new(KeyCode::Down, KeyMods::NONE);
+    runner.handle_key(key.with_kind(crate::KeyEventKind::Release), &mut dirty);
+    assert_eq!(&*changes.borrow(), &[true]);
+    runner.handle_key(key, &mut dirty);
+    assert!(dirty.is_dirty());
+    assert!(!runner.refresh_hover_from_last_mouse());
     assert_eq!(&*changes.borrow(), &[true, false]);
+
+    assert!(runner.update_hover(1, 0));
+    assert!(runner.update_hover(8, 0));
+    assert_eq!(&*changes.borrow(), &[true, false, true, false]);
 }
 
 #[test]
@@ -9923,7 +9937,7 @@ fn terminal_link_hover_requests_native_pointer_motion_reports() {
         forwarded: Rc::new(RefCell::new(Vec::new())),
         paths: None,
     };
-    let mut runner = AppRunner::new(App::new(), component.clone(), ());
+    let mut runner = AppRunner::new(App::new().dismiss_hover_on_key(true), component.clone(), ());
     init_runner(
         &mut runner,
         component,
@@ -9971,6 +9985,15 @@ fn terminal_link_hover_requests_native_pointer_motion_reports() {
         terminal.link_hover.is_none(),
         "releasing the modifier clears the remembered hover"
     );
+
+    assert!(runner.refresh_terminal_link_hover_at_pointer(KeyMods::CTRL));
+    runner.handle_key(
+        KeyEvent::new(KeyCode::Down, KeyMods::NONE),
+        &mut DirtyTracker::default(),
+    );
+    assert!(runner.mouse.terminal_link_hover.is_none());
+    assert!(!runner.refresh_terminal_link_hover_at_pointer(KeyMods::CTRL));
+    assert!(runner.mouse.terminal_link_hover.is_none());
 }
 
 #[cfg(feature = "terminal")]

@@ -501,6 +501,7 @@ pub struct App {
     pub(crate) title: Option<String>,
     pub(crate) surface_mode: SurfaceMode,
     pub(crate) mouse_enabled: Option<bool>,
+    pub(crate) dismiss_hover_on_key: bool,
     pub(crate) require_utf8: bool,
     pub(crate) scroll_multiplier: ScrollMultiplier,
     pub(crate) theme: Theme,
@@ -547,6 +548,7 @@ impl Default for App {
             title: None,
             surface_mode: SurfaceMode::default(),
             mouse_enabled: None,
+            dismiss_hover_on_key: false,
             require_utf8: false,
             scroll_multiplier: ScrollMultiplier::default(),
             theme,
@@ -675,6 +677,17 @@ impl App {
     /// - inline mode: disabled
     pub fn mouse(mut self, enabled: bool) -> Self {
         self.mouse_enabled = Some(enabled);
+        self
+    }
+
+    /// Dismiss pointer hover on a key press, text input or paste. Off by default.
+    ///
+    /// The pointer must move, click or scroll before it can hover again. This leaves
+    /// the last pointer coordinates available to [`Context::last_mouse`](crate::Context::last_mouse)
+    /// and keeps active pointer gestures intact. Key releases and standalone modifiers
+    /// do not dismiss hover.
+    pub fn dismiss_hover_on_key(mut self, enabled: bool) -> Self {
+        self.dismiss_hover_on_key = enabled;
         self
     }
 

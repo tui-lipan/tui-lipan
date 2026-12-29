@@ -1468,7 +1468,7 @@ impl<C: Component> AppRunner<C> {
             focused: self.focus.focused,
             static_caret_node: self.preserved_caret_node(),
             hovered: self.mouse.hovered,
-            mouse_pos: self.mouse.last_mouse.get(),
+            mouse_pos: self.mouse.hover_position(),
             suppress_pointer_item_hover_nodes: Some(&self.mouse.suppress_pointer_item_hover_nodes),
             blink_visible: self.caret_blink_lit(),
             effect_phase: self.animation.effect_phase_tick,

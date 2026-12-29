@@ -509,6 +509,14 @@ number the last four 8 to 11. `MouseButton` and `MouseKind` can gain variants, s
 wildcard arm. No widget acts on the side and extra buttons: they reach the program of a
 mouse-tracking terminal, and commands with [mouse shortcuts](keybindings.md#mouse-shortcuts).
 
+### Pointer hover and typing
+
+Use `App::new().dismiss_hover_on_key(true)` to clear pointer hover and hover-only
+tooltips on a key press, text input or paste. By default, typing leaves hover active.
+A stationary pointer stays quiet across redraws until it moves, clicks or scrolls.
+`Context::last_mouse()` still reports the physical position for shortcuts. An active
+mouse gesture keeps its target, and modifier changes alone do not dismiss hover.
+
 ### `GraphNodeEvent`
 
 Emitted by: `Graph::on_node_click`, `Graph::on_node_hover`,
