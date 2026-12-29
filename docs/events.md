@@ -940,24 +940,11 @@ The callback fires for inline image placeholders and custom sentinel labels. Cus
 
 ### `TextEditEvent`
 
-Emitted by: `Input::on_edit`, `TextArea::on_edit`
-
-```rust
-pub struct TextEditEvent {
-    pub value: String,         // Full text value after edit
-    pub kind: TextEditKind,    // Type of edit
-}
-
-pub enum TextEditKind {
-    Insert,
-    Delete,
-    Replace,
-    Paste,
-    Cut,
-    Undo,
-    Redo,
-}
-```
+[`Input::on_edit` and `TextArea::on_edit`](text-editing.md#texteditevent)
+report a replacement at byte offset `start`, including `deleted` and
+`inserted` text, the edit kind, and the cursor and anchor on either side
+of the change. Use [`map_range`](text-editing.md#tracking-decorations-across-edits)
+to move a highlight from the old text to the edited text.
 
 Text-widget clear actions use the same callback path as other edits. For
 `TextArea`, clear emits `TextAreaEvent` via `on_change` and a `TextEditEvent`

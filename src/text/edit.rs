@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::clipboard::ImageContent;
@@ -100,6 +101,56 @@ pub struct TextEditEvent {
     pub anchor_after: Option<usize>,
     /// Edit kind.
     pub kind: TextEditKind,
+}
+
+impl TextEditEvent {
+    /// Map a nonempty half-open range from the old text to the edited text.
+    ///
+    /// Pass UTF-8 byte boundaries in the old text. Insertions strictly inside
+    /// the range extend it. Insertions at either edge stay outside. A replacement
+    /// touching an end keeps only the surviving text. A replacement strictly
+    /// inside the range remains between the two surviving parts.
+    ///
+    /// Returns `None` for empty ranges and ranges with no surviving text.
+    /// A multi-cursor event describes a single replacement spanning all edits.
+    ///
+    /// Use this in `on_edit` to update [`TextAreaDecoration`](crate::TextAreaDecoration)
+    /// ranges after accepting the edit.
+    ///
+    /// ```
+    /// use tui_lipan::{TextAreaDecoration, TextEditEvent};
+    ///
+    /// fn update_styles(styles: &mut Vec<TextAreaDecoration>, edit: &TextEditEvent) {
+    ///     styles.retain_mut(|style| {
+    ///         let Some(range) = edit.map_range(style.range.clone()) else {
+    ///             return false;
+    ///         };
+    ///         style.range = range;
+    ///         true
+    ///     });
+    /// }
+    /// ```
+    pub fn map_range(&self, range: Range<usize>) -> Option<Range<usize>> {
+        if range.is_empty() {
+            return None;
+        }
+        let old_end = self.start.checked_add(self.deleted.len())?;
+        let new_end = self.start.checked_add(self.inserted.len())?;
+        // Anchor the beginning to the character on its right, and the end
+        // to the character on its left. An endpoint inside removed text
+        // moves inward to the nearest surviving part of the range.
+        let start = if range.start < self.start {
+            range.start
+        } else {
+            new_end.checked_add(range.start.saturating_sub(old_end))?
+        };
+        let end = if range.end <= old_end {
+            range.end.min(self.start)
+        } else {
+            new_end.checked_add(range.end - old_end)?
+        };
+        (start < end).then_some(start..end)
+    }
 }
 
 impl From<&TextEdit> for TextEditEvent {
@@ -207,5 +258,36 @@ impl TextEdit {
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TextEditor;
+
+    #[test]
+    fn mapped_decoration_tracks_surviving_utf8_text() {
+        for (change, inserted, expected) in [
+            (0..0, "🎯", Some("é界z")),
+            (1..1, "🎯", Some("é界z")),
+            (3..3, "🎯", Some("é🎯界z")),
+            (7..7, "🎯", Some("é界z")),
+            (8..8, "🎯", Some("é界z")),
+            (0..1, "", Some("é界z")),
+            (0..3, "🎯", Some("界z")),
+            (3..6, "🎯", Some("é🎯z")),
+            (3..6, "", Some("éz")),
+            (6..8, "🎯", Some("é界")),
+            (1..7, "🎯", None),
+            (0..8, "", None),
+        ] {
+            let mut editor = TextEditor::new("aé界zb");
+            editor.replace_range(change.start, change.end, inserted, TextEditKind::Replace);
+            let edit = editor.take_last_edit().unwrap();
+            let mapped = edit.map_range(1..7);
+            assert_eq!(mapped.map(|r| &editor.text()[r]), expected, "{edit:?}");
+            assert_eq!(edit.map_range(3..3), None);
+        }
     }
 }

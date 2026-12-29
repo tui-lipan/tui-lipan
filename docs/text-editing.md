@@ -201,6 +201,14 @@ the completed full-width word from the preceding row. Cursor-only movement after
 same visual continuation row and word break until the text or wrapping constraints change. Auto
 height reserves this caret-adjusted continuation capacity independently of the current cursor.
 
+For large source files, `TextAreaPreset::Code` disables wrapping. In this mode
+the editor can reuse the displayed widths of unchanged lines across edits,
+including lines shifted by a newline insertion or deletion. It still scans
+the text and updates byte ranges for the whole document. Changing the tab
+display width, folding lines, or adding inline hints or placeholders can
+require fresh measurements. The horizontal scroll range uses the displayed
+line widths, so a joined emoji such as 👩‍💻 occupies two columns.
+
 ### Syntax highlighting
 
 Enable `syntax-lipan` to use [lipan-syntax](https://github.com/tui-lipan/lipan-syntax)
@@ -330,6 +338,36 @@ TextArea {
     on_edit: ctx.link().callback(|ev: TextEditEvent| Msg::OnEdit(ev)),
 }
 ```
+
+### Tracking decorations across edits
+
+When accepting an edit, call `TextEditEvent::map_range` once for each stored
+highlight. Pass a half-open range of UTF-8 byte offsets from the old text.
+The result uses byte offsets in the new text.
+
+```rust
+use tui_lipan::{TextAreaDecoration, TextEditEvent};
+
+fn update_styles(styles: &mut Vec<TextAreaDecoration>, edit: &TextEditEvent) {
+    styles.retain_mut(|style| {
+        let Some(range) = edit.map_range(style.range.clone()) else {
+            return false;
+        };
+        style.range = range;
+        true
+    });
+}
+```
+
+Typing at either edge leaves the new text outside the highlight. Typing
+or replacing text strictly inside extends the highlight across the change.
+If an edit removes one end, only the surviving text stays highlighted. An
+empty or fully replaced range maps to `None`.
+
+Multi-cursor edits arrive as a single replacement from the first edit
+through the last. A highlight entirely between those edits also falls
+inside that replacement and will be removed. Recompute syntax-dependent
+styles from the resulting text when necessary.
 
 ### LineIndex and text coordinates
 
