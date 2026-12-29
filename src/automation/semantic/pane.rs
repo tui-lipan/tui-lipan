@@ -47,10 +47,12 @@ impl PaneNode {
                     .name
                     .as_deref()
                     .filter(|_| !private || !node.name_is_borrowed);
+                // Text controls expose their entire buffer as a public value
+                // for in-process accessibility, including lines outside the pane.
                 let value = node
                     .value
                     .as_ref()
-                    .filter(|_| !private)
+                    .filter(|_| !private && node.text.is_none())
                     .and_then(|v| v.text.as_deref());
                 *bytes = bytes
                     .checked_sub(name.map_or(0, str::len))?

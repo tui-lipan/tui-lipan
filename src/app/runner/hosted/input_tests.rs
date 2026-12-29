@@ -873,6 +873,25 @@ fn connected_terminal_shares_only_the_presented_accessibility_outline() {
     use crate::host::{PaneFrame, PaneFrameHandle};
     use crate::widgets::{TerminalInputEvent, TerminalScreen};
     use std::sync::Arc;
+    let mut editor = pane_host(Rc::new(|_, _| {
+        TextArea::new("first\nsecond\nthird\nfourth\nfifth\nprivate draft")
+            .cursor(0)
+            .into()
+    }));
+    editor.advance().unwrap();
+    let mut page = PaneFrame::capture(&editor.frame().unwrap().unwrap()).unwrap();
+    let tree = editor.semantics();
+    assert!(tree.nodes().any(|node| {
+        node.value
+            .as_ref()
+            .and_then(|v| v.text.as_deref())
+            .is_some_and(|s| s.contains("private draft"))
+    }));
+    assert!(page.include_semantics(&tree));
+    let mut wire = Vec::new();
+    page.write_to(&mut wire).unwrap();
+    assert!(!String::from_utf8_lossy(&wire).contains("private draft"));
+
     let mut child = pane_host(Rc::new(|_, _| {
         Element::from(Input::new("hidden password").mask(Some('*'))).semantic_name("Passphrase")
     }));
