@@ -106,7 +106,7 @@ impl<C: Component> AppRunner<C> {
                 matches!(a.source, crate::devtools::state::UpdateSource::Input(_))
                     && a.level == crate::app::interaction_state::DirtyLevel::Full
             });
-        let component_timings = crate::core::nested::aggregate_view_timings(view_samples, 5)
+        let component_timings = crate::core::nested::aggregate_view_timings(&view_samples, 5)
             .into_iter()
             .map(|t| crate::devtools::state::ComponentTiming {
                 name: t.name,
@@ -142,27 +142,29 @@ impl<C: Component> AppRunner<C> {
             node_count = node_count.saturating_sub(devtools_nodes);
         }
 
-        self.devtools_state
-            .borrow_mut()
-            .push_frame_metrics(crate::devtools::FrameMetrics {
-                timestamp: self.clock_now(),
-                dirty_level: dirty_level_label(draw_mode).to_string(),
-                total_duration,
-                reconcile_duration,
-                draw_duration,
-                node_count,
-                overlay_count: self.core.tree.overlay_roots().len(),
-                memo_hits: u64::from(memo_stats.hits),
-                memo_misses: u64::from(memo_stats.misses),
-                memo_miss_reasons: memo_stats.reasons,
-                attributions,
-                component_timings,
-                input_sourced_full,
-            });
+        let mut state = self.devtools_state.borrow_mut();
+        state.push_view_samples(view_samples);
+        state.push_frame_metrics(crate::devtools::FrameMetrics {
+            timestamp: self.clock_now(),
+            dirty_level: dirty_level_label(draw_mode).to_string(),
+            total_duration,
+            reconcile_duration,
+            draw_duration,
+            node_count,
+            overlay_count: self.core.tree.overlay_roots().len(),
+            memo_hits: u64::from(memo_stats.hits),
+            memo_misses: u64::from(memo_stats.misses),
+            memo_miss_reasons: memo_stats.reasons,
+            attributions,
+            component_timings,
+            input_sourced_full,
+        });
 
         // The panel just drawn shows the *previous* frame's metrics (it was built
-        // before this record). Only the Stats tab shows them.
-        if self.devtools_state.borrow().is_stats_tab_active() {
+        // before this record). Refresh metrics at the usual throttled cadence.
+        if state.is_stats_tab_active()
+            || (state.is_inspect_tab_active() && state.inspector.found.is_some())
+        {
             self.devtools_panel_stale = true;
         }
     }

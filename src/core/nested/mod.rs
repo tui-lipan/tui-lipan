@@ -66,13 +66,14 @@ thread_local! {
 #[cfg(feature = "devtools")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ViewTimingSample {
+    pub miss: Option<MemoMissReason>,
     pub scope: ScopeId,
     pub name: Arc<str>,
     pub duration: std::time::Duration,
 }
 
 #[cfg(feature = "devtools")]
-const VIEW_TIMING_CAP: usize = 512;
+pub(crate) const VIEW_TIMING_CAP: usize = 512;
 
 /// Enable per-frame diagnostics collection (view timings, memo miss reasons).
 ///
@@ -90,12 +91,18 @@ pub(crate) fn frame_diagnostics_enabled() -> bool {
 }
 
 #[cfg(feature = "devtools")]
-pub(crate) fn record_view_timing(scope: ScopeId, name: Arc<str>, duration: std::time::Duration) {
+pub(crate) fn record_view_timing(
+    scope: ScopeId,
+    name: Arc<str>,
+    duration: std::time::Duration,
+    miss: Option<MemoMissReason>,
+) {
     FRAME_DIAGNOSTICS.with_borrow_mut(|frame| {
         if !frame.enabled || frame.timings.len() >= VIEW_TIMING_CAP {
             return;
         }
         frame.timings.push(ViewTimingSample {
+            miss,
             scope,
             name,
             duration,
@@ -149,7 +156,7 @@ pub(crate) struct AggregatedViewTiming {
 /// Aggregate per-scope view samples into top-N timings by total duration.
 #[cfg(feature = "devtools")]
 pub(crate) fn aggregate_view_timings(
-    samples: Vec<ViewTimingSample>,
+    samples: &[ViewTimingSample],
     limit: usize,
 ) -> Vec<AggregatedViewTiming> {
     use rustc_hash::FxHashMap;
@@ -1097,7 +1104,13 @@ impl ComponentRegistry {
             {
                 #[cfg(feature = "devtools")]
                 record_memo_miss(MemoMissReason::RetainedChildRefreshFailed);
-                return self.render_component_instance(id, epoch, viewport);
+                return self.render_component_instance(
+                    id,
+                    epoch,
+                    viewport,
+                    #[cfg(feature = "devtools")]
+                    Some(MemoMissReason::RetainedChildRefreshFailed),
+                );
             }
 
             // The cached subtree still contains mounted children, even when their
@@ -1127,11 +1140,19 @@ impl ComponentRegistry {
         // every plain component render as a "miss" pins the hit rate at 0% in
         // apps that memoize few components, which measures nothing.
         #[cfg(feature = "devtools")]
-        if memoized {
-            record_memo_miss(classify_component_miss(retain_facts, dep_mismatch));
+        let miss = memoized.then(|| classify_component_miss(retain_facts, dep_mismatch));
+        #[cfg(feature = "devtools")]
+        if let Some(reason) = miss {
+            record_memo_miss(reason);
         }
 
-        self.render_component_instance(id, epoch, viewport)
+        self.render_component_instance(
+            id,
+            epoch,
+            viewport,
+            #[cfg(feature = "devtools")]
+            miss,
+        )
     }
 
     pub(crate) fn refresh_scope_in_place(
@@ -1173,6 +1194,7 @@ impl ComponentRegistry {
         id: ComponentId,
         epoch: u32,
         viewport: Rect,
+        #[cfg(feature = "devtools")] miss: Option<MemoMissReason>,
     ) -> Element {
         let (element, mut host, memo_key, memo_deps) = {
             let entry = self.arena.get_mut(id);
@@ -1198,6 +1220,7 @@ impl ComponentRegistry {
                 entry.scope,
                 Arc::clone(&entry.display_name),
                 view_start.elapsed(),
+                miss,
             );
             let memo_deps = entry.component.finish_memo_dependency_capture();
             let host = std::mem::take(&mut entry.host);
@@ -2060,22 +2083,25 @@ mod tests {
 
         let samples = vec![
             ViewTimingSample {
+                miss: None,
                 scope: ScopeId(2),
                 name: Arc::from("A"),
                 duration: Duration::from_micros(100),
             },
             ViewTimingSample {
+                miss: None,
                 scope: ScopeId(2),
                 name: Arc::from("A"),
                 duration: Duration::from_micros(50),
             },
             ViewTimingSample {
+                miss: None,
                 scope: ScopeId(3),
                 name: Arc::from("B"),
                 duration: Duration::from_micros(80),
             },
         ];
-        let top = aggregate_view_timings(samples, 1);
+        let top = aggregate_view_timings(&samples, 1);
         assert_eq!(top.len(), 1);
         assert_eq!(top[0].name.as_ref(), "A");
         assert_eq!(top[0].calls, 2);

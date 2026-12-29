@@ -93,6 +93,35 @@ mod tests {
             .unwrap_or(NodeId::INVALID)
     }
 
+    #[cfg(feature = "devtools")]
+    #[test]
+    fn inspector_reports_the_request_used_by_the_stack() {
+        let frame = || {
+            Frame::new()
+                .height(Length::Px(8))
+                .unfocused_height(Length::Px(2))
+                .key("frame")
+        };
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 15,
+        };
+        for (root, height) in [
+            (HStack::new().child(frame()).into(), 8),
+            (VStack::new().child(frame()).into(), 2),
+        ] {
+            let mut tree = NodeTree::new();
+            LayoutEngine::reconcile_with_focus(&mut tree, &root, bounds, None);
+            let node = tree.node(find_by_key(&tree, "frame"));
+            let sample = node.layout_sample.unwrap();
+            assert_eq!(sample.requested.1, Length::Px(height));
+            // Sizing constraints can make the allocation differ from the request.
+            assert_eq!(sample.slot, node.rect);
+        }
+    }
+
     fn scroll_view_with_key(key: &'static str) -> Element {
         ScrollView::new()
             .children((0..20).map(|i| Text::new(format!("row {i}")).height(Length::Px(1)).into()))

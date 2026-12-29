@@ -17,6 +17,7 @@ fn micros(time: std::time::Duration) -> u64 {
 /// `covered_by` is what a click in the middle of the widget reaches instead of it.
 pub(crate) fn inspection(
     found: &Inspection,
+    profile: &super::state::ViewProfile,
     covered_by: Option<&str>,
     focus: &[String],
 ) -> Vec<u8> {
@@ -25,6 +26,20 @@ pub(crate) fn inspection(
         "path": found.path[..=found.depth],
         "automation_id": found.automation_id,
         "bounds": rect(found.bounds),
+        "layout": found.layout.map(|l| json!({
+            "slot": rect(l.slot),
+            "width": format!("{:?}", l.requested.0),
+            "height": format!("{:?}", l.requested.1),
+            "min_width": l.min.0, "min_height": l.min.1,
+            "max_width": l.max.0, "max_height": l.max.1,
+        })),
+        "owner": found.owner_name,
+        "view_profile": (profile.frames > 0).then(|| json!({
+            "frames": profile.frames, "active_frames": profile.active,
+            "calls": profile.calls, "total_us": micros(profile.total),
+            "peak_us": micros(profile.peak), "sample_cap_reached": profile.capped,
+            "last_miss": profile.last_miss.map(crate::core::nested::memo_miss_reason_label),
+        })),
         "visible": rect(found.visible),
         "clipped_by": found.clipped_by,
         "covered_by": covered_by,

@@ -15,7 +15,7 @@ use crate::widgets::{
 
 use unicode_width::UnicodeWidthStr;
 
-use super::inspect::{Inspection, Inspector};
+use super::inspect::Inspection;
 use super::state::{DevToolsState, INSPECT_TAB_INDEX};
 use super::trace::{InputTrace, StepKind, TraceStep};
 
@@ -175,7 +175,7 @@ impl Component for DevToolsPanel {
             (DEVTOOLS_TAB_APP, _) => app_body(ctx, &state, state.app_label_width(viewport.w)),
             (INSPECT_TAB_INDEX, _) => inspect_body(
                 ctx,
-                &state.inspector,
+                &state,
                 DevToolsState::body_columns(panel_width, viewport.w),
             ),
             (_, Some(rows)) => stats_body(
@@ -917,7 +917,8 @@ impl InspectStyles {
     }
 }
 
-fn inspect_body(ctx: &Context<DevToolsPanel>, inspector: &Inspector, width: usize) -> Element {
+fn inspect_body(ctx: &Context<DevToolsPanel>, state: &DevToolsState, width: usize) -> Element {
+    let inspector = &state.inspector;
     let styles = InspectStyles::new(&ctx.theme());
     let line = |text: String, style: Style| {
         Text::new(text)
@@ -1029,6 +1030,36 @@ fn inspect_body(ctx: &Context<DevToolsPanel>, inspector: &Inspector, width: usiz
             .child(label("Size"))
             .child(line(widget_facts(found), styles.value))
     });
+    let layout = inspector
+        .found
+        .as_ref()
+        .and_then(|found| found.layout)
+        .map(|layout| {
+            row()
+                .child(label("Layout"))
+                .child(line(layout.describe(), styles.value))
+        });
+    let owner = inspector.found.as_ref().map(|found| {
+        let p = state.view_profile(found.owner);
+        let mut text = found.owner_name.clone();
+        if p.frames > 0 {
+            let cap = if p.capped { " (sampled)" } else { "" };
+            text.push_str(&format!(
+                " · {} calls in {}/{} frames{cap} · peak {}",
+                p.calls,
+                p.active,
+                p.frames,
+                fmt_ms(p.peak)
+            ));
+            if let Some(reason) = p.last_miss {
+                text.push_str(&format!(
+                    " · last miss {}",
+                    crate::core::nested::memo_miss_reason_label(reason)
+                ));
+            }
+        }
+        row().child(label("View")).child(line(text, styles.value))
+    });
     let focus = if inspector.focus.is_empty() {
         ("nothing".to_string(), styles.value)
     } else {
@@ -1052,10 +1083,11 @@ fn inspect_body(ctx: &Context<DevToolsPanel>, inspector: &Inspector, width: usiz
             std::iter::once(actions)
                 .chain(widget)
                 .chain(size)
+                .chain(layout)
                 .chain([focus])
                 .map(Element::from),
         )
-        .child(Text::new(""))
+        .child(owner.map_or_else(|| Element::from(Text::new("")), Element::from))
         .child(match &inspector.trace {
             Some(trace) => trace_body(trace, width, &styles),
             None => line(

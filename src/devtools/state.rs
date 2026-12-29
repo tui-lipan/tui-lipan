@@ -110,6 +110,18 @@ impl InputPressure {
     }
 }
 
+/// Per-instance totals, including components outside the Stats tab's top five.
+#[derive(Debug, Default)]
+pub(crate) struct ViewProfile {
+    pub frames: usize,
+    pub active: usize,
+    pub calls: usize,
+    pub total: Duration,
+    pub peak: Duration,
+    pub last_miss: Option<crate::core::nested::MemoMissReason>,
+    pub capped: bool,
+}
+
 /// Aggregated exclusive `view()` time for one component scope in a frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ComponentTiming {
@@ -260,6 +272,7 @@ pub(crate) struct DevToolsState {
     pub(crate) grip_hovered: bool,
     pub(crate) pointer_hold: PointerHold,
     pub(crate) frame_history: VecDeque<FrameMetrics>,
+    view_history: VecDeque<Vec<crate::core::nested::ViewTimingSample>>,
     pub(crate) log_buffer: VecDeque<DevLogEntry>,
     pub(crate) log_entries: Arc<[LogEntry]>,
     pub(crate) log_filter: TextInput,
@@ -286,6 +299,7 @@ impl Default for DevToolsState {
             grip_hovered: false,
             pointer_hold: PointerHold::Nobody,
             frame_history: VecDeque::with_capacity(FRAME_HISTORY_CAP),
+            view_history: VecDeque::new(),
             log_buffer: VecDeque::with_capacity(LOG_BUFFER_CAP),
             log_entries: Arc::new([]),
             log_filter: TextInput::default(),
@@ -481,6 +495,36 @@ impl DevToolsState {
                 ),
             )
         })
+    }
+
+    pub(crate) fn push_view_samples(
+        &mut self,
+        samples: Vec<crate::core::nested::ViewTimingSample>,
+    ) {
+        if self.view_history.len() >= RECENT_WINDOW_FRAMES {
+            self.view_history.pop_front();
+        }
+        self.view_history.push_back(samples);
+    }
+
+    pub(crate) fn view_profile(&self, scope: ScopeId) -> ViewProfile {
+        let mut profile = ViewProfile {
+            frames: self.view_history.len(),
+            ..Default::default()
+        };
+        for frame in &self.view_history {
+            profile.capped |= frame.len() >= crate::core::nested::VIEW_TIMING_CAP;
+            let mut active = false;
+            for sample in frame.iter().filter(|item| item.scope == scope) {
+                active = true;
+                profile.calls += 1;
+                profile.total = profile.total.saturating_add(sample.duration);
+                profile.peak = profile.peak.max(sample.duration);
+                profile.last_miss = sample.miss.or(profile.last_miss);
+            }
+            profile.active += usize::from(active);
+        }
+        profile
     }
 
     pub(crate) fn push_frame_metrics(&mut self, metrics: FrameMetrics) {
@@ -1355,6 +1399,28 @@ mod tests {
             window.top_slow_views,
             vec![(Arc::from("Sidebar"), Duration::from_micros(1400))]
         );
+    }
+
+    #[test]
+    fn profile_uses_scope_and_counts_multiple_calls_in_one_frame() {
+        use crate::core::nested::{MemoMissReason, ViewTimingSample};
+        let mut state = DevToolsState::default();
+        let sample = |id, us| ViewTimingSample {
+            scope: ScopeId(id),
+            name: Arc::from("Item"),
+            duration: Duration::from_micros(us),
+            miss: Some(MemoMissReason::KeyChanged),
+        };
+        state.push_view_samples(vec![sample(2, 200), sample(3, 500), sample(2, 50)]);
+        state.push_view_samples(vec![sample(3, 900)]);
+        let p = state.view_profile(ScopeId(2));
+        assert_eq!((p.frames, p.active, p.calls), (2, 1, 2));
+        assert_eq!((p.total.as_micros(), p.peak.as_micros()), (250, 200));
+        assert_eq!(p.last_miss, Some(MemoMissReason::KeyChanged));
+        for _ in 1..RECENT_WINDOW_FRAMES {
+            state.push_view_samples(Vec::new());
+        }
+        assert_eq!(state.view_profile(ScopeId(2)).calls, 0);
     }
 
     #[test]
