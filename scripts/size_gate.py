@@ -42,6 +42,8 @@ DRAGGABLE_TAB_BAR_RENDER_RE = (
     r"::renderers::draggable_tab_bar::render_draggable_tab_bar(_node)?$"
 )
 DRAGGABLE_TAB_BAR_DRAG_RE = r"::handle_draggable_tab_bar_drag$"
+HEX_AREA_RENDER_RE = r"::renderers::hex_area::render_hex_area(_node)?$"
+HEX_AREA_KEY_RE = r"::handlers::hex_area::handle_key$"
 
 # Positive controls catch missing symbols or demangling drift in probes that mount each widget.
 POSITIVE_CONTROLS = (
@@ -92,6 +94,14 @@ NEGATIVE_CONTROLS = (
         f"({DRAGGABLE_TAB_BAR_RENDER_RE}|{DRAGGABLE_TAB_BAR_DRAG_RE}"
         r"|::release_draggable_tab_bar_drag$|::reconcile_draggable_tab_bar$"
         r"|::measure_draggable_tab_bar$|::DraggableTabBar::viewport_layout$)",
+    ),
+    (
+        "HexArea code",
+        PROBE_NAMES,
+        f"({HEX_AREA_RENDER_RE}|{HEX_AREA_KEY_RE}"
+        r"|::reconcile_hex_area$|::measure_hex_area$"
+        r"|::handle_hex_area_drag$|::hex_area::pointer_hit$"
+        r"|::HexHistory::(sync_from|apply_change|undo|redo)$)",
     ),
 )
 

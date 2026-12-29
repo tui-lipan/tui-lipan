@@ -232,7 +232,12 @@ pub(crate) fn scroll_wheel_n(
                 };
                 (ta.dispatch.handle_scroll)(tree, id, action, parent_integrated_v_edge)
             }
-            ScrollableTag::HexArea => handlers::hex_area::handle_scroll(tree, id, action),
+            ScrollableTag::HexArea => {
+                let NodeKind::HexArea(hex) = &tree.node(id).kind else {
+                    unreachable!()
+                };
+                (hex.dispatch.handle_scroll)(tree, id, action)
+            }
             #[cfg(feature = "terminal")]
             ScrollableTag::Terminal => handlers::terminal::handle_scroll(tree, id, action),
             ScrollableTag::DraggableTabBar => {
@@ -338,7 +343,12 @@ fn node_can_scroll(
             };
             (ta.dispatch.can_scroll)(tree, id, action, parent_integrated_v_edge)
         }
-        ScrollableTag::HexArea => handlers::hex_area::can_scroll(tree, id, action),
+        ScrollableTag::HexArea => {
+            let NodeKind::HexArea(hex) = &tree.node(id).kind else {
+                unreachable!()
+            };
+            (hex.dispatch.can_scroll)(tree, id, action)
+        }
         #[cfg(feature = "terminal")]
         ScrollableTag::Terminal => handlers::terminal::can_scroll(tree, id, action),
         ScrollableTag::DraggableTabBar => {

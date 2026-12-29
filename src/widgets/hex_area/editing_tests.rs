@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::event::{MouseButton, MouseKind};
 use crate::prelude::*;
 use crate::session::OperationHost;
 use crate::{
@@ -251,6 +252,59 @@ fn semantic_click_targets_ascii_after_a_delta_and_rejects_gaps() {
         crate::session::execute_operation(&mut app, &click.kind),
         Err(crate::AutomationError::NotActionable)
     ));
+}
+
+#[test]
+fn pointer_click_drag_wheel_and_selection_clear_work_through_dispatch() {
+    let mut app = mount(64, false);
+    app.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 80,
+        h: 2,
+    });
+    app.state_mut().offset = Some(0);
+    app.state_mut().cursor = 0;
+    app.state_mut().anchor = None;
+    app.render();
+
+    // Hex column starts at x = 10 ("00000000: "); byte i starts at 10 + i * 3.
+    let mouse = |x, y, kind| MouseEvent {
+        x,
+        y,
+        kind,
+        mods: KeyMods::NONE,
+    };
+    app.send_mouse(mouse(13, 0, MouseKind::Moved)).unwrap();
+    app.send_mouse(mouse(13, 0, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    app.render();
+    assert_eq!((app.state().cursor, app.state().anchor), (1, None));
+
+    app.send_mouse(mouse(19, 0, MouseKind::Drag(MouseButton::Left)))
+        .unwrap();
+    app.render();
+    assert_eq!((app.state().cursor, app.state().anchor), (3, Some(1)));
+
+    app.send_mouse(mouse(19, 0, MouseKind::Up(MouseButton::Left)))
+        .unwrap();
+    app.render();
+    assert_eq!((app.state().cursor, app.state().anchor), (3, Some(1)));
+
+    // Clicking outside the HexArea clears the active selection via selection_clear dispatch.
+    app.send_mouse(mouse(0, 5, MouseKind::Down(MouseButton::Left)))
+        .unwrap();
+    app.render();
+    assert_eq!((app.state().cursor, app.state().anchor), (3, None));
+
+    // Wheel down scrolls the controlled offset via HexArea scroll dispatch.
+    app.send_mouse(mouse(13, 0, MouseKind::ScrollDown)).unwrap();
+    app.render();
+    assert!(
+        app.state().offset.is_some_and(|offset| offset > 0),
+        "expected wheel scroll to advance offset, got {:?}",
+        app.state().offset
+    );
 }
 
 fn measure(contiguous: bool) {

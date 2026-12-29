@@ -14,7 +14,7 @@ pub(crate) fn clear_node_selection(tree: &mut NodeTree, id: NodeId) -> bool {
     let mut dirty = false;
     let mut clear_input = None;
     let mut clear_text_area = None;
-    let mut clear_hex_area = None;
+    let mut clear_hex_area_dispatch = None;
     let mut clear_document_view = false;
     #[cfg(feature = "terminal")]
     let mut clear_terminal = None;
@@ -32,12 +32,8 @@ pub(crate) fn clear_node_selection(tree: &mut NodeTree, id: NodeId) -> bool {
                     text_area.cursor,
                 ));
             }
-            NodeKind::HexArea(hex_area)
-                if hex_area
-                    .anchor
-                    .is_some_and(|anchor| anchor != hex_area.cursor) =>
-            {
-                clear_hex_area = Some((hex_area.on_cursor_change.clone(), hex_area.cursor));
+            NodeKind::HexArea(hex_area) => {
+                clear_hex_area_dispatch = Some(hex_area.dispatch);
             }
             NodeKind::DocumentView(doc)
                 if (doc.table_rect_selection.is_some()
@@ -101,16 +97,8 @@ pub(crate) fn clear_node_selection(tree: &mut NodeTree, id: NodeId) -> bool {
         dirty = true;
     }
 
-    if let Some((on_cursor_change, cursor)) = clear_hex_area {
-        if let Some(cb) = on_cursor_change {
-            cb.emit(crate::widgets::HexAreaCursorEvent {
-                cursor,
-                anchor: None,
-            });
-        } else if let NodeKind::HexArea(node) = &mut tree.node_mut(id).kind {
-            node.anchor = None;
-        }
-        dirty = true;
+    if let Some(dispatch) = clear_hex_area_dispatch {
+        dirty |= (dispatch.clear_selection)(tree, id);
     }
 
     if clear_document_view {

@@ -1074,39 +1074,43 @@ pub(crate) fn handle_input_drag(
 }
 
 /// Handle hex area mouse drag selection.
-#[allow(clippy::type_complexity)]
 pub(crate) fn handle_hex_area_drag(
     tree: &NodeTree,
     x: u16,
     y: u16,
     id: NodeId,
     anchor: usize,
-) -> Option<(
-    usize,
-    Option<usize>,
-    Option<Callback<crate::widgets::HexAreaCursorEvent>>,
-)> {
+) -> bool {
     if !tree.is_valid(id) {
-        return None;
+        return false;
     }
 
     let node = tree.node(id);
-    match &node.kind {
-        NodeKind::HexArea(hex) => {
-            if hex.disabled || hex.bytes.is_empty() {
-                return None;
-            }
-
-            let hit = hex.pointer_hit(node.rect, x, y)?;
-
-            Some((
-                hit.index,
-                Some(anchor.min(hex.bytes.len().saturating_sub(1))),
-                hex.on_cursor_change.clone(),
-            ))
-        }
-        _ => None,
+    let NodeKind::HexArea(hex) = &node.kind else {
+        return false;
+    };
+    if hex.disabled || hex.bytes.is_empty() {
+        return false;
     }
+
+    let Some(hit) = hex.pointer_hit(node.rect, x, y) else {
+        return false;
+    };
+
+    let cursor = hit.index;
+    let anchor_opt = Some(anchor.min(hex.bytes.len().saturating_sub(1)));
+    if cursor == hex.cursor && anchor_opt == hex.anchor {
+        return false;
+    }
+
+    if let Some(cb) = hex.on_cursor_change.clone() {
+        cb.emit(crate::widgets::HexAreaCursorEvent {
+            cursor,
+            anchor: anchor_opt,
+        });
+    }
+
+    true
 }
 
 /// Resolve a flattened document byte cursor from viewport coordinates.

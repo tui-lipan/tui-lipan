@@ -769,6 +769,7 @@ Source: `src/widgets/hex_area/mod.rs` (`HexArea`).
 
 | Field | Default initializer |
 |---|---|
+| `dispatch` | `&node::HEX_AREA_DISPATCH` |
 | `bytes` | `HexBuffer::default()` |
 | `history_bytes` | `64 * 1024` |
 | `on_delta` | `None` |

@@ -45,7 +45,7 @@ pub fn reconcile_hex_area(
     {
         next.pending_high_nibble = Some(high);
     }
-    node.kind = NodeKind::HexArea(next);
+    node.kind.set_hex_area(next);
 
     id
 }

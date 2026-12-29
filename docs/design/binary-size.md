@@ -30,9 +30,11 @@ reconciler, key handler and Vim dispatcher. Builds without collections must
 omit `List` and `Table` measurement, reconciliation and rendering. Builds
 without charts must omit the same stages of the three chart widgets. Builds
 without `DraggableTabBar` must omit its measurement, reconciliation, rendering,
-viewport layout and drag handlers. If a toolchain starts inlining or renaming
-these functions, inspect the controls before interpreting a missing symbol as
-savings.
+viewport layout and drag handlers, and builds without `HexArea` must omit its
+measurement, reconciliation, rendering, key and drag handlers, pointer hit
+testing and `HexHistory` edit/replay methods. If a toolchain starts inlining or
+renaming these functions, inspect the controls before interpreting a missing
+symbol as savings.
 
 ## Regression thresholds and reports
 
@@ -234,6 +236,49 @@ The trade-off is one `&'static DraggableTabBarDispatch` pointer (8 bytes on
 sizes of `Element` and `Node` stay the same, and the positive control grew by
 880 bytes (+0.02%). Dispatch occurs per widget/interaction outside cell loops
 and adds no heap allocations. These measurements cover file size only.
+
+## Dropping unused `HexArea` code
+
+Linux x86-64 GNU, Rust 1.96.1 (`rustc 1.96.1 (31fca3adb 2026-06-26)`), release
+optimization, ThinLTO, one codegen unit and abort on panic. Built on top of
+revision `58f3a9a6` (after 0.63.0) and measured once with
+`./scripts/size-probe/check` against the committed `thresholds.json` baselines
+(recorded at `9065f09d`, so the `editor` and `collections` deltas also include
+intermediate framework changes between `9065f09d` and `58f3a9a6`).
+
+| Probe | Baseline (`thresholds.json`) | After (bytes) | Delta vs. baseline |
+| --- | ---: | ---: | ---: |
+| Label, default features off (`minimal`) | 4,512,960 | 4,405,120 | -107,840 (-2.39%) |
+| Label, default features (`default`) | 4,960,768 | 4,852,576 | -108,192 (-2.18%) |
+| Label, only `terminal` (`terminal`) | 4,889,664 | 4,788,048 | -101,616 (-2.08%) |
+| One flowchart, default features off (`flowchart`) | 4,698,208 | 4,590,128 | -108,080 (-2.30%) |
+| One `TextArea`, default features off (`editor`) | 4,968,976 | 4,882,704 | -86,272 (-1.74%) |
+| One `List` and one `Table`, default features off (`collections`) | 4,738,576 | 4,734,232 | -4,344 (-0.09%) |
+| One `Chart`, `Sparkline` and `Heatmap`, default features off (`charts`) | 4,620,008 | 4,511,928 | -108,080 (-2.34%) |
+| One `DraggableTabBar`, default features off (`tabs`) | 4,634,624 | 4,526,560 | -108,064 (-2.33%) |
+
+`HexArea` and `HexAreaNode` now carry a static `HexAreaDispatch` table bound at
+`HexArea::default()` / `HexArea::new()`, following the `TextArea`, `List`,
+`Table` and `DraggableTabBar` pattern. Layout measurement, reconciliation,
+rendering, keyboard navigation and nibble/structural editing (including
+`HexHistory` and `HexBuffer` edit paths), wheel scrolling, mouse click and
+hover pointer hit-testing, drag selection (with transient `HexAreaDrag`
+carrying the same pointer), selection clearing and semantic summary formatting
+all dispatch through that table. Apps that never construct a `HexArea` drop
+about 105 KiB of unused hex viewer/editor code, and `scripts/size_gate.py`
+enforces negative symbol controls for `HexArea` across all eight probes
+(`12/12` positive, `43/43` negative controls passing; `thresholds.json` left
+unchanged).
+
+The trade-off is one `&'static HexAreaDispatch` pointer (8 bytes on 64-bit
+targets) in each already-boxed `HexArea`, in each `HexAreaNode`, and in the
+transient `HexAreaDrag` record. `NodeKind::HexArea` is now boxed
+(`Box<HexAreaNode>`) and updated in place on reconciliation via
+`NodeKind::set_hex_area`, matching `TextArea`, `List`, `Table` and
+`DraggableTabBar` so neither `Element` nor `Node` grows (initial mount of a
+`HexArea` adds one heap allocation, reused across updates). Dispatch occurs per
+widget or interaction outside row and byte loops. These measurements cover file
+size only.
 
 ## Rozi case study
 

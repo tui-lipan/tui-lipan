@@ -825,7 +825,7 @@ impl<C: Component> AppRunner<C> {
                 return self.handle_input_drag(x, drag.id, drag.anchor);
             }
             ActiveDrag::HexArea(drag) if self.core.tree.is_valid(drag.id) => {
-                return self.handle_hex_area_drag(x, y, drag.id, drag.anchor);
+                return self.handle_hex_area_drag(x, y, *drag);
             }
             #[cfg(feature = "terminal")]
             ActiveDrag::Terminal(drag) if self.core.tree.is_valid(drag.id) => {
@@ -1437,30 +1437,9 @@ impl<C: Component> AppRunner<C> {
         &mut self,
         x: u16,
         y: u16,
-        id: NodeId,
-        anchor: usize,
+        drag: crate::app::input::drag::HexAreaDrag,
     ) -> bool {
-        if let Some((cursor, anchor_opt, on_cursor_change)) =
-            drag::handle_hex_area_drag(&self.core.tree, x, y, id, anchor)
-        {
-            let (current_cursor, current_anchor) =
-                if let NodeKind::HexArea(node) = &self.core.tree.node(id).kind {
-                    (node.cursor, node.anchor)
-                } else {
-                    return false;
-                };
-
-            if cursor == current_cursor && anchor_opt == current_anchor {
-                return false;
-            }
-
-            if let Some(cb) = on_cursor_change {
-                cb.emit(crate::widgets::HexAreaCursorEvent {
-                    cursor,
-                    anchor: anchor_opt,
-                });
-            }
-
+        if (drag.dispatch.handle_drag)(&self.core.tree, x, y, drag.id, drag.anchor) {
             self.animation.reset_blink();
             return true;
         }
@@ -1834,12 +1813,12 @@ impl<C: Component> AppRunner<C> {
                 Some(self.handle_input_drag(x, id, anchor))
             }
             ActiveDrag::HexArea(drag) => {
-                let (id, anchor) = (drag.id, drag.anchor);
-                if !self.core.tree.is_valid(id) {
+                let drag = *drag;
+                if !self.core.tree.is_valid(drag.id) {
                     self.drag.clear();
                     return Some(false);
                 }
-                Some(self.handle_hex_area_drag(x, y, id, anchor))
+                Some(self.handle_hex_area_drag(x, y, drag))
             }
             #[cfg(feature = "terminal")]
             ActiveDrag::Terminal(drag) => {
