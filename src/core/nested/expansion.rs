@@ -774,33 +774,16 @@ impl ComponentRegistry {
         };
         path.push(seg);
 
-        let prev = host.prev_context(path).cloned();
-        let generation = if let Some(prev) = &prev {
-            if prev.type_id == cp.type_id && (cp.equals)(prev.value.as_ref(), cp.value.as_ref()) {
-                prev.generation
-            } else {
-                self.context_generation = self.context_generation.wrapping_add(1).max(1);
-                self.context_generation
-            }
-        } else {
-            self.context_generation = self.context_generation.wrapping_add(1).max(1);
-            self.context_generation
-        };
-
-        let mut provider = cp.clone();
-        provider.generation = generation;
-        host.set_next_context(
-            path,
-            host::ContextProviderRecord {
-                type_id: provider.type_id,
-                value: Arc::clone(&provider.value),
-                generation,
-            },
+        let scope = self.active_context.provide(
+            host.prev_context(path),
+            cp.value,
+            cp.equals,
+            &mut self.context_generation,
         );
-
-        self.context_stack.push(provider.clone());
-        let mut child = self.expand_single(host, parent, path, provider.child, epoch, viewport);
-        self.context_stack.pop();
+        host.set_next_context(path, scope.clone());
+        let outer = std::mem::replace(&mut self.active_context, scope);
+        let mut child = self.expand_single(host, parent, path, cp.child, epoch, viewport);
+        self.active_context = outer;
         path.pop();
         child.pointer_focus &= pointer_focus;
         metadata.apply_to(child)
@@ -832,24 +815,31 @@ impl ComponentRegistry {
         };
         path.push(seg);
 
-        // Probe deps_hash without cloning; only deep-clone the cached
-        // subtree on a true hit (deps match).
-        let hit = host
-            .prev_memo(path, memo.call_site)
-            .is_some_and(|cached| cached.deps_hash == memo.deps_hash);
-        let mut child = if hit {
-            let (mut expanded_child, descendant_ids) = host
-                .prev_memo(path, memo.call_site)
-                .map(|cached| (cached.expanded_child.clone(), cached.descendant_ids.clone()))
-                .expect("hit implies a previous memo entry");
-            // Expanding a component here also updates its descendants, even through a
-            // memoized view. Only refresh component roots within this cached element.
+        let previous = host.take_memo(path, memo.call_site);
+        #[cfg(feature = "devtools")]
+        let had_previous = previous.is_some();
+        let mut child = if let Some(MemoCacheEntry {
+            mut expanded_child,
+            descendant_ids,
+            deps_hash,
+        }) = previous
+            && deps_hash == memo.deps_hash
+        {
+            // A retained parent or scoped refresh may have updated a child
+            // since this memo snapshot. Splice the current component caches
+            // into the owned wrapper even when no new view is needed.
             let mut replacements = FxHashMap::default();
             for child_id in descendant_ids {
-                if !self.memo_root_needs_refresh(child_id, parent) {
+                if !self.is_valid(child_id) || self.arena.get(child_id).parent != parent {
                     continue;
                 }
-                let replacement = self.expand_component_instance(child_id, epoch, viewport);
+                let replacement = if self.component_subtree_needs_refresh(child_id) {
+                    self.expand_component_instance(child_id, epoch, viewport)
+                } else if let Some(current) = &self.arena.get(child_id).cached_element {
+                    current.clone()
+                } else {
+                    continue;
+                };
                 replacements.insert(self.arena.get(child_id).scope, replacement);
             }
             expanded_child.replace_group_children_by_scope(&mut replacements);
@@ -879,14 +869,13 @@ impl ComponentRegistry {
             #[cfg(feature = "devtools")]
             increment_memo_hit_counter();
             expanded_child
-        } else if host.prev_memo(path, memo.call_site).is_some() {
-            #[cfg(feature = "devtools")]
-            record_memo_miss(MemoMissReason::ViewMemoDepsChanged);
-            let rebuilt = (memo.builder)();
-            self.expand_single(host, parent, path, rebuilt, epoch, viewport)
         } else {
             #[cfg(feature = "devtools")]
-            record_memo_miss(MemoMissReason::ViewMemoNoCache);
+            record_memo_miss(if had_previous {
+                MemoMissReason::ViewMemoDepsChanged
+            } else {
+                MemoMissReason::ViewMemoNoCache
+            });
             let rebuilt = (memo.builder)();
             self.expand_single(host, parent, path, rebuilt, epoch, viewport)
         };

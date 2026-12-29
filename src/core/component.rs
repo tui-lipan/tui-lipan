@@ -11,7 +11,7 @@ use crate::app::input::command_registry::CommandRegistry;
 use crate::callback::{
     Callback, CancellationToken, CommandLink, CommandTx, Dispatcher, Link, ScopeId,
 };
-use crate::core::context_value::ContextValue;
+use crate::core::context_value::{ContextRead, ContextValue};
 use crate::core::element::{Element, Key};
 use crate::core::event::{KeyEvent, KeyMods};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
@@ -1680,16 +1680,52 @@ impl<C: Component> Context<C> {
     where
         T: ContextValue,
     {
-        self.env.note_memo_dependency(MemoDependency::Context {
-            type_id: TypeId::of::<T>(),
-            name: std::any::type_name::<T>(),
-        });
-        self.env
-            .contexts
-            .borrow()
-            .get(&TypeId::of::<T>())
-            .and_then(|value| value.as_ref().downcast_ref::<T>())
-            .cloned()
+        let provider = self.env.contexts.lookup(TypeId::of::<T>());
+        if let Some(deps) = self.env.memo_dependency_recorder.borrow_mut().as_mut()
+            && !deps.contexts.iter().any(|read| read.reads_whole::<T>())
+        {
+            deps.contexts
+                .push(ContextRead::whole::<T>(provider.as_ref()));
+        }
+        provider.as_ref()?.get::<T>().cloned()
+    }
+
+    /// Read a derived value from the nearest provider without cloning its contents.
+    ///
+    /// A [memoized component](Component::memo_key) that reads only this selection
+    /// can reuse its view when unrelated fields change. A missing provider returns
+    /// `None`. Adding or removing the provider invalidates the selection.
+    ///
+    /// Keep the selector cheap and pure. The runtime can evaluate it during
+    /// a retain check without calling `view`. Capture owned inputs and include
+    /// changes to them in the component's props, state or memo key.
+    ///
+    /// ```
+    /// use tui_lipan::prelude::*;
+    /// #[derive(Clone, PartialEq)]
+    /// struct Session { unread: usize, messages: Vec<String> }
+    ///
+    /// fn badge<C: Component>(ctx: &Context<C>) -> usize {
+    ///     ctx.select_context(|session: &Session| session.unread).unwrap_or(0)
+    /// }
+    /// ```
+    pub fn select_context<T, S>(&self, project: impl Fn(&T) -> S + 'static) -> Option<S>
+    where
+        T: ContextValue,
+        S: Clone + PartialEq + 'static,
+    {
+        let provider = self.env.contexts.lookup(TypeId::of::<T>());
+        let selected = provider.as_ref().and_then(|p| p.get::<T>()).map(&project);
+        if let Some(deps) = self.env.memo_dependency_recorder.borrow_mut().as_mut()
+            && !deps.contexts.iter().any(|read| read.reads_whole::<T>())
+        {
+            deps.contexts.push(ContextRead::selected(
+                provider.as_ref(),
+                project,
+                selected.clone(),
+            ));
+        }
+        selected
     }
 
     /// Returns `true` when the app runs in inline viewport mode.
@@ -2425,15 +2461,6 @@ impl<C: Component> Context<C> {
                     .max(1),
             );
         }
-    }
-
-    pub(crate) fn set_contexts(
-        &mut self,
-        contexts: rustc_hash::FxHashMap<TypeId, std::sync::Arc<dyn std::any::Any>>,
-        generations: rustc_hash::FxHashMap<TypeId, u64>,
-    ) {
-        *self.env.contexts.borrow_mut() = contexts;
-        *self.env.context_generations.borrow_mut() = generations;
     }
 
     pub(crate) fn memo_key(&self, component: &C) -> Option<u64> {

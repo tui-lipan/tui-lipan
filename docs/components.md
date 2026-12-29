@@ -220,7 +220,7 @@ fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
 
 Context methods that change runtime settings, register observers, or request actions take
 `&mut self`. Call them from `init`, `update`, or another lifecycle hook. Reads such as
-`ctx.theme()` and `ctx.use_context::<T>()` take `&self` and are available in `view`.
+`ctx.theme()`, `ctx.use_context::<T>()` and `ctx.select_context(...)` take `&self` and are available in `view`.
 View animations are declarative. Methods such as `ctx.transition(...)` read or declare
 an animation for the current view. Explicit restart and snap methods take `&mut self`.
 
@@ -285,6 +285,7 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.host_terminal_color_generation()` | Read the cache generation; increments when refreshed colors or the reported color scheme differ |
 | `ctx.request_host_terminal_color_refresh()` | Queue a safe runner-owned host-color refresh on the UI thread |
 | `ctx.use_context::<T>()` | Read nearest `ContextProvider<T>` value for this subtree |
+| `ctx.select_context(\|value: &T\| value.field)` | [Read a derived value](#selecting-part-of-a-context-value) from the nearest provider |
 | `ctx.append_transcript_lines(lines)` | Append styled lines to transcript history (inline only) |
 | `ctx.append_transcript_element(el)` | Append a rendered element to transcript history (inline only) |
 | `ctx.request_full_repaint()` | Next frame does a **full** reconcile + paint (use after the host terminal was used by another process; see [External programs](external-programs.md)) |
@@ -710,11 +711,42 @@ expanded subtree and skip `view()`. Reuse is automatically invalidated when:
 - local state or props mark the component dirty
 - a nested child component under that subtree needs refresh
 - a `Context` value read during `view()` changes (`theme()`, `theme_extension()`, focus/hover
-  queries, `mouse_capture_enabled()`, `viewport()`, `breakpoint()`, `use_context::<T>()`)
+  queries, `mouse_capture_enabled()`, `viewport()`, `breakpoint()`, `use_context::<T>()`,
+  `select_context(...)`)
 
 Use `memo_key()` for expensive rows, panes, or tool outputs that are stable across unrelated
 parent updates. Keep the key focused on semantic content identity (`revision`, `version`, hash of
 derived props), not transient UI state that already lives in `State`.
+
+### Selecting part of a context value
+
+A badge can depend on whether an inbox has unread messages. With a stable
+`memo_key()`, the badge can reuse its view as the count goes from one to two.
+It updates when the count reaches zero.
+
+```rust
+#[derive(Clone, PartialEq)]
+struct Inbox {
+    unread: usize,
+    messages: Vec<String>,
+}
+
+// Inside Badge::view
+let show_dot = ctx.select_context(|inbox: &Inbox| inbox.unread > 0).unwrap_or(false);
+```
+
+`select_context` borrows the nearest provider and returns an owned selection.
+A missing provider returns `None`. Adding or removing that provider invalidates
+the selection. Each call tracks its own result, so a change to any selection
+can refresh the view. Reading the same provider with `use_context` also tracks
+the entire value.
+
+Use a pure selector that returns a small `Clone + PartialEq + 'static` value.
+The runtime compares provider values using their `PartialEq` implementation
+before checking selectors, so include every relevant field in that comparison.
+A selector can run while the view is retained. If it captures owned inputs,
+ensure that changes to those inputs also invalidate the component through
+props, state or its memo key.
 
 ## Component State Keys
 

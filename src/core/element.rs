@@ -1,4 +1,4 @@
-use std::any::{Any, TypeId};
+use std::any::Any;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -995,10 +995,8 @@ pub(crate) struct ThemeProviderElement {
 /// A deferred typed context provider wrapper, consumed during expansion.
 #[derive(Clone)]
 pub(crate) struct ContextProviderElement {
-    pub type_id: TypeId,
     pub value: Arc<dyn Any>,
     pub equals: fn(&dyn Any, &dyn Any) -> bool,
-    pub generation: u64,
     pub child: Element,
 }
 
@@ -1008,10 +1006,8 @@ impl ContextProviderElement {
         T: Clone + PartialEq + 'static,
     {
         Self {
-            type_id: TypeId::of::<T>(),
             value: Arc::new(value),
             equals: context_value_equals::<T>,
-            generation: 1,
             child,
         }
     }

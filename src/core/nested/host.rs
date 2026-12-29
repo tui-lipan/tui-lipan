@@ -1,9 +1,8 @@
+use crate::core::context_value::ContextScope;
 use crate::core::element::{Element, Key};
 use crate::core::memo::MemoCallSite;
 use crate::utils::arena::ArenaId;
 use rustc_hash::FxHashMap;
-use std::any::{Any, TypeId};
-use std::sync::Arc;
 
 /// Internal component instance identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -84,13 +83,6 @@ pub(crate) struct MemoCacheEntry {
     pub(crate) descendant_ids: Vec<ComponentId>,
 }
 
-#[derive(Clone)]
-pub(crate) struct ContextProviderRecord {
-    pub(crate) type_id: TypeId,
-    pub(crate) value: Arc<dyn Any>,
-    pub(crate) generation: u64,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SegmentId {
     Key(Key),
@@ -117,8 +109,8 @@ pub type ContainerPath = Vec<PathSegment>;
 pub(crate) struct HostState {
     pub slots_prev: FxHashMap<ContainerPath, Vec<ComponentId>>,
     pub slots_next: FxHashMap<ContainerPath, Vec<ComponentId>>,
-    pub contexts_prev: FxHashMap<ContainerPath, ContextProviderRecord>,
-    pub contexts_next: FxHashMap<ContainerPath, ContextProviderRecord>,
+    pub contexts_prev: FxHashMap<ContainerPath, ContextScope>,
+    pub contexts_next: FxHashMap<ContainerPath, ContextScope>,
     pub memos_prev: FxHashMap<MemoPathKey, MemoCacheEntry>,
     pub memos_next: FxHashMap<MemoPathKey, MemoCacheEntry>,
 }
@@ -154,11 +146,11 @@ impl HostState {
         }
     }
 
-    pub fn prev_context(&self, path: &ContainerPath) -> Option<&ContextProviderRecord> {
+    pub fn prev_context(&self, path: &ContainerPath) -> Option<&ContextScope> {
         self.contexts_prev.get(path)
     }
 
-    pub fn set_next_context(&mut self, path: &ContainerPath, record: ContextProviderRecord) {
+    pub fn set_next_context(&mut self, path: &ContainerPath, record: ContextScope) {
         if let Some((owned_path, _)) = self.contexts_prev.remove_entry(path) {
             self.contexts_next.insert(owned_path, record);
         } else {
@@ -166,12 +158,12 @@ impl HostState {
         }
     }
 
-    pub fn prev_memo(
-        &self,
+    pub fn take_memo(
+        &mut self,
         path: &ContainerPath,
         call_site: MemoCallSite,
-    ) -> Option<&MemoCacheEntry> {
-        self.memos_prev.get(&MemoPathKey {
+    ) -> Option<MemoCacheEntry> {
+        self.memos_prev.remove(&MemoPathKey {
             path: path.clone(),
             call_site,
         })

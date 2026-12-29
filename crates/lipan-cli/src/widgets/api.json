@@ -5251,7 +5251,7 @@
    "import": "tui_lipan::ContextValue",
    "kind": "trait",
    "source": "src/core/context_value.rs",
-   "description": "Values that can be provided through `ContextProvider<T>` and consumed via `Context::use_context::<T>()`."
+   "description": "Values that can be provided through `ContextProvider<T>` and consumed via `Context::use_context` or `Context::select_context`."
   },
   "ContrastPolicy": {
    "import": "tui_lipan::ContrastPolicy",

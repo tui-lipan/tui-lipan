@@ -1,7 +1,6 @@
 //! Shared runtime environment passed to every component.
 
 use rustc_hash::FxHashMap;
-use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -20,6 +19,7 @@ use crate::automation::ClockMode;
 use crate::callback::ScopeId;
 use crate::clipboard::{ClipboardConfig, ClipboardService};
 use crate::core::component::{FocusContext, HoverContext, ScrollContext};
+use crate::core::context_value::{ContextRead, ContextScope};
 use crate::core::element::Element;
 use crate::core::element::Key;
 use crate::core::node::NodeId;
@@ -87,7 +87,7 @@ pub(crate) enum TranscriptEntry {
     Element(Box<Element>),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Default)]
 pub(crate) struct MemoDependencies {
     pub(crate) theme: bool,
     pub(crate) focus: bool,
@@ -98,18 +98,13 @@ pub(crate) struct MemoDependencies {
     pub(crate) transition: bool,
     pub(crate) host_terminal_colors: bool,
     pub(crate) host_cell: bool,
-    pub(crate) contexts: SmallVec<[(TypeId, &'static str); 2]>,
+    pub(crate) contexts: SmallVec<[ContextRead; 1]>,
 }
 
 impl MemoDependencies {
     fn note(&mut self, dependency: MemoDependency) {
         match dependency {
             MemoDependency::Theme => self.theme = true,
-            MemoDependency::Context { type_id, name } => {
-                if !self.contexts.iter().any(|(id, _)| *id == type_id) {
-                    self.contexts.push((type_id, name));
-                }
-            }
             MemoDependency::Focus => self.focus = true,
             MemoDependency::Hover => self.hover = true,
             MemoDependency::Scroll(dependency) => {
@@ -126,7 +121,7 @@ impl MemoDependencies {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Default)]
 pub(crate) struct MemoDependencySnapshot {
     pub(crate) dependencies: MemoDependencies,
     pub(crate) theme_generation: u64,
@@ -138,7 +133,6 @@ pub(crate) struct MemoDependencySnapshot {
     pub(crate) host_terminal_color_generation: u64,
     pub(crate) host_cell: Option<PixelSize>,
     pub(crate) viewport: Rect,
-    pub(crate) context_generations: SmallVec<[(TypeId, &'static str, u64); 2]>,
 }
 
 impl MemoDependencySnapshot {
@@ -148,7 +142,6 @@ impl MemoDependencySnapshot {
     }
 
     pub(crate) fn matches(&self, env: &RuntimeEnv, viewport: Rect) -> bool {
-        let context_generations = env.context_generations.borrow();
         (!self.dependencies.theme || self.theme_generation == env.active_theme_generation.get())
             && (!self.dependencies.focus || self.focus_generation == env.focus.generation())
             && (!self.dependencies.hover || self.hover_generation == env.hover.generation())
@@ -167,11 +160,10 @@ impl MemoDependencySnapshot {
                 || self.host_terminal_color_generation == env.host_terminal_color_generation.get())
             && (!self.dependencies.host_cell || self.host_cell == env.host_cell.get())
             && self
-                .context_generations
+                .dependencies
+                .contexts
                 .iter()
-                .all(|(type_id, _name, generation)| {
-                    context_generations.get(type_id).copied().unwrap_or(0) == *generation
-                })
+                .all(|read| read.matches(&env.contexts))
     }
 
     /// First dependency that fails the retain check (devtools diagnostics only).
@@ -221,10 +213,9 @@ impl MemoDependencySnapshot {
         if self.dependencies.host_cell && self.host_cell != env.host_cell.get() {
             return Some(MemoDependencyKind::HostCell);
         }
-        let context_generations = env.context_generations.borrow();
-        for &(type_id, name, generation) in &self.context_generations {
-            if context_generations.get(&type_id).copied().unwrap_or(0) != generation {
-                return Some(MemoDependencyKind::Context(name));
+        for read in &self.dependencies.contexts {
+            if !read.matches(&env.contexts) {
+                return Some(MemoDependencyKind::Context(read.name));
             }
         }
         None
@@ -234,7 +225,6 @@ impl MemoDependencySnapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MemoDependency {
     Theme,
-    Context { type_id: TypeId, name: &'static str },
     Focus,
     Hover,
     Scroll(ScrollDependency),
@@ -400,8 +390,7 @@ pub(crate) struct RuntimeEnv {
     /// the app-wide theme.
     pub has_provider_theme: Rc<Cell<bool>>,
     pub effect_phase: Rc<Cell<u64>>,
-    pub contexts: Rc<RefCell<FxHashMap<TypeId, Arc<dyn Any>>>>,
-    pub context_generations: Rc<RefCell<FxHashMap<TypeId, u64>>>,
+    pub contexts: ContextScope,
     pub host_terminal_colors: Rc<Cell<Option<HostTerminalColors>>>,
     /// Light or dark preference the host terminal reported (DEC mode 2031, `CSI ? 996 n`).
     pub host_color_scheme: Rc<Cell<Option<crate::style::ColorScheme>>>,
@@ -580,15 +569,6 @@ impl RuntimeEnv {
             .borrow_mut()
             .take()
             .unwrap_or_default();
-        let context_generations_map = self.context_generations.borrow();
-        let mut context_generations = SmallVec::new();
-        for &(type_id, name) in &dependencies.contexts {
-            context_generations.push((
-                type_id,
-                name,
-                context_generations_map.get(&type_id).copied().unwrap_or(0),
-            ));
-        }
         let scroll_generations = dependencies
             .scroll
             .iter()
@@ -610,7 +590,6 @@ impl RuntimeEnv {
             host_terminal_color_generation: self.host_terminal_color_generation.get(),
             host_cell: self.host_cell.get(),
             viewport,
-            context_generations,
         }
     }
 
