@@ -457,3 +457,125 @@ fn footer_and_header_move_independently_without_reflowing_content() {
         }
     }
 }
+
+#[test]
+fn native_paragraphs_reflow_whole_visible_prose_and_map_mixed_direction_hits() {
+    use crate::host::NativeCluster;
+
+    struct Prose;
+    impl Component for Prose {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            DocumentView::new("office אבג 界abc\nnext line")
+                .scrollbar(false)
+                .into()
+        }
+    }
+    let mut options = profile();
+    options.columns = 10;
+    options.native_rendering = true;
+    let host = |opts| HostedApp::new(App::new(), Prose, (), opts, ()).unwrap();
+    let mut ordinary = host(options);
+    let fallback = ordinary.frame().unwrap().unwrap();
+    let cells = fallback.surfaces[0].cells;
+    assert!(fallback.surfaces[0].paragraphs.is_empty());
+    options.native_paragraphs = true;
+    let mut app = host(options);
+    let frame = app.frame().unwrap().unwrap();
+    let surface = &frame.surfaces[0];
+    assert_eq!(surface.primitives, fallback.surfaces[0].primitives);
+    let [paragraph] = surface.paragraphs else {
+        panic!("expected exactly one paragraph: {:?}", surface.primitives);
+    };
+    assert_eq!(paragraph.text(), "office אבג 界abc");
+    assert_eq!(paragraph.primitives.len(), 2);
+    assert!(paragraph.reflow(|_| f32::NAN).is_none());
+    assert!(
+        paragraph
+            .reflow(|s| s.chars().count() as f32 * 25.0)
+            .is_none()
+    );
+    let fixed = paragraph
+        .reflow(|s| s.chars().count() as f32 * 10.0)
+        .unwrap();
+    assert_eq!(
+        fixed.iter().map(|line| line.text).collect::<Vec<_>>(),
+        ["office אבג", "界abc"]
+    );
+    let lines = paragraph
+        .reflow(|s| s.chars().count() as f32 * 5.0)
+        .unwrap();
+    let [line] = lines.as_slice() else {
+        panic!("narrow font should fit one line");
+    };
+    let cluster = |text: &str, advance, rtl| {
+        let start = line.text.find(text).unwrap();
+        NativeCluster {
+            bytes: start..start + text.len(),
+            advance,
+            rtl,
+        }
+    };
+    let clusters = [
+        cluster("ffi", 5.0..20.0, false),
+        cluster("אבג", 35.0..50.0, true),
+        cluster("界", 55.0..65.0, false),
+    ];
+    let hit = |x| line.hit_test(x, 10.0, &clusters).unwrap();
+    let symbol = |x| cells.cell(hit(x).column, hit(x).row).unwrap().symbol();
+    assert_eq!(symbol(19.0), "i");
+    assert_eq!(symbol(36.0), "ג");
+    assert_eq!(symbol(49.0), "א");
+    assert_eq!(symbol(56.0), "界");
+    assert_eq!(hit(56.0).row, 1);
+    assert_eq!(hit(62.0).column, hit(56.0).column + 1);
+    assert_eq!(hit(90.0).column, hit(62.0).column);
+    assert!(line.hit_test(20.0, 10.0, &[]).is_none());
+    assert!(line.hit_test(-1.0, 0.0, &clusters).is_none());
+    assert!(line.hit_test(1.0, 20.0, &clusters).is_none());
+
+    // A narrow font could collapse both source rows into the clipped
+    // top row. Preserve each line and its own hit targets during motion.
+    use crate::host::{HostEvent, HostScroll, ScrollDelta};
+    options.rows = 2;
+    let mut scrolling = host(options);
+    assert_eq!(scrolling.advance().unwrap(), Wait::Now);
+    let initial = scrolling.frame().unwrap().unwrap();
+    let paragraph = &initial.surfaces[0].paragraphs[0];
+    assert_eq!(
+        paragraph
+            .reflow(|s| s.chars().count() as f32 * 5.0)
+            .unwrap()
+            .len(),
+        1
+    );
+    let generation = initial.generation;
+    scrolling.presented(generation, PresentOutcome::Presented);
+    for offset in [-6, -12] {
+        scrolling.dispatch(HostEvent::Scroll(HostScroll::new(
+            ScrollDelta::Pixels { x: 0.0, y: -6.0 },
+            2,
+            1,
+        )));
+        assert_eq!(scrolling.advance().unwrap(), Wait::Now);
+        let frame = scrolling.frame().unwrap().unwrap();
+        let moving = &frame.surfaces[1];
+        assert_eq!(moving.origin.y - moving.clip.y, offset);
+        assert!(moving.paragraphs.is_empty());
+        assert!(moving.primitives.iter().any(|op| matches!(op,
+            NativePrimitive::Text { text, rect, .. } if text.contains("界abc") && rect.y == 20.0)));
+        let generation = frame.generation;
+        scrolling.presented(generation, PresentOutcome::Presented);
+    }
+
+    options.rows = 1;
+    let mut clipped = host(options);
+    let frame = clipped.frame().unwrap().unwrap();
+    assert!(frame.surfaces[0].paragraphs.is_empty());
+}

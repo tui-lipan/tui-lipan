@@ -3461,6 +3461,7 @@ mod native_widgets;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct NativeDrawing {
     pub(crate) primitives: Vec<crate::host::NativePrimitive>,
+    pub(crate) paragraphs: Vec<crate::host::NativeParagraph>,
     // A validated sharp border also determines the panel clip and shadow.
     pub(crate) square_contour: bool,
 }
@@ -3470,6 +3471,7 @@ pub(crate) fn native_display_list(
     tree: &NodeTree,
     focused: Option<NodeId>,
     frame: &crate::host::PresentationFrame<'_>,
+    paragraphs: bool,
 ) -> Vec<NativeDrawing> {
     let mut output = vec![NativeDrawing::default(); frame.surfaces.len()];
     // A window can temporarily have no drawable area during resize.
@@ -3477,7 +3479,7 @@ pub(crate) fn native_display_list(
         return output;
     }
     native_widgets::collect(tree, focused, frame, &mut output);
-    native_text::collect(tree, frame, &mut output);
+    native_text::collect(tree, frame, &mut output, paragraphs);
     output
 }
 mod offset;

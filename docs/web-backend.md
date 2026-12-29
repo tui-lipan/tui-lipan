@@ -8,6 +8,10 @@ The [document image resolver](widgets/display.md#image-links-and-previews) API
 is available on wasm32. Leave the native `image` feature off. Markdown image
 labels stay clickable and the document skips the preview lookup.
 
+The browser terminal keeps cell wrapping and hit regions. Optional
+[proportional reflow](hosting.md#reflowing-document-prose) runs in standalone
+native hosts after the common cell layout.
+
 ## How it works
 
 The page sends keyboard, mouse and resize events to `WebTerminal`. When a callback or a
