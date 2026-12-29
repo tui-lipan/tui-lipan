@@ -1,3 +1,5 @@
+#[path = "suites/contracts/accessibility_audit.rs"]
+mod accessibility_audit;
 #[path = "suites/contracts/exports.rs"]
 mod exports;
 

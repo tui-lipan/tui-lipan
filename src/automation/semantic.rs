@@ -175,6 +175,11 @@ impl SemanticNodeId {
     pub const fn raw(self) -> u64 {
         self.0
     }
+
+    #[cfg(test)]
+    pub(crate) const fn from_raw_for_test(raw: u64) -> Self {
+        Self(raw)
+    }
 }
 
 /// Live-region announcement politeness for assistive technologies.
@@ -3077,7 +3082,6 @@ mod tests {
     use std::collections::HashSet;
 
     use crate::prelude::*;
-    use crate::session::OperationHost;
 
     use super::*;
 

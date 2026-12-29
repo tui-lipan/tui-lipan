@@ -27,8 +27,8 @@ use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const HELP: &str = "lipan record --output NEW.json [cargo build options] [-- app args]
-lipan verify --scenario PATH [--json] [cargo build options] [-- app args]
-lipan replay --scenario PATH [--json] [cargo build options] [-- app args]
+lipan verify --scenario PATH [--accessibility] [--json] [cargo build options] [-- app args]
+lipan replay --scenario PATH [--accessibility] [--json] [cargo build options] [-- app args]
 
 Record ordinary input in a trusted fullscreen app. Use synthetic data and quit
 normally to save. Review the file before sharing. Add expect steps to check UI
@@ -38,7 +38,9 @@ fresh private working directory per viewport. Use absolute paths for fixtures.
   lipan record --example todo --output actions.json
   lipan replay --example todo --scenario actions.json
   lipan verify --example todo --scenario crates/lipan-cli/scenarios/todo.yaml --json
+  lipan verify --example todo --scenario crates/lipan-cli/scenarios/todo.yaml --accessibility
 
+  --accessibility     Run the opt-in accessibility audit after each viewport passes
 Add a screenshot step (e.g. - screenshot: draft) to compare bitmap PNGs.
   --baseline-dir DIR  Read PNGs here (default PATH.baselines)
   --update-baselines  Accept screenshots after all viewports pass
@@ -53,6 +55,8 @@ struct Options {
     baseline_dir: Option<PathBuf>,
     #[cfg(unix)]
     update_baselines: bool,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    accessibility: bool,
     cargo: Vec<OsString>,
     app: Vec<OsString>,
 }
@@ -78,6 +82,7 @@ impl Options {
         let mut file = None;
         let mut baseline_dir = None;
         let mut update_baselines = false;
+        let mut accessibility = false;
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             if arg == "--" {
@@ -86,7 +91,11 @@ impl Options {
             if arg == "--json" && !record {
                 continue;
             }
-            if arg == "--json" || arg == other {
+            if arg == "--accessibility" && !record {
+                accessibility = true;
+                continue;
+            }
+            if arg == "--json" || arg == "--accessibility" || arg == other {
                 return Err(format!("invalid option for this command. Use {flag} PATH"));
             }
             if !record && arg == "--update-baselines" {
@@ -119,6 +128,7 @@ impl Options {
             baseline_dir,
             #[cfg(unix)]
             update_baselines,
+            accessibility,
             cargo,
             app: args.cloned().collect(),
         })
@@ -230,11 +240,12 @@ fn verify(mut options: Options, json: bool) -> Result<bool, String> {
         cargo: &options.cargo,
         file: &options.file,
     };
-    let report = run_scenario(
+    let report = run_scenario_with_accessibility(
         &launch,
         &scenario,
         &baselines,
         json,
+        options.accessibility,
         &AtomicBool::new(false),
     );
     if json {
@@ -258,6 +269,18 @@ pub(crate) fn run_scenario(
     scenario: &Scenario,
     baselines: &visual::Baselines,
     quiet: bool,
+    cancel: &AtomicBool,
+) -> Value {
+    run_scenario_with_accessibility(launch, scenario, baselines, quiet, false, cancel)
+}
+
+#[cfg(unix)]
+fn run_scenario_with_accessibility(
+    launch: &Launch,
+    scenario: &Scenario,
+    baselines: &visual::Baselines,
+    quiet: bool,
+    accessibility: bool,
     cancel: &AtomicBool,
 ) -> Value {
     let mut updates = Vec::new();
@@ -290,6 +313,7 @@ pub(crate) fn run_scenario(
         };
         // A cancelled run has nothing to explain. Its report is discarded.
         let mut failure = None;
+        let mut accessibility_issues: Option<Vec<Value>> = None;
         let result =
             session::Session::start(launch.exe, launch.args, viewport, cancel, Stdio::null())
                 .inspect_err(|error| failure = Some(failure::outside_steps("startup", error)))
@@ -329,6 +353,54 @@ pub(crate) fn run_scenario(
                         }
                         report(&step.name, outcome, visual)?;
                     }
+                    if accessibility {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err("verification cancelled".into());
+                        }
+                        let audit_result = match app.snapshot() {
+                            Ok(ui) => {
+                                let issues = crate::diagnose::accessibility::analyze(&ui);
+                                let error_count = issues
+                                    .iter()
+                                    .filter(|f| f["severity"] == "error")
+                                    .count();
+                                let warning_count = issues.len().saturating_sub(error_count);
+                                let outcome = if error_count > 0 {
+                                    let codes: Vec<_> = issues
+                                        .iter()
+                                        .filter(|f| f["severity"] == "error")
+                                        .filter_map(|f| f["code"].as_str())
+                                        .take(3)
+                                        .collect();
+                                    Err(format!(
+                                        "{error_count} accessibility error(s), {warning_count} warning(s) ({})",
+                                        codes.join(", ")
+                                    ))
+                                } else {
+                                    Ok(())
+                                };
+                                accessibility_issues = Some(issues);
+                                outcome
+                            }
+                            Err(_)
+                                if app.fault()
+                                    == Some(session::Fault::Refused("DUPLICATE_AUTOMATION_ID")) =>
+                            {
+                                accessibility_issues = Some(vec![json!({
+                                    "code": "duplicate_automation_id",
+                                    "severity": "error",
+                                    "id": app.duplicate_id(),
+                                    "role": "application",
+                                    "message": "The app cannot capture this screen because controls share an automation ID. Give each a unique ID.",
+                                    "bounds": null,
+                                    "clipped_bounds": null,
+                                })]);
+                                Err("duplicate automation ID prevented semantic capture".into())
+                            }
+                            Err(err) => Err(err),
+                        };
+                        report("accessibility audit", audit_result, None)?;
+                    }
                     app.finish().inspect_err(|error| {
                         failure = Some(failure::outside_steps("shutdown", error))
                     })
@@ -358,6 +430,9 @@ pub(crate) fn run_scenario(
         }
         success &= result.is_ok();
         let mut run = json!({"viewport":viewport,"ok":result.is_ok(),"error":result.err(),"elapsed_ms":ms,"steps":steps});
+        if let Some(issues) = accessibility_issues {
+            run["accessibility_issues"] = issues.into();
+        }
         if let Some(failure) = failure {
             run["failure"] = failure;
         }
@@ -387,6 +462,7 @@ mod tests {
         let args = [
             "--scenario",
             "case.yaml",
+            "--accessibility",
             "--json",
             "--example",
             "todo",
@@ -397,6 +473,7 @@ mod tests {
         ]
         .map(OsString::from);
         let options = Options::parse(false, &args).unwrap();
+        assert!(options.accessibility);
         assert_eq!(options.app, ["--json", "--output", "new"]);
         assert_eq!(
             options.cargo,
@@ -408,5 +485,12 @@ mod tests {
             ]
         );
         assert!(Options::parse(true, &args).is_err());
+        assert!(
+            Options::parse(
+                true,
+                &["--output", "out.json", "--accessibility"].map(OsString::from)
+            )
+            .is_err()
+        );
     }
 }

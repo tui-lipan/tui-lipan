@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use super::accessibility;
 use super::report::{self, RunResult};
 use super::rules;
 use crate::verify::assertions;
@@ -19,12 +20,14 @@ pub(super) struct SweepOutcome {
     pub cancelled: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_viewports(
     executable: &Path,
     app_args: &[OsString],
     viewports: &[String],
     steps: &[Step],
     strict: bool,
+    audit_accessibility: bool,
     quiet: bool,
     cancel: &AtomicBool,
 ) -> io::Result<SweepOutcome> {
@@ -36,7 +39,14 @@ pub(super) fn run_viewports(
             cancelled = true;
             break;
         }
-        let result = diagnose_one(executable, app_args, viewport, steps, cancel);
+        let result = diagnose_one(
+            executable,
+            app_args,
+            viewport,
+            steps,
+            audit_accessibility,
+            cancel,
+        );
         if cancel.load(Ordering::Relaxed) {
             cancelled = true;
             break;
@@ -58,10 +68,18 @@ fn diagnose_one(
     app_args: &[OsString],
     viewport: &str,
     steps: &[Step],
+    audit_accessibility: bool,
     cancel: &AtomicBool,
 ) -> RunResult {
     let started = Instant::now();
-    let (issues, error) = run_session(executable, app_args, viewport, steps, cancel);
+    let (issues, error) = run_session(
+        executable,
+        app_args,
+        viewport,
+        steps,
+        audit_accessibility,
+        cancel,
+    );
     RunResult {
         viewport: viewport.to_owned(),
         elapsed_ms: started.elapsed().as_millis(),
@@ -81,6 +99,7 @@ fn run_session(
     app_args: &[OsString],
     viewport: &str,
     steps: &[Step],
+    audit_accessibility: bool,
     cancel: &AtomicBool,
 ) -> (Vec<Value>, Option<String>) {
     let mut app = match Session::start(executable, app_args, viewport, cancel, Stdio::null()) {
@@ -105,6 +124,10 @@ fn run_session(
         match snapshot {
             Ok(snapshot) => {
                 issues = rules::analyze(&snapshot);
+                if audit_accessibility {
+                    issues.extend(accessibility::analyze_for_diagnose(&snapshot, &issues));
+                    issues.sort_by_key(|finding| finding["severity"] != "error");
+                }
                 add_sources(&mut app, &mut issues, cancel);
             }
             Err(_) if app.fault() == Some(Fault::Refused("DUPLICATE_AUTOMATION_ID")) => {
@@ -248,6 +271,7 @@ mod tests {
             &viewports,
             &[],
             false,
+            false,
             true,
             &cancel,
         )
@@ -265,6 +289,7 @@ mod tests {
             &["-c".into(), "exit 7".into()],
             &viewports,
             &[],
+            false,
             false,
             true,
             &cancel,

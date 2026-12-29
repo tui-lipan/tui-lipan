@@ -850,6 +850,35 @@ where
         self.capture_with_margin(margin_w, margin_h, Self::capture_frame)
     }
 
+    /// Snapshot the current [`SemanticTree`](crate::automation::SemanticTree) for automation and
+    /// accessibility assertions.
+    ///
+    /// Call [`Self::render`] first so the node tree and layout reflect the latest state.
+    pub fn semantics(&self) -> crate::automation::SemanticTree {
+        self.runner.core.semantic_tree(self.runner.focus.focused)
+    }
+
+    /// Run an opt-in accessibility and semantic consistency audit against the current UI state
+    /// using default [`AccessibilityAuditOptions`](crate::AccessibilityAuditOptions).
+    ///
+    /// Call [`Self::render`] first so the node tree and layout reflect the latest state.
+    /// Findings never include sensitive values, text content, descriptions, or accessible names.
+    pub fn audit_accessibility(&self) -> crate::automation::AccessibilityAuditReport {
+        self.semantics().audit_accessibility()
+    }
+
+    /// Run an opt-in accessibility and semantic consistency audit against the current UI state
+    /// with explicit `options`.
+    ///
+    /// Call [`Self::render`] first so the node tree and layout reflect the latest state.
+    /// Findings never include sensitive values, text content, descriptions, or accessible names.
+    pub fn audit_accessibility_with(
+        &self,
+        options: &crate::automation::AccessibilityAuditOptions,
+    ) -> crate::automation::AccessibilityAuditReport {
+        self.semantics().audit_accessibility_with(options)
+    }
+
     /// Capture a combined visual + semantic UI snapshot.
     ///
     /// Call [`Self::render`] first so the node tree and layout reflect the latest state.
@@ -6875,7 +6904,6 @@ mod tests {
 
     #[test]
     fn motion_preference_preserves_custom_spinner_labels_and_busy_semantics() {
-        use crate::session::OperationHost;
         for motion in [
             crate::MotionPreference::Reduced,
             crate::MotionPreference::Off,

@@ -1,6 +1,5 @@
 use super::*;
 use crate::prelude::*;
-use crate::session::OperationHost;
 use crate::{
     HexAreaChangeEvent, HexAreaCursorEvent, HexAreaDeltaEvent, HexAreaEditKind, SemanticRole,
     TestBackend,

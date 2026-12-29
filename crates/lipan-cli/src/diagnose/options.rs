@@ -13,6 +13,7 @@ pub(super) struct Options {
     pub sweep: Option<Vec<String>>,
     pub json: bool,
     pub strict: bool,
+    pub accessibility: bool,
     pub cargo: Vec<OsString>,
     pub app: Vec<OsString>,
 }
@@ -34,14 +35,15 @@ impl Options {
                 None => (text, None),
             };
             match flag {
-                "--json" | "--strict" => {
+                "--json" | "--strict" | "--accessibility" => {
                     if inline.is_some() {
                         return Err(format!("{flag} does not take a value"));
                     }
-                    if flag == "--json" {
-                        options.json = true;
-                    } else {
-                        options.strict = true;
+                    match flag {
+                        "--json" => options.json = true,
+                        "--strict" => options.strict = true,
+                        "--accessibility" => options.accessibility = true,
+                        _ => {}
                     }
                 }
                 "--update-baselines" => {
@@ -133,6 +135,7 @@ mod tests {
             "40..60:10x24",
             "--scenario=case.yaml",
             "--strict",
+            "--accessibility",
             "--json",
             "--",
             "--sweep",
@@ -147,6 +150,7 @@ mod tests {
         );
         assert_eq!(options.scenario, Some(PathBuf::from("case.yaml")));
         assert!(options.strict);
+        assert!(options.accessibility);
         assert!(options.json);
         assert_eq!(
             options.cargo,
@@ -193,6 +197,7 @@ mod tests {
             &["--scenario"],
             &["--json=true"],
             &["--strict=1"],
+            &["--accessibility=1"],
             &["--update-baselines"],
             &["--update-baselines=true"],
             &["--baseline-dir", "dir"],
