@@ -1072,49 +1072,29 @@ impl<C: Component> AppRunner<C> {
         x: u16,
         y: u16,
     ) -> bool {
-        if let NodeKind::HexArea(hex) = &self.core.tree.node(hit).kind
-            && !hex.disabled
-            && focus_service::click_target_is_active(
-                self.focus.policy,
-                self.focus.focused,
-                hit,
-                true,
-            )
-            && let Some(hit_info) = hex.pointer_hit(self.core.tree.node(hit).rect, x, y)
-        {
-            let on_cursor_change = hex.on_cursor_change.clone();
-            let old_anchor = hex.anchor;
-            let old_cursor = if hex.bytes.is_empty() {
-                0
-            } else {
-                hex.cursor.min(hex.bytes.len().saturating_sub(1))
-            };
-            let new_cursor = hit_info.index;
-            let new_anchor = if mouse.mods.shift {
-                hex.anchor.or(Some(old_cursor))
-            } else {
-                None
-            };
-
-            let anchor_for_drag = new_anchor.unwrap_or(new_cursor);
-            self.drag.active = ActiveDrag::HexArea(crate::app::input::drag::HexAreaDrag {
-                id: hit,
-                anchor: anchor_for_drag,
-            });
-            self.widgets.hex_pending_edit.remove(&hit);
-            if let NodeKind::HexArea(hex_node) = &mut self.core.tree.node_mut(hit).kind {
-                hex_node.pending_high_nibble = None;
-            }
-
-            if let Some(cb) = on_cursor_change.as_ref()
-                && (new_cursor != old_cursor || new_anchor != old_anchor)
+        let dispatch = match &self.core.tree.node(hit).kind {
+            NodeKind::HexArea(hex)
+                if !hex.disabled
+                    && focus_service::click_target_is_active(
+                        self.focus.policy,
+                        self.focus.focused,
+                        hit,
+                        true,
+                    ) =>
             {
-                cb.emit(crate::widgets::HexAreaCursorEvent {
-                    cursor: new_cursor,
-                    anchor: new_anchor,
-                });
+                hex.dispatch
             }
-
+            _ => return false,
+        };
+        if let Some(drag) = (dispatch.handle_click)(
+            &mut self.core.tree,
+            hit,
+            mouse,
+            x,
+            y,
+            &mut self.widgets.hex_pending_edit,
+        ) {
+            self.drag.active = ActiveDrag::HexArea(drag);
             self.animation.reset_blink();
             return true;
         }

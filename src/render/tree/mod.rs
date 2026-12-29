@@ -37,7 +37,6 @@ use crate::render::renderers::{
     divider::render_divider_node,
     document_view::DocumentViewRenderCtx,
     frame::{FrameRenderCtx, render_frame},
-    hex_area::render_hex_area_node,
     input::render_input_node,
     mouse_region::render_mouse_region,
     progress::render_progress_bar_node,
@@ -1758,7 +1757,7 @@ fn render_node(
             render_input_node(state, node_id, node, rect, rrect, clip_bounds);
         }
         NodeKind::HexArea(hex_area) => {
-            render_hex_area_node(state, node_id, hex_area, rect, rrect, clip_bounds);
+            (hex_area.dispatch.paint)(state, node_id, hex_area, rect, rrect, clip_bounds);
         }
         #[cfg(feature = "image")]
         NodeKind::Image(node) => {

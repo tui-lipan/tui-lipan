@@ -978,7 +978,7 @@ fn project_node(
     {
         let (x, y) = click_point(clipped_bounds);
         if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y))
-            && hex.pointer_hit(node.rect, x, y).is_some()
+            && (hex.dispatch.pointer_hit)(hex, node.rect, x, y).is_some()
         {
             actions.push(SemanticAction::Click);
         }
@@ -2417,17 +2417,7 @@ fn value_for_node(node: &Node) -> Option<SemanticValue> {
                 crate::DropInsertion::After => "Insert after",
             })
         }),
-        NodeKind::HexArea(hex) => {
-            let len = hex.bytes.len();
-            let mut summary = format!("{len} bytes");
-            if len > 0 {
-                summary.push_str(&format!(", offset {}", hex.cursor));
-                if let Some(anchor) = hex.anchor {
-                    summary.push_str(&format!(", {} selected", anchor.abs_diff(hex.cursor) + 1));
-                }
-            }
-            Some(SemanticValue::public(summary))
-        }
+        NodeKind::HexArea(hex) => (hex.dispatch.semantic_value)(hex),
         NodeKind::Slider(slider) => Some(SemanticValue::public(slider.value.to_string())),
         NodeKind::ProgressBar(progress) => {
             Some(SemanticValue::public(progress.progress.to_string()))

@@ -148,6 +148,26 @@ class SymbolControlTests(unittest.TestCase):
         self.assertEqual(summary["failures"][0]["probe"], "minimal")
         self.assertIn("DraggableTabBar", summary["failures"][0]["control"])
 
+    def test_leaked_hex_area_symbol_in_minimal_fails(self):
+        leaked = (
+            "0000000000002000 t tui_lipan::render::renderers::hex_area::render_hex_area_node",
+            "0000000000002000 t tui_lipan::app::input::handlers::hex_area::handle_key",
+            "0000000000002000 t tui_lipan::app::input::drag::widgets::handle_hex_area_drag",
+            "0000000000002000 t tui_lipan::app::input::hex_history::HexHistory::apply_change",
+            "0000000000002000 t tui_lipan::widgets::hex_area::reconcile::reconcile_hex_area",
+            "0000000000002000 t tui_lipan::widgets::hex_area::layout::measure_hex_area",
+            "0000000000002000 t tui_lipan::widgets::hex_area::pointer_hit",
+        )
+        for symbol in leaked:
+            with self.subTest(symbol=symbol):
+                syms = healthy_symbols()
+                syms["minimal"].append(symbol)
+                summary = gate.evaluate_symbols(syms)
+                self.assertEqual(len(summary["failures"]), 1)
+                self.assertEqual(summary["failures"][0]["kind"], "negative")
+                self.assertEqual(summary["failures"][0]["probe"], "minimal")
+                self.assertIn("HexArea", summary["failures"][0]["control"])
+
 
 class ToolchainAndReportTests(unittest.TestCase):
     def test_toolchain_mismatch_fails_unless_explicitly_allowed(self):

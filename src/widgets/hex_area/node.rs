@@ -1,14 +1,71 @@
 use crate::callback::{Callback, KeyHandler};
-use crate::core::node::{NodeKind, WidgetNode};
-use crate::style::{BorderStyle, Padding, Style, StyleSlot, Theme, ThemeRole};
+use crate::core::node::{NodeId, NodeKind, NodeTree, WidgetNode};
+use crate::render::tree::RenderState;
+use crate::style::{BorderStyle, Padding, Rect, Style, StyleSlot, Theme, ThemeRole};
 use crate::widgets::ScrollEvent;
 
 use super::{
     HexArea, HexAreaChangeEvent, HexAreaCursorEvent, HexAreaDeltaEvent, HexAreaEditEvent, HexBuffer,
 };
 
+type HexAreaClickFn = fn(
+    &mut NodeTree,
+    NodeId,
+    crate::core::event::MouseEvent,
+    u16,
+    u16,
+    &mut std::collections::HashMap<NodeId, crate::app::interaction_state::HexPendingEdit>,
+) -> Option<crate::app::input::drag::HexAreaDrag>;
+
+/// Layout, paint, input, drag, click, selection and semantic entry points for `HexArea`.
+///
+/// Shared dispatchers call through this table so the linker can drop the hex
+/// editor/viewer implementation from apps that never construct a `HexArea`.
+pub(crate) struct HexAreaDispatch {
+    pub(crate) measure: fn(&HexArea) -> (u16, u16),
+    pub(crate) reconcile:
+        fn(&mut NodeTree, NodeId, &HexArea, Rect, &crate::style::LayoutConstraints) -> NodeId,
+    pub(crate) paint: fn(
+        &mut RenderState<'_, '_, '_>,
+        NodeId,
+        &HexAreaNode,
+        Rect,
+        crate::render::layout::Rect,
+        Option<Rect>,
+    ),
+    pub(crate) handle_key: fn(
+        &mut NodeTree,
+        NodeId,
+        crate::core::event::KeyEvent,
+        &mut crate::app::input::handlers::KeyCtx<'_>,
+    ) -> bool,
+    pub(crate) can_scroll: fn(&NodeTree, NodeId, crate::widgets::internal::ScrollAction) -> bool,
+    pub(crate) handle_scroll:
+        fn(&mut NodeTree, NodeId, crate::widgets::internal::ScrollAction) -> bool,
+    pub(crate) pointer_hit: fn(&HexAreaNode, Rect, u16, u16) -> Option<super::HexAreaPointerHit>,
+    pub(crate) handle_click: HexAreaClickFn,
+    pub(crate) handle_drag: fn(&NodeTree, u16, u16, NodeId, usize) -> bool,
+    pub(crate) clear_selection: fn(&mut NodeTree, NodeId) -> bool,
+    pub(crate) semantic_value: fn(&HexAreaNode) -> Option<crate::automation::SemanticValue>,
+}
+
+pub(super) static HEX_AREA_DISPATCH: HexAreaDispatch = HexAreaDispatch {
+    measure: super::layout::measure_hex_area,
+    reconcile: super::reconcile::reconcile_hex_area,
+    paint: crate::render::renderers::hex_area::render_hex_area_node,
+    handle_key: crate::app::input::handlers::hex_area::handle_key,
+    can_scroll: crate::app::input::handlers::hex_area::can_scroll,
+    handle_scroll: crate::app::input::handlers::hex_area::handle_scroll,
+    pointer_hit: hex_area_pointer_hit_node,
+    handle_click: handle_hex_area_click_node,
+    handle_drag: crate::app::input::drag::handle_hex_area_drag,
+    clear_selection: clear_hex_area_selection_node,
+    semantic_value: hex_area_semantic_value,
+};
+
 #[derive(Clone)]
 pub struct HexAreaNode {
+    pub(crate) dispatch: &'static HexAreaDispatch,
     pub bytes: HexBuffer,
     pub history_bytes: usize,
     pub on_delta: Option<Callback<HexAreaDeltaEvent>>,
@@ -73,6 +130,114 @@ impl HexAreaNode {
     }
 }
 
+fn hex_area_pointer_hit_node(
+    hex: &HexAreaNode,
+    rect: Rect,
+    x: u16,
+    y: u16,
+) -> Option<super::HexAreaPointerHit> {
+    hex.pointer_hit(rect, x, y)
+}
+
+fn handle_hex_area_click_node(
+    tree: &mut NodeTree,
+    hit: NodeId,
+    mouse: crate::core::event::MouseEvent,
+    x: u16,
+    y: u16,
+    hex_pending_edit: &mut std::collections::HashMap<
+        NodeId,
+        crate::app::interaction_state::HexPendingEdit,
+    >,
+) -> Option<crate::app::input::drag::HexAreaDrag> {
+    let rect = tree.node(hit).rect;
+    let (dispatch, on_cursor_change, old_anchor, old_cursor, new_cursor, new_anchor) = {
+        let NodeKind::HexArea(hex) = &tree.node(hit).kind else {
+            return None;
+        };
+        let hit_info = hex.pointer_hit(rect, x, y)?;
+        let old_cursor = if hex.bytes.is_empty() {
+            0
+        } else {
+            hex.cursor.min(hex.bytes.len().saturating_sub(1))
+        };
+        let new_cursor = hit_info.index;
+        let new_anchor = if mouse.mods.shift {
+            hex.anchor.or(Some(old_cursor))
+        } else {
+            None
+        };
+        (
+            hex.dispatch,
+            hex.on_cursor_change.clone(),
+            hex.anchor,
+            old_cursor,
+            new_cursor,
+            new_anchor,
+        )
+    };
+
+    let anchor_for_drag = new_anchor.unwrap_or(new_cursor);
+    hex_pending_edit.remove(&hit);
+    if let NodeKind::HexArea(hex_node) = &mut tree.node_mut(hit).kind {
+        hex_node.pending_high_nibble = None;
+    }
+
+    if let Some(cb) = on_cursor_change.as_ref()
+        && (new_cursor != old_cursor || new_anchor != old_anchor)
+    {
+        cb.emit(HexAreaCursorEvent {
+            cursor: new_cursor,
+            anchor: new_anchor,
+        });
+    }
+
+    Some(crate::app::input::drag::HexAreaDrag {
+        dispatch,
+        id: hit,
+        anchor: anchor_for_drag,
+    })
+}
+
+fn clear_hex_area_selection_node(tree: &mut NodeTree, id: NodeId) -> bool {
+    let clear_hex_area = match &tree.node(id).kind {
+        NodeKind::HexArea(hex_area)
+            if hex_area
+                .anchor
+                .is_some_and(|anchor| anchor != hex_area.cursor) =>
+        {
+            Some((hex_area.on_cursor_change.clone(), hex_area.cursor))
+        }
+        _ => None,
+    };
+
+    let Some((on_cursor_change, cursor)) = clear_hex_area else {
+        return false;
+    };
+
+    if let Some(cb) = on_cursor_change {
+        cb.emit(HexAreaCursorEvent {
+            cursor,
+            anchor: None,
+        });
+    } else if let NodeKind::HexArea(node) = &mut tree.node_mut(id).kind {
+        node.anchor = None;
+    }
+    true
+}
+
+fn hex_area_semantic_value(hex: &HexAreaNode) -> Option<crate::automation::SemanticValue> {
+    let len = hex.bytes.len();
+    let mut summary = format!("{len} bytes");
+    if len > 0 {
+        summary.push_str(&format!(", offset {}", hex.cursor));
+        if let Some(anchor) = hex.anchor {
+            summary.push_str(&format!(", {} selected", anchor.abs_diff(hex.cursor) + 1));
+        }
+    }
+    Some(crate::automation::SemanticValue::public(summary))
+}
+
 impl WidgetNode for HexAreaNode {
     fn is_disabled(&self) -> bool {
         self.disabled
@@ -105,6 +270,7 @@ impl WidgetNode for HexAreaNode {
 impl From<HexArea> for HexAreaNode {
     fn from(value: HexArea) -> Self {
         Self {
+            dispatch: value.dispatch,
             bytes: value.bytes,
             history_bytes: value.history_bytes,
             on_delta: value.on_delta,
@@ -144,6 +310,6 @@ impl From<HexArea> for HexAreaNode {
 
 impl From<HexAreaNode> for NodeKind {
     fn from(value: HexAreaNode) -> Self {
-        NodeKind::HexArea(value)
+        NodeKind::HexArea(Box::new(value))
     }
 }

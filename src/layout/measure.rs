@@ -14,10 +14,10 @@ use crate::widgets::internal::{
     measure_button, measure_canvas, measure_center, measure_center_pin, measure_checkbox,
     measure_divider, measure_document_view, measure_document_view_constrained,
     measure_drag_source_within, measure_drop_target, measure_effect_scope, measure_flow,
-    measure_frame, measure_frame_within, measure_grid, measure_hex_area, measure_input,
-    measure_mouse_region, measure_pan_view, measure_progress_bar, measure_scroll_view,
-    measure_scrollbar, measure_slider, measure_spacer, measure_spinner, measure_splitter,
-    measure_stack, measure_status_bar_layout, measure_tabs,
+    measure_frame, measure_frame_within, measure_grid, measure_input, measure_mouse_region,
+    measure_pan_view, measure_progress_bar, measure_scroll_view, measure_scrollbar, measure_slider,
+    measure_spacer, measure_spinner, measure_splitter, measure_stack, measure_status_bar_layout,
+    measure_tabs,
 };
 
 use crate::style::{Edge, Length};
@@ -572,7 +572,7 @@ fn min_size_unconstrained_constrained(
         ElementKind::Button(b) => measure_button(b),
         ElementKind::CustomWidget(widget) => widget.intrinsic(max_w, max_h),
         ElementKind::Input(i) => measure_input(i),
-        ElementKind::HexArea(h) => measure_hex_area(h),
+        ElementKind::HexArea(h) => (h.dispatch.measure)(h),
         #[cfg(feature = "image")]
         ElementKind::Image(i) => measure_image_constrained(i, max_w, max_h),
         ElementKind::List(l) => (l.dispatch.measure)(l, max_w),

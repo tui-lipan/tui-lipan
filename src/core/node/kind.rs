@@ -264,7 +264,7 @@ pub(crate) enum NodeKind {
     TextArea(Box<crate::widgets::internal::TextAreaNode>),
 
     /// Hex area node.
-    HexArea(HexAreaNode),
+    HexArea(Box<HexAreaNode>),
 
     /// Terminal viewport node.
     #[cfg(feature = "terminal")]
@@ -552,7 +552,7 @@ impl From<TextArea> for NodeKind {
 
 impl From<HexArea> for NodeKind {
     fn from(value: HexArea) -> Self {
-        NodeKind::HexArea(HexAreaNode::from(value))
+        NodeKind::HexArea(Box::new(HexAreaNode::from(value)))
     }
 }
 
@@ -720,6 +720,7 @@ macro_rules! boxed_setter {
 
 impl NodeKind {
     boxed_setter!(set_input, Input, crate::widgets::internal::InputNode);
+    boxed_setter!(set_hex_area, HexArea, HexAreaNode);
     boxed_setter!(set_list, List, crate::widgets::internal::ListNode);
     boxed_setter!(set_table, Table, TableNode);
     boxed_setter!(set_draggable_tab_bar, DraggableTabBar, DraggableTabBarNode);

@@ -1051,7 +1051,8 @@ impl<C: Component> AppRunner<C> {
             }
             NodeKind::HexArea(hex_node) if !hex_node.hover_style.is_empty() => {
                 let rect = node.rect;
-                let index = hex_node.pointer_hit(rect, x, y).map(|hit| hit.index);
+                let index =
+                    (hex_node.dispatch.pointer_hit)(hex_node, rect, x, y).map(|hit| hit.index);
                 if index != self.mouse.hovered_item_index {
                     self.mouse.hovered_item_index = index;
                     return true;

@@ -305,12 +305,22 @@ pub(crate) struct InputDrag {
 }
 
 /// Tracks active mouse drag selection for HexArea.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(crate) struct HexAreaDrag {
+    pub(crate) dispatch: &'static crate::widgets::internal::HexAreaDispatch,
     /// The node being dragged.
     pub id: NodeId,
     /// The anchor byte index (where the drag started).
     pub anchor: usize,
+}
+
+impl std::fmt::Debug for HexAreaDrag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HexAreaDrag")
+            .field("id", &self.id)
+            .field("anchor", &self.anchor)
+            .finish()
+    }
 }
 
 /// Tracks active mouse drag selection for DocumentView.

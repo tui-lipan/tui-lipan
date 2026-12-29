@@ -59,7 +59,7 @@ pub(crate) use super::gantt_diagram::GanttDiagramNode;
 pub(crate) use super::graph::{GraphRenderNode, graph_local_content_point};
 pub(crate) use super::grid::{GridNode, GridReconcile, measure_grid, reconcile_grid};
 pub(crate) use super::heatmap::HeatmapNode;
-pub(crate) use super::hex_area::{HexAreaNode, measure_hex_area, reconcile_hex_area};
+pub(crate) use super::hex_area::{HexAreaDispatch, HexAreaNode};
 #[cfg(feature = "image")]
 pub(crate) use super::image::{
     ImageNode, image_measure_invalidation_epoch, layout_on_cells, measure_image_constrained,

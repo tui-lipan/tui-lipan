@@ -3,12 +3,12 @@
 mod buffer;
 mod layout;
 mod node;
+pub(crate) use node::HexAreaDispatch;
 mod reconcile;
 
 pub use buffer::HexBuffer;
 pub use layout::measure_hex_area;
 pub use node::HexAreaNode;
-pub use reconcile::reconcile_hex_area;
 
 use std::sync::Arc;
 
@@ -94,6 +94,7 @@ pub struct HexAreaDeltaEvent {
 /// Hex/ASCII binary viewer and controlled editor.
 #[derive(Clone)]
 pub struct HexArea {
+    pub(crate) dispatch: &'static node::HexAreaDispatch,
     pub(crate) bytes: HexBuffer,
     pub(crate) history_bytes: usize,
     pub(crate) on_delta: Option<Callback<HexAreaDeltaEvent>>,
@@ -133,6 +134,7 @@ pub struct HexArea {
 impl Default for HexArea {
     fn default() -> Self {
         Self {
+            dispatch: &node::HEX_AREA_DISPATCH,
             bytes: HexBuffer::default(),
             history_bytes: 64 * 1024,
             on_delta: None,
