@@ -410,6 +410,8 @@ pub(crate) struct NodeTree {
     /// where a component mirrors `on_scroll` into state and remounts the same
     /// logical scroll view under a fresh node id.
     pub(crate) scroll_input_offset_by_key: FxHashMap<Key, usize>,
+    /// Lazy scroll scopes whose visible rows fell outside the built range.
+    pub(crate) lazy_scroll_scopes: Vec<crate::callback::ScopeId>,
     /// Last input-driven offset for keyed `PanView`s.
     pub(crate) pan_input_offset_by_key: FxHashMap<Key, (i32, i32)>,
     /// Per-child offscreen `DocumentView` states being restored while a keyed
@@ -501,6 +503,7 @@ impl NodeTree {
             scroll_was_at_bottom_by_key: FxHashMap::default(),
             remembered_scroll_anchor_by_key: FxHashMap::default(),
             scroll_input_offset_by_key: FxHashMap::default(),
+            lazy_scroll_scopes: Vec::new(),
             pan_input_offset_by_key: FxHashMap::default(),
             offscreen_doc_restore_stack: Vec::new(),
             active_theme_stack: vec![default_active_theme()],
@@ -2318,6 +2321,7 @@ impl NodeTree {
     }
 
     pub(crate) fn begin_epoch(&mut self) -> u32 {
+        self.lazy_scroll_scopes.clear();
         self.scrollbar_zone_vec_pool
             .extend(self.scrollbar_zones_by_x.drain().map(|(_, mut zones)| {
                 zones.clear();

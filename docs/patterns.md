@@ -503,7 +503,7 @@ Store app data on `TextAreaSentinel::payload(your_type)` and rely on `SentinelId
 | Anchor a floating pane | [`Canvas`](widgets/layout.md#canvas) | - |
 | Overlay children on top of each other | `ZStack` | - |
 | Center a single child | `Center` | VStack with align + justify hacks |
-| Scrollable content | `ScrollView` | - |
+| Scrollable content | `ScrollView` | Use [`lazy_children`](widgets/layout.md#building-rows-on-demand) for long transcripts |
 | Resizable split panes | `Splitter` | - |
 
 **`Frame` is for visual chrome, not layout.** Use `Frame` only when you need one or

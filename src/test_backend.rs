@@ -1018,6 +1018,16 @@ impl<C: Component> TestBackend<C> {
     /// `Select`, a wrapper) focuses its first focusable descendant.
     pub fn focus_key(&mut self, key: &Key) -> bool {
         let tree = &self.runner.core.tree;
+        if focus_service::keyed_node(tree, key, None).is_none()
+            && tree.iter().any(|node| {
+                matches!(&node.kind,
+                crate::core::node::NodeKind::ScrollView(scroll) if scroll.has_lazy_key(key))
+            })
+        {
+            self.runner.core.ctx.request_focus(key.clone());
+            self.render();
+        }
+        let tree = &self.runner.core.tree;
         let Some(id) = focus_service::keyed_node(tree, key, None)
             .and_then(|keyed| focus_service::focus_target_for_keyed_node(tree, keyed))
         else {

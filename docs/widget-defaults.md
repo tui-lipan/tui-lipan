@@ -446,6 +446,8 @@ Source: `src/widgets/scroll_view/mod.rs` (`ScrollView`).
 | `h_scrollbar` | `false` |
 | `h_scrollbar_config` | `ScrollbarConfig::default()` |
 | `children` | `Vec::new()` |
+| `source` | `None` |
+| `window` | `None` |
 
 ## VStack/HStack shared StackProps
 

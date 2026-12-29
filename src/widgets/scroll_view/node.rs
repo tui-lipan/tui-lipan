@@ -53,6 +53,7 @@ pub struct RememberedScrollAnchor {
 /// State for a scroll view node.
 #[derive(Clone)]
 pub struct ScrollViewNode {
+    pub(super) lazy_source: Option<std::rc::Weak<super::lazy::Source>>,
     pub props: StackProps,
     /// Last element-provided `ScrollView::offset` value seen during reconcile.
     /// Used to distinguish a fresh external offset request from stale props.
@@ -486,6 +487,13 @@ impl VirtualHeightCache {
 }
 
 impl ScrollViewNode {
+    pub(crate) fn has_lazy_key(&self, key: &Key) -> bool {
+        self.lazy_source
+            .as_ref()
+            .and_then(std::rc::Weak::upgrade)
+            .is_some_and(|source| source.find(key, 0).is_some())
+    }
+
     /// The content clip, excluding borders, padding, indicators, and scrollbar gutters.
     pub(crate) fn content_viewport_rect(&self, rect: Rect) -> Rect {
         let mut inner = rect.inner(self.props.border, self.props.padding);

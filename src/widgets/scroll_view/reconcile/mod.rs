@@ -190,11 +190,17 @@ pub(crate) fn reconcile_scroll_view(
     // This lets us skip an expensive probe pass at the wrong width.
     let prev_had_standalone = use_standalone && old_viewport_w > 0 && old_viewport_w < inner.w;
 
+    let partial = sv
+        .window
+        .as_ref()
+        .is_some_and(|window| window.range.len() < window.count);
     let mut actual_standalone = false;
     let mut viewport_w = inner.w;
     let mut content_layout;
 
-    if use_standalone && inner.w > 0 {
+    // A partial window already spans more rows than fit. Reserve its
+    // scrollbar up front so each newly built row is measured only once.
+    if use_standalone && inner.w > 0 && !partial {
         if prev_had_standalone {
             // Scrollbar was present last frame - probe at the narrow width
             // first to avoid an unnecessary width mismatch on the virtual cache.
@@ -206,7 +212,7 @@ pub(crate) fn reconcile_scroll_view(
                 &mut layout_cache,
                 &mut probe_virtual,
                 ScrollLayoutCachedParams {
-                    virtualize: sv.virtualize,
+                    virtualize: sv.virtualize && sv.window.is_none(),
                     viewport_w: narrow,
                     viewport_h: inner.h,
                     scroll_offset: scroll_offset_hint,
@@ -224,7 +230,7 @@ pub(crate) fn reconcile_scroll_view(
                     &mut layout_cache,
                     &mut virtual_cache,
                     ScrollLayoutCachedParams {
-                        virtualize: sv.virtualize,
+                        virtualize: sv.virtualize && sv.window.is_none(),
                         viewport_w: narrow,
                         viewport_h: inner.h,
                         scroll_offset: scroll_offset_hint,
@@ -241,7 +247,7 @@ pub(crate) fn reconcile_scroll_view(
                     &mut layout_cache,
                     &mut full_probe,
                     ScrollLayoutCachedParams {
-                        virtualize: sv.virtualize,
+                        virtualize: sv.virtualize && sv.window.is_none(),
                         viewport_w: inner.w,
                         viewport_h: inner.h,
                         scroll_offset: scroll_offset_hint,
@@ -259,7 +265,7 @@ pub(crate) fn reconcile_scroll_view(
                         &mut layout_cache,
                         &mut virtual_cache,
                         ScrollLayoutCachedParams {
-                            virtualize: sv.virtualize,
+                            virtualize: sv.virtualize && sv.window.is_none(),
                             viewport_w: narrow,
                             viewport_h: inner.h,
                             scroll_offset: scroll_offset_hint,
@@ -282,7 +288,7 @@ pub(crate) fn reconcile_scroll_view(
                 &mut layout_cache,
                 &mut probe_virtual,
                 ScrollLayoutCachedParams {
-                    virtualize: sv.virtualize,
+                    virtualize: sv.virtualize && sv.window.is_none(),
                     viewport_w: inner.w,
                     viewport_h: inner.h,
                     scroll_offset: scroll_offset_hint,
@@ -300,7 +306,7 @@ pub(crate) fn reconcile_scroll_view(
                     &mut layout_cache,
                     &mut virtual_cache,
                     ScrollLayoutCachedParams {
-                        virtualize: sv.virtualize,
+                        virtualize: sv.virtualize && sv.window.is_none(),
                         viewport_w,
                         viewport_h: inner.h,
                         scroll_offset: scroll_offset_hint,
@@ -315,15 +321,18 @@ pub(crate) fn reconcile_scroll_view(
             }
         }
     } else {
-        // No standalone scrollbar configured or inner.w == 0.
+        if use_standalone && inner.w > 0 {
+            actual_standalone = true;
+            viewport_w = inner.w.saturating_sub(standalone_scrollbar_cols);
+        }
         content_layout = layout_scroll_content_cached(
             &sv.props,
             &sv.children,
             &mut layout_cache,
             &mut virtual_cache,
             ScrollLayoutCachedParams {
-                virtualize: sv.virtualize,
-                viewport_w: inner.w,
+                virtualize: sv.virtualize && sv.window.is_none(),
+                viewport_w,
                 viewport_h: inner.h,
                 scroll_offset: scroll_offset_hint,
                 estimated_child_height,
@@ -332,6 +341,9 @@ pub(crate) fn reconcile_scroll_view(
         );
     }
 
+    if let Some(window) = &sv.window {
+        window.extend(&mut content_layout);
+    }
     let mut content_height = content_layout.content_height;
     let viewport_height = inner.h;
 
@@ -577,7 +589,7 @@ pub(crate) fn reconcile_scroll_view(
         && old_viewport_h > 0
         && viewport_height == old_viewport_h;
     let geometry_stable_content_changed =
-        geometry_stable_viewport && content_height != old_content_height;
+        geometry_stable_viewport && (content_height != old_content_height || sv.window.is_some());
     if geometry_stable_content_changed {
         if let Some(tail_offset) = content_change_tail_offset(
             old_offset,
@@ -619,6 +631,13 @@ pub(crate) fn reconcile_scroll_view(
         corrected_offset = layout_max_offset;
     }
 
+    if let Some(window) = &sv.window
+        && let Some(offset) = window.resume_offset(&content_layout, layout_max_offset)
+    {
+        corrected_offset = offset;
+        target_offset = None;
+    }
+
     let hidden_viewport_offset = if viewport_height == 0 {
         Some(match sv.offset {
             Some(offset) if offset != usize::MAX => offset,
@@ -634,6 +653,7 @@ pub(crate) fn reconcile_scroll_view(
     }
 
     if hidden_viewport_offset.is_none()
+        && sv.window.is_none()
         && let Some(edge_request) = edge_scroll_request_applied.or(edge_scroll_target_applied)
     {
         // Edge requests/targets may jump away from the old viewport that was
@@ -697,6 +717,7 @@ pub(crate) fn reconcile_scroll_view(
 
     if hidden_viewport_offset.is_none()
         && target_offset.is_none()
+        && sv.window.is_none()
         && sv.children.len() > VIRTUAL_THRESHOLD
     {
         let measured_offset = corrected_offset.min(layout_max_offset);
@@ -885,6 +906,10 @@ pub(crate) fn reconcile_scroll_view(
         node.rect = rect;
         node.kind.set_scroll_view(ScrollViewNode {
             props: sv.props.clone(),
+            lazy_source: sv
+                .window
+                .as_ref()
+                .map(|w| std::rc::Rc::downgrade(&w.source)),
             element_offset: if hidden_viewport_offset.is_some() {
                 old_element_offset
             } else {
@@ -1004,7 +1029,7 @@ pub(crate) fn reconcile_scroll_view(
     // widgets (notably `DocumentView` with auto height) gain lines only after
     // full format + visual planning. Keep scrollbar / max_offset aligned with
     // reconciled root rects and refresh cached stack layout when totals drift.
-    let synced_layout = recompute_scroll_content_height_with_reconciled_roots(
+    let mut synced_layout = recompute_scroll_content_height_with_reconciled_roots(
         &sv.children,
         &content_layout,
         &visible_indices,
@@ -1013,6 +1038,9 @@ pub(crate) fn reconcile_scroll_view(
         tree,
         sv.props.gap,
     );
+    if let Some(window) = &sv.window {
+        window.extend(&mut synced_layout);
+    }
     if synced_layout.content_height != content_height {
         SCROLL_LAYOUT_CACHE_SYNC_DRIFTS.fetch_add(1, Ordering::Relaxed);
         content_layout = synced_layout;
@@ -1193,8 +1221,26 @@ pub(crate) fn reconcile_scroll_view(
         }
     }
 
-    let viewport_event = if sv.on_viewport_change.is_some() {
-        let viewport_snapshot = build_scroll_viewport_snapshot(
+    let settled = sv.window.as_ref().is_none_or(|window| {
+        let ready = window.observe(
+            sv,
+            &content_layout,
+            effective_offset,
+            visible_rows,
+            max_offset,
+        );
+        if !ready {
+            tree.lazy_scroll_scopes.push(window.scope);
+        }
+        ready
+    });
+    let viewport_event = if !settled {
+        if let NodeKind::ScrollView(node) = &mut tree.node_mut(id).kind {
+            node.viewport_snapshot = old_viewport_snapshot;
+        }
+        None
+    } else if sv.on_viewport_change.is_some() {
+        let mut viewport_snapshot = build_scroll_viewport_snapshot(
             &sv.children,
             &content_layout,
             &visible_indices,
@@ -1209,6 +1255,16 @@ pub(crate) fn reconcile_scroll_view(
                 bottom_count,
             },
         );
+        if let Some(window) = &sv.window {
+            viewport_snapshot.children_len = window.count;
+            for child in &mut viewport_snapshot.visible {
+                child.index += window.range.start;
+            }
+            viewport_snapshot.first_visible_index =
+                viewport_snapshot.visible.first().map(|child| child.index);
+            viewport_snapshot.last_visible_index =
+                viewport_snapshot.visible.last().map(|child| child.index);
+        }
         let viewport_callback_newly_added = !old_had_viewport_callback;
         let viewport_changed = old_viewport_snapshot.as_ref() != Some(&viewport_snapshot);
         let viewport_event = if viewport_changed || viewport_callback_newly_added {
@@ -1246,6 +1302,7 @@ pub(crate) fn reconcile_scroll_view(
         && request_offset.is_some()
         && effective_offset != old_offset;
     if let Some(cb) = sv.on_scroll.as_ref()
+        && settled
         && hidden_viewport_offset.is_none()
         && (controlled_offset_desynced || scroll_request_moved_uncontrolled)
     {
@@ -1275,6 +1332,10 @@ pub(crate) fn reconcile_scroll_view(
     {
         let node = tree.node_mut(id);
         if let NodeKind::ScrollView(sv_node) = &mut node.kind {
+            if sv.window.is_some() {
+                offscreen_doc_selections
+                    .retain(|key, _| sv.children.iter().any(|el| el.key.as_ref() == Some(key)));
+            }
             sv_node.offscreen_doc_selections = offscreen_doc_selections;
         }
         node.children = new_children;

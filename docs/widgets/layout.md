@@ -539,6 +539,7 @@ Scrollable container with optional scrollbar.
 | `smooth_wheel_scroll` | `bool` | Convenience toggle for default inertial wheel physics |
 | `scroll_acceleration` | `f32` | Convenience setter that enables smooth wheel scrolling and changes the wheel impulse |
 | `ambient_page_scroll` | `bool` | Opt this ScrollView into PageUp/PageDown fallback routing when no focused handler or `on_key` scope handles the key |
+| `lazy_children` | `(usize, impl Fn(usize) -> Key + 'static, impl Fn(usize) -> Element + 'static)` | Build keyed rows near the viewport. Replaces eager children. |
 | `virtualize` | `bool` | Lazily measure and mount visible children, default `true`. Use `false` for small forms that need offscreen controls in their focus ring. Painting remains clipped; root popovers are suppressed while their triggers are fully clipped, retaining their open state and nodes. |
 | `focusable` | `bool` | Whether ScrollView is focusable |
 | `tab_stop` | `bool` | Whether a focusable ScrollView participates in next/previous traversal (default `true`) |
@@ -574,6 +575,45 @@ ScrollView::new()
 ```
 
 The same `ScrollbarConfig` type is used on all scrollable widgets (`List`, `Table`, `TextArea`, `DocumentView`, etc.).
+
+### Building rows on demand
+
+Ordinary `children` constructs every element up front. Use `lazy_children` for
+a long feed when building those elements dominates a redraw. This example
+opens a search hit in a 100,000-row log.
+
+```rust
+use tui_lipan::prelude::*;
+
+fn log_at(hit: usize) -> ScrollView {
+    ScrollView::new()
+        .estimated_child_height(1)
+        .lazy_children(
+            100_000,
+            |i| format!("line-{i}").into(),
+            |i| Text::new(format!("Line {i}")).into(),
+        )
+        .scroll_to_key(format!("line-{hit}"))
+}
+```
+
+- Both closures receive an absolute, zero-based index. Use unique, stable keys
+  from your data when rows can move. The key replaces the row root's own key.
+  A jump can scan all keys, so keep that closure cheap. Only the nearby rows
+  run the element builder. Viewport events report indices in the full source.
+- Search the backing data. Pass the matching row key to `scroll_to_key` or
+  `scroll_to_key_offset`. For keyboard navigation use
+  [`ctx.request_focus`](../focus.md) with the row key and return `Update::render()`.
+  Nested controls can receive focus after their row mounts.
+- Set `estimated_child_height` to a typical row height excluding the gap.
+  Scrollbar position and line offsets can adjust as rows are measured. Jumps
+  across unbuilt rows are instant. Rows may contain components, but leaving
+  the built range can unmount them. Keep durable edits in the backing model.
+- Calling `child` or `children` switches back to eager construction.
+  `virtualize(false)` builds and mounts every row, useful for small forms
+  where all controls should participate in Tab traversal.
+
+### Clipping and scrolling
 
 **Clipping**: Children are automatically clipped to ScrollView's inner viewport.
 
