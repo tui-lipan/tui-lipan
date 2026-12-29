@@ -71,8 +71,7 @@ pub(crate) fn debug_element_tree_eq(a: &Element, b: &Element) -> bool {
             ta.theme == tb.theme && debug_element_tree_eq(&ta.child, &tb.child)
         }
         (ElementKind::ContextProvider(ca), ElementKind::ContextProvider(cb)) => {
-            ca.type_id == cb.type_id
-                && ca.generation == cb.generation
+            ca.value.as_ref().type_id() == cb.value.as_ref().type_id()
                 && (ca.equals)(ca.value.as_ref(), cb.value.as_ref())
                 && debug_element_tree_eq(&ca.child, &cb.child)
         }

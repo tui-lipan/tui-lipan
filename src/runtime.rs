@@ -328,8 +328,6 @@ where
         let active_theme = Rc::new(RefCell::new(theme.clone()));
         let active_theme_generation = Rc::new(Cell::new(1));
         let effect_phase = Rc::new(Cell::new(0));
-        let contexts = Rc::new(RefCell::new(rustc_hash::FxHashMap::default()));
-        let context_generations = Rc::new(RefCell::new(rustc_hash::FxHashMap::default()));
         let host_terminal_colors = Rc::new(Cell::new(None));
         let host_terminal_color_generation = Rc::new(Cell::new(0));
         let host_terminal_color_refresh_requested = Rc::new(Cell::new(false));
@@ -368,8 +366,7 @@ where
             active_theme_generation,
             has_provider_theme: Rc::new(Cell::new(false)),
             effect_phase,
-            contexts,
-            context_generations,
+            contexts: Default::default(),
             host_terminal_colors,
             host_color_scheme: Rc::new(Cell::new(None)),
             host_terminal_color_generation,

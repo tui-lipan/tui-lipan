@@ -1,4 +1,3 @@
-use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -59,8 +58,7 @@ fn new_registry(runtime_id: RuntimeId) -> ComponentRegistry {
             active_theme_generation: Rc::new(Cell::new(1)),
             has_provider_theme: Rc::new(Cell::new(false)),
             effect_phase: Rc::new(Cell::new(0)),
-            contexts: Rc::new(RefCell::new(FxHashMap::default())),
-            context_generations: Rc::new(RefCell::new(FxHashMap::default())),
+            contexts: Default::default(),
             host_terminal_colors: Rc::new(Cell::new(None)),
             host_color_scheme: Rc::new(Cell::new(None)),
             host_terminal_color_generation: Rc::new(Cell::new(0)),

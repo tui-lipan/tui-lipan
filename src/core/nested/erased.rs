@@ -1,6 +1,5 @@
-use std::any::{Any, TypeId};
+use std::any::Any;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use super::any_props::AnyProps;
 use crate::callback::{Dispatcher, ScopeId};
@@ -48,11 +47,6 @@ pub(crate) trait ErasedComponent {
     fn props_equal(&self, props: &AnyProps) -> bool;
     fn set_props(&mut self, props: AnyProps) -> Update;
     fn set_scoped_theme(&mut self, theme: &Theme, has_provider: bool);
-    fn set_contexts(
-        &mut self,
-        contexts: rustc_hash::FxHashMap<TypeId, Arc<dyn Any>>,
-        generations: rustc_hash::FxHashMap<TypeId, u64>,
-    );
     fn set_viewport(&mut self, viewport: Rect);
     fn memo_key(&self) -> Option<u64>;
     fn begin_memo_dependency_capture(&self);
@@ -114,14 +108,6 @@ impl<C: Component> ErasedComponent for Mounted<C> {
 
     fn set_scoped_theme(&mut self, theme: &Theme, has_provider: bool) {
         self.ctx.set_scoped_theme(theme, has_provider);
-    }
-
-    fn set_contexts(
-        &mut self,
-        contexts: rustc_hash::FxHashMap<TypeId, Arc<dyn Any>>,
-        generations: rustc_hash::FxHashMap<TypeId, u64>,
-    ) {
-        self.ctx.set_contexts(contexts, generations);
     }
 
     fn set_viewport(&mut self, viewport: Rect) {
@@ -221,13 +207,6 @@ impl ErasedComponent for EmptyComponent {
     }
 
     fn set_scoped_theme(&mut self, _theme: &Theme, _has_provider: bool) {}
-
-    fn set_contexts(
-        &mut self,
-        _contexts: rustc_hash::FxHashMap<TypeId, Arc<dyn Any>>,
-        _generations: rustc_hash::FxHashMap<TypeId, u64>,
-    ) {
-    }
 
     fn set_viewport(&mut self, _viewport: Rect) {}
 

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::callback::{CommandTx, Dispatcher, ScopeId};
 use crate::core::component::{KeyUpdate, Update, UpdateLevel};
+use crate::core::context_value::ContextScope;
 use crate::core::element::MeasureCacheEntry;
 use crate::core::element::{Element, ElementKind, Group, Key};
 use crate::core::event::KeyEvent;
@@ -343,10 +344,7 @@ struct ComponentEntry {
     /// Theme override from the nearest ancestor `ThemeProvider`, if any.
     /// `None` means this component inherits the current app-wide theme (`self.env.active_theme`).
     provider_theme: Option<std::rc::Rc<crate::style::Theme>>,
-    /// Typed context values visible to this component from ancestor
-    /// `ContextProvider` wrappers.
-    active_contexts: FxHashMap<TypeId, Arc<dyn Any>>,
-    active_context_generations: FxHashMap<TypeId, u64>,
+    contexts: ContextScope,
     cached_element: Option<Element>,
     last_memo_key: Option<u64>,
     memo_deps: crate::core::runtime_env::MemoDependencySnapshot,
@@ -381,8 +379,7 @@ impl ComponentEntry {
             full_name: "<mount-failed>",
             initialized: false,
             provider_theme: None,
-            active_contexts: FxHashMap::default(),
-            active_context_generations: FxHashMap::default(),
+            contexts: ContextScope::default(),
             cached_element: None,
             last_memo_key: None,
             memo_deps: crate::core::runtime_env::MemoDependencySnapshot::default(),
@@ -396,8 +393,7 @@ impl ComponentEntry {
         self.state_key = None;
         self.epoch = 0;
         self.initialized = false;
-        self.active_contexts.clear();
-        self.active_context_generations.clear();
+        self.contexts = ContextScope::default();
         self.cached_element = None;
         self.last_memo_key = None;
         self.memo_deps = crate::core::runtime_env::MemoDependencySnapshot::default();
@@ -421,8 +417,7 @@ impl ComponentEntry {
         self.full_name = "<mount-failed>";
         self.initialized = false;
         self.provider_theme = None;
-        self.active_contexts.clear();
-        self.active_context_generations.clear();
+        self.contexts = ContextScope::default();
         self.cached_element = None;
         self.last_memo_key = None;
         self.memo_deps = crate::core::runtime_env::MemoDependencySnapshot::default();
@@ -463,7 +458,7 @@ pub(crate) struct ComponentRegistry {
     /// can record it for later use in `refresh_scope_in_place`.
     theme_stack: Vec<std::rc::Rc<crate::style::Theme>>,
     /// Typed context stack used during expansion.
-    context_stack: Vec<crate::core::element::ContextProviderElement>,
+    active_context: ContextScope,
     context_generation: u64,
 }
 
@@ -582,16 +577,6 @@ pub(crate) struct ScopeRefreshResult {
 }
 
 impl ComponentRegistry {
-    fn current_contexts(&self) -> (FxHashMap<TypeId, Arc<dyn Any>>, FxHashMap<TypeId, u64>) {
-        let mut out: FxHashMap<TypeId, Arc<dyn Any>> = FxHashMap::default();
-        let mut generations: FxHashMap<TypeId, u64> = FxHashMap::default();
-        for provider in &self.context_stack {
-            out.insert(provider.type_id, Arc::clone(&provider.value));
-            generations.insert(provider.type_id, provider.generation);
-        }
-        (out, generations)
-    }
-
     pub(crate) fn new(config: ComponentRegistryConfig) -> Self {
         let ComponentRegistryConfig {
             dispatcher,
@@ -614,7 +599,7 @@ impl ComponentRegistry {
             #[cfg(test)]
             parent_scope_lookups: Cell::default(),
             theme_stack: Vec::new(),
-            context_stack: Vec::new(),
+            active_context: ContextScope::default(),
             context_generation: 1,
         }
     }
@@ -683,10 +668,6 @@ impl ComponentRegistry {
         }
         let entry = self.arena.get_mut(id);
         entry.sync_theme(&self.env);
-        entry.component.set_contexts(
-            entry.active_contexts.clone(),
-            entry.active_context_generations.clone(),
-        );
         let update = entry.component.update(msg)?;
         if update.is_dirty() {
             self.mark_dirty_path(id);
@@ -703,10 +684,6 @@ impl ComponentRegistry {
         }
         let entry = self.arena.get_mut(id);
         entry.sync_theme(&self.env);
-        entry.component.set_contexts(
-            entry.active_contexts.clone(),
-            entry.active_context_generations.clone(),
-        );
         let update = entry.component.on_key(key);
         if update.update.is_dirty() {
             self.mark_dirty_path(id);
@@ -728,10 +705,6 @@ impl ComponentRegistry {
         }
         let entry = self.arena.get_mut(id);
         entry.sync_theme(&self.env);
-        entry.component.set_contexts(
-            entry.active_contexts.clone(),
-            entry.active_context_generations.clone(),
-        );
         let update = entry.component.on_paste(text, origin);
         if update.update.is_dirty() {
             self.mark_dirty_path(id);
@@ -771,10 +744,6 @@ impl ComponentRegistry {
         }
         let entry = self.arena.get_mut(id);
         entry.sync_theme(&self.env);
-        entry.component.set_contexts(
-            entry.active_contexts.clone(),
-            entry.active_context_generations.clone(),
-        );
         let level = entry
             .component
             .on_event(event)
@@ -839,7 +808,6 @@ impl ComponentRegistry {
         epoch: u32,
     ) -> ComponentId {
         let provider_theme = self.theme_stack.last().cloned();
-        let (current_contexts, current_context_generations) = self.current_contexts();
 
         if let Some(id) = reuse
             && self.is_valid(id)
@@ -864,12 +832,8 @@ impl ComponentRegistry {
                 self.update_state_key_on_entry(id, element.state_key.clone());
                 let entry = self.arena.get_mut(id);
                 entry.provider_theme = provider_theme;
-                entry.active_contexts = current_contexts.clone();
-                entry.active_context_generations = current_context_generations.clone();
+                entry.contexts.reparent(&self.active_context);
                 entry.sync_theme(&self.env);
-                entry
-                    .component
-                    .set_contexts(current_contexts, current_context_generations);
                 if !entry.component.props_equal(&element.props) {
                     let update = entry.component.set_props(element.props.clone());
                     entry.self_dirty = true;
@@ -887,9 +851,8 @@ impl ComponentRegistry {
         env.active_theme = std::rc::Rc::new(std::cell::RefCell::new(current_theme));
         env.active_theme_generation = std::rc::Rc::new(std::cell::Cell::new(1));
         env.has_provider_theme = std::rc::Rc::new(std::cell::Cell::new(has_provider));
-        env.contexts = std::rc::Rc::new(std::cell::RefCell::new(current_contexts.clone()));
-        env.context_generations =
-            std::rc::Rc::new(std::cell::RefCell::new(current_context_generations.clone()));
+        let contexts = self.active_context.child();
+        env.contexts = contexts.clone();
 
         let component: Box<dyn ErasedComponent> = match (element.factory)(ComponentMount {
             scope,
@@ -924,8 +887,7 @@ impl ComponentRegistry {
             full_name,
             initialized: false,
             provider_theme,
-            active_contexts: current_contexts,
-            active_context_generations: current_context_generations,
+            contexts,
             cached_element: None,
             last_memo_key: None,
             memo_deps: crate::core::runtime_env::MemoDependencySnapshot::default(),
@@ -1043,10 +1005,6 @@ impl ComponentRegistry {
         let can_retain = {
             let entry = self.arena.get_mut(id);
             entry.sync_theme(&self.env);
-            entry.component.set_contexts(
-                entry.active_contexts.clone(),
-                entry.active_context_generations.clone(),
-            );
             entry.component.set_viewport(viewport);
 
             if !entry.initialized {
@@ -1227,7 +1185,11 @@ impl ComponentRegistry {
             (element, host, memo_key, memo_deps)
         };
 
+        // Scoped refreshes can start at any depth with no ancestor expansion.
+        let contexts = self.arena.get(id).contexts.clone();
+        let outer = std::mem::replace(&mut self.active_context, contexts);
         let expanded = self.expand_in_host(&mut host, Some(id), element, epoch, viewport);
+        self.active_context = outer;
 
         if self.is_valid(id) {
             let entry = self.arena.get_mut(id);
@@ -1248,26 +1210,26 @@ impl ComponentRegistry {
         }
 
         let mut out = Vec::new();
-        for child_id in self
-            .arena
-            .get(id)
-            .host
+        let host = &self.arena.get(id).host;
+        // A Memo hit retains mounted children without expanding their slots.
+        // Include its direct roots so a later parent hit checks their reads.
+        let memo_roots = host
+            .memos_prev
+            .values()
+            .flat_map(|memo| memo.descendant_ids.iter().copied())
+            .filter(|&child| self.is_valid(child) && self.arena.get(child).parent == Some(id));
+        for child_id in host
             .slots_prev
             .values()
             .flatten()
             .copied()
+            .chain(memo_roots)
         {
             if !out.contains(&child_id) {
                 out.push(child_id);
             }
         }
         out
-    }
-
-    fn memo_root_needs_refresh(&self, id: ComponentId, parent: Option<ComponentId>) -> bool {
-        self.is_valid(id)
-            && self.arena.get(id).parent == parent
-            && self.component_subtree_needs_refresh(id)
     }
 
     fn component_subtree_needs_refresh(&self, id: ComponentId) -> bool {
@@ -1484,15 +1446,9 @@ impl ComponentRegistry {
                     // Record any ancestor ThemeProvider override so scoped refreshes and
                     // updates resolve `provider_theme.unwrap_or(app_theme)`.
                     let provider_theme = self.theme_stack.last().cloned();
-                    let (active_contexts, active_context_generations) = self.current_contexts();
                     let entry = self.arena.get_mut(id);
                     entry.provider_theme = provider_theme;
-                    entry.active_contexts = active_contexts.clone();
-                    entry.active_context_generations = active_context_generations.clone();
                     entry.sync_theme(&self.env);
-                    entry
-                        .component
-                        .set_contexts(active_contexts, active_context_generations);
 
                     #[cfg(all(feature = "dev-reload", not(target_arch = "wasm32")))]
                     if let Some(reload) = &mut self.reload {
@@ -1808,8 +1764,7 @@ mod tests {
                 active_theme_generation: Rc::new(Cell::new(1)),
                 has_provider_theme: Rc::new(Cell::new(false)),
                 effect_phase: Rc::new(Cell::new(0)),
-                contexts: Rc::new(RefCell::new(rustc_hash::FxHashMap::default())),
-                context_generations: Rc::new(RefCell::new(rustc_hash::FxHashMap::default())),
+                contexts: Default::default(),
                 host_terminal_colors: Rc::new(Cell::new(None)),
                 host_color_scheme: Rc::new(Cell::new(None)),
                 host_terminal_color_generation: Rc::new(Cell::new(0)),
@@ -2141,8 +2096,7 @@ mod tests {
                 active_theme_generation: Rc::new(Cell::new(1)),
                 has_provider_theme: Rc::new(Cell::new(false)),
                 effect_phase: Rc::new(Cell::new(0)),
-                contexts: Rc::new(RefCell::new(rustc_hash::FxHashMap::default())),
-                context_generations: Rc::new(RefCell::new(rustc_hash::FxHashMap::default())),
+                contexts: Default::default(),
                 host_terminal_colors: Rc::new(Cell::new(None)),
                 host_color_scheme: Rc::new(Cell::new(None)),
                 host_terminal_color_generation: Rc::new(Cell::new(0)),
@@ -2394,8 +2348,7 @@ mod tests {
                 active_theme_generation: Rc::new(Cell::new(1)),
                 has_provider_theme: Rc::new(Cell::new(false)),
                 effect_phase: Rc::new(Cell::new(0)),
-                contexts: Rc::new(RefCell::new(rustc_hash::FxHashMap::default())),
-                context_generations: Rc::new(RefCell::new(rustc_hash::FxHashMap::default())),
+                contexts: Default::default(),
                 host_terminal_colors: Rc::new(Cell::new(None)),
                 host_color_scheme: Rc::new(Cell::new(None)),
                 host_terminal_color_generation: Rc::new(Cell::new(0)),
@@ -2715,6 +2668,190 @@ mod tests {
         fn update(&mut self, _msg: Self::Message, _ctx: &mut Context<Self>) -> Update {
             Update::none()
         }
+    }
+
+    #[derive(Clone, PartialEq)]
+    struct Inbox {
+        count: usize,
+        muted: bool,
+        title: &'static str,
+    }
+
+    #[derive(Clone, Default)]
+    struct Badge {
+        views: Rc<Cell<usize>>,
+        projections: Rc<Cell<usize>>,
+    }
+
+    impl Component for Badge {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn memo_key(&self, _: &(), _: &Context<Self>) -> Option<u64> {
+            Some(1)
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            self.views.set(self.views.get() + 1);
+            let projections = self.projections.clone();
+            let unread = ctx.select_context(move |inbox: &Inbox| {
+                projections.set(projections.get() + 1);
+                inbox.count > 0
+            });
+            let muted = ctx.select_context(|inbox: &Inbox| inbox.muted);
+            Text::new(match (unread, muted) {
+                (Some(unread), Some(muted)) => format!("{unread}:{muted}"),
+                _ => "absent".to_owned(),
+            })
+            .into()
+        }
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::full()
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct BadgeParent {
+        views: Rc<Cell<usize>>,
+        badge: Badge,
+        cache_child: bool,
+    }
+
+    impl Component for BadgeParent {
+        type Message = ();
+        type Properties = ();
+        type State = ();
+
+        fn create_state(&self, _: &()) {}
+
+        fn memo_key(&self, _: &(), _: &Context<Self>) -> Option<u64> {
+            Some(1)
+        }
+
+        fn view(&self, _: &Context<Self>) -> Element {
+            self.views.set(self.views.get() + 1);
+            let badge = self.badge.clone();
+            let build = move || {
+                let badge = badge.clone();
+                crate::child(move || badge.clone(), ()).key("badge")
+            };
+            if self.cache_child {
+                crate::Memo::new(0).build(build)
+            } else {
+                build()
+            }
+        }
+
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::full()
+        }
+    }
+
+    #[test]
+    fn context_selections_reach_retained_descendants_and_scoped_refreshes() {
+        let mut registry = new_registry();
+        let mut host = HostState::default();
+        let parent = BadgeParent {
+            cache_child: true,
+            ..Default::default()
+        };
+        let mut render = |count, muted, title| {
+            let mount = parent.clone();
+            let root = ContextProvider::new(Inbox {
+                count,
+                muted,
+                title,
+            })
+            .child(crate::child(move || mount.clone(), ()).key("parent"));
+            let epoch = registry.begin_epoch();
+            let expanded =
+                registry.expand_in_host(&mut host, None, root.into(), epoch, Rect::default());
+            registry.sweep(epoch);
+            texts_in_order(&expanded)
+        };
+        assert_eq!(render(1, false, "a"), ["true:false"]);
+        assert_eq!(render(2, false, "b"), ["true:false"]);
+        assert_eq!(render(2, false, "b"), ["true:false"]);
+        assert_eq!(parent.badge.views.get(), 1);
+        assert_eq!(parent.badge.projections.get(), 2);
+
+        assert_eq!(render(2, true, "b"), ["true:true"]);
+        assert_eq!(render(0, true, "b"), ["false:true"]);
+        assert_eq!(parent.badge.views.get(), 3);
+        assert_eq!(parent.views.get(), 1);
+
+        for key in ["parent", "badge"] {
+            let (_, scope) = find_component_by_key(&registry, &Key::from(key)).unwrap();
+            registry.update_by_scope(scope, Box::new(())).unwrap();
+            let fresh = registry
+                .refresh_scope_in_place(scope, Rect::default())
+                .unwrap();
+            assert_eq!(texts_in_order(&fresh.expanded), ["false:true"]);
+        }
+        assert_eq!(parent.views.get(), 2);
+        assert_eq!(parent.badge.views.get(), 4);
+
+        let mount = parent.clone();
+        let root = ContextProvider::new(Inbox {
+            count: 1,
+            muted: false,
+            title: "c",
+        })
+        .child(crate::child(move || mount.clone(), ()).key("parent"));
+        let epoch = registry.begin_epoch();
+        let fresh = registry.expand_in_host(&mut host, None, root.into(), epoch, Rect::default());
+        registry.sweep(epoch);
+        assert_eq!(texts_in_order(&fresh), ["true:false"]);
+        assert_eq!(parent.views.get(), 2);
+    }
+
+    #[test]
+    fn context_selection_follows_nearest_provider_through_replacement_and_removal() {
+        let mut registry = new_registry();
+        let mut host = HostState::default();
+        let parent = BadgeParent::default();
+        let mount = || {
+            let instance = parent.clone();
+            crate::child(move || instance.clone(), ()).component_state_key("inbox")
+        };
+        let mut render = |root: Element| {
+            let epoch = registry.begin_epoch();
+            let expanded = registry.expand_in_host(&mut host, None, root, epoch, Rect::default());
+            registry.sweep(epoch);
+            texts_in_order(&expanded)
+        };
+        let inbox = |count| Inbox {
+            count,
+            muted: false,
+            title: "title",
+        };
+        assert_eq!(render(mount()), ["absent"]);
+        let shadowed = |count| {
+            ContextProvider::new(inbox(count))
+                .child(ContextProvider::new(inbox(0)).child(mount()))
+                .into()
+        };
+        assert_eq!(render(shadowed(1)), ["false:false"]);
+        assert_eq!(render(shadowed(0)), ["false:false"]);
+        assert_eq!(parent.badge.views.get(), 2);
+        assert_eq!(
+            render(
+                ContextProvider::new(inbox(1))
+                    .child(ContextProvider::new(1u32).child(mount()))
+                    .into()
+            ),
+            ["true:false"]
+        );
+        assert_eq!(render(mount()), ["absent"]);
+        assert_eq!(parent.views.get(), 1);
+        assert_eq!(parent.badge.views.get(), 4);
+
+        render(Text::new("gone").into());
+        assert_eq!(Rc::strong_count(&parent.badge.projections), 1);
     }
 
     #[test]

@@ -169,6 +169,13 @@ wrapped in a layout-transparent group that carries scope metadata for message an
 key routing. See [Components](components.md#nested-components) for author-facing
 usage.
 
+Each mounted component has a stable link to its enclosing context scope.
+Providers update their shared value and generation during expansion. Retained
+descendants and scoped refreshes follow these links to the nearest provider,
+even when an intermediate component skips its view. A memoized read tracks
+the generation. A [selector](components.md#selecting-part-of-a-context-value)
+can accept a newer generation when the selected result compares equal.
+
 ## Layout
 
 The layout engine lives in `src/layout/`.
