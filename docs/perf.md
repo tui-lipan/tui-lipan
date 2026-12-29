@@ -375,7 +375,23 @@ Custom formatters should include every setting that changes their output in
 The renderer paints visible spans directly into the frame. It reuses scratch
 space for table borders, line numbers and selection cuts across those rows.
 This reduces per-frame allocation even when a sibling widget causes a redraw.
-Changing the document can still require parsing and wrapping the whole text.
+Changing the document can still require wrapping the whole text.
+
+### Streaming Markdown into DocumentView
+
+Pass the complete updated source to `DocumentView::new(...).markdown()`.
+When the new text extends a live document with the same formatter and styles,
+measurement and display can reuse the parsed blocks before the last safe
+blank line. The line after that blank must be complete, since an indented
+continuation can still belong to a list. A blank inside a fence or nested
+block does not qualify.
+
+The formatter checks the old source against the new prefix and copies the
+completed blocks, sharing their text. It reparses the tail and decides the
+spacing at the join again. This lets a newly typed table separator turn a
+paragraph into a table. Edits to previous text, short documents, cache
+misses and streams without a safe boundary use a full parse. A single
+growing paragraph or code fence still needs work proportional to its length.
 
 ### Incremental FileTree updates
 

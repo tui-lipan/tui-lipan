@@ -385,7 +385,7 @@ pub struct DocumentView {
     /// `measure_cache`, but the formatted document (markdown parse result)
     /// doesn't depend on width.  Caching it here avoids re-parsing markdown
     /// on every measurement when only the width changed.
-    pub(crate) measure_format_cache: RefCell<Option<(u64, std::rc::Rc<format::FormattedDocument>)>>,
+    pub(crate) measure_format_cache: RefCell<Option<(u64, std::rc::Rc<format::SharedDocument>)>>,
 }
 
 impl Default for DocumentView {

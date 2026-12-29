@@ -237,16 +237,7 @@ impl ContentFormatter for MarkdownFormatter {
     }
 
     fn format(&self, input: FormatInput<'_>) -> FormattedDocument {
-        let styles = if self.styles == DocumentStyles::default() {
-            input.document_styles.unwrap_or(&self.styles)
-        } else {
-            &self.styles
-        };
-        let lines: Vec<_> = input.value.split('\n').enumerate().collect();
-
-        FormattedDocument {
-            blocks: parse_blocks(&lines, self, styles),
-        }
+        self.format_stream(input, None).0
     }
 
     fn cache_key(&self) -> u64 {
@@ -302,6 +293,44 @@ enum ParsedBlockKind {
     HorizontalRule,
 }
 
+/// Resume only after a blank between top-level blocks. The first line
+/// following the blank must already have a newline. Otherwise an append
+/// could still turn it into an indented continuation of the previous list.
+#[derive(Clone, Copy)]
+pub(super) struct Checkpoint {
+    byte: usize,
+    line: usize,
+    blocks: usize,
+    previous: ParsedBlockKind,
+    blank: usize,
+}
+
+impl MarkdownFormatter {
+    pub(super) fn format_stream(
+        &self,
+        input: FormatInput<'_>,
+        prefix: Option<(&FormattedDocument, Checkpoint)>,
+    ) -> (FormattedDocument, Option<Checkpoint>) {
+        let styles = if self.styles == DocumentStyles::default() {
+            input.document_styles.unwrap_or(&self.styles)
+        } else {
+            &self.styles
+        };
+        let (byte, line) = prefix.map_or((0, 0), |(_, point)| (point.byte, point.line));
+        let lines: Vec<_> = (line..).zip(input.value[byte..].split('\n')).collect();
+        let parsed = parse_blocks(&lines, self, styles);
+        let (blocks, mut next) = space_blocks(parsed, self.spacing, prefix, line + lines.len() - 1);
+        if let Some(point) = &mut next {
+            point.byte = byte
+                + lines[..point.line - line]
+                    .iter()
+                    .map(|(_, text)| text.len() + 1)
+                    .sum::<usize>();
+        }
+        (FormattedDocument { blocks }, next)
+    }
+}
+
 struct ParsedBlock {
     kind: ParsedBlockKind,
     block: FormattedBlock,
@@ -320,7 +349,7 @@ fn parse_blocks(
     lines: &[(usize, &str)],
     fmt: &MarkdownFormatter,
     styles: &DocumentStyles,
-) -> Vec<FormattedBlock> {
+) -> Vec<ParsedBlock> {
     let mut parsed: Vec<ParsedBlock> = Vec::new();
     let mut i = 0usize;
 
@@ -454,7 +483,7 @@ fn parse_blocks(
             parsed.push(ParsedBlock {
                 kind: ParsedBlockKind::BlockQuote,
                 block: FormattedBlock::BlockQuote(FormattedBlockQuote {
-                    blocks: parse_blocks(&stripped, fmt, styles),
+                    blocks: apply_block_spacing(parse_blocks(&stripped, fmt, styles), fmt.spacing),
                     depth,
                     source_line_start: start_line,
                 }),
@@ -526,7 +555,7 @@ fn parse_blocks(
         });
     }
 
-    apply_block_spacing(parsed, fmt.spacing)
+    parsed
 }
 
 fn consume_fenced_top_level_block(
@@ -572,20 +601,36 @@ fn fenced_block_kind(block: &FormattedBlock) -> ParsedBlockKind {
 }
 
 fn apply_block_spacing(parsed: Vec<ParsedBlock>, spacing: MarkdownSpacing) -> Vec<FormattedBlock> {
+    space_blocks(parsed, spacing, None, 0).0
+}
+
+fn space_blocks(
+    parsed: Vec<ParsedBlock>,
+    spacing: MarkdownSpacing,
+    prefix: Option<(&FormattedDocument, Checkpoint)>,
+    last_line: usize,
+) -> (Vec<FormattedBlock>, Option<Checkpoint>) {
     let has_content = parsed
         .iter()
         .any(|item| item.kind != ParsedBlockKind::Blank);
     if !has_content {
         if spacing.between_blocks == SourceSpacing::Never {
-            return Vec::new();
+            return (Vec::new(), None);
         }
-        return parsed.into_iter().take(1).map(|item| item.block).collect();
+        return (
+            parsed.into_iter().take(1).map(|item| item.block).collect(),
+            None,
+        );
     }
 
-    let mut out = Vec::with_capacity(parsed.len());
-    let mut prev_kind: Option<ParsedBlockKind> = None;
+    let mut checkpoint = prefix.map(|(_, point)| point);
+    let mut out = Vec::with_capacity(parsed.len() + checkpoint.map_or(0, |point| point.blocks));
+    if let Some((document, point)) = prefix {
+        out.extend_from_slice(&document.blocks[..point.blocks]);
+    }
+    let mut prev_kind = checkpoint.map(|point| point.previous);
     let mut prev_end_source_line: Option<usize> = None;
-    let mut pending_blank_line: Option<usize> = None;
+    let mut pending_blank_line = checkpoint.map(|point| point.blank);
 
     for item in parsed {
         if item.kind == ParsedBlockKind::Blank {
@@ -593,6 +638,20 @@ fn apply_block_spacing(parsed: Vec<ParsedBlock>, spacing: MarkdownSpacing) -> Ve
                 pending_blank_line = Some(item.source_line);
             }
             continue;
+        }
+
+        // Save the state *before* spacing this boundary. The first block
+        // in the tail may still become a table when a separator arrives.
+        if item.source_line < last_line
+            && let (Some(previous), Some(blank)) = (prev_kind, pending_blank_line)
+        {
+            checkpoint = Some(Checkpoint {
+                byte: 0,
+                line: item.source_line,
+                blocks: out.len(),
+                previous,
+                blank,
+            });
         }
 
         if let Some(prev) = prev_kind
@@ -608,7 +667,7 @@ fn apply_block_spacing(parsed: Vec<ParsedBlock>, spacing: MarkdownSpacing) -> Ve
         out.push(item.block);
     }
 
-    out
+    (out, checkpoint)
 }
 
 fn last_visual_source_line(block: &FormattedBlock) -> Option<usize> {

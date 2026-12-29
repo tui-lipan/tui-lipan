@@ -7,6 +7,8 @@
 
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
+#[cfg(feature = "markdown")]
+use std::hash::BuildHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::{Rc, Weak};
 
@@ -358,11 +360,39 @@ impl FormatCacheKey {
 pub(super) enum SharedFormatKey {
     Display(FormatCacheKey),
     Measure(u64),
+    #[cfg(feature = "markdown")]
+    MarkdownPrefix(FormatCacheKey),
+}
+
+/// Keep the source and checkpoint alive only as long as a consumer holds
+/// the formatted blocks. The shared cache itself owns only weak references.
+pub(crate) struct SharedDocument {
+    document: FormattedDocument,
+    #[cfg(feature = "markdown")]
+    resume: Option<Box<(Arc<str>, super::format_markdown::Checkpoint)>>,
+}
+
+impl SharedDocument {
+    fn new(document: FormattedDocument) -> Self {
+        Self {
+            document,
+            #[cfg(feature = "markdown")]
+            resume: None,
+        }
+    }
+}
+
+impl std::ops::Deref for SharedDocument {
+    type Target = FormattedDocument;
+
+    fn deref(&self) -> &Self::Target {
+        &self.document
+    }
 }
 
 type SharedFormats = crate::utils::gen_cache::GenerationalCache<
     SharedFormatKey,
-    Weak<FormattedDocument>,
+    Weak<SharedDocument>,
     rustc_hash::FxBuildHasher,
 >;
 
@@ -373,13 +403,58 @@ thread_local! {
 
 pub(super) fn shared_format(
     key: SharedFormatKey,
-    format: impl FnOnce() -> FormattedDocument,
-) -> Rc<FormattedDocument> {
+    formatter: &dyn ContentFormatter,
+    value: &Arc<str>,
+    content_type: Option<&str>,
+    styles: Option<&DocumentStyles>,
+) -> Rc<SharedDocument> {
     SHARED_FORMATS.with(|cache| {
         if let Some(doc) = cache.borrow().get(&key).and_then(Weak::upgrade) {
             return doc;
         }
-        let doc = Rc::new(format());
+        let input = FormatInput {
+            value,
+            content_type,
+            document_styles: styles,
+        };
+
+        #[cfg(feature = "markdown")]
+        if let SharedFormatKey::Display(mut prefix_key) = key
+            && formatter.type_id() == TypeId::of::<super::MarkdownFormatter>()
+            && let Some(markdown) = formatter
+                .as_any()
+                .downcast_ref::<super::MarkdownFormatter>()
+            && let Some(start) = value.as_bytes().get(..512)
+        {
+            // The first bytes only identify a candidate. Check the entire
+            // previous source before reusing its formatted prefix.
+            prefix_key.value_hash = rustc_hash::FxBuildHasher.hash_one(start);
+            let stream = SharedFormatKey::MarkdownPrefix(prefix_key);
+            let previous = cache.borrow().get(&stream).and_then(Weak::upgrade);
+            let prefix = previous.as_ref().and_then(|doc| {
+                let (old, point) = doc.resume.as_deref()?;
+                value
+                    .starts_with(old.as_ref())
+                    .then_some((&doc.document, *point))
+            });
+            let (document, next) = markdown.format_stream(input, prefix);
+            let doc = Rc::new(SharedDocument {
+                document,
+                resume: next.map(|point| Box::new((Arc::clone(value), point))),
+            });
+            if doc.resume.is_some() {
+                cache.borrow_mut().insert(stream, Rc::downgrade(&doc));
+            }
+            cache.borrow_mut().insert(key, Rc::downgrade(&doc));
+            return doc;
+        }
+
+        let document = if matches!(key, SharedFormatKey::Measure(_)) {
+            formatter.measure_format(input)
+        } else {
+            formatter.format(input)
+        };
+        let doc = Rc::new(SharedDocument::new(document));
         cache.borrow_mut().insert(key, Rc::downgrade(&doc));
         doc
     })
@@ -396,7 +471,7 @@ struct FormatCacheFastRefs {
 #[derive(Clone)]
 struct FormatCacheEntry {
     key: FormatCacheKey,
-    doc: Rc<FormattedDocument>,
+    doc: Rc<SharedDocument>,
     /// Pointer-identity fast-path refs, populated only for built-in formatters
     /// that cannot mutate through a shared `Rc`.
     fast: Option<FormatCacheFastRefs>,
@@ -424,7 +499,7 @@ impl FormatCache {
         value_hash_hint: Option<u64>,
         content_type: Option<&Arc<str>>,
         document_styles: &Rc<DocumentStyles>,
-    ) -> (FormatCacheKey, Rc<FormattedDocument>) {
+    ) -> (FormatCacheKey, Rc<SharedDocument>) {
         #[cfg(feature = "profiling-tracing")]
         let _span = trace_span!("document_view.format_cache_update").entered();
         let formatter_ref: &dyn ContentFormatter = formatter
@@ -488,17 +563,20 @@ impl FormatCache {
 
         #[cfg(feature = "profiling-tracing")]
         let _format_span = trace_span!("document_view.format").entered();
-        let input = FormatInput {
-            value: value.as_ref(),
-            content_type: content_type.map(|ct| ct.as_ref()),
-            document_styles: Some(document_styles.as_ref()),
-        };
         let doc = if shareable {
-            shared_format(SharedFormatKey::Display(new_key), || {
-                formatter_ref.format(input)
-            })
+            shared_format(
+                SharedFormatKey::Display(new_key),
+                formatter_ref,
+                value,
+                content_type.map(AsRef::as_ref),
+                Some(document_styles),
+            )
         } else {
-            Rc::new(formatter_ref.format(input))
+            Rc::new(SharedDocument::new(formatter_ref.format(FormatInput {
+                value,
+                content_type: content_type.map(AsRef::as_ref),
+                document_styles: Some(document_styles),
+            })))
         };
         #[cfg(feature = "profiling-tracing")]
         tracing::trace!(
