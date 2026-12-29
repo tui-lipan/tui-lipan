@@ -34,12 +34,20 @@ pub(crate) struct ElementReconcile<'a> {
 // the frozen children while a new live instance is shown elsewhere.
 fn movable_group(tree: &NodeTree, scope: crate::callback::ScopeId) -> Option<NodeId> {
     let id = *tree.movable_groups.get(&scope)?;
-    if !tree.is_valid(id) || tree.node(id).epoch == tree.epoch() || tree.node(id).inert {
+    if !tree.is_valid(id) || tree.node(id).epoch == tree.epoch() {
         return None;
     }
     let mut current = Some(id);
     while let Some(ancestor) = current {
         let node = tree.node(ancestor);
+        if node.inert {
+            return None;
+        }
+        // This live ancestor and its parents already participated in the
+        // new layout. An exit configured on them is still dormant.
+        if node.epoch == tree.epoch() {
+            break;
+        }
         if node.key.is_some()
             && crate::widgets::containers::exit_retention::has_exit_animation(tree, ancestor)
         {

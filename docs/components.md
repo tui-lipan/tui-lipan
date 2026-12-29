@@ -751,9 +751,10 @@ to distinguish siblings inside the component.
 
 A different state key or component type starts a new instance, even at the same
 position. Removing a component for a render unmounts it. Keep data needed after
-unmounting in an ancestor or an app store. If an old parent can retain the
-subtree for an exit animation, the new parent gets fresh widget nodes so the
-old copy can finish animating separately.
+unmounting in an ancestor or an app store. If the old parent is leaving with an exit
+animation, its frozen copy can finish separately while the new parent gets
+fresh widget nodes. A parent already present in the new layout can keep its
+live descendants even when it has an exit animation configured.
 
 ## Snapshot / Visual Testing
 

@@ -46,12 +46,20 @@ impl Component for Session {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Shell {
+    #[default]
+    Bare,
+    Animated,
+    ExitOnSplit,
+}
+
 struct Workspace;
 impl Component for Workspace {
-    type Properties = ();
+    type Properties = Shell;
     type State = bool;
     type Message = ();
-    fn create_state(&self, _: &()) -> bool {
+    fn create_state(&self, _: &Shell) -> bool {
         false
     }
     fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
@@ -60,13 +68,20 @@ impl Component for Workspace {
     }
     fn view(&self, ctx: &Context<Self>) -> Element {
         let session = child(|| Session, ()).component_state_key("session");
-        if ctx.state {
+        let layout = if ctx.state {
             Splitter::vertical()
                 .child(Button::new("terminal"))
                 .child(ZStack::new().child(session))
                 .into()
         } else {
             session
+        };
+        match ctx.props {
+            Shell::Bare => layout,
+            Shell::ExitOnSplit if ctx.state => VStack::new().child(layout).into(),
+            _ => VStack::new()
+                .child(Animated::new(layout).auto_exit(200).key("workspace"))
+                .into(),
         }
     }
 }
@@ -113,13 +128,14 @@ fn moving_session_keeps_the_native_input_selection() {
     let writes = Rc::new(RefCell::new(Vec::new()));
     let mut runner = AppRunner::new(
         App::new()
+            .motion(crate::MotionPreference::Full)
             .focus_policy(FocusPolicy::Auto)
             .clipboard_provider(RecordingClipboardProvider {
                 writes: writes.clone(),
             })
             .user_keymap_policy(crate::UserKeymapPolicy::Disabled),
         Workspace,
-        (),
+        Shell::Animated,
     );
     runner.start_off_screen(AREA);
     for key in [
@@ -160,5 +176,31 @@ fn edits_and_pending_commands_follow_the_session() {
             .capture_frame()
             .plain_text()
             .contains("zhello saved")
+    );
+}
+
+#[test]
+fn an_exiting_shell_keeps_its_frozen_input_separate_from_the_live_session() {
+    let mut runner = AppRunner::new(
+        App::new().motion(crate::MotionPreference::Full),
+        Workspace,
+        Shell::ExitOnSplit,
+    );
+    runner.start_off_screen(AREA);
+    let old = runner
+        .core
+        .tree
+        .focusables()
+        .into_iter()
+        .find(|&id| matches!(runner.core.tree.node(id).kind, NodeKind::Input(_)))
+        .expect("live composer");
+    runner.core.ctx.state = true;
+    runner.lay_out(AREA);
+    let tree = &runner.core.tree;
+    assert!(tree.is_valid(old) && tree.node(old).inert);
+    assert!(
+        tree.focusables()
+            .into_iter()
+            .any(|id| id != old && matches!(tree.node(id).kind, NodeKind::Input(_)))
     );
 }
