@@ -28,7 +28,13 @@ directory. Use a disposable account or project if it can change real data.
 lipan record --output repro.json
 lipan replay --scenario repro.json
 lipan verify --scenario repro.json --json
+lipan verify --scenario repro.json --accessibility
 ```
+
+Pass `--accessibility` to `lipan verify` or `lipan replay` to run the opt-in
+[accessibility audit](#accessibility-auditing) after each viewport's steps pass.
+Accessibility errors fail that viewport and attach `accessibility_issues` to
+the `--json` run entry.
 
 Replay and verify use the same headless runner on Unix. A recording alone
 checks that the actions execute. Add an `expect` step to check the outcome.
@@ -555,6 +561,35 @@ is disabled or neither output callback is set. Use focus and key events to
 edit, and configure `on_scroll` to expose scrolling. With `on_cursor_change`,
 a semantic click moves the cursor when the centre of the clipped bounds lands
 on a hex digit or an ASCII byte. Gutters and spaces between bytes are inactive.
+
+## Accessibility auditing
+
+Call `SemanticTree::audit_accessibility()` (or `audit_accessibility_with(&options)`)
+on any committed `SemanticTree` — including `TestBackend::semantics()`,
+`TestBackend::audit_accessibility()`, `AutomationSession::snapshot().semantics`,
+and `HostedApp::semantics()` — to run opt-in accessibility and semantic
+consistency checks.
+
+The returned `AccessibilityAuditReport` orders `AccessibilitySeverity::Error`
+findings before `Warning` findings in deterministic tree order. Each
+`AccessibilityFinding` carries:
+
+- `code` (`AccessibilityFindingCode`) and `severity` (`AccessibilitySeverity`);
+- `node` (`AccessibilityNodeRef`) with stable `SemanticNodeId`, optional
+  `AutomationId`, `SemanticRole`, `bounds`, and `clipped_bounds`;
+- `related` node references when multiple nodes participate (such as duplicate
+  automation IDs, competing focus targets, or an active modal);
+- a redaction-safe `message`.
+
+Reports omit node values, text lines, descriptions, numeric ranges, and
+accessible names so private application data never enters audit output. Use
+`SemanticTree::node(finding.node.id)` when inspecting a reported node in
+process.
+
+In the CLI, pass `--accessibility` to `lipan diagnose` or `lipan verify` to run
+the same rules over captured `tui-lipan.semantic/2` snapshots. See
+[Diagnostic rules](diagnostic-rules.md#accessibility-audit-rules) for the exact
+rule codes and exclusions.
 
 ## Selectors
 

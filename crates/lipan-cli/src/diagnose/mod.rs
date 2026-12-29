@@ -2,6 +2,8 @@
 //! a responsive width sweep, optionally after replaying a scenario, and reports
 //! semantic layout and UI issues.
 #[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) mod accessibility;
+#[cfg_attr(not(unix), allow(dead_code))]
 mod options;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod report;
@@ -29,10 +31,12 @@ Compiles once and starts a fresh isolated process for each viewport.
                             viewport (does not override --viewport or --sweep;
                             resize actions are rejected and screenshots skipped)
   --strict                  Fail on warnings in addition to errors
+  --accessibility           Also run opt-in accessibility and semantic consistency checks
   --json                    Print a single JSON report to stdout, including errors
 
   lipan diagnose --example todo
   lipan diagnose --example todo --viewport 60x24
+  lipan diagnose --example todo --accessibility
   lipan diagnose --example todo --sweep 40..120:10x24
   lipan diagnose --example todo --scenario crates/lipan-cli/scenarios/todo.yaml --sweep 40..120:10x24
   lipan diagnose --example todo --sweep 40..120:10x24 --strict --json
@@ -120,6 +124,7 @@ fn execute(args: &[OsString], json: bool, strict: bool) -> ExitCode {
         &viewports,
         steps,
         options.strict,
+        options.accessibility,
         options.json,
         &stopping,
     ) {

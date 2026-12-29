@@ -1,5 +1,6 @@
 //! Typed automation contracts and in-process sessions.
 
+mod audit;
 mod checkpoint;
 mod identity;
 #[cfg(all(unix, feature = "mcp"))]
@@ -10,6 +11,11 @@ mod operation;
 mod selector;
 mod semantic;
 mod session;
+
+pub use audit::{
+    AccessibilityAuditOptions, AccessibilityAuditReport, AccessibilityFinding,
+    AccessibilityFindingCode, AccessibilityNodeRef, AccessibilitySeverity,
+};
 
 pub use checkpoint::{
     Checkpoint, CheckpointArtifact, CheckpointBaseline, CheckpointFormat, CheckpointSink,

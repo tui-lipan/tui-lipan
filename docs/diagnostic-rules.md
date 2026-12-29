@@ -71,3 +71,36 @@ reports `duplicate_automation_id` for the whole application with null bounds and
 Findings never include values, descriptions or the content of text widgets. They
 omit the name of a sensitive or masked control. Other names are included, as in
 the snapshot itself, so a button named after user data shows that name.
+
+## Accessibility audit rules
+
+Pass `--accessibility` to `lipan diagnose` or `lipan verify` (or call
+`SemanticTree::audit_accessibility()` / `TestBackend::audit_accessibility()` in
+Rust) to run opt-in accessibility and semantic consistency checks.
+
+| Code | Severity | Reported when |
+| --- | --- | --- |
+| `duplicate_automation_id` | error | Multiple realized nodes share the same automation ID. |
+| `unnamed_interactive_control` | error | An enabled interactive control has no non-blank accessible name. |
+| `focused_disabled_node` | error | A disabled node reports keyboard focus. |
+| `focused_unfocusable_node` | error | A focused node does not advertise the `Focus` action. |
+| `multiple_focused_nodes` | error | Multiple independent nodes report keyboard focus simultaneously. |
+| `focus_outside_active_modal` | error | Keyboard focus sits behind an open modal dialog. |
+| `focused_out_of_view` | error | A focused node has no visible cells outside a scrollable viewport. |
+| `read_only_with_editable_action` | error | A read-only node advertises `SetValue`, `Toggle`, `Increment`, or `Decrement`. |
+| `actionable_state_mismatch` | error | `in_view`, `covered`, or `actionable` contradicts bounds, enabled state, or actions. |
+| `expand_collapse_mismatch` | error | `expanded` contradicts the advertised `Expand` / `Collapse` actions. |
+| `invalid_range` | error | A `SemanticRange` has non-finite values, `min > max`, `step <= 0`, or a value outside `[min, max]`. |
+| `unnamed_dialog` | warning | A visible dialog has no accessible name or heading descendant. |
+| `modal_without_focus` | warning | An open modal has focusable controls but none has focus. |
+| `invalid_control_without_description` | warning | A non-sensitive invalid control has neither a description nor a live error child. |
+| `interactive_generic_role` | warning | An enabled interactive leaf uses `SemanticRole::Generic` instead of a specific control role. |
+
+Accessibility findings omit node names, values, descriptions, text lines, and
+numeric ranges so private user data never enters audit reports. Composite
+internal children (such as a `ComboBox` query input), projected descendants of
+`Terminal` for `focused_unfocusable_node`, disabled controls for naming checks,
+scroll containers, and controls behind an open modal are skipped to avoid false
+positives. When combined with `lipan diagnose --accessibility`, rules already
+emitted by the layout/identity pass (`duplicate_automation_id`,
+`modal_without_focus`, and `focus_hidden`) are deduplicated.

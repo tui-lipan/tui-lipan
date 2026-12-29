@@ -248,6 +248,38 @@ Check a cell with `Selector::point(x, y)` against the corresponding captured
 frame. The [windowed table projection](automation.md#large-tables) is useful
 for asserting a bounded number of nodes while scrolling large tables.
 
+### Accessibility auditing
+
+`TestBackend` exposes the current [`SemanticTree`](automation.md#semantic-tree)
+via `semantics()` and runs an opt-in accessibility audit via
+`audit_accessibility()` or `audit_accessibility_with(&AccessibilityAuditOptions)`:
+
+```rust
+use tui_lipan::{AccessibilityAuditOptions, AccessibilityFindingCode, TestBackend};
+
+let mut backend = TestBackend::new(my_app);
+backend.render();
+
+let report = backend.audit_accessibility();
+assert!(report.is_clean(), "{report}");
+
+// Opt out of a single rule or keep only errors when needed:
+let strict = backend.audit_accessibility_with(
+    &AccessibilityAuditOptions::new()
+        .errors_only()
+        .ignore_code(AccessibilityFindingCode::UnnamedDialog),
+);
+assert!(!strict.has_errors(), "{strict}");
+```
+
+Each `AccessibilityFinding` identifies the node by its stable `SemanticNodeId`,
+optional `AutomationId`, `SemanticRole`, and bounds. Reports never include node
+values, text content, descriptions, numeric ranges, or accessible names. See
+[Accessibility auditing](automation.md#accessibility-auditing) and
+[Diagnostic rules](diagnostic-rules.md#accessibility-audit-rules) for the full
+rule list and CLI flags (`lipan diagnose --accessibility`,
+`lipan verify --accessibility`).
+
 ### Viewport resize
 
 ```rust

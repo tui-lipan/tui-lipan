@@ -1,7 +1,6 @@
 use super::*;
 use crate::core::event::{MouseButton, MouseKind};
 use crate::prelude::*;
-use crate::session::OperationHost;
 use crate::{
     HexAreaChangeEvent, HexAreaCursorEvent, HexAreaDeltaEvent, HexAreaEditKind, SemanticRole,
     TestBackend,

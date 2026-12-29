@@ -4,21 +4,28 @@
 fn crate_root_exports_common_widgets_and_helpers() {
     #[allow(unused_imports)]
     use tui_lipan::{
-        Accordion, Badge, Breadcrumb, Button, Checkbox, ClassDiagram, CodeBlockHeader,
-        CodeBlockPadding, Color, ColorGradient, DEFAULT_COLOR_ANIMATION_FRAME_RATE,
-        DEFAULT_FRAME_RATE, DocumentView, Easing, Edge, ErDiagram, FileTree, FlowDirection,
-        Flowchart, FlowchartEdge, FlowchartNodeId, Frame, GanttDiagram, Graph, GraphNode, HStack,
-        Heatmap, HexArea, Input, List, ListItem, Modal, NodeId, NodeShape, Popover, ProgressBar,
-        Radio, RadioEvent, ScrollView, SearchPalette, Select, SelectEvent, SelectionEnd,
-        SequenceDiagram, SequenceMessage, SequenceStep, Slider, Spinner, StateDiagram, StatusBar,
-        Tab, Table, TableCell, TableRow, Tabs, Text, TextArea, TextEditor, TextInput, Tooltip,
-        TooltipConfig, TooltipContent, Tree, TreeNode, TripleClickSelectionMode, VStack,
-        word_forward_start,
+        AccessibilityAuditOptions, AccessibilityAuditReport, AccessibilityFinding,
+        AccessibilityFindingCode, AccessibilityNodeRef, AccessibilitySeverity, Accordion, Badge,
+        Breadcrumb, Button, Checkbox, ClassDiagram, CodeBlockHeader, CodeBlockPadding, Color,
+        ColorGradient, DEFAULT_COLOR_ANIMATION_FRAME_RATE, DEFAULT_FRAME_RATE, DocumentView,
+        Easing, Edge, ErDiagram, FileTree, FlowDirection, Flowchart, FlowchartEdge,
+        FlowchartNodeId, Frame, GanttDiagram, Graph, GraphNode, HStack, Heatmap, HexArea, Input,
+        List, ListItem, Modal, NodeId, NodeShape, Popover, ProgressBar, Radio, RadioEvent,
+        ScrollView, SearchPalette, Select, SelectEvent, SelectionEnd, SequenceDiagram,
+        SequenceMessage, SequenceStep, Slider, Spinner, StateDiagram, StatusBar, Tab, Table,
+        TableCell, TableRow, Tabs, Text, TextArea, TextEditor, TextInput, Tooltip, TooltipConfig,
+        TooltipContent, Tree, TreeNode, TripleClickSelectionMode, VStack, word_forward_start,
     };
 
     let _ = (
         DEFAULT_FRAME_RATE,
         DEFAULT_COLOR_ANIMATION_FRAME_RATE,
+        AccessibilityAuditOptions::new(),
+        AccessibilityFindingCode::UnnamedInteractiveControl,
+        AccessibilitySeverity::Error,
+        std::any::type_name::<AccessibilityAuditReport>(),
+        std::any::type_name::<AccessibilityFinding>(),
+        std::any::type_name::<AccessibilityNodeRef>(),
         Easing::Linear,
         Edge::Top,
         std::any::type_name::<SelectionEnd>(),

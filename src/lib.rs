@@ -212,7 +212,9 @@ pub use crate::animation::{
     VisibilityAnimationContext, VisibilityAnimationPhase,
 };
 pub use crate::automation::{
-    AutomationError, AutomationId, AutomationIdError, AutomationOptions, AutomationScrollDirection,
+    AccessibilityAuditOptions, AccessibilityAuditReport, AccessibilityFinding,
+    AccessibilityFindingCode, AccessibilityNodeRef, AccessibilitySeverity, AutomationError,
+    AutomationId, AutomationIdError, AutomationOptions, AutomationScrollDirection,
     AutomationSession, AutomationSnapshot, AutomationStep, AutomationStepResult, Checkpoint,
     CheckpointArtifact, CheckpointBaseline, CheckpointFormat, CheckpointSink, ClockMode,
     FocusDirection as AutomationFocusDirection, IdleReport, Selector, SelectorMatch,
