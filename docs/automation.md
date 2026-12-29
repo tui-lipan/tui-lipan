@@ -817,6 +817,10 @@ JSON and leave the panel closed. `hello` reports them as `inspect` and `trace`.
   one that gets a click on a cell: `path`, `bounds`, the `visible` part, who it is
   `clipped_by`, its `overlay` and the `focus` path. `covered_by` names what a
   click in the middle of the widget reaches instead of it.
+  `layout` gives the requested size, slot and resolved limits. `owner` names
+  the component. When metrics have been recorded, `view_profile` reports its
+  recent calls, time spent in `view()` and latest memo miss. Inspecting a
+  widget does not start recording.
   For a widget with an app-authored automation ID, an optional `source`
   gives the workspace-relative `file`, one-based `line` and `column` of
   the assignment, plus the owning `component` when known.

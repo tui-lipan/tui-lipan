@@ -1097,6 +1097,7 @@ where
                     ScopeId(1),
                     Arc::from(short_type_name(self.root_component_name())),
                     start.elapsed(),
+                    None,
                 );
             }
 
@@ -1369,6 +1370,7 @@ where
                     ScopeId(1),
                     Arc::from(short_type_name(self.root_component_name())),
                     start.elapsed(),
+                    None,
                 );
             }
 

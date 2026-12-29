@@ -136,6 +136,8 @@ pub(crate) struct Node {
     pub(crate) pointer_shape: Option<crate::style::PointerShape>,
     /// What this node offers when dragged out of the app.
     pub(crate) host_drag: Option<crate::dnd::HostDragSource>,
+    #[cfg(feature = "devtools")]
+    pub(crate) layout_sample: Option<crate::devtools::inspect::LayoutSample>,
     /// Layout rectangle.
     pub rect: Rect,
     /// Parent node.
@@ -284,6 +286,8 @@ impl Node {
         Self {
             id,
             key: None,
+            #[cfg(feature = "devtools")]
+            layout_sample: None,
             automation_id: None,
             semantic_role: None,
             semantic_name: None,
@@ -311,6 +315,10 @@ impl Node {
     pub(crate) fn reset_for_reuse(&mut self, id: NodeId) {
         self.id = id;
         self.key = None;
+        #[cfg(feature = "devtools")]
+        {
+            self.layout_sample = None;
+        }
         self.automation_id = None;
         self.semantic_role = None;
         self.semantic_name = None;

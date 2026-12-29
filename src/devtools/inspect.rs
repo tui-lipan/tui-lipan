@@ -18,6 +18,30 @@ pub(crate) struct OverlayLayer {
     pub(crate) beneath: Option<String>,
 }
 
+/// Geometry known at reconciliation. No second measurement or access to content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LayoutSample {
+    pub slot: Rect,
+    pub requested: (crate::Length, crate::Length),
+    pub min: (u16, u16),
+    pub max: (Option<u16>, Option<u16>),
+}
+
+impl LayoutSample {
+    pub(crate) fn describe(&self) -> String {
+        let (w, h) = self.requested;
+        let mut line = format!("{w:?} × {h:?} · slot {}x{}", self.slot.w, self.slot.h);
+        if self.min != (0, 0) {
+            line.push_str(&format!(" · min {}x{}", self.min.0, self.min.1));
+        }
+        if self.max != (None, None) {
+            let cap = |n: Option<u16>| n.map_or_else(|| "∞".into(), |n| n.to_string());
+            line.push_str(&format!(" · max {}x{}", cap(self.max.0), cap(self.max.1)));
+        }
+        line
+    }
+}
+
 /// The widget that owns a cell, by the same hit test input goes through, or a parent of it.
 ///
 /// Names, keys and geometry only: a widget's value may be sensitive.
@@ -30,6 +54,9 @@ pub(crate) struct Inspection {
     pub(crate) automation_id: Option<String>,
     /// Where the app assigned `automation_id`.
     pub(crate) source: Option<Source>,
+    pub(crate) owner: crate::callback::ScopeId,
+    pub(crate) owner_name: String,
+    pub(crate) layout: Option<LayoutSample>,
     pub(crate) bounds: Rect,
     /// What is left of `bounds` once its ancestors and the screen clip it.
     pub(crate) visible: Rect,
@@ -133,8 +160,11 @@ impl Inspector {
             let trace = u16::try_from(trace).unwrap_or(u16::MAX);
             self.trace_rows.set(self.trace_rows.get().max(trace));
         }
-        // The buttons, the widget, its size, the focus, a blank line and the input.
-        let head = 4 + u16::from(self.cell.is_some()) + u16::from(self.found.is_some());
+        // Actions, widget path, size, layout, owning view, focus and input.
+        let head = 4
+            + u16::from(self.cell.is_some())
+            + u16::from(self.found.is_some())
+            + u16::from(self.found.as_ref().is_some_and(|f| f.layout.is_some()));
         head.saturating_add(self.trace_rows.get())
     }
 

@@ -187,7 +187,18 @@ mod on {
             let id = nodes[depth - 1];
             let node = self.core.tree.node(id);
             let (visible, clipped_by) = self.visible_part(id);
+            let owner = nodes[..depth]
+                .iter()
+                .rev()
+                .find_map(|&node| match &self.core.tree.node(node).kind {
+                    NodeKind::Group(group) => Some(group.scope),
+                    _ => None,
+                })
+                .unwrap_or(ScopeId(1));
             Inspection {
+                owner,
+                owner_name: self.component_label(owner),
+                layout: node.layout_sample,
                 path,
                 depth,
                 automation_id: node.automation_id.as_ref().map(|id| id.to_string()),
@@ -259,6 +270,7 @@ mod on {
             };
             Ok(crate::devtools::wire::inspection(
                 &found,
+                &self.devtools_state.borrow().view_profile(found.owner),
                 covered_by.as_deref(),
                 &self.focus_path(),
             ))
@@ -1129,6 +1141,10 @@ mod tests {
         assert_eq!(table.widget(), "Table \"users\"");
         assert_eq!(table.overlay, None);
         assert_eq!(table.bounds.h, 20);
+        assert_eq!(table.layout.unwrap().requested.1, Length::Px(20));
+        assert_eq!(table.owner_name, "Users");
+        let text = screen_text(&mut backend);
+        assert!(text.contains("Layout") && text.contains("Px(20)"), "{text}");
         assert!(table.visible.h < 20, "{table:?}");
         assert!(table.clipped_by.unwrap().starts_with("ScrollView"));
 
@@ -1380,6 +1396,9 @@ mod tests {
 
         let table = ask(&mut backend, "inspect #users", time);
         assert_eq!(table["widget"], "Table \"users\"");
+        assert_eq!(table["layout"]["height"], "Px(20)");
+        assert_eq!(table["owner"], "Users");
+        assert!(table["view_profile"].is_null());
         assert_eq!(table["covered_by"], "Modal \"confirm\"");
         let cell = ask(&mut backend, "inspect 30,11", time);
         assert_eq!(cell["overlay"]["beneath"], "Table \"users\"");

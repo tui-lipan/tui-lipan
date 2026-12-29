@@ -694,7 +694,20 @@ long as the tab is open, or until `Unpick`. The tab describes it:
   that ancestor follow. For a widget in an overlay, so does what is underneath:
   the overlay `blocks` it when it keeps the pointer from it, and `is over` it
   when it does not.
+- `Layout` shows the requested width and height, the slot passed into
+  reconciliation, and any resolved minimum or maximum bounds in cells.
+  Compare the slot to `Size` to see what the widget used.
 - `Focus` leads to whatever has focus.
+- `View` identifies the component containing the widget. With metrics enabled,
+  it shows how often that instance ran `view()` over the last 60 recorded
+  frames, its slowest call, and the latest memo miss in that window. Two
+  instances of the same type have separate counts. A frame records up to
+  512 calls. The panel marks the totals as sampled if it reaches the cap.
+
+The control command `inspect` includes the same geometry in `layout` and the
+component name in `owner`. Its `view_profile` includes total and peak times in
+microseconds. It is null until a frame has been recorded. Inspecting a cell
+through the control socket leaves timing collection off when the panel is closed.
 
 The pick is a cell, not a widget. Close the modal, scroll or resize, and the tab
 describes what is there now.
