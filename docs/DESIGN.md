@@ -449,8 +449,11 @@ while retaining the original surface clip and the framework's hit regions.
 The [optional local connection](hosting.md#native-application-panes) keeps a
 second presentation of the foreground app on its UI thread. The terminal
 paint remains authoritative for PTY output and presentation acknowledgments.
-A worker sends bounded snapshots and receives pointer, scrolling and input
-method events. The app maps visible widget state to clipped pixel primitives
+A worker sends bounded snapshots and receives pointer, scrolling, explicit file
+drop and input method events. A host that opts in can attach a read-only
+accessibility outline from the composed snapshot to the terminal node.
+The host supplies the namespace, translates bounds and limits focus to the
+active pane. Hidden panes revert to terminal semantics. The app maps visible widget state to clipped pixel primitives
 alongside the cells. The desktop can shape and measure the text, then map
 glyph positions back to the original cell targets. The desktop owns the
 surface identifiers, placement, clipping and damage for each connected pane.

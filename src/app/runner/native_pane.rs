@@ -50,6 +50,7 @@ struct Connection {
     stream: Arc<UnixStream>,
     /// None while reading the desktop's hello. Handoff must release even a stalled handshake.
     cell: Option<PixelSize>,
+    accessibility: bool,
     latest: Option<PaneFrame>,
     input: VecDeque<HostEvent>,
 }
@@ -148,10 +149,11 @@ impl NativePane {
 
     pub(super) fn publish<C: Component>(&mut self, runner: &AppRunner<C>) {
         let shared = &self.control.state;
-        let (connection, cell) = {
+        let (connection, cell, accessibility) = {
             let state = shared.lock().unwrap_or_else(|e| e.into_inner());
             let Some(Connection {
                 stream,
+                accessibility,
                 cell: Some(cell),
                 ..
             }) = &state.active
@@ -159,7 +161,7 @@ impl NativePane {
                 self.paint = None;
                 return;
             };
-            (Arc::clone(stream), *cell)
+            (Arc::clone(stream), *cell, *accessibility)
         };
         // A newly attached desktop gets a complete repaint even if the TTY is idle.
         if self
@@ -180,7 +182,10 @@ impl NativePane {
             return;
         }
         paint.scroll = scroll;
-        let capture = runner.capture_native_pane(&mut paint.screen, &mut paint.presentation);
+        let mut capture = runner.capture_native_pane(&mut paint.screen, &mut paint.presentation);
+        if accessibility && let Ok(Some(frame)) = &mut capture {
+            frame.include_semantics(&runner.core.table_projection(runner.focus.focused, true));
+        }
         let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(active) = &mut state.active
             && Arc::ptr_eq(&active.stream, &connection)
@@ -224,18 +229,18 @@ fn connect(path: &Path) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
-fn handshake(mut stream: &UnixStream) -> io::Result<PixelSize> {
+fn handshake(mut stream: &UnixStream) -> io::Result<(PixelSize, bool)> {
     let mut hello = [0; 12];
     stream.read_exact(&mut hello)?;
     let width = u32::from(u16::from_le_bytes([hello[8], hello[9]]));
     let height = u32::from(u16::from_le_bytes([hello[10], hello[11]]));
-    if &hello[..8] != b"LIPN\x02\0\0\0"
+    if &hello[..8] != b"LIPN\x02\0\0\0" && &hello[..8] != b"LIPN\x02\x01\0\0"
         || !(1..=PaneFrame::MAX_CELL).contains(&width)
         || !(1..=PaneFrame::MAX_CELL).contains(&height)
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(PixelSize { width, height })
+    Ok((PixelSize { width, height }, hello[5] == 1))
 }
 
 fn run(
@@ -268,16 +273,18 @@ fn run(
                 state.active = Some(Connection {
                     stream: Arc::clone(&stream),
                     cell: None,
+                    accessibility: false,
                     latest: None,
                     input: VecDeque::new(),
                 });
             }
-            let ready = if let Ok(cell) = handshake(&stream) {
+            let ready = if let Ok((cell, accessibility)) = handshake(&stream) {
                 let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(active) = &mut state.active else {
                     continue;
                 };
                 active.cell = Some(cell);
+                active.accessibility = accessibility;
                 true
             } else {
                 false
