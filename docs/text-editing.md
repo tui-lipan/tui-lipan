@@ -339,6 +339,36 @@ TextArea {
 }
 ```
 
+### Tracking decorations across edits
+
+When accepting an edit, call `TextEditEvent::map_range` once for each stored
+highlight. Pass a half-open range of UTF-8 byte offsets from the old text.
+The result uses byte offsets in the new text.
+
+```rust
+use tui_lipan::{TextAreaDecoration, TextEditEvent};
+
+fn update_styles(styles: &mut Vec<TextAreaDecoration>, edit: &TextEditEvent) {
+    styles.retain_mut(|style| {
+        let Some(range) = edit.map_range(style.range.clone()) else {
+            return false;
+        };
+        style.range = range;
+        true
+    });
+}
+```
+
+Typing at either edge leaves the new text outside the highlight. Typing
+or replacing text strictly inside extends the highlight across the change.
+If an edit removes one end, only the surviving text stays highlighted. An
+empty or fully replaced range maps to `None`.
+
+Multi-cursor edits arrive as a single replacement from the first edit
+through the last. A highlight entirely between those edits also falls
+inside that replacement and will be removed. Recompute syntax-dependent
+styles from the resulting text when necessary.
+
 ### LineIndex and text coordinates
 
 `LineIndex` converts canonical UTF-8 byte offsets into snapshot line/column
