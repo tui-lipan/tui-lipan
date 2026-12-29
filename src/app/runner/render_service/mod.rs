@@ -2738,6 +2738,24 @@ mod tests {
                 .is_none(),
             "changed content hash must force a full draw so shifted rows are not stale"
         );
+
+        // A jump by 65,537 lines must not reuse stale rows as a one-line scroll.
+        let mut long = current_frames;
+        long[0].content_height = 80_000;
+        long[0].scroll_offset = 65_537;
+        runner.last_scroll_frames = vec![crate::app::runner::ScrollFrameSnapshot {
+            scroll_offset: 0,
+            ..long[0].clone()
+        }];
+        assert!(
+            runner
+                .prepare_incremental_scroll_plan(
+                    DrawMode::LayoutOnly,
+                    crate::render::layout::Rect::new(0, 0, viewport.w, viewport.h),
+                    &long
+                )
+                .is_none()
+        );
     }
 
     struct BothAxesScrollView;

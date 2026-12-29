@@ -412,6 +412,7 @@ Source: `src/widgets/scroll_view/mod.rs` (`ScrollView`).
 
 | Field | Default initializer |
 |---|---|
+| `reconcile` | `reconcile::reconcile_scroll_view` |
 | `props` | `StackProps::default()` |
 | `offset` | `None` |
 | `horizontal_reveal_range` | `None` |
@@ -446,6 +447,8 @@ Source: `src/widgets/scroll_view/mod.rs` (`ScrollView`).
 | `h_scrollbar` | `false` |
 | `h_scrollbar_config` | `ScrollbarConfig::default()` |
 | `children` | `Vec::new()` |
+| `source` | `None` |
+| `window` | `None` |
 
 ## VStack/HStack shared StackProps
 

@@ -142,7 +142,7 @@ pub(crate) fn tick_smooth_scrolls(tree: &mut NodeTree, dt: Duration) -> (bool, b
                 if result.changed {
                     let next = node.smooth_scroll.current_offset(node.max_offset);
                     node.offset = next;
-                    node.scroll_offset = next.min(u16::MAX as usize) as u16;
+                    node.scroll_offset = next;
                     node.scroll_override = Some(next);
                     changed = true;
                     needs_layout = true;
@@ -160,19 +160,19 @@ pub(crate) fn tick_smooth_scrolls(tree: &mut NodeTree, dt: Duration) -> (bool, b
                     if result.changed {
                         let next = node.wheel_scroll.current_offset(node.max_offset);
                         node.offset = next;
-                        node.scroll_offset = next.min(u16::MAX as usize) as u16;
+                        node.scroll_offset = next;
                         node.scroll_override = Some(next);
                         node.scroll_handler_dirty = true;
                         let window = calc_scroll_view_window(
                             next,
-                            node.content_height as usize,
+                            node.content_height,
                             node.viewport_height as usize,
                             node.show_scroll_indicators,
                         );
                         scroll_view_wheel_event = Some((
                             next,
                             ScrollMetrics {
-                                len: node.content_height as usize,
+                                len: node.content_height,
                                 visible: window.visible_rows,
                                 max_offset: window.max_offset,
                             },

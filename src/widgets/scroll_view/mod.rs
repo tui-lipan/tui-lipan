@@ -1,12 +1,13 @@
 //! Scroll view widget.
 
 pub mod layout;
+mod lazy;
 pub mod node;
 pub mod reconcile;
 pub(crate) mod utils;
 
 pub(crate) use self::layout::measure_scroll_view;
-pub(crate) use self::reconcile::{ScrollViewReconcile, reconcile_scroll_view};
+pub(crate) use self::reconcile::ScrollViewReconcile;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind, Key};
@@ -26,6 +27,12 @@ pub use crate::widgets::scroll::{
 /// A scrollable vertical container.
 #[derive(Clone)]
 pub struct ScrollView {
+    // Bind at construction so the shared layout dispatcher does not link
+    // scroll measurement, anchoring and row recycling into every app.
+    pub(crate) reconcile: fn(
+        &mut crate::layout::reconcile::ReconcileCtx<'_>,
+        ScrollViewReconcile<'_>,
+    ) -> crate::core::node::NodeId,
     /// Layout properties.
     pub(crate) props: StackProps,
     /// Row index scrolled from top (0 = at top).
@@ -94,6 +101,8 @@ pub struct ScrollView {
     pub(crate) h_scrollbar: bool,
     /// Horizontal scrollbar configuration.
     pub(crate) h_scrollbar_config: ScrollbarConfig,
+    pub(crate) source: Option<std::rc::Rc<lazy::Source>>,
+    pub(crate) window: Option<std::rc::Rc<lazy::Window>>,
     /// Children.
     pub(crate) children: Vec<Element>,
 }
@@ -101,6 +110,7 @@ pub struct ScrollView {
 impl Default for ScrollView {
     fn default() -> Self {
         Self {
+            reconcile: reconcile::reconcile_scroll_view,
             props: StackProps::default(),
             offset: None,
             horizontal_reveal_range: None,
@@ -135,6 +145,8 @@ impl Default for ScrollView {
             h_scrollbar: false,
             h_scrollbar_config: ScrollbarConfig::default(),
             children: Vec::new(),
+            source: None,
+            window: None,
         }
     }
 }
@@ -145,8 +157,30 @@ impl ScrollView {
         Self::default()
     }
 
+    /// Replace the children with keyed rows built around the viewport.
+    ///
+    /// The key function must be cheap and unique. A jump to an unmounted key
+    /// can scan the keys without constructing their widgets. The row builder
+    /// receives an absolute index and may return nested components. Its root
+    /// gets the supplied key. Store persistent edits outside recycled rows.
+    ///
+    /// Unmeasured rows use [`Self::estimated_child_height`]. Prefer
+    /// [`Self::scroll_to_key`] to line offsets for variable-height content.
+    /// Calling [`Self::children`] or [`Self::child`] switches back to eager rows.
+    pub fn lazy_children(
+        mut self,
+        count: usize,
+        key: impl Fn(usize) -> Key + 'static,
+        build: impl Fn(usize) -> Element + 'static,
+    ) -> Self {
+        self.children.clear();
+        self.source = Some(lazy::Source::new(count, key, build));
+        self
+    }
+
     /// Add a child.
     pub fn child(mut self, child: impl Into<Element>) -> Self {
+        self.source = None;
         self.children.push(child.into());
         self
     }
@@ -154,6 +188,7 @@ impl ScrollView {
     /// Replace all children, discarding anything already added with
     /// [`child`](Self::child). Call `child` repeatedly to append instead.
     pub fn children(mut self, children: impl IntoIterator<Item = Element>) -> Self {
+        self.source = None;
         self.children = children.into_iter().collect();
         self
     }

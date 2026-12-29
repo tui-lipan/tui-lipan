@@ -12,6 +12,9 @@ the squashed commit subject. Make the title a valid Conventional Commit:
 Release notes are written from the Summary, and the PR description check fails without one on
 feat, fix, perf, and `!` titles. Put breaking changes under `### Breaking changes` in the Summary,
 with concrete migration steps. A `!` title requires that section.
+For a break, explain why an additive change falls short and name the planned
+migration batch or the reason this cannot wait. See Planning compatible releases
+in CONTRIBUTING.md.
 -->
 
 ## Summary

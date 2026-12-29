@@ -7,11 +7,14 @@ across terminals, web, embedded hosts and headless tests.
 ## Now
 
 - **API consistency.** Align builders, callbacks, validation and styling across
-  widgets. Keep [`ui!` and `rsx!`](docs/macros.md) equivalent to the builder API.
+  widgets. Ship compatible additions as patches and
+  [batch migrations](CONTRIBUTING.md#planning-compatible-releases). Keep [`ui!` and `rsx!`](docs/macros.md) equivalent to the builder API.
 - **Reliable interaction.** Preserve focus, selection and edits as data changes.
   Keep the active item consistent across keyboard, pointer and screen reader use.
 - **Performance.** Keep allocations, redraws and input latency within the
-  [regression limits](docs/perf.md#regression-gate) as workloads grow.
+  [regression limits](docs/perf.md#regression-gate) as workloads grow. Exercise
+  [long transcripts](docs/widgets/layout.md#building-rows-on-demand) with
+  search, keyboard navigation and streaming highlighted code.
 
 ## Next
 

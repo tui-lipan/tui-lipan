@@ -168,6 +168,20 @@ Cargo features. The fragment itself is excluded. Prefer complete snippets
 whenever the example can stand alone. Use a `text` fence for event diagrams
 or field listings.
 
+## Planning compatible releases
+
+Keep `main` ready for a patch release. Prefer a new builder or an opt-in
+behavior when existing calls can keep working. If an incompatible change is
+necessary, explain the user problem, why an additive API falls short and how
+an application migrates. Keep those changes on branches until maintainers
+can review and ship them together in the next minor series. Leave unrelated
+fixes free to ship as patches in the meantime.
+
+Before merging that batch, try the migration against a consuming app and
+record which call sites or behaviors changed. Review the combined migration
+steps and coordinate releases of crates that expose framework types. If a
+correctness fix needs an immediate break, document why it cannot wait.
+
 ## Release notes
 
 [GitHub Releases](https://github.com/tui-lipan/tui-lipan/releases) is the
@@ -248,8 +262,7 @@ then add this repository's `release.yml` workflow and `release` environment as
 its trusted publisher on crates.io. `--check-published` fails until the name exists.
 
 Release additions and fixes as a patch (`0.62.0` → `0.62.1`). Start a new series
-(`0.63.0`) only for a breaking change, and collect several breaking changes in one
-series where possible. Cargo treats each `0.x` series as incompatible, so
+(`0.63.0`) only for a [planned breaking change](#planning-compatible-releases). Cargo treats each `0.x` series as incompatible, so
 tui-lipan-desktop and every other crate that exposes tui-lipan types must release
 again for each one. `bump_version.py` enforces this. It looks for breaking PRs since the
 last release and compares the public API with

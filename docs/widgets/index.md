@@ -45,7 +45,7 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `Frame` | Container with borders, joined or detached headings, header/footer labels and tabs |
 | `Grid` | Explicit tracks or auto-fit columns by minimum cell width |
 | `Flow` | Wrapping rows with optional row limit and hidden count |
-| `ScrollView` | Scrollable container with optional retained offscreen children for forms |
+| `ScrollView` | Scrollable container with [on-demand rows](layout.md#building-rows-on-demand) or retained offscreen controls for forms |
 | `Scrollbar` | Detached track for ScrollView, List, Table, TextArea or DocumentView |
 | `PanView` | Single-child 2D panning viewport with rectangle reveal |
 | `Center` | Centers a single child |

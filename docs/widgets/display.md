@@ -466,6 +466,14 @@ let preview = DocumentView::new("```rust\nfn main() {}\n```")
     .code_syntax_strategy(LipanSyntax::default());
 ```
 
+For streaming Markdown, keep appending to the same source string and pass
+the updated value to `DocumentView`. With Syntect, code fences from 4 KiB
+through 2 MiB can reuse highlighting up to the last complete line. The final
+line is parsed again because the next chunk can finish a token. Changing
+the language, theme or earlier text can require a full parse. Each UI thread
+keeps up to 16 recent fences within a combined 2 MiB source budget. Wrapping
+and visual layout still run when the document changes.
+
 For broad grammar coverage, enable `syntax-extra` in addition to
 `syntax-syntect`. It supplies the bat-curated syntax set, including TOML,
 TypeScript/TSX, Dockerfile, Vue, Zig, and Terraform.

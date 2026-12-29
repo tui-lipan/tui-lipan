@@ -1,7 +1,7 @@
 //! Stack layout types.
 
 use crate::layout::axis::Axis;
-use crate::style::{Length, Rect, ShrinkPriority};
+use crate::style::{Length, ShrinkPriority};
 use crate::widgets::containers::FocusAccordion;
 
 #[derive(Clone, Debug)]
@@ -53,9 +53,19 @@ pub(crate) struct StackMainLayout {
     pub join_count: u16,
 }
 
+/// Child location in a scrolling document. Keep the vertical coordinate in
+/// logical rows until the viewport offset has been subtracted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScrollRect {
+    pub x: i16,
+    pub y: usize,
+    pub w: u16,
+    pub h: u16,
+}
+
 pub(crate) struct ScrollContentLayout {
-    pub rects: Vec<Rect>,
-    pub content_height: u16,
+    pub rects: Vec<ScrollRect>,
+    pub content_height: usize,
     pub content_width: u16,
 }
 

@@ -353,8 +353,14 @@ The fastest row to measure is the row the app never builds:
   implementations so formatting, measurement, and cache identity stay under one
   contract.
 
-Do not add app-side list virtualization until measurement shows that
-`ScrollView`'s virtual measurement is insufficient.
+`ScrollView` keeps logical line offsets as `usize`, including for ordinary
+children beyond line 32,767. The default virtual layout limits measurement and
+mounting. If constructing a whole transcript is still expensive, use
+[`lazy_children`](widgets/layout.md#building-rows-on-demand) to build the rows
+around the viewport. This keeps search hits, scroll targets and viewport events
+in the same index space as the data. Use a shared handle to the data so a view
+can set up both closures without copying the transcript. For precise location
+tracking see [viewport events](events.md#scrollviewportevent).
 
 ### Reusing an unchanged DocumentView
 

@@ -7,7 +7,7 @@ use crate::core::element::{Element, ElementKind, IntoElement, Key};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::layout::LayoutEngine;
 use crate::layout::measure::min_size_constrained;
-use crate::layout::stack::layout_scroll_content;
+use crate::layout::stack::{ScrollRect, layout_scroll_content};
 use crate::style::{Color, Length, Rect, ScrollbarConfig, ScrollbarVariant, Theme};
 use crate::widgets::ScrollEvent;
 use crate::widgets::VirtualChildEntry;
@@ -1469,7 +1469,7 @@ fn unchanged_element_offset_does_not_keep_scroll_override_stuck_after_resize() {
         panic!("expected scroll view");
     };
     scroll.offset = scroll.offset.saturating_add(5).min(scroll.max_offset);
-    scroll.scroll_offset = scroll.offset as u16;
+    scroll.scroll_offset = scroll.offset;
     scroll.scroll_override = Some(scroll.offset);
     scroll.scroll_handler_dirty = true;
 
@@ -1559,7 +1559,7 @@ fn wheel_updates_keep_working_after_resize_with_stale_element_offset() {
             scroll.offset.saturating_sub(1)
         };
         scroll.offset = next;
-        scroll.scroll_offset = next as u16;
+        scroll.scroll_offset = next;
         scroll.scroll_override = Some(next);
         scroll.scroll_handler_dirty = true;
         next
@@ -1628,7 +1628,7 @@ fn changed_element_offset_after_resize_takes_control() {
         panic!("expected scroll view");
     };
     scroll.offset = scroll.offset.saturating_add(5).min(scroll.max_offset);
-    scroll.scroll_offset = scroll.offset as u16;
+    scroll.scroll_offset = scroll.offset;
     scroll.scroll_override = Some(scroll.offset);
     scroll.scroll_handler_dirty = true;
 
@@ -1718,7 +1718,7 @@ fn resize_keeps_anchor_when_controlled_offset_catches_up_after_local_scroll() {
         };
         let next = scroll.offset.saturating_add(5).min(scroll.max_offset);
         scroll.offset = next;
-        scroll.scroll_offset = next as u16;
+        scroll.scroll_offset = next;
         scroll.scroll_override = Some(next);
         scroll.scroll_handler_dirty = true;
         next
@@ -2406,7 +2406,7 @@ fn flow_scroll_rows_use_exact_layout_cache() {
         },
     );
 
-    let sentinel_rects = vec![Rect {
+    let sentinel_rects = vec![ScrollRect {
         x: 2,
         y: 3,
         w: 5,
@@ -2498,7 +2498,7 @@ fn split_wrap_scroll_layout_uses_exact_cache_for_same_width_and_content() {
     )
     .expect("split diff should be layout-hashable after width hints are populated");
 
-    let sentinel_rects = vec![Rect {
+    let sentinel_rects = vec![ScrollRect {
         x: 3,
         y: 5,
         w: 7,
@@ -2563,18 +2563,18 @@ fn post_reconcile_height_sync_ignores_partially_visible_child_rects() {
     let full_content_height = 20;
     assert!(visible_rect.h < full_content_height);
 
-    let content_layout = crate::layout::stack::make_scroll_content_layout(
-        vec![Rect {
+    let mut content_layout = crate::layout::stack::make_scroll_content_layout(
+        vec![ScrollRect {
             x: 0,
             y: 0,
             w: bounds.w,
             h: full_content_height,
         }],
-        full_content_height,
+        usize::from(full_content_height),
     );
-    let synced = recompute_scroll_content_height_with_reconciled_roots(
+    recompute_scroll_content_height_with_reconciled_roots(
         &[child],
-        &content_layout,
+        &mut content_layout,
         &[0],
         &[visible_rect],
         &[child_id],
@@ -2583,7 +2583,8 @@ fn post_reconcile_height_sync_ignores_partially_visible_child_rects() {
     );
 
     assert_eq!(
-        synced.content_height, full_content_height,
+        content_layout.content_height,
+        usize::from(full_content_height),
         "clipped visible child height must not replace full scroll content height",
     );
 }
@@ -3144,13 +3145,9 @@ fn missing_keyed_center_anchor_falls_back_to_old_offset() {
         row(5, 5),
     ];
     let old_layout = layout_scroll_content(&props, &old_children, viewport_w, viewport_h, false);
-    let old_max_offset = calc_scroll_view_window(
-        0,
-        old_layout.content_height as usize,
-        viewport_h as usize,
-        false,
-    )
-    .max_offset;
+    let old_max_offset =
+        calc_scroll_view_window(0, old_layout.content_height, viewport_h as usize, false)
+            .max_offset;
     let anchor = compute_layout_scroll_anchor(
         &old_children,
         &old_layout.rects,
@@ -3164,13 +3161,8 @@ fn missing_keyed_center_anchor_falls_back_to_old_offset() {
     let new_children = vec![row(0, 5), row(1, 5), row(3, 5), row(4, 5), row(5, 5)];
     let new_layout = layout_scroll_content(&props, &new_children, viewport_w, viewport_h, false);
     let expected = old_offset.min(
-        calc_scroll_view_window(
-            0,
-            new_layout.content_height as usize,
-            viewport_h as usize,
-            false,
-        )
-        .max_offset,
+        calc_scroll_view_window(0, new_layout.content_height, viewport_h as usize, false)
+            .max_offset,
     );
 
     assert_eq!(
@@ -3203,8 +3195,7 @@ fn layout_scroll_anchor_top_edge_round_trips_with_indicators() {
     let viewport_h = 10u16;
     let layout = layout_scroll_content(&props, &children, viewport_w, viewport_h, false);
     let max_offset =
-        calc_scroll_view_window(0, layout.content_height as usize, viewport_h as usize, true)
-            .max_offset;
+        calc_scroll_view_window(0, layout.content_height, viewport_h as usize, true).max_offset;
 
     for offset in (6usize..=36usize).step_by(3) {
         assert!(
@@ -4470,7 +4461,8 @@ fn scroll_content_height_matches_reconciled_markdown_document_row() {
     };
     let reconciled_h = tree.node(child_id).rect.h;
     assert_eq!(
-        sv.content_height, reconciled_h,
+        sv.content_height,
+        usize::from(reconciled_h),
         "scroll extent must match reconciled message row height for correct scrollbar mapping"
     );
 }
@@ -4524,7 +4516,7 @@ fn synced_height_updates_bottom_tracking_with_final_offset_range() {
         panic!("expected ScrollView");
     };
     let event = (*seen.borrow()).expect("expected on_scroll event");
-    assert_eq!(event.metrics.len, sv.content_height as usize);
+    assert_eq!(event.metrics.len, sv.content_height);
     assert_eq!(event.metrics.max_offset, sv.max_offset);
     assert_eq!(event.offset, sv.offset);
     assert_eq!(
@@ -4602,10 +4594,7 @@ fn expanding_visible_row_reflows_siblings_in_same_frame() {
     };
     assert_eq!(
         sv.content_height,
-        expanding_rect
-            .h
-            .saturating_add(1)
-            .saturating_add(tail_rect.h),
+        usize::from(expanding_rect.h) + 1 + usize::from(tail_rect.h),
         "content height must match the final visible row stack after expansion",
     );
 }
@@ -6128,4 +6117,58 @@ fn height_cache_recovers_intended_width_and_honors_stretch_on_resize() {
     .expect("Tier-2 stretch height cache hit at width 80");
     assert_eq!(grown.rects[0].w, 80);
     assert_eq!(grown.rects[1].w, 50);
+}
+
+#[test]
+fn long_content_reaches_the_last_row_and_preserves_keyed_offsets() {
+    // Tall children exercise both 16-bit boundaries without building thousands of nodes.
+    for virtualize in [true, false] {
+        let (events, cb) = viewport_events_callback();
+        let mut tree = NodeTree::new();
+        let mut bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 5,
+        };
+        let view = || {
+            ScrollView::new()
+                .virtualize(virtualize)
+                .on_viewport_change(cb.clone())
+                .children(keyed_rows(80, 1000))
+                .child(Text::new("last").key("last"))
+        };
+        let bottom = view().scroll_to_bottom().into();
+        LayoutEngine::reconcile_with_focus(&mut tree, &bottom, bounds, None);
+        assert_eq!(root_scroll_offset(&tree), 79_996);
+        assert_eq!(tree.node(find_by_key(&tree, "last").unwrap()).rect.y, 4);
+        {
+            let events = events.borrow();
+            let event = events.last().unwrap();
+            assert_eq!(event.metrics.len, 80_001);
+            assert_eq!(event.first_visible_index, Some(79));
+            assert_eq!(event.last_visible_index, Some(80));
+            assert_eq!(event.visible[0].clipped_above, 996);
+            assert_eq!(event.visible[1].viewport_rect.y, 4);
+        }
+        bounds.w += 1;
+        bounds.h += 1;
+        LayoutEngine::reconcile_with_focus(&mut tree, &bottom, bounds, None);
+        assert_eq!(root_scroll_offset(&tree), 79_995);
+        assert_eq!(tree.node(find_by_key(&tree, "last").unwrap()).rect.y, 5);
+        let target = view().scroll_to_key_offset("r68", 10).into();
+        LayoutEngine::reconcile_with_focus(&mut tree, &target, bounds, None);
+        assert_eq!(root_scroll_offset(&tree), 68_010);
+        assert_eq!(tree.node(find_by_key(&tree, "r68").unwrap()).rect.y, -10);
+        let events = events.borrow();
+        let event = events.last().unwrap();
+        assert_eq!(event.first_visible_index, Some(68));
+        assert_eq!(event.exited.len(), 2);
+        assert!(
+            event
+                .exited
+                .iter()
+                .all(|child| child.direction == ScrollChildExitDirection::Below)
+        );
+    }
 }

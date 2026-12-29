@@ -31,6 +31,14 @@ impl KineticScrollState {
         self.position.round().clamp(0.0, max_offset as f32) as usize
     }
 
+    /// Keep velocity and fractional progress when a lazy window replaces
+    /// estimated lines with measured ones.
+    pub(crate) fn rebase(&mut self, offset: usize) {
+        if self.is_animating() {
+            self.position = offset as f32 + (self.position - self.position.round());
+        }
+    }
+
     pub(crate) fn cancel_at(&mut self, offset: usize) {
         self.position = offset as f32;
         self.velocity = 0.0;

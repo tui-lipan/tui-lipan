@@ -142,6 +142,105 @@ impl<'a> Parser<'a> {
     }
 }
 
+// Markdown measurement and display can use different strategy instances.
+// Hold weak identities for the Rc addresses in cache_key() so the allocator
+// cannot reuse them while a checkpoint is live, even for custom syntax sets.
+struct Stream {
+    strategy: u64,
+    language: Option<Arc<str>>,
+    _syntax_set: std::rc::Weak<SyntaxSet>,
+    _theme_set: std::rc::Weak<ThemeSet>,
+    _custom: Vec<std::rc::Weak<SyntectTheme>>,
+    source: Arc<str>,
+    lines: TextAreaColorLines,
+    // State before the final (possibly empty) line. A new chunk can finish
+    // a token, change a line-ending match or turn a trailing CR into CRLF.
+    complete: usize,
+    state: State,
+}
+
+thread_local! {
+    static STREAMS: RefCell<Vec<Stream>> = const { RefCell::new(Vec::new()) };
+}
+
+impl SyntectStrategy {
+    pub(crate) fn highlight_fence(
+        &self,
+        value: &Arc<str>,
+        language: Option<&str>,
+    ) -> TextAreaColorLines {
+        let input = TextAreaColorInput {
+            value,
+            language,
+            theme: None,
+        };
+        // Short snippets share the ordinary exact-match cache. For long
+        // fences replace the previous revision instead of retaining every
+        // prefix. Bound the total source size and number of live parsers.
+        const MAX_BYTES: usize = 2 << 20;
+        if !(4096..=MAX_BYTES).contains(&value.len()) {
+            return self.highlight(input);
+        }
+        let strategy = self.cache_key();
+        let prior = STREAMS.with(|streams| {
+            let mut streams = streams.borrow_mut();
+            let index = streams.iter().rposition(|old| {
+                strategy == old.strategy
+                    && language == old.language.as_deref()
+                    && value.starts_with(old.source.as_ref())
+            })?;
+            Some(streams.remove(index))
+        });
+        if let Some(old) = &prior
+            && old.source.len() == value.len()
+        {
+            let lines = old.lines.clone();
+            STREAMS.with(|streams| streams.borrow_mut().extend(prior));
+            return lines;
+        }
+
+        let Some(theme) = self.resolve_theme(input) else {
+            return plain_lines(value);
+        };
+        let mut parser = Parser::new(self, self.resolve_syntax(input), &theme);
+        let mut stream = prior.unwrap_or_else(|| Stream {
+            strategy,
+            language: language.map(Arc::from),
+            _syntax_set: Rc::downgrade(&self.syntax_set),
+            _theme_set: Rc::downgrade(&self.theme_set),
+            _custom: self.custom_themes.values().map(Rc::downgrade).collect(),
+            source: value.clone(),
+            lines: Vec::new(),
+            complete: 0,
+            state: parser.state.clone(),
+        });
+        stream.lines.pop();
+        parser.state = stream.state;
+        let suffix = &value[stream.complete..];
+        let end = suffix.rfind('\n').map_or(0, |i| i + 1);
+        let (finished, last) = suffix.split_at(end);
+        stream
+            .lines
+            .extend(LinesWithEndings::from(finished).map(|row| parser.line(row)));
+        stream.complete += end;
+        stream.state = parser.state.clone();
+        stream.lines.push(parser.line(last));
+
+        stream.source = value.clone();
+        let result = stream.lines.clone();
+        STREAMS.with(|streams| {
+            let mut streams = streams.borrow_mut();
+            streams.push(stream);
+            while streams.len() > 16
+                || streams.iter().map(|s| s.source.len()).sum::<usize>() > MAX_BYTES
+            {
+                streams.remove(0);
+            }
+        });
+        result
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(in crate::widgets::text_area) struct EditorCache {
     source: Arc<str>,
@@ -348,6 +447,47 @@ impl SyntectStrategy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_code_reuses_complete_rows_and_matches_a_fresh_parser() {
+        let strategy = SyntectStrategy::default();
+        let rust = Some("rs");
+        let mut source = "fn café() { let x = 1; }\r\n".repeat(165);
+        source.push_str("/* still open\ninside");
+        let mut first = None;
+        for chunk in [
+            "",
+            " */ let raw = r#",
+            "\"λ\r",
+            "\nend\"#;\n",
+            "let x = 2;",
+            "",
+        ] {
+            source.push_str(chunk);
+            let actual = strategy.highlight_fence(&Arc::from(source.as_str()), rust);
+            let initial = first.get_or_insert_with(|| actual[0][0].content.clone());
+            assert!(Arc::ptr_eq(initial, &actual[0][0].content));
+            let expected = strategy.highlight(TextAreaColorInput {
+                value: &source,
+                language: rust,
+                theme: None,
+            });
+            assert_eq!(actual, expected);
+        }
+
+        let code = Arc::from(source.as_str());
+        let themed = strategy
+            .clone()
+            .default_theme("Dracula")
+            .highlight_fence(&code, rust);
+        let plain = strategy.highlight_fence(&code, None);
+        let original = strategy.highlight_fence(&code, rust);
+        assert_ne!(themed[0], original[0]);
+        assert_ne!(plain[0], original[0]);
+        source.replace_range(..2, "//");
+        let changed = strategy.highlight_fence(&Arc::from(source), rust);
+        assert_ne!(changed[0], original[0]);
+    }
 
     #[test]
     fn shifted_lines_follow_multiline_and_fenced_state_until_it_converges() {

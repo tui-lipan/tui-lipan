@@ -1907,7 +1907,7 @@ mod tests {
             })
             .expect("app metrics ScrollView");
         assert!(scroll.scrollbar);
-        assert!(scroll.content_height > scroll.viewport_height);
+        assert!(scroll.content_height > usize::from(scroll.viewport_height));
         assert!(scroll.max_offset > 0);
 
         // The pane is not focusable, so the wheel is the only way to reach the

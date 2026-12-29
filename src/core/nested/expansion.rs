@@ -7,6 +7,7 @@ use super::*;
 /// visibility can replace its child even when no component is mounted.
 pub(super) fn needs_expansion(element: &Element) -> bool {
     match &element.kind {
+        ElementKind::ScrollView(sv) if sv.source.is_some() => true,
         ElementKind::Component(_)
         | ElementKind::ThemeProvider(_)
         | ElementKind::ContextProvider(_)
@@ -192,6 +193,25 @@ impl ComponentRegistry {
         let ElementKind::ScrollView(mut sv) = kind else {
             unreachable!("expansion dispatch selects the matching kind")
         };
+        if let Some(source) = sv.source.take() {
+            // Materialize before nested expansion so a row may own components,
+            // context providers and memos just like an ordinary child.
+            path.push(PathSegment {
+                tag: ContainerTag::ScrollView,
+                id: segment_id(&key, index_in_parent),
+            });
+            let template = metadata.rebuild(
+                key.clone(),
+                pointer_focus,
+                ElementKind::ScrollView(sv),
+                layout,
+            );
+            let mut rows = (source.expand)(source, template);
+            rows.key = key;
+            let expanded = self.expand_single(host, parent, path, rows, epoch, viewport);
+            path.pop();
+            return expanded;
+        }
         self.expand_vec_container(
             host,
             path,

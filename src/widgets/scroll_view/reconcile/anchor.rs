@@ -1,7 +1,7 @@
 use crate::core::element::{Element, Key};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::layout::axis::align_x;
-use crate::layout::stack::ScrollContentLayout;
+use crate::layout::stack::{ScrollContentLayout, ScrollRect};
 use crate::style::Rect;
 use crate::widgets::internal::{RememberedScrollAnchor, ScrollViewNode};
 use crate::widgets::{ScrollViewLayoutCache, VirtualHeightCache};
@@ -12,12 +12,8 @@ use crate::widgets::scroll_view::utils::calc_scroll_view_window;
 struct AnchorCandidate {
     key: Option<Key>,
     index: usize,
-    y: i32,
+    y: usize,
     h: u16,
-}
-
-fn usize_to_i32_saturating(value: usize) -> i32 {
-    value.min(i32::MAX as usize) as i32
 }
 
 fn pinned_anchor(offset: usize, pinned_top: bool, pinned_bottom: bool) -> RememberedScrollAnchor {
@@ -35,13 +31,13 @@ fn pinned_anchor(offset: usize, pinned_top: bool, pinned_bottom: bool) -> Rememb
     }
 }
 
-fn anchor_fraction(anchor_line: i32, child_y: i32, child_h: u16) -> (u32, u32) {
+fn anchor_fraction(anchor_line: usize, child_y: usize, child_h: u16) -> (u32, u32) {
     if child_h == 0 {
         return (0, 1);
     }
 
     let raw_offset = anchor_line.saturating_sub(child_y);
-    let child_span = i32::from(child_h.saturating_sub(1));
+    let child_span = usize::from(child_h.saturating_sub(1));
     let clamped_offset = raw_offset.clamp(0, child_span) as u32;
     let numerator = clamped_offset.saturating_mul(2).saturating_add(1);
     let denominator = u32::from(child_h).saturating_mul(2).max(1);
@@ -62,19 +58,18 @@ where
         return Some(pinned_anchor(offset, pinned_top, pinned_bottom));
     }
 
-    let offset_i32 = usize_to_i32_saturating(offset);
-    let center_line = offset_i32.saturating_add(i32::from(viewport_height / 2));
+    let center_line = offset.saturating_add(usize::from(viewport_height / 2));
     let mut top: Option<AnchorCandidate> = None;
     let mut center_containing: Option<AnchorCandidate> = None;
-    let mut nearest_center: Option<(AnchorCandidate, i64)> = None;
+    let mut nearest_center: Option<(AnchorCandidate, usize)> = None;
 
     for candidate in candidates {
         if candidate.h == 0 {
             continue;
         }
 
-        let child_bottom = candidate.y.saturating_add(i32::from(candidate.h));
-        if top.is_none() && child_bottom > offset_i32 {
+        let child_bottom = candidate.y.saturating_add(usize::from(candidate.h));
+        if top.is_none() && child_bottom > offset {
             top = Some(candidate.clone());
         }
 
@@ -82,8 +77,8 @@ where
             center_containing = Some(candidate.clone());
         }
 
-        let child_center = candidate.y.saturating_add(i32::from(candidate.h / 2));
-        let distance = (i64::from(child_center) - i64::from(center_line)).abs();
+        let child_center = candidate.y.saturating_add(usize::from(candidate.h / 2));
+        let distance = child_center.abs_diff(center_line);
         if nearest_center
             .as_ref()
             .is_none_or(|(_, best_distance)| distance < *best_distance)
@@ -99,7 +94,7 @@ where
     Some(RememberedScrollAnchor {
         top_child_key: top.key,
         top_child_index: top.index,
-        top_delta: offset_i32.saturating_sub(top.y),
+        top_delta: offset.checked_signed_diff(top.y)?,
         old_offset: offset,
         center_child_key: center.key,
         center_child_index: center.index,
@@ -129,7 +124,7 @@ pub(crate) fn compute_scroll_anchor(
     }
 
     let estimate = cache.estimated_height(estimated_child_height);
-    let mut y = 0i32;
+    let mut y = 0usize;
     let candidates = cache.entries.iter().enumerate().map(|(index, entry)| {
         let h = entry
             .as_ref()
@@ -143,9 +138,9 @@ pub(crate) fn compute_scroll_anchor(
             h,
         };
 
-        y = y.saturating_add(i32::from(h));
+        y = y.saturating_add(usize::from(h));
         if gap_after {
-            y = y.saturating_add(i32::from(gap));
+            y = y.saturating_add(usize::from(gap));
         }
 
         candidate
@@ -169,13 +164,16 @@ fn child_index_for_key(children: &[Element], key: &Key) -> Option<usize> {
 fn snapshot_child_index(
     scroll: &ScrollViewNode,
     key: Option<&Key>,
-    content_y: i32,
+    content_y: usize,
     visible_ordinal: usize,
 ) -> Option<usize> {
     let snapshot = scroll.viewport_snapshot.as_ref()?;
     if let Some(visible) = snapshot.visible.get(visible_ordinal)
         && visible.key.as_ref() == key
-        && i32::from(visible.content_rect.y) == content_y
+        && snapshot
+            .offset
+            .saturating_add_signed(visible.viewport_rect.y as isize)
+            == content_y
     {
         return Some(visible.index);
     }
@@ -184,7 +182,11 @@ fn snapshot_child_index(
         .visible
         .iter()
         .find(|visible| {
-            visible.key.as_ref() == key && i32::from(visible.content_rect.y) == content_y
+            visible.key.as_ref() == key
+                && snapshot
+                    .offset
+                    .saturating_add_signed(visible.viewport_rect.y as isize)
+                    == content_y
         })
         .map(|visible| visible.index)
 }
@@ -192,9 +194,9 @@ fn snapshot_child_index(
 fn virtual_cache_child_index(
     cache: &VirtualHeightCache,
     gap: u16,
-    content_y: i32,
+    content_y: usize,
 ) -> Option<usize> {
-    let mut y = 0i32;
+    let mut y = 0usize;
     for (index, entry) in cache.entries.iter().enumerate() {
         let entry = entry.as_ref()?;
         let h = if entry.is_portal { 0 } else { entry.h };
@@ -202,9 +204,9 @@ fn virtual_cache_child_index(
             return Some(index);
         }
 
-        y = y.saturating_add(i32::from(h));
+        y = y.saturating_add(usize::from(h));
         if entry.gap_after {
-            y = y.saturating_add(i32::from(gap));
+            y = y.saturating_add(usize::from(gap));
         }
     }
 
@@ -232,7 +234,6 @@ pub(crate) fn compute_visible_scroll_anchor(
         return None;
     }
 
-    let offset_i32 = usize_to_i32_saturating(scroll.offset);
     let top_indicator = if scroll.top_indicator { 1 } else { 0 };
     let content_base_y = i32::from(inner.y).saturating_add(top_indicator);
     let candidates = node
@@ -247,9 +248,9 @@ pub(crate) fn compute_visible_scroll_anchor(
                 return None;
             }
 
-            let content_y = i32::from(child.rect.y)
-                .saturating_sub(content_base_y)
-                .saturating_add(offset_i32);
+            let content_y = scroll
+                .offset
+                .saturating_add_signed((i32::from(child.rect.y) - content_base_y) as isize);
             let key = child.key.clone();
             let index = key
                 .as_ref()
@@ -278,7 +279,7 @@ pub(crate) fn compute_visible_scroll_anchor(
 
 pub(crate) fn compute_layout_scroll_anchor(
     children: &[Element],
-    rects: &[Rect],
+    rects: &[ScrollRect],
     offset: usize,
     viewport_height: u16,
     max_offset: usize,
@@ -292,7 +293,7 @@ pub(crate) fn compute_layout_scroll_anchor(
         .map(|(index, rect)| AnchorCandidate {
             key: children.get(index).and_then(|child| child.key.clone()),
             index,
-            y: i32::from(rect.y),
+            y: rect.y,
             h: rect.h,
         });
 
@@ -307,10 +308,10 @@ pub(crate) fn compute_layout_scroll_anchor(
 
 fn rect_for_anchor<'a>(
     children: &[Element],
-    rects: &'a [Rect],
+    rects: &'a [ScrollRect],
     child_key: Option<&Key>,
     child_index: usize,
-) -> Option<&'a Rect> {
+) -> Option<&'a ScrollRect> {
     match child_key {
         Some(key) => children
             .iter()
@@ -322,13 +323,13 @@ fn rect_for_anchor<'a>(
 
 fn clamped_old_offset(
     anchor: &RememberedScrollAnchor,
-    content_height: u16,
+    content_height: usize,
     viewport_height: u16,
     show_scroll_indicators: bool,
 ) -> usize {
     let window = calc_scroll_view_window(
         anchor.old_offset,
-        content_height as usize,
+        content_height,
         viewport_height as usize,
         show_scroll_indicators,
     );
@@ -338,15 +339,15 @@ fn clamped_old_offset(
 /// Apply an anchor to new layout rects to compute the corrected scroll offset.
 pub(crate) fn apply_scroll_anchor(
     children: &[Element],
-    rects: &[Rect],
+    rects: &[ScrollRect],
     anchor: &RememberedScrollAnchor,
-    content_height: u16,
+    content_height: usize,
     viewport_height: u16,
     show_scroll_indicators: bool,
 ) -> usize {
     let max_offset = calc_scroll_view_window(
         0,
-        content_height as usize,
+        content_height,
         viewport_height as usize,
         show_scroll_indicators,
     )
@@ -367,20 +368,23 @@ pub(crate) fn apply_scroll_anchor(
     );
 
     if let Some(rect) = rect {
-        let anchor_in_viewport = i32::from(viewport_height / 2);
+        let anchor_in_viewport = usize::from(viewport_height / 2);
         let child_height = u64::from(rect.h);
         let anchor_numerator = u64::from(anchor.anchor_numerator);
         let anchor_denominator = u64::from(anchor.anchor_denominator.max(1));
         let offset_within_child = if child_height == 0 {
-            0i32
+            0usize
         } else {
             ((child_height * anchor_numerator) / anchor_denominator)
-                .min(child_height.saturating_sub(1)) as i32
+                .min(child_height.saturating_sub(1)) as usize
         };
-        let new_y = i32::from(rect.y) + offset_within_child - anchor_in_viewport;
+        let new_y = rect
+            .y
+            .saturating_add(offset_within_child)
+            .saturating_sub(anchor_in_viewport);
         let window = calc_scroll_view_window(
-            new_y.max(0) as usize,
-            content_height as usize,
+            new_y,
+            content_height,
             viewport_height as usize,
             show_scroll_indicators,
         );
@@ -398,14 +402,14 @@ pub(crate) fn apply_scroll_anchor(
 pub(crate) fn content_change_tail_offset(
     old_offset: usize,
     old_max_offset: usize,
-    content_height: u16,
+    content_height: usize,
     viewport_height: u16,
     show_scroll_indicators: bool,
     tail_requested: bool,
 ) -> Option<usize> {
     let max_offset = calc_scroll_view_window(
         0,
-        content_height as usize,
+        content_height,
         viewport_height as usize,
         show_scroll_indicators,
     )
@@ -428,15 +432,15 @@ pub(crate) fn content_change_tail_offset(
 /// nudging the viewport while the user is scrolled up.
 pub(super) fn apply_scroll_anchor_top_edge(
     children: &[Element],
-    rects: &[Rect],
+    rects: &[ScrollRect],
     anchor: &RememberedScrollAnchor,
-    content_height: u16,
+    content_height: usize,
     viewport_height: u16,
     show_scroll_indicators: bool,
 ) -> usize {
     let max_offset = calc_scroll_view_window(
         0,
-        content_height as usize,
+        content_height,
         viewport_height as usize,
         show_scroll_indicators,
     )
@@ -457,10 +461,10 @@ pub(super) fn apply_scroll_anchor_top_edge(
     );
 
     if let Some(rect) = rect {
-        let new_y = i32::from(rect.y).saturating_add(anchor.top_delta);
+        let new_y = rect.y.saturating_add_signed(anchor.top_delta);
         let window = calc_scroll_view_window(
-            new_y.max(0) as usize,
-            content_height as usize,
+            new_y,
+            content_height,
             viewport_height as usize,
             show_scroll_indicators,
         );
@@ -490,7 +494,7 @@ pub(crate) fn recompute_from_height_cache(
     }
 
     let gap = props.gap;
-    let mut y: i16 = 0;
+    let mut y: usize = 0;
     let mut rects = Vec::with_capacity(hc.items.len());
     let bounds = Rect {
         x: 0,
@@ -501,7 +505,7 @@ pub(crate) fn recompute_from_height_cache(
 
     for item in &hc.items {
         if item.is_portal {
-            rects.push(Rect {
+            rects.push(ScrollRect {
                 x: 0,
                 y: 0,
                 w: 0,
@@ -516,14 +520,12 @@ pub(crate) fn recompute_from_height_cache(
         let x = align_x(bounds, w, props.align);
         let h = item.h;
 
-        rects.push(Rect { x, y, w, h });
-        y = y.saturating_add(h as i16);
+        rects.push(ScrollRect { x, y, w, h });
+        y = y.saturating_add(usize::from(h));
         if item.gap_after {
-            y = y.saturating_add(gap as i16);
+            y = y.saturating_add(usize::from(gap));
         }
     }
 
-    Some(crate::layout::stack::make_scroll_content_layout(
-        rects, y as u16,
-    ))
+    Some(crate::layout::stack::make_scroll_content_layout(rects, y))
 }

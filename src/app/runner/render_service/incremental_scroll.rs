@@ -94,12 +94,12 @@ impl<C: Component> AppRunner<C> {
             return None;
         }
 
-        let delta_rows = current.scroll_offset as i32 - previous.scroll_offset as i32;
-        if delta_rows == 0 {
-            return None;
-        }
-
-        let delta_rows = delta_rows as i16;
+        let delta_rows = i16::try_from(
+            current
+                .scroll_offset
+                .checked_signed_diff(previous.scroll_offset)?,
+        )
+        .ok()?;
         let visible_rows = current
             .scroll_rows
             .end

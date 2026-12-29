@@ -356,10 +356,13 @@ stable keys on immediate row children when you need reliable `entered` / `exited
 diffs across insertion and removal. `entered` and `exited` are identity-based:
 children that stay visible but change from full to partial visibility, or vice
 versa, remain in `visible` rather than appearing in either diff list.
-`content_rect` is relative to scroll content before offset; `viewport_rect` is
-relative to the effective child viewport after offset and indicator rows;
-`visible_rect` is the clipped visible portion. These rectangles use tui-lipan's
-framework `Rect`.
+`content_rect` is relative to the start of the scroll content. Its `y` coordinate
+saturates at 32,767 because `Rect` uses signed 16-bit cell coordinates.
+Scrolling and `metrics.len` use `usize` and continue past that point.
+`viewport_rect` is relative to the child viewport after offset and indicator
+rows. Use `event.offset.saturating_add_signed(child.viewport_rect.y as isize)`
+to recover the logical start of a visible row in long lists.
+`visible_rect` gives the clipped portion within that viewport.
 
 ### `PanEvent`
 

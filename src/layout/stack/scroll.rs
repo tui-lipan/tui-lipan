@@ -10,10 +10,10 @@ use crate::style::{Align, Length, Rect};
 use crate::widgets::internal::StackProps;
 use crate::widgets::{CachedChildWidth, VirtualChildEntry, VirtualHeightCache};
 
-use super::types::ScrollContentLayout;
-use super::{is_portal, zero_rect};
+use super::is_portal;
+use super::types::{ScrollContentLayout, ScrollRect};
 
-pub(crate) fn scroll_rect_gaps_after(children: &[Element], rects: &[Rect]) -> Vec<bool> {
+pub(crate) fn scroll_rect_gaps_after(children: &[Element], rects: &[ScrollRect]) -> Vec<bool> {
     let mut gaps = vec![false; rects.len()];
     let mut has_later_visible_child = false;
 
@@ -30,7 +30,7 @@ pub(crate) fn scroll_rect_gaps_after(children: &[Element], rects: &[Rect]) -> Ve
     gaps
 }
 
-pub(crate) fn scroll_content_width_from_rects(rects: &[Rect]) -> u16 {
+pub(crate) fn scroll_content_width_from_rects(rects: &[ScrollRect]) -> u16 {
     rects
         .iter()
         .filter(|r| r.w > 0 && r.h > 0)
@@ -41,8 +41,8 @@ pub(crate) fn scroll_content_width_from_rects(rects: &[Rect]) -> u16 {
 }
 
 pub(crate) fn make_scroll_content_layout(
-    rects: Vec<Rect>,
-    content_height: u16,
+    rects: Vec<ScrollRect>,
+    content_height: usize,
 ) -> ScrollContentLayout {
     ScrollContentLayout {
         content_width: scroll_content_width_from_rects(&rects),
@@ -53,26 +53,26 @@ pub(crate) fn make_scroll_content_layout(
 
 pub(crate) fn position_scroll_content_rects(
     children: &[Element],
-    rects: &mut [Rect],
+    rects: &mut [ScrollRect],
     gap: u16,
-) -> u16 {
+) -> usize {
     let gaps = scroll_rect_gaps_after(children, rects);
-    let mut y: i16 = 0;
+    let mut y: usize = 0;
 
     for (index, (child, rect)) in children.iter().zip(rects.iter_mut()).enumerate() {
         if is_portal(child) {
-            *rect = zero_rect(0, 0);
+            *rect = ScrollRect::default();
             continue;
         }
 
         rect.y = y;
-        y = y.saturating_add(rect.h as i16);
+        y = y.saturating_add(usize::from(rect.h));
         if gaps.get(index).copied().unwrap_or(false) {
-            y = y.saturating_add(gap as i16);
+            y = y.saturating_add(usize::from(gap));
         }
     }
 
-    y.max(0) as u16
+    y
 }
 
 fn virtual_entry_has_later_visible_child(
@@ -217,7 +217,10 @@ pub(crate) fn layout_scroll_content(
     let non_portal_count = children.iter().filter(|child| !is_portal(child)).count();
 
     if non_portal_count == 0 {
-        return make_scroll_content_layout(children.iter().map(|_| zero_rect(0, 0)).collect(), 0);
+        return make_scroll_content_layout(
+            children.iter().map(|_| ScrollRect::default()).collect(),
+            0,
+        );
     }
 
     let gap = props.gap;
@@ -225,7 +228,7 @@ pub(crate) fn layout_scroll_content(
 
     for child in children.iter() {
         if is_portal(child) {
-            out.push(zero_rect(0, 0));
+            out.push(ScrollRect::default());
             continue;
         }
 
@@ -237,7 +240,7 @@ pub(crate) fn layout_scroll_content(
             horizontal_overflow,
         );
 
-        out.push(Rect {
+        out.push(ScrollRect {
             x: measured.x,
             y: 0,
             w: measured.w,
@@ -287,7 +290,10 @@ pub(crate) fn layout_scroll_content_virtual(
 
     if non_portal_count == 0 {
         cache.reset();
-        return make_scroll_content_layout(children.iter().map(|_| zero_rect(0, 0)).collect(), 0);
+        return make_scroll_content_layout(
+            children.iter().map(|_| ScrollRect::default()).collect(),
+            0,
+        );
     }
 
     // --- 2a. Key-based cache migration (index shifting protection) ---
@@ -342,11 +348,11 @@ pub(crate) fn layout_scroll_content_virtual(
         let mut rects = Vec::with_capacity(children.len());
         for (i, child) in children.iter().enumerate() {
             if is_portal(child) {
-                rects.push(zero_rect(0, 0));
+                rects.push(ScrollRect::default());
                 continue;
             }
             let entry = cache.entries[i].as_ref().unwrap();
-            rects.push(Rect {
+            rects.push(ScrollRect {
                 x: entry.x,
                 y: 0,
                 w: entry.w,
@@ -361,9 +367,9 @@ pub(crate) fn layout_scroll_content_virtual(
     }
 
     // --- 2d. First pass: estimate cumulative Y positions ---
-    let range_start = scroll_offset as i16;
-    let range_end = range_start.saturating_add(viewport_height as i16);
-    let buffer = viewport_height as i16;
+    let range_start = scroll_offset;
+    let range_end = range_start.saturating_add(usize::from(viewport_height));
+    let buffer = usize::from(viewport_height);
     let buffered_start = range_start.saturating_sub(buffer);
     let buffered_end = range_end.saturating_add(buffer);
 
@@ -394,7 +400,7 @@ pub(crate) fn layout_scroll_content_virtual(
     // `buffered_end` (the previous decoupled passes computed `cumulative_y`
     // before measuring, which silently dropped re-measurements for the
     // items immediately after a stale-too-big neighbor).
-    let mut y: i16 = 0;
+    let mut y: usize = 0;
     let mut layout_idx = 0usize;
     for (i, child) in children.iter().enumerate() {
         if is_portal(child) {
@@ -419,7 +425,7 @@ pub(crate) fn layout_scroll_content_virtual(
         }
 
         let entry_h = cache.entries[i].as_ref().map(|e| e.h).unwrap_or(estimate);
-        let child_bottom = y.saturating_add(entry_h as i16);
+        let child_bottom = y.saturating_add(usize::from(entry_h));
         let in_buffer = child_bottom > buffered_start && y < buffered_end;
 
         let child_hash = element_layout_hash(child);
@@ -449,9 +455,9 @@ pub(crate) fn layout_scroll_content_virtual(
             .as_ref()
             .map(|entry| entry.gap_after)
             .unwrap_or(layout_idx < non_portal_count.saturating_sub(1));
-        y = y.saturating_add(h as i16);
+        y = y.saturating_add(usize::from(h));
         if gap_after {
-            y = y.saturating_add(gap as i16);
+            y = y.saturating_add(usize::from(gap));
         }
         layout_idx += 1;
     }
@@ -470,7 +476,7 @@ pub(crate) fn layout_scroll_content_virtual(
 
     for (i, child) in children.iter().enumerate() {
         if is_portal(child) {
-            rects.push(zero_rect(0, 0));
+            rects.push(ScrollRect::default());
             continue;
         }
 
@@ -495,7 +501,7 @@ pub(crate) fn layout_scroll_content_virtual(
             (w, estimate, x)
         };
 
-        rects.push(Rect { x, y: 0, w, h });
+        rects.push(ScrollRect { x, y: 0, w, h });
     }
 
     refresh_virtual_gap_after(children, cache);
@@ -627,7 +633,7 @@ struct PremeasureStalePrefixParams {
     viewport_height: u16,
     non_portal_count: usize,
     estimated_child_height: u16,
-    before_y: i16,
+    before_y: usize,
     horizontal_overflow: bool,
 }
 
@@ -645,11 +651,11 @@ fn premeasure_stale_prefix_before_viewport(
         before_y,
         horizontal_overflow,
     } = params;
-    if before_y <= 0 {
+    if before_y == 0 {
         return;
     }
 
-    let mut y: i16 = 0;
+    let mut y: usize = 0;
     let mut layout_idx = 0usize;
     let estimate = cache.estimated_height(estimated_child_height);
 
@@ -667,7 +673,7 @@ fn premeasure_stale_prefix_before_viewport(
             .map(|entry| entry.gap_after)
             .unwrap_or(layout_idx < non_portal_count.saturating_sub(1) && h > 0);
 
-        let child_bottom = y.saturating_add(h as i16);
+        let child_bottom = y.saturating_add(usize::from(h));
         if child_bottom > before_y {
             break;
         }
@@ -689,9 +695,9 @@ fn premeasure_stale_prefix_before_viewport(
         }
 
         let resolved_h = cache.entries[i].as_ref().map(|entry| entry.h).unwrap_or(h);
-        y = y.saturating_add(resolved_h as i16);
+        y = y.saturating_add(usize::from(resolved_h));
         if gap_after {
-            y = y.saturating_add(props.gap as i16);
+            y = y.saturating_add(usize::from(props.gap));
         }
         layout_idx += 1;
     }
@@ -895,7 +901,7 @@ mod tests {
         // Portal gets a zero-sized rect.
         assert_eq!(
             result.rects[1],
-            Rect {
+            ScrollRect {
                 x: 0,
                 y: 0,
                 w: 0,

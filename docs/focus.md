@@ -158,6 +158,11 @@ that resolves inside the overlay takes effect immediately without erasing that p
 While the capture is active, unresolved keys remain unclassified until a later reconciliation
 locates them. Without a capture, normal focus movement replaces an unresolved pending key.
 
+For [lazy ScrollView rows](widgets/layout.md#building-rows-on-demand), request
+the row's key and return `Update::render()` so the row can be built and revealed.
+Tab visits mounted controls. To focus a specific nested control, reveal its row
+first, then request the nested key once the row is mounted.
+
 Keying a **composite** widget keys its container, which is usually not focusable. `request_focus`
 on such a key falls back to the container's first focusable descendant — which works until the
 composite grows another focusable widget, at which point focus silently lands somewhere else.

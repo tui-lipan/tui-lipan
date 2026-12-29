@@ -8,6 +8,7 @@ use crate::core::node::{
 };
 use crate::layout::axis::{Axis, requested_cross_axis};
 use crate::layout::measure::min_size_constrained;
+use crate::layout::stack::ScrollRect;
 use crate::style::{Align, Length, Rect, ScrollbarVariant, Style};
 use crate::utils::scrollbar::ScrollbarMetrics;
 use crate::widgets::document_view::FormatCache;
@@ -39,7 +40,7 @@ pub(crate) struct ScrollViewportSnapshot {
 pub struct RememberedScrollAnchor {
     pub top_child_key: Option<Key>,
     pub top_child_index: usize,
-    pub top_delta: i32,
+    pub top_delta: isize,
     pub old_offset: usize,
     pub center_child_key: Option<Key>,
     pub center_child_index: usize,
@@ -52,6 +53,7 @@ pub struct RememberedScrollAnchor {
 /// State for a scroll view node.
 #[derive(Clone)]
 pub struct ScrollViewNode {
+    pub(super) lazy_source: Option<std::rc::Weak<super::lazy::Source>>,
     pub props: StackProps,
     /// Last element-provided `ScrollView::offset` value seen during reconcile.
     /// Used to distinguish a fresh external offset request from stale props.
@@ -70,8 +72,8 @@ pub struct ScrollViewNode {
     pub smooth_scroll: SmoothScrollState,
     pub(crate) wheel_scroll: KineticScrollState,
     pub max_offset: usize,
-    pub scroll_offset: u16,
-    pub content_height: u16,
+    pub scroll_offset: usize,
+    pub content_height: usize,
     pub content_width: u16,
     pub viewport_height: u16,
     pub viewport_width: u16,
@@ -278,8 +280,8 @@ pub struct ScrollViewLayoutCache {
 pub struct ScrollViewLayoutCacheEntry {
     pub viewport_w: u16,
     pub layout_hash: u64,
-    pub rects: Vec<Rect>,
-    pub content_height: u16,
+    pub rects: Vec<ScrollRect>,
+    pub content_height: usize,
 }
 
 impl ScrollViewLayoutCache {
@@ -288,7 +290,7 @@ impl ScrollViewLayoutCache {
         viewport_w: u16,
         layout_hash: u64,
         children_len: usize,
-    ) -> Option<(Vec<Rect>, u16)> {
+    ) -> Option<(Vec<ScrollRect>, usize)> {
         self.entries
             .iter()
             .find(|entry| {
@@ -303,8 +305,8 @@ impl ScrollViewLayoutCache {
         &mut self,
         viewport_w: u16,
         layout_hash: u64,
-        rects: Vec<Rect>,
-        content_height: u16,
+        rects: Vec<ScrollRect>,
+        content_height: usize,
     ) {
         if let Some(entry) = self
             .entries
@@ -485,6 +487,13 @@ impl VirtualHeightCache {
 }
 
 impl ScrollViewNode {
+    pub(crate) fn has_lazy_key(&self, key: &Key) -> bool {
+        self.lazy_source
+            .as_ref()
+            .and_then(std::rc::Weak::upgrade)
+            .is_some_and(|source| source.find(key, 0).is_some())
+    }
+
     /// The content clip, excluding borders, padding, indicators, and scrollbar gutters.
     pub(crate) fn content_viewport_rect(&self, rect: Rect) -> Rect {
         let mut inner = rect.inner(self.props.border, self.props.padding);
@@ -516,8 +525,8 @@ impl ScrollViewNode {
     ) -> Option<ScrollbarMetrics> {
         match axis {
             ScrollbarAxis::Vertical => scroll_view_scrollbar_metrics(
-                self.scroll_offset as usize,
-                self.content_height as usize,
+                self.scroll_offset,
+                self.content_height,
                 self.viewport_height as usize,
                 track_len,
                 self.show_scroll_indicators,

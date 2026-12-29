@@ -202,8 +202,8 @@ fn framework_command_handler(
 #[derive(Clone, Debug)]
 pub(crate) struct ScrollFrameSnapshot {
     pub(crate) node_id: NodeId,
-    pub(crate) scroll_offset: u16,
-    pub(crate) content_height: u16,
+    pub(crate) scroll_offset: usize,
+    pub(crate) content_height: usize,
     pub(crate) content_hash: Option<u64>,
     pub(crate) viewport_height: u16,
     pub(crate) scroll_rows: Range<u16>,

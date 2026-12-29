@@ -91,7 +91,7 @@ impl Node {
     pub(crate) fn scroll_offset(&self, axis: ScrollbarAxis) -> usize {
         let vertical = axis == ScrollbarAxis::Vertical;
         match &self.kind {
-            NodeKind::ScrollView(view) if vertical => usize::from(view.scroll_offset),
+            NodeKind::ScrollView(view) if vertical => view.scroll_offset,
             NodeKind::ScrollView(view) => view.h_offset,
             NodeKind::List(list) if vertical => list.offset,
             NodeKind::Table(table) if vertical => table.offset,

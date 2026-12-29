@@ -1194,6 +1194,9 @@ where
                 !self.surface_mode.is_inline(),
             );
         }
+        if !self.fill_lazy_scroll_views(bounds, focused, focused_key, hovered) {
+            self.ctx.request_full_repaint();
+        }
         self.scroll.update_from_tree(&self.tree);
         self.collect_animations();
         #[cfg(feature = "profiling-tracing")]
@@ -1222,6 +1225,49 @@ where
     }
 
     pub(crate) fn reconcile_cached_element(
+        &mut self,
+        bounds: Rect,
+        focused: Option<NodeId>,
+        focused_key: Option<&Key>,
+        hovered: Option<NodeId>,
+    ) -> bool {
+        if !self.reconcile_cached_once(bounds, focused, focused_key, hovered)
+            || !self.fill_lazy_scroll_views(bounds, focused, focused_key, hovered)
+        {
+            return false;
+        }
+        self.scroll.update_from_tree(&self.tree);
+        true
+    }
+
+    /// Input can seek past every mounted row. Expand just the affected scopes
+    /// and settle their layout before drawing or resolving focus. This also
+    /// covers TestBackend, which deliberately defers messages emitted by views.
+    fn fill_lazy_scroll_views(
+        &mut self,
+        bounds: Rect,
+        focused: Option<NodeId>,
+        focused_key: Option<&Key>,
+        hovered: Option<NodeId>,
+    ) -> bool {
+        for _ in 0..4 {
+            if self.tree.lazy_scroll_scopes.is_empty() {
+                return true;
+            }
+            let scopes = std::mem::take(&mut self.tree.lazy_scroll_scopes);
+            let epoch = self.components.prepare_row_refresh(&scopes);
+            if !self.refresh_cached_scopes(&scopes, bounds, hovered) {
+                return false;
+            }
+            self.components.sweep(epoch);
+            if !self.reconcile_cached_once(bounds, focused, focused_key, hovered) {
+                return false;
+            }
+        }
+        self.tree.lazy_scroll_scopes.is_empty()
+    }
+
+    fn reconcile_cached_once(
         &mut self,
         bounds: Rect,
         focused: Option<NodeId>,
@@ -1274,8 +1320,6 @@ where
                 !self.surface_mode.is_inline(),
             );
         }
-        self.scroll.update_from_tree(&self.tree);
-
         true
     }
 

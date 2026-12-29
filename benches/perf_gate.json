@@ -4,32 +4,28 @@
   "workloads": {
     "hold_arrow_in_list": {
       "metrics": {
-        "allocated_bytes": 2273328,
-        "allocations": 6980,
+        "allocated_bytes": 1023792,
+        "allocations": 4676,
         "damaged_cells": 6164,
         "frames": 32,
         "wait_us": 0
       },
       "phases": {
-        "apply_document_theme_carve_out": [
-          32,
-          96512
-        ],
         "events and update": [
           128,
           2560
         ],
         "paint and rest of frame": [
-          5316,
-          1548272
+          3140,
+          567280
         ],
         "reconcile (layout)": [
-          800,
-          113984
+          768,
+          39488
         ],
         "view": [
-          704,
-          512000
+          640,
+          414464
         ]
       }
     },
@@ -50,63 +46,63 @@
     },
     "resize_transcript": {
       "metrics": {
-        "allocated_bytes": 65408672,
-        "allocations": 52672,
+        "allocated_bytes": 48399744,
+        "allocations": 38912,
         "damaged_cells": 140800,
         "frames": 32,
         "wait_us": 0
       },
       "phases": {
         "apply_document_theme_carve_out": [
-          64,
-          162048
+          32,
+          65536
         ],
         "events and update": [
           96,
           6940160
         ],
         "paint and rest of frame": [
-          4320,
-          8354464
+          1216,
+          7470464
         ],
         "reconcile (layout)": [
-          2048,
-          2728448
+          1664,
+          2305024
         ],
         "view": [
-          46144,
-          47223552
+          35904,
+          31618560
         ]
       }
     },
     "stream_reply": {
       "metrics": {
-        "allocated_bytes": 62776118,
-        "allocations": 65181,
+        "allocated_bytes": 43552992,
+        "allocations": 48991,
         "damaged_cells": 24016,
         "frames": 32,
         "wait_us": 0
       },
       "phases": {
         "apply_document_theme_carve_out": [
-          64,
-          162048
+          32,
+          65536
         ],
         "events and update": [
           160,
           153360
         ],
         "paint and rest of frame": [
-          4912,
-          3411840
+          968,
+          439648
         ],
         "reconcile (layout)": [
-          13901,
-          11825318
+          11927,
+          11275888
         ],
         "view": [
-          46144,
-          47223552
+          35904,
+          31618560
         ]
       }
     },
@@ -127,39 +123,35 @@
     },
     "type_in_prompt": {
       "metrics": {
-        "allocated_bytes": 2282192,
-        "allocations": 7236,
+        "allocated_bytes": 1032656,
+        "allocations": 4932,
         "damaged_cells": 67,
         "frames": 32,
         "wait_us": 0
       },
       "phases": {
-        "apply_document_theme_carve_out": [
-          32,
-          96512
-        ],
         "events and update": [
           228,
           6256
         ],
         "paint and rest of frame": [
-          5472,
-          1553440
+          3296,
+          572448
         ],
         "reconcile (layout)": [
-          800,
-          113984
+          768,
+          39488
         ],
         "view": [
-          704,
-          512000
+          640,
+          414464
         ]
       }
     },
     "wheel_transcript": {
       "metrics": {
-        "allocated_bytes": 3286328,
-        "allocations": 7204,
+        "allocated_bytes": 1826335,
+        "allocations": 3716,
         "damaged_cells": 83106,
         "frames": 32,
         "wait_us": 0
@@ -170,12 +162,12 @@
           45184
         ],
         "paint and rest of frame": [
-          4670,
-          1406464
+          1581,
+          523208
         ],
         "reconcile (layout)": [
-          1930,
-          1834680
+          1531,
+          1257943
         ]
       }
     }

@@ -4,7 +4,7 @@ use crate::core::component::FocusContext;
 use crate::core::element::{Element, ElementKind, Key};
 use crate::core::node::{NodeId, NodeTree};
 use crate::layout::reconcile::{ElementReconcile, OverlayState, ReconcileCtx, reconcile_element};
-use crate::layout::stack::{ScrollContentLayout, position_scroll_content_rects};
+use crate::layout::stack::{ScrollContentLayout, ScrollRect, position_scroll_content_rects};
 use crate::style::Rect;
 use crate::widgets::containers::reconcile::stack_reuse_plan;
 use crate::widgets::scroll_view::node::OffscreenDocSelection;
@@ -16,45 +16,35 @@ use crate::widgets::{
 
 pub(crate) fn recompute_scroll_content_height_with_reconciled_roots(
     children: &[Element],
-    content_layout: &ScrollContentLayout,
+    content_layout: &mut ScrollContentLayout,
     visible_indices: &[usize],
     visible_rects: &[Rect],
     reconciled_ids: &[NodeId],
     tree: &NodeTree,
     props_gap: u16,
-) -> ScrollContentLayout {
-    let mut rects = content_layout.rects.clone();
-    if !children
+) -> bool {
+    // The width and child order are already final. Patch only unclipped
+    // heights that actually changed, reusing the existing rectangle buffer.
+    let mut changed = false;
+    for ((&idx, visible), &id) in visible_indices
         .iter()
-        .any(|c| !matches!(c.kind, ElementKind::Portal(_)))
-        || rects.is_empty()
+        .zip(visible_rects)
+        .zip(reconciled_ids)
     {
-        return crate::layout::stack::make_scroll_content_layout(rects, 0);
-    }
-
-    let mut actual_h: Vec<Option<u16>> = vec![None; children.len()];
-    for (slot, &idx) in visible_indices.iter().enumerate() {
-        if let Some(&cid) = reconciled_ids.get(slot)
-            && idx < actual_h.len()
-            && tree.is_valid(cid)
-            && content_layout
-                .rects
-                .get(idx)
-                .zip(visible_rects.get(slot))
-                .is_some_and(|(content_rect, visible_rect)| visible_rect.h >= content_rect.h)
+        if let Some(rect) = content_layout.rects.get_mut(idx)
+            && visible.h >= rect.h
+            && tree.is_valid(id)
+            && rect.h != tree.node(id).rect.h
         {
-            actual_h[idx] = Some(tree.node(cid).rect.h);
+            rect.h = tree.node(id).rect.h;
+            changed = true;
         }
     }
-
-    for (i, rect) in rects.iter_mut().enumerate() {
-        if let Some(ah) = actual_h.get(i).copied().flatten() {
-            rect.h = ah;
-        }
+    if changed {
+        content_layout.content_height =
+            position_scroll_content_rects(children, &mut content_layout.rects, props_gap);
     }
-
-    let content_height = position_scroll_content_rects(children, &mut rects, props_gap);
-    crate::layout::stack::make_scroll_content_layout(rects, content_height)
+    changed
 }
 
 pub(crate) struct ScrollVisibleCollectCtx {
@@ -95,35 +85,32 @@ pub(crate) fn collect_visible_scroll_children(
         visible_viewport.h = visible_viewport.h.saturating_sub(1);
     }
 
-    let range_start = effective_offset as u16;
-    let range_end = range_start.saturating_add(visible_viewport.h);
-    let mount_start = range_start.saturating_sub(overscan_rows);
-    let mount_end = range_end.saturating_add(overscan_rows);
+    let range_start = effective_offset;
+    let range_end = range_start.saturating_add(usize::from(visible_viewport.h));
+    let mount_start = range_start.saturating_sub(usize::from(overscan_rows));
+    let mount_end = range_end.saturating_add(usize::from(overscan_rows));
     let mut visible_indices = Vec::new();
-    let mut visible_rects = Vec::with_capacity(children.len());
+    let mut visible_rects = Vec::with_capacity(if virtualize {
+        children.len().min(mount_end - mount_start)
+    } else {
+        children.len()
+    });
 
     for (i, r) in content_layout.rects.iter().enumerate() {
         if r.w == 0 {
             continue;
         }
-        if r.h == 0 {
-            // Keep collapsed drag sources mounted so an active drag retains its NodeId and
-            // can continue reconciling its floating preview at the row's width.
-            if children.get(i).is_some_and(contains_drag_source) {
-                visible_indices.push(i);
-                let x = inner.x.saturating_add(r.x).saturating_sub(h_offset as i16);
-                let y = (visible_viewport.y as i32 + r.y as i32 - range_start as i32) as i16;
-                visible_rects.push(Rect { x, y, w: r.w, h: 0 });
-            }
-            continue;
-        }
-
-        let child_bottom = r.y.saturating_add(r.h as i16);
-        if !virtualize || (child_bottom > mount_start as i16 && r.y < mount_end as i16) {
+        // Keep collapsed drag sources mounted so their floating preview retains its NodeId.
+        let mount = if r.h == 0 {
+            children.get(i).is_some_and(contains_drag_source)
+        } else {
+            !virtualize || (r.y.saturating_add(usize::from(r.h)) > mount_start && r.y < mount_end)
+        };
+        if mount {
             visible_indices.push(i);
 
             let x = inner.x.saturating_add(r.x).saturating_sub(h_offset as i16);
-            let y = (visible_viewport.y as i32 + r.y as i32 - range_start as i32) as i16;
+            let y = screen_y(r.y, range_start, visible_viewport.y);
 
             visible_rects.push(Rect {
                 x,
@@ -135,6 +122,13 @@ pub(crate) fn collect_visible_scroll_children(
     }
 
     (visible_indices, visible_rects)
+}
+
+// Convert only after subtracting the logical offset. Retained children
+// far outside the viewport stay offscreen instead of wrapping back into view.
+fn screen_y(row: usize, offset: usize, origin: i16) -> i16 {
+    (row as i64 - offset as i64 + i64::from(origin)).clamp(i64::from(i16::MIN), i64::from(i16::MAX))
+        as i16
 }
 
 fn contains_drag_source(el: &Element) -> bool {
@@ -154,7 +148,7 @@ pub(crate) struct ScrollSnapshotBuildCtx {
     pub effective_offset: usize,
     pub visible_rows: usize,
     pub viewport_w: u16,
-    pub content_height: u16,
+    pub content_height: usize,
     pub max_offset: usize,
     pub top_indicator: bool,
     pub bottom_indicator: bool,
@@ -179,7 +173,6 @@ pub(crate) fn build_scroll_viewport_snapshot(
     } = ctx;
     let viewport_h = visible_rows.min(u16::MAX as usize) as u16;
     let mut visible = Vec::with_capacity(visible_indices.len());
-    let offset_i32 = effective_offset.min(i32::MAX as usize) as i32;
 
     for &idx in visible_indices {
         let Some(content_rect) = content_layout.rects.get(idx).copied() else {
@@ -189,10 +182,10 @@ pub(crate) fn build_scroll_viewport_snapshot(
             continue;
         }
 
-        let viewport_y_i32 = i32::from(content_rect.y).saturating_sub(offset_i32);
+        let viewport_y = screen_y(content_rect.y, effective_offset, 0);
         let viewport_rect = Rect {
             x: content_rect.x,
-            y: viewport_y_i32.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+            y: viewport_y,
             w: content_rect.w,
             h: content_rect.h,
         };
@@ -207,7 +200,7 @@ pub(crate) fn build_scroll_viewport_snapshot(
             continue;
         }
 
-        let child_top = viewport_y_i32;
+        let child_top = i32::from(viewport_y);
         let child_bottom = child_top.saturating_add(i32::from(content_rect.h));
         let clipped_above = 0i32
             .saturating_sub(child_top)
@@ -227,7 +220,10 @@ pub(crate) fn build_scroll_viewport_snapshot(
         visible.push(ScrollVisibleChild {
             index: idx,
             key: children.get(idx).and_then(|child| child.key.clone()),
-            content_rect,
+            content_rect: Rect {
+                y: content_rect.y.min(i16::MAX as usize) as i16,
+                ..viewport_rect
+            },
             viewport_rect,
             visible_rect,
             visible_height,
@@ -240,7 +236,7 @@ pub(crate) fn build_scroll_viewport_snapshot(
     ScrollViewportSnapshot {
         offset: effective_offset,
         metrics: ScrollMetrics {
-            len: content_height as usize,
+            len: content_height,
             visible: visible_rows,
             max_offset,
         },
@@ -257,9 +253,9 @@ pub(crate) fn build_scroll_viewport_snapshot(
 
 fn find_current_child_rect_by_identity(
     children: &[Element],
-    rects: &[Rect],
+    rects: &[ScrollRect],
     child: &ScrollVisibleChild,
-) -> Option<Rect> {
+) -> Option<ScrollRect> {
     if let Some(key) = child.key.as_ref() {
         children
             .iter()
@@ -271,24 +267,36 @@ fn find_current_child_rect_by_identity(
 }
 
 fn classify_exited_scroll_child(
-    children: &[Element],
+    sv: &crate::ScrollView,
     content_layout: &ScrollContentLayout,
     effective_offset: usize,
     visible_rows: usize,
     child: &ScrollVisibleChild,
 ) -> ScrollChildExitDirection {
-    let Some(rect) = find_current_child_rect_by_identity(children, &content_layout.rects, child)
+    let Some(rect) =
+        find_current_child_rect_by_identity(&sv.children, &content_layout.rects, child)
     else {
+        if let Some(window) = &sv.window
+            && let Some(key) = &child.key
+            && let Some(index) = window.source.find(key, child.index)
+        {
+            if index < window.range.start {
+                return ScrollChildExitDirection::Above;
+            }
+            if index >= window.range.end {
+                return ScrollChildExitDirection::Below;
+            }
+        }
         return ScrollChildExitDirection::Removed;
     };
     if rect.w == 0 || rect.h == 0 {
         return ScrollChildExitDirection::Removed;
     }
 
-    let viewport_start = effective_offset.min(i32::MAX as usize) as i32;
-    let viewport_end = viewport_start.saturating_add(visible_rows.min(i32::MAX as usize) as i32);
-    let child_top = i32::from(rect.y);
-    let child_bottom = child_top.saturating_add(i32::from(rect.h));
+    let viewport_start = effective_offset;
+    let viewport_end = viewport_start.saturating_add(visible_rows);
+    let child_top = rect.y;
+    let child_bottom = child_top.saturating_add(usize::from(rect.h));
     if child_bottom <= viewport_start {
         ScrollChildExitDirection::Above
     } else if child_top >= viewport_end {
@@ -301,7 +309,7 @@ fn classify_exited_scroll_child(
 pub(crate) fn build_scroll_viewport_event(
     snapshot: &ScrollViewportSnapshot,
     previous: Option<&ScrollViewportSnapshot>,
-    children: &[Element],
+    sv: &crate::ScrollView,
     content_layout: &ScrollContentLayout,
 ) -> ScrollViewportEvent {
     let entered = snapshot
@@ -331,7 +339,7 @@ pub(crate) fn build_scroll_viewport_event(
                 .map(|old| ScrollExitedChild {
                     child: old.clone(),
                     direction: classify_exited_scroll_child(
-                        children,
+                        sv,
                         content_layout,
                         snapshot.offset,
                         snapshot.metrics.visible,
