@@ -18,10 +18,9 @@ use crate::widgets::internal::{
     reconcile_center, reconcile_center_pin, reconcile_checkbox, reconcile_divider,
     reconcile_document_view, reconcile_drag_source, reconcile_drop_target, reconcile_effect_scope,
     reconcile_flow, reconcile_frame, reconcile_grid, reconcile_hex_area, reconcile_hstack,
-    reconcile_mouse_region, reconcile_pan_view, reconcile_progress_bar, reconcile_scroll_view,
-    reconcile_scrollbar, reconcile_slider, reconcile_spacer, reconcile_spinner,
-    reconcile_status_bar_layout, reconcile_tabs, reconcile_text, reconcile_vstack,
-    reconcile_zstack,
+    reconcile_mouse_region, reconcile_pan_view, reconcile_progress_bar, reconcile_scrollbar,
+    reconcile_slider, reconcile_spacer, reconcile_spinner, reconcile_status_bar_layout,
+    reconcile_tabs, reconcile_text, reconcile_vstack, reconcile_zstack,
 };
 
 pub(crate) struct ElementReconcile<'a> {
@@ -339,7 +338,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         }
         ElementKind::ScrollView(sv) => {
             let anchor_key = sv.scroll_state_key.clone().or_else(|| el.key.clone());
-            reconcile_scroll_view(
+            (sv.reconcile)(
                 ctx,
                 ScrollViewReconcile {
                     id,

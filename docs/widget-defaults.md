@@ -412,6 +412,7 @@ Source: `src/widgets/scroll_view/mod.rs` (`ScrollView`).
 
 | Field | Default initializer |
 |---|---|
+| `reconcile` | `reconcile::reconcile_scroll_view` |
 | `props` | `StackProps::default()` |
 | `offset` | `None` |
 | `horizontal_reveal_range` | `None` |

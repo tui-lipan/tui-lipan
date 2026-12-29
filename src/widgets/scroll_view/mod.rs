@@ -7,7 +7,7 @@ pub mod reconcile;
 pub(crate) mod utils;
 
 pub(crate) use self::layout::measure_scroll_view;
-pub(crate) use self::reconcile::{ScrollViewReconcile, reconcile_scroll_view};
+pub(crate) use self::reconcile::ScrollViewReconcile;
 
 use crate::callback::Callback;
 use crate::core::element::{Element, ElementKind, Key};
@@ -27,6 +27,12 @@ pub use crate::widgets::scroll::{
 /// A scrollable vertical container.
 #[derive(Clone)]
 pub struct ScrollView {
+    // Bind at construction so the shared layout dispatcher does not link
+    // scroll measurement, anchoring and row recycling into every app.
+    pub(crate) reconcile: fn(
+        &mut crate::layout::reconcile::ReconcileCtx<'_>,
+        ScrollViewReconcile<'_>,
+    ) -> crate::core::node::NodeId,
     /// Layout properties.
     pub(crate) props: StackProps,
     /// Row index scrolled from top (0 = at top).
@@ -104,6 +110,7 @@ pub struct ScrollView {
 impl Default for ScrollView {
     fn default() -> Self {
         Self {
+            reconcile: reconcile::reconcile_scroll_view,
             props: StackProps::default(),
             offset: None,
             horizontal_reveal_range: None,
