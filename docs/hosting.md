@@ -59,36 +59,39 @@ outer window's setting.
 
 A standalone window can set both `profile.native_rendering` and
 `profile.native_paragraphs` to `true`. Each `Surface::paragraphs` entry covers
-a complete, visible block of soft-wrapped `DocumentView` prose in a single
-style. The paragraph restores spaces skipped by cell wrapping. The grid,
+the visible portion of a soft-wrapped `DocumentView` paragraph. The grid,
 scroll range, layout and original `Surface::primitives` stay intact.
 
-1. Call `paragraph.reflow(|text| ...)` with a function that measures natural
-   pixel width using `paragraph.style` and `paragraph.size`. Disable horizontal
-   compression when measuring. Reflow fits words into the existing row boxes,
-   splitting a long word at a source glyph boundary when necessary.
-2. On `Some(lines)`, shape each `line.text` inside `line.rect`, using the
-   host's normal bidirectional text and font fallback support. Suppress the
-   glyphs in the original `replace` rectangles, preserve their backgrounds and
-   draw the lines at the position of `paragraph.primitives` in the display
-   list. Skip the original operations in that index range. Unused rows stay
-   blank so surrounding content keeps its position.
-3. Save the final clusters for hit testing. Each `NativeCluster` holds a UTF-8
-   byte range in that line, its horizontal advance from the left edge of the
-   line box in pixels, and the shaping run's `rtl` flag. Include alignment
-   offsets in advances. Use one span for each cluster, including ligatures.
-4. Subtract the surface origin from the pointer position, apply the surface
-   clip and call `line.hit_test(x, y, &clusters)`. Map the returned
-   `(column + fraction, row)` through the original cell size and surface
-   origin before dispatching the pointer event. Keep the vertical fraction
-   within the line. The source row can differ from the displayed row.
+1. Call `paragraph.reflow_styled(|text, spans| ...)` to measure uncompressed
+   pixel widths at `paragraph.size`. The first span starts at byte zero. Each
+   later span changes the font, weight, slant or color at a UTF-8 byte offset
+   in that slice. Use the same shaping and bidirectional layout for measurement
+   and drawing. A single-style host can keep using `paragraph.reflow`.
+2. On `Some(lines)`, suppress the glyphs in the original `replace` rectangles
+   and replace the operations in `paragraph.primitives` in display-list order.
+   If `paragraph.backdrop` is set, fill the entire `paragraph.rect` with that
+   color to clear old highlights, including unused rows. Apply the paragraph
+   and surface clips. Draw each `line.text` in `line.rect`, clipped to
+   `line.clip`. Draw the backgrounds from `line.spans` under the corresponding
+   shaped clusters so selected text keeps its highlight.
+3. Save `line.hit_map()` and the final visual clusters with the presented
+   surface. Each `NativeCluster` holds a UTF-8 byte range in that line, its
+   horizontal advance from the left edge of the line box in pixels, and the
+   shaping run's `rtl` flag. Include alignment offsets in advances and use
+   one range per cluster, including ligatures.
+4. Check the surface clip and subtract `surface.origin` from the pointer.
+   Call `map.hit_test(x, y, &clusters)` and convert `(column + fraction, row)`
+   back to pixels with the original cell size. Keep the vertical fraction
+   within the line. Add `surface.input_origin(frame.cell_size)` before
+   dispatching the event. An overscan row can fall outside the logical
+   viewport. Keep such events inside the viewport to avoid hitting a neighbor.
 
-If measuring fails or more rows would be needed, `reflow` returns `None`.
-Use the original operations in that case. Clipped paragraphs, links, code,
-multi-style text and selected prose keep their existing paint. A moving
-scroll surface keeps each source line in its original row so text and hits
-stay aligned as rows enter and leave the viewport. Embedded panes continue
-using the single-line protocol.
+If measuring fails or more rows would be needed, use the original operations.
+The framework restores skipped wrap spaces between visible rows. It keeps
+the edge rows of a moving scroll surface in place so text never reflows into
+the clipped part of the buffer. Links, code blocks, unsupported decorations
+and rows with obscured text retain their original paint. Embedded panes use
+the single-line protocol.
 
 ## Native application panes
 

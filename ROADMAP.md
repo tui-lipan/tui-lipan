@@ -21,13 +21,15 @@ across terminals, web, embedded hosts and headless tests.
 - **[Binary size](docs/design/binary-size.md).** Track stripped release sizes and
   reduce how much code applications keep for widgets they never construct.
 
-## Exploring
+## Experimental
 
-These ideas are open for discussion and carry no commitment.
-
+- **[Native windows](docs/hosting.md#reflowing-document-prose).** Standalone
+  hosts can reflow visible `DocumentView` prose, including styles and selection,
+  within the original row allocation. Links and code blocks keep their cells.
 - **[Native application panes](docs/hosting.md#native-application-panes).**
-  Explore paragraph reflow and a shared accessibility tree for embedded apps
-  while preserving terminal fallback.
+  Trusted local hosts can include visible pane controls in a read-only
+  accessibility tree. Embedded apps keep per-line text layout and terminal
+  fallback.
 
 ## Contribute
 

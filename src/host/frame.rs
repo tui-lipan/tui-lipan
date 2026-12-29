@@ -121,7 +121,7 @@ pub struct Surface<'a> {
     /// An embedded app can supply its own operations independently of the outer host.
     #[cfg(feature = "native-render")]
     pub primitives: &'a [super::NativePrimitive],
-    /// Fully visible wrapped prose that can replace groups of text primitives.
+    /// Visible fragments of wrapped prose that can replace groups of text primitives.
     /// Empty unless the host requested [`native_paragraphs`](super::HostProfile::native_paragraphs).
     #[cfg(feature = "native-render")]
     pub paragraphs: &'a [super::NativeParagraph],
@@ -167,6 +167,34 @@ pub struct Surface<'a> {
 }
 
 impl<'a> Surface<'a> {
+    /// Frame position of this surface's first cell for input dispatch.
+    ///
+    /// Locate a hit with the displayed [`Self::origin`], then add this
+    /// origin to the resulting surface-local source position. A scrolling
+    /// surface has extra cells beyond the logical viewport and can slide
+    /// by a fraction of a cell without changing its input coordinates.
+    /// Keep hits on extra cells within [`Self::clip`] to avoid dispatching
+    /// them to a neighboring widget.
+    #[cfg(feature = "native-render")]
+    pub fn input_origin(&self, cell_size: PixelSize) -> PixelPoint {
+        let Some(plan) = self.native_scroll else {
+            return self.origin;
+        };
+        let offset = |extra: u16, size: u32| {
+            i32::try_from(u32::from(extra).saturating_mul(size)).unwrap_or(i32::MAX)
+        };
+        PixelPoint {
+            x: self
+                .clip
+                .x
+                .saturating_sub(offset(plan.extra_left, cell_size.width)),
+            y: self
+                .clip
+                .y
+                .saturating_sub(offset(plan.extra_top, cell_size.height)),
+        }
+    }
+
     /// The one surface of a frame that is not split.
     pub(crate) fn whole(
         cells: CellGrid<'a>,
