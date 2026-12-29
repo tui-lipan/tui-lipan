@@ -598,6 +598,15 @@ impl TextBufferCore {
         };
         match group {
             EditGroup::Single(edit) => {
+                // History may coalesce several keystrokes. Report that exact
+                // span, but use the selection at the time of replay.
+                let mut event = TextEditEvent::from(edit.as_ref());
+                if undo {
+                    std::mem::swap(&mut event.deleted, &mut event.inserted);
+                }
+                event.kind = TextEditKind::Replace;
+                event.cursor_before = self.cursor;
+                event.anchor_before = self.anchor;
                 self.secondary = edit.metadata.as_ref().and_then(|meta| {
                     if undo {
                         meta.secondary_before.clone()
@@ -610,15 +619,22 @@ impl TextBufferCore {
                 } else {
                     edit.apply_to(&mut self.text, &mut self.cursor, &mut self.anchor)
                 };
+                event.cursor_after = self.cursor;
+                event.anchor_after = self.anchor;
+                self.last_edit = Some(event);
                 inner.changed();
             }
             EditGroup::Multi(edit) => {
                 let edit = Arc::clone(edit);
                 inner.changed();
                 drop(inner);
-                edit.replay(self, undo, false);
+                edit.replay(self, undo);
             }
         }
+        // Sentinel restoration must never rewrite the replay as a new edit.
+        self.last_restored_metadata
+            .get_or_insert_default()
+            .history_replay = true;
         true
     }
 

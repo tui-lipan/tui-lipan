@@ -1,4 +1,4 @@
-use crate::utils::text::{SentinelInfo, char_visual_width, is_wrap_break};
+use crate::utils::text::{SentinelInfo, display_units, is_wrap_break};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PreparedText {
@@ -25,7 +25,7 @@ pub(crate) enum SegmentKind {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LineRange {
-    /// Sum of the prepared scalar widths, with tabs at logical-line stops.
+    /// Sum of the prepared display widths, with tabs at logical-line stops.
     pub(crate) columns: usize,
     pub(crate) start: usize,
     pub(crate) end: usize,
@@ -38,27 +38,17 @@ pub(crate) fn prepare_text(
 ) -> PreparedText {
     let mut segments = Vec::new();
     let mut widths = Vec::new();
-    let mut chars = s.char_indices().peekable();
+    let mut units = display_units(s, sentinel).peekable();
     let mut col: usize = 0;
 
-    while let Some((start, ch)) = chars.next() {
-        if ch == '\r'
-            && let Some((next_start, next_ch)) = chars.peek().copied()
-            && next_start == start + ch.len_utf8()
-            && next_ch == '\n'
-        {
-            let (_, consumed) = chars.next().expect("peeked item exists");
-            segments.push(Segment {
-                start,
-                end: start + ch.len_utf8() + consumed.len_utf8(),
-                kind: SegmentKind::HardBreak,
-            });
-            widths.push(0);
-            col = 0;
-            continue;
+    while let Some((start, unit, unit_width)) = units.next() {
+        let ch = unit.chars().next().expect("nonempty display unit");
+        let mut end = start + unit.len();
+        // Grapheme iteration already pairs CRLF. The ASCII and sentinel
+        // paths yield separate scalars, which must form the same break.
+        if unit == "\r" && units.next_if(|(_, next, _)| *next == "\n").is_some() {
+            end += 1;
         }
-
-        let end = start + ch.len_utf8();
         let kind = if ch == '\n' || ch == '\r' {
             SegmentKind::HardBreak
         } else if ch == '\t' {
@@ -75,7 +65,7 @@ pub(crate) fn prepare_text(
         let width = match kind {
             SegmentKind::HardBreak => 0,
             SegmentKind::Tab if tab_stop > 0 => tab_stop - (col % tab_stop),
-            _ => char_visual_width(ch, sentinel),
+            _ => unit_width,
         };
 
         segments.push(Segment { start, end, kind });
@@ -413,6 +403,7 @@ pub(crate) fn layout_lines_with_caret(
     let end = pt.segments.partition_point(|seg| seg.end <= line.end);
     let ends_with_separator = pt.segments[first..end].last().map(|seg| seg.kind);
     if width <= 1
+        || pt.widths[first..end].contains(&width)
         || matches!(
             ends_with_separator,
             Some(SegmentKind::Space | SegmentKind::PreservedSpace | SegmentKind::Tab)

@@ -211,6 +211,30 @@ pub(crate) fn str_visual_width(s: &str, sentinel: Option<&SentinelInfo>) -> usiz
     }
 }
 
+/// Keep wrap, hit testing and tab expansion on the same display units.
+/// Sentinel placeholders are addressed by scalar, even next to combining marks.
+pub(crate) fn display_units<'a>(
+    text: &'a str,
+    sentinel: Option<&SentinelInfo>,
+) -> impl Iterator<Item = (usize, &'a str, usize)> {
+    let mut clusters =
+        (sentinel.is_none() && !text.is_ascii()).then(|| text.grapheme_indices(true));
+    let mut chars = text.char_indices();
+    std::iter::from_fn(move || {
+        if let Some(clusters) = &mut clusters {
+            let (i, glyph) = clusters.next()?;
+            Some((i, glyph, crate::utils::spans::grapheme_width(glyph)))
+        } else {
+            let (i, ch) = chars.next()?;
+            Some((
+                i,
+                &text[i..i + ch.len_utf8()],
+                char_visual_width(ch, sentinel),
+            ))
+        }
+    })
+}
+
 /// Returns the visual width of `s`, treating `\t` as advancing to the next
 /// `tab_stop` boundary starting from `start_col`.
 ///
@@ -225,13 +249,12 @@ pub(crate) fn str_visual_width_with_tabs(
         return str_visual_width(s, sentinel);
     }
     let mut col = start_col;
-    for ch in s.chars() {
-        let w = if ch == '\t' {
+    for (_, unit, width) in display_units(s, sentinel) {
+        col += if unit == "\t" {
             tab_stop - (col % tab_stop)
         } else {
-            char_visual_width(ch, sentinel)
+            width
         };
-        col += w;
     }
     col - start_col
 }
@@ -282,16 +305,16 @@ pub(crate) fn expand_tabs<'a>(s: &'a str, start_col: usize, tab_stop: usize) -> 
     }
     let mut out = String::with_capacity(s.len());
     let mut col = start_col;
-    for ch in s.chars() {
-        if ch == '\t' {
+    for (_, unit, width) in display_units(s, None) {
+        if unit == "\t" {
             let w = tab_stop - (col % tab_stop);
             for _ in 0..w {
                 out.push(' ');
             }
             col += w;
         } else {
-            out.push(ch);
-            col += char_visual_width(ch, None);
+            out.push_str(unit);
+            col += width;
         }
     }
     Cow::Owned(out)
@@ -536,11 +559,11 @@ pub(crate) fn byte_at_col_sentinel_tabs(
     }
 
     let mut w = 0usize;
-    for (i, ch) in line.char_indices() {
-        let cw = if ch == '\t' && tab_stop > 0 {
+    for (i, unit, width) in display_units(line, sentinel) {
+        let cw = if unit == "\t" && tab_stop > 0 {
             tab_stop - (w % tab_stop)
         } else {
-            char_visual_width(ch, sentinel)
+            width
         };
         if w.saturating_add(cw) > col {
             return i;
@@ -598,7 +621,7 @@ pub(crate) fn byte_at_col_sentinel_tabs_virtual(
         return 0;
     }
 
-    for (i, ch) in line.char_indices() {
+    for (i, unit, width) in display_units(line, sentinel) {
         while let Some(insertion) = insertions.get(insertion_idx) {
             if insertion.anchor < i {
                 insertion_idx = insertion_idx.saturating_add(1);
@@ -616,10 +639,10 @@ pub(crate) fn byte_at_col_sentinel_tabs_virtual(
         ) {
             return anchor;
         }
-        let cw = if ch == '\t' && tab_stop > 0 {
+        let cw = if unit == "\t" && tab_stop > 0 {
             tab_stop - (visual_col % tab_stop)
         } else {
-            char_visual_width(ch, sentinel)
+            width
         };
         if visual_col.saturating_add(cw) > col {
             return i;
@@ -678,18 +701,18 @@ pub(crate) fn end_at_width_sentinel_tabs(
     let mut col = start_col;
     let mut end = start;
 
-    for (i, ch) in line[start..].char_indices() {
-        let cw = if ch == '\t' && tab_stop > 0 {
+    for (i, unit, unit_width) in display_units(&line[start..], sentinel) {
+        let cw = if unit == "\t" && tab_stop > 0 {
             tab_stop - (col % tab_stop)
         } else {
-            char_visual_width(ch, sentinel)
+            unit_width
         };
         if w.saturating_add(cw) > width {
             break;
         }
         w = w.saturating_add(cw);
         col = col.saturating_add(cw);
-        end = start + i + ch.len_utf8();
+        end = start + i + unit.len();
     }
 
     end

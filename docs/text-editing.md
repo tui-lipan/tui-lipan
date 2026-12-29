@@ -201,6 +201,17 @@ the completed full-width word from the preceding row. Cursor-only movement after
 same visual continuation row and word break until the text or wrapping constraints change. Auto
 height reserves this caret-adjusted continuation capacity independently of the current cursor.
 
+For large wrapped documents, keep the same editor mounted. At the same
+content width and tab spacing, plain multiline text can reuse the row breaks
+of unchanged lines, including a tail shifted by inserting or removing a
+newline. Changing text releases the previous caret reservation. An edit
+inside one long paragraph can still rewrap that entire paragraph. See
+[wrapped editor performance](perf.md#wrapped-editor-edits) for the limits.
+
+Plain text wraps between grapheme clusters. For example, 👩‍💻 stays together
+and advances two cells even before a tab. Cursor, selection and decoration
+offsets still refer to UTF-8 bytes.
+
 For large source files, `TextAreaPreset::Code` disables wrapping. In this mode
 the editor can reuse the displayed widths of unchanged lines across edits,
 including lines shifted by a newline insertion or deletion. It still scans
@@ -328,6 +339,12 @@ pub enum TextEditKind {
 Clear operations are reported as `TextEditKind::Replace` through the same
 `TextAreaEvent` / `TextEditEvent` path as other text edits.
 
+Keyboard undo and redo report the replayed group as one
+`TextEditKind::Replace`. For example, undoing a typed word reports the whole
+word in `deleted`. The before positions reflect the selection when you
+invoked undo, and the after positions reflect the restored selection.
+Calls made directly on your own editor model do not invoke widget callbacks.
+
 Wire it up via `on_edit`:
 
 ```rust
@@ -362,7 +379,9 @@ fn update_styles(styles: &mut Vec<TextAreaDecoration>, edit: &TextEditEvent) {
 Typing at either edge leaves the new text outside the highlight. Typing
 or replacing text strictly inside extends the highlight across the change.
 If an edit removes one end, only the surviving text stays highlighted. An
-empty or fully replaced range maps to `None`.
+empty or fully replaced range maps to `None`. If undo should also restore
+a discarded highlight, keep its previous range in your own history or
+recompute it from the restored text.
 
 Multi-cursor edits arrive as a single replacement from the first edit
 through the last. A highlight entirely between those edits also falls

@@ -379,7 +379,7 @@ pub fn insert_at_column(spans: &[Span], column: usize, insert: Span) -> Vec<Span
     out
 }
 
-fn grapheme_width(grapheme: &str) -> usize {
+pub(crate) fn grapheme_width(grapheme: &str) -> usize {
     if grapheme.chars().all(char::is_control) {
         0
     } else {

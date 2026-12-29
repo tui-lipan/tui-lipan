@@ -469,6 +469,37 @@ settings reuses the measured width. The two most recent layouts can hold
 shared references to the original text. Scanning the bytes and rebuilding
 row offsets still take time proportional to the document size.
 
+### Wrapped editor edits
+
+A mounted, wrapped `TextArea` can reuse complete logical lines at the same
+content width and tab spacing. It compares bytes at the same line number
+or distance from the end. A match keeps the row breaks and columns.
+The editor updates byte offsets and line numbers for shifted rows, and
+rechecks lines that need to gain or lose space for the caret. The two
+cached layouts can cover both widths considered for a standalone scrollbar.
+
+This saves Unicode measurement and wrapping work. Scanning the value,
+rebuilding the row list and finding the longest line still take time
+proportional to document size. A single long line can require full reflow.
+Intrinsic size measurement can also lay out the document separately.
+Folds, inline hints, placeholders, secondary carets, split diffs and lone
+carriage returns use full layout. CRLF works like LF for reuse.
+
+The `wrapped_edit` benchmark dispatches a distinct middle-line revision to
+an 80 × 24 `TestBackend` with 4,097 nonempty lines of mixed prose, CJK,
+combining marks and joined emoji, plus a final newline. The local case
+keeps the previous revision. The cold case starts with an empty mounted
+editor. Both time dispatch through reconciliation, excluding revision
+construction, mounting and painting.
+
+On Linux x86-64 with a Ryzen 7 9700X and Rust 1.101.0, Criterion measured
+395.18 µs for the local edit and 3.9529 ms for cold layout across 70 samples
+per case. Reusing the previous revision took about one tenth of the time.
+
+```sh
+cargo bench --bench text_area_reconcile -- wrapped_edit
+```
+
 ### Incremental editor highlighting
 
 With `syntax-lipan`, a `TextArea` using [`LipanSyntax`](text-editing.md#syntax-highlighting)

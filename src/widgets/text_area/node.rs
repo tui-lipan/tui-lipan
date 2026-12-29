@@ -1062,7 +1062,7 @@ mod tests {
                 ends_with_virtual_text: false,
             }],
             None,
-            false,
+            None,
             #[cfg(feature = "diff-view")]
             None,
         );

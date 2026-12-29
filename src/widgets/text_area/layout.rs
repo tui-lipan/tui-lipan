@@ -89,11 +89,10 @@ pub(crate) struct TextAreaVisualCacheEntry {
     pub key: TextAreaVisualKey,
     pub geometry: TextAreaGeometry,
     pub lines: Arc<[TextAreaVisualLine]>,
-    // Only plain, unwrapped rows have a one-to-one mapping to source lines.
-    // Share their immutable text to compare whole rows across edits.
+    // Only plain layouts can reuse source lines independently across edits.
     plain_source: Option<Arc<str>>,
-    /// Whether this layout reserves/reflows for an exactly full caret row.
-    pub caret_adjusted: bool,
+    /// Byte that reserved a caret cell, retained through cursor-only moves.
+    adjusted_at: Option<usize>,
     #[cfg(feature = "diff-view")]
     pub own_source_heights: Option<Arc<Vec<u16>>>,
 }
@@ -106,6 +105,8 @@ pub(crate) struct TextAreaVisualCache {
     prepared_entries: Vec<TextAreaPreparedCacheEntry>,
     #[cfg(test)]
     unwrapped_width_measurements: usize,
+    #[cfg(test)]
+    wrapped_line_measurements: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,7 +164,7 @@ impl TextAreaVisualCache {
         self.entries
             .iter()
             .rev()
-            .find(|entry| entry.caret_adjusted && entry.key.matches_without_caret(key))
+            .find(|entry| entry.adjusted_at.is_some() && entry.key.matches_without_caret(key))
     }
 
     pub(crate) fn insert_with_lines(
@@ -172,7 +173,7 @@ impl TextAreaVisualCache {
         geometry: TextAreaGeometry,
         lines: impl Into<Arc<[TextAreaVisualLine]>>,
         plain_source: Option<Arc<str>>,
-        caret_adjusted: bool,
+        adjusted_at: Option<usize>,
         #[cfg(feature = "diff-view")] own_source_heights: Option<Arc<Vec<u16>>>,
     ) {
         self.insert(TextAreaVisualCacheEntry {
@@ -180,7 +181,7 @@ impl TextAreaVisualCache {
             geometry,
             lines: lines.into(),
             plain_source,
-            caret_adjusted,
+            adjusted_at,
             #[cfg(feature = "diff-view")]
             own_source_heights,
         });
@@ -190,8 +191,8 @@ impl TextAreaVisualCache {
         self.entries.retain(|old| {
             // Once the caret has reflowed a row, revisiting an earlier cursor
             // position must not restore the unadjusted break for this layout.
-            let superseded = entry.caret_adjusted
-                && !old.caret_adjusted
+            let superseded = entry.adjusted_at.is_some()
+                && old.adjusted_at.is_none()
                 && old.key.matches_without_caret(&entry.key);
             old.key != entry.key && !superseded
         });
@@ -215,7 +216,7 @@ impl TextAreaVisualCache {
             return None;
         };
         let width = entry.geometry.content_width;
-        if entry.caret_adjusted
+        if entry.adjusted_at.is_some()
             || line.visual_end_col >= width
             || entry.geometry.max_line_width >= width
         {
@@ -252,6 +253,9 @@ impl TextAreaVisualCache {
         let Some(row) = entry.lines.get(index).filter(|row| row.end == caret) else {
             return false;
         };
+        if entry.plain_source.is_some() {
+            return row.visual_end_col - row.visual_start_col < entry.geometry.content_width;
+        }
         let key = entry.key.prepared_key();
         self.prepared_entries
             .iter()
@@ -267,6 +271,19 @@ impl TextAreaVisualCache {
         key: &TextAreaVisualKey,
         area: &TextArea,
     ) -> Option<&TextAreaVisualCacheEntry> {
+        // Returning to a previous value (for example via undo) is a text
+        // change. A break kept only for a prior cursor move no longer applies.
+        if self
+            .entries
+            .last()
+            .is_some_and(|last| last.key.value_hash != key.value_hash)
+        {
+            self.entries.retain(|entry| {
+                entry.key.value_hash != key.value_hash
+                    || entry.adjusted_at.is_none()
+                    || entry.adjusted_at == key.caret
+            });
+        }
         if let Some(idx) = self.entries.iter().position(|entry| entry.key == *key) {
             self.entries[idx..].rotate_left(1);
         } else {
@@ -598,6 +615,108 @@ impl TextAreaVisualLine {
 }
 
 impl TextAreaVisualCacheEntry {
+    /// Reuse complete logical lines, including a shifted tail after a split
+    /// or join. Row byte offsets and line numbers are document-relative, but
+    /// tab stops and columns restart after each LF.
+    fn reflow_edits(
+        &self,
+        old: &str,
+        value: &str,
+        sources: &[std::ops::Range<usize>],
+        caret: Option<usize>,
+        out: &mut Vec<TextAreaVisualLine>,
+    ) -> (usize, bool, usize) {
+        let mut starts = Vec::with_capacity(self.geometry.total_logical_lines + 1);
+        for (i, row) in self.lines.iter().enumerate() {
+            if !row.continuation {
+                starts.push(i);
+            }
+        }
+        let old_count = starts.len();
+        starts.push(self.lines.len());
+        let width = self.geometry.content_width;
+        let mut widest = 0;
+        let mut adjusted = false;
+        let mut measured = 0;
+        for (i, source) in sources.iter().enumerate() {
+            // Include the delimiter so a CRLF stays one hard break, and
+            // an overwide glyph before LF behaves exactly as in full layout.
+            let end = (source.end + 1).min(value.len());
+            let text = &value[source.start..end];
+            let line_caret = caret
+                .filter(|&c| source.contains(&c) || c == source.end)
+                .map(|c| c - source.start);
+            let matching = |idx: usize| {
+                let rows = self.lines.get(*starts.get(idx)?..*starts.get(idx + 1)?)?;
+                let start = rows.first()?.start;
+                let end = self
+                    .lines
+                    .get(starts[idx + 1])
+                    .map_or(old.len(), |row| row.start);
+                // A text change releases any earlier edit-time reservation.
+                if self
+                    .adjusted_at
+                    .is_some_and(|c| (start..end).contains(&c) || (c == end && end == old.len()))
+                    || old.get(start..end)? != text
+                {
+                    return None;
+                }
+                let last = rows.last()?;
+                if line_caret == Some(last.end - start)
+                    && last.visual_end_col - last.visual_start_col == width
+                {
+                    return None;
+                }
+                Some((start, rows))
+            };
+            let reused = matching(i).or_else(|| {
+                if old_count == sources.len() {
+                    return None;
+                }
+                matching(old_count.checked_sub(sources.len() - i)?)
+            });
+            if let Some((start, rows)) = reused {
+                out.extend(rows.iter().map(|row| TextAreaVisualLine {
+                    line_num: i + 1,
+                    start: source.start + (row.start - start),
+                    end: source.start + (row.end - start),
+                    ..row.clone()
+                }));
+            } else {
+                measured += 1;
+                let prepared = prepare_text(text, None, self.key.tab_stop as usize);
+                let mut ranges = if let Some(caret) = line_caret {
+                    let (ranges, changed) = layout_lines_with_caret(&prepared, width, caret);
+                    adjusted |= changed;
+                    ranges
+                } else {
+                    layout_lines(&prepared, width)
+                };
+                if text.ends_with('\n') {
+                    ranges.pop(); // The next source owns the trailing empty row.
+                }
+                let mut col = 0;
+                for (j, row) in ranges.into_iter().enumerate() {
+                    out.push(TextAreaVisualLine {
+                        line_num: i + 1,
+                        continuation: j > 0,
+                        start: source.start + row.start,
+                        end: source.start + row.end,
+                        visual_start_col: col,
+                        visual_end_col: col + row.columns,
+                        starts_with_virtual_text: false,
+                        ends_with_virtual_text: false,
+                    });
+                    col += row.columns;
+                }
+            }
+            if let Some(last) = out.last() {
+                widest = widest.max(last.visual_end_col);
+            }
+        }
+        (widest, adjusted, measured)
+    }
+
     /// Compare complete source lines at the same index and at the same distance
     /// from EOF so insertions and deletions can also reuse the unchanged tail.
     fn plain_width(&self, line: &str, index: usize, total: usize) -> Option<usize> {
@@ -1325,6 +1444,37 @@ pub(crate) fn calculate_text_area_visual_metrics(
 
     let mut caret_adjusted = false;
     let mut plain_source = None;
+    // A bare CR breaks a prepared row but does not advance the source line.
+    // Leave that case and projections with extra or hidden rows to full layout.
+    let plain_wrap = wrap
+        && logical_lines_count > 1
+        && cache.is_some()
+        && !has_inline_virtual_text
+        && sentinel.is_none()
+        && folds.is_empty()
+        && secondary.is_empty()
+        && text_area.peer_source_lines.is_none()
+        && value
+            .match_indices('\r')
+            .all(|(i, _)| value.as_bytes().get(i + 1) == Some(&b'\n'));
+    let previous_wrap = if plain_wrap {
+        plain_source = Some(Arc::clone(&text_area.value));
+        // A standalone scrollbar may need two widths on every update.
+        cache.as_deref().and_then(|cache| {
+            cache.entries.iter().rev().find_map(|entry| {
+                if entry.key.wrap
+                    && entry.geometry.content_width == content_width
+                    && entry.key.tab_stop == cache_key.tab_stop
+                {
+                    Some((entry, entry.plain_source.as_deref()?))
+                } else {
+                    None
+                }
+            })
+        })
+    } else {
+        None
+    };
     let max_line_width = if has_inline_virtual_text || (!wrap && !folds.is_empty()) {
         let mut max_line_width = 0usize;
         for (idx, source) in source_lines.iter().enumerate() {
@@ -1370,7 +1520,9 @@ pub(crate) fn calculate_text_area_visual_metrics(
             cache
                 .as_deref()
                 .and_then(|cache| cache.entries.last())
-                .filter(|entry| entry.key.tab_stop == text_area.tab_display_width)
+                .filter(|entry| {
+                    !entry.key.wrap && entry.key.tab_stop == text_area.tab_display_width
+                })
         } else {
             None
         };
@@ -1408,7 +1560,25 @@ pub(crate) fn calculate_text_area_visual_metrics(
             cache.unwrapped_width_measurements += measurements;
         }
         max_line_width
+    } else if let Some((previous, old)) = previous_wrap {
+        let (width, adjusted, _measured) = previous.reflow_edits(
+            old,
+            value,
+            &source_lines,
+            cache_key.caret,
+            &mut visual_lines,
+        );
+        caret_adjusted = adjusted;
+        #[cfg(test)]
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.wrapped_line_measurements += _measured;
+        }
+        width
     } else {
+        #[cfg(test)]
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.wrapped_line_measurements += logical_lines_count;
+        }
         let prepared_key = cache_key.prepared_key();
         let (prepared, max_line_width) = if let Some(cache) = cache.as_deref_mut() {
             cache.prepared_text(
@@ -1450,12 +1620,11 @@ pub(crate) fn calculate_text_area_visual_metrics(
                 let source = &source_lines[logical_line_idx];
                 let previous = visual_lines.last().filter(|row| row.line_num == line_num);
                 let continuation = previous.is_some();
-                // Do not repeatedly measure an ever-growing prefix on long
-                // lines. Sentinel text uses scalar widths, as does ASCII.
-                // Other text can form grapheme clusters across a wrap.
+                // Prepared units keep clusters intact. Only a bare CR can
+                // give a continuation a different tab origin.
                 let start_col = match previous {
                     None => {
-                        additive_width = sentinel.is_some() || value[source.clone()].is_ascii();
+                        additive_width = true;
                         0
                     }
                     Some(row) if additive_width && row.end == range.start => row.visual_end_col,
@@ -1508,6 +1677,8 @@ pub(crate) fn calculate_text_area_visual_metrics(
         let TextAreaVisualCacheEntry {
             mut geometry,
             lines,
+            plain_source,
+            adjusted_at,
             #[cfg(feature = "diff-view")]
             own_source_heights,
             ..
@@ -1528,8 +1699,8 @@ pub(crate) fn calculate_text_area_visual_metrics(
                 cache_key,
                 geometry.clone(),
                 lines,
-                None,
-                true,
+                plain_source,
+                adjusted_at,
                 #[cfg(feature = "diff-view")]
                 own_source_heights,
             );
@@ -1659,7 +1830,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
             geometry.clone(),
             visual_lines,
             plain_source,
-            caret_adjusted,
+            caret_adjusted.then_some(cursor),
             #[cfg(feature = "diff-view")]
             own_source_heights_cache,
         );
@@ -2356,6 +2527,125 @@ mod tests {
         assert_eq!(cursor.byte_offset, 2);
         assert_eq!(cursor.position.column, 2);
         assert_eq!(cursor.rect.x, 5);
+    }
+
+    #[test]
+    fn wrapped_edits_reflow_only_changed_lines_at_both_scrollbar_widths() {
+        let original = (0..4096)
+            .map(|i| format!("列{i}\t👩‍💻 e\u{301} and words here\r\n"))
+            .collect::<String>();
+        let split = original.replace("列2048", "a much longer line than all the others here\n短");
+        let joined = split.replace("a much longer line than all the others here\n短", "β");
+        let mut warm = TextAreaVisualCache::default();
+        for (text, tabs, expected) in [
+            (&original, 4, 4097),
+            (&split, 4, 2),
+            (&joined, 4, 1),
+            (&joined, 8, 4097),
+        ] {
+            let cursor = text.find("列2049").unwrap();
+            let area = make_textarea(text, true, true)
+                .scrollbar(true)
+                .cursor(cursor)
+                .anchor(Some(cursor + '列'.len_utf8()))
+                .tab_display_width(tabs);
+            for over_border in [true, false] {
+                let mut cold = TextAreaVisualCache::default();
+                let layout = |cache: &mut TextAreaVisualCache| {
+                    calculate_text_area_visual_metrics(
+                        &area,
+                        19,
+                        over_border,
+                        hash_text(text),
+                        Some(cache),
+                    )
+                };
+                let before = warm.wrapped_line_measurements;
+                let actual = layout(&mut warm);
+                let reference = layout(&mut cold);
+                assert_eq!(warm.wrapped_line_measurements - before, expected);
+                assert_eq!(warm.latest_lines(), cold.latest_lines());
+                assert_eq!(actual.max_line_width, reference.max_line_width);
+                assert_eq!(actual.cursor_visual_line, reference.cursor_visual_line);
+                assert_eq!(actual.total_visual_lines, reference.total_visual_lines);
+            }
+        }
+    }
+
+    #[test]
+    fn wrapped_revisions_match_cold_after_caret_moves_and_line_break_edits() {
+        for width in 1..=8 {
+            let mut warm = TextAreaVisualCache::default();
+            for (text, cursor) in [
+                ("abcd\n列\n", 4),
+                ("abcd\n列X\n", 0),
+                ("abcd\n列\n", 0),
+                ("abcd\n列\r\n", 8),
+                ("abcd\n列\r\n👩‍💻", 0),
+                ("abcd\n列\r\n👩‍💻\n", 21),
+                ("abcd\n列\r\n👩‍💻\ne\u{301}\t", 4),
+                ("abcd\n列\rX\n", 4),
+                ("abcd\n列\n  \n", 11),
+                ("\n\n", 2),
+            ] {
+                assert!(text.is_char_boundary(cursor));
+                let area = make_textarea(text, true, false).cursor(cursor);
+                let mut cold = TextAreaVisualCache::default();
+                let layout = |cache: &mut TextAreaVisualCache| {
+                    calculate_text_area_visual_metrics(
+                        &area,
+                        width,
+                        false,
+                        hash_text(text),
+                        Some(cache),
+                    )
+                };
+                let actual = layout(&mut warm);
+                let reference = layout(&mut cold);
+                assert_eq!(
+                    warm.latest_lines(),
+                    cold.latest_lines(),
+                    "{text:?} at {width}"
+                );
+                assert_eq!(actual.max_line_width, reference.max_line_width);
+                assert_eq!(actual.cursor_visual_line, reference.cursor_visual_line);
+            }
+        }
+    }
+
+    #[test]
+    fn wrapped_grapheme_and_following_tab_share_display_columns_with_hit_testing() {
+        use crate::utils::text::byte_at_col_sentinel_tabs_virtual;
+        let line = "👩‍💻\te\u{301}";
+        let mut cache = TextAreaVisualCache::default();
+        for value in ["prefix\nchanged", "prefix\n👩‍💻\te\u{301}"] {
+            let area = make_textarea(value, true, false).tab_display_width(4);
+            calculate_text_area_visual_metrics(&area, 2, false, hash_text(value), Some(&mut cache));
+        }
+        let value = format!("prefix\n{line}");
+        let rows: Vec<_> = cache
+            .latest_lines()
+            .unwrap()
+            .iter()
+            .filter(|row| row.line_num == 2)
+            .map(|row| {
+                (
+                    &value[row.start..row.end],
+                    row.visual_start_col,
+                    row.visual_end_col,
+                )
+            })
+            .collect();
+        assert_eq!(rows, [("👩‍💻", 0, 2), ("\t", 2, 4), ("e\u{301}", 4, 5)]);
+        for (col, byte) in [(1, 0), (2, "👩‍💻".len()), (4, "👩‍💻\t".len()), (5, line.len())]
+        {
+            assert_eq!(
+                byte_at_col_sentinel_tabs_virtual(line, col, None, 4, &[]),
+                byte
+            );
+        }
+        let area = make_textarea("👩‍💻", true, false).cursor("👩‍💻".len());
+        assert_eq!(calc(&area, 2), (2, 1, 2, 2));
     }
 
     #[test]
