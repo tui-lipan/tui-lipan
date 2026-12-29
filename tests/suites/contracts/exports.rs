@@ -9,11 +9,11 @@ fn crate_root_exports_common_widgets_and_helpers() {
         DEFAULT_FRAME_RATE, DocumentView, Easing, Edge, ErDiagram, FileTree, FlowDirection,
         Flowchart, FlowchartEdge, FlowchartNodeId, Frame, GanttDiagram, Graph, GraphNode, HStack,
         Heatmap, HexArea, Input, List, ListItem, Modal, NodeId, NodeShape, Popover, ProgressBar,
-        Radio, RadioEvent, ScrollView, SearchPalette, Select, SelectEvent, SelectionEnd,
-        SequenceDiagram, SequenceMessage, SequenceStep, Slider, Spinner, StateDiagram, StatusBar,
-        Tab, Table, TableCell, TableRow, Tabs, Text, TextArea, TextEditor, TextInput, Tooltip,
-        TooltipConfig, TooltipContent, Tree, TreeNode, TripleClickSelectionMode, VStack,
-        word_forward_start,
+        Radio, RadioEvent, Resource, ResourceEvent, ResourceState, ResourceTask, ScrollView,
+        SearchPalette, Select, SelectEvent, SelectionEnd, SequenceDiagram, SequenceMessage,
+        SequenceStep, Slider, Spinner, StateDiagram, StatusBar, Tab, Table, TableCell, TableRow,
+        Tabs, Text, TextArea, TextEditor, TextInput, Tooltip, TooltipConfig, TooltipContent, Tree,
+        TreeNode, TripleClickSelectionMode, VStack, word_forward_start,
     };
 
     let _ = (
@@ -28,6 +28,10 @@ fn crate_root_exports_common_widgets_and_helpers() {
 
     let _ = TextInput::new("");
     let _ = TextEditor::new("");
+    let _: Resource<u64, String, String> = Resource::new();
+    let _ = std::any::type_name::<ResourceEvent<u64, String, String>>();
+    let _ = std::any::type_name::<ResourceState<'_, String, String>>();
+    let _ = std::any::type_name::<ResourceTask<u64, String, String, ()>>();
     let _ = Flowchart::new(FlowDirection::TopDown)
         .node(FlowchartNodeId::new("a"), "A", NodeShape::Rect)
         .node("b", "B", NodeShape::Rect)
@@ -178,6 +182,18 @@ mod prelude_hygiene {
             "core NodeId and FlowchartNodeId must be distinct types"
         );
         assert_eq!(TypeId::of::<Edge>(), TypeId::of::<tui_lipan::Edge>());
+        assert_eq!(
+            TypeId::of::<Resource<u64, String, String>>(),
+            TypeId::of::<tui_lipan::Resource<u64, String, String>>()
+        );
+        assert_eq!(
+            TypeId::of::<ResourceEvent<u64, String, String>>(),
+            TypeId::of::<tui_lipan::ResourceEvent<u64, String, String>>()
+        );
+        assert_eq!(
+            TypeId::of::<ResourceState<'static, String, String>>(),
+            TypeId::of::<tui_lipan::ResourceState<'static, String, String>>()
+        );
         assert_ne!(
             TypeId::of::<Edge>(),
             TypeId::of::<FlowchartEdge>(),

@@ -192,6 +192,54 @@ Msg::QueryChanged(q) => {
 
 ---
 
+### 4b. Keyed Async Resource State (`Resource<K, V, E>`)
+
+When a view loads keyed records with caching, refresh-while-visible, explicit retry, invalidation,
+and stale-result protection, store a `Resource<K, V, E>` directly in `Component::State` instead of
+hand-rolling loading flags, request counters, and caches:
+
+```rust
+let link = ctx.link().clone();
+match msg {
+    Msg::Select(id) => {
+        let client = self.client.clone();
+        let cmd = ctx.state.item.load(id, &link, Msg::ItemLoaded, move |id, cancel| {
+            if cancel.is_cancelled() {
+                return Err("cancelled".to_owned());
+            }
+            client.fetch(*id)
+        });
+        Update::render_with_command(cmd)
+    }
+    Msg::Refresh => {
+        let client = self.client.clone();
+        let cmd = ctx.state.item.refresh(&link, Msg::ItemLoaded, move |id, cancel| {
+            client.fetch(*id)
+        });
+        Update::render_with_command(cmd)
+    }
+    Msg::Retry => {
+        let client = self.client.clone();
+        let cmd = ctx.state.item.retry(&link, Msg::ItemLoaded, move |id, cancel| {
+            client.fetch(*id)
+        });
+        Update::render_with_command(cmd)
+    }
+    Msg::ItemLoaded(event) => {
+        if ctx.state.item.apply(event) {
+            Update::render()
+        } else {
+            Update::none()
+        }
+    }
+}
+```
+
+See [Keyed async resources](components.md#keyed-async-resources) and
+`examples/async_resource.rs`.
+
+---
+
 ### 5. Controlled Scroll with Synced State
 
 For high-frequency scroll callbacks, separate widget-owned runtime state from

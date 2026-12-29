@@ -67,6 +67,7 @@ mod layout;
 mod mockup;
 mod overlay;
 mod render;
+mod resource;
 mod runtime;
 mod session;
 mod slots;
@@ -262,6 +263,7 @@ pub use crate::process::{
     ProcessEvent, ProcessExitStatus, ProcessSpec, process_command, process_command_keyed,
     stream_process, stream_process_until,
 };
+pub use crate::resource::{Resource, ResourceEvent, ResourceState, ResourceTask};
 pub use crate::style::Theme;
 pub use crate::style::{
     Align, BorderEdges, BorderStyle, CaretPalette, CaretShape, CellEffect, Color, ColorScheme,

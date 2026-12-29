@@ -194,6 +194,7 @@ struct SpawnKeyedAction<Msg, F> {
     runtime_id: RuntimeId,
     key: Arc<str>,
     policy: TaskPolicy,
+    token: CancellationToken,
     f: Option<F>,
     _marker: PhantomData<fn(Msg)>,
 }
@@ -307,6 +308,9 @@ where
         if !runtime.accepts_link(self.runtime_id) {
             return;
         }
+        if self.token.is_cancelled() {
+            return;
+        }
         let Some(f) = self.f.take() else {
             return;
         };
@@ -317,7 +321,7 @@ where
             name: Arc::clone(&self.key),
         };
         let policy = self.policy;
-        let token = CancellationToken::default();
+        let token = self.token;
         let link = CommandLink::new(
             self.scope,
             runtime.tx,
@@ -405,12 +409,27 @@ impl<Msg: 'static> Link<Msg> {
         Msg: Send + 'static,
         F: FnOnce(CommandLink<Msg>) + Send + 'static,
     {
+        self.command_keyed_with_token(key, policy, CancellationToken::default(), f)
+    }
+
+    pub(crate) fn command_keyed_with_token<F>(
+        &self,
+        key: impl Into<Arc<str>>,
+        policy: TaskPolicy,
+        token: CancellationToken,
+        f: F,
+    ) -> Command
+    where
+        Msg: Send + 'static,
+        F: FnOnce(CommandLink<Msg>) + Send + 'static,
+    {
         Command {
             action: Box::new(SpawnKeyedAction::<Msg, F> {
                 scope: self.scope,
                 runtime_id: self.runtime_id,
                 key: key.into(),
                 policy,
+                token,
                 f: Some(f),
                 _marker: PhantomData,
             }),

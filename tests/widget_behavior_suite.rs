@@ -115,6 +115,8 @@ mod overlay_semantics;
 mod progress_empty_track_surface;
 #[path = "suites/widget_behavior/read_only_caret.rs"]
 mod read_only_caret;
+#[path = "suites/widget_behavior/resource.rs"]
+mod resource;
 #[path = "suites/widget_behavior/retained_scroll_popover.rs"]
 mod retained_scroll_popover;
 #[path = "suites/widget_behavior/roving_focus.rs"]

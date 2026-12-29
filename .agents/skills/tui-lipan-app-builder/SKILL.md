@@ -74,7 +74,9 @@ If using a copied skill, check the installed CLI's help and the app's dependency
 - Send child events through callback props. Only mirror controlled state when
   the parent needs it. Use state for dialogs and `ctx.toast()` for brief feedback.
 - Launch startup work in `init()`. Move blocking work to `ctx.link().command(...)`.
-  For live queries use `command_keyed(..., TaskPolicy::LatestOnly, ...)`.
+  For live queries use `command_keyed(..., TaskPolicy::LatestOnly, ...)`. For keyed
+  loading with bounded caching, refresh, explicit retry, invalidation, and stale-result
+  protection, keep a `Resource<K, V, E>` in `State`.
 - Return `Update::none()` for no change or `Update::command_only(cmd)` for work
   with no immediate redraw. Use `Update::render()` or `render_with_command(cmd)`
   for a changed subtree. Reserve `Update::full()` for root-wide changes.
