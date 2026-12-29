@@ -717,6 +717,9 @@ fn connected_terminal_routes_pointer_scroll_and_ime_once_then_falls_back() {
             true
         }
     });
+    let drop_target = native.clone();
+    let files = [std::path::PathBuf::from("/tmp/draft 01.txt")];
+    assert!(!drop_target.drop_files(&files));
     let pty = Log::default();
     let mut parent = pane_host(Rc::new({
         let pty = pty.clone();
@@ -741,6 +744,13 @@ fn connected_terminal_routes_pointer_scroll_and_ime_once_then_falls_back() {
         }
     }));
     settle(&mut parent);
+    assert!(!drop_target.drop_files(&["relative".into()]));
+    assert!(!drop_target.drop_files(&vec![files[0].clone(); 65]));
+    assert!(drop_target.drop_files(&files));
+    assert!(
+        matches!(received.borrow_mut().pop(), Some(HostEvent::FilesDropped(paths)) if paths==files)
+    );
+    assert!(pty.borrow().is_empty());
     let point = |kind, col| {
         let mut p = HostPointer::new(kind, col, 1);
         p.sub_cell = Some((4, 9));
@@ -854,4 +864,61 @@ fn slider_and_progress_use_pixels_within_a_cell_on_press_and_drag() {
             "progress 60"
         ]
     );
+}
+
+#[cfg(all(feature = "native-pane", feature = "terminal"))]
+#[test]
+fn connected_terminal_shares_only_the_presented_accessibility_outline() {
+    use crate::automation::SemanticRole;
+    use crate::host::{PaneFrame, PaneFrameHandle};
+    use crate::widgets::{TerminalInputEvent, TerminalScreen};
+    use std::sync::Arc;
+    let mut child = pane_host(Rc::new(|_, _| {
+        Element::from(Input::new("hidden password").mask(Some('*'))).semantic_name("Passphrase")
+    }));
+    child.advance().unwrap();
+    let mut snapshot = PaneFrame::capture(&child.frame().unwrap().unwrap()).unwrap();
+    assert!(snapshot.include_semantics(&child.semantics()));
+    let mut bytes = Vec::new();
+    snapshot.write_to(&mut bytes).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("hidden password"));
+    let frame = Arc::new(PaneFrame::read_from(bytes.as_slice()).unwrap());
+    let handle = PaneFrameHandle::new(frame).accessibility(true);
+    let route = handle.clone();
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 100)));
+    let mut parent = pane_host(Rc::new(move |_, log| {
+        Terminal::new()
+            .screen(crate::widgets::TerminalScreenHandle::new(screen.clone()))
+            .scrollbar(false)
+            .h_scrollbar(false)
+            .pane_frame(route.clone())
+            .on_input(log_to(log, |_: TerminalInputEvent| String::new()))
+            .into()
+    }));
+    parent.advance().unwrap();
+    let generation = parent.frame().unwrap().unwrap().generation;
+    parent.presented(generation, PresentOutcome::Presented);
+    let tree = parent.semantics();
+    let terminal = tree
+        .nodes()
+        .find(|n| n.role == SemanticRole::Terminal)
+        .unwrap();
+    let input = terminal
+        .children
+        .iter()
+        .find(|n| n.role == SemanticRole::TextBox)
+        .unwrap();
+    assert_eq!(input.name.as_deref(), Some("Passphrase"));
+    assert!(input.focused && !terminal.focused);
+    assert!(input.value.is_none() && input.text.is_none() && input.actions.is_empty());
+    assert_ne!(input.id, terminal.id);
+    handle.set(child_frame());
+    assert_eq!(
+        parent.semantics_with_windowed_tables().node(input.id),
+        Some(input)
+    );
+    parent.request_redraw();
+    parent.advance().unwrap();
+    let _frame = parent.frame().unwrap().unwrap();
+    assert!(parent.semantics().node(input.id).is_none());
 }

@@ -1,5 +1,9 @@
 mod charts;
 mod diagrams;
+#[cfg(feature = "native-pane")]
+mod pane;
+#[cfg(feature = "native-pane")]
+pub(crate) use pane::PaneNode;
 
 use std::collections::HashSet;
 use std::hash::{BuildHasher, RandomState};
@@ -20,6 +24,7 @@ pub use table::SemanticTable;
 /// Stable semantic role exposed to automation and accessibility-oriented tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub enum SemanticRole {
     /// Synthetic root of a semantic tree.
     Application,
@@ -138,6 +143,7 @@ impl SemanticValue {
 /// Tri-state checked value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub enum SemanticChecked {
     /// Not checked.
     False,

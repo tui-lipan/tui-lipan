@@ -9,6 +9,8 @@ pub use mcp::{McpDecision, McpPolicy, McpRequest};
 mod operation;
 mod selector;
 mod semantic;
+#[cfg(feature = "native-pane")]
+pub(crate) use semantic::PaneNode;
 mod session;
 
 pub use checkpoint::{

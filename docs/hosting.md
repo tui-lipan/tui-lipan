@@ -76,8 +76,8 @@ same widgets in a standalone desktop window.
 Shortcuts, focus and paste still travel through the terminal. The desktop can
 forward pointer positions within a cell, two-axis scrolling including trackpad
 momentum, and input method composition and commits over the local connection.
-The app processes these through its existing event loop. There is no remote
-widget tree or command execution protocol.
+The app processes these through its existing event loop. A trusted host can also request a read-only accessibility outline and forward an
+explicit file drop. The pane cannot issue commands to the host.
 
 ### Embedding a local app
 
@@ -102,6 +102,26 @@ widget tree or command execution protocol.
    handle. Queue each `host::PaneInput` on the same connection and return
    whether it was accepted. Call `PaneInput::write_to` on a worker in order.
    Leave the callback unset to use terminal input only.
+
+For a trusted local app, a host with accessibility active can send
+`LIPN\x02\x01\x00\x00` instead of the usual prefix and set
+`PaneFrameHandle::accessibility(true)`. Both sides must support this option.
+After composing a frame, read `HostedApp::semantics()` or
+`semantics_with_windowed_tables()`. Visible controls appear under their terminal
+with host-relative bounds and distinct IDs. Only the focused pane passes focus
+to its child. Names, public values and control states are available for reading.
+Actions, automation IDs, editor buffers and masked values stay in the app.
+A host that captures its own `PaneFrame` can call `include_semantics` with
+the tree for that frame. Trees over 256 visible nodes, 20 levels, 24 KiB of
+labels and values or the 65,535-byte header budget leave the usual terminal
+semantics intact. The same applies during cell fallback.
+
+On Unix, call `PaneFrameHandle::drop_files(&paths)` on the intended recipient
+after a user drops files onto a trusted pane. It sends one `FilesDropped` event
+through the input queue. A true return means the worker accepted it. Do not
+also paste the paths. The batch must fit in 16 KiB encoded, with up to 64
+absolute UTF-8 paths, each at most 4096 bytes without control characters.
+A window drop without an explicit target still belongs to the outer app.
 
 The host needs room in `HostProfile::max_surfaces` for every layer of the
 app and the host's own surfaces. A partial set could lose a dialog, so the

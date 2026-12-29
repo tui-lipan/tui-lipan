@@ -29,6 +29,8 @@ struct Pane {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Placement {
+    rect: Rect,
+    visible: Rect,
     origin: PixelPoint,
     clip: PixelRect,
     cell: PixelSize,
@@ -42,6 +44,21 @@ impl Drop for Pane {
 }
 
 impl Presentation {
+    // Use the last composed snapshot, never a pending update to the handle.
+    pub(crate) fn pane_semantics(&self, tree: &mut crate::automation::SemanticTree) {
+        for pane in &self.panes.visible {
+            if pane.route.accessibility && !pane.frame.outline().is_empty() {
+                tree.attach_pane(
+                    pane.node,
+                    pane.namespace,
+                    pane.placement.rect,
+                    pane.placement.visible,
+                    pane.frame.outline(),
+                );
+            }
+        }
+    }
+
     /// Clear hover as the pointer crosses a native application's clip.
     pub(crate) fn leave_other_panes(&self, x: u16, y: u16) {
         for pane in &self.panes.visible {
@@ -180,6 +197,8 @@ impl Presentation {
                 y: i32::from(r.y).saturating_mul(cell.height as i32),
             };
             let placement = Placement {
+                rect,
+                visible: clip,
                 origin: origin(rect),
                 clip: PixelRect {
                     x: origin(clip).x,

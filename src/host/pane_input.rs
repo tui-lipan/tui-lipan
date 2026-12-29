@@ -1,5 +1,5 @@
 //! Reverse half of the local pane connection. Only pointer reports, scroll
-//! gestures and input-method composition cross this channel. The PTY keeps
+//! gestures, explicit file drops and input-method composition cross this channel. The PTY keeps
 //! keyboard shortcuts, terminal focus, paste and session ownership.
 use std::io::{self, Write};
 
@@ -35,6 +35,7 @@ enum Packet {
     Leave,
     Preedit(String, Option<(usize, usize)>),
     Commit(String),
+    Files(Vec<std::path::PathBuf>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -88,6 +89,14 @@ fn valid_text(text: &str) -> bool {
     text.len() <= MAX_TEXT && !text.chars().any(char::is_control)
 }
 
+fn valid_files(paths: &[std::path::PathBuf]) -> bool {
+    !paths.is_empty()
+        && paths.len() <= 64
+        && paths
+            .iter()
+            .all(|p| p.is_absolute() && p.to_str().is_some_and(valid_text))
+}
+
 fn valid_scroll(x: f64, y: f64) -> bool {
     x.abs() <= 65535.0 && y.abs() <= 65535.0
 }
@@ -124,6 +133,13 @@ impl PaneInput {
                     action,
                     p.outside,
                 )
+            }
+            HostEvent::FilesDropped(paths) if valid_files(&paths) => {
+                let packet = Packet::Files(paths);
+                if serde_json::to_vec(&packet).ok()?.len() > MAX_MESSAGE {
+                    return None;
+                }
+                packet
             }
             HostEvent::PointerLeft => Packet::Leave,
             HostEvent::Scroll(s) => {
@@ -162,11 +178,14 @@ impl PaneInput {
     }
 
     /// Whether this report answers a pane's attention mark: a press, scroll
-    /// or committed text. Motion, release and composition alone do not.
+    /// committed text or file drop. Motion, release and composition alone do not.
     pub fn is_activation(&self) -> bool {
         matches!(
             self.0,
-            Packet::Pointer(_, Action::Down(_), _) | Packet::Scroll(..) | Packet::Commit(_)
+            Packet::Pointer(_, Action::Down(_), _)
+                | Packet::Scroll(..)
+                | Packet::Commit(_)
+                | Packet::Files(_)
         )
     }
 
@@ -228,6 +247,7 @@ impl PaneInput {
                 HostEvent::Preedit(Preedit::new(t, c))
             }
             Packet::Commit(t) if valid_text(&t) => HostEvent::Text(t),
+            Packet::Files(paths) if valid_files(&paths) => HostEvent::FilesDropped(paths),
             _ => return Err(io::ErrorKind::InvalidData.into()),
         })
     }

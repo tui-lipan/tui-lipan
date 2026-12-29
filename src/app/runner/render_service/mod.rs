@@ -2067,18 +2067,22 @@ mod tests {
                 let (mut peer, _) = listener.accept().unwrap();
                 peer.set_read_timeout(Some(LIMIT)).unwrap();
                 if attempt < 2 {
-                    peer.write_all(b"LIPN\x02\0\0\0\x08\0\x10\0").unwrap();
+                    let mut hello = *b"LIPN\x02\0\0\0\x08\0\x10\0";
+                    hello[5] = attempt;
+                    peer.write_all(&hello).unwrap();
                 }
                 send.send(peer).unwrap();
             }
         });
         let (wake, wakes) = mpsc::channel();
         let mut pane = NativePane::start(path, || true, move || wake.send(()).is_ok()).unwrap();
-        for _ in 0..2 {
+        for accessibility in [false, true] {
             let mut peer = peers.recv_timeout(LIMIT).unwrap();
             wakes.recv_timeout(LIMIT).unwrap();
             pane.publish(&runner);
-            assert_eq!(PaneFrame::read_from(&peer).unwrap().size(), (40, 10));
+            let frame = PaneFrame::read_from(&peer).unwrap();
+            assert_eq!(frame.size(), (40, 10));
+            assert_eq!(!frame.outline().is_empty(), accessibility);
             assert_eq!(terminal.previous().as_slice(), cells.as_slice());
             #[cfg(feature = "terminal")]
             {

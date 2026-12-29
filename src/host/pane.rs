@@ -46,6 +46,7 @@ pub struct PaneFrame {
 pub struct PaneFrameHandle {
     frame: std::rc::Rc<std::cell::RefCell<Arc<PaneFrame>>>,
     input: Option<std::rc::Rc<dyn Fn(super::PaneInput) -> bool>>,
+    pub(crate) accessibility: bool,
     route: std::rc::Rc<super::pane_input::Route>,
 }
 
@@ -64,9 +65,17 @@ impl PaneFrameHandle {
     pub fn new(frame: Arc<PaneFrame>) -> Self {
         Self {
             frame: std::rc::Rc::new(std::cell::RefCell::new(frame)),
+            accessibility: false,
             input: None,
             route: Default::default(),
         }
+    }
+
+    /// Allow a trusted pane to contribute read-only children to the hosted
+    /// accessibility tree while its native layers are visible. Off by default.
+    pub fn accessibility(mut self, enabled: bool) -> Self {
+        self.accessibility = enabled;
+        self
     }
 
     /// Replace the snapshot for all terminals using this handle.
@@ -80,6 +89,19 @@ impl PaneFrameHandle {
     pub fn on_input(mut self, send: impl Fn(super::PaneInput) -> bool + 'static) -> Self {
         self.input = Some(std::rc::Rc::new(send));
         self
+    }
+
+    /// Forward a file drop explicitly targeted at this app to
+    /// [its root component](crate::Component::on_files_dropped). Only call
+    /// this for a trusted recipient after the user drops on its pane.
+    /// Returns true if queued. A hidden pane, a refused queue or an invalid
+    /// batch returns false without sending any paths. Nothing goes to the PTY.
+    #[cfg(unix)]
+    pub fn drop_files(&self, paths: &[std::path::PathBuf]) -> bool {
+        if paths.len() > 64 || paths.iter().any(|p| p.as_os_str().len() > 4096) {
+            return false;
+        }
+        self.send(super::HostEvent::FilesDropped(paths.to_vec()))
     }
 
     pub(crate) fn send(&self, event: super::HostEvent) -> bool {
@@ -165,6 +187,36 @@ impl PaneFrame {
     }
 }
 
+impl PaneFrame {
+    /// Include a read-only accessibility outline of the visible controls in this
+    /// frame. Only share it with a trusted host that requested accessibility.
+    /// Returns false and leaves plain terminal semantics if the outline exceeds
+    /// the frame metadata budget or the tree has a different viewport.
+    pub fn include_semantics(&mut self, tree: &crate::automation::SemanticTree) -> bool {
+        self.header.outline.clear();
+        if self.size() != (tree.viewport.w, tree.viewport.h) {
+            return false;
+        }
+        let Some(nodes) = crate::automation::PaneNode::outline(tree) else {
+            return false;
+        };
+        if nodes.is_empty() || !crate::automation::PaneNode::valid(&nodes) {
+            return false;
+        }
+        self.header.outline = nodes;
+        if serde_json::to_vec(&self.header).is_ok_and(|data| data.len() <= usize::from(u16::MAX)) {
+            return true;
+        }
+        self.header.outline.clear();
+        false
+    }
+
+    #[cfg(any(feature = "terminal", all(test, unix)))]
+    pub(crate) fn outline(&self) -> &[crate::automation::PaneNode] {
+        &self.header.outline
+    }
+}
+
 impl fmt::Debug for PaneFrame {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PaneFrame")
@@ -176,6 +228,8 @@ impl fmt::Debug for PaneFrame {
 
 #[derive(Serialize, Deserialize)]
 struct Header {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outline: Vec<crate::automation::PaneNode>,
     cell: PixelSize,
     background: Option<Color>,
     cursor: Option<Caret>,
@@ -325,7 +379,8 @@ impl Budget {
 
 impl Header {
     fn valid(&self) -> bool {
-        (1..=PaneFrame::MAX_LAYERS).contains(&usize::from(self.layers))
+        crate::automation::PaneNode::valid(&self.outline)
+            && (1..=PaneFrame::MAX_LAYERS).contains(&usize::from(self.layers))
             && (1..=PaneFrame::MAX_CELL).contains(&self.cell.width)
             && (1..=PaneFrame::MAX_CELL).contains(&self.cell.height)
     }
@@ -357,6 +412,7 @@ impl PaneFrame {
             })
         });
         let header = Header {
+            outline: Vec::new(),
             cell: frame.cell_size,
             background: frame.background,
             cursor,

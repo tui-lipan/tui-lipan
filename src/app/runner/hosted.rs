@@ -435,15 +435,27 @@ impl<C: Component> HostedApp<C> {
     /// Computing the tree walks the realized layout tree, so hosts should only call this when
     /// accessibility is active and the UI has changed.
     pub fn semantics(&self) -> crate::automation::SemanticTree {
-        self.runner.core.semantic_tree(self.runner.focus.focused)
+        self.hosted_semantics(false)
     }
 
     /// Project visible table cells plus the active cursor, retaining logical counts and IDs.
     /// All other widgets use the same projection as [`Self::semantics`].
     pub fn semantics_with_windowed_tables(&self) -> crate::automation::SemanticTree {
-        self.runner
+        self.hosted_semantics(true)
+    }
+
+    fn hosted_semantics(&self, windowed: bool) -> crate::automation::SemanticTree {
+        let tree = self
+            .runner
             .core
-            .table_projection(self.runner.focus.focused, true)
+            .table_projection(self.runner.focus.focused, windowed);
+        #[cfg(all(feature = "terminal", feature = "native-pane"))]
+        let tree = {
+            let mut tree = tree;
+            self.runner.presentation.pane_semantics(&mut tree);
+            tree
+        };
+        tree
     }
 
     /// Whether the semantic tree changed outside a frame since the last call, such as through
