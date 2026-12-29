@@ -475,6 +475,11 @@ impl<'a> AuditTree<'a> {
             .any(|ancestor| self.entries[ancestor].node.focused)
     }
 
+    fn has_terminal_ancestor(&self, idx: usize) -> bool {
+        self.ancestors(idx)
+            .any(|ancestor| self.entries[ancestor].node.role == SemanticRole::Terminal)
+    }
+
     fn behind_active_modal(&self, node: &SemanticNode) -> bool {
         let Some((modal_order, _)) = self.active_modal else {
             return false;
@@ -562,7 +567,10 @@ impl<'a> AuditTree<'a> {
             if !ancestor_focused {
                 focus_roots.push(idx);
 
-                if node.enabled && !node.actions.contains(&SemanticAction::Focus) {
+                if node.enabled
+                    && !node.actions.contains(&SemanticAction::Focus)
+                    && !self.has_terminal_ancestor(idx)
+                {
                     findings.push(finding(
                         AccessibilityFindingCode::FocusedUnfocusableNode,
                         node,
@@ -1364,5 +1372,71 @@ mod tests {
         );
         assert_eq!(ignored.error_count(), 0);
         assert_eq!(ignored.warning_count(), 1);
+    }
+
+    #[test]
+    fn focused_projected_descendant_of_terminal_is_exempt_from_focus_action_check() {
+        let mut projected_child = make_node(
+            2,
+            SemanticRole::TextBox,
+            Rect {
+                x: 2,
+                y: 2,
+                w: 30,
+                h: 1,
+            },
+        );
+        projected_child.name = Some("Search".into());
+        projected_child.focused = true;
+        projected_child.read_only = true;
+        // Projected pane controls have no local actions; focus transfers from the Terminal host.
+        projected_child.actions = Vec::new();
+        projected_child.actionable = false;
+
+        let mut terminal = make_node(
+            1,
+            SemanticRole::Terminal,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 80,
+                h: 24,
+            },
+        );
+        terminal.actions = vec![
+            SemanticAction::Click,
+            SemanticAction::Focus,
+            SemanticAction::Scroll,
+            SemanticAction::SetTextSelection,
+        ];
+        terminal.actionable = true;
+        terminal.children.push(projected_child.clone());
+
+        let terminal_tree = make_tree(vec![terminal]);
+        let terminal_report = terminal_tree.audit_accessibility();
+        assert!(terminal_report.is_clean(), "{terminal_report}");
+
+        // Negative control: outside a Terminal ancestor, a focused node without Focus still fails.
+        let mut group = make_node(
+            3,
+            SemanticRole::Group,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 80,
+                h: 24,
+            },
+        );
+        group.children.push(projected_child);
+
+        let group_tree = make_tree(vec![group]);
+        let group_report = group_tree.audit_accessibility();
+        assert_eq!(
+            group_report
+                .findings_for_code(AccessibilityFindingCode::FocusedUnfocusableNode)
+                .count(),
+            1,
+            "{group_report}"
+        );
     }
 }

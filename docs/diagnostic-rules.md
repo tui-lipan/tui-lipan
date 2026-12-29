@@ -98,8 +98,9 @@ Rust) to run opt-in accessibility and semantic consistency checks.
 
 Accessibility findings omit node names, values, descriptions, text lines, and
 numeric ranges so private user data never enters audit reports. Composite
-internal children (such as a `ComboBox` query input), disabled controls for
-naming checks, scroll containers, and controls behind an open modal are skipped
-to avoid false positives. When combined with `lipan diagnose --accessibility`,
-rules already emitted by the layout/identity pass (`duplicate_automation_id`,
+internal children (such as a `ComboBox` query input), projected descendants of
+`Terminal` for `focused_unfocusable_node`, disabled controls for naming checks,
+scroll containers, and controls behind an open modal are skipped to avoid false
+positives. When combined with `lipan diagnose --accessibility`, rules already
+emitted by the layout/identity pass (`duplicate_automation_id`,
 `modal_without_focus`, and `focus_hidden`) are deduplicated.

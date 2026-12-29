@@ -194,6 +194,11 @@ impl<'a> SnapshotTree<'a> {
         self.ancestors(idx).any(|i| self.nodes[i].is("focused"))
     }
 
+    fn has_terminal_ancestor(&self, idx: usize) -> bool {
+        self.ancestors(idx)
+            .any(|i| self.nodes[i].role == "terminal")
+    }
+
     fn behind_active_modal(&self, node: &Node) -> bool {
         let Some((modal_order, _)) = self.active_modal else {
             return false;
@@ -271,7 +276,7 @@ impl<'a> SnapshotTree<'a> {
             if !self.has_focused_ancestor(idx) {
                 focus_roots.push(idx);
 
-                if node.is("enabled") && !node.can("focus") {
+                if node.is("enabled") && !node.can("focus") && !self.has_terminal_ancestor(idx) {
                     findings.push(node.finding(
                         AccessibilityFindingCode::FocusedUnfocusableNode,
                         "Node reports keyboard focus without advertising the Focus action.".into(),
@@ -732,5 +737,27 @@ mod tests {
                 .iter()
                 .any(|f| f["code"] == "unnamed_interactive_control")
         );
+    }
+
+    #[test]
+    fn focused_terminal_descendant_without_focus_action_is_exempt() {
+        let mut child = node("text_box", Some("Search"), (2, 2, 20, 1));
+        child["focused"] = json!(true);
+        child["read_only"] = json!(true);
+        child["actions"] = json!([]);
+        child["actionable"] = json!(false);
+
+        let mut terminal = node("terminal", None, (0, 0, 80, 24));
+        terminal["actions"] = json!(["click", "focus", "scroll"]);
+        terminal["actionable"] = json!(true);
+        terminal["children"] = json!([child.clone()]);
+
+        assert!(analyze(&snapshot(vec![terminal])).is_empty());
+
+        let mut group = node("group", None, (0, 0, 80, 24));
+        group["children"] = json!([child]);
+        let findings = analyze(&snapshot(vec![group]));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0]["code"], "focused_unfocusable_node");
     }
 }

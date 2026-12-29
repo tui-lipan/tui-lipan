@@ -359,26 +359,7 @@ fn run_scenario_with_accessibility(
                         }
                         let audit_result = match app.snapshot() {
                             Ok(ui) => {
-                                let issues = crate::diagnose::accessibility::analyze(&ui);
-                                let error_count = issues
-                                    .iter()
-                                    .filter(|f| f["severity"] == "error")
-                                    .count();
-                                let warning_count = issues.len().saturating_sub(error_count);
-                                let outcome = if error_count > 0 {
-                                    let codes: Vec<_> = issues
-                                        .iter()
-                                        .filter(|f| f["severity"] == "error")
-                                        .filter_map(|f| f["code"].as_str())
-                                        .take(3)
-                                        .collect();
-                                    Err(format!(
-                                        "{error_count} accessibility error(s), {warning_count} warning(s) ({})",
-                                        codes.join(", ")
-                                    ))
-                                } else {
-                                    Ok(())
-                                };
+                                let (outcome, issues) = evaluate_accessibility_audit(&ui);
                                 accessibility_issues = Some(issues);
                                 outcome
                             }
@@ -399,7 +380,16 @@ fn run_scenario_with_accessibility(
                             }
                             Err(err) => Err(err),
                         };
-                        report("accessibility audit", audit_result, None)?;
+                        let step_result = report("accessibility audit", audit_result, None);
+                        if !quiet
+                            && let Some(issues) = accessibility_issues.as_deref()
+                        {
+                            let warnings = format_accessibility_warnings(issues);
+                            if !warnings.is_empty() {
+                                print!("{warnings}");
+                            }
+                        }
+                        step_result?;
                     }
                     app.finish().inspect_err(|error| {
                         failure = Some(failure::outside_steps("shutdown", error))
@@ -453,6 +443,63 @@ fn run_scenario_with_accessibility(
     report
 }
 
+#[cfg(unix)]
+fn evaluate_accessibility_audit(ui: &Value) -> (Result<(), String>, Vec<Value>) {
+    let issues = crate::diagnose::accessibility::analyze(ui);
+    let error_count = issues.iter().filter(|f| f["severity"] == "error").count();
+    let warning_count = issues.len().saturating_sub(error_count);
+    let outcome = if error_count > 0 {
+        let codes: Vec<_> = issues
+            .iter()
+            .filter(|f| f["severity"] == "error")
+            .filter_map(|f| f["code"].as_str())
+            .take(3)
+            .collect();
+        Err(format!(
+            "{error_count} accessibility error(s), {warning_count} warning(s) ({})",
+            codes.join(", ")
+        ))
+    } else {
+        Ok(())
+    };
+    (outcome, issues)
+}
+
+#[cfg(unix)]
+fn format_accessibility_warnings(issues: &[Value]) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::new();
+    for issue in issues
+        .iter()
+        .filter(|issue| issue["severity"].as_str() == Some("warning"))
+    {
+        let code = issue["code"].as_str().unwrap_or("unknown");
+        let role = issue["role"].as_str().filter(|s| !s.is_empty());
+        let id = issue["id"].as_str().filter(|s| !s.is_empty());
+        let message = issue["message"].as_str().unwrap_or_default();
+
+        let _ = write!(out, "    ! [warning] {code}");
+        match (role, id) {
+            (Some(role), Some(id)) => {
+                let _ = write!(out, "  {role} #{id}");
+            }
+            (Some(role), None) => {
+                let _ = write!(out, "  {role}");
+            }
+            (None, Some(id)) => {
+                let _ = write!(out, "  #{id}");
+            }
+            (None, None) => {}
+        }
+        if !message.is_empty() {
+            let _ = write!(out, "  ·  {message}");
+        }
+        out.push('\n');
+    }
+    out.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,6 +538,121 @@ mod tests {
                 &["--output", "out.json", "--accessibility"].map(OsString::from)
             )
             .is_err()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn warning_only_accessibility_audit_succeeds_and_formats_warning_lines() {
+        let viewport = json!({"x": 0, "y": 0, "w": 80, "h": 24});
+        let modal_btn = json!({
+            "automation_id": "ok",
+            "role": "button",
+            "name": "OK",
+            "description": null,
+            "value": null,
+            "range": null,
+            "text": null,
+            "live": "off",
+            "focused": true,
+            "enabled": true,
+            "read_only": false,
+            "invalid": false,
+            "busy": false,
+            "modal": false,
+            "selected": null,
+            "expanded": null,
+            "checked": null,
+            "level": null,
+            "bounds": {"x": 20, "y": 10, "w": 8, "h": 1},
+            "clipped_bounds": {"x": 20, "y": 10, "w": 8, "h": 1},
+            "in_view": true,
+            "covered": false,
+            "actionable": true,
+            "actions": ["click", "focus"],
+            "overlay_order": 1,
+            "truncated": [],
+            "children": [],
+        });
+        let unnamed_dialog = json!({
+            "automation_id": "confirm_modal",
+            "role": "dialog",
+            "name": null,
+            "description": null,
+            "value": null,
+            "range": null,
+            "text": null,
+            "live": "off",
+            "focused": false,
+            "enabled": true,
+            "read_only": false,
+            "invalid": false,
+            "busy": false,
+            "modal": true,
+            "selected": null,
+            "expanded": null,
+            "checked": null,
+            "level": null,
+            "bounds": {"x": 10, "y": 4, "w": 40, "h": 10},
+            "clipped_bounds": {"x": 10, "y": 4, "w": 40, "h": 10},
+            "in_view": true,
+            "covered": false,
+            "actionable": false,
+            "actions": [],
+            "overlay_order": 1,
+            "truncated": [],
+            "children": [modal_btn],
+        });
+        let snap = json!({
+            "schema": "tui-lipan.semantic/2",
+            "generation": 1,
+            "viewport": viewport,
+            "root": {
+                "automation_id": null,
+                "role": "application",
+                "name": null,
+                "description": null,
+                "value": null,
+                "range": null,
+                "text": null,
+                "live": "off",
+                "focused": false,
+                "enabled": true,
+                "read_only": false,
+                "invalid": false,
+                "busy": false,
+                "modal": false,
+                "selected": null,
+                "expanded": null,
+                "checked": null,
+                "level": null,
+                "bounds": {"x": 0, "y": 0, "w": 80, "h": 24},
+                "clipped_bounds": {"x": 0, "y": 0, "w": 80, "h": 24},
+                "in_view": true,
+                "covered": false,
+                "actionable": false,
+                "actions": [],
+                "overlay_order": null,
+                "truncated": [],
+                "children": [unnamed_dialog],
+            },
+        });
+
+        let (outcome, issues) = evaluate_accessibility_audit(&snap);
+        assert!(
+            outcome.is_ok(),
+            "warnings must preserve passing status: {outcome:?}"
+        );
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0]["code"], "unnamed_dialog");
+        assert_eq!(issues[0]["severity"], "warning");
+
+        let rendered = format_accessibility_warnings(&issues);
+        assert!(rendered.contains("[warning] unnamed_dialog"), "{rendered}");
+        assert!(rendered.contains("dialog #confirm_modal"), "{rendered}");
+        assert!(
+            rendered.contains("Visible dialog has no accessible name"),
+            "{rendered}"
         );
     }
 }
