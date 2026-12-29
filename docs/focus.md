@@ -351,6 +351,11 @@ while components can still observe that focus entered a different region. An unk
 widget replaced during reconciliation may emit a blur/focus pair. Key dynamic focusables when
 stable widget callback identity matters.
 
+If an entire editor moves between panes, give its component a
+[`component_state_key`](components.md#component-state-keys). When the editor's
+live subtree moves with it, even an unkeyed input can keep its focus and
+selection. The new pane's focus scopes and capture rules still apply.
+
 The runtime emits widget blur and focus callbacks first, then invokes the component hooks in
 tree order, parents before children. Link-backed widget callbacks enqueue messages for the next
 pump. A hook can also call `ctx.link().send(msg)` to queue a message after those callbacks.

@@ -428,8 +428,11 @@ impl Element {
     /// or unwrapping parent containers, context providers, portals, or other
     /// restructuring that would normally invalidate the path-based reuse.
     ///
-    /// Only meaningful on elements produced from [`crate::child`]; a no-op on
-    /// other element kinds.
+    /// Give each mounted component a unique state key. On a move, compatible
+    /// widgets in its live subtree retain focus, selection and scroll offsets.
+    /// Changing the state key or component type starts a new instance.
+    ///
+    /// Applies only to elements produced from [`crate::child`].
     pub fn component_state_key(mut self, key: impl Into<Key>) -> Self {
         if let ElementKind::Component(component) = &mut self.kind {
             component.state_key = Some(key.into());
@@ -1025,6 +1028,7 @@ fn context_value_equals<T: PartialEq + 'static>(a: &dyn Any, b: &dyn Any) -> boo
 #[derive(Clone)]
 pub(crate) struct Group {
     pub scope: ScopeId,
+    pub movable: bool,
     pub child: Box<Element>,
 }
 
@@ -1147,6 +1151,7 @@ mod tests {
     fn scoped_group(label: &str) -> Element {
         Element::new(ElementKind::Group(Group {
             scope: TARGET_SCOPE,
+            movable: false,
             child: Box::new(Text::new(label).into()),
         }))
     }
@@ -1275,6 +1280,7 @@ mod tests {
         fn group(scope: u32, child: Element) -> Element {
             Element::new(ElementKind::Group(Group {
                 scope: ScopeId(scope),
+                movable: false,
                 child: Box::new(child),
             }))
         }

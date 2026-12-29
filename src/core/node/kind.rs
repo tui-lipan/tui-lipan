@@ -164,6 +164,7 @@ pub(crate) trait WidgetNode {
 #[derive(Clone)]
 pub(crate) struct GroupNode {
     pub scope: ScopeId,
+    pub movable: bool,
 }
 
 impl WidgetNode for GroupNode {}

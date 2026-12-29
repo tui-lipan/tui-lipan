@@ -18040,3 +18040,5 @@ fn text_area_local_edit_rebinds_secondary_cursors_restored_by_undo() {
         assert_eq!(runner.core.ctx.state.text(), text);
     }
 }
+
+mod component_moves;
