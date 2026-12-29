@@ -9,7 +9,7 @@ use rustc_hash::FxHasher;
 
 use super::DocumentView;
 use super::format::{
-    DocumentStyles, FormatCacheKey, FormatInput, PlainFormatter, SharedFormatKey, shared_format,
+    DocumentStyles, FormatCacheKey, PlainFormatter, SharedFormatKey, shared_format,
 };
 use super::planner::{auto_height_for_visual_plan, build_document_visual_metrics};
 use crate::style::{Padding, ScrollbarVariant};
@@ -329,7 +329,7 @@ pub(crate) fn measure_document_view_constrained_with(
 fn format_document_for_measure(
     dv: &DocumentView,
     styles: &DocumentStyles,
-) -> Rc<super::format::FormattedDocument> {
+) -> Rc<super::format::SharedDocument> {
     let formatter = dv.formatter.as_deref().unwrap_or(&PlainFormatter);
     let shareable = FormatCacheKey::shareable(formatter);
     let format_key = if shareable {
@@ -350,13 +350,13 @@ fn format_document_for_measure(
         return Rc::clone(doc);
     }
 
-    let doc = shared_format(format_key, || {
-        formatter.measure_format(FormatInput {
-            value: &dv.value,
-            content_type: dv.content_type.as_deref(),
-            document_styles: shareable.then_some(styles),
-        })
-    });
+    let doc = shared_format(
+        format_key,
+        formatter,
+        &dv.value,
+        dv.content_type.as_deref(),
+        shareable.then_some(styles),
+    );
     *dv.measure_format_cache.borrow_mut() = Some((local_key, Rc::clone(&doc)));
     doc
 }
@@ -570,7 +570,8 @@ mod tests {
     #[cfg(feature = "markdown")]
     use crate::widgets::document_view::node::{DocumentFlattenCtx, flatten_blocks};
     use crate::widgets::{
-        ContentFormatter, DocumentView, FormattedBlock, FormattedDocument, FormattedLine,
+        ContentFormatter, DocumentView, FormatInput, FormattedBlock, FormattedDocument,
+        FormattedLine,
     };
 
     fn integrated_doc(value: &str) -> DocumentView {
@@ -938,6 +939,98 @@ mod tests {
 
         let natural = measure_document_view(&dv);
         assert_eq!(measure_document_view_constrained(&dv, Some(10)), natural);
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
+    fn markdown_stream_reuses_complete_blocks_in_measure_and_display() {
+        use crate::widgets::document_view::{FormatCache, MarkdownSpacing};
+
+        let styles = Rc::new(DocumentStyles::default());
+        let mut cache = FormatCache::default();
+        for spacing in [
+            MarkdownSpacing::BALANCED,
+            MarkdownSpacing::LOOSE,
+            MarkdownSpacing::COMPACT,
+        ] {
+            let mut source = format!("~~~txt\n{}~~~\n\nNext:\n", "fixed body 🌿\n".repeat(90));
+            let mut original: Option<Arc<str>> = None;
+            let chunks = [
+                "",
+                "\n- first\n",
+                "\n  - nested\n",
+                "    ```rs\n    a\n\n",
+                "    b\n    ```",
+                "\n- second\n\n",
+                "> quote\n",
+                ">\n> > inside\n\n",
+                "a | b\n",
+                "---",
+                " | ---\n",
+                "1 | **x",
+                "**\n\n",
+                "### Title\n---\n\n",
+                "```rust\nlet a = 1;\n\n",
+                "``",
+                "`\n\n",
+                "last [link",
+                "](https://example.org)",
+            ];
+            for (step, chunk) in chunks.into_iter().enumerate() {
+                source.push_str(chunk);
+                let dv = DocumentView::new(source.clone()).markdown_spacing(spacing);
+                let measure = || format_document_for_measure(&dv, &styles);
+                let mut display = || {
+                    cache
+                        .resolve_shared(
+                            dv.formatter.as_ref(),
+                            &dv.value,
+                            None,
+                            dv.content_type.as_ref(),
+                            &styles,
+                        )
+                        .1
+                };
+                let (a, b) = if step % 2 == 0 {
+                    (measure(), display())
+                } else {
+                    (display(), measure())
+                };
+                assert!(Rc::ptr_eq(&a, &b));
+                let cold = dv.formatter.as_ref().unwrap().format(FormatInput {
+                    value: &source,
+                    content_type: dv.content_type.as_deref(),
+                    document_styles: Some(&styles),
+                });
+                // Compare nested spans, source positions and spacers as well as text.
+                assert_eq!(
+                    format!("{:?}", a.blocks),
+                    format!("{:?}", cold.blocks),
+                    "chunk {step}"
+                );
+                let FormattedBlock::CodeBlock(code) = &a.blocks[0] else {
+                    panic!("missing fence")
+                };
+                // A fresh parse joins the fence lines into a new allocation.
+                assert!(
+                    Arc::ptr_eq(
+                        original.get_or_insert_with(|| code.code.clone()),
+                        &code.code
+                    ),
+                    "reparsed the prefix at chunk {step}"
+                );
+            }
+            // Even when the lookup prefix matches, a middle edit must invalidate the block.
+            let edit = source.rfind("fixed body").unwrap();
+            source.replace_range(edit..edit + 1, "E");
+            source.push_str(" extra");
+            let dv = DocumentView::new(source).markdown_spacing(spacing);
+            let fresh = format_document_for_measure(&dv, &styles);
+            let FormattedBlock::CodeBlock(code) = &fresh.blocks[0] else {
+                panic!("missing fence")
+            };
+            assert!(code.code.contains('E'));
+        }
     }
 
     #[cfg(feature = "markdown")]

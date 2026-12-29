@@ -244,6 +244,10 @@ previews. Remove `image` to exercise the link-only build, where `p` toggles line
 
 ### Markdown formatting
 
+For [streaming replies](../perf.md#streaming-markdown-into-documentview),
+keep passing the full Markdown string as it grows. The built-in formatter
+can reuse completed blocks while reinterpreting the trailing text.
+
 With feature `markdown`, you can use `MarkdownFormatter`:
 
 ```rust features=markdown
