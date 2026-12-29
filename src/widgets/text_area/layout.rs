@@ -89,6 +89,9 @@ pub(crate) struct TextAreaVisualCacheEntry {
     pub key: TextAreaVisualKey,
     pub geometry: TextAreaGeometry,
     pub lines: Arc<[TextAreaVisualLine]>,
+    // Only plain, unwrapped rows have a one-to-one mapping to source lines.
+    // Share their immutable text to compare whole rows across edits.
+    plain_source: Option<Arc<str>>,
     /// Whether this layout reserves/reflows for an exactly full caret row.
     pub caret_adjusted: bool,
     #[cfg(feature = "diff-view")]
@@ -101,6 +104,8 @@ pub(crate) struct TextAreaVisualCache {
     secondary: Vec<usize>,
     entries: Vec<TextAreaVisualCacheEntry>,
     prepared_entries: Vec<TextAreaPreparedCacheEntry>,
+    #[cfg(test)]
+    unwrapped_width_measurements: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,6 +171,7 @@ impl TextAreaVisualCache {
         key: TextAreaVisualKey,
         geometry: TextAreaGeometry,
         lines: impl Into<Arc<[TextAreaVisualLine]>>,
+        plain_source: Option<Arc<str>>,
         caret_adjusted: bool,
         #[cfg(feature = "diff-view")] own_source_heights: Option<Arc<Vec<u16>>>,
     ) {
@@ -173,6 +179,7 @@ impl TextAreaVisualCache {
             key,
             geometry,
             lines: lines.into(),
+            plain_source,
             caret_adjusted,
             #[cfg(feature = "diff-view")]
             own_source_heights,
@@ -587,6 +594,24 @@ impl TextAreaVisualLine {
     /// rests on one. An editable caret row past a full line starts at that line's width instead.
     pub(crate) fn is_wrap_padding(&self) -> bool {
         self.continuation && self.start == self.end && self.visual_start_col == 0
+    }
+}
+
+impl TextAreaVisualCacheEntry {
+    /// Compare complete source lines at the same index and at the same distance
+    /// from EOF so insertions and deletions can also reuse the unchanged tail.
+    fn plain_width(&self, line: &str, index: usize, total: usize) -> Option<usize> {
+        let source = self.plain_source.as_ref()?;
+        let matching = |i: usize| {
+            let row = self.lines.get(i)?;
+            (source.get(row.start..row.end)? == line).then_some(row.visual_end_col)
+        };
+        matching(index).or_else(|| {
+            if total == self.lines.len() {
+                return None;
+            }
+            matching(self.lines.len().checked_sub(total - index)?)
+        })
     }
 }
 
@@ -1299,6 +1324,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
     });
 
     let mut caret_adjusted = false;
+    let mut plain_source = None;
     let max_line_width = if has_inline_virtual_text || (!wrap && !folds.is_empty()) {
         let mut max_line_width = 0usize;
         for (idx, source) in source_lines.iter().enumerate() {
@@ -1332,6 +1358,56 @@ pub(crate) fn calculate_text_area_visual_metrics(
             max_line_width = max_line_width.max(width);
         }
         max_line_width
+    } else if !wrap {
+        // Unwrapped rows are independent of viewport width and caret. Their
+        // displayed columns also set the horizontal scroll range, including
+        // grapheme clusters whose width differs from the sum of their scalars.
+        let mut max_line_width = 0;
+        #[cfg(test)]
+        let mut measurements = 0;
+        let previous = if sentinel.is_none() {
+            plain_source = Some(Arc::clone(&text_area.value));
+            cache
+                .as_deref()
+                .and_then(|cache| cache.entries.last())
+                .filter(|entry| entry.key.tab_stop == text_area.tab_display_width)
+        } else {
+            None
+        };
+        for (idx, source) in source_lines.iter().enumerate() {
+            let (start, end) = (source.start, source.end);
+            let line = &value[start..end];
+            let line_width = previous
+                .and_then(|rows| rows.plain_width(line, idx, logical_lines_count))
+                .unwrap_or_else(|| {
+                    #[cfg(test)]
+                    {
+                        measurements += 1;
+                    }
+                    str_visual_width_with_tabs(
+                        line,
+                        sentinel.as_ref(),
+                        0,
+                        text_area.tab_display_width as usize,
+                    )
+                });
+            max_line_width = max_line_width.max(line_width);
+            visual_lines.push(TextAreaVisualLine {
+                line_num: idx + 1,
+                continuation: false,
+                start,
+                end,
+                visual_start_col: 0,
+                visual_end_col: line_width,
+                starts_with_virtual_text: false,
+                ends_with_virtual_text: false,
+            });
+        }
+        #[cfg(test)]
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.unwrapped_width_measurements += measurements;
+        }
+        max_line_width
     } else {
         let prepared_key = cache_key.prepared_key();
         let (prepared, max_line_width) = if let Some(cache) = cache.as_deref_mut() {
@@ -1351,7 +1427,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
             (Arc::new(prepared), width)
         };
 
-        if wrap {
+        {
             let line_ranges = if text_area.read_only {
                 layout_lines(&prepared, content_width)
             } else {
@@ -1417,26 +1493,6 @@ pub(crate) fn calculate_text_area_visual_metrics(
                     ends_with_virtual_text: false,
                 });
             }
-        } else {
-            for (idx, source) in source_lines.iter().enumerate() {
-                let (start, end) = (source.start, source.end);
-                let line_width = str_visual_width_with_tabs(
-                    &value[start..end],
-                    sentinel.as_ref(),
-                    0,
-                    text_area.tab_display_width as usize,
-                );
-                visual_lines.push(TextAreaVisualLine {
-                    line_num: idx + 1,
-                    continuation: false,
-                    start,
-                    end,
-                    visual_start_col: 0,
-                    visual_end_col: line_width,
-                    starts_with_virtual_text: false,
-                    ends_with_virtual_text: false,
-                });
-            }
         }
         max_line_width
     };
@@ -1472,6 +1528,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
                 cache_key,
                 geometry.clone(),
                 lines,
+                None,
                 true,
                 #[cfg(feature = "diff-view")]
                 own_source_heights,
@@ -1601,6 +1658,7 @@ pub(crate) fn calculate_text_area_visual_metrics(
             cache_key,
             geometry.clone(),
             visual_lines,
+            plain_source,
             caret_adjusted,
             #[cfg(feature = "diff-view")]
             own_source_heights_cache,
@@ -2298,6 +2356,49 @@ mod tests {
         assert_eq!(cursor.byte_offset, 2);
         assert_eq!(cursor.position.column, 2);
         assert_eq!(cursor.rect.x, 5);
+    }
+
+    #[test]
+    fn code_edits_only_remeasure_changed_lines_and_match_a_fresh_layout() {
+        let original = (0..4096)
+            .map(|n| format!("列{n}\t= {n};\r\n"))
+            .collect::<String>();
+        let inserted =
+            original.replace("列2048\t= 2048;", "😀\tnew\nlongest line in this document");
+        let removed = inserted.replace("😀\tnew\nlongest line in this document", "👩‍💻");
+        let mut warm = TextAreaVisualCache::default();
+        for (text, tabs, expected) in [
+            (&original, 4, 4097),
+            (&inserted, 4, 2),
+            (&removed, 4, 1),
+            (&removed, 8, 4097),
+        ] {
+            let cursor = text.find("列2049").unwrap();
+            let area = TextArea::new(text.as_str())
+                .preset(crate::TextAreaPreset::Code)
+                .cursor(cursor)
+                .tab_display_width(tabs);
+            let mut cold = TextAreaVisualCache::default();
+            let layout = |cache: &mut TextAreaVisualCache| {
+                calculate_text_area_visual_metrics(&area, 24, false, hash_text(text), Some(cache))
+            };
+            let before = warm.unwrapped_width_measurements;
+            let actual = layout(&mut warm);
+            let reference = layout(&mut cold);
+            assert_eq!(warm.unwrapped_width_measurements - before, expected);
+            assert_eq!(warm.latest_lines(), cold.latest_lines());
+            assert_eq!(actual.max_line_width, reference.max_line_width);
+            assert_eq!(actual.cursor_visual_line, reference.cursor_visual_line);
+            assert_eq!(actual.total_visual_lines, reference.total_visual_lines);
+        }
+    }
+
+    #[test]
+    fn unwrapped_scroll_range_counts_a_joined_emoji_once() {
+        let area = make_textarea("👩‍💻", false, false);
+        let (_, _, max_width, content_width) = calc(&area, 3);
+        assert_eq!(content_width, 2);
+        assert_eq!(max_width, 2);
     }
 
     #[test]

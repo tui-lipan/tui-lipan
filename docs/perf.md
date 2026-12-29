@@ -439,6 +439,17 @@ cargo bench --features diff-view --bench diff_view -- diff_view/edit_ \
   --sample-size 50 --warm-up-time 2 --measurement-time 5
 ```
 
+### Widths in unwrapped editors
+
+For large files, [`TextAreaPreset::Code`](text-editing.md#textarea--texteditor)
+keeps one visual row per line by default. Unwrapped editors skip building the
+per-character tables used for wrapping. For plain lines, each layout can
+compare the current bytes to the row at the same line number or the same
+distance from the end of the document. An exact match with unchanged tab
+settings reuses the measured width. The two most recent layouts can hold
+shared references to the original text. Scanning the bytes and rebuilding
+row offsets still take time proportional to the document size.
+
 ### Incremental editor highlighting
 
 With `syntax-lipan`, a `TextArea` using [`LipanSyntax`](text-editing.md#syntax-highlighting)

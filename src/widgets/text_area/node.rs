@@ -1061,6 +1061,7 @@ mod tests {
                 starts_with_virtual_text: false,
                 ends_with_virtual_text: false,
             }],
+            None,
             false,
             #[cfg(feature = "diff-view")]
             None,

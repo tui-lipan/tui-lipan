@@ -201,6 +201,14 @@ the completed full-width word from the preceding row. Cursor-only movement after
 same visual continuation row and word break until the text or wrapping constraints change. Auto
 height reserves this caret-adjusted continuation capacity independently of the current cursor.
 
+For large source files, `TextAreaPreset::Code` disables wrapping. In this mode
+the editor can reuse the displayed widths of unchanged lines across edits,
+including lines shifted by a newline insertion or deletion. It still scans
+the text and updates byte ranges for the whole document. Changing the tab
+display width, folding lines, or adding inline hints or placeholders can
+require fresh measurements. The horizontal scroll range uses the displayed
+line widths, so a joined emoji such as 👩‍💻 occupies two columns.
+
 ### Syntax highlighting
 
 Enable `syntax-lipan` to use [lipan-syntax](https://github.com/tui-lipan/lipan-syntax)
