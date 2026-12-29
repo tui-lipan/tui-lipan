@@ -111,8 +111,9 @@ same widgets in a standalone desktop window.
 Shortcuts, focus and paste still travel through the terminal. The desktop can
 forward pointer positions within a cell, two-axis scrolling including trackpad
 momentum, and input method composition and commits over the local connection.
-The app processes these through its existing event loop. A trusted host can also request a read-only accessibility outline and forward an
-explicit file drop. The pane cannot issue commands to the host.
+The app processes these through its existing event loop. A trusted host can
+also request a read-only accessibility outline and forward text and file drops.
+The pane cannot issue commands to the host.
 
 ### Embedding a local app
 
@@ -146,10 +147,39 @@ After composing a frame, read `HostedApp::semantics()` or
 with host-relative bounds and distinct IDs. Only the focused pane passes focus
 to its child. Names, public values and control states are available for reading.
 Actions, automation IDs, editor buffers and masked values stay in the app.
+A password field retains its `ValueSensitivity::Masked` marker without its
+contents or length.
 A host that captures its own `PaneFrame` can call `include_semantics` with
 the tree for that frame. Trees over 256 visible nodes, 20 levels, 24 KiB of
 labels and values or the 65,535-byte header budget leave the usual terminal
 semantics intact. The same applies during cell fallback.
+
+### Routing drops between panes
+
+In the outer app, [register for drops](drag-and-drop.md#accept-drops) and set
+`PaneFrameHandle::drag_and_drop(true)` on each trusted local connection that
+can handle a copy. Install `on_input` before sharing the handle. Only enable
+this for a recipient that expects [direct drops](drag-and-drop.md#direct-drops).
+Leave it off to keep the outer app's current drag protocol, including any
+terminal multiplexer routing.
+
+A window sends `HostEvent::DragAndDrop` with matching zero-based cells and
+physical pixels within the content grid. Report positions outside the grid
+as out of bounds. Never clamp a missing position to the first or last cell.
+The framework tests the visible clip of each composed pane. Crossing a divider
+ends the old preview and the new target gets the full offer. The pointer at
+release determines the recipient, independently of keyboard focus. Drops on
+other targets and offers without a supported MIME type still reach the
+outer app's `on_host_drag_and_drop`.
+
+The framework requests data only after release. It accepts copies of local
+file URI lists and UTF-8 plain text, preferring files when both are offered.
+A transfer stays on its original connection. A hidden or replaced pane, a
+withdrawn opt-in, a rejected input queue or invalid data cancels delivery
+without pasting elsewhere. The raw stream and encoded packet each have a
+16 KiB limit. Text may contain tabs and line breaks but no other controls.
+`PaneInput::is_drop()` identifies a completed drop so a host can forward it
+once even when typing normally goes to more than one pane.
 
 On Unix, call `PaneFrameHandle::drop_files(&paths)` on the intended recipient
 after a user drops files onto a trusted pane. It sends one `FilesDropped` event
@@ -472,7 +502,9 @@ these, and the run loop sees nothing else of it.
   right to make room; in a pane it covers the cells after the program's cursor, as terminals draw
   it. A blinking caret stays lit while it shows. It is never typed and never reaches a pane's program: the input
   method commits with `Text`, and empty preedit text clears it. A preedit belongs to the widget
-  that had the focus.
+  that had the focus. Losing window focus clears the composition. If a
+  multiplexer sends committed text over the PTY instead, the native connection
+  receives an empty preedit to clear the preview.
 - A `HostPointer` is at a cell, and `sub_cell` is where in it, in pixels, when the host knows.
 - `Scroll` is for a trackpad or a wheel finer than its notches. Pass on what the platform says,
   unrounded: the app adds it up for each axis, and starts over when it turns back or the target or
@@ -488,7 +520,8 @@ these, and the run loop sees nothing else of it.
   by physical pixels without damaging cells, then smoothly settle onto the nearest cell boundary when
   input pauses.
 - `FilesDropped` has no position, which most windows do not tell (`Component::on_files_dropped`). A
-  host that knows sends `DragAndDrop` events.
+  host that knows sends `DragAndDrop` events for negotiation, or
+  [`DirectDrop`](drag-and-drop.md#direct-drops) when it already handles negotiation.
 - `CloseRequested` is the app's to answer (`Component::on_close_requested`). It quits by default; an
   editor asks to save first and quits later, or not at all.
 - `SemanticAction` routes an assistive technology's request (activate, focus, edit or select text,

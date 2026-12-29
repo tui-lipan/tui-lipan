@@ -1189,6 +1189,18 @@ their displayed strings match. Convert from strings, `Arc<str>`, `u64` or
 | `DragReorderMode::Live` | Emit reorder events as the drag crosses tab boundaries **(default)** |
 | `DragReorderMode::OnDrop` | Preview the reordered tabs in the bar while dragging and emit one reorder event when the mouse is released |
 
+### `DirectDrop`
+
+`tui_lipan::dnd::DirectDrop` is the [positioned copy](drag-and-drop.md#direct-drops)
+delivered to the root. Match it with a wildcard for future variants.
+
+| Variant | Meaning |
+|---------|---------|
+| `Over { position, files }` | Preview local files when `files` is true, otherwise text |
+| `Leave` | The drag left or was canceled |
+| `Text { position, text }` | Complete UTF-8 string |
+| `Files { position, paths }` | Local paths in offer order |
+
 ### `DropInsertion`
 
 `tui_lipan::DropInsertion` has two variants, `Before` and `After`. The

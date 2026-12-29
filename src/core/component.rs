@@ -779,6 +779,16 @@ pub trait Component: Sized + 'static {
         Update::none()
     }
 
+    /// **Root only.** A host handles negotiation and delivers a positioned copy directly.
+    /// The default forwards files to [`Self::on_files_dropped`] and ignores text and previews.
+    /// No content is pasted into a focused widget or a terminal automatically.
+    fn on_direct_drop(&mut self, event: crate::dnd::DirectDrop, ctx: &mut Context<Self>) -> Update {
+        match event {
+            crate::dnd::DirectDrop::Files { paths, .. } => self.on_files_dropped(&paths, ctx),
+            _ => Update::none(),
+        }
+    }
+
     /// **Root only.** Called when files are dropped on a host that does not say where, as most windows
     /// do not. One that does sends [`Self::on_host_drag_and_drop`] instead.
     fn on_files_dropped(

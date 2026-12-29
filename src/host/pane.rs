@@ -47,6 +47,7 @@ pub struct PaneFrameHandle {
     frame: std::rc::Rc<std::cell::RefCell<Arc<PaneFrame>>>,
     input: Option<std::rc::Rc<dyn Fn(super::PaneInput) -> bool>>,
     pub(crate) accessibility: bool,
+    pub(crate) drag_and_drop: bool,
     route: std::rc::Rc<super::pane_input::Route>,
 }
 
@@ -66,6 +67,7 @@ impl PaneFrameHandle {
         Self {
             frame: std::rc::Rc::new(std::cell::RefCell::new(frame)),
             accessibility: false,
+            drag_and_drop: false,
             input: None,
             route: Default::default(),
         }
@@ -75,6 +77,16 @@ impl PaneFrameHandle {
     /// accessibility tree while its native layers are visible. Off by default.
     pub fn accessibility(mut self, enabled: bool) -> Self {
         self.accessibility = enabled;
+        self
+    }
+
+    /// Let this trusted local app take positioned copies of text and files.
+    /// Off by default. The outer app registers for drops with
+    /// [`AcceptDrops`](crate::dnd::ProgramCommand::AcceptDrops). While a native frame
+    /// is visible the recipient gets [`Component::on_direct_drop`](crate::Component::on_direct_drop)
+    /// through [`Self::on_input`]. A refused transfer never falls back to paste.
+    pub fn drag_and_drop(mut self, enabled: bool) -> Self {
+        self.drag_and_drop = enabled;
         self
     }
 
@@ -116,6 +128,7 @@ impl PaneFrameHandle {
             HostEvent::Pointer(p) => Some(p.kind),
             _ => None,
         };
+        let commit = matches!(event, HostEvent::Text(_));
         let composition = match &event {
             HostEvent::Preedit(p) => Some(!p.text.is_empty()),
             HostEvent::Text(_) => Some(false),
@@ -135,8 +148,33 @@ impl PaneFrameHandle {
             if let Some(active) = composition {
                 self.route.composing.set(active);
             }
+        } else if commit {
+            // The PTY may carry committed text to synchronized panes. It
+            // cannot end the composition we showed on this connection.
+            self.end_composition();
         }
         accepted
+    }
+
+    pub(crate) fn can_drop(&self, previewed: bool) -> bool {
+        self.input.is_some()
+            && self.route.visible.get()
+            && (!previewed || self.route.drag_over.get())
+    }
+
+    pub(crate) fn send_drop(&self, drop: crate::dnd::DirectDrop) -> bool {
+        let over = matches!(drop, crate::dnd::DirectDrop::Over { .. });
+        if self.drag_and_drop && self.send(super::HostEvent::DirectDrop(drop)) {
+            self.route.drag_over.set(over);
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn leave_drop(&self) {
+        if self.route.drag_over.replace(false) {
+            self.send(super::HostEvent::DirectDrop(crate::dnd::DirectDrop::Leave));
+        }
     }
 
     pub(crate) fn grabs(&self, button: crate::core::event::MouseButton) -> bool {
@@ -147,6 +185,7 @@ impl PaneFrameHandle {
         if !visible {
             self.route.grab.set(None);
             self.leave();
+            self.leave_drop();
             self.end_composition();
         }
         self.route.visible.set(visible);

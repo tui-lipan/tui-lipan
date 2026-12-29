@@ -18,6 +18,37 @@ use super::{DragPosition, MachineId, ProgramCommand, TaggedEvent, TerminalEvent}
 use crate::core::element::Key;
 use crate::style::Rect;
 
+/// A host has already negotiated a copy. No protocol reply is needed.
+/// Positions are relative to the receiving app, including in an embedded pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum DirectDrop {
+    /// A drag entered or moved. No contents have been requested.
+    Over {
+        /// Where the pointer is.
+        position: DragPosition,
+        /// Whether the offer is for local files instead of plain text.
+        files: bool,
+    },
+    /// The drag left or was canceled.
+    Leave,
+    /// The user dropped UTF-8 text. Treat it as data, never as keystrokes.
+    Text {
+        /// Where the pointer was released.
+        position: DragPosition,
+        /// The complete text.
+        text: String,
+    },
+    /// The user dropped local files.
+    Files {
+        /// Where the pointer was released.
+        position: DragPosition,
+        /// The paths in the order offered.
+        paths: Vec<std::path::PathBuf>,
+    },
+}
+
 /// An event from the host terminal, with the widgets it happened over.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HostEvent {

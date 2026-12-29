@@ -36,7 +36,7 @@ pub use self::drag_out::{
     DragImage, HostDrag, HostDragFinished, HostDragItems, HostDragSource, HostDragStart,
 };
 pub use self::event::{EventDecoder, TaggedEvent, TerminalEvent, data_meta};
-pub use self::host::{HostDragAndDrop, HostEvent, HostTarget};
+pub use self::host::{DirectDrop, HostDragAndDrop, HostEvent, HostTarget};
 pub use self::machine_id::MachineId;
 pub use self::registration::{ChildRegistration, DragRegistration, DropRegistration};
 pub use self::router::{Hit, Output, Router};

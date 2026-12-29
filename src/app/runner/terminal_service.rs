@@ -59,7 +59,24 @@ impl<C: Component> AppRunner<C> {
         event: crate::dnd::TaggedEvent,
     ) -> (crate::UpdateLevel, bool) {
         let started = event.event == crate::dnd::TerminalEvent::DragStarted;
+        #[cfg(not(all(feature = "native-pane", feature = "terminal")))]
         let (level, _) = self.core.on_host_drag_and_drop(event);
+        #[cfg(all(feature = "native-pane", feature = "terminal"))]
+        let level = {
+            let client = event.client_id;
+            let channel = std::rc::Rc::clone(&self.core.ctx.env().host_drag_and_drop);
+            let mut level = crate::UpdateLevel::None;
+            self.presentation.route_drop(
+                event,
+                |command| {
+                    let mut bytes = Vec::new();
+                    command.encode(client, &mut bytes);
+                    channel.push(&bytes);
+                },
+                |event| level = self.core.on_host_drag_and_drop(event).0,
+            );
+            level
+        };
         if started {
             self.end_pointer_gesture_for_host_drag();
         }

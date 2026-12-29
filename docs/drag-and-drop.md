@@ -71,6 +71,18 @@ protocol they are dropped, so registering unconditionally is safe; `HostDragAndD
 says which case applies. The runtime withdraws the app's registrations when it exits or hands the
 terminal to another program, and registers again when it gets the terminal back.
 
+## Direct drops
+
+When the host negotiates a copy itself, the root component receives
+`on_direct_drop` with a [`tui_lipan::dnd::DirectDrop`](enums.md#directdrop).
+Use the position to preview the target on `Over`, and clear that preview on
+`Leave`, `Text` or `Files`. A drop can arrive without a preview. The position
+is relative to this app, including when it runs [in a pane](hosting.md#routing-drops-between-panes).
+Inspect the complete payload before using it. No protocol reply is needed.
+
+By default, files go to `on_files_dropped` and text is ignored. The framework
+never turns dropped text into keystrokes or a paste.
+
 ## Find the widget under a drag
 
 Every event that carries a position (`DragOver`, `Drop`, `DragGesture`) arrives with

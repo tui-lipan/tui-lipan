@@ -246,6 +246,7 @@ impl<C: Component> AppRunner<C> {
                 dirty.mark_paint();
             }
             HostEvent::Focus(false) => {
+                self.preedit = None;
                 self.set_window_focused(false, dirty);
                 self.side_tracker = Default::default();
                 self.shift_pause.reset();
@@ -292,6 +293,10 @@ impl<C: Component> AppRunner<C> {
                 }
             }
             HostEvent::PointerLeft => self.apply_pointer_leave(dirty),
+            HostEvent::DirectDrop(event) => {
+                let level = self.core.on_direct_drop(event);
+                self.apply_root_update(dirty, level);
+            }
             HostEvent::FilesDropped(paths) => {
                 let level = self.core.on_files_dropped(&paths);
                 self.apply_root_update(dirty, level);

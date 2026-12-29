@@ -14,6 +14,9 @@ use crate::host::{
 use crate::prelude::*;
 use crate::widgets::{TextAreaPasteEvent, TextAreaVimMode};
 
+#[cfg(all(unix, feature = "native-pane", feature = "terminal"))]
+mod drops;
+
 const CELL: PixelSize = PixelSize {
     width: 10,
     height: 20,
@@ -50,6 +53,23 @@ impl Component for Shown {
     fn on_paste(&mut self, text: &str, _: PasteOrigin, _: &mut Context<Self>) -> KeyUpdate {
         self.log.borrow_mut().push(format!("paste {text}"));
         KeyUpdate::handled(Update::none())
+    }
+
+    #[cfg(all(unix, feature = "native-pane", feature = "terminal"))]
+    fn on_host_drag_and_drop(
+        &mut self,
+        event: crate::dnd::HostEvent,
+        _: &mut Context<Self>,
+    ) -> Update {
+        use crate::dnd::TerminalEvent;
+        self.log.borrow_mut().push(match event.event {
+            TerminalEvent::DragOver {
+                mimes: Some(mimes), ..
+            } => format!("over {}", mimes[0]),
+            TerminalEvent::DragLeave => "leave".into(),
+            other => format!("{other:?}"),
+        });
+        Update::none()
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
@@ -457,6 +477,9 @@ fn a_blinking_caret_stays_lit_while_an_input_method_composes() {
     assert!(settle(&mut app).contains('か'));
     app.runner.animation.blink_visible = false;
     assert!(!app.runner.caret_blinks() && app.runner.caret_blink_lit());
+    app.dispatch(HostEvent::Focus(false));
+    app.dispatch(HostEvent::Focus(true));
+    assert!(!settle(&mut app).contains('か'));
 }
 
 fn scroll_views_with(app_config: App, max_surfaces: usize) -> (HostedApp<Shown>, Log) {
@@ -706,9 +729,9 @@ fn connected_terminal_routes_pointer_scroll_and_ime_once_then_falls_back() {
     let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 100)));
     screen.borrow_mut().process_bytes(b"\x1b[?1003h\x1b[?1006h");
     let received = Rc::new(RefCell::new(Vec::new()));
-    let native = PaneFrameHandle::new(child_frame()).on_input({
+    let record = {
         let received = received.clone();
-        move |input| {
+        move |input: PaneInput| {
             let mut bytes = Vec::new();
             input.write_to(&mut bytes).unwrap();
             received
@@ -716,7 +739,8 @@ fn connected_terminal_routes_pointer_scroll_and_ime_once_then_falls_back() {
                 .push(PaneInput::read_from(&bytes[..]).unwrap());
             true
         }
-    });
+    };
+    let native = PaneFrameHandle::new(child_frame()).on_input(record.clone());
     let drop_target = native.clone();
     let files = [std::path::PathBuf::from("/tmp/draft 01.txt")];
     assert!(!drop_target.drop_files(&files));
@@ -727,7 +751,10 @@ fn connected_terminal_routes_pointer_scroll_and_ime_once_then_falls_back() {
             let route = if ctx.state.is_empty() {
                 native.clone()
             } else {
-                native.clone().on_input(|_| false)
+                let record = record.clone();
+                native
+                    .clone()
+                    .on_input(move |input| !input.is_activation() && record(input))
             };
             Terminal::new()
                 .screen(crate::widgets::TerminalScreenHandle::new(screen.clone()))
@@ -804,9 +831,16 @@ fn connected_terminal_routes_pointer_scroll_and_ime_once_then_falls_back() {
     parent.runner.core.ctx.link().send("synchronized".into());
     settle(&mut parent);
     assert_eq!(parent.runner.core.ctx.state, "synchronized");
+    received.borrow_mut().clear();
+    let preview = HostEvent::Preedit(Preedit::new("kai", None));
+    parent.dispatch(preview.clone());
     parent.dispatch(HostEvent::Text("改".into()));
     settle(&mut parent);
     assert_eq!(*pty.borrow(), ["改"]);
+    assert_eq!(
+        *received.borrow(),
+        [preview, HostEvent::Preedit(Preedit::default())]
+    );
 }
 
 #[test]
@@ -929,7 +963,12 @@ fn connected_terminal_shares_only_the_presented_accessibility_outline() {
         .unwrap();
     assert_eq!(input.name.as_deref(), Some("Passphrase"));
     assert!(input.focused && !terminal.focused);
-    assert!(input.value.is_none() && input.text.is_none() && input.actions.is_empty());
+    let redacted = input.value.as_ref().expect("retain the password role");
+    assert_eq!(
+        redacted.sensitivity,
+        crate::automation::ValueSensitivity::Masked
+    );
+    assert!(redacted.text.is_none() && input.text.is_none() && input.actions.is_empty());
     assert_ne!(input.id, terminal.id);
     handle.set(child_frame());
     assert_eq!(

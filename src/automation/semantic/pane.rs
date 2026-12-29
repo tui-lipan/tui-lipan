@@ -13,6 +13,8 @@ pub(crate) struct PaneNode {
     name: Option<String>,
     value: Option<String>,
     rect: (i16, i16, u16, u16),
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    masked: bool,
     focused: bool,
     enabled: bool,
     selected: Option<bool>,
@@ -38,11 +40,16 @@ impl PaneNode {
                     return None;
                 }
                 *left = left.checked_sub(1)?;
+                let masked = node.text.as_ref().is_some_and(|text| text.masked)
+                    || node
+                        .value
+                        .as_ref()
+                        .is_some_and(|v| v.sensitivity == ValueSensitivity::Masked);
                 let private = node
                     .value
                     .as_ref()
                     .is_some_and(|v| v.sensitivity != ValueSensitivity::Public)
-                    || node.text.as_ref().is_some_and(|text| text.masked);
+                    || masked;
                 let name = node
                     .name
                     .as_deref()
@@ -64,6 +71,7 @@ impl PaneNode {
                     name: name.map(str::to_owned),
                     value: value.map(str::to_owned),
                     rect: (r.x, r.y, r.w, r.h),
+                    masked,
                     focused: node.focused,
                     enabled: node.enabled,
                     selected: node.selected,
@@ -93,6 +101,7 @@ impl PaneNode {
             nodes.iter().all(|n| {
                 depth < MAX_DEPTH
                     && seen.len() < MAX_NODES
+                    && (!n.masked || (n.value.is_none() && n.children.is_empty()))
                     && seen.insert(n.id)
                     && (!n.focused || !std::mem::replace(focus, true))
                     && check(&n.children, depth + 1, seen, focus)
@@ -200,7 +209,11 @@ impl Projection<'_> {
                 );
                 node.runtime_node = None;
                 node.pointer_node = None;
-                node.value = n.value.clone().map(SemanticValue::public);
+                node.value = if n.masked {
+                    Some(SemanticValue::redacted(ValueSensitivity::Masked))
+                } else {
+                    n.value.clone().map(SemanticValue::public)
+                };
                 node.expanded = n.expanded;
                 node.checked = n.checked;
                 node.focused = n.focused && std::mem::take(&mut self.focused);

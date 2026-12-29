@@ -2100,6 +2100,21 @@ mod tests {
                 let mut dirty = crate::app::interaction_state::DirtyTracker::default();
                 pane.sync_profile(&mut runner, &mut dirty);
                 assert_eq!(pane.control.next_input(), Some(event));
+                let drop = HostEvent::DirectDrop(crate::dnd::DirectDrop::Text {
+                    position: crate::dnd::DragPosition {
+                        cell_x: 3,
+                        cell_y: 1,
+                        pixel_x: 27,
+                        pixel_y: 18,
+                    },
+                    text: "東京\nZürich".into(),
+                });
+                PaneInput::from_event(drop.clone())
+                    .unwrap()
+                    .write_to(&peer)
+                    .unwrap();
+                wakes.recv_timeout(LIMIT).unwrap();
+                assert_eq!(pane.control.next_input(), Some(drop));
                 assert_eq!(runner.max_surfaces, PaneFrame::MAX_LAYERS);
             }
             pane.control.pause(true);

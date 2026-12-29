@@ -38,6 +38,7 @@ instance (`self`). Use `type State = ()` when the component needs no local UI st
 | `on_host_theme_changed` | No | `(&mut self, &mut Context<Self>) -> Update` | React to host terminal palette or light/dark scheme changes |
 | `on_focus_changed` | No | `(&mut self, &FocusChanged, &mut Context<Self>) -> Update` | Observe a completed widget focus transition |
 | `on_host_drag_and_drop` | No, root only | `(&mut self, HostEvent, &mut Context<Self>) -> Update` | Respond to the host's drag-and-drop protocol |
+| `on_direct_drop` | No, root only | `(&mut self, dnd::DirectDrop, &mut Context<Self>) -> Update` | Handle [positioned copies](drag-and-drop.md#direct-drops) delivered by the host |
 | `on_files_dropped` | No, root only | `(&mut self, &[PathBuf], &mut Context<Self>) -> Update` | Take files dropped on a [host](hosting.md#events) that does not say where |
 | `on_close_requested` | No, root only | `(&mut self, &mut Context<Self>) -> Update` | Answer a [host](hosting.md#events) asked to close, such as a window; quits by default |
 | `on_props_changed` | No | `(&mut self, &Props, &mut Context<Self>) -> Update` | React to property changes |
