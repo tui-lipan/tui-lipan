@@ -157,6 +157,7 @@ pub struct OffscreenDocSelection {
 /// Selection state for one `DocumentView`.
 #[derive(Clone)]
 pub struct SingleDocSelection {
+    pub copy_excluded_source_lines: Option<Arc<Vec<usize>>>,
     pub selection_cursor: usize,
     pub selection_anchor: Option<usize>,
     pub table_rect_selection: Option<DocumentTableRectSelection>,

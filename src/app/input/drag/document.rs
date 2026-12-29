@@ -5,27 +5,9 @@ use std::sync::Arc;
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::ui::capabilities::selection_range;
 use crate::widgets::SingleDocSelection;
-use crate::widgets::document_view::node::{DocumentViewNode, VisualLineKind};
+use crate::widgets::document_view::node::{DocumentViewNode, VisualCache, VisualLineKind};
 
 use super::*;
-fn document_view_excluded_newline_ranges(doc: &DocumentViewNode) -> Vec<(usize, usize)> {
-    let mut excluded = Vec::new();
-    let Some(source_lines) = &doc.copy_excluded_source_lines else {
-        return excluded;
-    };
-
-    for (index, visual) in doc.visual_cache.lines.iter().enumerate() {
-        if !source_lines.contains(&visual.source_line) {
-            continue;
-        }
-        if let Some(newline) = doc.visual_cache.newline_after(index) {
-            excluded.push((newline, newline.saturating_add(1)));
-        }
-    }
-
-    excluded
-}
-
 fn document_view_selected_slice(
     tree: &NodeTree,
     id: NodeId,
@@ -57,25 +39,34 @@ pub(crate) fn document_view_selected_text_from_node(
     end: usize,
     apply_exclusions: bool,
 ) -> Option<String> {
+    selected_cache_text(
+        &doc.visual_cache,
+        doc.copy_excluded_source_lines.as_deref().map(Vec::as_slice),
+        start,
+        end,
+        apply_exclusions,
+    )
+}
+
+fn selected_cache_text(
+    cache: &VisualCache,
+    excluded: Option<&[usize]>,
+    start: usize,
+    end: usize,
+    apply_exclusions: bool,
+) -> Option<String> {
     if start >= end {
         return Some(String::new());
     }
-
-    let excluded = if apply_exclusions {
-        document_view_excluded_newline_ranges(doc)
-    } else {
-        Vec::new()
-    };
-
     let mut out = String::new();
     let mut emitted_block_ranges = Vec::<(usize, usize)>::new();
 
-    for (index, line) in doc.visual_cache.lines.iter().enumerate() {
+    for (index, line) in cache.lines.iter().enumerate() {
         if line.kind.is_chrome() {
             continue;
         }
-        let line_start = *doc.visual_cache.line_starts.get(index)?;
-        let line_len = *doc.visual_cache.line_lengths.get(index)?;
+        let line_start = *cache.line_starts.get(index)?;
+        let line_len = *cache.line_lengths.get(index)?;
         let line_end = line_start.saturating_add(line_len);
         let block_range = matches!(line.kind, VisualLineKind::SourceBlockRow { .. })
             .then_some((line_start, line_end));
@@ -85,7 +76,7 @@ pub(crate) fn document_view_selected_text_from_node(
         let duplicate_block_row =
             block_range.is_some_and(|range| emitted_block_ranges.contains(&range));
         if overlap_start < overlap_end && !duplicate_block_row {
-            let text = doc.visual_cache.line_texts.get(index)?.as_ref();
+            let text = cache.line_texts.get(index)?.as_ref();
             let local_start = overlap_start.saturating_sub(line_start);
             let local_end = overlap_end.saturating_sub(line_start);
             out.push_str(text.get(local_start..local_end)?);
@@ -94,7 +85,7 @@ pub(crate) fn document_view_selected_text_from_node(
             }
         }
 
-        let Some(newline_start) = doc.visual_cache.newline_after(index) else {
+        let Some(newline_start) = cache.newline_after(index) else {
             continue;
         };
         let newline_end = newline_start.saturating_add(1);
@@ -102,15 +93,11 @@ pub(crate) fn document_view_selected_text_from_node(
             continue;
         }
 
-        if apply_exclusions
-            && excluded.iter().any(|(excluded_start, excluded_end)| {
-                newline_start >= *excluded_start && newline_start < *excluded_end
-            })
-        {
+        if apply_exclusions && excluded.is_some_and(|lines| lines.contains(&line.source_line)) {
             continue;
         }
 
-        let next = &doc.visual_cache.lines[index + 1];
+        let next = &cache.lines[index + 1];
         if !is_soft_document_view_line_break(line, next) {
             out.push('\n');
         } else if let VisualLineKind::Text {
@@ -148,6 +135,7 @@ fn is_soft_document_view_line_break(
 
 fn selected_text_slice_for_item(
     tree: &NodeTree,
+    scroll_view_id: NodeId,
     item: &DocumentViewSharedLinearItem,
     local_start: usize,
     local_end: usize,
@@ -159,18 +147,27 @@ fn selected_text_slice_for_item(
     if let Some(nid) = item.node_id {
         document_view_selected_slice(tree, nid, local_start, local_end, apply_exclusions)
     } else {
-        let text = item.phantom_flat_text.as_ref()?;
-        let start = local_start.min(text.len());
-        let end = local_end.min(text.len());
-        if start >= end {
-            return Some(String::new());
-        }
-        Some(text.get(start..end)?.to_string())
+        let NodeKind::ScrollView(sv) = &tree.node(scroll_view_id).kind else {
+            return None;
+        };
+        let sel = sv
+            .offscreen_doc_selections
+            .get(&item.child_key)?
+            .docs
+            .get(item.doc_slot)?;
+        selected_cache_text(
+            &sel.visual_cache,
+            sel.copy_excluded_source_lines.as_deref().map(Vec::as_slice),
+            local_start,
+            local_end,
+            apply_exclusions,
+        )
     }
 }
 
 fn selected_text_for_global_range(
     tree: &NodeTree,
+    scroll_view_id: NodeId,
     items: &[DocumentViewSharedLinearItem],
     global_start: usize,
     global_end: usize,
@@ -189,9 +186,14 @@ fn selected_text_for_global_range(
         }
         let local_start = overlap_start.saturating_sub(item.global_start);
         let local_end = overlap_end.saturating_sub(item.global_start);
-        let Some(slice) =
-            selected_text_slice_for_item(tree, item, local_start, local_end, apply_exclusions)
-        else {
+        let Some(slice) = selected_text_slice_for_item(
+            tree,
+            scroll_view_id,
+            item,
+            local_start,
+            local_end,
+            apply_exclusions,
+        ) else {
             continue;
         };
         if !slice.is_empty() {
@@ -317,7 +319,7 @@ pub(crate) fn handle_document_view_shared_linear_drag(
     let anchor_global = stable_anchor
         .and_then(|sa| anchor_global_for_shared_drag(&items, sa))
         .or_else(|| global_cursor_from_local(&items, id, anchor_local))?;
-    shared_linear_drag_with_globals(tree, x, y, &items, anchor_global)
+    shared_linear_drag_with_globals(tree, scroll_view_id, x, y, &items, anchor_global)
 }
 
 /// Shared linear drag when the anchor `DocumentView` node was swept off-screen.
@@ -337,11 +339,12 @@ pub(crate) fn handle_document_view_shared_linear_drag_offscreen(
         return None;
     }
     let anchor_global = anchor_global_for_shared_drag(&items, stable_anchor)?;
-    shared_linear_drag_with_globals(tree, x, y, &items, anchor_global)
+    shared_linear_drag_with_globals(tree, scroll_view_id, x, y, &items, anchor_global)
 }
 
 fn shared_linear_drag_with_globals(
     tree: &NodeTree,
+    scroll_view_id: NodeId,
     x: u16,
     y: u16,
     items: &[DocumentViewSharedLinearItem],
@@ -354,8 +357,14 @@ fn shared_linear_drag_with_globals(
 
     let (updates, offscreen_patches) =
         selection_updates_for_global_range(tree, items, global_start, global_end);
-    let selected_text =
-        selected_text_for_global_range(tree, items, global_start, global_end, false);
+    let selected_text = selected_text_for_global_range(
+        tree,
+        scroll_view_id,
+        items,
+        global_start,
+        global_end,
+        false,
+    );
 
     Some(DocumentViewSharedLinearDragResult {
         updates,
@@ -484,6 +493,7 @@ fn document_view_shared_selection_text_for_scroll_view(
 
     let selected_text = selected_text_for_global_range(
         tree,
+        scroll_view_id,
         items.as_slice(),
         global_start,
         global_end,
@@ -497,7 +507,10 @@ fn document_view_shared_selection_text_for_scroll_view(
     })
 }
 
-fn offscreen_single_selection_text(sel: &SingleDocSelection) -> Option<Arc<str>> {
+fn offscreen_single_selection_text(
+    sel: &SingleDocSelection,
+    apply_exclusions: bool,
+) -> Option<Arc<str>> {
     if let Some(table_sel) = &sel.table_rect_selection {
         return Some(table_sel.tsv_text.clone());
     }
@@ -507,7 +520,14 @@ fn offscreen_single_selection_text(sel: &SingleDocSelection) -> Option<Arc<str>>
         sel.selection_anchor,
         sel.flat_text.len(),
     )?;
-    sel.flat_text.get(start..end).map(Arc::<str>::from)
+    selected_cache_text(
+        &sel.visual_cache,
+        sel.copy_excluded_source_lines.as_deref().map(Vec::as_slice),
+        start,
+        end,
+        apply_exclusions,
+    )
+    .map(Arc::<str>::from)
 }
 
 /// Build copy text from `DocumentView` selections saved on off-screen
@@ -579,7 +599,7 @@ pub(crate) fn scroll_view_offscreen_document_selection_text(
             if !in_group(sel.shared_selection_id.as_deref()) {
                 continue;
             }
-            if let Some(text) = offscreen_single_selection_text(sel)
+            if let Some(text) = offscreen_single_selection_text(sel, apply_exclusions)
                 && !text.is_empty()
             {
                 return Some(text);

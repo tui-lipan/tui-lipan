@@ -137,7 +137,6 @@ fn append_visible_shared_docs_for_child(
                     global_end: end,
                     text_len: len,
                     rect: node.rect,
-                    phantom_flat_text: None,
                 });
                 *global = end;
             }
@@ -196,7 +195,6 @@ fn append_offscreen_shared_docs_for_child(
                         w: 0,
                         h: 0,
                     },
-                    phantom_flat_text: Some(sel.flat_text.clone()),
                 });
                 *global = end;
             }
@@ -341,7 +339,6 @@ fn shared_linear_items_tree_only(
             global_end: end,
             text_len: len,
             rect: node.rect,
-            phantom_flat_text: None,
         });
         cursor = end;
     }
@@ -421,6 +418,7 @@ pub(crate) fn shared_document_drag_anchor_for_hit(
             let mut slot = 0usize;
             if let Some(ds) = document_view_slot_dfs(tree, cid, hit_doc_id, &mut slot) {
                 return Some(SharedDocumentDragAnchor {
+                    child_key: Some(child_key.clone()),
                     virtual_child_index: i,
                     doc_slot: ds,
                     local_byte,
@@ -440,6 +438,7 @@ pub(crate) fn shared_document_drag_anchor_for_hit(
         let mut slot = 0usize;
         if let Some(ds) = document_view_slot_dfs(tree, cid, hit_doc_id, &mut slot) {
             return Some(SharedDocumentDragAnchor {
+                child_key: tree.node(cid).key.clone(),
                 virtual_child_index: i,
                 doc_slot: ds,
                 local_byte,
@@ -454,7 +453,11 @@ pub(crate) fn anchor_global_for_shared_drag(
     anchor: &SharedDocumentDragAnchor,
 ) -> Option<usize> {
     let item = items.iter().find(|it| {
-        it.virtual_child_index == anchor.virtual_child_index && it.doc_slot == anchor.doc_slot
+        it.doc_slot == anchor.doc_slot
+            && anchor.child_key.as_ref().map_or(
+                it.virtual_child_index == anchor.virtual_child_index,
+                |key| &it.child_key == key,
+            )
     })?;
     let local = anchor.local_byte.min(item.text_len);
     Some(item.global_start.saturating_add(local))
@@ -573,13 +576,14 @@ fn lazy_shared_copy_tracks_selected_keys_beyond_the_built_window() {
         fn view(&self, _: &Context<Self>) -> Element {
             let first = self.first;
             ScrollView::new()
-                .estimated_child_height(1)
+                .estimated_child_height(3)
                 .lazy_children(
                     200,
                     move |i| format!("item-{}", i + first).into(),
                     move |i| {
-                        DocumentView::new(format!("row {}", first + i))
-                            .height(Length::Px(1))
+                        DocumentView::new(format!("row {} alpha beta gamma", first + i))
+                            .wrap(true)
+                            .height(Length::Px(3))
                             .shared_selection_id("thread")
                             .into()
                     },
@@ -596,8 +600,8 @@ fn lazy_shared_copy_tracks_selected_keys_beyond_the_built_window() {
         Rect {
             x: 0,
             y: 0,
-            w: 30,
-            h: 6,
+            w: 14,
+            h: 8,
         },
     );
     let tree = &mut backend.runner.core.tree;
@@ -614,6 +618,15 @@ fn lazy_shared_copy_tracks_selected_keys_beyond_the_built_window() {
         doc.selection_anchor = Some(0);
         doc.selection_cursor = doc.visual_cache.flat_text.len();
     }
+    let id = scroll_view_child_with_key(tree, sv, &"item-1".into()).unwrap();
+    let anchor = shared_document_drag_anchor_for_hit(tree, sv, id, 2).unwrap();
+    let before = document_view_shared_selection_text(tree, id, false)
+        .unwrap()
+        .selected_text;
+    assert_eq!(
+        before.as_ref(),
+        "row 0 alpha beta gamma\n\nrow 1 alpha beta gamma"
+    );
     backend.component_mut().target = 150;
     backend.render();
     let copy = |backend: &TestBackend<Feed>| {
@@ -624,14 +637,16 @@ fn lazy_shared_copy_tracks_selected_keys_beyond_the_built_window() {
             false,
         )
     };
-    assert_eq!(copy(&backend).as_deref(), Some("row 0\n\nrow 1"));
+    assert_eq!(copy(&backend).as_deref(), Some(before.as_ref()));
     let NodeKind::ScrollView(scroll) = &backend.runner.core.tree.node(sv).kind else {
         panic!()
     };
     assert_eq!(scroll.offscreen_doc_selections.len(), 2);
     backend.component_mut().first = 1;
     backend.render();
-    assert_eq!(copy(&backend).as_deref(), Some("row 1"));
+    assert_eq!(copy(&backend).as_deref(), Some("row 1 alpha beta gamma"));
+    let items = shared_linear_items_for_scroll_view_full(&backend.runner.core.tree, sv, "thread");
+    assert_eq!(anchor_global_for_shared_drag(&items, &anchor), Some(2));
     backend.component_mut().target = 1;
     backend.render();
     let tree = &backend.runner.core.tree;
@@ -639,5 +654,8 @@ fn lazy_shared_copy_tracks_selected_keys_beyond_the_built_window() {
     let NodeKind::DocumentView(doc) = &tree.node(id).kind else {
         panic!()
     };
-    assert_eq!((doc.selection_anchor, doc.selection_cursor), (Some(0), 5));
+    assert_eq!(
+        (doc.selection_anchor, doc.selection_cursor),
+        (Some(0), doc.visual_cache.flat_text.len())
+    );
 }
