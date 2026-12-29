@@ -560,6 +560,79 @@ when its closure returns. A Tokio task spawned by that closure can outlive
 it, so use a Tokio task handle or your own cancellation signal to cancel
 the detached task when newer work replaces it.
 
+### Keyed async resources
+
+`Resource<K, V, E>` is an app-owned, single-threaded state helper stored directly in
+`Component::State` for keyed background loading. Import `Resource`, `ResourceEvent`,
+`ResourceState`, and `ResourceTask` from the crate root (`tui_lipan::*`). It layers on
+[`Link::command_keyed`] with [`TaskPolicy::LatestOnly`] and typed [`ResourceEvent<K, V, E>`]
+messages—no extra executor and no hidden global state.
+
+```rust
+use tui_lipan::prelude::*;
+use tui_lipan::{Resource, ResourceEvent, ResourceState};
+
+#[derive(Default)]
+struct State {
+    detail: Resource<u64, String, String>,
+}
+
+enum Msg {
+    Select(u64),
+    Refresh,
+    Retry,
+    Invalidate(u64),
+    Loaded(ResourceEvent<u64, String, String>),
+}
+```
+
+Key operations (clone `let link = ctx.link().clone();` first when mutating `ctx.state`):
+
+- **`load(key, &link, Msg::Loaded, |key, cancel| ...)`** — switches to `key`. Serves a fresh
+  entry from the bounded LRU cache immediately (`None` command, no fetch), deduplicates repeated
+  loads for the active key, and otherwise cancels any superseded load and returns `Some(Command)`.
+  When the active key is settled in `Error`, `load` returns `None` to avoid accidental retry loops.
+- **`refresh(&link, Msg::Loaded, ...)`** — forces a re-fetch of the active key, keeping the
+  previous value visible in `ResourceState::Refreshing(&v)` until the new result arrives.
+- **`retry(&link, Msg::Loaded, ...)`** — explicitly retries the active key only when it is in
+  `ResourceState::Error`.
+- **`invalidate(&key)` / `invalidate_all()`** — evicts cached entries, marks the active key stale
+  (keeping its displayed value visible until reloaded or switched away), and cancels any in-flight
+  pre-invalidation load. Completing the subsequent reload attempt consumes the pending invalidation
+  even on error, so further `load` calls still require explicit `retry`.
+- **`cancel()` / `clear()`** — cooperatively cancels an in-flight load (via the shared
+  `CancellationToken`) or resets both active state and cache back to `Idle`. Dropping a `Resource`
+  also cancels its active token.
+- **`apply(event)`** — commits a `ResourceEvent` only when it matches the active key and the
+  in-flight request token. Stale, cancelled, superseded, or dropped-resource events return `false`.
+- **Bounded cache** — defaults to `Resource::DEFAULT_CACHE_CAPACITY` (32 entries) with LRU
+  eviction and does not require `V: Clone`. Use `Resource::with_capacity(n)` or
+  `.cache_capacity(n)` (`0` disables cross-key caching while retaining the active value).
+- **External async runtimes** — use `load_with`, `refresh_with`, or `retry_with` with
+  `tui_lipan::ResourceTask` to hold `task.busy()` and finish from a Tokio task without blocking a
+  worker thread.
+
+Render `ctx.state.detail.state()` with `ResourceState`:
+
+```rust
+match ctx.state.detail.state() {
+    ResourceState::Idle => Text::new("Select an item").into(),
+    ResourceState::Loading => Spinner::new().label("Loading...").into(),
+    ResourceState::Ready(body) => Text::new(body.as_str()).into(),
+    ResourceState::Refreshing(body) => Text::new(format!("{body} (refreshing...)")).into(),
+    ResourceState::Error { error, stale } => {
+        let mut col = VStack::new().child(Text::new(format!("Error: {error}")));
+        if let Some(prev) = stale {
+            col = col.child(Text::new(prev.as_str()));
+        }
+        col.into()
+    }
+}
+```
+
+See `examples/async_resource.rs` (`cargo run --example async_resource`) for a complete interactive
+inspector.
+
 ### Values from a watched file
 
 `WatchedFile<T>` holds a value parsed from a file and updates it while the app runs.

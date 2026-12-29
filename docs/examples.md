@@ -36,6 +36,7 @@ cargo run --example markdown_editor_sync --features markdown,syntax-syntect
 | `dashboard` | Multi-panel dashboard: `Grid`, `Sparkline`, `StatusBar`, `Badge` |
 | [`on_call`](#on-call-incident-desk) | Filter live alerts, sort incidents, inspect a dependency graph and edit an assignment |
 | `process_monitor` | Dense process inspector with metric cards, selectable process table, memory chart, and command bar |
+| `async_resource` | Keyed async loading with `Resource<K, V, E>`: bounded LRU cache, refresh, explicit retry, invalidation, cancellation, and stale-result protection |
 | `forms` | Form patterns: `Radio`, `Select`, `ComboBox`, `Slider`, `DatePicker` |
 | `booking_form` | Linked calendars, time, numeric drafts, validation commands and focus on errors |
 | `custom_widget` | [Color palette](widgets/custom.md) with intrinsic measurement, clipped drawing, arrow keys and pointer selection |

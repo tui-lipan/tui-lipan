@@ -1646,6 +1646,18 @@ Used by `App::contrast_policy(...)`, widget-level `.contrast_policy(...)` builde
 `CommandLink` / `CancellationToken` and use `send_if_not_cancelled` to avoid
 delivering stale messages.
 
+### `ResourceState<'a, V, E>`
+
+Returned by [`Resource::state`](components.md#keyed-async-resources) for the active key.
+
+| Variant | Meaning |
+|---------|---------|
+| `ResourceState::Idle` | No key selected yet, or cleared / cancelled with no value |
+| `ResourceState::Loading` | Active key is fetching with no value available yet |
+| `ResourceState::Ready(&'a V)` | Active key has a settled value and no active fetch or error |
+| `ResourceState::Refreshing(&'a V)` | Active key is re-fetching while keeping its previous value visible |
+| `ResourceState::Error { error, stale }` | Latest fetch failed; `stale` retains the previous value when a refresh failed |
+
 ---
 
 ## Data Widgets

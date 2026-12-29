@@ -2188,10 +2188,10 @@
    "methods": [],
    "guide": "widgets/input.md#select",
    "examples": [
+    {"name": "async_resource", "path": "examples/async_resource.rs"},
     {"name": "list_rows", "path": "examples/list_rows.rs"},
     {"name": "sidebar_tabs", "path": "examples/sidebar_tabs.rs"},
-    {"name": "list_description_spinners", "path": "examples/list_description_spinners.rs"},
-    {"name": "list_headers", "path": "examples/list_headers.rs"}
+    {"name": "list_description_spinners", "path": "examples/list_description_spinners.rs"}
    ],
    "types": ["VisibilityAnimation", "Choice", "ItemId", "Length", "ButtonVariant", "Padding", "Align", "Style", "StyleSlot", "BorderStyle", "ListConfig", "Paint", "ScrollbarConfig", "Callback", "SelectEvent", "KeyHandler", "KeyEvent"]
   },
@@ -3337,7 +3337,7 @@
     {"name": "list_description_spinners", "path": "examples/list_description_spinners.rs"},
     {"name": "widget_gallery", "path": "examples/widget_gallery.rs"},
     {"name": "gradient_widgets", "path": "examples/gradient_widgets.rs"},
-    {"name": "diagnostics", "path": "examples/diagnostics.rs"}
+    {"name": "async_resource", "path": "examples/async_resource.rs"}
    ],
    "types": ["SpinnerFrames", "SpinnerStyle", "SpinnerSpeed", "Style", "Length"]
   },
@@ -3377,10 +3377,10 @@
    ],
    "guide": "widgets/feedback.md#statusbar",
    "examples": [
+    {"name": "async_resource", "path": "examples/async_resource.rs"},
     {"name": "compact_navigation", "path": "examples/compact_navigation.rs"},
     {"name": "dashboard", "path": "examples/dashboard.rs"},
-    {"name": "figlet_editor", "path": "examples/figlet_editor.rs", "features": ["big-text"]},
-    {"name": "gradient_widgets", "path": "examples/gradient_widgets.rs"}
+    {"name": "figlet_editor", "path": "examples/figlet_editor.rs", "features": ["big-text"]}
    ],
    "types": ["IntoElement", "Style", "Padding", "Length", "SpinnerStyle", "SpinnerSpeed", "StatusBarItemSize"]
   },

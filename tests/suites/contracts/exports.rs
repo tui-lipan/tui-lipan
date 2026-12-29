@@ -188,3 +188,14 @@ mod prelude_hygiene {
         backend.render();
     }
 }
+
+#[test]
+fn crate_root_exports_resource_types() {
+    use tui_lipan::{Resource, ResourceEvent, ResourceState, ResourceTask};
+
+    let resource: Resource<u64, String, String> = Resource::new();
+    assert!(resource.is_idle());
+    let _ = std::any::type_name::<ResourceEvent<u64, String, String>>();
+    let _ = std::any::type_name::<ResourceState<'_, String, String>>();
+    let _ = std::any::type_name::<ResourceTask<u64, String, String, ()>>();
+}
