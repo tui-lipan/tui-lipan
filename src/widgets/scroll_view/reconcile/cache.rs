@@ -4,12 +4,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::core::element::{Element, ElementKind, Key};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::layout::hash::{element_layout_hash, layout_hasher};
+use crate::layout::stack::ScrollRect;
 use crate::layout::stack::{
     ScrollContentLayout, ScrollVirtualLayoutParams, VIRTUAL_THRESHOLD, layout_scroll_content,
     layout_scroll_content_virtual, make_scroll_content_layout, scroll_rect_gaps_after,
     sync_virtual_cache_entry_widths,
 };
-use crate::style::Rect;
 use crate::widgets::scroll_view::node::SingleDocSelection;
 use crate::widgets::{
     CachedChildWidth, HeightCacheItem, ScrollTarget, ScrollViewLayoutCache, VirtualHeightCache,
@@ -101,12 +101,13 @@ pub(crate) fn collect_doc_selections_in_subtree(
 
 pub(crate) fn scroll_offset_for_key(
     children: &[Element],
-    rects: &[Rect],
+    rects: &[ScrollRect],
     target: &Key,
 ) -> Option<usize> {
-    children.iter().zip(rects.iter()).find_map(|(child, rect)| {
-        element_subtree_contains_key(child, target).then_some(rect.y.max(0) as usize)
-    })
+    children
+        .iter()
+        .zip(rects.iter())
+        .find_map(|(child, rect)| element_subtree_contains_key(child, target).then_some(rect.y))
 }
 
 pub(crate) struct ScrollTargetLayout {
@@ -121,7 +122,7 @@ pub(crate) struct ScrollTargetLayout {
 
 pub(crate) fn scroll_offset_for_target(
     children: &[Element],
-    rects: &[Rect],
+    rects: &[ScrollRect],
     target: &ScrollTarget,
     layout: ScrollTargetLayout,
 ) -> Option<usize> {
@@ -140,12 +141,12 @@ pub(crate) fn scroll_offset_for_target(
     }
 }
 
-fn reveal_offset(rect: Rect, layout: &ScrollTargetLayout) -> usize {
+fn reveal_offset(rect: ScrollRect, layout: &ScrollTargetLayout) -> usize {
     let current = layout.current_offset.min(layout.max_offset);
     if layout.viewport_height == 0 {
         return current;
     }
-    let start = rect.y.max(0) as usize;
+    let start = rect.y;
     let end = start.saturating_add(usize::from(rect.h));
     // The margin is best effort: shrink it until the child and its context fit an actual window,
     // whose indicator rows can leave less room than the viewport height suggests.
@@ -740,7 +741,7 @@ pub(crate) fn scroll_child_height_depends_on_scroll_viewport_h(el: &Element) -> 
 #[cfg(test)]
 mod reveal_tests {
     use super::{ScrollTargetLayout, reveal_offset};
-    use crate::style::Rect;
+    use crate::layout::stack::ScrollRect;
     use crate::widgets::scroll_view::utils::calc_scroll_view_window;
 
     #[test]
@@ -780,9 +781,9 @@ mod reveal_tests {
                                     reveal_target: true,
                                     reveal_margin: 0,
                                 };
-                                let rect = Rect {
+                                let rect = ScrollRect {
                                     x: 0,
-                                    y: start as i16,
+                                    y: start,
                                     w: 1,
                                     h: height as u16,
                                 };

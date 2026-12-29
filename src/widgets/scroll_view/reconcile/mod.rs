@@ -120,7 +120,7 @@ pub(crate) fn reconcile_scroll_view(
             0u16,
             0u16,
             0usize,
-            0u16,
+            0usize,
             std::collections::HashMap::new(),
             SmoothScrollState::default(),
             KineticScrollState::default(),
@@ -214,7 +214,7 @@ pub(crate) fn reconcile_scroll_view(
                     horizontal_overflow,
                 },
             );
-            if probe.content_height > inner.h {
+            if probe.content_height > usize::from(inner.h) {
                 // Scrollbar still needed - use narrow width with the REAL cache.
                 actual_standalone = true;
                 viewport_w = narrow;
@@ -249,7 +249,7 @@ pub(crate) fn reconcile_scroll_view(
                         horizontal_overflow,
                     },
                 );
-                if full.content_height > inner.h {
+                if full.content_height > usize::from(inner.h) {
                     // Scrollbar appears at full width - need narrow pass.
                     actual_standalone = true;
                     viewport_w = narrow;
@@ -290,7 +290,7 @@ pub(crate) fn reconcile_scroll_view(
                     horizontal_overflow,
                 },
             );
-            if probe.content_height > inner.h {
+            if probe.content_height > usize::from(inner.h) {
                 // Need scrollbar - redo at narrow width with REAL cache.
                 actual_standalone = true;
                 viewport_w = inner.w.saturating_sub(standalone_scrollbar_cols);
@@ -337,7 +337,7 @@ pub(crate) fn reconcile_scroll_view(
 
     let mut layout_max_offset = calc_scroll_view_window(
         0,
-        content_height as usize,
+        content_height,
         viewport_height as usize,
         sv.show_scroll_indicators,
     )
@@ -395,7 +395,7 @@ pub(crate) fn reconcile_scroll_view(
                         .filter(|offset| Some(*offset) != old_element_offset)
                         .unwrap_or(live_scroll_offset),
                     viewport_height: usize::from(viewport_height),
-                    content_height: usize::from(content_height),
+                    content_height,
                     show_indicators: sv.show_scroll_indicators,
                     reveal_target: sv.reveal_target,
                     reveal_margin: sv.reveal_margin,
@@ -414,11 +414,7 @@ pub(crate) fn reconcile_scroll_view(
             } else {
                 sv.offset.unwrap_or(0)
             };
-            let metrics = scroll_metrics(
-                content_height as usize,
-                viewport_height as usize,
-                base_offset,
-            );
+            let metrics = scroll_metrics(content_height, viewport_height as usize, base_offset);
             apply_scroll_request(base_offset.min(metrics.max_offset), metrics, request)
         })
     } else {
@@ -661,7 +657,7 @@ pub(crate) fn reconcile_scroll_view(
         content_height = content_layout.content_height;
         layout_max_offset = calc_scroll_view_window(
             0,
-            content_height as usize,
+            content_height,
             viewport_height as usize,
             sv.show_scroll_indicators,
         )
@@ -732,7 +728,7 @@ pub(crate) fn reconcile_scroll_view(
             content_height = content_layout.content_height;
             layout_max_offset = calc_scroll_view_window(
                 0,
-                content_height as usize,
+                content_height,
                 viewport_height as usize,
                 sv.show_scroll_indicators,
             )
@@ -748,7 +744,7 @@ pub(crate) fn reconcile_scroll_view(
 
     let window = calc_scroll_view_window(
         corrected_offset,
-        content_height as usize,
+        content_height,
         viewport_height as usize,
         sv.show_scroll_indicators,
     );
@@ -919,7 +915,7 @@ pub(crate) fn reconcile_scroll_view(
             smooth_scroll,
             wheel_scroll,
             max_offset,
-            scroll_offset: effective_offset as u16,
+            scroll_offset: effective_offset,
             content_height,
             content_width: content_layout.content_width,
             viewport_height,
@@ -1056,7 +1052,7 @@ pub(crate) fn reconcile_scroll_view(
         }
         let synced_window = calc_scroll_view_window(
             effective_offset,
-            content_height as usize,
+            content_height,
             viewport_height as usize,
             sv.show_scroll_indicators,
         );
@@ -1110,7 +1106,7 @@ pub(crate) fn reconcile_scroll_view(
         if let NodeKind::ScrollView(ref mut sv_node) = tree.node_mut(id).kind {
             sv_node.content_height = content_height;
             sv_node.offset = effective_offset;
-            sv_node.scroll_offset = effective_offset as u16;
+            sv_node.scroll_offset = effective_offset;
             if target_offset.is_none() {
                 sv_node.smooth_scroll.cancel_at(effective_offset);
             }
@@ -1256,7 +1252,7 @@ pub(crate) fn reconcile_scroll_view(
         cb.emit(ScrollEvent {
             offset: effective_offset,
             metrics: ScrollMetrics {
-                len: content_height as usize,
+                len: content_height,
                 visible: visible_rows,
                 max_offset,
             },

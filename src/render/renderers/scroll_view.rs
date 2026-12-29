@@ -23,7 +23,7 @@ use crate::widgets::scroll_view_scrollbar_metrics;
 pub(crate) struct ScrollViewRenderCtx<'a> {
     pub offset: usize,
     pub scroll_offset: usize,
-    pub content_height: u16,
+    pub content_height: usize,
     pub scrollbar: bool,
     pub scrollbar_variant: ScrollbarVariant,
     pub scrollbar_gap: u16,
@@ -198,7 +198,7 @@ pub(crate) fn render_scroll_view(
     }
 
     if scrollbar && inner.w > 0 && inner.h > 0 && content_height > 0 {
-        let total = content_height as usize;
+        let total = content_height;
         // The thumb size and scroll range are based on the full content viewport
         // (matching reconcile's `max_offset`); only the physical track is one row
         // shorter for the reserved horizontal scrollbar row. Reducing the viewport
@@ -376,7 +376,7 @@ pub(crate) fn render_scroll_view_node(
         rrect,
         ScrollViewRenderCtx {
             offset: scroll_view.offset,
-            scroll_offset: scroll_view.scroll_offset as usize,
+            scroll_offset: scroll_view.scroll_offset,
             content_height: scroll_view.content_height,
             scrollbar: scroll_view.scrollbar,
             scrollbar_variant: scroll_view.scrollbar_variant,

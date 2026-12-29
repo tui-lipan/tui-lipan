@@ -140,7 +140,8 @@ pub(crate) fn takes_key(tree: &NodeTree, node_id: NodeId, key: &KeyEvent) -> boo
 
 /// How far the view has scrolled since its children were last laid out.
 pub(crate) fn rows_since_layout(sv: &crate::widgets::internal::ScrollViewNode) -> i32 {
-    i32::from((sv.offset as u16).wrapping_sub(sv.scroll_offset) as i16)
+    (sv.offset as i64 - sv.scroll_offset as i64).clamp(i64::from(i16::MIN), i64::from(i16::MAX))
+        as i32
 }
 
 /// Scroll by `page` rows, then as little as it takes to bring `item`, a caret in the screen cells
@@ -154,9 +155,10 @@ pub(crate) fn reveal(tree: &mut NodeTree, node_id: NodeId, item: crate::Rect, pa
 
     if sv.axis.vertical_enabled() && sv.viewport_height > 0 {
         let top = i32::from(inner.y) + i32::from(sv.show_scroll_indicators && sv.top_indicator);
-        let row = (sv.offset as i64 + i64::from(i32::from(item.y) - top - rows_since_layout(sv)))
-            .max(0) as usize;
-        let (total, viewport_h) = (sv.content_height as usize, sv.viewport_height as usize);
+        let row = sv
+            .scroll_offset
+            .saturating_add_signed((i32::from(item.y) - top) as isize);
+        let (total, viewport_h) = (sv.content_height, sv.viewport_height as usize);
         let window =
             calc_scroll_view_window(sv.offset, total, viewport_h, sv.show_scroll_indicators);
         let next = smart_list_offset(
@@ -265,7 +267,7 @@ pub(crate) fn scroll_by_key(tree: &mut NodeTree, node_id: NodeId, key: &KeyEvent
             return false;
         }
 
-        let total = sv.content_height as usize;
+        let total = sv.content_height;
         let viewport_h = sv.viewport_height as usize;
 
         let visible_for_scroll =
@@ -365,7 +367,7 @@ fn vertical_wheel_immediate_target(
     scroll: &crate::widgets::internal::ScrollViewNode,
     action: ScrollAction,
 ) -> (usize, ScrollMetrics) {
-    let total = scroll.content_height as usize;
+    let total = scroll.content_height;
     let viewport_h = scroll.viewport_height as usize;
     let visible_for_scroll = calc_scroll_view_window(
         scroll.offset,

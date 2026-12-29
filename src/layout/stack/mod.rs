@@ -21,7 +21,7 @@ pub(crate) use scroll::{
     layout_scroll_content_virtual, make_scroll_content_layout, position_scroll_content_rects,
     scroll_rect_gaps_after, sync_virtual_cache_entry_widths,
 };
-pub(crate) use types::ScrollContentLayout;
+pub(crate) use types::{ScrollContentLayout, ScrollRect};
 
 /// Result of filtering portal children from a child slice.
 ///

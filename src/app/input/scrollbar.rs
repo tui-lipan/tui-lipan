@@ -555,7 +555,7 @@ fn scroll_to_pointer(
                     return true;
                 };
 
-                let total = scroll_view.content_height as usize;
+                let total = scroll_view.content_height;
                 let viewport_h = scroll_view.viewport_height as usize;
                 let visible_for_scroll = calc_scroll_view_window(
                     new_row,
@@ -970,7 +970,7 @@ mod tests {
                 panic!("expected scroll view");
             };
             sv.offset = max_offset;
-            sv.scroll_offset = max_offset as u16;
+            sv.scroll_offset = max_offset;
         }
 
         let metrics =

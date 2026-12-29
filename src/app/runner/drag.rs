@@ -365,7 +365,7 @@ impl<C: Component> AppRunner<C> {
 
             let action = drag_edge_autoscroll_action(viewport.y, viewport.h, y, edge_margin_rows)?;
 
-            let total = scroll_view.content_height as usize;
+            let total = scroll_view.content_height;
             let viewport_h = scroll_view.viewport_height as usize;
             if viewport_h == 0 || total <= viewport_h {
                 return None;
@@ -1640,7 +1640,7 @@ impl<C: Component> AppRunner<C> {
             ScrollbarAxis::Vertical => match &node.kind {
                 NodeKind::List(list) => list.scroll_override.unwrap_or(list.offset),
                 NodeKind::Table(table) => table.scroll_override.unwrap_or(table.offset),
-                NodeKind::ScrollView(sv) => sv.scroll_override.unwrap_or(sv.scroll_offset as usize),
+                NodeKind::ScrollView(sv) => sv.scroll_override.unwrap_or(sv.scroll_offset),
                 NodeKind::TextArea(ta) => ta.scroll_override.unwrap_or(ta.scroll_offset),
                 NodeKind::DocumentView(dv) => dv.scroll_override.unwrap_or(dv.scroll_offset),
                 #[cfg(feature = "terminal")]
