@@ -1216,9 +1216,9 @@ mod tests {
         Tooltip, Tree, TreeNode, VStack,
     };
 
-    struct CachedLiveLabel(Element);
+    struct CachedElement(Element);
 
-    impl Component for CachedLiveLabel {
+    impl Component for CachedElement {
         type Message = ();
         type Properties = ();
         type State = ();
@@ -1238,8 +1238,7 @@ mod tests {
     fn live_label_paints_without_view_and_survives_cached_element_reconciliation() {
         let source = crate::TextSource::new([Span::new("before")]);
         let retained = source.snapshot();
-        let mut backend =
-            TestBackend::new(CachedLiveLabel(Text::from_source(source.clone()).into()));
+        let mut backend = TestBackend::new(CachedElement(Text::from_source(source.clone()).into()));
         backend.set_viewport(Rect {
             x: 0,
             y: 0,
@@ -7102,6 +7101,61 @@ mod tests {
         );
         backend.render();
         assert_eq!(scroll_offset_by_key(&backend, "initial-scroll"), 2);
+    }
+
+    #[test]
+    fn scroll_view_end_and_wheel_paint_the_actual_tail_of_long_content() {
+        for virtualize in [true, false] {
+            let view = ScrollView::new()
+                .focusable(true)
+                .virtualize(virtualize)
+                .scroll_wheel_multiplier(1)
+                .children((0..70).map(|i| {
+                    Frame::new()
+                        .height(Length::Px(1_000))
+                        .child(Text::new(format!("group {i}")))
+                        .into()
+                }))
+                .child(Text::new("one"))
+                .child(Text::new("two"))
+                .child(Text::new("three"))
+                .child(Text::new("four"))
+                .key("long");
+            let mut backend = TestBackend::new_with_viewport(
+                CachedElement(view),
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 20,
+                    h: 3,
+                },
+            );
+            assert!(backend.focus_key(&Key::from("long")));
+            assert!(
+                backend
+                    .send_key(KeyEvent::new(KeyCode::End, KeyMods::NONE))
+                    .unwrap()
+            );
+            assert_eq!(backend.capture_frame().to_lines(), ["two", "three", "four"]);
+            assert!(
+                backend
+                    .send_mouse(MouseEvent {
+                        x: 1,
+                        y: 1,
+                        kind: MouseKind::ScrollUp,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap()
+            );
+            assert_eq!(backend.capture_frame().to_lines(), ["one", "two", "three"]);
+            assert_eq!(scroll_offset_by_key(&backend, "long"), 70_000);
+            assert!(
+                backend
+                    .send_key(KeyEvent::new(KeyCode::Home, KeyMods::NONE))
+                    .unwrap()
+            );
+            assert!(backend.capture_frame().plain_text().contains("group 0"));
+        }
     }
 
     #[test]
