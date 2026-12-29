@@ -384,17 +384,46 @@ Changing the document can still require wrapping the whole text.
 
 Pass the complete updated source to `DocumentView::new(...).markdown()`.
 When the new text extends a live document with the same formatter and styles,
-measurement and display can reuse the parsed blocks before the last safe
-blank line. The line after that blank must be complete, since an indented
-continuation can still belong to a list. A blank inside a fence or nested
-block does not qualify.
+measurement and display reuse completed top-level blocks before the last safe
+blank line (or after a permanently terminated closed fence, heading, or
+horizontal rule) and can also resume inside a single growing unfinished block:
 
-The formatter checks the old source against the new prefix and copies the
-completed blocks, sharing their text. It reparses the tail and decides the
-spacing at the join again. This lets a newly typed table separator turn a
-paragraph into a table. Edits to previous text, short documents, cache
-misses and streams without a safe boundary use a full parse. A single
-growing paragraph or code fence still needs work proportional to its length.
+- **Paragraphs**: reuse completed leading lines in multi-line paragraphs and
+  keep a safe inline prefix checkpoint inside a single growing line across
+  plain prose, closed code spans, simple emphasis/strong/strikethrough, and
+  simple inline links.
+- **Tight lists**: reuse completed sibling items and attach an inline
+  checkpoint when the trailing item is a single growing line.
+- **Fences**: reuse already-terminated body lines inside an unclosed fence and
+  scan only the newly appended suffix, transitioning Mermaid fences to diagrams
+  once the closing fence arrives (and safely reopening if an info string is
+  appended to an unterminated closing fence).
+
+The formatter verifies the entire previous source against the new prefix before
+reusing any cached state. Unclosed or nested inline delimiters, ambiguous
+Unicode around delimiters, CRLF line endings, newly typed table separators,
+edits to previous text, short documents (< 512 bytes), and cache misses fall
+back conservatively to the last safe block boundary or a full parse so output
+always matches a cold parse. Visual flattening, wrapping, and text indexing in
+`DocumentView` still run for the updated document.
+
+Run the following commands to reproduce the isolated formatter parse timings
+and end-to-end `DocumentView` reconcile benchmarks:
+
+```sh
+cargo test --release --lib --features markdown streaming_markdown_parse_speedup_report -- --ignored --nocapture
+cargo bench --features markdown --bench document_view_markdown -- document_view_markdown_streaming
+```
+
+Medians of 32 appends (isolated parser) and Criterion point estimates
+(end-to-end `TestBackend` reconcile with `wrap(false)`) on Linux x86-64 with
+Rust 1.101.0:
+
+| Workload | Parser cold | Parser stream | Parsed bytes (cold → stream) | Reconcile cold | Reconcile stream |
+|---|---:|---:|---:|---:|---:|
+| 32 KiB single growing paragraph | 182.50 µs | 21.83 µs | 1,047,296 → 1,568 | 256.26 µs | 83.28 µs |
+| 32 KiB tight growing list (500 items) | 542.29 µs | 48.80 µs | 1,051,808 → 4,222 | 804.44 µs | 254.25 µs |
+| 64 KiB unfinished Rust fence | 32.50 µs | 1.29 µs | 2,117,472 → 704 | 244.44 µs | 212.71 µs |
 
 ### Incremental FileTree updates
 

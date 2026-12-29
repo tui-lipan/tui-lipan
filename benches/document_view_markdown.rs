@@ -9,7 +9,7 @@ use criterion::{
 };
 use tui_lipan::TestBackend;
 use tui_lipan::prelude::*;
-use tui_lipan::{ContentFormatter, DocumentTableWidthMode, FormatInput};
+use tui_lipan::{ContentFormatter, DocumentTableWidthMode, FormatInput, FormattedDocument};
 
 fn build_markdown(base_rows: usize) -> String {
     let mut out = String::new();
@@ -200,9 +200,148 @@ fn bench_document_view_reconcile(c: &mut Criterion) {
     group.finish();
 }
 
+#[derive(Clone)]
+struct ColdMarkdownFormatter(MarkdownFormatter);
+
+impl ContentFormatter for ColdMarkdownFormatter {
+    fn format(&self, input: FormatInput<'_>) -> FormattedDocument {
+        self.0.format(input)
+    }
+
+    fn cache_key(&self) -> u64 {
+        self.0.cache_key()
+    }
+
+    fn measure_cache_key(&self) -> u64 {
+        self.0.measure_cache_key()
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn clone_box(&self) -> Box<dyn ContentFormatter> {
+        Box::new(self.clone())
+    }
+}
+
+struct StreamBenchDoc {
+    cold_only: bool,
+}
+
+impl Component for StreamBenchDoc {
+    type Message = BenchMsg;
+    type Properties = ();
+    type State = BenchState;
+
+    fn create_state(&self, _: &Self::Properties) -> Self::State {
+        BenchState::default()
+    }
+
+    fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
+        match msg {
+            BenchMsg::Set(value) => {
+                ctx.state.value = value;
+                Update::full()
+            }
+        }
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let base = DocumentView::new(ctx.state.value.clone())
+            .markdown()
+            .wrap(false)
+            .border(false)
+            .scrollbar(false);
+        if self.cold_only {
+            base.formatter(ColdMarkdownFormatter(MarkdownFormatter::default()))
+                .into()
+        } else {
+            base.into()
+        }
+    }
+}
+
+fn bench_markdown_streaming(c: &mut Criterion) {
+    let cases: [(&str, String, &str); 3] = [
+        (
+            "long_paragraph_32k",
+            "The quick brown fox jumps over the lazy dog with **bold**, `code`, and [link](https://example.org) and café 🌿. "
+                .repeat(280),
+            "plus **more** and `tail` tokens ",
+        ),
+        (
+            "tight_list_32k",
+            (0..500)
+                .map(|i| format!("- Entry {i}: **status** `ok` see [doc](https://example.org/{i})\n"))
+                .collect(),
+            "- Entry next: **status** `ok` see [doc](https://example.org/next)\n",
+        ),
+        (
+            "unfinished_fence_64k",
+            format!(
+                "```rust\n{}",
+                "fn hello(n: u32) -> u32 { n.wrapping_add(42) }\n".repeat(1400)
+            ),
+            "let next = hello(42);\n",
+        ),
+    ];
+
+    let mut group = c.benchmark_group("document_view_markdown_streaming");
+    group.warm_up_time(Duration::from_secs(1));
+    group.measurement_time(Duration::from_secs(4));
+    group.sample_size(40);
+    group.sampling_mode(SamplingMode::Flat);
+
+    for (name, seed, delta) in &cases {
+        for (mode, cold_only) in [("stream", false), ("cold", true)] {
+            let mut backend = TestBackend::new(StreamBenchDoc { cold_only });
+            let mut revision = 0usize;
+            group.bench_function(BenchmarkId::new(*name, mode), |b| {
+                b.iter_custom(|iterations| {
+                    let mut elapsed = Duration::ZERO;
+                    let mut value = String::new();
+                    for i in 0..iterations {
+                        if i % 32 == 0 {
+                            revision += 1;
+                            value = if name.starts_with("unfinished_fence") {
+                                format!(
+                                    "```rust\n// rev {revision}\n{}",
+                                    &seed["```rust\n".len()..]
+                                )
+                            } else if name.starts_with("tight_list") {
+                                format!("- Revision {revision}\n{seed}")
+                            } else {
+                                format!("Revision {revision} {seed}")
+                            };
+                            backend
+                                .dispatch(BenchMsg::Set(Arc::from(value.as_str())))
+                                .unwrap();
+                        }
+                        value.push_str(delta);
+                        let next = BenchMsg::Set(Arc::from(value.as_str()));
+                        let start = std::time::Instant::now();
+                        backend.dispatch(next).unwrap();
+                        black_box(backend.element());
+                        elapsed += start.elapsed();
+                    }
+                    elapsed
+                });
+            });
+        }
+    }
+
+    group.finish();
+}
+
 criterion_group!(
     document_view_benches,
     bench_markdown_formatter,
-    bench_document_view_reconcile
+    bench_document_view_reconcile,
+    bench_markdown_streaming
 );
 criterion_main!(document_view_benches);

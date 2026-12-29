@@ -1035,6 +1035,158 @@ mod tests {
 
     #[cfg(feature = "markdown")]
     #[test]
+    fn markdown_stream_renders_identically_to_cold_inside_growing_paragraph_list_and_fence() {
+        use crate::TestBackend;
+        use crate::core::component::{Component, Context, Update};
+        use crate::core::element::Element;
+
+        #[derive(Clone)]
+        struct ColdMarkdown(crate::widgets::document_view::MarkdownFormatter);
+        impl ContentFormatter for ColdMarkdown {
+            fn format(&self, input: FormatInput<'_>) -> FormattedDocument {
+                self.0.format(input)
+            }
+            fn cache_key(&self) -> u64 {
+                self.0.cache_key()
+            }
+            fn measure_cache_key(&self) -> u64 {
+                self.0.measure_cache_key()
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+            fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+                self
+            }
+            fn clone_box(&self) -> Box<dyn ContentFormatter> {
+                Box::new(self.clone())
+            }
+        }
+
+        struct StreamHost {
+            cold_only: bool,
+        }
+        #[derive(Default)]
+        struct StreamState {
+            value: Arc<str>,
+        }
+        impl Component for StreamHost {
+            type Message = Arc<str>;
+            type Properties = ();
+            type State = StreamState;
+
+            fn create_state(&self, _: &()) -> StreamState {
+                StreamState::default()
+            }
+
+            fn update(&mut self, msg: Arc<str>, ctx: &mut Context<Self>) -> Update {
+                ctx.state.value = msg;
+                Update::full()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let base = DocumentView::new(ctx.state.value.clone())
+                    .markdown()
+                    .width(Length::Px(60))
+                    .height(Length::Px(24))
+                    .wrap(true)
+                    .border(false)
+                    .scrollbar(false);
+                if self.cold_only {
+                    base.formatter(ColdMarkdown(
+                        crate::widgets::document_view::MarkdownFormatter::default(),
+                    ))
+                    .into()
+                } else {
+                    base.into()
+                }
+            }
+        }
+
+        let scenarios: [(&str, String, Vec<&str>); 3] = [
+            (
+                "long_paragraph",
+                "Streaming prose with **bold**, `code`, and [link](https://example.org) and café 🌿. "
+                    .repeat(12),
+                vec![
+                    "more *italic* ",
+                    "and **strong** ",
+                    "e\u{0301} 👨‍👩‍👧‍👦 ",
+                    "final words.",
+                ],
+            ),
+            (
+                "tight_list",
+                (0..30)
+                    .map(|i| format!("- Item {i} with **bold{i}** and `code{i}`\n"))
+                    .collect(),
+                vec![
+                    "- Item 30 start ",
+                    "with [url](https://example.org)\n",
+                    "  - nested item\n",
+                    "- Item 31 end",
+                ],
+            ),
+            (
+                "growing_fence",
+                format!(
+                    "```rust\n{}",
+                    "let value = compute(42);\n".repeat(30)
+                ),
+                vec![
+                    "let next = 1;\n",
+                    "``",
+                    "`",
+                    "rust\n",
+                    "let reopened = 2;\n",
+                    "```\nAfter fence.",
+                ],
+            ),
+        ];
+
+        let viewport = crate::style::Rect {
+            x: 0,
+            y: 0,
+            w: 60,
+            h: 24,
+        };
+        for (name, mut source, chunks) in scenarios {
+            let mut live =
+                TestBackend::new_with_viewport(StreamHost { cold_only: false }, viewport);
+            live.dispatch(Arc::from(source.as_str())).unwrap();
+
+            for (step, chunk) in chunks.into_iter().enumerate() {
+                source.push_str(chunk);
+                live.dispatch(Arc::from(source.as_str())).unwrap();
+                let streamed_frame = live.capture_frame();
+
+                let mut cold =
+                    TestBackend::new_with_viewport(StreamHost { cold_only: true }, viewport);
+                cold.dispatch(Arc::from(source.as_str())).unwrap();
+                assert_eq!(
+                    streamed_frame.cells,
+                    cold.capture_frame().cells,
+                    "rendered cells diverged from cold in {name} step {step}"
+                );
+            }
+
+            // Middle edit with identical 512-byte prefix must invalidate and match cold.
+            let edit_at = 540.min(source.len().saturating_sub(1));
+            let edit_at = source.floor_char_boundary(edit_at);
+            source.insert_str(edit_at, "EDITED ");
+            live.dispatch(Arc::from(source.as_str())).unwrap();
+            let mut cold = TestBackend::new_with_viewport(StreamHost { cold_only: true }, viewport);
+            cold.dispatch(Arc::from(source.as_str())).unwrap();
+            assert_eq!(
+                live.capture_frame().cells,
+                cold.capture_frame().cells,
+                "middle edit failed to invalidate in {name}"
+            );
+        }
+    }
+
+    #[cfg(feature = "markdown")]
+    #[test]
     fn markdown_list_measure_matches_rendered_visual_line_count() {
         use crate::widgets::document_view::MarkdownFormatter;
 

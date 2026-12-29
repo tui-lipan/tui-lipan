@@ -15,6 +15,8 @@ pub(crate) mod media;
 pub use media::{DocumentImage, DocumentImageResolver};
 #[cfg(feature = "markdown")]
 mod format_markdown;
+#[cfg(feature = "markdown")]
+mod format_markdown_stream;
 pub(crate) mod layout;
 #[cfg(feature = "markdown")]
 pub(crate) mod mermaid;
