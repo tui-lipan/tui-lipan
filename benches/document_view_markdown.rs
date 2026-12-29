@@ -166,6 +166,37 @@ fn bench_document_view_reconcile(c: &mut Criterion) {
         });
     });
 
+    #[cfg(feature = "syntax-syntect")]
+    for kib in [16, 64] {
+        let row = "fn hello(n: u32) -> u32 { n + 42 }\n";
+        let body = row.repeat(kib * 1024 / row.len());
+        let mut revision = 0;
+        group.bench_function(BenchmarkId::new("append_rust_fence_kib", kib), |b| {
+            // Start a distinct stream every 32 chunks. Exclude the initial
+            // parse and avoid hits on previously measured document values.
+            b.iter_custom(|iterations| {
+                let mut elapsed = Duration::ZERO;
+                let mut value = String::new();
+                for i in 0..iterations {
+                    if i % 32 == 0 {
+                        revision += 1;
+                        value = format!("```rust\n// revision {revision}\n{body}");
+                        backend
+                            .dispatch(BenchMsg::Set(Arc::from(value.as_str())))
+                            .unwrap();
+                    }
+                    value.push_str("let next = 42;\n");
+                    let next = BenchMsg::Set(Arc::from(value.as_str()));
+                    let start = std::time::Instant::now();
+                    backend.dispatch(next).unwrap();
+                    black_box(backend.element());
+                    elapsed += start.elapsed();
+                }
+                elapsed
+            });
+        });
+    }
+
     group.finish();
 }
 

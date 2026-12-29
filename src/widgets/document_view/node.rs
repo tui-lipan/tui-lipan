@@ -1854,34 +1854,30 @@ fn flatten_code_block(
             .collect()
     } else {
         #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
-        let highlighted: Option<Vec<Vec<Span>>> = ctx.code_strategy.and_then(|strategy| {
-            let input = crate::widgets::TextAreaColorInput {
+        let highlighted = ctx.code_strategy.map(|strategy| {
+            #[cfg(feature = "syntax-syntect")]
+            if let Some(syntect) =
+                (strategy as &dyn std::any::Any).downcast_ref::<crate::widgets::SyntectStrategy>()
+            {
+                return syntect.highlight_fence(&cb.code, cb.language.as_deref());
+            }
+            strategy.highlight(crate::widgets::TextAreaColorInput {
                 value: &cb.code,
                 language: cb.language.as_deref(),
                 theme: None,
-            };
-            let result = strategy.highlight(input);
-            if result.is_empty() {
-                None
-            } else {
-                Some(result)
-            }
+            })
         });
         #[cfg(not(any(feature = "syntax-syntect", feature = "syntax-lipan")))]
         let highlighted: Option<Vec<Vec<Span>>> = None;
+        let mut highlighted = highlighted.into_iter().flatten();
 
         cb.code
             .split('\n')
             .enumerate()
             .map(|(i, line_text)| {
-                let spans = if let Some(ref hl_lines) = highlighted {
-                    hl_lines
-                        .get(i)
-                        .cloned()
-                        .unwrap_or_else(|| vec![Span::new(line_text)])
-                } else {
-                    vec![Span::new(line_text)]
-                };
+                let spans = highlighted
+                    .next()
+                    .unwrap_or_else(|| vec![Span::new(line_text)]);
                 (
                     spans,
                     base_block_style,
