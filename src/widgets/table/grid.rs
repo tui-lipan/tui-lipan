@@ -1,6 +1,7 @@
 //! Optional controlled row identity, column headers, resizing and cell navigation.
 use super::{ColumnWidth, Table, TableEvent, TableNode, TableRow, TableRows};
 use crate::style::StyleSlot;
+use crate::widgets::item_ids::IdIndex;
 use crate::{Callback, ItemId, Rect, Style};
 use std::sync::Arc;
 
@@ -195,8 +196,8 @@ impl Table {
             })
             .collect();
         self.grid.column_ids = Some(Arc::new(IdIndex::new(
-            "columns",
-            cols.iter().map(|c| Some(&c.id)).enumerate(),
+            "Table columns",
+            cols.iter().map(|c| Some(&c.id)),
         )));
         self.grid.columns = cols;
         self
@@ -283,12 +284,7 @@ impl Grid {
                 "Table: both index and ID control supplied, using ID control"
             );
         }
-        let ids = self.row_ids.get_or_insert_with(|| {
-            Arc::new(IdIndex::new(
-                "rows",
-                rows.loaded().map(|(index, row)| (index, row.id.as_ref())),
-            ))
-        });
+        let ids = self.row_ids.get_or_insert_with(|| rows.id_index());
         let id = selection.as_ref()?;
         rows.anchor(id, ids.get(id))
     }
@@ -351,35 +347,6 @@ impl Grid {
             });
         }
         true
-    }
-}
-
-/// Keep duplicate IDs ambiguous and report the two conflicting positions.
-#[derive(Default)]
-pub(super) struct IdIndex(rustc_hash::FxHashMap<ItemId, Option<usize>>);
-
-impl IdIndex {
-    fn new<'a>(kind: &str, ids: impl Iterator<Item = (usize, Option<&'a ItemId>)>) -> Self {
-        let mut positions = Self::default();
-        for (index, id) in ids {
-            if let Some(id) = id {
-                positions
-                    .0
-                    .entry(id.clone())
-                    .and_modify(|previous| {
-                        if let Some(first) = previous.take() {
-                            crate::debug::internal_log!(
-                                "Table {kind}: duplicate ID at positions {first} and {index}"
-                            );
-                        }
-                    })
-                    .or_insert(Some(index));
-            }
-        }
-        positions
-    }
-    fn get(&self, id: &ItemId) -> Option<usize> {
-        self.0.get(id).copied().flatten()
     }
 }
 

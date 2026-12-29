@@ -540,6 +540,7 @@ Scrollable container with optional scrollbar.
 | `scroll_acceleration` | `f32` | Convenience setter that enables smooth wheel scrolling and changes the wheel impulse |
 | `ambient_page_scroll` | `bool` | Opt this ScrollView into PageUp/PageDown fallback routing when no focused handler or `on_key` scope handles the key |
 | `lazy_children` | `(usize, impl Fn(usize) -> Key + 'static, impl Fn(usize) -> Element + 'static)` | Build keyed rows near the viewport. Replaces eager children. |
+| `lazy_children_indexed` | `(usize, impl Fn(usize) -> Key + 'static, impl Fn(&Key) -> Option<usize> + 'static, impl Fn(usize) -> Element + 'static)` | Build rows on demand and resolve offscreen keys through a supplied index. |
 | `virtualize` | `bool` | Lazily measure and mount visible children, default `true`. Use `false` for small forms that need offscreen controls in their focus ring. Painting remains clipped; root popovers are suppressed while their triggers are fully clipped, retaining their open state and nodes. |
 | `focusable` | `bool` | Whether ScrollView is focusable |
 | `tab_stop` | `bool` | Whether a focusable ScrollView participates in next/previous traversal (default `true`) |
@@ -612,6 +613,29 @@ fn log_at(hit: usize) -> ScrollView {
 - Calling `child` or `children` switches back to eager construction.
   `virtualize(false)` builds and mounts every row, useful for small forms
   where all controls should participate in Tab traversal.
+
+For frequent jumps in a large collection, use `lazy_children_indexed`. The
+extra closure between the key function and the row builder gives the current
+position of a key. Here the key encodes its position in an append-only log.
+
+```rust
+use tui_lipan::prelude::*;
+
+let view = ScrollView::new()
+    .estimated_child_height(1)
+    .lazy_children_indexed(
+        1_000_000,
+        |i| format!("line-{i}").into(),
+        |key| key.as_ref().strip_prefix("line-")?.parse().ok(),
+        |i| Text::new(format!("Line {i}")).into(),
+    )
+    .scroll_to_key("line-900000");
+```
+
+For rows that move, keep a map from stable keys to positions alongside your
+data. Update the map when the order changes. Jumps, focus requests and scroll
+restoration check a known position first, then consult your lookup. An absent,
+out-of-range or mismatched answer is a miss. There is no full scan on a miss.
 
 ### Clipping and scrolling
 

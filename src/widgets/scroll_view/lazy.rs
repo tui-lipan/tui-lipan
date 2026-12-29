@@ -7,12 +7,15 @@ use crate::layout::stack::ScrollContentLayout;
 use crate::runtime::FocusRequest;
 use crate::{Component, Context, Update};
 
+pub(super) type KeyIndex = Box<dyn Fn(&Key) -> Option<usize>>;
+
 pub(crate) struct Source {
     // Let the linker discard the component implementation in applications
     // that only construct ordinary ScrollViews.
     pub(crate) expand: fn(Rc<Source>, Element) -> Element,
     count: usize,
     key: Box<dyn Fn(usize) -> Key>,
+    index_of: Option<KeyIndex>,
     build: Box<dyn Fn(usize) -> Element>,
 }
 
@@ -20,12 +23,14 @@ impl Source {
     pub(super) fn new(
         count: usize,
         key: impl Fn(usize) -> Key + 'static,
+        index_of: Option<KeyIndex>,
         build: impl Fn(usize) -> Element + 'static,
     ) -> Rc<Self> {
         Rc::new(Self {
             expand: Self::component,
             count,
             key: Box::new(key),
+            index_of,
             build: Box::new(build),
         })
     }
@@ -43,6 +48,10 @@ impl Source {
     pub(super) fn find(&self, key: &Key, hint: usize) -> Option<usize> {
         if hint < self.count && (self.key)(hint) == *key {
             return Some(hint);
+        }
+        if let Some(index_of) = &self.index_of {
+            let index = index_of(key)?;
+            return (index < self.count && (self.key)(index) == *key).then_some(index);
         }
         (0..self.count).find(|&i| (self.key)(i) == *key)
     }
@@ -475,6 +484,122 @@ mod tests {
         assert!(!backend.focus_key(&key(150_000)));
         assert_eq!(backend.focused_key(), Some(&key(93_111)));
         assert!(built.get() < 200);
+    }
+
+    #[test]
+    fn lazy_rows_indexed_lookup_bounds_queries_and_keeps_identity_after_reordering() {
+        #[derive(Default)]
+        struct Records {
+            count: usize,
+            first: usize,
+            reverse: bool,
+            probes: Rc<Cell<usize>>,
+            jump: Option<usize>,
+            stale: Option<usize>,
+        }
+        impl Component for Records {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                let Self {
+                    count,
+                    first,
+                    reverse,
+                    stale,
+                    ..
+                } = *self;
+                let id = move |i| first + if reverse { count - 1 - i } else { i };
+                let probes = self.probes.clone();
+                let mut view = ScrollView::new()
+                    .estimated_child_height(1)
+                    .lazy_children_indexed(
+                        count,
+                        move |i| {
+                            assert!(i < count);
+                            probes.set(probes.get() + 1);
+                            key(id(i))
+                        },
+                        move |key| {
+                            if stale.is_some() {
+                                return stale;
+                            }
+                            let id = key.as_ref().strip_prefix("item-")?.parse::<usize>().ok()?;
+                            let relative = id.checked_sub(first)?;
+                            (relative < count).then(|| {
+                                if reverse {
+                                    count - 1 - relative
+                                } else {
+                                    relative
+                                }
+                            })
+                        },
+                        move |i| {
+                            Button::new(format!("row {}", id(i)))
+                                .height(Length::Px(1))
+                                .into()
+                        },
+                    );
+                if let Some(target) = self.jump {
+                    view = view.scroll_to_key(key(target));
+                }
+                view.key("records")
+            }
+        }
+        let mut backend = TestBackend::new_with_viewport(
+            Records {
+                count: 1_000_000,
+                first: 300,
+                jump: Some(900_000),
+                ..Records::default()
+            },
+            Rect {
+                x: 0,
+                y: 0,
+                w: 36,
+                h: 9,
+            },
+        );
+        let probes = backend.component().probes.clone();
+        let check_anchor = |backend: &TestBackend<Records>| {
+            assert_eq!(backend.rect_of_key(&key(900_000)).unwrap().y, 0);
+            assert!(probes.replace(0) < 100);
+        };
+        check_anchor(&backend);
+        backend.component_mut().jump = None;
+        backend.component_mut().first = 0;
+        backend.component_mut().count += 300;
+        backend.render();
+        check_anchor(&backend);
+        backend.component_mut().count += 100;
+        backend.component_mut().reverse = true;
+        backend.render();
+        check_anchor(&backend);
+        assert!(backend.focus_key(&key(23_123)));
+        assert_eq!(backend.focused_key(), Some(&key(23_123)));
+        assert!(probes.replace(0) < 100);
+        assert!(!backend.focus_key(&key(1_200_000)));
+        assert!(probes.replace(0) < 10);
+        // An invalid index or one pointing at another record must not
+        // change focus or trigger a linear fallback.
+        for stale in [usize::MAX, 34] {
+            backend.component_mut().stale = Some(stale);
+            backend.render();
+            assert!(!backend.focus_key(&key(222_222)));
+            assert_eq!(backend.focused_key(), Some(&key(23_123)));
+            assert!(probes.replace(0) < 100);
+        }
+        backend.component_mut().stale = None;
+        backend.component_mut().first = 100_000;
+        backend.component_mut().count -= 100_000;
+        backend.render();
+        assert!(!backend.focus_key(&key(23_123)));
+        assert!(backend.rect_of_key(&key(23_123)).is_none());
+        assert!(probes.get() < 100);
     }
 
     #[test]

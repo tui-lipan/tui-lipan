@@ -359,8 +359,11 @@ mounting. If constructing a whole transcript is still expensive, use
 [`lazy_children`](widgets/layout.md#building-rows-on-demand) to build the rows
 around the viewport. This keeps search hits, scroll targets and viewport events
 in the same index space as the data. Use a shared handle to the data so a view
-can set up both closures without copying the transcript. For precise location
-tracking see [viewport events](events.md#scrollviewportevent).
+can set up the closures without copying the transcript. Offscreen key lookup
+can still scan the entire source. For frequent jumps or focus changes, pass
+a reverse lookup to `lazy_children_indexed`. Reuse an index from application
+state so rendering does not rebuild it. For precise location tracking see
+[viewport events](events.md#scrollviewportevent).
 
 ### Reusing an unchanged DocumentView
 

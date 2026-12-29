@@ -324,6 +324,7 @@
    ],
    "callbacks": [
     {"name": "lazy_children", "description": "Replace the children with keyed rows built around the viewport.", "parameters": [{"name": "count", "type": "usize"}, {"name": "key", "type": "impl Fn(usize) -> Key + 'static"}, {"name": "build", "type": "impl Fn(usize) -> Element + 'static"}], "payload": "usize", "returns": "Key"},
+    {"name": "lazy_children_indexed", "description": "Build rows like `Self::lazy_children` with a fast path for finding offscreen keys during jumps, focus changes and scroll restoration.", "parameters": [{"name": "count", "type": "usize"}, {"name": "key", "type": "impl Fn(usize) -> Key + 'static"}, {"name": "index_of", "type": "impl Fn(&Key) -> Option<usize> + 'static"}, {"name": "build", "type": "impl Fn(usize) -> Element + 'static"}], "payload": "usize", "returns": "Key"},
     {"name": "on_focus", "description": "Called when this scroll view receives keyboard focus.", "parameters": [{"name": "callback", "type": "Callback<()>"}], "default": "None", "payload": "()"},
     {"name": "on_blur", "description": "Called when this scroll view loses keyboard focus.", "parameters": [{"name": "callback", "type": "Callback<()>"}], "default": "None", "payload": "()"},
     {"name": "on_scroll", "description": "Callback fired on mouse wheel scrolling.", "parameters": [{"name": "cb", "type": "Callback<ScrollEvent>"}], "default": "None", "payload": "ScrollEvent"},

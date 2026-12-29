@@ -2,9 +2,8 @@
 
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
-
 use super::ListItem;
+pub(crate) use super::item_ids::IdIndex;
 use super::list::ListItemSemantic;
 use crate::ItemId;
 
@@ -116,33 +115,7 @@ impl IdControl {
     }
 }
 
-/// Build once per source, before filtering or inserting display-only rows.
-/// Duplicate keys stay ambiguous even when only one occurrence is visible.
-pub(crate) struct IdIndex {
-    widget: &'static str,
-    positions: FxHashMap<ItemId, Option<usize>>,
-}
-
 impl IdIndex {
-    pub fn new<'a>(widget: &'static str, ids: impl Iterator<Item = Option<&'a ItemId>>) -> Self {
-        let mut positions = FxHashMap::default();
-        for (index, id) in ids.enumerate() {
-            if let Some(id) = id {
-                positions
-                    .entry(id.clone())
-                    .and_modify(|previous: &mut Option<usize>| {
-                        if let Some(first) = previous.take() {
-                            crate::debug::internal_log!(
-                                "{widget}: duplicate item ID at positions {first} and {index}"
-                            );
-                        }
-                    })
-                    .or_insert(Some(index));
-            }
-        }
-        Self { widget, positions }
-    }
-
     pub fn choices(widget: &'static str, choices: &mut [Choice], controlled: bool) -> Self {
         let ids = Self::new(widget, choices.iter().map(|item| item.id.as_ref()));
         if controlled {
@@ -151,9 +124,5 @@ impl IdIndex {
             }
         }
         ids
-    }
-
-    pub fn get(&self, id: &ItemId) -> Option<usize> {
-        self.positions.get(id).copied().flatten()
     }
 }

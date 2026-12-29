@@ -499,6 +499,7 @@ as a failure. A cache follows one table, so give each mounted table its own.
 | `page_size(rows)` / `max_pages(pages)` | Bound memory. Defaults: 128 rows and 16 pages. Pages around the viewport always stay |
 | `reset(len)` | Start a new query and ignore late results. Pass `None` for a new filter, or the current `len()` to keep the scroll position across a sort |
 | `locate(id, index)` | Say where a record is after a sort, or `None` if it was deleted |
+| `position(&id)` | Find the absolute index of a loaded record. Missing or duplicate IDs return `None`. This shares the selection index until loaded rows change |
 | `set_row(index, row)` | Replace a loaded row after an edit |
 | `is_loading()` / `has_failed()` | Show progress or offer a retry |
 
