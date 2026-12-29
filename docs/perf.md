@@ -694,8 +694,9 @@ long as the tab is open, or until `Unpick`. The tab describes it:
   that ancestor follow. For a widget in an overlay, so does what is underneath:
   the overlay `blocks` it when it keeps the pointer from it, and `is over` it
   when it does not.
-- `Layout` shows the requested width and height, the slot passed into
-  reconciliation, and any resolved minimum or maximum bounds in cells.
+- `Layout` shows the width and height requested by the widget before the
+  parent applies sizing policies, the slot passed into reconciliation, and
+  any resolved minimum or maximum bounds in cells.
   Compare the slot to `Size` to see what the widget used.
 - `Focus` leads to whatever has focus.
 - `View` identifies the component containing the widget. With metrics enabled,

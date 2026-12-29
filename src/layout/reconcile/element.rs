@@ -167,13 +167,26 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
     };
     #[cfg(feature = "devtools")]
     {
-        use crate::layout::axis::{Axis, requested_main_axis};
-        ctx.tree.node_mut(id).layout_sample = Some(crate::devtools::inspect::LayoutSample {
-            slot: rect,
-            requested: (
+        use crate::layout::axis::{Axis, requested_cross_axis, requested_main_axis};
+        // An unfocused height and animated collapse apply to a vertical
+        // main axis. A horizontal stack still takes the declared height.
+        let requested = match parent.map(|id| &ctx.tree.node(id).kind) {
+            Some(NodeKind::HStack(_)) => (
+                requested_main_axis(el, Axis::Horizontal, focus),
+                requested_cross_axis(el, Axis::Horizontal),
+            ),
+            Some(NodeKind::VStack(_)) => (
+                requested_cross_axis(el, Axis::Vertical),
+                requested_main_axis(el, Axis::Vertical, focus),
+            ),
+            _ => (
                 requested_main_axis(el, Axis::Horizontal, focus),
                 requested_main_axis(el, Axis::Vertical, focus),
             ),
+        };
+        ctx.tree.node_mut(id).layout_sample = Some(crate::devtools::inspect::LayoutSample {
+            slot: rect,
+            requested,
             min: (
                 resolved_layout.min_w.resolve_as_min(avail_w),
                 resolved_layout.min_h.resolve_as_min(avail_h),
