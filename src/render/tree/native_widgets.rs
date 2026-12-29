@@ -1009,10 +1009,13 @@ mod tests {
         );
         let mut host = HostedApp::new(app(), Palette, (), profile, ()).unwrap();
         let frame = host.frame().unwrap().unwrap();
-        let ops =
-            &super::super::native_display_list(&layout.runner.core.tree, layout.focused(), &frame)
-                [0]
-            .primitives;
+        let ops = &super::super::native_display_list(
+            &layout.runner.core.tree,
+            layout.focused(),
+            &frame,
+            false,
+        )[0]
+        .primitives;
         assert!(
             !ops.iter()
                 .any(|op| matches!(op, NativePrimitive::Box { rect,.. } if rect.y < 40.0)),
@@ -1082,8 +1085,9 @@ mod tests {
         let mut host = HostedApp::new(App::new(), Controls, (), profile, ()).unwrap();
         let frame = host.frame().unwrap().unwrap();
         let grid = frame.surfaces[0].cells;
-        let ops = &super::super::native_display_list(&layout.runner.core.tree, None, &frame)[0]
-            .primitives;
+        let ops = &super::super::native_display_list(&layout.runner.core.tree, None, &frame, false)
+            [0]
+        .primitives;
         assert_eq!(grid.cell(19, 0).unwrap().symbol(), "]");
         assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text{rect, text, align:NativeAlign::Right, ..} if text == "Back" && rect.x + rect.width == 160.)));
         assert!(
@@ -1150,7 +1154,8 @@ mod tests {
         assert_eq!(host.advance().unwrap(), Wait::Now);
         let frame = host.frame().unwrap().unwrap();
         assert_eq!(frame.surfaces.len(), 2);
-        let output = super::super::native_display_list(&layout.runner.core.tree, None, &frame);
+        let output =
+            super::super::native_display_list(&layout.runner.core.tree, None, &frame, false);
         assert!(output[0].primitives.iter().any(|op| matches!(op, NativePrimitive::Box { replace: Some(r), .. } if r.width == 10.0 && r.y == 0.0 && r.height > 0.0 && r.height < 160.0)));
         assert!(output[1].primitives.iter().any(|op| matches!(op, NativePrimitive::Text { text, rect, clip, .. } if text.contains("Entry 8") && rect.y == 160.0 && clip.height == 180.0)));
     }

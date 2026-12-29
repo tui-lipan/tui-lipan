@@ -36,6 +36,8 @@ pub(crate) struct HostScreen {
     max_surfaces: usize,
     #[cfg(feature = "native-render")]
     pub(in crate::app::runner) native_rendering: bool,
+    #[cfg(feature = "native-render")]
+    pub(in crate::app::runner) native_paragraphs: bool,
     #[cfg(test)]
     pub(crate) surface_motion_draws: u64,
 }
@@ -49,6 +51,8 @@ impl HostScreen {
             max_surfaces: max_surfaces.max(1),
             #[cfg(feature = "native-render")]
             native_rendering: false,
+            #[cfg(feature = "native-render")]
+            native_paragraphs: false,
             #[cfg(test)]
             surface_motion_draws: 0,
         }
@@ -222,7 +226,12 @@ impl<C: Component> AppRunner<C> {
         presentation.take_images(&self.images);
         #[cfg(feature = "native-render")]
         if screen.native_rendering {
-            presentation.update_native(&self.core.tree, self.focus.focused, screen.cell);
+            presentation.update_native(
+                &self.core.tree,
+                self.focus.focused,
+                screen.cell,
+                screen.native_paragraphs,
+            );
         }
         self.presentation = presentation;
 
@@ -316,7 +325,7 @@ impl<C: Component> AppRunner<C> {
         });
         presentation.take_images(&screen.images);
         presentation.set_cursor(cursor);
-        presentation.update_native(&self.core.tree, self.focus.focused, screen.cell);
+        presentation.update_native(&self.core.tree, self.focus.focused, screen.cell, false);
         let background = self
             .resolved_screen_background()
             .and_then(|style| style.bg)
@@ -355,8 +364,12 @@ impl<C: Component> AppRunner<C> {
         self.presentation.take_images(&self.images);
         #[cfg(feature = "native-render")]
         if screen.native_rendering {
-            self.presentation
-                .update_native(&self.core.tree, self.focus.focused, screen.cell);
+            self.presentation.update_native(
+                &self.core.tree,
+                self.focus.focused,
+                screen.cell,
+                screen.native_paragraphs,
+            );
         }
 
         if plan.keeps_caret && cursor_position.get().is_none() {

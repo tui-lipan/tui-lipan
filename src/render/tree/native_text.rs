@@ -22,6 +22,7 @@ pub(super) fn collect(
     tree: &NodeTree,
     frame: &PresentationFrame<'_>,
     output: &mut [super::NativeDrawing],
+    paragraphs: bool,
 ) {
     let cw = frame.cell_size.width as f32;
     let ch = frame.cell_size.height as f32;
@@ -39,12 +40,13 @@ pub(super) fn collect(
             continue;
         };
         let surface = &frame.surfaces[index];
+        let drawing = &mut output[index];
         let mut line = Line {
             grid: surface.cells,
             cw,
             ch,
             clip,
-            output: &mut output[index].primitives,
+            output: &mut drawing.primitives,
             document: None,
         };
         match &node.kind {
@@ -134,6 +136,11 @@ pub(super) fn collect(
                 let visible = ((clip.height / ch).ceil() as usize)
                     .saturating_add(1)
                     .min(count - skip);
+                // Scroll buffers include overscan. The compositor can move the
+                // viewport across this same drawing without repainting. Keep
+                // one line per source row throughout the scroll gesture.
+                let reflow = paragraphs && surface.native_scroll.is_none();
+                let mut paragraph_start = None;
                 for (i, row) in doc
                     .visual_cache
                     .lines
@@ -146,13 +153,20 @@ pub(super) fn collect(
                         spans,
                         indent_cols,
                         links,
+                        continuation,
                         ..
                     } = &row.kind
                     else {
+                        paragraph_start = None;
                         continue;
                     };
                     if !links.is_empty() || *indent_cols > layout.content_width {
+                        paragraph_start = None;
                         continue;
+                    }
+                    let row_index = first + skip + i;
+                    if reflow && !continuation {
+                        paragraph_start = Some((row_index, line.output.len()));
                     }
                     let rect = NativeRect::new(
                         x + f32::from(*indent_cols) * cw,
@@ -178,6 +192,68 @@ pub(super) fn collect(
                         size,
                         Column::Text,
                     );
+                    let Some((start, op)) = paragraph_start else {
+                        continue;
+                    };
+                    let rows = &doc.visual_cache.lines;
+                    // Never reflow a fragment at the top or bottom of a scroll window.
+                    if rows.get(row_index + 1).is_some_and(|next| {
+                        matches!(
+                            next.kind,
+                            VisualLineKind::Text {
+                                continuation: true,
+                                ..
+                            }
+                        )
+                    }) {
+                        continue;
+                    }
+                    paragraph_start = None;
+                    let count = row_index - start + 1;
+                    if count < 2 || line.output.len() - op != count {
+                        continue;
+                    }
+                    let source = &rows[start..=row_index];
+                    let gaps = source.iter().map(|r| {
+                        let VisualLineKind::Text {
+                            spans, wrap_gap, ..
+                        } = &r.kind
+                        else {
+                            return None;
+                        };
+                        // A soft break can leave one or more spaces in the
+                        // preceding row. Line::emit trims these off the ink,
+                        // while wrap_gap records only the skipped spaces.
+                        let content = spans.iter().flat_map(|span| span.content.chars());
+                        if r.source_line != row.source_line
+                            || content.clone().next().is_some_and(char::is_whitespace)
+                        {
+                            return None;
+                        }
+                        let mut trailing = 0;
+                        for c in content.rev().take_while(|c| c.is_whitespace()) {
+                            if c != ' ' {
+                                return None;
+                            }
+                            trailing += 1;
+                        }
+                        Some((wrap_gap.as_deref().unwrap_or_default(), trailing))
+                    });
+                    let area = NativeRect {
+                        y: rect.y - (count - 1) as f32 * ch,
+                        height: count as f32 * ch,
+                        ..rect
+                    };
+                    if let Some(paragraph) = crate::host::NativeParagraph::from_rows(
+                        op..line.output.len(),
+                        &line.output[op..],
+                        gaps,
+                        area,
+                        line.grid,
+                        frame.cell_size,
+                    ) {
+                        drawing.paragraphs.push(paragraph);
+                    }
                 }
             }
             // Only replace an exact, single-line label. Preserve alignment, indicators,

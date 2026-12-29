@@ -121,6 +121,10 @@ pub struct Surface<'a> {
     /// An embedded app can supply its own operations independently of the outer host.
     #[cfg(feature = "native-render")]
     pub primitives: &'a [super::NativePrimitive],
+    /// Fully visible wrapped prose that can replace groups of text primitives.
+    /// Empty unless the host requested [`native_paragraphs`](super::HostProfile::native_paragraphs).
+    #[cfg(feature = "native-render")]
+    pub paragraphs: &'a [super::NativeParagraph],
     #[cfg(feature = "native-render")]
     pub(crate) native_scroll: Option<crate::app::presentation::ScrollSurfaceMeta>,
     #[cfg(feature = "native-render")]
@@ -174,6 +178,8 @@ impl<'a> Surface<'a> {
         Self {
             #[cfg(feature = "native-render")]
             primitives: &[],
+            #[cfg(feature = "native-render")]
+            paragraphs: &[],
             #[cfg(feature = "native-render")]
             native_scroll: None,
             #[cfg(feature = "native-render")]

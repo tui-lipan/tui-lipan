@@ -28,6 +28,10 @@ pub struct HostProfile {
     /// and maps pointer positions through its shaped text.
     #[cfg(feature = "native-render")]
     pub native_rendering: bool,
+    /// Collect fully visible prose for optional proportional reflow. Requires
+    /// [native rendering](Self::native_rendering). See [`Surface::paragraphs`](super::Surface::paragraphs).
+    #[cfg(feature = "native-render")]
+    pub native_paragraphs: bool,
 }
 
 impl HostProfile {
@@ -43,6 +47,8 @@ impl HostProfile {
             max_surfaces: 1,
             #[cfg(feature = "native-render")]
             native_rendering: false,
+            #[cfg(feature = "native-render")]
+            native_paragraphs: false,
         }
     }
 }

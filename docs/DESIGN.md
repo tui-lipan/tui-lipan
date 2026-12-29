@@ -412,6 +412,11 @@ or unmount disconnects the resize observer and releases both resources.
 
 ### Hosted runtime state
 
+An opt-in native host can [reflow prose](hosting.md#reflowing-document-prose)
+inside a document's existing row allocation. Paragraphs travel with each
+retained surface. They keep glyph-to-cell coordinates for hit testing,
+and their changes invalidate presentation damage alongside the drawing list.
+
 Several `HostedApp` instances can share a UI thread. The runner owns input, focus, IME state,
 keymap state, clocks, animation registries, clipboard replies, host services, window and drag
 requests, image scenes, presentation generations, and wakeups per app. Host callbacks can drive

@@ -18,6 +18,10 @@ mod pane_input;
 #[cfg(all(feature = "native-pane", any(unix, feature = "terminal")))]
 pub use pane_input::PaneInput;
 #[cfg(feature = "native-render")]
+mod paragraph;
+#[cfg(feature = "native-render")]
+pub use paragraph::{NativeCluster, NativeLine, NativeParagraph, NativeTextHit};
+#[cfg(feature = "native-render")]
 mod primitive;
 #[cfg(feature = "native-render")]
 pub use primitive::{NativeAlign, NativeFont, NativePrimitive, NativeRect, NativeSpan};

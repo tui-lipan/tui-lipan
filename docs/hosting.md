@@ -55,6 +55,41 @@ are identical. Acknowledge the frame as usual so skipped updates can be retried.
 path. An embedded app supplies its own operations independently of the
 outer window's setting.
 
+### Reflowing document prose
+
+A standalone window can set both `profile.native_rendering` and
+`profile.native_paragraphs` to `true`. Each `Surface::paragraphs` entry covers
+a complete, visible block of soft-wrapped `DocumentView` prose in a single
+style. The paragraph restores spaces skipped by cell wrapping. The grid,
+scroll range, layout and original `Surface::primitives` stay intact.
+
+1. Call `paragraph.reflow(|text| ...)` with a function that measures natural
+   pixel width using `paragraph.style` and `paragraph.size`. Disable horizontal
+   compression when measuring. Reflow fits words into the existing row boxes,
+   splitting a long word at a source glyph boundary when necessary.
+2. On `Some(lines)`, shape each `line.text` inside `line.rect`, using the
+   host's normal bidirectional text and font fallback support. Suppress the
+   glyphs in the original `replace` rectangles, preserve their backgrounds and
+   draw the lines at the position of `paragraph.primitives` in the display
+   list. Skip the original operations in that index range. Unused rows stay
+   blank so surrounding content keeps its position.
+3. Save the final clusters for hit testing. Each `NativeCluster` holds a UTF-8
+   byte range in that line, its horizontal advance from the left edge of the
+   line box in pixels, and the shaping run's `rtl` flag. Include alignment
+   offsets in advances. Use one span for each cluster, including ligatures.
+4. Subtract the surface origin from the pointer position, apply the surface
+   clip and call `line.hit_test(x, y, &clusters)`. Map the returned
+   `(column + fraction, row)` through the original cell size and surface
+   origin before dispatching the pointer event. Keep the vertical fraction
+   within the line. The source row can differ from the displayed row.
+
+If measuring fails or more rows would be needed, `reflow` returns `None`.
+Use the original operations in that case. Clipped paragraphs, links, code,
+multi-style text and selected prose keep their existing paint. A moving
+scroll surface keeps each source line in its original row so text and hits
+stay aligned as rows enter and leave the viewport. Embedded panes continue
+using the single-line protocol.
+
 ## Native application panes
 
 A fullscreen Unix app built with the experimental `native-pane` feature can run

@@ -530,11 +530,12 @@ impl Presentation {
         tree: &crate::core::node::NodeTree,
         focused: Option<NodeId>,
         cell_size: PixelSize,
+        paragraphs: bool,
     ) {
         let Some(frame) = self.local_frame(cell_size, None, &self.pending) else {
             return;
         };
-        let lists = crate::render::tree::native_display_list(tree, focused, &frame);
+        let lists = crate::render::tree::native_display_list(tree, focused, &frame, paragraphs);
         let layers = self
             .frame
             .iter_mut()
@@ -979,6 +980,7 @@ impl Presentation {
         #[cfg(feature = "native-render")]
         {
             surfaces[0].primitives = &frame.drawing.primitives;
+            surfaces[0].paragraphs = &frame.drawing.paragraphs;
         }
         for overlay in &self.overlays {
             let damage = changes
@@ -993,6 +995,8 @@ impl Presentation {
             surfaces.push(Surface {
                 #[cfg(feature = "native-render")]
                 primitives: &overlay.frame.drawing.primitives,
+                #[cfg(feature = "native-render")]
+                paragraphs: &overlay.frame.drawing.paragraphs,
                 #[cfg(feature = "native-render")]
                 native_scroll: overlay.scroll_meta,
                 #[cfg(feature = "native-render")]
