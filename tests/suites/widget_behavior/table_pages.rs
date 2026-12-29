@@ -209,9 +209,11 @@ fn a_late_page_cannot_replace_the_new_order_or_detach_a_draft() {
         panic!("numeric id")
     };
     let index = 999_999 - id as usize;
-    b.state_mut().pages.locate(record, index);
+    assert_eq!(b.state().pages.position(&record), None);
+    b.state_mut().pages.locate(record.clone(), index);
     send(&mut b, Msg::Render);
     answer_all(&mut b);
+    assert_eq!(b.state().pages.position(&record), Some(index));
     let editor = b.rect_of_key(&"editor".into()).expect("editor returns");
     let painted = text(&b);
     let row = painted
@@ -229,6 +231,27 @@ fn a_late_page_cannot_replace_the_new_order_or_detach_a_draft() {
     b.state_mut().pages.locate(gone, None);
     send(&mut b, Msg::Render);
     assert_eq!(b.state().draft, None);
+}
+
+#[test]
+fn record_positions_follow_page_edits_and_reject_duplicate_ids() {
+    let mut b = mount(1_000_000);
+    let id = ItemId::from(2usize);
+    assert_eq!(b.state().pages.position(&id), Some(2));
+    assert!(
+        b.state_mut()
+            .pages
+            .set_row(4, TableRow::new(["duplicate"]).id(id.clone()))
+    );
+    assert_eq!(b.state().pages.position(&id), None);
+    assert!(
+        b.state_mut()
+            .pages
+            .set_row(2, TableRow::new(["replacement"]).id(10_000usize))
+    );
+    assert_eq!(b.state().pages.position(&id), Some(4));
+    send(&mut b, Msg::Reverse);
+    assert_eq!(b.state().pages.position(&id), None);
 }
 
 #[test]

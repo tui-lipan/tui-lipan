@@ -45,7 +45,7 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `Frame` | Container with borders, joined or detached headings, header/footer labels and tabs |
 | `Grid` | Explicit tracks or auto-fit columns by minimum cell width |
 | `Flow` | Wrapping rows with optional row limit and hidden count |
-| `ScrollView` | Scrollable container with [on-demand rows](layout.md#building-rows-on-demand) or retained offscreen controls for forms |
+| `ScrollView` | Scrollable container with [on-demand rows and indexed key lookup](layout.md#building-rows-on-demand) or retained offscreen controls for forms |
 | `Scrollbar` | Detached track for ScrollView, List, Table, TextArea or DocumentView |
 | `PanView` | Single-child 2D panning viewport with rectangle reveal |
 | `Center` | Centers a single child |
@@ -122,7 +122,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 
 | Widget | Description |
 |--------|-------------|
-| `Table` | Structured rows, heatmaps, inspector presets and a [controlled grid](data.md#controlled-data-grid) with sorting, cell navigation and column resizing |
+| `Table` | Structured or [paged rows](data.md#rows-on-demand), heatmaps, inspector presets and a [controlled grid](data.md#controlled-data-grid) with sorting, cell navigation and column resizing |
 | `List` | Selectable list with headers, gutters and mixed text and interactive rows |
 | `Tree` | Hierarchical tree or forest with text or composed rows and expand/collapse |
 | `FileTree` | Local and app-provided filesystem explorer with [incremental updates](../perf.md#incremental-filetree-updates), Git status, ignore state and a changed-only view |

@@ -160,7 +160,8 @@ impl ScrollView {
     /// Replace the children with keyed rows built around the viewport.
     ///
     /// The key function must be cheap and unique. A jump to an unmounted key
-    /// can scan the keys without constructing their widgets. The row builder
+    /// can scan the keys without constructing their widgets. Use
+    /// [`Self::lazy_children_indexed`] to supply a reverse lookup. The row builder
     /// receives an absolute index and may return nested components. Its root
     /// gets the supplied key. Store persistent edits outside recycled rows.
     ///
@@ -174,7 +175,41 @@ impl ScrollView {
         build: impl Fn(usize) -> Element + 'static,
     ) -> Self {
         self.children.clear();
-        self.source = Some(lazy::Source::new(count, key, build));
+        self.source = Some(lazy::Source::new(count, key, None, build));
+        self
+    }
+
+    /// Build rows like [`Self::lazy_children`] with a fast path for finding
+    /// offscreen keys during jumps, focus changes and scroll restoration.
+    ///
+    /// Given a stable key, `index_of` returns its current zero-based position
+    /// or `None` if absent. Supply the same data snapshot to all three functions.
+    /// A missing, out-of-bounds or mismatched result counts as a miss without
+    /// scanning the collection. A previously known position is checked first.
+    ///
+    /// ```
+    /// use tui_lipan::prelude::*;
+    /// let view = ScrollView::new().lazy_children_indexed(
+    ///     1_000_000,
+    ///     |i| format!("line-{i}").into(),
+    ///     |key| key.as_ref().strip_prefix("line-")?.parse().ok(),
+    ///     |i| Text::new(format!("Line {i}")).into(),
+    /// );
+    /// ```
+    pub fn lazy_children_indexed(
+        mut self,
+        count: usize,
+        key: impl Fn(usize) -> Key + 'static,
+        index_of: impl Fn(&Key) -> Option<usize> + 'static,
+        build: impl Fn(usize) -> Element + 'static,
+    ) -> Self {
+        self.children.clear();
+        self.source = Some(lazy::Source::new(
+            count,
+            key,
+            Some(Box::new(index_of)),
+            build,
+        ));
         self
     }
 

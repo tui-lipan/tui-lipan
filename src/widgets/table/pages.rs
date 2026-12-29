@@ -1,7 +1,8 @@
 //! Rows loaded on demand, and the storage a table reads either way.
 use super::TableRow;
+use crate::widgets::item_ids::IdIndex;
 use crate::{Callback, ItemId, Style};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -50,6 +51,7 @@ struct Data {
     page_size: usize,
     len: Option<usize>,
     pages: BTreeMap<usize, Rc<[TableRow]>>,
+    row_ids: OnceCell<Arc<IdIndex>>,
 }
 
 /// What the mounted table last asked for. It changes while scrolling, without a new view.
@@ -79,6 +81,7 @@ impl TablePages {
                 page_size: 128,
                 len: None,
                 pages: BTreeMap::new(),
+                row_ids: OnceCell::new(),
             }),
             demand: Rc::default(),
             max_pages: 16,
@@ -88,7 +91,7 @@ impl TablePages {
     /// Rows per page, at least one. Changing it discards loaded rows.
     pub fn page_size(mut self, rows: usize) -> Self {
         self.reset(self.data.len);
-        Rc::make_mut(&mut self.data).page_size = rows.max(1);
+        Data::edit(&mut self.data).page_size = rows.max(1);
         self
     }
 
@@ -103,7 +106,7 @@ impl TablePages {
     /// Pass `None` when the number of rows can change, such as for a new filter. The table then
     /// returns to the top. Pass [`len`](Self::len) to keep the scroll position across a sort.
     pub fn reset(&mut self, len: impl Into<Option<usize>>) {
-        let data = Rc::make_mut(&mut self.data);
+        let data = Data::edit(&mut self.data);
         data.generation = crate::utils::next_generation();
         data.len = len.into();
         data.pages.clear();
@@ -124,7 +127,7 @@ impl TablePages {
         if request.generation != self.data.generation {
             return false;
         }
-        let data = Rc::make_mut(&mut self.data);
+        let data = Data::edit(&mut self.data);
         let mut demand = self.demand.borrow_mut();
         let size = data.page_size;
         let expected = |page: usize| total.saturating_sub(page * size).min(size);
@@ -197,7 +200,7 @@ impl TablePages {
         if self.data.get(index).is_none() {
             return false;
         }
-        let data = Rc::make_mut(&mut self.data);
+        let data = Data::edit(&mut self.data);
         let size = data.page_size;
         let Some(page) = data.pages.get_mut(&(index / size)) else {
             return false;
@@ -206,11 +209,10 @@ impl TablePages {
         true
     }
 
-    /// Index of a record among the loaded rows.
+    /// Absolute index of a unique loaded record. Missing or duplicate IDs return `None`.
+    /// Shares a lookup with ID-based selection until the loaded rows change.
     pub fn position(&self, id: &ItemId) -> Option<usize> {
-        self.data
-            .loaded()
-            .find_map(|(index, row)| (row.id.as_ref() == Some(id)).then_some(index))
+        self.data.id_index().get(id)
     }
 
     /// Number of rows in the collection, once known.
@@ -240,6 +242,21 @@ impl TablePages {
 }
 
 impl Data {
+    fn edit(data: &mut Rc<Self>) -> &mut Self {
+        let data = Rc::make_mut(data);
+        data.row_ids.take();
+        data
+    }
+
+    fn id_index(&self) -> &Arc<IdIndex> {
+        self.row_ids.get_or_init(|| {
+            Arc::new(IdIndex::indexed(
+                "Table rows",
+                self.loaded().map(|(index, row)| (index, row.id.as_ref())),
+            ))
+        })
+    }
+
     /// One page of placeholders stands in for a collection of unknown length.
     fn len(&self) -> usize {
         self.len.unwrap_or(self.page_size)
@@ -305,6 +322,16 @@ impl From<&TablePages> for TableRows {
 }
 
 impl TableRows {
+    pub(super) fn id_index(&self) -> Arc<IdIndex> {
+        match self {
+            Self::Memory(rows) => Arc::new(IdIndex::new(
+                "Table rows",
+                rows.iter().map(|row| row.id.as_ref()),
+            )),
+            Self::Paged(rows) => rows.data.id_index().clone(),
+        }
+    }
+
     pub fn len(&self) -> usize {
         match self {
             Self::Memory(rows) => rows.len(),
