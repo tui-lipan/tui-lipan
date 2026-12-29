@@ -63,6 +63,7 @@ impl<C: Component> AppRunner<C> {
             && !shortcut
         {
             self.animation.reset_blink();
+            self.dismiss_keyboard_hover(dirty);
             let level = self.type_text(key.text.as_str());
             apply_dirty_level(dirty, level);
             return level != DirtyLevel::None;
@@ -111,6 +112,7 @@ impl<C: Component> AppRunner<C> {
                 handler: KeyHandler::default(),
             };
         }
+        self.dismiss_keyboard_hover(dirty);
         let trace = self.trace_input(AppInput::Key(&key));
         let press = self.route_key(key, dirty);
         self.finish_key_trace(trace, press.handler.clone(), dirty.is_dirty());

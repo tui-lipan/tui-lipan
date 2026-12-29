@@ -231,6 +231,18 @@ pub(crate) fn release_pointer_hover(
     tree: &mut NodeTree,
     overlays: &mut crate::overlay::OverlayManager,
 ) -> bool {
+    state.last_mouse.set(None);
+    state.sub_cell.set(None);
+    state.dismissed_hover = None;
+    dismiss_hover(state, tree, overlays)
+}
+
+/// End hover without forgetting the pointer or cancelling any gesture.
+pub(crate) fn dismiss_hover(
+    state: &mut MouseTrackingState,
+    tree: &mut NodeTree,
+    overlays: &mut crate::overlay::OverlayManager,
+) -> bool {
     let toast_dirty = overlays.set_hovered_toast(None);
     #[cfg(feature = "terminal")]
     let link_dirty = crate::app::input::handlers::terminal::clear_link_hover(tree, state);
@@ -243,8 +255,7 @@ pub(crate) fn release_pointer_hover(
     } else {
         false
     };
-    state.last_mouse.set(None);
-    state.sub_cell.set(None);
+
     #[cfg(feature = "terminal")]
     {
         state.last_pointer_mods = crate::core::event::KeyMods::NONE;

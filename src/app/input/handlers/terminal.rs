@@ -317,7 +317,7 @@ pub(crate) fn revalidate_link_hover(
     state: &mut crate::app::interaction_state::MouseTrackingState,
 ) -> [Option<NodeId>; 2] {
     let has_active = state.terminal_link_hover.is_some();
-    let pointer = state.last_mouse.get();
+    let pointer = state.hover_position();
     let mods = state.last_pointer_mods;
     if !has_active && (!tree.has_terminal_link_hover() || pointer.is_none()) {
         return [None, None];

@@ -665,6 +665,9 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
     }
 
     fn update_toast_hover(&mut self, x: u16, y: u16) -> bool {
+        if !self.mouse.accept_hover_at(x, y) {
+            return false;
+        }
         let hovered = crate::overlay::hovered_toast(&self.core.tree, x, y);
         self.core
             .overlay_manager

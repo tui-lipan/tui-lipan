@@ -20,10 +20,11 @@ pub(crate) use gather::{
     gather_text_area_change, resolve_left_click_target,
 };
 pub(crate) use hover::{
-    clear_mouse_hover_state, document_hint_hover_state, emit_mouse_region_hover_changes,
-    list_row_hover_state, mouse_region_accepts_point, mouse_region_hover_chains_differ,
-    mouse_region_hover_state, mouse_region_hover_transition_affects_paint, release_pointer_hover,
-    set_document_hint_hover, set_list_row_hover, should_hover,
+    clear_mouse_hover_state, dismiss_hover, document_hint_hover_state,
+    emit_mouse_region_hover_changes, list_row_hover_state, mouse_region_accepts_point,
+    mouse_region_hover_chains_differ, mouse_region_hover_state,
+    mouse_region_hover_transition_affects_paint, release_pointer_hover, set_document_hint_hover,
+    set_list_row_hover, should_hover,
 };
 pub(crate) use r#move::gather_mouse_move_action;
 pub(crate) use scroll::{

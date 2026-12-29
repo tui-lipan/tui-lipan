@@ -425,7 +425,9 @@ pub(crate) fn layout_scroll_content_virtual(
         }
 
         let entry_h = cache.entries[i].as_ref().map(|e| e.h).unwrap_or(estimate);
-        let child_bottom = y.saturating_add(usize::from(entry_h));
+        // A collapsed drag source can reopen exactly at the viewport's top.
+        // Include its origin in the measurement range without adding layout space.
+        let child_bottom = y.saturating_add(usize::from(entry_h.max(1)));
         let in_buffer = child_bottom > buffered_start && y < buffered_end;
 
         let child_hash = element_layout_hash(child);
@@ -1213,6 +1215,35 @@ mod tests {
         assert_eq!(cache.viewport_w, 100);
         assert_eq!(e.w, 100);
         assert_eq!(e.x, 0);
+    }
+
+    #[test]
+    fn virtual_layout_restores_a_collapsed_row_dropped_at_the_top() {
+        let mut cache = VirtualHeightCache::default();
+        let mut children: Vec<_> = (0..9)
+            .map(|i| text_px(10, 1).key(format!("row-{i}")))
+            .collect();
+        children[4] = text_px(10, 0).min_height(Length::Px(0)).key("drag");
+        let mut layout = |rows: &[Element]| {
+            layout_scroll_content_virtual(
+                &default_props(),
+                rows,
+                &mut cache,
+                ScrollVirtualLayoutParams {
+                    viewport_width: 20,
+                    viewport_height: 12,
+                    scroll_offset: 0,
+                    estimated_child_height: 1,
+                    horizontal_overflow: false,
+                },
+            )
+        };
+        assert_eq!(layout(&children).rects[4].h, 0);
+        children.remove(4);
+        children.insert(0, text_px(10, 2).key("drag"));
+        let dropped = layout(&children);
+        assert_eq!(dropped.rects[0].h, 2);
+        assert_eq!(dropped.rects[1].y, 2);
     }
 
     #[test]

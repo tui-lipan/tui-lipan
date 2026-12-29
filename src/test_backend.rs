@@ -580,6 +580,7 @@ where
     /// Returns `true` if that changed anything or something rendered.
     pub fn send_text(&mut self, text: &str) -> Result<bool> {
         let mut dirty = DirtyTracker::default();
+        self.runner.dismiss_keyboard_hover(&mut dirty);
         match self.runner.type_text(text) {
             DirtyLevel::None => {}
             _ => dirty.mark_full(),
@@ -589,8 +590,9 @@ where
 
     /// Inject a text paste event through the same focused-widget pipeline as the real runner.
     pub fn send_paste(&mut self, text: &str) -> Result<bool> {
-        let handled = self.runner.paste(text);
         let mut dirty = DirtyTracker::default();
+        self.runner.dismiss_keyboard_hover(&mut dirty);
+        let handled = self.runner.paste(text);
         if handled {
             dirty.mark_full();
         }
@@ -8022,6 +8024,36 @@ mod tests {
             ctx.state = open;
             Update::full()
         }
+    }
+
+    #[test]
+    fn typing_dismisses_hover_until_the_pointer_moves() {
+        let mut backend = TestBackend::new_with_app(
+            crate::App::new().dismiss_hover_on_key(true),
+            TooltipHoverRoot,
+            (),
+        );
+        let point = |x| MouseEvent {
+            x,
+            y: 0,
+            kind: MouseKind::Moved,
+            mods: Default::default(),
+        };
+        backend.send_mouse(point(1)).unwrap();
+        assert!(!backend.runner.core.tree.overlay_roots().is_empty());
+
+        backend
+            .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
+            .unwrap();
+        backend.render();
+        backend.send_mouse(point(1)).unwrap();
+        assert!(backend.runner.core.tree.overlay_roots().is_empty());
+        assert_eq!(backend.runner.core.ctx.last_mouse(), Some((1, 0)));
+
+        backend.send_mouse(point(2)).unwrap();
+        assert!(!backend.runner.core.tree.overlay_roots().is_empty());
+        backend.send_paste("edited").unwrap();
+        assert!(backend.runner.core.tree.overlay_roots().is_empty());
     }
 
     #[test]

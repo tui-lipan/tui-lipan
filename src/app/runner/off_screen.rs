@@ -280,7 +280,7 @@ impl<C: Component> AppRunner<C> {
             focused: self.focus.focused,
             static_caret_node,
             hovered: self.mouse.hovered,
-            mouse_pos: self.mouse.last_mouse.get(),
+            mouse_pos: self.mouse.hover_position(),
             vim_mode: caret_node
                 .and_then(|id| self.widgets.text_area_vim_state.get(&id))
                 .map(|state| state.mode),
