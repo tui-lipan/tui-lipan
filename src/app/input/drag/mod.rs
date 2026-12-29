@@ -345,6 +345,7 @@ pub(crate) struct DocumentViewDrag {
 /// within that scroll child subtree.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SharedDocumentDragAnchor {
+    pub child_key: Option<Key>,
     pub virtual_child_index: usize,
     pub doc_slot: usize,
     pub local_byte: usize,
@@ -444,7 +445,6 @@ pub(crate) struct DocumentViewSharedLinearItem {
     global_end: usize,
     text_len: usize,
     rect: Rect,
-    phantom_flat_text: Option<Arc<str>>,
 }
 
 /// Tracks active mouse drag selection for Terminal.

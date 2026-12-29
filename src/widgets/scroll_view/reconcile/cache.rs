@@ -83,6 +83,7 @@ pub(crate) fn collect_doc_selections_in_subtree(
         let visual_cache = std::mem::take(&mut doc.visual_cache);
         let flat_text = visual_cache.flat_text.clone();
         out.push(SingleDocSelection {
+            copy_excluded_source_lines: doc.copy_excluded_source_lines.clone(),
             selection_cursor: doc.selection_cursor,
             selection_anchor: doc.selection_anchor,
             table_rect_selection: doc.table_rect_selection.take(),
