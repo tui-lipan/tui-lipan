@@ -173,7 +173,8 @@ focus:
   not focusable, receives nothing. The caret is not repositioned.
 - A `CopyOrPaste` right click copies only the selection owned by the widget under the pointer. For a
   `DocumentView` with a `shared_selection_id`, that is the selection of its own group in its scroll
-  view, including rows scrolled off screen; other groups in the same scroll view are left alone. If
+  view, including [selected rows outside the lazy window](widgets/display.md#documentview).
+  Other groups in the same scroll view are left alone. If
   the pointer is not on a selection, the click falls through to a paste at the pointer.
 - A `CopyOnly` right click copies that same selection to the regular clipboard. When the widget
   under the pointer has no selection, the click does nothing: it does not paste, and it does not

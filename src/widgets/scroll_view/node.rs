@@ -53,6 +53,8 @@ pub struct RememberedScrollAnchor {
 /// State for a scroll view node.
 #[derive(Clone)]
 pub struct ScrollViewNode {
+    // Logical indices for the built window and selected rows beyond it.
+    pub(super) lazy_rows: Vec<(usize, Key)>,
     pub(super) lazy_source: Option<std::rc::Weak<super::lazy::Source>>,
     pub props: StackProps,
     /// Last element-provided `ScrollView::offset` value seen during reconcile.
@@ -487,6 +489,23 @@ impl VirtualHeightCache {
 }
 
 impl ScrollViewNode {
+    pub(crate) fn has_document_rows(&self) -> bool {
+        !self.lazy_rows.is_empty() || !self.virtual_cache.entries.is_empty()
+    }
+
+    pub(crate) fn document_rows(&self) -> impl Iterator<Item = (usize, &Key)> {
+        let entries = if self.lazy_source.is_some() {
+            &[][..]
+        } else {
+            &self.virtual_cache.entries[..]
+        };
+        entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| Some((i, e.as_ref()?.key.as_ref()?)))
+            .chain(self.lazy_rows.iter().map(|(i, key)| (*i, key)))
+    }
+
     pub(crate) fn has_lazy_key(&self, key: &Key) -> bool {
         self.lazy_source
             .as_ref()

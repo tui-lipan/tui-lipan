@@ -70,6 +70,7 @@ pub(crate) fn reconcile_scroll_view(
         old_max_offset,
         old_content_height,
         mut offscreen_doc_selections,
+        mut lazy_rows,
         mut smooth_scroll,
         mut wheel_scroll,
         old_viewport_snapshot,
@@ -103,6 +104,7 @@ pub(crate) fn reconcile_scroll_view(
             node.max_offset,
             node.content_height,
             std::mem::take(&mut node.offscreen_doc_selections),
+            std::mem::take(&mut node.lazy_rows),
             node.smooth_scroll.clone(),
             node.wheel_scroll.clone(),
             if node.on_viewport_change.is_some() {
@@ -122,6 +124,7 @@ pub(crate) fn reconcile_scroll_view(
             0usize,
             0usize,
             std::collections::HashMap::new(),
+            Vec::new(),
             SmoothScrollState::default(),
             KineticScrollState::default(),
             None,
@@ -912,6 +915,7 @@ pub(crate) fn reconcile_scroll_view(
         node.rect = rect;
         node.kind.set_scroll_view(ScrollViewNode {
             props: sv.props.clone(),
+            lazy_rows: Vec::new(),
             lazy_source: sv
                 .window
                 .as_ref()
@@ -1345,9 +1349,44 @@ pub(crate) fn reconcile_scroll_view(
     {
         let node = tree.node_mut(id);
         if let NodeKind::ScrollView(sv_node) = &mut node.kind {
-            if sv.window.is_some() {
-                offscreen_doc_selections
-                    .retain(|key, _| sv.children.iter().any(|el| el.key.as_ref() == Some(key)));
+            if let Some(window) = &sv.window {
+                // Keep selected text after the builder releases a window. Verify each
+                // key against the new source, so a deleted row never reappears in copy.
+                // Reuse the old index as a hint for ordinary scrolling.
+                lazy_rows.retain_mut(|(index, key)| {
+                    let Some(off) = offscreen_doc_selections.get(key) else {
+                        return false;
+                    };
+                    if window.range.contains(index)
+                        && sv
+                            .children
+                            .get(*index - window.range.start)
+                            .and_then(|el| el.key.as_ref())
+                            == Some(key)
+                    {
+                        return false;
+                    }
+                    if off
+                        .docs
+                        .iter()
+                        .any(|d| d.selection_anchor.is_some() || d.table_rect_selection.is_some())
+                        && let Some(i) = window.source.find(key, *index)
+                    {
+                        *index = i;
+                        return !window.range.contains(index);
+                    }
+                    offscreen_doc_selections.remove(key);
+                    false
+                });
+                lazy_rows.extend(
+                    window
+                        .range
+                        .clone()
+                        .zip(&sv.children)
+                        .filter_map(|(i, el)| Some((i, el.key.clone()?))),
+                );
+                lazy_rows.sort_unstable_by_key(|(i, _)| *i);
+                sv_node.lazy_rows = lazy_rows;
             }
             sv_node.offscreen_doc_selections = offscreen_doc_selections;
         }

@@ -537,10 +537,7 @@ pub(crate) fn scroll_view_offscreen_document_selection_text(
     }
 
     let mut shared_ids: Vec<Arc<str>> = Vec::new();
-    for entry in &sv.virtual_cache.entries {
-        let Some(child_key) = entry.as_ref().and_then(|entry| entry.key.as_ref()) else {
-            continue;
-        };
+    for (_, child_key) in sv.document_rows() {
         let Some(off) = sv.offscreen_doc_selections.get(child_key) else {
             continue;
         };
@@ -574,10 +571,7 @@ pub(crate) fn scroll_view_offscreen_document_selection_text(
         }
     }
 
-    for entry in &sv.virtual_cache.entries {
-        let Some(child_key) = entry.as_ref().and_then(|entry| entry.key.as_ref()) else {
-            continue;
-        };
+    for (_, child_key) in sv.document_rows() {
         let Some(off) = sv.offscreen_doc_selections.get(child_key) else {
             continue;
         };

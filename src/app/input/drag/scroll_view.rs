@@ -225,7 +225,7 @@ pub(crate) fn shared_linear_items_for_scroll_view_full(
         return Vec::new();
     };
 
-    if sv.virtual_cache.entries.is_empty() {
+    if !sv.has_document_rows() {
         return shared_linear_items_tree_only(tree, scroll_view_id, shared_selection_id);
     }
 
@@ -233,13 +233,8 @@ pub(crate) fn shared_linear_items_for_scroll_view_full(
     let mut global = 0usize;
     let mut first_item_in_scroll = true;
 
-    for i in 0..sv.virtual_cache.entries.len() {
-        let Some(child_key) = sv.virtual_cache.entries[i]
-            .as_ref()
-            .and_then(|e| e.key.clone())
-        else {
-            continue;
-        };
+    for (i, key) in sv.document_rows() {
+        let child_key = key.clone();
 
         if let Some(cid) = scroll_view_child_with_key(tree, scroll_view_id, &child_key) {
             let mut slot = 0usize;
@@ -415,12 +410,9 @@ pub(crate) fn shared_document_drag_anchor_for_hit(
         return None;
     };
 
-    if !sv.virtual_cache.entries.is_empty() {
-        for (i, entry) in sv.virtual_cache.entries.iter().enumerate() {
-            let Some(child_key) = entry.as_ref().and_then(|e| e.key.clone()) else {
-                continue;
-            };
-            let Some(cid) = scroll_view_child_with_key(tree, scroll_view_id, &child_key) else {
+    if sv.has_document_rows() {
+        for (i, child_key) in sv.document_rows() {
+            let Some(cid) = scroll_view_child_with_key(tree, scroll_view_id, child_key) else {
                 continue;
             };
             if !is_descendant_of_subtree_root(tree, hit_doc_id, cid) {
@@ -559,4 +551,93 @@ pub(crate) fn global_cursor_from_pointer(
     }
 
     Some(last_vis.global_end)
+}
+
+#[test]
+fn lazy_shared_copy_tracks_selected_keys_beyond_the_built_window() {
+    use crate::{
+        Component, Context, DocumentView, Element, Length, ScrollView, TestBackend, Update,
+    };
+    struct Feed {
+        first: usize,
+        target: usize,
+    }
+    impl Component for Feed {
+        type Properties = ();
+        type Message = ();
+        type State = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let first = self.first;
+            ScrollView::new()
+                .estimated_child_height(1)
+                .lazy_children(
+                    200,
+                    move |i| format!("item-{}", i + first).into(),
+                    move |i| {
+                        DocumentView::new(format!("row {}", first + i))
+                            .height(Length::Px(1))
+                            .shared_selection_id("thread")
+                            .into()
+                    },
+                )
+                .scroll_to_key(format!("item-{}", self.target))
+                .into()
+        }
+    }
+    let mut backend = TestBackend::new_with_viewport(
+        Feed {
+            first: 0,
+            target: 0,
+        },
+        Rect {
+            x: 0,
+            y: 0,
+            w: 30,
+            h: 6,
+        },
+    );
+    let tree = &mut backend.runner.core.tree;
+    let sv = tree
+        .iter()
+        .find(|node| matches!(node.kind, NodeKind::ScrollView(_)))
+        .unwrap()
+        .id;
+    for key in ["item-0", "item-1"] {
+        let id = scroll_view_child_with_key(tree, sv, &key.into()).unwrap();
+        let NodeKind::DocumentView(doc) = &mut tree.node_mut(id).kind else {
+            panic!()
+        };
+        doc.selection_anchor = Some(0);
+        doc.selection_cursor = doc.visual_cache.flat_text.len();
+    }
+    backend.component_mut().target = 150;
+    backend.render();
+    let copy = |backend: &TestBackend<Feed>| {
+        scroll_view_offscreen_document_selection_text(
+            &backend.runner.core.tree,
+            sv,
+            Some("thread"),
+            false,
+        )
+    };
+    assert_eq!(copy(&backend).as_deref(), Some("row 0\n\nrow 1"));
+    let NodeKind::ScrollView(scroll) = &backend.runner.core.tree.node(sv).kind else {
+        panic!()
+    };
+    assert_eq!(scroll.offscreen_doc_selections.len(), 2);
+    backend.component_mut().first = 1;
+    backend.render();
+    assert_eq!(copy(&backend).as_deref(), Some("row 1"));
+    backend.component_mut().target = 1;
+    backend.render();
+    let tree = &backend.runner.core.tree;
+    let id = scroll_view_child_with_key(tree, sv, &"item-1".into()).unwrap();
+    let NodeKind::DocumentView(doc) = &tree.node(id).kind else {
+        panic!()
+    };
+    assert_eq!((doc.selection_anchor, doc.selection_cursor), (Some(0), 5));
 }

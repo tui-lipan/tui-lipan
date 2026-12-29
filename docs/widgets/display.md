@@ -368,6 +368,10 @@ When sibling `DocumentView` widgets under the same `ScrollView` share
 `shared_selection_id`, linear drag selection can continue across widget
 boundaries and shared copy concatenates text in visual order with newline
 separators between document boundaries.
+With `ScrollView::lazy_children`, selected rows stay available for copy after
+they leave the built window. Keep row keys stable. Removing a key also removes
+its saved selection. Copy only includes rows the user selected, and never
+builds skipped rows to fill a gap.
 
 ### Code-block rectangles
 
