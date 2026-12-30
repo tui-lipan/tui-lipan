@@ -1198,6 +1198,9 @@ mod tests {
         assert_eq!(byte_at_col("你好", 0), 0);
         assert_eq!(byte_at_col("你好", 1), 0);
         assert_eq!(byte_at_col("你好", 2), 3);
+        assert_eq!(byte_at_col("👩‍💻e\u{301}x", 1), 0);
+        assert_eq!(byte_at_col("👩‍💻e\u{301}x", 2), "👩‍💻".len());
+        assert_eq!(byte_at_col("👩‍💻e\u{301}x", 3), "👩‍💻e\u{301}".len());
     }
 
     #[test]

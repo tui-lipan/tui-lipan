@@ -9,7 +9,7 @@ use crate::utils::prepared_text::{
     PreparedText, SegmentKind, layout_lines, layout_lines_with_caret, prepare_text,
 };
 use crate::utils::text::{
-    VirtualTextInsertion, char_visual_width, str_visual_width_with_tabs, visual_col_with_virtual,
+    VirtualTextInsertion, display_units, str_visual_width_with_tabs, visual_col_with_virtual,
 };
 #[cfg(feature = "diff-view")]
 use crate::widgets::diff_view::{
@@ -900,7 +900,8 @@ pub(crate) fn layout_line_with_inline_virtual_text(
         *row_ends_with_virtual = is_virtual;
     };
 
-    for (idx, ch) in line.char_indices() {
+    // Row starts must use the same columns as vertical movement and hit testing.
+    for (idx, unit, width) in display_units(line, sentinel) {
         while let Some(insertion) = insertions.get(insertion_idx) {
             if insertion.anchor != idx {
                 break;
@@ -922,16 +923,16 @@ pub(crate) fn layout_line_with_inline_virtual_text(
             );
             insertion_idx = insertion_idx.saturating_add(1);
         }
-        let char_width = if ch == '\t' && tab_stop > 0 {
+        let unit_width = if unit == "\t" && tab_stop > 0 {
             let logical_col = row_start_col.saturating_add(row_width);
             tab_stop - (logical_col % tab_stop)
         } else {
-            char_visual_width(ch, sentinel)
+            width
         };
         add_unit(
             idx,
-            idx.saturating_add(ch.len_utf8()),
-            char_width,
+            idx.saturating_add(unit.len()),
+            unit_width,
             false,
             out,
             &mut row_start,

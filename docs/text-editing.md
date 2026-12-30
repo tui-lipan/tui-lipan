@@ -641,8 +641,10 @@ or `TextArea::virtual_texts`.
 `TextAreaVirtualText::inline(anchor, spans)` renders styled inlay text before the
 anchor byte. It occupies terminal columns, affects wrapping/cursor rectangles and
 mouse hit-testing, but never enters `value`, edits, undo/redo, or selection byte
-ranges. A cursor at the anchor is drawn after the virtual text. Use
-`TextAreaVirtualText::eol(anchor, spans)` for end-of-line diagnostics; EOL text
+ranges. A cursor at the anchor is drawn after the virtual text. With inline
+hints enabled, wrapping, vertical movement and mouse clicks still count
+joined emoji such as 👩‍💻 as two cells, including on lines without hints.
+Use `TextAreaVirtualText::eol(anchor, spans)` for end-of-line diagnostics. EOL text
 is clipped at the viewport edge and does not reflow the line.
 
 Use `on_editor_state_change` when one coherent cursor/selection/edit callback is

@@ -5253,7 +5253,12 @@ mod tests {
 
     struct TextAreaVirtualTextRenderRoot;
 
-    struct TextAreaVirtualTextCursorRoot;
+    struct TextAreaVirtualTextCursorRoot {
+        value: &'static str,
+        cursor: usize,
+        hint: usize,
+        wrap: bool,
+    }
 
     struct TextAreaVirtualTextSentinelRoot;
 
@@ -5805,8 +5810,8 @@ mod tests {
         type State = TextEditor;
 
         fn create_state(&self, _props: &Self::Properties) -> Self::State {
-            let mut editor = TextEditor::new("ab");
-            editor.set_cursor(1);
+            let mut editor = TextEditor::new(self.value);
+            editor.set_cursor(self.cursor);
             editor
         }
 
@@ -5814,15 +5819,14 @@ mod tests {
             TextArea::bound(&ctx.state)
                 .border(false)
                 .scrollbar(false)
-                .wrap(false)
-                .width(Length::Px(10))
-                .height(Length::Px(1))
+                .wrap(self.wrap)
+                .tab_display_width(4)
                 .virtual_text(TextAreaVirtualText::inline(
-                    1,
+                    self.hint,
                     vec![Span::new("<x>").fg(Color::Cyan)],
                 ))
                 .on_change(ctx.link().callback(|event| event))
-                .into()
+                .key("editor")
         }
 
         fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
@@ -6076,8 +6080,70 @@ mod tests {
     }
 
     #[test]
+    fn inline_hint_on_another_line_keeps_wrapped_hits_and_down_on_the_visible_glyph() {
+        for (width, value, first) in [
+            (8, "abcd👩‍💻efghi\nx", "g"),
+            (6, "abcd👩‍💻efghi\nx", "e"),
+            (8, "abcd👩‍💻\tefghi\nx", "e"),
+        ] {
+            let mount = || {
+                let mut backend = TestBackend::new_with_viewport(
+                    TextAreaVirtualTextCursorRoot {
+                        value,
+                        cursor: 0,
+                        hint: value.len() - 1,
+                        wrap: true,
+                    },
+                    Rect {
+                        x: 0,
+                        y: 0,
+                        w: width,
+                        h: 4,
+                    },
+                );
+                assert!(backend.focus_key(&Key::from("editor")));
+                backend
+            };
+            let mut keys = mount();
+            let frame = keys.capture_frame();
+            keys.send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
+                .unwrap();
+            let down = keys.state().cursor();
+            let mut mouse = mount();
+            for kind in [
+                MouseKind::Down(MouseButton::Left),
+                MouseKind::Up(MouseButton::Left),
+            ] {
+                mouse
+                    .send_mouse(MouseEvent {
+                        x: 0,
+                        y: 1,
+                        kind,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+            }
+            let byte = value.find(first).unwrap();
+            assert_eq!(
+                (
+                    frame.cell(0, 1).symbol.as_str(),
+                    down,
+                    mouse.state().cursor()
+                ),
+                (first, byte, byte),
+                "{value:?} at width {width}"
+            );
+        }
+    }
+
+    #[test]
     fn capture_frame_places_cursor_after_inline_virtual_text_at_anchor() {
-        let mut backend = TestBackend::new(TextAreaVirtualTextCursorRoot);
+        let mut backend = TestBackend::new(TextAreaVirtualTextCursorRoot {
+            value: "ab",
+            cursor: 1,
+            hint: 1,
+            wrap: false,
+        });
         let root = backend.runner.core.tree.root;
         backend.set_focused(root);
         backend.set_viewport(Rect {
