@@ -734,4 +734,84 @@ fn on_highlight_follows_controlled_query_reset_key_and_item_replacement() {
     backend.dispatch(state.clone()).unwrap();
     backend.render();
     assert_eq!(highlights.borrow().last().cloned(), Some(None));
+
+    // Enabling sync_selection alongside a changed initial_selected_item_index preserves
+    // origin/main branch precedence (no extra on_select or reseed), while newly attaching
+    // on_highlight in the same update still reports the resulting highlighted item.
+    #[derive(Clone)]
+    struct SyncSeedState {
+        sync_selection: bool,
+        seed: Option<usize>,
+        attach_highlight: bool,
+    }
+    struct SyncSeedRoot {
+        selections: Rc<RefCell<Vec<usize>>>,
+        highlights: Rc<RefCell<Vec<Option<usize>>>>,
+    }
+    impl Component for SyncSeedRoot {
+        type Message = SyncSeedState;
+        type Properties = ();
+        type State = SyncSeedState;
+        fn create_state(&self, _: &()) -> Self::State {
+            SyncSeedState {
+                sync_selection: false,
+                seed: None,
+                attach_highlight: false,
+            }
+        }
+        fn update(&mut self, next: Self::Message, ctx: &mut Context<Self>) -> Update {
+            ctx.state = next;
+            Update::render()
+        }
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let selections = self.selections.clone();
+            let mut palette = SearchPalette::new()
+                .items([SearchItem::new("alpha", 0), SearchItem::new("beta", 1)])
+                .sync_selection(ctx.state.sync_selection)
+                .initial_selected_item_index(ctx.state.seed)
+                .on_select(Callback::new(move |ev: SearchEvent<usize>| {
+                    selections.borrow_mut().push(ev.item.value);
+                }));
+            if ctx.state.attach_highlight {
+                let highlights = self.highlights.clone();
+                palette =
+                    palette.on_highlight(Callback::new(move |ev: Option<SearchEvent<usize>>| {
+                        highlights.borrow_mut().push(ev.map(|ev| ev.item.value));
+                    }));
+            }
+            palette.into()
+        }
+    }
+    let sync_selections = Rc::new(RefCell::new(Vec::new()));
+    let late_highlights = Rc::new(RefCell::new(Vec::new()));
+    let mut sync_backend = TestBackend::new(SyncSeedRoot {
+        selections: sync_selections.clone(),
+        highlights: late_highlights.clone(),
+    });
+    sync_backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 32,
+        h: 10,
+    });
+    sync_backend.render();
+    assert!(sync_selections.borrow().is_empty());
+
+    sync_backend
+        .dispatch(SyncSeedState {
+            sync_selection: true,
+            seed: Some(1),
+            attach_highlight: true,
+        })
+        .unwrap();
+    sync_backend.render();
+    assert!(
+        sync_selections.borrow().is_empty(),
+        "sync_selection toggle must keep its precedence over a simultaneous seed change"
+    );
+    assert_eq!(
+        *late_highlights.borrow(),
+        [Some(0)],
+        "newly attached on_highlight must report the resulting highlighted item"
+    );
 }
