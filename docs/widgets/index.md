@@ -20,9 +20,9 @@ the item returns. A selected disabled item stays visible and skips activation.
 
 List-like and choice widgets share one vocabulary:
 
-- **`selected(impl Into<Option<usize>>)`**: the widget's current item on `List`, `Table`, `Tree`, `Tabs`, `DraggableTabBar`, `Select`, `Radio`, and `ComboBox`. Pass `None` for no current item (no row, tab, or option highlighted); bare `usize` values work via `From<usize> for Option<usize>`.
+- **`selected(impl Into<Option<usize>>)`**: the widget's current item on `List`, `Table`, `Tree`, `Tabs`, `DraggableTabBar`, `Select`, `Radio`, `SegmentedControl`, and `ComboBox`. Pass `None` for no current item (no row, tab, or option highlighted); bare `usize` values work via `From<usize> for Option<usize>`.
 - **`highlighted(impl Into<Option<usize>>)`** + **`on_highlight`**: the keyboard cursor inside an open popup or multi-choice list when separate from the committed selection (`ComboBox`, `MultiSelect`), or the highlighted result in `SearchPalette` (`Callback<Option<SearchEvent<T>>>`, reporting `None` when nothing is highlighted).
-- **`on_select`**: the current item changed via keyboard, mouse, or picking an option from a popup (`List`, `Table`, `Tree`, `Tabs`, `DraggableTabBar`, `Select` -> `SelectEvent`, `Radio` -> `RadioEvent`). On a closed `Select` trigger, `Up`/`Down`/`Home`/`End`/`PageUp`/`PageDown` move the selection and emit `on_select` once per actual change; moving the highlight inside an open `Select` popup does not fire `on_select`.
+- **`on_select`**: the current item changed via keyboard, mouse, or picking an option from a popup (`List`, `Table`, `Tree`, `Tabs`, `DraggableTabBar`, `Select` -> `SelectEvent`, `Radio` -> `RadioEvent`, `SegmentedControl` -> `SegmentedEvent`). On a closed `Select` trigger, `Up`/`Down`/`Home`/`End`/`PageUp`/`PageDown` move the selection and emit `on_select` once per actual change; moving the highlight inside an open `Select` popup does not fire `on_select`.
 - **`on_activate`**: commit action (Enter / click per widget rules) where present (`List`, `Table`, `Tree`).
 
 `ListItem::active` and `*_style` "active" props represent marked rows and styling roles and remain unchanged.
@@ -106,6 +106,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 | `DiffView` | Diff viewer with source navigation, optional change bars and an optional shared scroll viewport for inline blocks (feature: `diff-view`) |
 | `Checkbox` | Toggle with indeterminate state |
 | `Radio` | Radio button group |
+| `SegmentedControl` | Single-row choice with optional preview before selection |
 | `Select` | Dropdown that fits up to eight options by default |
 | `ComboBox` | Searchable dropdown that resizes as you type |
 | `MultiSelect` | List with multi-row selection via space toggle |

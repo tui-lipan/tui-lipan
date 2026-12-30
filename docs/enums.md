@@ -1271,6 +1271,11 @@ to choose the first displayed column.
 | `CheckboxState::Checked` | Checked |
 | `CheckboxState::Indeterminate` | Partial/unknown state |
 
+### `SegmentedActivation`
+
+`Automatic` (default) commits on keyboard movement. `Manual` previews until
+Enter, Space or a click. See [SegmentedControl](widgets/input.md#segmentedcontrol).
+
 ### `RadioLayout`
 
 | Variant | Description |

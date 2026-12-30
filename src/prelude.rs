@@ -123,6 +123,7 @@ pub use crate::widgets::{
     Tree, TreeEvent, TreeExpansionMode, TreeNode, TreeToggleEvent, VStack, ZStack,
 };
 pub use crate::widgets::{Choice, RadioEvent, SelectEvent};
+pub use crate::widgets::{SegmentedActivation, SegmentedControl, SegmentedEvent};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Feature-gated widgets & high-frequency companion types

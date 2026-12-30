@@ -1352,13 +1352,68 @@ let stop = Select::new()
 ```
 
 Use the same `Choice` values with `ComboBox::new().choices(...)`,
-`MultiSelect::new().choices(...)` and `Radio::choices(...)`. The original
+`MultiSelect::new().choices(...)`, `Radio::choices(...)` and `SegmentedControl::choices(...)`. The original
 string constructors still work. `Choice::new(id, label)` accepts
 `impl Into<ItemId>` and `impl Into<Arc<str>>`. Both `description(impl Into<Arc<str>>)`
 and `disabled(bool)` are optional. Disabled options keep an existing selection
 or check. Navigation and activation skip them. ComboBox knows its options while it
 filters, but give them IDs when the options themselves change. Supply a unique ID for every
 option under [ID control](index.md#selection-highlight-contract).
+
+## SegmentedControl
+
+Choose one value on a single row. The committed value uses the theme’s selection
+fill and a check mark. Focus adds an underline and uses the focus role for
+previews. When focus returns to the current value, its selection colors stay
+visible. Use manual activation to preview a choice before applying it, as in [Permissions](../../examples/segmented_control.rs).
+
+```rust
+let permissions = SegmentedControl::new(["Ask", "Edits", "Full access"])
+    .selected(0)
+    .activation(SegmentedActivation::Manual);
+```
+
+Tab enters on the current value or the first enabled segment. Left and Right
+wrap by default. Home and End jump to the first and last enabled choices.
+Up and Down remain available to a parent focus group.
+The row is one Tab stop and one item in a parent focus group. Holding Enter
+or Space commits only on the initial press.
+
+In automatic mode, focus follows the value supplied by the app. If the app
+declines a change, the next arrow starts from the committed value. In manual
+mode, a preview follows a unique choice ID across reordering. Plain labels
+use their index. Leaving the control ends the preview. If the highlight changes,
+`on_highlight` reports the committed choice or the first enabled choice when
+the committed one is unavailable. With no enabled choice it emits nothing.
+App changes to the value or options that reset the preview are silent.
+
+| Prop | Type | Description |
+|------|------|-------------|
+| `options` | `impl IntoIterator<Item = impl Into<Arc<str>>>` | Constructor labels |
+| `SegmentedControl::choices` | `impl IntoIterator<Item = Choice>` | IDs, accessible descriptions and disabled states |
+| `selected` | `impl Into<Option<usize>>` | Committed index, initially none |
+| `selected_id` | `impl Into<Option<ItemId>>` | Overrides the index even when cleared |
+| `activation` | `SegmentedActivation` | `Automatic` (default) selects on movement. `Manual` waits for Enter, Space or click |
+| `wrap` | `bool` | Defaults to `true`. With `false`, the control consumes Left and Right at the first and last enabled choices without moving |
+| `on_highlight` | `Callback<SegmentedEvent>` | Keyboard movement or a changed highlight on blur |
+| `on_select` | `Callback<SegmentedEvent>` | Feed the committed index or ID back into the control |
+| `width` | `Length` | Whole row, defaults to `Flex(1)` |
+| `disabled` | `bool` | Disable the entire row |
+| `focus_key` | `impl Into<Arc<str>>` | Key on the active segment, unique per mounted control by default |
+| `style` | `Style` | Shared surface, defaults to the theme’s element background when available |
+| `checked_style`, `unchecked_style`, `disabled_style` | `Style` | Replace the selected, plain or disabled decoration |
+| `extend_checked_style`, `extend_unchecked_style`, `extend_disabled_style` | `Style` | Patch the default decoration |
+| `inherit_checked_style`, `inherit_unchecked_style`, `inherit_disabled_style` | `()` | Restore the default decoration |
+| `checked_style_slot`, `unchecked_style_slot`, `disabled_style_slot` | `StyleSlot` | Forward a decoration slot |
+| `hover_style`, `focus_style` | `Style` | Replace the themed overlay |
+| `extend_hover_style`, `extend_focus_style` | `Style` | Patch the themed overlay |
+| `inherit_hover_style`, `inherit_focus_style` | `()` | Restore the theme role |
+| `hover_style_slot`, `focus_style_slot` | `StyleSlot` | Forward a slot directly |
+
+Segments share width equally. Auto sizing makes room for the longest label,
+the check and padding. As space runs out, the gap after the check
+disappears first, then the label shortens with an ellipsis. A single cell
+still shows the check. Allow at least one cell per segment.
 
 ## Radio
 

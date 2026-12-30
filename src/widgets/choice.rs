@@ -5,9 +5,9 @@ use std::sync::Arc;
 use super::ListItem;
 pub(crate) use super::item_ids::IdIndex;
 use super::list::ListItemSemantic;
-use crate::ItemId;
+use crate::{ItemId, KeyCode};
 
-/// An option shared by Select, ComboBox, MultiSelect and Radio.
+/// An option shared by Select, ComboBox, MultiSelect, Radio and SegmentedControl.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub(crate) id: Option<ItemId>,
@@ -124,5 +124,44 @@ impl IdIndex {
             }
         }
         ids
+    }
+}
+
+/// Roving focus enters on the current value or the first available alternative.
+pub(super) fn active_index(options: &[Choice], selected: Option<usize>) -> Option<usize> {
+    selected
+        .filter(|&i| options.get(i).is_some_and(|o| !o.disabled))
+        .or_else(|| options.iter().position(|o| !o.disabled))
+}
+
+/// Move among enabled choices, optionally wrapping at either end.
+pub(super) fn navigate(
+    options: &[Choice],
+    current: usize,
+    code: KeyCode,
+    wrap: bool,
+) -> Option<usize> {
+    let len = options.len();
+    let enabled = |&index: &usize| !options[index].disabled;
+    match code {
+        KeyCode::Up | KeyCode::Left => {
+            let previous = (0..current).rfind(enabled);
+            if wrap && previous.is_none() {
+                (current..len).rfind(enabled)
+            } else {
+                previous
+            }
+        }
+        KeyCode::Down | KeyCode::Right => {
+            let next = (current + 1..len).find(enabled);
+            if wrap && next.is_none() {
+                (0..=current).find(enabled)
+            } else {
+                next
+            }
+        }
+        KeyCode::Home => (0..len).find(enabled),
+        KeyCode::End => (0..len).rfind(enabled),
+        _ => None,
     }
 }

@@ -449,6 +449,7 @@ pub use crate::widgets::{Image, ImageFit, ImagePlayback, ImageProtocol, ImageRep
 pub use crate::widgets::{MarkdownFormatter, MarkdownSpacing, SourceSpacing};
 #[cfg(feature = "qr-code")]
 pub use crate::widgets::{QrCode, QrEcc, QrRender};
+pub use crate::widgets::{SegmentedActivation, SegmentedControl, SegmentedEvent};
 #[cfg(feature = "syntax-syntect")]
 pub use crate::widgets::{
     SyntectDocumentFormatter, SyntectStrategy, apply_syntect_strategy_app_theme, language_from_path,

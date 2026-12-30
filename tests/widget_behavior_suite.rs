@@ -236,6 +236,8 @@ mod keyboard_access;
 mod responsive_layout;
 #[path = "suites/widget_behavior/rich_content.rs"]
 mod rich_content;
+#[path = "suites/widget_behavior/segmented_control.rs"]
+mod segmented_control;
 #[path = "suites/widget_behavior/tab_selection.rs"]
 mod tab_selection;
 #[cfg(feature = "terminal")]

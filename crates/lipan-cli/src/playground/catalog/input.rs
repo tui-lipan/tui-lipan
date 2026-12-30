@@ -657,6 +657,106 @@ impl WidgetDemo for RadioDemo {
 }
 
 // ---------------------------------------------------------------------------
+// SegmentedControl
+// ---------------------------------------------------------------------------
+
+pub(super) const SEGMENTED_CONTROL: WidgetMeta = WidgetMeta {
+    id: WidgetId::SegmentedControl,
+    name: "SegmentedControl",
+    category: "Input",
+    summary: "Single-row choice with optional preview before selection",
+    keywords: "segment choice options group select exclusive",
+    create: || Box::new(SegmentedDemo::default()),
+};
+
+#[derive(Debug, Default)]
+struct SegmentedDemo {
+    selected: usize,
+    manual: bool,
+    disabled: bool,
+}
+
+impl WidgetDemo for SegmentedDemo {
+    fn prop_specs(&self) -> Vec<PropSpec> {
+        vec![
+            PropSpec {
+                id: "selected",
+                label: "Selected",
+                control: PropControl::Range {
+                    value: self.selected as i32,
+                    min: 0,
+                    max: 2,
+                    step: 1,
+                },
+            },
+            PropSpec {
+                id: "manual",
+                label: "Manual",
+                control: PropControl::Bool(self.manual),
+            },
+            PropSpec {
+                id: "disabled",
+                label: "Disabled",
+                control: PropControl::Bool(self.disabled),
+            },
+        ]
+    }
+
+    fn set_bool(&mut self, prop_id: &str, value: bool) {
+        match prop_id {
+            "manual" => self.manual = value,
+            "disabled" => self.disabled = value,
+            _ => {}
+        }
+    }
+
+    fn set_range(&mut self, prop_id: &str, value: i32) {
+        if prop_id == "selected" {
+            self.selected = value.clamp(0, 2) as usize;
+        }
+    }
+
+    fn toggle_primary_variant(&mut self) {
+        self.manual = !self.manual;
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn build_widget_element(&self, hooks: &PreviewHooks) -> Element {
+        let mut control =
+            SegmentedControl::new(["Fast", "Balanced", "Thorough"]).selected(self.selected);
+        if self.manual {
+            control = control.activation(SegmentedActivation::Manual);
+        }
+        if self.disabled {
+            control = control.disabled(true);
+        }
+        if let Some(cb) = hooks.on_range.clone() {
+            control = control.on_select(Callback::new(move |e: SegmentedEvent| {
+                cb.emit(("selected", e.index as i32));
+            }));
+        }
+        control.into()
+    }
+
+    fn emit_widget_code(&self) -> String {
+        let mut code = format!(
+            "SegmentedControl::new([\"Fast\", \"Balanced\", \"Thorough\"])\n    .selected({})",
+            self.selected
+        );
+        if self.manual {
+            code.push_str("\n    .activation(SegmentedActivation::Manual)");
+        }
+        if self.disabled {
+            code.push_str("\n    .disabled(true)");
+        }
+        code
+    }
+}
+
+// ---------------------------------------------------------------------------
 // TextArea
 // ---------------------------------------------------------------------------
 

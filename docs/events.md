@@ -228,6 +228,14 @@ pub struct CheckboxEvent {
 }
 ```
 
+### `SegmentedEvent`
+
+`SegmentedControl::on_highlight` reports keyboard moves before automatic
+selection. When a manual preview loses focus, it reports the fallback choice
+only if one exists and the highlight changes. App-driven resets are silent.
+Click, Enter and Space emit only `on_select`. Both callbacks carry
+`id: Option<ItemId>`, `index: usize` and the full `label: Arc<str>`.
+
 ### `RadioEvent`
 
 Emitted by: `Radio::on_select`
