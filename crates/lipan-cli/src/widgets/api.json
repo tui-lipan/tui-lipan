@@ -2144,7 +2144,7 @@
     {"name": "disabled_style_slot", "description": "Forward a disabled style slot.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"}
    ],
    "callbacks": [
-    {"name": "on_highlight", "description": "Report the preview destination of each keyboard move, before selection.", "parameters": [{"name": "cb", "type": "Callback<SegmentedEvent>"}], "default": "None", "payload": "SegmentedEvent"},
+    {"name": "on_highlight", "description": "Report keyboard moves before automatic selection. When a manual preview loses focus, report the fallback if it exists and differs from the preview. Clicks, Enter, Space and app-supplied changes do not emit highlights.", "parameters": [{"name": "cb", "type": "Callback<SegmentedEvent>"}], "default": "None", "payload": "SegmentedEvent"},
     {"name": "on_select", "description": "Report a committed segment, including explicit activation of the current value.", "parameters": [{"name": "cb", "type": "Callback<SegmentedEvent>"}], "default": "None", "payload": "SegmentedEvent"}
    ],
    "methods": [],

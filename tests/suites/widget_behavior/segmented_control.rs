@@ -159,10 +159,13 @@ fn manual_preview_survives_resize_without_changing_the_committed_value() {
     }
     press(&mut app, KeyCode::Tab);
     assert_eq!(app.focused_key(), Some(&Key::from("after")));
+    assert_eq!(app.state().previews, [3, 1]);
     app.focus_prev();
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Home);
     press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.state().previews, [3, 1, 0]);
     assert_eq!(
         app.state()
             .commits
@@ -275,6 +278,7 @@ fn preview_follows_ids_until_invalidation_or_external_selection() {
         app.dispatch(Msg::Supply("edit", replacement)).unwrap();
         assert_eq!(focused(&app), "Edits");
     }
+    assert_eq!(app.state().previews, [3, 3, 3]);
 }
 
 #[test]

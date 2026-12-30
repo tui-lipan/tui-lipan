@@ -1381,8 +1381,10 @@ or Space commits only on the initial press.
 In automatic mode, focus follows the value supplied by the app. If the app
 declines a change, the next arrow starts from the committed value. In manual
 mode, a preview follows a unique choice ID across reordering. Plain labels
-use their index. Leaving the control, changing the committed value or removing
-or disabling the previewed choice resets the preview.
+use their index. Leaving the control ends the preview. If the highlight changes,
+`on_highlight` reports the committed choice or the first enabled choice when
+the committed one is unavailable. With no enabled choice it emits nothing.
+App changes to the value or options that reset the preview are silent.
 
 | Prop | Type | Description |
 |------|------|-------------|
@@ -1391,7 +1393,7 @@ or disabling the previewed choice resets the preview.
 | `selected` | `impl Into<Option<usize>>` | Committed index, initially none |
 | `selected_id` | `impl Into<Option<ItemId>>` | Overrides the index even when cleared |
 | `activation` | `SegmentedActivation` | `Automatic` (default) selects on movement. `Manual` waits for Enter, Space or click |
-| `on_highlight` | `Callback<SegmentedEvent>` | Keyboard move, before any selection |
+| `on_highlight` | `Callback<SegmentedEvent>` | Keyboard movement or a changed highlight on blur |
 | `on_select` | `Callback<SegmentedEvent>` | Feed the committed index or ID back into the control |
 | `width` | `Length` | Whole row, defaults to `Flex(1)` |
 | `disabled` | `bool` | Disable the entire row |

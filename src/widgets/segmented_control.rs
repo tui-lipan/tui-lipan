@@ -95,7 +95,9 @@ impl SegmentedControl {
         self
     }
 
-    /// Report the preview destination of each keyboard move, before selection.
+    /// Report keyboard moves before automatic selection. When a manual preview
+    /// loses focus, report the fallback if it exists and differs from the preview.
+    /// Clicks, Enter, Space and app-supplied changes do not emit highlights.
     pub fn on_highlight(mut self, cb: Callback<SegmentedEvent>) -> Self {
         self.on_highlight = Some(cb);
         self
@@ -441,11 +443,16 @@ impl Component for Segments {
 
     fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
         let Msg::Key(code) = msg else {
-            return if ctx.state.take().is_some() {
-                Update::render()
-            } else {
-                Update::none()
+            let Some(preview) = ctx.state.take() else {
+                return Update::none();
             };
+            if let Some(index) = ctx.props.active(None)
+                && ctx.props.identities[index] != preview
+                && let Some(cb) = &ctx.props.control.on_highlight
+            {
+                cb.emit(ctx.props.event(index));
+            }
+            return Update::render();
         };
         let Some(current) = ctx.props.active(ctx.state.as_ref()) else {
             return Update::none();
