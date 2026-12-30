@@ -38,7 +38,7 @@ pub struct SegmentedEvent {
 
 /// A controlled, single-row choice with one Tab stop.
 ///
-/// Left and Right wrap across enabled segments. Home and End jump to the
+/// Left and Right wrap across enabled segments by default. Home and End jump to the
 /// first and last. Feed [`on_select`](Self::on_select) back into
 /// [`selected`](Self::selected) or [`selected_id`](Self::selected_id).
 #[derive(Clone, PartialEq)]
@@ -47,6 +47,7 @@ pub struct SegmentedControl {
     identity: IdControl,
     selected: Option<usize>,
     activation: SegmentedActivation,
+    wrap: bool,
     on_select: Option<Callback<SegmentedEvent>>,
     on_highlight: Option<Callback<SegmentedEvent>>,
     disabled: bool,
@@ -68,6 +69,7 @@ impl SegmentedControl {
             identity: Default::default(),
             selected: None,
             activation: SegmentedActivation::Automatic,
+            wrap: true,
             on_select: None,
             on_highlight: None,
             disabled: false,
@@ -92,6 +94,14 @@ impl SegmentedControl {
     /// Choose whether keyboard movement also selects.
     pub fn activation(mut self, activation: SegmentedActivation) -> Self {
         self.activation = activation;
+        self
+    }
+
+    /// Wrap Left and Right between the first and last enabled segments (default: true).
+    /// With wrapping off, arrows at either end stay handled without moving focus.
+    /// Home and End still jump to the first and last enabled segments.
+    pub fn wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
         self
     }
 
@@ -461,7 +471,7 @@ impl Component for Segments {
         let index = if matches!(code, KeyCode::Enter | KeyCode::Char(' ')) {
             current
         } else {
-            let Some(next) = super::choice::navigate(&control.options, current, code)
+            let Some(next) = super::choice::navigate(&control.options, current, code, control.wrap)
                 .filter(|&next| next != current)
             else {
                 return Update::none();

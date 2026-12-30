@@ -449,7 +449,7 @@ fn handle_radio_key(
         return false;
     }
 
-    let Some(next) = super::choice::navigate(options, current, key.code) else {
+    let Some(next) = super::choice::navigate(options, current, key.code, true) else {
         return false;
     };
     if next != current

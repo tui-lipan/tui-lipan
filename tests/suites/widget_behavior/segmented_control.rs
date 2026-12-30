@@ -231,7 +231,7 @@ fn options() -> Vec<Choice> {
     ]
 }
 
-fn focused(app: &TestBackend<Picker>) -> String {
+fn focused(app: &TestBackend<impl Component>) -> String {
     app.semantics()
         .nodes()
         .find(|n| n.focused)
@@ -304,5 +304,37 @@ fn auto_width_reserves_room_for_the_widest_checked_label() {
         app.render();
         let text = app.capture_frame().plain_text();
         assert!(text.contains("✓ Full access"), "{text}");
+    }
+}
+
+#[test]
+fn non_wrapping_edges_keep_focus_inside_a_horizontal_group() {
+    let mut app = TestBackend::new(Mockup::new(|| {
+        HStack::new()
+            .child(Button::new("Before"))
+            .child(
+                SegmentedControl::choices([
+                    Choice::new("a", "Unavailable left").disabled(true),
+                    Choice::new("b", "Ask"),
+                    Choice::new("c", "Edits"),
+                    Choice::new("d", "Unavailable right").disabled(true),
+                ])
+                .activation(SegmentedActivation::Manual)
+                .wrap(false)
+                .focus_key("mode"),
+            )
+            .child(Button::new("After"))
+            .focus_group(FocusGroup::horizontal())
+    }));
+    app.render();
+    assert!(app.focus_key(&Key::from("mode")));
+    for (code, expected) in [
+        (KeyCode::Left, "Ask"),
+        (KeyCode::End, "Edits"),
+        (KeyCode::Right, "Edits"),
+        (KeyCode::Home, "Ask"),
+    ] {
+        assert!(app.send_key(KeyEvent::new(code, KeyMods::NONE)).unwrap());
+        assert_eq!(focused(&app), expected);
     }
 }

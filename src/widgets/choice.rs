@@ -134,13 +134,32 @@ pub(super) fn active_index(options: &[Choice], selected: Option<usize>) -> Optio
         .or_else(|| options.iter().position(|o| !o.disabled))
 }
 
-/// Move among enabled choices, wrapping at either end.
-pub(super) fn navigate(options: &[Choice], current: usize, code: KeyCode) -> Option<usize> {
+/// Move among enabled choices, optionally wrapping at either end.
+pub(super) fn navigate(
+    options: &[Choice],
+    current: usize,
+    code: KeyCode,
+    wrap: bool,
+) -> Option<usize> {
     let len = options.len();
     let enabled = |&index: &usize| !options[index].disabled;
     match code {
-        KeyCode::Up | KeyCode::Left => (0..current).rev().chain((current..len).rev()).find(enabled),
-        KeyCode::Down | KeyCode::Right => (current + 1..len).chain(0..=current).find(enabled),
+        KeyCode::Up | KeyCode::Left => {
+            let previous = (0..current).rfind(enabled);
+            if wrap && previous.is_none() {
+                (current..len).rfind(enabled)
+            } else {
+                previous
+            }
+        }
+        KeyCode::Down | KeyCode::Right => {
+            let next = (current + 1..len).find(enabled);
+            if wrap && next.is_none() {
+                (0..=current).find(enabled)
+            } else {
+                next
+            }
+        }
         KeyCode::Home => (0..len).find(enabled),
         KeyCode::End => (0..len).rfind(enabled),
         _ => None,

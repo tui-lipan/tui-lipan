@@ -1374,7 +1374,8 @@ let permissions = SegmentedControl::new(["Ask", "Edits", "Full access"])
 ```
 
 Tab enters on the current value or the first enabled segment. Left and Right
-wrap, Home and End jump to the ends, and disabled choices are skipped.
+wrap by default. Home and End jump to the first and last enabled choices.
+Up and Down remain available to a parent focus group.
 The row is one Tab stop and one item in a parent focus group. Holding Enter
 or Space commits only on the initial press.
 
@@ -1393,6 +1394,7 @@ App changes to the value or options that reset the preview are silent.
 | `selected` | `impl Into<Option<usize>>` | Committed index, initially none |
 | `selected_id` | `impl Into<Option<ItemId>>` | Overrides the index even when cleared |
 | `activation` | `SegmentedActivation` | `Automatic` (default) selects on movement. `Manual` waits for Enter, Space or click |
+| `wrap` | `bool` | Defaults to `true`. With `false`, the control consumes Left and Right at the first and last enabled choices without moving |
 | `on_highlight` | `Callback<SegmentedEvent>` | Keyboard movement or a changed highlight on blur |
 | `on_select` | `Callback<SegmentedEvent>` | Feed the committed index or ID back into the control |
 | `width` | `Length` | Whole row, defaults to `Flex(1)` |

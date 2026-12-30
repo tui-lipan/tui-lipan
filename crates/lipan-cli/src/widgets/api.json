@@ -2116,6 +2116,7 @@
    ],
    "properties": [
     {"name": "activation", "description": "Choose whether keyboard movement also selects.", "parameters": [{"name": "activation", "type": "SegmentedActivation"}], "default": "SegmentedActivation::Automatic"},
+    {"name": "wrap", "description": "Wrap Left and Right between the first and last enabled segments (default: true). With wrapping off, arrows at either end stay handled without moving focus. Home and End still jump to the first and last enabled segments.", "parameters": [{"name": "wrap", "type": "bool"}], "default": "true"},
     {"name": "selected_id", "description": "Control the committed option by ID. Even `None` overrides an index.", "parameters": [{"name": "id", "type": "impl Into<Option<ItemId>>"}], "default": "None"},
     {"name": "selected", "description": "Set selected index.", "parameters": [{"name": "selected", "type": "impl Into<Option<usize>>"}], "default": "None"},
     {"name": "focus_key", "description": "Stable key on the active segment. Defaults to a key unique to this mount.", "parameters": [{"name": "key", "type": "impl Into<Arc<str>>"}], "default": "None"},
