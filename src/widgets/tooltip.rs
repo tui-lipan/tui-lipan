@@ -156,7 +156,7 @@ impl TooltipConfig {
     /// Wait this long after the pointer enters the trigger before showing the tooltip.
     ///
     /// Zero (the default) shows it at once. Leaving the trigger before the delay elapses cancels
-    /// it, so sweeping the pointer across a row of controls opens nothing. Focus is not delayed.
+    /// it, so sweeping the pointer across a row of controls opens nothing. Visible keyboard focus skips the delay.
     pub fn delay(mut self, delay: Duration) -> Self {
         self.delay = delay;
         self
@@ -346,7 +346,7 @@ impl Tooltip {
         self
     }
 
-    /// Enable or disable automatic display while the trigger has focus.
+    /// Enable or disable automatic display while the trigger has visible keyboard focus.
     pub fn show_on_focus(mut self, show_on_focus: bool) -> Self {
         self.show_on_focus = show_on_focus;
         self
@@ -820,7 +820,7 @@ impl Component for TooltipComponent {
         let auto_open = ctx.props.auto
             && (hover_open
                 || (ctx.props.show_on_focus
-                    && ctx.has_focus_within_key(ctx.state.trigger_key.clone())));
+                    && ctx.has_visible_focus_within_key(ctx.state.trigger_key.clone())));
         ctx.state
             .shown
             .store(ctx.props.open.unwrap_or(auto_open), Ordering::Relaxed);

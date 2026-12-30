@@ -143,6 +143,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         node.semantic_hidden = el.semantic_hidden;
         node.semantic_value_sensitive = el.semantic_value_sensitive;
         node.pointer_focus = el.pointer_focus;
+        node.focus_cursor = el.focus_cursor;
         node.pointer_shape = el.pointer_shape;
         node.host_drag = el.host_drag.clone();
         node.parent = parent;
@@ -184,6 +185,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         node.semantic_hidden = el.semantic_hidden;
         node.semantic_value_sensitive = el.semantic_value_sensitive;
         node.pointer_focus = el.pointer_focus;
+        node.focus_cursor = el.focus_cursor;
         node.pointer_shape = el.pointer_shape;
         node.host_drag = el.host_drag.clone();
         node.parent = parent;

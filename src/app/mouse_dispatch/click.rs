@@ -587,9 +587,7 @@ pub(crate) fn transition_widget_down<C: Component, T: MouseDispatchCtx<C>>(
     }
     *dirty |= dv_dirty;
 
-    if let Some(change) = actions.input_change
-        && ctx.handle_input_click(change, x)
-    {
+    if ctx.handle_input_click(hit, x, y) {
         return Some(true);
     }
 

@@ -8,6 +8,17 @@ use crate::core::node::NodeId;
 use super::AppRunner;
 
 impl<C: Component> AppRunner<C> {
+    pub(super) fn reveal_focus(&mut self, dirty: &mut super::DirtyTracker) {
+        if self.core.tree.hidden_focus.take().is_some() {
+            self.core.focus.update_from_tree(
+                &self.core.tree,
+                self.focus.focused,
+                self.focus.focused_key.as_ref(),
+            );
+            dirty.mark_full();
+        }
+    }
+
     /// Finish the move before another key, focus notifications or a paint can see
     /// an intermediate row. Reuse the cached tree and the normal lazy refill loop.
     fn layout_group_focus(&mut self, seek: Option<FocusSeek>) {
@@ -100,6 +111,9 @@ impl<C: Component> AppRunner<C> {
     }
 
     pub(crate) fn notify_focus_change(&mut self) {
+        if self.core.tree.hidden_focus != self.focus.focused {
+            self.core.tree.hidden_focus = None;
+        }
         self.core.tree.record_focus_group_memory(self.focus.focused);
         self.drag
             .reconcile_keyboard_drag(&mut self.core.tree, self.focus.focused);
@@ -122,6 +136,13 @@ impl<C: Component> AppRunner<C> {
             crate::app::input::handlers::diagram::reveal_focus(&mut self.core.tree, focus.id);
         }
         if let Some(change) = change {
+            if let Some(id) = self.focus.focused
+                && self.core.tree.is_valid(id)
+                && let crate::core::node::NodeKind::Input(input) =
+                    &mut self.core.tree.node_mut(id).kind
+            {
+                input.selected_without_focus = false;
+            }
             self.core.focus.update_from_tree(
                 &self.core.tree,
                 self.focus.focused,

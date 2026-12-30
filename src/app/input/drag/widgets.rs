@@ -9,8 +9,7 @@ use crate::widgets::document_view::node::VisualLineKind;
 use crate::widgets::{
     DragLeaveEvent, DragOverEvent, DragPayload, DragReorderMode, DraggableTabBar,
     DraggableTabDragEndEvent, DraggableTabDragPayload, DraggableTabDragStartEvent,
-    DraggableTabReorderEvent, DraggableTabTransferEvent, DropEvent, InputEvent, ProgressEvent,
-    TabsEvent,
+    DraggableTabReorderEvent, DraggableTabTransferEvent, DropEvent, ProgressEvent, TabsEvent,
 };
 
 use super::*;
@@ -1020,53 +1019,6 @@ pub(crate) fn handle_textarea_drag(
                 Some(anchor),
                 ta.on_change.clone(),
                 ta.read_only,
-            ))
-        }
-        _ => None,
-    }
-}
-
-/// Handle input mouse drag selection.
-#[allow(clippy::type_complexity)]
-pub(crate) fn handle_input_drag(
-    tree: &NodeTree,
-    x: u16,
-    id: NodeId,
-    anchor: usize,
-) -> Option<(
-    Arc<str>,
-    usize,
-    Option<usize>,
-    Option<Callback<InputEvent>>,
-    bool,
-)> {
-    if !tree.is_valid(id) {
-        return None;
-    }
-
-    let node = tree.node(id);
-    match &node.kind {
-        NodeKind::Input(input_node) => {
-            let inner = input_node.geometry(node.rect).content;
-
-            if inner.is_empty() {
-                return None;
-            }
-
-            let new_cursor = crate::app::input::text::input_cursor_from_coords(
-                &input_node.value,
-                input_node.prefix.as_deref(),
-                x,
-                input_node.cursor,
-                inner,
-            );
-
-            Some((
-                input_node.value.clone(),
-                new_cursor,
-                Some(anchor),
-                input_node.on_change.clone(),
-                input_node.read_only,
             ))
         }
         _ => None,

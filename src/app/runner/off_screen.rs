@@ -281,6 +281,7 @@ impl<C: Component> AppRunner<C> {
         );
         crate::render::capture_render::CaptureInteraction {
             copy_feedback: Some(&self.copy_feedback),
+            read_only_selection: Some(&self.widgets.read_only_selection),
             focused: self.focus.focused,
             static_caret_node,
             hovered: self.mouse.hovered,

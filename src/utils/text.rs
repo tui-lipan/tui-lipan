@@ -767,6 +767,94 @@ fn truncate_end_shape(line: &str, width: usize) -> TruncatedEndShape {
     }
 }
 
+/// The same slice of an Input's display line drives paint, caret placement and picking.
+pub(crate) struct InputViewport<'a> {
+    source: &'a str,
+    pub line: Cow<'a, str>,
+    pub visible: Range<usize>,
+    pub selection: Option<Range<usize>>,
+    pub cursor_x: u16,
+    pub left_ellipsis: bool,
+    pub right_ellipsis: bool,
+}
+
+impl<'a> InputViewport<'a> {
+    pub fn new(
+        value: &'a str,
+        cursor: usize,
+        anchor: Option<usize>,
+        width: u16,
+        focused: bool,
+        truncate_head: bool,
+        mask: Option<char>,
+    ) -> Self {
+        let source = value.lines().next().unwrap_or("");
+        let mut line = Cow::Borrowed(source);
+        let mut cursor = clamp_cursor(source, cursor);
+        let mut anchor = anchor.map(|a| clamp_cursor(source, a));
+        if let Some(mask) = mask {
+            let mut masked = String::with_capacity(source.len());
+            let mut masked_cursor = 0;
+            let mut masked_anchor = anchor.map(|_| 0);
+            for (byte, _) in source.char_indices() {
+                masked.push(mask);
+                if byte < cursor {
+                    masked_cursor = masked.len();
+                }
+                if anchor.is_some_and(|a| byte < a) {
+                    masked_anchor = Some(masked.len());
+                }
+            }
+            cursor = masked_cursor;
+            anchor = masked_anchor;
+            line = Cow::Owned(masked);
+        }
+        let selection = anchor
+            .filter(|&a| a != cursor)
+            .map(|a| a.min(cursor)..a.max(cursor));
+        // A field without focus stays pinned to its tail (head in very narrow fields).
+        // Moving the selection endpoint must not scroll it under the pointer.
+        let view_cursor = if focused {
+            cursor
+        } else if width <= 2 {
+            0
+        } else {
+            line.len()
+        };
+        let (mut start, mut end, mut cursor_x) = viewport(&line, view_cursor, width);
+        let left_ellipsis = truncate_head && width > 2 && start > 0;
+        let right_ellipsis = truncate_head && width > 2 && end < line.len();
+        if left_ellipsis || right_ellipsis {
+            let text_width = width - u16::from(left_ellipsis) - u16::from(right_ellipsis);
+            (start, end, cursor_x) = viewport(&line, view_cursor, text_width);
+            cursor_x += u16::from(left_ellipsis);
+        }
+        Self {
+            source,
+            line,
+            visible: start..end,
+            selection,
+            cursor_x,
+            left_ellipsis,
+            right_ellipsis,
+        }
+    }
+
+    pub fn source_byte_at(&self, column: usize) -> usize {
+        let column = column.saturating_sub(usize::from(self.left_ellipsis));
+        let byte = self.visible.start + byte_at_col(&self.line[self.visible.start..], column);
+        if matches!(self.line, Cow::Borrowed(_)) {
+            return byte;
+        }
+        // One mask character stands for one source character, regardless of byte width.
+        let index = self.line[..byte].chars().count();
+        self.source
+            .char_indices()
+            .nth(index)
+            .map_or(self.source.len(), |(offset, _)| offset)
+    }
+}
+
 pub(crate) fn input_viewport_start(line: &str, cursor: usize, width: u16) -> usize {
     let width = width as usize;
     if width == 0 {

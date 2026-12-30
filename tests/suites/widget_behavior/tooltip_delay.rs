@@ -240,6 +240,32 @@ fn a_zero_skip_delay_always_waits() {
 }
 
 #[test]
+fn a_click_waits_for_hover_but_the_next_key_shows_the_tooltip() {
+    let mut backend = backend();
+    let rect = backend.rect_of_key(&"beta".into()).unwrap();
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        backend
+            .send_mouse(MouseEvent {
+                x: rect.x as u16,
+                y: rect.y as u16,
+                kind,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+    }
+    assert!(!shows(&backend, "tip-b"));
+    hover(&mut backend, EMPTY);
+    assert!(!shows(&backend, "tip-b"));
+    backend
+        .send_key(KeyEvent::new(KeyCode::Char('x'), KeyMods::NONE))
+        .unwrap();
+    assert!(shows(&backend, "tip-b"));
+}
+
+#[test]
 fn focus_shows_a_delayed_tooltip_at_once() {
     let mut backend = backend();
     assert!(backend.focus_key(&"beta".into()));

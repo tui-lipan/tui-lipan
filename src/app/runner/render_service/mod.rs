@@ -81,6 +81,7 @@ impl<C: Component> AppRunner<C> {
         let Some(request) = self.core.ctx.take_focus_request() else {
             return false;
         };
+        self.core.tree.hidden_focus = None;
         crate::app::focus_service::apply_focus_request(
             &self.core.tree,
             &mut self.focus.refs(),

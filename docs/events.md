@@ -513,8 +513,9 @@ mouse-tracking terminal, and commands with [mouse shortcuts](keybindings.md#mous
 
 ### Pointer hover and typing
 
-Use `App::new().dismiss_hover_on_key(true)` to clear pointer hover and hover-only
-tooltips on a key press, text input or paste. By default, typing leaves hover active.
+A key press, text input or paste clears pointer hover and hover-only tooltips
+by default. Use `App::new().dismiss_hover_on_key(false)` to keep them active.
+[Keyboard focus visibility](focus.md#focus-visibility) is independent of hover.
 A stationary pointer stays quiet across redraws until it moves, clicks or scrolls.
 `Context::last_mouse()` still reports the physical position for shortcuts. An active
 mouse gesture keeps its target, and modifier changes alone do not dismiss hover.

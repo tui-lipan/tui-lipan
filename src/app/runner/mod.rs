@@ -346,6 +346,7 @@ pub struct AppRunner<C: Component> {
     pub(crate) contrast_policy: ContrastPolicy,
     pub(crate) mouse_enabled: bool,
     dismiss_hover_on_key: bool,
+    focus_visibility: crate::FocusVisibility,
     require_utf8: bool,
     /// How often the loop wakes for content nothing asked it to draw - a terminal's child program
     /// writing, or geometry/layout animation advancing. See [`crate::app::App::frame_rate`].
@@ -762,6 +763,7 @@ impl<C: Component> AppRunner<C> {
             contrast_policy: app.contrast_policy,
             mouse_enabled,
             dismiss_hover_on_key: app.dismiss_hover_on_key,
+            focus_visibility: app.focus_visibility,
             require_utf8: app.require_utf8,
             frame_interval,
             color_animation_interval,
@@ -1122,6 +1124,7 @@ impl<C: Component> AppRunner<C> {
         let Some(text) = read else {
             return false;
         };
+        self.core.tree.hidden_focus = None;
         self.dispatch_focused_paste(&text, crate::PasteOrigin::Clipboard)
     }
 
@@ -1405,6 +1408,7 @@ impl<C: Component> AppRunner<C> {
         }
 
         self.focus.window_focused = focused;
+        self.reveal_focus(dirty);
         if !focused {
             if self.drag.cancel_keyboard_drag(&mut self.core.tree) {
                 dirty.mark_full();
@@ -1661,6 +1665,7 @@ impl<C: Component> AppRunner<C> {
     /// Set focus to the given node, updating the focused id, key, tag, and
     /// resetting the blink animation so the cursor is immediately visible.
     pub(crate) fn set_focus(&mut self, id: NodeId) {
+        self.core.tree.hidden_focus = None;
         self.focus.focused = Some(id);
         self.focus.focused_key = self.core.tree.node(id).key.clone();
         self.focus.focused_tag = Some(crate::layout::tag::tag_of_node(self.core.tree.node(id)));

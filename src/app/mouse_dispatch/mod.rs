@@ -138,6 +138,7 @@ pub(crate) trait MouseDispatchCtx<C: Component> {
     fn clear_selectable_widget_selections(&mut self, keep: Option<SelectionOwner>) -> bool;
 
     fn focus_for_node(&mut self, id: crate::core::node::NodeId) -> bool;
+    fn hide_pressed_focus(&mut self, _hit: crate::core::node::NodeId) {}
     fn notify_focus_change(&mut self) {}
     fn handle_scrollbar_click(
         &mut self,
@@ -203,8 +204,7 @@ pub(crate) trait MouseDispatchCtx<C: Component> {
         x: u16,
         y: u16,
     ) -> (bool, bool);
-    fn handle_input_click(&mut self, change: crate::app::input::mouse::InputChange, x: u16)
-    -> bool;
+    fn handle_input_click(&mut self, hit: crate::core::node::NodeId, x: u16, y: u16) -> bool;
     fn handle_hex_area_click(
         &mut self,
         hit: crate::core::node::NodeId,
@@ -555,6 +555,7 @@ fn dispatch_left_button_event<C: Component, T: MouseDispatchCtx<C>>(
     }
 
     if is_down {
+        ctx.hide_pressed_focus(hit);
         let actions = mouse::gather_hit_actions(ctx.tree(), hit, x, y, mouse.mods);
         ctx.mouse_state().left_down_frame_label =
             actions.frame_label_click.as_ref().map(|click| click.target);
@@ -846,6 +847,10 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
         AppRunner::<C>::focus_for_node(self, id)
     }
 
+    fn hide_pressed_focus(&mut self, hit: crate::core::node::NodeId) {
+        AppRunner::<C>::hide_pressed_focus(self, hit);
+    }
+
     fn notify_focus_change(&mut self) {
         AppRunner::<C>::notify_focus_change(self);
     }
@@ -950,12 +955,8 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
         AppRunner::<C>::handle_document_view_click(self, hit, mouse, x, y)
     }
 
-    fn handle_input_click(
-        &mut self,
-        change: crate::app::input::mouse::InputChange,
-        x: u16,
-    ) -> bool {
-        AppRunner::<C>::handle_input_click(self, change, x)
+    fn handle_input_click(&mut self, hit: crate::core::node::NodeId, x: u16, y: u16) -> bool {
+        AppRunner::<C>::handle_input_click(self, hit, x, y)
     }
 
     fn handle_hex_area_click(

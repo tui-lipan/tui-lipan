@@ -111,22 +111,6 @@ impl FocusRefs<'_> {
     }
 }
 
-/// Whether a pointer press should act on `node_id` rather than only focus it.
-///
-/// A focusable widget normally acts only once focused, so the first press focuses
-/// it and the next one acts. Non-focusable widgets act immediately. Under
-/// [`FocusPolicy::Manual`] every widget acts immediately: the framework never
-/// moves focus on click there, so requiring focus first would leave them inert
-/// forever.
-pub(crate) fn click_target_is_active(
-    policy: FocusPolicy,
-    focused: Option<NodeId>,
-    node_id: NodeId,
-    focusable: bool,
-) -> bool {
-    !focusable || focused == Some(node_id) || policy == FocusPolicy::Manual
-}
-
 /// The tab ring for a capturing overlay's subtree.
 ///
 /// Nested `Contain` panes are opaque here just as they are in the global ring,

@@ -134,6 +134,7 @@ pub(crate) struct Node {
     pub(crate) semantic_value_sensitive: bool,
     /// Whether pointer presses may acquire focus in this subtree.
     pub pointer_focus: bool,
+    pub(crate) focus_cursor: bool,
     /// Whether this node has a [`FocusGroup`](crate::FocusGroup) attached in [`NodeTree::focus_groups`].
     pub(crate) has_focus_group: bool,
     pub(crate) pointer_shape: Option<crate::style::PointerShape>,
@@ -302,6 +303,7 @@ impl Node {
             semantic_hidden: false,
             semantic_value_sensitive: false,
             pointer_focus: true,
+            focus_cursor: false,
             has_focus_group: false,
             pointer_shape: None,
             host_drag: None,
@@ -334,6 +336,7 @@ impl Node {
         self.semantic_hidden = false;
         self.semantic_value_sensitive = false;
         self.pointer_focus = true;
+        self.focus_cursor = false;
         self.has_focus_group = false;
         self.pointer_shape = None;
         self.host_drag = None;
@@ -366,6 +369,8 @@ struct DiffLineRangePreview {
 
 #[derive(Clone)]
 pub(crate) struct NodeTree {
+    /// Only this pressed control suppresses its indicator. Ancestors still paint real focus.
+    pub(crate) hidden_focus: Option<NodeId>,
     pub(crate) motion: crate::MotionPreference,
     /// Root id.
     pub root: NodeId,
@@ -480,6 +485,29 @@ pub(crate) struct LiveTerminalRefresh {
 }
 
 impl NodeTree {
+    pub(crate) fn visible_focus(&self, focused: Option<NodeId>) -> Option<NodeId> {
+        focused.filter(|id| Some(*id) != self.hidden_focus)
+    }
+
+    /// Roving controls give each option a stable item identity while the active
+    /// option passes its focus key (and node) to the pressed sibling on release.
+    pub(crate) fn shares_roving_focus(&self, focused: NodeId, hit: NodeId) -> bool {
+        if !self.is_valid(focused) || !self.is_valid(hit) {
+            return false;
+        }
+        let active = self.node(focused);
+        let pressed = self.node(hit);
+        let is_option = |node: &Node| {
+            node.semantic_detail
+                .as_ref()
+                .is_some_and(|d| d.item.is_some())
+        };
+        active.parent == pressed.parent
+            && is_option(active)
+            && is_option(pressed)
+            && !pressed.kind.is_disabled()
+    }
+
     /// Create an empty tree.
     pub fn new() -> Self {
         Self {
@@ -517,6 +545,7 @@ impl NodeTree {
             epoch: 0,
             session_now: Instant::now(),
             last_host_size: None,
+            hidden_focus: None,
             cached_focusables: RefCell::new(None),
             tab_drop_bar_ids: Vec::new(),
             cached_tab_drop_areas: RefCell::new(None),

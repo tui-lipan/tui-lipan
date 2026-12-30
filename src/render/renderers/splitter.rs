@@ -369,7 +369,7 @@ pub(crate) fn render_splitter_node(
                 .iter()
                 .position(|rect| rect.contains(mx as i16, my as i16))
         });
-    let focused = state.ctx.focused == Some(node_id) && splitter.active_handle.is_none();
+    let focused = state.has_visible_focus(node_id) && splitter.active_handle.is_none();
     let active_style = resolve_splitter_active_style(
         state.ctx.tree.node(node_id).active_theme(),
         splitter.handle_active_style,

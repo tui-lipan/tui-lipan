@@ -36,6 +36,7 @@ pub(crate) struct InputRenderCtx<'a> {
     pub hover_border_style: Option<BorderStyle>,
     pub mask: Option<char>,
     pub is_focused: bool,
+    pub show_selection: bool,
     pub show_static_caret: bool,
     pub is_hovered: bool,
     pub blink_visible: bool,
@@ -74,6 +75,7 @@ pub(crate) fn render_input(
         hover_border_style,
         mask,
         is_focused,
+        show_selection,
         show_static_caret,
         is_hovered,
         blink_visible,
@@ -197,60 +199,16 @@ pub(crate) fn render_input(
         return;
     }
 
-    let line_orig = value.lines().next().unwrap_or("");
-
-    let (line, cursor, anchor) = if let Some(m) = mask {
-        let mut masked = String::with_capacity(line_orig.len());
-        let mut new_cursor = 0;
-        let mut new_anchor = anchor.map(|_| 0);
-
-        for (i, _ch) in line_orig.char_indices() {
-            if i < cursor {
-                new_cursor += m.len_utf8();
-            }
-            if let Some(a) = anchor
-                && i < a
-            {
-                new_anchor = Some(new_anchor.unwrap() + m.len_utf8());
-            }
-            masked.push(m);
-        }
-        if cursor >= line_orig.len() {
-            new_cursor = masked.len();
-        }
-        if let Some(a) = anchor
-            && a >= line_orig.len()
-        {
-            new_anchor = Some(masked.len());
-        }
-        (Cow::Owned(masked), new_cursor, new_anchor)
-    } else {
-        (Cow::Borrowed(line_orig), cursor, anchor)
-    };
-
-    let cursor = util::clamp_cursor(&line, cursor.min(line.len()));
-
-    // Compute selection range (in byte indices)
-    let selection = anchor.map(|a| {
-        let a = util::clamp_cursor(&line, a.min(line.len()));
-        (a.min(cursor), a.max(cursor))
-    });
-
-    let text_w = UnicodeWidthStr::width(line.as_ref()) as u16;
-    let narrow = content_w <= 2;
-    let needs_cursor_reserve = is_focused && !narrow && text_w >= content_w;
-    let visible_w = if needs_cursor_reserve {
-        content_w.saturating_sub(1)
-    } else {
-        content_w
-    };
-
-    let mut cursor_x = 0u16;
-    let mut display_w = visible_w;
-    // Track viewport start for selection calculation
-    let mut viewport_start: usize = 0;
-
-    if line.is_empty() {
+    let view = util::InputViewport::new(
+        value,
+        cursor,
+        anchor,
+        content_w,
+        is_focused,
+        truncate_head,
+        mask,
+    );
+    if view.line.is_empty() {
         let mut spans = Vec::new();
         if !prefix.is_empty() {
             spans.push(Span::styled(prefix, to_cell_style(pre_style)));
@@ -258,10 +216,10 @@ pub(crate) fn render_input(
 
         if let Some(ph) = placeholder {
             let ph_line = ph.lines().next().unwrap_or("");
-            let content = if narrow {
-                Cow::Borrowed(&ph_line[..util::end_at_width(ph_line, 0, visible_w.into())])
+            let content = if content_w <= 2 {
+                Cow::Borrowed(&ph_line[..util::end_at_width(ph_line, 0, content_w.into())])
             } else {
-                truncate_end_with_ellipsis(ph_line, visible_w)
+                truncate_end_with_ellipsis(ph_line, content_w)
             };
             spans.push(Span::styled(content.to_string(), to_cell_style(ph_style)));
             // Pad to content_w to keep suffix at a consistent position
@@ -289,127 +247,41 @@ pub(crate) fn render_input(
         let p = Paragraph::new(Line::from(spans)).scroll((dy, dx));
         f.render_widget(p, effective_rrect);
     } else {
-        let mut content: Cow<'_, str> = Cow::Borrowed("");
-
-        if visible_w > 0 {
-            let view_cursor = if is_focused {
-                cursor
-            } else if narrow {
-                0
-            } else {
-                line.len()
-            };
-            if truncate_head && !narrow {
-                display_w = content_w;
-                let (start, end, _) = util::viewport(&line, view_cursor, content_w);
-                viewport_start = start;
-                let left_hidden = start > 0;
-                let right_hidden = end < line.len();
-
-                let ellipsis_count = (left_hidden as u16) + (right_hidden as u16);
-
-                if content_w <= ellipsis_count {
-                    let mut out = String::new();
-                    for _ in 0..content_w {
-                        out.push('…');
-                    }
-                    content = Cow::Owned(out);
-                    cursor_x = 0;
-                } else {
-                    let text_w = content_w.saturating_sub(ellipsis_count);
-                    let (s2, e2, c2) = util::viewport(&line, view_cursor, text_w);
-                    viewport_start = s2;
-                    let mut out = String::new();
-                    if left_hidden {
-                        out.push('…');
-                        cursor_x = c2.saturating_add(1);
-                    } else {
-                        cursor_x = c2;
-                    }
-                    out.push_str(&line[s2..e2]);
-                    if right_hidden {
-                        out.push('…');
-                    }
-                    content = Cow::Owned(out);
-                }
-            } else {
-                // When truncate_head is disabled:
-                // - Don't show ellipsis
-                // - Use full content_w for viewport since viewport() already handles cursor visibility
-                // - Pad to content_w to keep suffix position consistent
-                display_w = content_w;
-                let (start, end, cx) = util::viewport(&line, view_cursor, content_w);
-                viewport_start = start;
-                content = Cow::Borrowed(&line[start..end]);
-                cursor_x = cx;
-            }
-        }
-
-        // Build spans with selection highlighting
         let mut spans = Vec::new();
         if !prefix.is_empty() {
             spans.push(Span::styled(prefix, to_cell_style(pre_style)));
         }
-
-        // Handle selection highlighting in the visible content
-        if let Some((sel_start, sel_end)) = selection {
-            if is_focused && sel_start != sel_end && !truncate_head {
-                // We have a selection to render
-                // The viewport shows line[viewport_start..viewport_start+content.len()]
-                let viewport_end = viewport_start + content.len();
-
-                // Calculate visible selection bounds (in viewport-relative byte indices)
-                let vis_sel_start = sel_start.saturating_sub(viewport_start).min(content.len());
-                let vis_sel_end = sel_end.saturating_sub(viewport_start).min(content.len());
-
-                if vis_sel_start < vis_sel_end
-                    && vis_sel_start < viewport_end.saturating_sub(viewport_start)
-                {
-                    // Split content into: before selection, selected, after selection
-                    let content_str = content.as_ref();
-                    let before = &content_str[..vis_sel_start];
-                    let selected = &content_str[vis_sel_start..vis_sel_end];
-                    let after = &content_str[vis_sel_end..];
-
-                    if !before.is_empty() {
-                        spans.push(Span::styled(
-                            before.to_string(),
-                            to_cell_style(content_style),
-                        ));
-                    }
-                    if !selected.is_empty() {
-                        spans.push(Span::styled(
-                            selected.to_string(),
-                            to_cell_style(selection_style),
-                        ));
-                    }
-                    if !after.is_empty() {
-                        spans.push(Span::styled(
-                            after.to_string(),
-                            to_cell_style(content_style),
-                        ));
-                    }
-                } else {
-                    spans.push(Span::styled(
-                        content.to_string(),
-                        to_cell_style(content_style),
-                    ));
-                }
-            } else {
+        if view.left_ellipsis {
+            spans.push(Span::styled("…", to_cell_style(content_style)));
+        }
+        let visible = view.visible.clone();
+        let mut push = |range: std::ops::Range<usize>, style| {
+            if !range.is_empty() {
                 spans.push(Span::styled(
-                    content.to_string(),
-                    to_cell_style(content_style),
+                    view.line[range].to_owned(),
+                    to_cell_style(style),
                 ));
             }
+        };
+        if let Some(selection) = &view.selection
+            && !disabled
+            && show_selection
+        {
+            let start = selection.start.clamp(visible.start, visible.end);
+            let end = selection.end.clamp(visible.start, visible.end);
+            push(visible.start..start, content_style);
+            push(start..end, selection_style);
+            push(end..visible.end, content_style);
         } else {
-            spans.push(Span::styled(
-                content.to_string(),
-                to_cell_style(content_style),
-            ));
+            push(visible.clone(), content_style);
         }
-
-        let content_width = UnicodeWidthStr::width(content.as_ref()) as u16;
-        let pad = display_w.saturating_sub(content_width);
+        if view.right_ellipsis {
+            spans.push(Span::styled("…", to_cell_style(content_style)));
+        }
+        let content_width = UnicodeWidthStr::width(&view.line[visible]) as u16
+            + u16::from(view.left_ellipsis)
+            + u16::from(view.right_ellipsis);
+        let pad = content_w.saturating_sub(content_width);
         if pad > 0 {
             spans.push(Span::styled(
                 " ".repeat(pad as usize),
@@ -430,11 +302,11 @@ pub(crate) fn render_input(
         let cx = inner
             .x
             .saturating_add(prefix_w as i16)
-            .saturating_add(cursor_x as i16);
+            .saturating_add(view.cursor_x as i16);
         let cy = inner.y;
 
         // Only show cursor if there's no selection (or blink is visible)
-        let has_selection = selection.map(|(s, e)| s != e).unwrap_or(false);
+        let has_selection = view.selection.is_some();
 
         if blink_visible
             && !has_selection
@@ -487,15 +359,12 @@ pub(crate) fn render_input_node(
         None,
         contrast_policy,
     );
-    let (effective_cursor, effective_anchor) = if node.read_only && node.on_change.is_none() {
-        if let Some(sel) = state.ctx.read_only_selection.and_then(|s| s.get(&node_id)) {
-            (sel.0, sel.1)
-        } else {
-            (node.cursor, node.anchor)
-        }
-    } else {
-        (node.cursor, node.anchor)
-    };
+    let (effective_cursor, effective_anchor) = node.selection(
+        state
+            .ctx
+            .read_only_selection
+            .and_then(|selections| selections.get(&node_id)),
+    );
 
     render_input(
         state.f,
@@ -552,6 +421,7 @@ pub(crate) fn render_input_node(
             hover_border_style: node.hover_border_style,
             mask: node.mask,
             is_focused,
+            show_selection: (is_focused && !node.truncate_head) || node.selected_without_focus,
             show_static_caret: !is_focused && state.ctx.static_caret_node == Some(node_id),
             is_hovered,
             blink_visible: (!is_focused && state.ctx.static_caret_node == Some(node_id))
@@ -612,6 +482,7 @@ mod tests {
             hover_border_style: None,
             mask: None,
             is_focused,
+            show_selection: is_focused,
             show_static_caret: false,
             is_hovered: false,
             blink_visible: true,

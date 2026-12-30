@@ -874,28 +874,24 @@ pub(crate) fn word_at_byte(
 ///
 /// This is a simpler version of `textarea_cursor_from_coords` for single-line inputs.
 pub(crate) fn input_cursor_from_coords(
-    value: &str,
-    prefix: Option<&str>,
+    input: &crate::widgets::internal::InputNode,
     x: u16,
     current_cursor: usize,
     inner: Rect,
+    focused: bool,
 ) -> usize {
-    if inner.w == 0 {
-        return value.len();
-    }
-
-    let line = value.lines().next().unwrap_or("");
-    let prefix_w = prefix.map(UnicodeWidthStr::width).unwrap_or(0);
-
-    let cursor = crate::utils::text::clamp_cursor(line, current_cursor.min(line.len()));
-    let start = crate::utils::text::input_viewport_start(
-        line,
-        cursor,
-        inner.w.saturating_sub(prefix_w as u16),
+    let prefix_w = UnicodeWidthStr::width(input.prefix.as_deref().unwrap_or("")) as u16;
+    let suffix_w = UnicodeWidthStr::width(input.suffix.as_deref().unwrap_or("")) as u16;
+    let width = inner.w.saturating_sub(prefix_w.saturating_add(suffix_w));
+    let view = crate::utils::text::InputViewport::new(
+        &input.value,
+        current_cursor,
+        None,
+        width,
+        focused,
+        input.truncate_head,
+        input.mask,
     );
-    let col = (x as i32)
-        .saturating_sub(inner.x as i32)
-        .saturating_sub(prefix_w as i32) as usize;
-    let new_cursor = start + crate::utils::text::byte_at_col(&line[start..], col);
-    crate::utils::text::clamp_cursor(line, new_cursor)
+    let col = (i32::from(x) - i32::from(inner.x) - i32::from(prefix_w)).max(0) as usize;
+    view.source_byte_at(col)
 }

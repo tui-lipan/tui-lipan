@@ -667,9 +667,43 @@ impl<C: Component> AppRunner<C> {
         self.note_pointer_for_trail(mouse);
         let cancelled = matches!(mouse.kind, crate::core::event::MouseKind::Down(_))
             && self.drag.cancel_keyboard_drag(&mut self.core.tree);
+        let before = self.core.tree.hidden_focus;
         let handled = mouse_dispatch::dispatch_mouse_runner(self, mouse) || cancelled;
         self.notify_focus_change();
-        handled
+        handled || before != self.core.tree.hidden_focus
+    }
+
+    /// Use the dispatcher's actual hit. A press on a container can focus its first
+    /// descendant, but that does not mean the user pressed that control.
+    pub(crate) fn hide_pressed_focus(&mut self, hit: NodeId) {
+        let Some(id) = self.focus.focused else {
+            return;
+        };
+        let tree = &mut self.core.tree;
+        if self.focus_visibility == crate::FocusVisibility::Always
+            || tree.hidden_focus == Some(id)
+            || !(tree.is_descendant(id, hit) || tree.shares_roving_focus(id, hit))
+        {
+            return;
+        }
+        let node = tree.node(id);
+        if node.focus_cursor
+            || !matches!(
+                node.kind,
+                NodeKind::Button(_)
+                    | NodeKind::Checkbox(_)
+                    | NodeKind::Slider(_)
+                    | NodeKind::ProgressBar(_)
+                    | NodeKind::Tabs(_)
+                    | NodeKind::DraggableTabBar(_)
+                    | NodeKind::Splitter(_)
+                    | NodeKind::DragSource(_)
+                    | NodeKind::CustomWidget(_)
+            )
+        {
+            return;
+        }
+        tree.hidden_focus = Some(id);
     }
 
     /// Tell the cursor trail about pointer input before it is dispatched, while the focused widget
@@ -803,7 +837,12 @@ impl<C: Component> AppRunner<C> {
             || mouse::mouse_region_hover_transition_affects_paint(previous_regions, current_regions)
     }
 
-    pub(crate) fn dismiss_keyboard_hover(&mut self, dirty: &mut super::DirtyTracker) {
+    pub(crate) fn keyboard_input(&mut self, dirty: &mut super::DirtyTracker) {
+        self.reveal_focus(dirty);
+        self.dismiss_keyboard_hover(dirty);
+    }
+
+    pub(super) fn dismiss_keyboard_hover(&mut self, dirty: &mut super::DirtyTracker) {
         if !self.dismiss_hover_on_key || self.drag.is_active() || self.mouse.left_down_pos.is_some()
         {
             return;

@@ -7,7 +7,7 @@ use crate::widgets::{
     CheckboxEvent, CheckboxState, DocumentClickEvent, DragReorderMode, DraggableTabActionEvent,
     DraggableTabCloseEvent, DraggableTabDragEndEvent, DraggableTabDragStartEvent,
     DraggableTabTransferEvent, FlowchartEdgeEvent, FlowchartNodeEvent, FlowchartSubgraphEvent,
-    InputEvent, ListEvent, TabsEvent, TextAreaSentinelClickEvent,
+    ListEvent, TabsEvent, TextAreaSentinelClickEvent,
 };
 #[cfg(feature = "diff-view")]
 use crate::widgets::{DiffContextSeparatorEvent, DiffLineClickEvent, DiffLineRangeEvent};
@@ -23,7 +23,6 @@ pub(crate) struct HitActions {
     pub on_drag: Option<Callback<MouseDragEvent>>,
     pub on_drag_end: Option<Callback<MouseDragEvent>>,
     pub document_click: Option<DocumentClick>,
-    pub input_change: Option<InputChange>,
     pub list_select: Option<ListSelect>,
     pub table_select: Option<TableSelect>,
     pub tabs_change: Option<TabsChange>,
@@ -70,18 +69,6 @@ pub(crate) struct DiffLineRangeStart {
     pub node_id: NodeId,
     pub cb: Callback<DiffLineRangeEvent>,
     pub event: DiffLineClickEvent,
-}
-
-pub(crate) struct InputChange {
-    pub on_change: Option<Callback<InputEvent>>,
-    pub value: Arc<str>,
-    pub cursor: usize,
-    pub focusable: bool,
-    pub prefix: Option<Arc<str>>,
-    pub content: Rect,
-    pub node_id: NodeId,
-    pub read_only: bool,
-    pub masked: bool,
 }
 
 pub(crate) struct ListSelect {
@@ -220,7 +207,6 @@ pub(crate) struct TextAreaChange {
     pub value: Arc<str>,
     pub cursor: usize,
     pub anchor: Option<usize>,
-    pub focusable: bool,
     pub border: bool,
     pub padding: Padding,
     pub line_numbers: bool,

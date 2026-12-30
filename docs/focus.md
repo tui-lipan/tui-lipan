@@ -4,8 +4,22 @@ Focus controls keyboard routing, traversal, pointer focus, focus scopes, and foc
 notifications. Configurable bindings and chords are documented in
 [`keybindings.md`](keybindings.md).
 
-[Dismiss pointer hover while typing](events.md#pointer-hover-and-typing) to keep
-the keyboard selection easy to see. This does not move focus.
+## Focus visibility
+
+With the default `FocusVisibility::Auto`, pressing a button, checkbox, tab or
+similar control hides its keyboard highlight even if it already had focus.
+The next key press, text input or paste restores the highlight and still
+reaches the app. Moving focus also restores it, so a dialog opened by a click
+shows its default button immediately.
+
+Editors, lists, calendar grids and pane borders keep their focus cues.
+Use `ctx.has_focus_within()` or `ctx.has_focus_within_key(key)` for active panes
+and selection. For a control's highlight use `ctx.has_visible_focus_within()`
+or `ctx.has_visible_focus_within_key(key)`. Both pairs update together.
+
+To keep the previous highlight and [hover](events.md#pointer-hover-and-typing)
+behavior, import `tui_lipan::FocusVisibility` and use
+`App::new().focus_visibility(FocusVisibility::Always).dismiss_hover_on_key(false)`.
 
 ## Host Window Focus
 
@@ -59,8 +73,10 @@ clicking content inside a splitter still follows the normal pointer focus rules.
 A widget with `.focusable(true).tab_stop(false)` is omitted from Tab traversal but remains
 reachable by pointer focus and `ctx.request_focus(key)`. A non-focusable widget cannot become a
 focus target. An element subtree with `.pointer_focus(false)` keeps hit testing and pointer
-callbacks, Tab traversal, and explicit `request_focus` behavior; only pointer acquisition is
-disabled. Incidental controls such as `Accordion`, `DraggableTabBar`, `DragSource`, `Hyperlink`, `PanView`,
+callbacks, Tab traversal, and explicit `request_focus` behavior. Both this setting and
+`FocusScope::Exclude` let users click and drag to select text or bytes without moving keyboard focus.
+
+Incidental controls such as `Accordion`, `DraggableTabBar`, `DragSource`, `Hyperlink`, `PanView`,
 `Splitter`, and `Tabs` are not focusable by default; opt in when their keyboard behavior belongs in the app's focus
 ring. Input, editor, and primary data surfaces remain focusable by default.
 
