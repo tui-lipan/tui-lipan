@@ -61,6 +61,8 @@ mod file_tree_vim_jump;
 mod flow_in_hstack_wraps;
 #[path = "suites/widget_behavior/flow_wrap_height_floor.rs"]
 mod flow_wrap_height_floor;
+#[path = "suites/widget_behavior/focus_groups.rs"]
+mod focus_groups;
 #[path = "suites/widget_behavior/focus_removed_widget_step.rs"]
 mod focus_removed_widget_step;
 #[path = "suites/widget_behavior/focus_request_restyles.rs"]

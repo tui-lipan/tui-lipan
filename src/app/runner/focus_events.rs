@@ -6,6 +6,7 @@ use super::AppRunner;
 
 impl<C: Component> AppRunner<C> {
     pub(crate) fn notify_focus_change(&mut self) {
+        self.core.tree.record_focus_group_memory(self.focus.focused);
         self.drag
             .reconcile_keyboard_drag(&mut self.core.tree, self.focus.focused);
         let previous_cursor = self

@@ -493,6 +493,7 @@ struct ElementMetadata {
     semantic_value_sensitive: bool,
     pointer_shape: Option<crate::style::PointerShape>,
     host_drag: Option<crate::dnd::HostDragSource>,
+    focus_group: Option<Rc<crate::core::focus_group::FocusGroup>>,
 }
 
 impl ElementMetadata {
@@ -517,6 +518,7 @@ impl ElementMetadata {
             semantic_value_sensitive: self.semantic_value_sensitive,
             pointer_shape: self.pointer_shape,
             host_drag: self.host_drag,
+            focus_group: self.focus_group,
             pointer_focus,
             kind,
             layout,
@@ -556,6 +558,9 @@ impl ElementMetadata {
         element.pointer_shape = element.pointer_shape.or(self.pointer_shape);
         if element.host_drag.is_none() {
             element.host_drag = self.host_drag;
+        }
+        if element.focus_group.is_none() {
+            element.focus_group = self.focus_group;
         }
         element
     }
@@ -1393,6 +1398,7 @@ impl ComponentRegistry {
                 semantic_value_sensitive,
                 pointer_shape,
                 host_drag,
+                focus_group,
                 pointer_focus,
                 kind,
                 layout,
@@ -1411,6 +1417,7 @@ impl ComponentRegistry {
                 semantic_value_sensitive,
                 pointer_shape,
                 host_drag,
+                focus_group,
             };
             match kind {
                 ElementKind::Component(component) => {
@@ -1542,6 +1549,7 @@ impl ComponentRegistry {
             semantic_value_sensitive,
             pointer_shape,
             host_drag,
+            focus_group,
             pointer_focus,
             kind,
             layout,
@@ -1560,6 +1568,7 @@ impl ComponentRegistry {
             semantic_value_sensitive,
             pointer_shape,
             host_drag,
+            focus_group,
         };
         self.expand_element(
             host,

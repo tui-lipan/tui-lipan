@@ -666,7 +666,11 @@ pub(crate) fn dispatch_key(
         return true;
     }
 
-    // Bubble unhandled keys to ancestor ScrollView nodes.
+    // Bubble unhandled keys to ancestor ScrollView nodes unless an ancestor FocusGroup
+    // claims this key (arrows along its axis, Home/End, or search text).
+    if crate::app::input::focus_group::ancestor_group_claims_key_over_scroll_view(tree, id, key) {
+        return false;
+    }
     let mut cur = tree.node(id).parent;
     while let Some(pid) = cur {
         if !tree.is_valid(pid) {
@@ -841,6 +845,42 @@ pub(crate) fn dispatch_text(
         }
         #[cfg(feature = "terminal")]
         handlers::InteractiveTag::Terminal => handlers::terminal::handle_text(tree, id, text),
+        _ => false,
+    }
+}
+
+/// Move the caret to the end and insert `text` into a search input target.
+pub(crate) fn dispatch_append_text(
+    tree: &mut NodeTree,
+    id: NodeId,
+    text: &str,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    match handlers::classify_interactive(&tree.node(id).kind) {
+        handlers::InteractiveTag::Input => {
+            handlers::input_widget::handle_append_text(tree, id, text, ctx)
+        }
+        handlers::InteractiveTag::TextArea => {
+            handlers::text_area::handle_append_text(tree, id, text, ctx)
+        }
+        _ => false,
+    }
+}
+
+/// Move the caret to the end and paste `text` into a search input target.
+pub(crate) fn dispatch_append_paste(
+    tree: &mut NodeTree,
+    id: NodeId,
+    text: &str,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    match handlers::classify_interactive(&tree.node(id).kind) {
+        handlers::InteractiveTag::Input => {
+            handlers::input_widget::handle_append_paste(tree, id, text, ctx)
+        }
+        handlers::InteractiveTag::TextArea => {
+            handlers::text_area::handle_append_paste(tree, id, text, ctx)
+        }
         _ => false,
     }
 }

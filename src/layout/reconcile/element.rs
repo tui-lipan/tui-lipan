@@ -90,6 +90,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         ctx.overlay_state.wrapper_constraints = prev_wrapper;
         ctx.tree.inherit_pointer_shape(id, el.pointer_shape);
         ctx.tree.inherit_host_drag(id, el.host_drag.clone());
+        ctx.tree.inherit_focus_group(id, el.focus_group.clone());
         ctx.tree.inherit_semantics(id, el);
         return id;
     }
@@ -113,6 +114,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         ctx.overlay_state.wrapper_constraints = prev_wrapper;
         ctx.tree.inherit_pointer_shape(id, el.pointer_shape);
         ctx.tree.inherit_host_drag(id, el.host_drag.clone());
+        ctx.tree.inherit_focus_group(id, el.focus_group.clone());
         ctx.tree.inherit_semantics(id, el);
         return id;
     }
@@ -150,6 +152,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         node.kind = NodeKind::Text(crate::widgets::internal::TextNode::from(
             crate::widgets::Text::new("ERROR: Unexpanded memo"),
         ));
+        ctx.tree.set_focus_group(id, el.focus_group.clone());
         ctx.tree.note_kind_set(id);
         return id;
     }
@@ -186,6 +189,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         node.parent = parent;
         node.set_active_theme(active_theme);
     }
+    ctx.tree.set_focus_group(id, el.focus_group.clone());
 
     let (avail_w, avail_h) = ctx
         .overlay_state

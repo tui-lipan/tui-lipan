@@ -981,9 +981,69 @@ impl<C: Component> AppRunner<C> {
         if keyboard::dispatch_paste(&mut self.core.tree, focused, text, origin, &mut key_ctx) {
             return true;
         }
-        let result = self
-            .core
-            .bubble_paste(focused, self.focus.focused_key.as_ref(), text, origin);
+        if !self.core.tree.has_focus_groups() {
+            let result =
+                self.core
+                    .bubble_paste(focused, self.focus.focused_key.as_ref(), text, origin);
+            return result.handled || !result.updates.is_empty();
+        }
+        let Some(focused_id) =
+            focused.filter(|&id| self.core.tree.is_valid(id) && !self.core.tree.node(id).inert)
+        else {
+            return false;
+        };
+        self.core
+            .focus
+            .update_from_tree(&self.core.tree, focused, self.focus.focused_key.as_ref());
+        let steps = self.core.collect_bubble_steps(focused_id);
+        let overlays = self.core.overlay_manager.borrow().generation();
+        let mut result = crate::runtime::BubbleKeyResult::default();
+        let mut seen_search_group = false;
+        let mut forwarded_target = None;
+
+        for step in steps {
+            match step {
+                crate::runtime::BubbleStep::Component(scope) => {
+                    if self
+                        .core
+                        .dispatch_scope_paste(scope, text, origin, &mut result)
+                    {
+                        break;
+                    }
+                }
+                crate::runtime::BubbleStep::FocusGroup(group_id) => {
+                    if let Some(target) = crate::app::input::focus_group::forward_paste_for_group(
+                        &mut self.core.tree,
+                        group_id,
+                        focused_id,
+                        text,
+                        &mut key_ctx,
+                        &mut seen_search_group,
+                    ) {
+                        forwarded_target = Some(target);
+                        break;
+                    }
+                }
+            }
+        }
+        if self.core.overlay_manager.borrow().generation() != overlays {
+            result
+                .updates
+                .push((crate::callback::ScopeId(1), crate::UpdateLevel::Full));
+        }
+        if let Some(target) = forwarded_target {
+            self.focus.focused = Some(target);
+            self.focus.focused_key = self.core.tree.node(target).key.clone();
+            self.focus.focused_tag =
+                Some(crate::layout::tag::tag_of_node(self.core.tree.node(target)));
+            crate::app::focus_service::release_closing_saves(
+                &self.core.tree,
+                &mut self.focus.focus_stack,
+            );
+            self.core.tree.record_focus_group_memory(Some(target));
+            self.notify_focus_change();
+            return true;
+        }
         result.handled || !result.updates.is_empty()
     }
 
@@ -1033,6 +1093,23 @@ impl<C: Component> AppRunner<C> {
             &mut self.copy_feedback,
         );
         if keyboard::dispatch_text(&mut self.core.tree, id, text, &mut key_ctx) {
+            level.set_layout();
+        } else if let Some(target) = crate::app::input::focus_group::forward_text_to_nearest_search(
+            &mut self.core.tree,
+            id,
+            text,
+            &mut key_ctx,
+        ) {
+            self.focus.focused = Some(target);
+            self.focus.focused_key = self.core.tree.node(target).key.clone();
+            self.focus.focused_tag =
+                Some(crate::layout::tag::tag_of_node(self.core.tree.node(target)));
+            crate::app::focus_service::release_closing_saves(
+                &self.core.tree,
+                &mut self.focus.focus_stack,
+            );
+            self.core.tree.record_focus_group_memory(Some(target));
+            self.notify_focus_change();
             level.set_layout();
         }
         level

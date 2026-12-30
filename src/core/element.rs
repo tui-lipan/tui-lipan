@@ -154,6 +154,8 @@ pub struct Element {
     pub(crate) pointer_shape: Option<crate::style::PointerShape>,
     /// What this element offers when dragged out of the app; see [`Element::host_drag`].
     pub(crate) host_drag: Option<crate::dnd::HostDragSource>,
+    /// Optional keyboard focus group configuration; see [`Element::focus_group`].
+    pub(crate) focus_group: Option<Rc<crate::core::focus_group::FocusGroup>>,
     /// Concrete element kind.
     pub(crate) kind: ElementKind,
     /// Layout constraints for stack sizing.
@@ -188,6 +190,7 @@ impl Element {
             pointer_focus: true,
             pointer_shape: None,
             host_drag: None,
+            focus_group: None,
             kind,
             layout: LayoutConstraints::default(),
             layout_hash_cache: Cell::new(None),
@@ -417,6 +420,14 @@ impl Element {
     /// row of a [`List`] with its own `host_drag`, comes first.
     pub fn host_drag(mut self, source: crate::dnd::HostDragSource) -> Self {
         self.host_drag = Some(source);
+        self
+    }
+
+    /// Attach a [`FocusGroup`](crate::FocusGroup) to navigate focusable descendants with arrow
+    /// keys, Home/End, and optional type-to-search.
+    pub fn focus_group(mut self, group: crate::core::focus_group::FocusGroup) -> Self {
+        self.focus_group = Some(Rc::new(group));
+        self.clear_caches();
         self
     }
 
@@ -1080,6 +1091,12 @@ pub trait IntoElement: Into<Element> + Sized {
     /// Convert into an element that can be dragged out of the app. See [`Element::host_drag`].
     fn host_drag(self, source: crate::dnd::HostDragSource) -> Element {
         self.into().host_drag(source)
+    }
+
+    /// Convert into an element and attach a [`FocusGroup`](crate::FocusGroup). See
+    /// [`Element::focus_group`].
+    fn focus_group(self, group: crate::core::focus_group::FocusGroup) -> Element {
+        self.into().focus_group(group)
     }
 
     /// Convert into an element and assign a path-independent component state

@@ -4,6 +4,7 @@ pub mod command_registry;
 pub mod convert;
 pub mod drag;
 pub mod focus;
+pub(crate) mod focus_group;
 pub(crate) mod geometry;
 pub mod handlers;
 pub mod hex_history;

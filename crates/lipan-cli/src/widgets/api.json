@@ -11256,6 +11256,7 @@
   {"name": "pointer_focus", "signature": "pub fn pointer_focus(self, pointer_focus: bool) -> Element", "description": "Convert into an element and control pointer focus acquisition for its subtree."},
   {"name": "pointer_shape", "signature": "pub fn pointer_shape(self, shape: PointerShape) -> Element", "description": "Convert into an element and override its mouse pointer. See `Element::pointer_shape`."},
   {"name": "host_drag", "signature": "pub fn host_drag(self, source: HostDragSource) -> Element", "description": "Convert into an element that can be dragged out of the app. See `Element::host_drag`."},
+  {"name": "focus_group", "signature": "pub fn focus_group(self, group: FocusGroup) -> Element", "description": "Convert into an element and attach a `FocusGroup`. See `Element::focus_group`."},
   {"name": "component_state_key", "signature": "pub fn component_state_key(self, key: impl Into<Key>) -> Element", "description": "Convert into an element and assign a path-independent component state key. See `Element::component_state_key`."},
   {"name": "min_width", "signature": "pub fn min_width(self, w: Length) -> Element", "description": "Set minimum width constraint. See `LayoutConstraints::min_w` for semantics."},
   {"name": "min_height", "signature": "pub fn min_height(self, h: Length) -> Element", "description": "Set minimum height constraint. See `LayoutConstraints::min_h` for semantics."},
@@ -11306,7 +11307,7 @@
    "TreeNode": "item"
   },
   "default_constructed": ["Animated"],
-  "element_constraints": ["automation_id", "max_height", "max_width", "min_height", "min_width"],
+  "element_constraints": ["automation_id", "focus_group", "max_height", "max_width", "min_height", "min_width"],
   "element_source": "src/core/element.rs",
   "widget_owned_constraints": {
    "Modal": ["max_height"],

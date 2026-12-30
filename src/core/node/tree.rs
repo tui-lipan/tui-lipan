@@ -133,6 +133,8 @@ pub(crate) struct Node {
     pub(crate) semantic_value_sensitive: bool,
     /// Whether pointer presses may acquire focus in this subtree.
     pub pointer_focus: bool,
+    /// Whether this node has a [`FocusGroup`](crate::FocusGroup) attached in [`NodeTree::focus_groups`].
+    pub(crate) has_focus_group: bool,
     pub(crate) pointer_shape: Option<crate::style::PointerShape>,
     /// What this node offers when dragged out of the app.
     pub(crate) host_drag: Option<crate::dnd::HostDragSource>,
@@ -299,6 +301,7 @@ impl Node {
             semantic_hidden: false,
             semantic_value_sensitive: false,
             pointer_focus: true,
+            has_focus_group: false,
             pointer_shape: None,
             host_drag: None,
             rect: Rect::default(),
@@ -330,6 +333,7 @@ impl Node {
         self.semantic_hidden = false;
         self.semantic_value_sensitive = false;
         self.pointer_focus = true;
+        self.has_focus_group = false;
         self.pointer_shape = None;
         self.host_drag = None;
         self.parent = None;
@@ -421,6 +425,10 @@ pub(crate) struct NodeTree {
     /// Realized group roots for state-keyed components. A scope identifies
     /// one mounted instance independently of its element key and parent path.
     pub(crate) movable_groups: FxHashMap<crate::callback::ScopeId, NodeId>,
+    /// Focus groups attached to realized nodes, stored out-of-line so `Node` does not grow.
+    focus_groups: FxHashMap<NodeId, Rc<crate::core::focus_group::FocusGroup>>,
+    /// Remembers the last focused item of each focus group across frames.
+    pub(crate) focus_group_memory: crate::app::input::focus_group::FocusGroupMemory,
     /// Lazy scroll scopes whose visible rows fell outside the built range.
     pub(crate) lazy_scroll_scopes: Vec<crate::callback::ScopeId>,
     /// Last input-driven offset for keyed `PanView`s.
@@ -515,6 +523,8 @@ impl NodeTree {
             remembered_scroll_anchor_by_key: FxHashMap::default(),
             scroll_input_offset_by_key: FxHashMap::default(),
             movable_groups: FxHashMap::default(),
+            focus_groups: FxHashMap::default(),
+            focus_group_memory: crate::app::input::focus_group::FocusGroupMemory::default(),
             lazy_scroll_scopes: Vec::new(),
             pan_input_offset_by_key: FxHashMap::default(),
             offscreen_doc_restore_stack: Vec::new(),
@@ -1896,6 +1906,54 @@ impl NodeTree {
         }
     }
 
+    #[inline]
+    pub(crate) fn has_focus_groups(&self) -> bool {
+        !self.focus_groups.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn focus_group(&self, id: NodeId) -> Option<&crate::core::focus_group::FocusGroup> {
+        if !self.is_valid(id) || !self.node(id).has_focus_group {
+            return None;
+        }
+        self.focus_groups.get(&id).map(Rc::as_ref)
+    }
+
+    pub(crate) fn set_focus_group(
+        &mut self,
+        id: NodeId,
+        group: Option<Rc<crate::core::focus_group::FocusGroup>>,
+    ) {
+        match group {
+            Some(group) => {
+                self.node_mut(id).has_focus_group = true;
+                self.focus_groups.insert(id, group);
+            }
+            None => {
+                if self.node(id).has_focus_group {
+                    self.node_mut(id).has_focus_group = false;
+                    self.focus_groups.remove(&id);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn inherit_focus_group(
+        &mut self,
+        id: NodeId,
+        group: Option<Rc<crate::core::focus_group::FocusGroup>>,
+    ) {
+        if group.is_some() && !self.node(id).has_focus_group {
+            self.set_focus_group(id, group);
+        }
+    }
+
+    pub(crate) fn record_focus_group_memory(&mut self, focused: Option<NodeId>) {
+        if self.has_focus_groups() {
+            crate::app::input::focus_group::record_focus_memory(self, focused);
+        }
+    }
+
     /// Apply what was declared on a wrapper that has no node of its own to its child's node.
     pub(crate) fn inherit_semantics(&mut self, id: NodeId, el: &crate::core::element::Element) {
         let node = self.node_mut(id);
@@ -2107,7 +2165,9 @@ impl NodeTree {
     /// The result is cached for the current epoch - the first call computes and
     /// stores it; subsequent calls within the same epoch return a clone.
     pub fn focusables(&self) -> Vec<NodeId> {
-        if let Some(cached) = self.cached_focusables.borrow().as_ref() {
+        if !self.has_focus_groups()
+            && let Some(cached) = self.cached_focusables.borrow().as_ref()
+        {
             return cached.clone();
         }
         if !self.is_valid(self.root) {
@@ -2121,12 +2181,14 @@ impl NodeTree {
             ScopeMode::Opaque,
             None,
         );
-        *self.cached_focusables.borrow_mut() = Some(out.clone());
+        if !self.has_focus_groups() {
+            *self.cached_focusables.borrow_mut() = Some(out.clone());
+        }
         out
     }
 
     pub(crate) fn focusables_for(&self, focused: Option<NodeId>) -> Vec<NodeId> {
-        if !self.is_inside_empty_local_popover_content(focused) {
+        if !self.has_focus_groups() && !self.is_inside_empty_local_popover_content(focused) {
             return self.focusables();
         }
         if !self.is_valid(self.root) {
@@ -2228,6 +2290,23 @@ impl NodeTree {
         }
         // A `Contain` seed defines this ring; its boundary node belongs to the
         // *enclosing* ring, so it is never a member of its own.
+        if self.has_focus_groups()
+            && node.has_focus_group
+            && self
+                .focus_group(id)
+                .is_some_and(|group| group.single_tab_stop)
+        {
+            if let Some(focused_id) = focused
+                && crate::app::input::focus_group::is_member_of_group(self, id, focused_id)
+            {
+                out.push(focused_id);
+            } else if let Some(entry) =
+                crate::app::input::focus_group::resolve_group_entry(self, id, focused)
+            {
+                out.push(entry);
+            }
+            return;
+        }
         if !(root == CollectRoot::Yes && is_contain) && node.is_tab_stop() {
             out.push(id);
         }
@@ -2434,6 +2513,15 @@ impl NodeTree {
             .sweep(|node| node.epoch != current_epoch, Node::reset_for_free);
         self.movable_groups
             .retain(|_, id| self.arena.is_valid(*id) && !self.arena.get(*id).inert);
+        if !self.focus_groups.is_empty() {
+            self.focus_groups
+                .retain(|id, _| self.arena.is_valid(*id) && self.arena.get(*id).has_focus_group);
+        }
+        if !self.focus_group_memory.is_empty() {
+            let mut memory = std::mem::take(&mut self.focus_group_memory);
+            memory.prune(self);
+            self.focus_group_memory = memory;
+        }
 
         if !self.is_valid(self.root) {
             self.root = NodeId::INVALID;

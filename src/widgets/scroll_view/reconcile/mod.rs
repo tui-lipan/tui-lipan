@@ -50,6 +50,10 @@ pub(crate) fn reconcile_scroll_view(
     } = ctx;
     let epoch = *epoch;
     let focus = *focus;
+    // A ScrollView directly annotated with `.focus_group(..)` keeps its non-lazy children mounted
+    // so arrow/Home/End navigation can reach and reveal items beyond the current viewport.
+    let effective_virtualize =
+        sv.virtualize && !(tree.node(id).has_focus_group && sv.window.is_none());
 
     // An `Integrated` scrollbar is painted *over* existing chrome, so it costs
     // no content column. The chrome is either the ScrollView's own border or -
@@ -219,7 +223,7 @@ pub(crate) fn reconcile_scroll_view(
                 &mut layout_cache,
                 &mut probe_virtual,
                 ScrollLayoutCachedParams {
-                    virtualize: sv.virtualize && sv.window.is_none(),
+                    virtualize: effective_virtualize && sv.window.is_none(),
                     viewport_w: narrow,
                     viewport_h: inner.h,
                     scroll_offset: scroll_offset_hint,
@@ -237,7 +241,7 @@ pub(crate) fn reconcile_scroll_view(
                     &mut layout_cache,
                     &mut virtual_cache,
                     ScrollLayoutCachedParams {
-                        virtualize: sv.virtualize && sv.window.is_none(),
+                        virtualize: effective_virtualize && sv.window.is_none(),
                         viewport_w: narrow,
                         viewport_h: inner.h,
                         scroll_offset: scroll_offset_hint,
@@ -254,7 +258,7 @@ pub(crate) fn reconcile_scroll_view(
                     &mut layout_cache,
                     &mut full_probe,
                     ScrollLayoutCachedParams {
-                        virtualize: sv.virtualize && sv.window.is_none(),
+                        virtualize: effective_virtualize && sv.window.is_none(),
                         viewport_w: inner.w,
                         viewport_h: inner.h,
                         scroll_offset: scroll_offset_hint,
@@ -272,7 +276,7 @@ pub(crate) fn reconcile_scroll_view(
                         &mut layout_cache,
                         &mut virtual_cache,
                         ScrollLayoutCachedParams {
-                            virtualize: sv.virtualize && sv.window.is_none(),
+                            virtualize: effective_virtualize && sv.window.is_none(),
                             viewport_w: narrow,
                             viewport_h: inner.h,
                             scroll_offset: scroll_offset_hint,
@@ -295,7 +299,7 @@ pub(crate) fn reconcile_scroll_view(
                 &mut layout_cache,
                 &mut probe_virtual,
                 ScrollLayoutCachedParams {
-                    virtualize: sv.virtualize && sv.window.is_none(),
+                    virtualize: effective_virtualize && sv.window.is_none(),
                     viewport_w: inner.w,
                     viewport_h: inner.h,
                     scroll_offset: scroll_offset_hint,
@@ -313,7 +317,7 @@ pub(crate) fn reconcile_scroll_view(
                     &mut layout_cache,
                     &mut virtual_cache,
                     ScrollLayoutCachedParams {
-                        virtualize: sv.virtualize && sv.window.is_none(),
+                        virtualize: effective_virtualize && sv.window.is_none(),
                         viewport_w,
                         viewport_h: inner.h,
                         scroll_offset: scroll_offset_hint,
@@ -338,7 +342,7 @@ pub(crate) fn reconcile_scroll_view(
             &mut layout_cache,
             &mut virtual_cache,
             ScrollLayoutCachedParams {
-                virtualize: sv.virtualize && sv.window.is_none(),
+                virtualize: effective_virtualize && sv.window.is_none(),
                 viewport_w,
                 viewport_h: inner.h,
                 scroll_offset: scroll_offset_hint,
@@ -675,7 +679,7 @@ pub(crate) fn reconcile_scroll_view(
             &mut layout_cache,
             &mut virtual_cache,
             ScrollLayoutCachedParams {
-                virtualize: sv.virtualize,
+                virtualize: effective_virtualize,
                 viewport_w,
                 viewport_h: inner.h,
                 scroll_offset: corrected_offset,
@@ -747,7 +751,7 @@ pub(crate) fn reconcile_scroll_view(
                 &mut layout_cache,
                 &mut virtual_cache,
                 ScrollLayoutCachedParams {
-                    virtualize: sv.virtualize,
+                    virtualize: effective_virtualize,
                     viewport_w,
                     viewport_h: inner.h,
                     scroll_offset: measured_offset,
@@ -863,7 +867,7 @@ pub(crate) fn reconcile_scroll_view(
         &sv.children,
         &content_layout,
         ScrollVisibleCollectCtx {
-            virtualize: sv.virtualize,
+            virtualize: effective_virtualize,
             inner,
             viewport_w,
             top_indicator,
@@ -1104,7 +1108,7 @@ pub(crate) fn reconcile_scroll_view(
             &sv.children,
             &content_layout,
             ScrollVisibleCollectCtx {
-                virtualize: sv.virtualize,
+                virtualize: effective_virtualize,
                 inner,
                 viewport_w,
                 top_indicator,

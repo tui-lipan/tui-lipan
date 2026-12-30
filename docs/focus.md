@@ -268,6 +268,46 @@ pane, the overlay ring descends through panes so the overlay is never a keyboard
 > focusable without being in the ring. Tab from such a widget moves to the neighbour it *would*
 > have had, rather than restarting the ring.
 
+## Focus Groups
+
+Attach `.focus_group(FocusGroup::horizontal())` or `.focus_group(FocusGroup::vertical())` as a
+last-in-chain element modifier on any container to enable arrow-key, `Home`/`End`, and optional
+type-to-search navigation across its focusable descendants:
+
+```rust
+HStack::new()
+    .child(rail.focus_group(FocusGroup::vertical().current_key(active_provider)))
+    .child(search_palette)
+    .child(levels.focus_group(FocusGroup::vertical()))
+    .focus_group(
+        FocusGroup::horizontal()
+            .wrap(false)
+            .remember(true)
+            .single_tab_stop(true)
+            .search_key("model-search"),
+    )
+```
+
+- **Items**: focusable, enabled, visible descendants in tree order through nested containers and
+  components, including `.tab_stop(false)` members. A nested `FocusGroup` counts as one item of
+  its parent. `FocusScope::Exclude` subtrees are skipped and `FocusScope::Contain` subtrees are
+  opaque.
+- **Entry**: entering a group via `Tab`, `Shift+Tab`, or arrows from a sibling lands on
+  `current_key`, else the last focused item (matched by key when keyed, if `remember(true)`), else
+  the first enabled item. Nested groups resolve recursively.
+- **Tab ring**: with the default `single_tab_stop(true)`, only the outermost group is a Tab stop
+  so `Tab` leaves the whole group tree. Pass `.single_tab_stop(false)` to keep every member in the
+  Tab ring (such as dialog buttons).
+- **Keys**: groups handle unmodified arrows along their axis plus `Home` and `End` in tree order
+  interleaved with component `on_key` handlers (a component inside a group sees keys before the
+  group; one around it sees them after). Other-axis arrows and non-wrapping edge arrows continue
+  up; `Home`/`End` stay on the nearest group. When a text editor (`Input`, `TextArea`, or a
+  `SearchPalette` search field) has focus, a group moves away only while its text is empty and
+  never on `Home`/`End`. Moving focus reveals the target in every surrounding `ScrollView` without
+  activating anything.
+- **Type-to-search**: with `.search_key(key)` set on the nearest group, printable text and paste
+  the focused widget declined focus that input, move the caret to the end, and append there.
+
 ## Capturing Overlays
 
 Root `Modal` and `Popover` overlays capture and trap focus. Their default `.auto_focus(true)`
@@ -304,7 +344,7 @@ save, Escape or anchor dismissal.
 `Accordion`, `Button`, `Checkbox`, `CustomWidget`, `DocumentView`, `DragSource`, `DraggableTabBar`, `FileTree`, `Flowchart`, `HexArea`, `Hyperlink`, `Input`, `KeyCapture`, `List`, `ManagedTerminal`, `PanView`, `SearchPalette`, `SequenceDiagram`, `Slider`, `Splitter`, `StateDiagram`, `Table`,
 `Tabs`, `Terminal`, `TextArea`, and `Tree` expose `tab_stop`, `on_focus`, and `on_blur`.
 `ScrollView` exposes `tab_stop` for focusable scrolling surfaces. Every element supports the
-last-in-chain `.pointer_focus(...)` control.
+last-in-chain `.pointer_focus(...)` and `.focus_group(...)` controls.
 A [custom leaf](widgets/custom.md) becomes focusable with `on_key` unless `focusable` overrides it.
 `DatePicker` and `Radio` also expose them, but use roving focus: only the selected day /
 active option is a tab stop (see [`widgets/input.md`](widgets/input.md)).

@@ -248,6 +248,7 @@ pub use crate::core::event::{
     ModifierNames, ModifierSide, ModifierSides, MouseDragEvent, MouseEvent, MouseMoveEvent,
     MouseRegionEvent, PhysicalKey, UnhandledScrollEvent, set_modifier_names,
 };
+pub use crate::core::focus_group::FocusGroup;
 pub use crate::core::mask::CellMask;
 pub use crate::core::memo::Memo;
 pub use crate::core::nested::any_props::ThemableProps;
