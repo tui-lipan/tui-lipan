@@ -73,7 +73,8 @@ NEGATIVE_CONTROLS = (
         "TextArea code",
         ("minimal", "flowchart", "collections", "charts", "tabs", "default", "terminal"),
         f"({TEXT_AREA_RENDER_RE}|{TEXT_AREA_KEY_RE}"
-        r"|::reconcile_text_area$|::dispatch_text_area_vim_key$)",
+        r"|::reconcile_text_area$|::dispatch_text_area_vim_key$"
+        r"|::ui::capabilities::TextAreaClipboardContext\b)",
     ),
     (
         "List or Table code",

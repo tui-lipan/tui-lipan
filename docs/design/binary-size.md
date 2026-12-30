@@ -26,7 +26,7 @@ and `Heatmap` renderers, and the tabs control must contain the
 `DraggableTabBar` renderer, reconciler, measurer and drag handler. Non-diagram
 builds must omit the specialized diagram renderers and document diagram
 rasterizer, and non-editor builds must omit the `TextArea` renderer,
-reconciler, key handler and Vim dispatcher. Builds without collections must
+reconciler, key handler, clipboard context and Vim dispatcher. Builds without collections must
 omit `List` and `Table` measurement, reconciliation and rendering. Builds
 without charts must omit the same stages of the three chart widgets. Builds
 without `DraggableTabBar` must omit its measurement, reconciliation, rendering,
@@ -140,6 +140,13 @@ the same. The editor control grew by 9,136 bytes (+0.2%). Dispatch happens
 outside line and cell loops and needs no extra heap allocation. These
 measurements cover binary size only. Check editor frame times separately
 when tuning hot paths.
+
+Type-to-search uses the same `TextAreaDispatch` table to append typing and
+paste. Direct calls from shared keyboard handling used to link editor history,
+clipboard and Vim helpers even when no app code constructed a `TextArea`.
+Attaching the `FocusGroup` modifier also binds a static table for navigation,
+memory and search. This adds one pointer to each group's existing allocation
+and leaves the sizes of `Element` and `Node` unchanged.
 
 ## Dropping unused `List` and `Table` code
 

@@ -2,6 +2,7 @@ use super::id::NodeId;
 use super::iter::NodeDfsIter;
 use super::kind::{NodeKind, SecondaryPress, WidgetNode};
 use super::overlay::{OverlayClick, OverlayRoot, ScrollbarAxis, ScrollbarTarget, ScrollbarZone};
+use crate::app::input::focus_group::{BoundFocusGroup, FocusGroupDispatch};
 use crate::core::element::Key;
 use crate::core::event::{KeyMods, MouseButton};
 use crate::style::{Edge, Rect, Theme};
@@ -426,7 +427,7 @@ pub(crate) struct NodeTree {
     /// one mounted instance independently of its element key and parent path.
     pub(crate) movable_groups: FxHashMap<crate::callback::ScopeId, NodeId>,
     /// Focus groups attached to realized nodes, stored out-of-line so `Node` does not grow.
-    focus_groups: FxHashMap<NodeId, Rc<crate::core::focus_group::FocusGroup>>,
+    focus_groups: FxHashMap<NodeId, Rc<BoundFocusGroup>>,
     /// Remembers the last focused item of each focus group across frames.
     pub(crate) focus_group_memory: crate::app::input::focus_group::FocusGroupMemory,
     pub(crate) focus_seek: Option<crate::app::input::focus_group::FocusSeek>,
@@ -1918,17 +1919,25 @@ impl NodeTree {
         if !self.is_valid(id) || !self.node(id).has_focus_group {
             return None;
         }
-        self.focus_groups.get(&id).map(Rc::as_ref)
+        self.focus_groups.get(&id).map(|bound| &bound.config)
     }
 
-    pub(crate) fn set_focus_group(
-        &mut self,
-        id: NodeId,
-        group: Option<Rc<crate::core::focus_group::FocusGroup>>,
-    ) {
+    /// All mounted groups share one dispatch table.
+    pub(crate) fn focus_group_dispatch(&self) -> Option<&'static FocusGroupDispatch> {
+        self.focus_groups
+            .values()
+            .next()
+            .map(|bound| bound.dispatch)
+    }
+
+    pub(crate) fn group_entry(&self, id: NodeId, focused: Option<NodeId>) -> Option<NodeId> {
+        (self.focus_groups.get(&id)?.dispatch.entry)(self, id, focused)
+    }
+
+    pub(crate) fn set_focus_group(&mut self, id: NodeId, group: Option<Rc<BoundFocusGroup>>) {
         match group {
             Some(group) => {
-                if !group.remember && !self.focus_group_memory.is_empty() {
+                if !group.config.remember && !self.focus_group_memory.is_empty() {
                     let node = self.arena.get(id);
                     self.focus_group_memory
                         .forget(id, node.parent, node.key.as_ref());
@@ -1945,19 +1954,15 @@ impl NodeTree {
         }
     }
 
-    pub(crate) fn inherit_focus_group(
-        &mut self,
-        id: NodeId,
-        group: Option<Rc<crate::core::focus_group::FocusGroup>>,
-    ) {
+    pub(crate) fn inherit_focus_group(&mut self, id: NodeId, group: Option<Rc<BoundFocusGroup>>) {
         if group.is_some() && !self.node(id).has_focus_group {
             self.set_focus_group(id, group);
         }
     }
 
     pub(crate) fn record_focus_group_memory(&mut self, focused: Option<NodeId>) {
-        if self.has_focus_groups() {
-            crate::app::input::focus_group::record_focus_memory(self, focused);
+        if let Some(dispatch) = self.focus_group_dispatch() {
+            (dispatch.record)(self, focused);
         }
     }
 
@@ -2307,9 +2312,7 @@ impl NodeTree {
                 && crate::app::input::focus_group::is_member_of_group(self, id, focused_id)
             {
                 out.push(focused_id);
-            } else if let Some(entry) =
-                crate::app::input::focus_group::resolve_group_entry(self, id, focused)
-            {
+            } else if let Some(entry) = self.group_entry(id, focused) {
                 out.push(entry);
             } else if node.is_tab_stop() && matches!(node.kind, NodeKind::ScrollView(_)) {
                 out.push(id);

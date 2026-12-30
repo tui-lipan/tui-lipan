@@ -860,38 +860,17 @@ pub(crate) fn dispatch_text(
     }
 }
 
-/// Move the caret to the end and insert `text` into a search input target.
-pub(crate) fn dispatch_append_text(
+/// Append typing or a paste to a group's search field.
+pub(crate) fn dispatch_append(
     tree: &mut NodeTree,
     id: NodeId,
     text: &str,
+    is_paste: bool,
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
-    match handlers::classify_interactive(&tree.node(id).kind) {
-        handlers::InteractiveTag::Input => {
-            handlers::input_widget::handle_append_text(tree, id, text, ctx)
-        }
-        handlers::InteractiveTag::TextArea => {
-            handlers::text_area::handle_append_text(tree, id, text, ctx)
-        }
-        _ => false,
-    }
-}
-
-/// Move the caret to the end and paste `text` into a search input target.
-pub(crate) fn dispatch_append_paste(
-    tree: &mut NodeTree,
-    id: NodeId,
-    text: &str,
-    ctx: &mut KeyCtx<'_>,
-) -> bool {
-    match handlers::classify_interactive(&tree.node(id).kind) {
-        handlers::InteractiveTag::Input => {
-            handlers::input_widget::handle_append_paste(tree, id, text, ctx)
-        }
-        handlers::InteractiveTag::TextArea => {
-            handlers::text_area::handle_append_paste(tree, id, text, ctx)
-        }
+    match &tree.node(id).kind {
+        NodeKind::Input(_) => handlers::input_widget::handle_append(tree, id, text, is_paste, ctx),
+        NodeKind::TextArea(ta) => (ta.dispatch.handle_append)(tree, id, text, is_paste, ctx),
         _ => false,
     }
 }

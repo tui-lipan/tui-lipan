@@ -13,6 +13,56 @@ use crate::core::focus_group::{FocusGroup, FocusGroupAxis};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::widgets::{FocusScope, ScrollMetrics, calc_scroll_view_window, normalize_input_offset};
 
+/// The modifier binds navigation at construction. Shared input, focus and
+/// layout code can then link without traversal and search in apps with no groups.
+pub(crate) struct BoundFocusGroup {
+    pub config: FocusGroup,
+    pub dispatch: &'static FocusGroupDispatch,
+}
+
+impl BoundFocusGroup {
+    pub fn new(config: FocusGroup) -> Self {
+        Self {
+            config,
+            dispatch: &DISPATCH,
+        }
+    }
+}
+
+/// The focused leaf and the direct group item reported to `on_move`.
+type LandedItem = (NodeId, NodeId);
+
+pub(crate) struct FocusGroupDispatch {
+    pub record: fn(&mut NodeTree, Option<NodeId>),
+    pub entry: fn(&NodeTree, NodeId, Option<NodeId>) -> Option<NodeId>,
+    pub entry_seek: fn(&NodeTree, Option<NodeId>, NodeId) -> Option<FocusSeek>,
+    pub landed_item: fn(&NodeTree, NodeId, NodeId, bool) -> Option<LandedItem>,
+    pub reveal: fn(&mut NodeTree, NodeId) -> bool,
+    pub handle_key: fn(
+        &mut NodeTree,
+        NodeId,
+        NodeId,
+        KeyEvent,
+        &mut KeyCtx<'_>,
+        &mut bool,
+        &mut bool,
+    ) -> GroupKeyOutcome,
+    pub forward_text: fn(&mut NodeTree, NodeId, &str, &mut KeyCtx<'_>) -> Option<NodeId>,
+    pub forward_paste:
+        fn(&mut NodeTree, NodeId, NodeId, &str, &mut KeyCtx<'_>, &mut bool) -> Option<NodeId>,
+}
+
+static DISPATCH: FocusGroupDispatch = FocusGroupDispatch {
+    record: record_focus_memory,
+    entry: resolve_group_entry,
+    entry_seek,
+    landed_item,
+    reveal: reveal_in_ancestor_scroll_views,
+    handle_key: handle_group_key,
+    forward_text: forward_text_to_nearest_search,
+    forward_paste: forward_paste_for_group,
+};
+
 #[derive(Clone, Debug)]
 struct RememberedItem {
     item_key: Option<Key>,
@@ -82,7 +132,7 @@ impl FocusGroupMemory {
 }
 
 /// Record `focused` in every ancestor focus group's memory.
-pub(crate) fn record_focus_memory(tree: &mut NodeTree, focused: Option<NodeId>) {
+fn record_focus_memory(tree: &mut NodeTree, focused: Option<NodeId>) {
     if !tree.has_focus_groups() {
         return;
     }
@@ -497,7 +547,7 @@ pub(crate) fn ancestor_group_claims_key_over_scroll_view(
 /// 3. first enabled item.
 ///
 /// Nested groups resolve recursively.
-pub(crate) fn resolve_group_entry(
+fn resolve_group_entry(
     tree: &NodeTree,
     group_id: NodeId,
     focused: Option<NodeId>,
@@ -620,11 +670,7 @@ fn find_focused_item_index(
 
 /// Entering a group may need a second layout for an unmounted preferred key.
 /// Only consider groups being entered, never redirect an arrow within a group.
-pub(crate) fn entry_seek(
-    tree: &NodeTree,
-    before: Option<NodeId>,
-    target: NodeId,
-) -> Option<FocusSeek> {
+fn entry_seek(tree: &NodeTree, before: Option<NodeId>, target: NodeId) -> Option<FocusSeek> {
     let mut cur = tree.node(target).parent;
     while let Some(id) = cur {
         if before.is_some_and(|old| tree.is_descendant(id, old)) {
@@ -656,12 +702,7 @@ pub(crate) fn entry_seek(
 }
 
 /// Home, End and wrapping inspect only the destination viewport.
-pub(crate) fn landed_item(
-    tree: &NodeTree,
-    group: NodeId,
-    scroll: NodeId,
-    end: bool,
-) -> Option<(NodeId, NodeId)> {
+fn landed_item(tree: &NodeTree, group: NodeId, scroll: NodeId, end: bool) -> Option<LandedItem> {
     let node = tree.node(scroll);
     let NodeKind::ScrollView(sv) = &node.kind else {
         return None;
@@ -739,7 +780,7 @@ pub(crate) fn report_move(tree: &NodeTree, group: NodeId, item: NodeId) {
 }
 
 /// Offer `key` to `group_id` while `focused_id` holds focus.
-pub(crate) fn handle_group_key(
+fn handle_group_key(
     tree: &mut NodeTree,
     group_id: NodeId,
     focused_id: NodeId,
@@ -874,7 +915,7 @@ pub(crate) fn handle_group_key(
 
 /// Forward unhandled text (from `HostEvent::Text` / `TestBackend::send_text` / IME commit)
 /// to the nearest ancestor focus group's `search_key`.
-pub(crate) fn forward_text_to_nearest_search(
+fn forward_text_to_nearest_search(
     tree: &mut NodeTree,
     focused_id: NodeId,
     text: &str,
@@ -888,7 +929,7 @@ pub(crate) fn forward_text_to_nearest_search(
 }
 
 /// Forward unhandled paste to `group_id`'s `search_key` if it is the nearest group with one.
-pub(crate) fn forward_paste_for_group(
+fn forward_paste_for_group(
     tree: &mut NodeTree,
     group_id: NodeId,
     focused_id: NodeId,
@@ -947,12 +988,7 @@ fn forward_to_search_target(
         return None;
     }
 
-    let handled = if is_paste {
-        keyboard::dispatch_append_paste(tree, target, text, key_ctx)
-    } else {
-        keyboard::dispatch_append_text(tree, target, text, key_ctx)
-    };
-    if !handled {
+    if !keyboard::dispatch_append(tree, target, text, is_paste, key_ctx) {
         return None;
     }
     reveal_in_ancestor_scroll_views(tree, target);
@@ -961,7 +997,7 @@ fn forward_to_search_target(
 
 /// Reveal `target_id` inside every ancestor `ScrollView`, scrolling both vertically and
 /// horizontally as needed. Returns `true` if any `ScrollView` changed its scroll offset.
-pub(crate) fn reveal_in_ancestor_scroll_views(tree: &mut NodeTree, target_id: NodeId) -> bool {
+fn reveal_in_ancestor_scroll_views(tree: &mut NodeTree, target_id: NodeId) -> bool {
     if !tree.is_valid(target_id) {
         return false;
     }

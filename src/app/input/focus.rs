@@ -106,7 +106,7 @@ pub(crate) fn restore_focus(
 
             // Otherwise, look for the first focusable descendant (or group entry).
             let descendant = if tree.node(id).has_focus_group {
-                crate::app::input::focus_group::resolve_group_entry(tree, id, None)
+                tree.group_entry(id, None)
             } else if in_excluded_scope(tree, id) {
                 find_first_focusable_descendant_unscoped(tree, id)
             } else {

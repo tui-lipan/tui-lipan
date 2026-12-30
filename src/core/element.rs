@@ -155,7 +155,7 @@ pub struct Element {
     /// What this element offers when dragged out of the app; see [`Element::host_drag`].
     pub(crate) host_drag: Option<crate::dnd::HostDragSource>,
     /// Optional keyboard focus group configuration; see [`Element::focus_group`].
-    pub(crate) focus_group: Option<Rc<crate::core::focus_group::FocusGroup>>,
+    pub(crate) focus_group: Option<Rc<crate::app::input::focus_group::BoundFocusGroup>>,
     /// Concrete element kind.
     pub(crate) kind: ElementKind,
     /// Layout constraints for stack sizing.
@@ -426,7 +426,9 @@ impl Element {
     /// Attach a [`FocusGroup`](crate::FocusGroup) to navigate focusable descendants with arrow
     /// keys, Home/End, and optional type-to-search.
     pub fn focus_group(mut self, group: crate::core::focus_group::FocusGroup) -> Self {
-        self.focus_group = Some(Rc::new(group));
+        self.focus_group = Some(Rc::new(
+            crate::app::input::focus_group::BoundFocusGroup::new(group),
+        ));
         self.clear_caches();
         self
     }

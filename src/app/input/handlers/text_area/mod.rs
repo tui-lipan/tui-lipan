@@ -694,27 +694,22 @@ pub(crate) fn handle_paste(
     })
 }
 
-/// Move the caret to the end and insert `text` there (used by [`FocusGroup::search_key`]).
-pub(crate) fn handle_append_text(
+/// Append a focus group's search input, preserving paste limits and hooks.
+pub(crate) fn handle_append(
     tree: &mut NodeTree,
     id: NodeId,
     text: &str,
+    is_paste: bool,
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
     use crate::ui::capabilities::ClipboardContext;
-    insert(tree, id, ctx, true, |context| context.insert_text(text))
-}
-
-/// Move the caret to the end and paste `text` there (used by [`FocusGroup::search_key`]).
-pub(crate) fn handle_append_paste(
-    tree: &mut NodeTree,
-    id: NodeId,
-    text: &str,
-    ctx: &mut KeyCtx<'_>,
-) -> bool {
     let limit = ctx.clipboard_config.paste_max_bytes;
     insert(tree, id, ctx, true, |context| {
-        router::dispatch_text_paste(text, context, limit)
+        if is_paste {
+            router::dispatch_text_paste(text, context, limit)
+        } else {
+            context.insert_text(text)
+        }
     })
 }
 

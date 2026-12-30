@@ -29,7 +29,10 @@ impl<C: Component> AppRunner<C> {
         let Some(mut target) = self.focus.focused else {
             return false;
         };
-        if !self.core.tree.has_focus_groups() || !self.core.tree.is_valid(target) {
+        let Some(dispatch) = self.core.tree.focus_group_dispatch() else {
+            return false;
+        };
+        if !self.core.tree.is_valid(target) {
             return false;
         }
         let mut changed = false;
@@ -52,7 +55,7 @@ impl<C: Component> AppRunner<C> {
             if !tree.is_valid(scroll) || !tree.is_valid(group) {
                 return true;
             }
-            let landed = focus_group::landed_item(tree, group, scroll, end);
+            let landed = (dispatch.landed_item)(tree, group, scroll, end);
             if wrap && landed.is_none_or(|(leaf, _)| before == Some(leaf)) {
                 // Both probes are private: a failed wrap must not publish
                 // a scroll or leave the viewport at the opposite end.
@@ -78,17 +81,17 @@ impl<C: Component> AppRunner<C> {
             changed = true;
         } else if before != Some(target)
             && let Some(seek @ FocusSeek::Key { group, .. }) =
-                focus_group::entry_seek(&self.core.tree, before, target)
+                (dispatch.entry_seek)(&self.core.tree, before, target)
         {
             self.layout_group_focus(Some(seek));
-            if let Some(leaf) = focus_group::resolve_group_entry(&self.core.tree, group, None) {
+            if let Some(leaf) = (dispatch.entry)(&self.core.tree, group, None) {
                 target = leaf;
                 self.set_focus(leaf);
             }
             changed = true;
         }
         if focus_group::has_ancestor_group(&self.core.tree, target)
-            && focus_group::reveal_in_ancestor_scroll_views(&mut self.core.tree, target)
+            && (dispatch.reveal)(&mut self.core.tree, target)
         {
             self.layout_group_focus(None);
             changed = true;

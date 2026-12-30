@@ -981,12 +981,12 @@ impl<C: Component> AppRunner<C> {
         if keyboard::dispatch_paste(&mut self.core.tree, focused, text, origin, &mut key_ctx) {
             return true;
         }
-        if !self.core.tree.has_focus_groups() {
+        let Some(dispatch) = self.core.tree.focus_group_dispatch() else {
             let result =
                 self.core
                     .bubble_paste(focused, self.focus.focused_key.as_ref(), text, origin);
             return result.handled || !result.updates.is_empty();
-        }
+        };
         let Some(focused_id) =
             focused.filter(|&id| self.core.tree.is_valid(id) && !self.core.tree.node(id).inert)
         else {
@@ -1012,7 +1012,7 @@ impl<C: Component> AppRunner<C> {
                     }
                 }
                 crate::runtime::BubbleStep::FocusGroup(group_id) => {
-                    if let Some(target) = crate::app::input::focus_group::forward_paste_for_group(
+                    if let Some(target) = (dispatch.forward_paste)(
                         &mut self.core.tree,
                         group_id,
                         focused_id,
@@ -1094,12 +1094,10 @@ impl<C: Component> AppRunner<C> {
         );
         if keyboard::dispatch_text(&mut self.core.tree, id, text, &mut key_ctx) {
             level.set_layout();
-        } else if let Some(target) = crate::app::input::focus_group::forward_text_to_nearest_search(
-            &mut self.core.tree,
-            id,
-            text,
-            &mut key_ctx,
-        ) {
+        } else if let Some(dispatch) = self.core.tree.focus_group_dispatch()
+            && let Some(target) =
+                (dispatch.forward_text)(&mut self.core.tree, id, text, &mut key_ctx)
+        {
             self.focus.focused = Some(target);
             self.focus.focused_key = self.core.tree.node(target).key.clone();
             self.focus.focused_tag =

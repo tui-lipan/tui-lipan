@@ -493,7 +493,7 @@ struct ElementMetadata {
     semantic_value_sensitive: bool,
     pointer_shape: Option<crate::style::PointerShape>,
     host_drag: Option<crate::dnd::HostDragSource>,
-    focus_group: Option<Rc<crate::core::focus_group::FocusGroup>>,
+    focus_group: Option<Rc<crate::app::input::focus_group::BoundFocusGroup>>,
 }
 
 impl ElementMetadata {

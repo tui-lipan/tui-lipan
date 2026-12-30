@@ -872,6 +872,13 @@ pub(crate) struct TextAreaDispatch {
         crate::core::event::KeyEvent,
         &mut crate::app::input::handlers::KeyCtx<'_>,
     ) -> bool,
+    pub(crate) handle_append: fn(
+        &mut crate::core::node::NodeTree,
+        crate::core::node::NodeId,
+        &str,
+        bool,
+        &mut crate::app::input::handlers::KeyCtx<'_>,
+    ) -> bool,
     pub(crate) handle_paste: fn(
         &mut crate::core::node::NodeTree,
         crate::core::node::NodeId,
@@ -971,6 +978,7 @@ pub(super) static TEXT_AREA_DISPATCH: TextAreaDispatch = TextAreaDispatch {
     cursor_position: crate::render::renderers::text_area::text_area_cursor_position_for_node,
     handle_key: crate::app::input::handlers::text_area::handle_key,
     handle_view_caret_key: crate::app::input::handlers::text_area::handle_view_caret_key,
+    handle_append: crate::app::input::handlers::text_area::handle_append,
     handle_paste: crate::app::input::handlers::text_area::handle_paste,
     handle_late_command: crate::app::input::handlers::text_area::handle_late_command,
     handle_text: crate::app::input::handlers::text_area::handle_text,

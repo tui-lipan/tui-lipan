@@ -548,7 +548,7 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
     }
 
     fn bubble_key(&mut self, key: KeyEvent) -> bool {
-        if !self.core.tree.has_focus_groups() {
+        let Some(dispatch) = self.core.tree.focus_group_dispatch() else {
             let result = self
                 .core
                 .bubble_key(*self.focused, self.focused_key.as_ref(), key);
@@ -556,7 +556,7 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
             self.bubble.handled = result.handled;
             self.bubble.handled_by = result.handled_by;
             return result.handled;
-        }
+        };
 
         let Some(focused_id) = (*self.focused)
             .filter(|&id| self.core.tree.is_valid(id) && !self.core.tree.node(id).inert)
@@ -589,7 +589,7 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
                     }
                 }
                 BubbleStep::FocusGroup(group_id) => {
-                    match focus_group::handle_group_key(
+                    match (dispatch.handle_key)(
                         &mut self.core.tree,
                         group_id,
                         focused_id,
