@@ -1,5 +1,5 @@
 use crate::app::input::drag::ClickState;
-use crate::app::input::mouse::types::{InputChange, TextAreaChange};
+use crate::app::input::mouse::types::TextAreaChange;
 use crate::app::input::text::{
     TextAreaCursorCoords, TextAreaCursorLayout, TextAreaCursorParams, paragraph_bounds_at_byte,
     word_at_byte,
@@ -258,25 +258,17 @@ fn textarea_sentinel_event_at_coords(
 
 /// Process an input click with double/triple-click detection.
 pub(crate) fn process_input_click(
-    change: &InputChange,
+    input: &crate::widgets::internal::InputNode,
+    next_cursor: usize,
     x: u16,
     last_click: &mut Option<ClickState>,
     now: Instant,
 ) -> (usize, Option<usize>, usize) {
-    let next_cursor = crate::app::input::text::input_cursor_from_coords(
-        &change.value,
-        change.prefix.as_deref(),
-        x,
-        change.cursor,
-        change.content,
-    );
-
     let click_count = click_count_at(last_click, x, 0, false, now);
 
-    let text = change.value.as_ref();
-    let line = text.lines().next().unwrap_or("");
+    let line = input.value.lines().next().unwrap_or("");
 
-    let (new_cursor, new_anchor) = if change.masked {
+    let (new_cursor, new_anchor) = if input.mask.is_some() {
         match click_count {
             2 | 3 => {
                 // Treat masked input as a single word.

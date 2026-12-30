@@ -235,76 +235,117 @@ fn press<C: Component>(backend: &mut TestBackend<C>, button: MouseButton, x: u16
 
 #[test]
 fn pointer_selection_is_independent_of_focus() {
-    use crate::widgets::{FocusScope, HexArea, HexAreaCursorEvent, Input};
-
-    struct Target(Element);
-
-    impl Component for Target {
-        type Properties = ();
-        type State = ();
-        type Message = ();
-
-        fn create_state(&self, _: &()) {}
-        fn view(&self, _: &Context<Self>) -> Element {
-            self.0.clone()
-        }
-        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
-            Update::none()
-        }
-    }
+    use crate::TextInput;
+    use crate::automation::{AutomationId, SemanticAction};
+    use crate::widgets::{FocusScope, HexArea, HexAreaCursorEvent, Input, InputEvent};
+    use Field::*;
+    use Mode::*;
 
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Mode {
-        Default,
+        Normal,
         Own,
         Inherited,
         Excluded,
         Unfocusable,
         Disabled,
     }
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Field {
+        Editable,
+        ReadOnly,
+        Area,
+        Document,
+        Hex,
+        ScrollOnly,
+    }
+    struct Target(Field, Mode);
+    #[derive(Default)]
+    struct State {
+        input: TextInput,
+        hex: (usize, Option<usize>),
+        clicks: usize,
+    }
+    enum Msg {
+        Input(InputEvent),
+        Hex(HexAreaCursorEvent),
+        Click,
+    }
 
-    use Mode::*;
-    for mode in [Default, Own, Inherited, Excluded, Unfocusable, Disabled] {
-        let disabled = mode == Disabled;
-        let focusable = mode != Unfocusable;
-        let highlight = crate::Style::new().bg(Color::Blue);
-        let hex_selection = Rc::new(std::cell::Cell::new((0, None)));
-        let record = hex_selection.clone();
-        let input = Input::new("abcdef")
-            .read_only(true)
-            .border(false)
-            .padding(0)
-            .selection_style(highlight)
-            .focusable(focusable)
-            .disabled(disabled);
-        let area = TextArea::new("abcdef")
-            .scroll_wheel(false)
-            .scrollbar(false)
-            .read_only(true)
-            .selection_style(highlight)
-            .focusable(focusable)
-            .disabled(disabled);
-        let doc = DocumentView::new("abcdef")
-            .selection_style(highlight)
-            .focusable(focusable);
-        let hex = HexArea::new(vec![0; 6])
-            .show_offsets(false)
-            .focusable(focusable)
-            .disabled(disabled)
-            .on_cursor_change(Callback::new(move |event: HexAreaCursorEvent| {
-                record.set((event.cursor, event.anchor));
-            }));
-        for (name, widget) in [
-            ("Input", input.key("target")),
-            ("TextArea", area.key("target")),
-            ("DocumentView", doc.key("target")),
-            ("HexArea", hex.key("target")),
-        ] {
-            // DocumentView has no disabled state.
-            if disabled && name == "DocumentView" {
-                continue;
+    impl Component for Target {
+        type Properties = ();
+        type State = State;
+        type Message = Msg;
+
+        fn create_state(&self, _: &()) -> State {
+            let text = if matches!(self.1, Normal | Unfocusable) {
+                "abcdef"
+            } else {
+                "0123456789abcdefghij"
+            };
+            State {
+                input: TextInput::new(text),
+                ..State::default()
             }
-            let target = match mode {
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let focusable = self.1 != Unfocusable;
+            let disabled = self.1 == Disabled;
+            let highlight = crate::Style::new().bg(Color::Blue);
+            let widget: Element = match self.0 {
+                Editable | ReadOnly => {
+                    let input = Input::new(ctx.state.input.text())
+                        .border(false)
+                        .padding(0)
+                        .selection_style(highlight)
+                        .focusable(focusable)
+                        .disabled(disabled);
+                    if self.0 == Editable {
+                        input
+                            .bind(&ctx.state.input)
+                            .on_change(ctx.link().callback(Msg::Input))
+                            .into()
+                    } else if self.1 == Own {
+                        input.read_only(true).cursor(0).into()
+                    } else {
+                        input
+                            .read_only(true)
+                            .truncate_head(self.1 == Excluded)
+                            .into()
+                    }
+                }
+                Area => TextArea::new("abcdef")
+                    .scroll_wheel(false)
+                    .scrollbar(false)
+                    .read_only(true)
+                    .selection_style(highlight)
+                    .focusable(focusable)
+                    .disabled(disabled)
+                    .into(),
+                Document => DocumentView::new("abcdef")
+                    .selection_style(highlight)
+                    .focusable(focusable)
+                    .into(),
+                Hex => HexArea::new(vec![0; 6])
+                    .show_offsets(false)
+                    .focusable(focusable)
+                    .disabled(disabled)
+                    .on_cursor_change(ctx.link().callback(Msg::Hex))
+                    .into(),
+                ScrollOnly => {
+                    return MouseRegion::new()
+                        .on_click(ctx.link().callback(|_| Msg::Click))
+                        .child(
+                            HexArea::new(vec![0; 64])
+                                .focusable(false)
+                                .on_scroll(Callback::new(|_| {})),
+                        )
+                        .into();
+                }
+            };
+            let widget = widget.key("target").automation_id("target");
+            let target = match self.1 {
                 Own => widget.pointer_focus(false),
                 Inherited => Frame::new()
                     .border(false)
@@ -317,54 +358,127 @@ fn pointer_selection_is_independent_of_focus() {
                     .into(),
                 _ => widget,
             };
+            VStack::new()
+                .child(target)
+                .child(Button::new("Next").key("next"))
+                .into()
+        }
+
+        fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+            match msg {
+                Msg::Input(event) => event.apply_to(&mut ctx.state.input),
+                Msg::Hex(event) => ctx.state.hex = (event.cursor, event.anchor),
+                Msg::Click => ctx.state.clicks += 1,
+            }
+            Update::full()
+        }
+    }
+
+    fn send(backend: &mut TestBackend<Target>, kind: MouseKind, x: u16) {
+        backend
+            .send_mouse(MouseEvent {
+                kind,
+                x,
+                y: 0,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+    }
+    let left = MouseButton::Left;
+    for mode in [Normal, Own, Inherited, Excluded, Unfocusable, Disabled] {
+        let disabled = mode == Disabled;
+        for field in [Editable, ReadOnly, Area, Document, Hex] {
+            // DocumentView has no disabled state.
+            if disabled && field == Document {
+                continue;
+            }
             let clipboard = Rc::new(RefCell::new(MouseClipboardState::default()));
             let app =
                 crate::App::new().clipboard_provider(MouseClipboardProvider(clipboard.clone()));
-            let mut backend = TestBackend::new_with_app(app, Target(target), ());
+            let mut backend = TestBackend::new_with_app_and_viewport(
+                app,
+                Target(field, mode),
+                (),
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 10,
+                    h: 5,
+                },
+            );
             backend.render();
-            let case = format!("{name} {mode:?}");
-            let left = MouseButton::Left;
-            let step = if name == "HexArea" { 3 } else { 1 };
+            let case = format!("{field:?} {mode:?}");
+            if matches!(field, ReadOnly | Area) {
+                let tree = backend.runner.core.semantic_tree(backend.focused());
+                let node = tree.by_id(&AutomationId::new("target"))[0];
+                assert!(!node.actions.contains(&SemanticAction::Click), "{case}");
+            }
+            let step = if field == Hex { 3 } else { 1 };
+            let before = backend.capture_frame();
             press(&mut backend, left, step, 0);
-            assert_eq!(backend.focused_key().is_some(), mode == Default, "{case}");
-            if name == "HexArea" {
+            assert_eq!(backend.focused_key().is_some(), mode == Normal, "{case}");
+            if field == Hex {
                 assert_eq!(
-                    hex_selection.get(),
+                    backend.state().hex,
                     (usize::from(!disabled), None),
                     "{case}"
                 );
             }
-            for kind in [MouseKind::Drag(left), MouseKind::Up(left)] {
-                backend
-                    .send_mouse(MouseEvent {
-                        kind,
-                        x: 3 * step,
-                        y: 0,
-                        mods: KeyMods::NONE,
-                    })
-                    .unwrap();
-            }
-            assert_eq!(backend.focused_key().is_some(), mode == Default, "{case}");
-            if name == "HexArea" {
-                let expected = if disabled { (0, None) } else { (3, Some(1)) };
-                assert_eq!(hex_selection.get(), expected, "{case}");
+            send(&mut backend, MouseKind::Drag(left), 3 * step);
+            let end = if matches!(field, Editable | ReadOnly) {
+                // Reach the last character after an intermediate drag, including when
+                // the default read-only cursor already points to the end of the value.
+                let end = if matches!(mode, Normal | Unfocusable) {
+                    6
+                } else {
+                    9
+                };
+                send(&mut backend, MouseKind::Drag(left), end);
+                end
             } else {
+                3 * step
+            };
+            send(&mut backend, MouseKind::Up(left), end);
+            assert_eq!(backend.focused_key().is_some(), mode == Normal, "{case}");
+            if field == Hex {
+                let expected = if disabled { (0, None) } else { (3, Some(1)) };
+                assert_eq!(backend.state().hex, expected, "{case}");
+                continue;
+            }
+
+            let frame = backend.capture_frame();
+            for x in 0..=end {
                 assert_eq!(
-                    backend.capture_frame().cell(2, 0).bg == Color::Blue,
-                    !disabled,
-                    "{case}"
-                );
-                backend
-                    .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
-                    .unwrap();
-                assert_eq!(
-                    clipboard.borrow().clipboard,
-                    if disabled { "" } else { "bc" },
-                    "{case}"
+                    frame.cell(x, 0).bg == Color::Blue,
+                    !disabled && (1..end).contains(&x),
+                    "{case} col {x}"
                 );
             }
+            if matches!(field, Editable | ReadOnly) && mode == Normal {
+                backend
+                    .send_key(KeyEvent::new(KeyCode::Tab, KeyMods::NONE))
+                    .unwrap();
+                assert_eq!(backend.focused_key(), Some(&Key::from("next")));
+                assert_ne!(backend.capture_frame().cell(2, 0).bg, Color::Blue);
+            }
+            backend
+                .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
+                .unwrap();
+            let painted: String = (1..end)
+                .map(|x| before.cell(x, 0).symbol.as_str())
+                .collect();
+            assert_eq!(
+                clipboard.borrow().clipboard,
+                if disabled { "" } else { &painted },
+                "{case}"
+            );
         }
     }
+    let mut backend = TestBackend::new(Target(ScrollOnly, Unfocusable));
+    backend.render();
+    press(&mut backend, left, 13, 0);
+    send(&mut backend, MouseKind::Up(left), 13);
+    assert_eq!(backend.state().clicks, 1);
 }
 
 fn node_origin<C: Component>(backend: &TestBackend<C>, id: NodeId) -> (u16, u16) {
@@ -575,7 +689,7 @@ impl MouseDispatchCtx<MockComponent> for MockCtx {
         (false, false)
     }
 
-    fn handle_input_click(&mut self, _change: mouse::InputChange, _x: u16) -> bool {
+    fn handle_input_click(&mut self, _hit: NodeId, _x: u16, _y: u16) -> bool {
         false
     }
 

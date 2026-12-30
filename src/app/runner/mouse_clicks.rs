@@ -5,8 +5,8 @@
 
 use crate::app::input::mouse;
 use crate::app::input::mouse::{
-    CheckboxToggle, DocumentClick, DraggableTabBarAction, InputChange, ListSelect, ProgressChange,
-    SliderChange, SplitterGrab, TableSelect, TabsChange, TextAreaChange,
+    CheckboxToggle, DocumentClick, DraggableTabBarAction, ListSelect, ProgressChange, SliderChange,
+    SplitterGrab, TableSelect, TabsChange, TextAreaChange,
 };
 use crate::app::input::scrollbar;
 use crate::app::runner::ActiveDrag;
@@ -26,6 +26,11 @@ use crate::widgets::internal::{
 use crate::widgets::{TerminalPos, from_viewport};
 
 use super::AppRunner;
+
+enum InputPointer {
+    Press { y: u16 },
+    Drag { anchor: usize },
+}
 
 // Per-widget click handlers called by `dispatch_mouse`.
 impl<C: Component> AppRunner<C> {
@@ -999,36 +1004,73 @@ impl<C: Component> AppRunner<C> {
     }
 
     /// Handle left-click on an Input field.
-    pub(crate) fn handle_input_click(&mut self, change: InputChange, x: u16) -> bool {
-        let (new_cursor, new_anchor, anchor_for_drag) = mouse::process_input_click(
-            &change,
+    pub(crate) fn handle_input_click(&mut self, hit: NodeId, x: u16, y: u16) -> bool {
+        self.select_input_at(hit, x, InputPointer::Press { y })
+    }
+
+    pub(super) fn handle_input_drag(&mut self, x: u16, id: NodeId, anchor: usize) -> bool {
+        self.select_input_at(id, x, InputPointer::Drag { anchor })
+    }
+
+    fn select_input_at(&mut self, id: NodeId, x: u16, pointer: InputPointer) -> bool {
+        if !self.core.tree.is_valid(id) {
+            return false;
+        }
+        let node = self.core.tree.node(id);
+        let NodeKind::Input(input) = &node.kind else {
+            return false;
+        };
+        let geometry = input.geometry(node.rect);
+        if !input.accepts_pointer_text()
+            || geometry.content.is_empty()
+            || matches!(pointer, InputPointer::Press { y } if !geometry.field.contains(x as i16, y as i16))
+        {
+            return false;
+        }
+        let focused = self.focus.focused == Some(id);
+        let current = input.selection(self.widgets.read_only_selection.get(&id));
+        let next = crate::app::input::text::input_cursor_from_coords(
+            input,
             x,
-            &mut self.mouse.last_click,
-            self.core.ctx.env().now(),
+            current.0,
+            geometry.content,
+            focused,
         );
-
-        // Start drag tracking for selection
-        self.drag.active = ActiveDrag::Input(crate::app::input::drag::InputDrag {
-            id: change.node_id,
-            anchor: anchor_for_drag,
-        });
-
-        if let Some(cb) = &change.on_change {
-            if let NodeKind::Input(node) = &mut self.core.tree.node_mut(change.node_id).kind {
-                node.uncontrolled
-                    .record_reported(change.value.clone(), new_cursor, new_anchor);
+        let (cursor, anchor) = if let InputPointer::Drag { anchor: start } = pointer {
+            if current == (next, Some(start)) {
+                return false;
             }
+            (next, Some(start))
+        } else {
+            let (cursor, anchor, start) = mouse::process_input_click(
+                input,
+                next,
+                x,
+                &mut self.mouse.last_click,
+                self.core.ctx.env().now(),
+            );
+            self.drag.active =
+                ActiveDrag::Input(crate::app::input::drag::InputDrag { id, anchor: start });
+            (cursor, anchor)
+        };
+        let NodeKind::Input(input) = &mut self.core.tree.node_mut(id).kind else {
+            return false;
+        };
+        input.selected_without_focus = !focused && anchor.is_some();
+        if let Some(cb) = &input.on_change {
+            input
+                .uncontrolled
+                .record_reported(input.value.clone(), cursor, anchor);
             cb.emit(InputEvent {
-                value: change.value,
-                cursor: new_cursor,
-                anchor: new_anchor,
+                value: input.value.clone(),
+                cursor,
+                anchor,
             });
-        } else if change.read_only {
+        } else {
             self.widgets
                 .read_only_selection
-                .insert(change.node_id, (new_cursor, new_anchor));
+                .insert(id, (cursor, anchor));
         }
-
         self.animation.reset_blink();
         true
     }

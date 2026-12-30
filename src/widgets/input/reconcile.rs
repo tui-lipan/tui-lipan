@@ -14,6 +14,8 @@ pub(crate) fn reconcile_input(widget: &Input, prev: Option<&InputNode>) -> Input
         value: widget.value.clone(),
         cursor,
         anchor,
+        selected_without_focus: prev
+            .is_some_and(|node| node.selected_without_focus && node.value == widget.value),
         uncontrolled: crate::utils::text::UncontrolledTextState::reconciled(
             widget.value.clone(),
             cursor,

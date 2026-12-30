@@ -203,8 +203,7 @@ pub(crate) trait MouseDispatchCtx<C: Component> {
         x: u16,
         y: u16,
     ) -> (bool, bool);
-    fn handle_input_click(&mut self, change: crate::app::input::mouse::InputChange, x: u16)
-    -> bool;
+    fn handle_input_click(&mut self, hit: crate::core::node::NodeId, x: u16, y: u16) -> bool;
     fn handle_hex_area_click(
         &mut self,
         hit: crate::core::node::NodeId,
@@ -950,12 +949,8 @@ impl<C: Component> MouseDispatchCtx<C> for AppRunner<C> {
         AppRunner::<C>::handle_document_view_click(self, hit, mouse, x, y)
     }
 
-    fn handle_input_click(
-        &mut self,
-        change: crate::app::input::mouse::InputChange,
-        x: u16,
-    ) -> bool {
-        AppRunner::<C>::handle_input_click(self, change, x)
+    fn handle_input_click(&mut self, hit: crate::core::node::NodeId, x: u16, y: u16) -> bool {
+        AppRunner::<C>::handle_input_click(self, hit, x, y)
     }
 
     fn handle_hex_area_click(

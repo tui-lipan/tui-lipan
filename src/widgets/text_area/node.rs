@@ -589,6 +589,11 @@ impl WidgetNode for TextAreaNode {
         self.on_blur.as_ref()
     }
 
+    fn primary_hit_test_refinement(&self, _x: i16, _y: i16, _rect: Rect) -> Option<bool> {
+        // Read-only text supports drag selection without a click action.
+        (self.read_only && !self.disabled).then_some(true)
+    }
+
     fn has_on_click(&self) -> bool {
         !self.disabled
             && (self.on_click.is_some()
@@ -596,7 +601,6 @@ impl WidgetNode for TextAreaNode {
                 || self.has_diff_context_separator_click()
                 || self.has_diff_line_click()
                 || self.on_sentinel_click.is_some()
-                || self.read_only
                 || self.on_change.is_some()
                 || self.on_scroll.is_some()
                 || self.on_scroll_to.is_some()

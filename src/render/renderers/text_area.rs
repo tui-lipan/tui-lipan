@@ -20,7 +20,6 @@ use crate::style::resolve::{
 };
 use crate::style::{BorderStyle, Padding, Rect, ScrollbarVariant, Style, ThemeRole, resolve_slot};
 use crate::utils::scrollbar::ScrollbarMetricsCache;
-use crate::utils::text::viewport;
 use crate::utils::text::{
     self as util, SentinelInfo, char_visual_width, expand_tabs, str_visual_width,
     str_visual_width_with_tabs, visual_col_with_virtual,
@@ -3062,45 +3061,6 @@ pub(crate) fn input_cursor_position(
         return None;
     }
 
-    let line_orig = value.lines().next().unwrap_or("");
-    let (line, cursor, anchor) = if let Some(m) = mask {
-        let mut masked = String::with_capacity(line_orig.len());
-        let mut new_cursor = 0;
-        let mut new_anchor = anchor.map(|_| 0);
-
-        for (i, _ch) in line_orig.char_indices() {
-            if i < cursor {
-                new_cursor += m.len_utf8();
-            }
-            if let Some(a) = anchor
-                && i < a
-            {
-                new_anchor = Some(new_anchor.unwrap() + m.len_utf8());
-            }
-            masked.push(m);
-        }
-        if cursor >= line_orig.len() {
-            new_cursor = masked.len();
-        }
-        if let Some(a) = anchor
-            && a >= line_orig.len()
-        {
-            new_anchor = Some(masked.len());
-        }
-        (std::borrow::Cow::Owned(masked), new_cursor, new_anchor)
-    } else {
-        (std::borrow::Cow::Borrowed(line_orig), cursor, anchor)
-    };
-
-    let cursor = util::clamp_cursor(&line, cursor.min(line.len()));
-    let selection = anchor.map(|a| {
-        let a = util::clamp_cursor(&line, a.min(line.len()));
-        (a.min(cursor), a.max(cursor))
-    });
-    if selection.map(|(s, e)| s != e).unwrap_or(false) {
-        return None;
-    }
-
     let prefix_w = prefix
         .map(unicode_width::UnicodeWidthStr::width)
         .unwrap_or(0) as u16;
@@ -3112,29 +3072,12 @@ pub(crate) fn input_cursor_position(
         return None;
     }
 
-    let cursor_x = if line.is_empty() {
-        0
-    } else if truncate_head && content_w > 2 {
-        let (start, end, _) = viewport(&line, cursor, content_w);
-        let left_hidden = start > 0;
-        let right_hidden = end < line.len();
-        let ellipsis_count = (left_hidden as u16) + (right_hidden as u16);
-
-        if content_w <= ellipsis_count {
-            0
-        } else {
-            let text_w = content_w.saturating_sub(ellipsis_count);
-            let (_s2, _e2, c2) = viewport(&line, cursor, text_w);
-            if left_hidden {
-                c2.saturating_add(1)
-            } else {
-                c2
-            }
-        }
-    } else {
-        viewport(&line, cursor, content_w).2
-    };
-
+    let view =
+        util::InputViewport::new(value, cursor, anchor, content_w, true, truncate_head, mask);
+    if view.selection.is_some() {
+        return None;
+    }
+    let cursor_x = view.cursor_x;
     let cx = inner
         .x
         .saturating_add(prefix_w as i16)

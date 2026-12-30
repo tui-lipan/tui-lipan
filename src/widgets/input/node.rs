@@ -20,6 +20,8 @@ pub struct InputNode {
     pub value: Arc<str>,
     pub cursor: usize,
     pub anchor: Option<usize>,
+    /// Pointer selection made while another widget (or none) owned keyboard focus.
+    pub(crate) selected_without_focus: bool,
     pub(crate) uncontrolled: crate::utils::text::UncontrolledTextState,
     pub placeholder: Option<Arc<str>>,
     pub prefix: Option<Arc<str>>,
@@ -75,6 +77,20 @@ impl InputNode {
             self.padding,
             self.reserve_error_row || self.error.is_some(),
         )
+    }
+
+    /// A read-only field without a change callback keeps its live selection in the runner.
+    pub(crate) fn selection(
+        &self,
+        stored: Option<&(usize, Option<usize>)>,
+    ) -> (usize, Option<usize>) {
+        if self.read_only
+            && self.on_change.is_none()
+            && let Some(&selection) = stored
+        {
+            return selection;
+        }
+        (self.cursor, self.anchor)
     }
 
     /// Whether a mouse press can place a caret or start a selection in this input.
@@ -158,10 +174,14 @@ impl WidgetNode for InputNode {
     fn on_blur_callback(&self) -> Option<&Callback<()>> {
         self.on_blur.as_ref()
     }
+    fn primary_hit_test_refinement(&self, _x: i16, _y: i16, _rect: Rect) -> Option<bool> {
+        // Read-only text supports drag selection without a click action.
+        (self.read_only && !self.disabled).then_some(true)
+    }
+
     fn has_on_click(&self) -> bool {
         !self.disabled
             && (self.on_click.is_some()
-                || self.read_only
                 || self.on_change.is_some()
                 || self.on_submit.is_some()
                 || self.on_key.is_some())
