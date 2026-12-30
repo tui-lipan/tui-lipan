@@ -71,6 +71,63 @@ fn profile() -> HostProfile {
 }
 
 #[test]
+fn badges_and_private_use_icons_keep_their_cells_beside_shaped_text() {
+    struct Labels;
+    impl Component for Labels {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            VStack::new()
+                .child(
+                    Frame::new().border(false).height(Length::Px(1)).child(
+                        Badge::new(" rozi ")
+                            .style(Style::new().bg(Color::Blue))
+                            .height(Length::Px(1)),
+                    ),
+                )
+                .child(Text::new("\u{e0b0} main"))
+                .child(Text::new("\u{f06e4} demo"))
+                .child(Text::new("\u{100000} test"))
+                .child(Button::filled("\u{f06e4} Open").padding(0))
+                .child(Text::new("Plain label"))
+                .into()
+        }
+    }
+    let mut options = profile();
+    options.native_rendering = true;
+    let mut app = HostedApp::new(App::new(), Labels, (), options, ()).unwrap();
+    let frame = app.frame().unwrap().unwrap();
+    let surface = &frame.surfaces[0];
+    for (row, label) in [
+        "rozi",
+        "\u{e0b0} main",
+        "\u{f06e4} demo",
+        "\u{100000} test",
+        "\u{f06e4} Open",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let cells: String = surface.cells.row(row as u16).map(|c| c.symbol()).collect();
+        assert_eq!(cells.trim(), *label);
+    }
+    let shaped: Vec<_> = surface
+        .primitives
+        .iter()
+        .filter_map(|op| match op {
+            NativePrimitive::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shaped, ["Plain label"]);
+}
+
+#[test]
 fn fractional_slider_motion_survives_a_busy_host_without_changing_cells() {
     fn slider_cells(frame: &crate::host::PresentationFrame<'_>) -> String {
         frame.surfaces[0].cells.row(1).map(|c| c.symbol()).collect()

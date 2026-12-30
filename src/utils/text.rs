@@ -9,6 +9,14 @@ use crate::style::{Span, Style};
 use std::ops::Range;
 use std::sync::Arc;
 
+/// Private-use code points: where icon fonts such as Nerd Font keep their symbols.
+pub(crate) const fn is_private_use(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}'
+    )
+}
+
 /// Custom sentinel range: base codepoint, end exclusive, display widths, labels.
 type CustomSentinelTuple = (u32, u32, Vec<usize>, Vec<Arc<str>>);
 

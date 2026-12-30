@@ -22,6 +22,7 @@ pub struct LabelPresentation {
     pub(crate) overflow: Overflow,
     pub(crate) marquee: Marquee,
     pub(crate) effect: Option<Arc<VisualEffect>>,
+    pub(crate) preserve_cells: bool,
     transition: Duration,
 }
 
@@ -31,6 +32,7 @@ impl Default for LabelPresentation {
             overflow: Overflow::Auto,
             marquee: Marquee::disabled(),
             effect: None,
+            preserve_cells: false,
             transition: Duration::ZERO,
         }
     }

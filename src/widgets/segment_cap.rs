@@ -5,6 +5,7 @@ use unicode_width::UnicodeWidthChar;
 use crate::app::ContrastPolicy;
 use crate::core::element::Element;
 use crate::style::{Color, Length, Style};
+use crate::utils::text::is_private_use;
 use crate::widgets::{HStack, Text};
 
 /// Visual treatment used for the two ends of a segmented element.
@@ -105,13 +106,6 @@ pub enum CapSides {
     Right,
     /// Draw neither cap.
     None,
-}
-
-const fn is_private_use(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}'
-    )
 }
 
 /// Whether both cap glyphs occupy exactly the one cell of padding they replace.

@@ -34,7 +34,8 @@ clip and opacity. Interpret the operations together with the original cells.
   For `Label`, lift the glyphs from the source `rect` once, apply `offset_x`,
   then clip to the label gap. A noninteractive title can move one cell away
   from a corner. Interactive labels and toast actions keep their hit regions.
-  Map shaped text hits back to the original cells.
+  Map shaped text hits back to the original cells. Badge labels and lines
+  containing private-use icons keep their grid spacing on native hosts.
 - Let labels and `Accent` marks extend past the contour within their
   own clip and the enclosing surface clip. An integrated thumb straddles the
   stroke. An overlay title or footer can use the panel background as a glyph

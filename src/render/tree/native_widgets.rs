@@ -207,7 +207,7 @@ impl<'a, 'b> Control<'a, 'b> {
         let flags = cell.modifiers();
         if text.is_empty()
             || text.len() > 16384
-            || text.chars().any(char::is_control)
+            || text.chars().any(crate::utils::text::is_private_use)
             || flags.hidden
             || rect.width <= 0.0
         {
