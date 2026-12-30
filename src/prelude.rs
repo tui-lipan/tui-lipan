@@ -24,6 +24,7 @@ pub use crate::core::component::{
     Breakpoint, Command, Component, Context, KeyUpdate, TaskPolicy, Update,
 };
 pub use crate::core::element::{Element, IntoElement, Key};
+pub use crate::core::focus_group::FocusGroup;
 pub use crate::core::memo::Memo;
 pub use crate::core::node::NodeId;
 

@@ -604,6 +604,17 @@ pub(crate) fn dispatch_key(
     // Classify the node before taking a &mut borrow so the immutable
     // reference is dropped before we call into the handler.
     let tag = handlers::classify_interactive(&tree.node(id).kind);
+    // Scrolling a field out of view must not interrupt typing. Other hidden
+    // controls decline the key so a group, component or binding can take it.
+    let keeps_keys = match tag {
+        handlers::InteractiveTag::Input | handlers::InteractiveTag::TextArea => true,
+        #[cfg(feature = "terminal")]
+        handlers::InteractiveTag::Terminal => true,
+        _ => false,
+    };
+    if !keeps_keys && crate::app::input::focus_group::offscreen(tree, id) {
+        return false;
+    }
     let rect = tree.node(id).rect;
 
     let handled = match tag {
@@ -666,7 +677,11 @@ pub(crate) fn dispatch_key(
         return true;
     }
 
-    // Bubble unhandled keys to ancestor ScrollView nodes.
+    // Bubble unhandled keys to ancestor ScrollView nodes unless an ancestor FocusGroup
+    // claims this key (arrows along its axis, Home/End, or search text).
+    if crate::app::input::focus_group::ancestor_group_claims_key_over_scroll_view(tree, id, key) {
+        return false;
+    }
     let mut cur = tree.node(id).parent;
     while let Some(pid) = cur {
         if !tree.is_valid(pid) {
@@ -841,6 +856,21 @@ pub(crate) fn dispatch_text(
         }
         #[cfg(feature = "terminal")]
         handlers::InteractiveTag::Terminal => handlers::terminal::handle_text(tree, id, text),
+        _ => false,
+    }
+}
+
+/// Append typing or a paste to a group's search field.
+pub(crate) fn dispatch_append(
+    tree: &mut NodeTree,
+    id: NodeId,
+    text: &str,
+    is_paste: bool,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    match &tree.node(id).kind {
+        NodeKind::Input(_) => handlers::input_widget::handle_append(tree, id, text, is_paste, ctx),
+        NodeKind::TextArea(ta) => (ta.dispatch.handle_append)(tree, id, text, is_paste, ctx),
         _ => false,
     }
 }

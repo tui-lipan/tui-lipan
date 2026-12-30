@@ -164,6 +164,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Move the focus as Tab does, whatever the focus policy.
     pub(crate) fn step_focus(&mut self, direction: FocusDirection) {
+        let before = self.focus.focused;
         let handled = match direction {
             FocusDirection::Next => self.focus_overlay_next(),
             FocusDirection::Prev => self.focus_overlay_prev(),
@@ -180,6 +181,9 @@ impl<C: Component> AppRunner<C> {
                 &mut self.focus.focused_tag,
             );
             focus_service::release_closing_saves(&self.core.tree, &mut self.focus.focus_stack);
+        }
+        if self.focus.focused != before {
+            self.settle_group_focus(before);
         }
         self.notify_focus_change();
     }

@@ -7,6 +7,7 @@ use crate::app::focus_service::{self, FocusRefs, FocusStackEntry, OverlayKey};
 use crate::app::input::command_registry::{CommandRegistry, CommandShortcutResult};
 use crate::app::input::focus;
 use crate::app::input::focus::FocusDirection;
+use crate::app::input::focus_group::{self, GroupKeyOutcome};
 use crate::app::input::handlers::{KeyCtx, key_capture};
 use crate::app::input::key_dispatch::{
     CommandDispatchState, DispatchOps, DispatchOutcome, FocusKind, FrameworkDispatch,
@@ -27,7 +28,7 @@ use crate::core::element::Key;
 use crate::core::event::{KeyCode, KeyEvent, KeyEventKind};
 use crate::core::node::{NodeId, OverlayRoot};
 use crate::layout::tag::Tag;
-use crate::runtime::BubbleKeyResult;
+use crate::runtime::{BubbleKeyResult, BubbleStep};
 
 use super::AppRunner;
 
@@ -79,6 +80,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Dispatch a key press, or the host's auto-repeat of a held key.
     pub(crate) fn dispatch_layered_key_event(&mut self, key: KeyEvent) -> LayeredKeyEventResult {
+        let before = self.focus.focused;
         self.sync_runtime_keymap_config();
         self.framework_effects.clear();
 
@@ -316,6 +318,7 @@ impl<C: Component> AppRunner<C> {
             framework_effects,
             command_registry,
             key_ctx: &mut key_ctx,
+            forwarded_search: false,
             #[cfg(feature = "terminal")]
             clipboard,
             #[cfg(feature = "terminal")]
@@ -329,7 +332,13 @@ impl<C: Component> AppRunner<C> {
                 .chord_mismatch_policy(key_dispatch_config.chord_mismatch_policy),
             &mut ops,
         );
-        let dispatch = ops.finish(outcome);
+        let moved =
+            !ops.forwarded_search && (before != *ops.focused || ops.core.tree.focus_seek.is_some());
+        let mut dispatch = ops.finish(outcome);
+        let dirty_override = key_ctx.dirty_override;
+        if moved && self.core.tree.has_focus_groups() && self.settle_group_focus(before) {
+            dispatch.layout_dirty = true;
+        }
         let handler = match outcome {
             DispatchOutcome::Unhandled => KeyHandler::Nobody,
             DispatchOutcome::Widget
@@ -337,7 +346,7 @@ impl<C: Component> AppRunner<C> {
             | DispatchOutcome::TerminalPreflight => KeyHandler::FocusedWidget,
             DispatchOutcome::Bubble => bubble
                 .handled_by
-                .map_or(KeyHandler::Nobody, KeyHandler::Component),
+                .map_or(KeyHandler::Framework, KeyHandler::Component),
             DispatchOutcome::Command => KeyHandler::Command(command),
             DispatchOutcome::CommandPending => KeyHandler::Chord,
             DispatchOutcome::Framework | DispatchOutcome::FrameworkQuit => KeyHandler::Framework,
@@ -357,7 +366,7 @@ impl<C: Component> AppRunner<C> {
             consumed: dispatch.handled,
             bubble,
             quit: dispatch.quit,
-            dirty_override: key_ctx.dirty_override,
+            dirty_override,
             mark_layout: dispatch.layout_dirty,
             mark_full: dispatch.dirty && !dispatch.layout_dirty,
             terminal_shift_navigation,
@@ -425,6 +434,7 @@ struct RunnerDispatchOps<'a, 'b, C: Component> {
     framework_effects: &'a mut Vec<FrameworkSideEffect>,
     command_registry: CommandRegistry,
     key_ctx: &'a mut KeyCtx<'b>,
+    forwarded_search: bool,
     #[cfg(feature = "terminal")]
     clipboard: &'a crate::clipboard::ClipboardService,
     #[cfg(feature = "terminal")]
@@ -530,14 +540,93 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
         keyboard::dispatch_key(&mut self.core.tree, *self.focused, key, self.key_ctx)
     }
 
+    fn set_focus_target(&mut self, target: NodeId) {
+        *self.focused = Some(target);
+        *self.focused_key = self.core.tree.node(target).key.clone();
+        *self.focused_tag = Some(crate::layout::tag::tag_of_node(self.core.tree.node(target)));
+        focus_service::release_closing_saves(&self.core.tree, self.focus_stack);
+    }
+
     fn bubble_key(&mut self, key: KeyEvent) -> bool {
-        let result = self
-            .core
-            .bubble_key(*self.focused, self.focused_key.as_ref(), key);
-        self.bubble.updates.extend(result.updates);
-        self.bubble.handled = result.handled;
-        self.bubble.handled_by = result.handled_by;
-        result.handled
+        let Some(dispatch) = self.core.tree.focus_group_dispatch() else {
+            let result = self
+                .core
+                .bubble_key(*self.focused, self.focused_key.as_ref(), key);
+            self.bubble.updates.extend(result.updates);
+            self.bubble.handled = result.handled;
+            self.bubble.handled_by = result.handled_by;
+            return result.handled;
+        };
+
+        let Some(focused_id) = (*self.focused)
+            .filter(|&id| self.core.tree.is_valid(id) && !self.core.tree.node(id).inert)
+        else {
+            let result = self
+                .core
+                .bubble_key(*self.focused, self.focused_key.as_ref(), key);
+            self.bubble.updates.extend(result.updates);
+            self.bubble.handled = result.handled;
+            self.bubble.handled_by = result.handled_by;
+            return result.handled;
+        };
+
+        self.core
+            .focus
+            .update_from_tree(&self.core.tree, *self.focused, self.focused_key.as_ref());
+        let steps = self.core.collect_bubble_steps(focused_id);
+        let overlays = self.core.overlay_manager.borrow().generation();
+        let mut seen_home_end_group = false;
+        let mut seen_search_group = false;
+        let mut handled_by_component = false;
+        let mut handled_by_group = false;
+
+        for step in steps {
+            match step {
+                BubbleStep::Component(scope) => {
+                    if self.core.dispatch_scope_key(scope, key, self.bubble) {
+                        handled_by_component = true;
+                        break;
+                    }
+                }
+                BubbleStep::FocusGroup(group_id) => {
+                    match (dispatch.handle_key)(
+                        &mut self.core.tree,
+                        group_id,
+                        focused_id,
+                        key,
+                        self.key_ctx,
+                        &mut seen_home_end_group,
+                        &mut seen_search_group,
+                    ) {
+                        GroupKeyOutcome::Declined => {}
+                        GroupKeyOutcome::Pending => {
+                            handled_by_group = true;
+                            break;
+                        }
+                        GroupKeyOutcome::Moved { target, item } => {
+                            self.set_focus_target(target);
+                            focus_group::report_move(&self.core.tree, group_id, item);
+                            handled_by_group = true;
+                            break;
+                        }
+                        GroupKeyOutcome::ForwardedSearch { target } => {
+                            self.set_focus_target(target);
+                            self.forwarded_search = true;
+                            handled_by_group = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if self.core.overlay_manager.borrow().generation() != overlays {
+            self.bubble
+                .updates
+                .push((ScopeId(1), crate::UpdateLevel::Full));
+        }
+
+        handled_by_component || handled_by_group
     }
 
     fn finish(self, outcome: DispatchOutcome) -> RuntimeKeyDispatchOutcome {
@@ -546,6 +635,10 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
         // runner applies its scoped updates alongside any later dispatch effects.
         if self.bubble.handled {
             result.dirty = false;
+        }
+        if self.forwarded_search {
+            result.dirty = true;
+            result.layout_dirty = true;
         }
 
         if let Some(level) = self.key_ctx.dirty_override {

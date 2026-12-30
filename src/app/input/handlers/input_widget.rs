@@ -170,6 +170,9 @@ pub(crate) fn handle_key(
             let next_cursor = input.cursor();
             let next_anchor = input.anchor();
             if let NodeKind::Input(node) = &mut tree.node_mut(id).kind {
+                node.value = next_value.clone();
+                node.cursor = next_cursor;
+                node.anchor = next_anchor;
                 node.uncontrolled
                     .record_reported(next_value.clone(), next_cursor, next_anchor);
             }
@@ -198,7 +201,7 @@ pub(crate) fn handle_paste(
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
     let limit = ctx.clipboard_config.paste_max_bytes;
-    insert(tree, id, ctx, |context| {
+    insert(tree, id, ctx, false, false, |context| {
         router::dispatch_text_paste(text, context, limit)
     })
 }
@@ -211,7 +214,7 @@ pub(crate) fn handle_late_command(
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
     let (clipboard, config) = (ctx.clipboard, ctx.clipboard_config);
-    insert(tree, id, ctx, |context| {
+    insert(tree, id, ctx, false, false, |context| {
         router::perform_command(command, context, clipboard, config, None).mutated
     })
 }
@@ -223,13 +226,35 @@ pub(crate) fn handle_text(
     text: &str,
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
-    insert(tree, id, ctx, |context| context.insert_text(text))
+    insert(tree, id, ctx, false, true, |context| {
+        context.insert_text(text)
+    })
+}
+
+/// Append a focus group's search input, preserving paste limits and hooks.
+pub(crate) fn handle_append(
+    tree: &mut NodeTree,
+    id: NodeId,
+    text: &str,
+    is_paste: bool,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    let limit = ctx.clipboard_config.paste_max_bytes;
+    insert(tree, id, ctx, true, true, |context| {
+        if is_paste {
+            router::dispatch_text_paste(text, context, limit)
+        } else {
+            context.insert_text(text)
+        }
+    })
 }
 
 fn insert(
     tree: &mut NodeTree,
     id: NodeId,
     ctx: &mut KeyCtx<'_>,
+    move_to_end: bool,
+    sync_node: bool,
     insert: impl FnOnce(&mut InputClipboardContext<'_>) -> bool,
 ) -> bool {
     let node = tree.node(id);
@@ -263,6 +288,9 @@ fn insert(
     });
     input.sync_history_scope(history_scope.as_ref());
     input.sync_from(value.as_ref(), cursor, anchor);
+    if move_to_end {
+        input.move_end();
+    }
 
     let handled = {
         let mut context = InputClipboardContext::new(
@@ -281,6 +309,11 @@ fn insert(
         let reported_cursor = input.cursor();
         let reported_anchor = input.anchor();
         if let NodeKind::Input(node) = &mut tree.node_mut(id).kind {
+            if sync_node {
+                node.value = reported_value.clone();
+                node.cursor = reported_cursor;
+                node.anchor = reported_anchor;
+            }
             node.uncontrolled
                 .record_reported(reported_value, reported_cursor, reported_anchor);
         }

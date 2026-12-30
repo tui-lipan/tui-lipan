@@ -205,6 +205,7 @@ const ELEMENT_CONSTRAINTS: &[&str] = &[
     "min_height",
     "max_height",
     "automation_id",
+    "focus_group",
 ];
 
 fn is_element_constraint(name: &str) -> bool {

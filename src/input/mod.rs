@@ -308,6 +308,16 @@ impl KeyBindings {
     }
 }
 
+/// Bind one key using the same normalization as [`KeyBinding::from_key_event`].
+impl From<KeyCode> for KeyBindings {
+    fn from(code: KeyCode) -> Self {
+        Self::from_bindings([KeyBinding::from_key_event(KeyEvent::new(
+            code,
+            KeyMods::NONE,
+        ))])
+    }
+}
+
 impl FromStr for KeyBindings {
     type Err = KeyBindingParseError;
 

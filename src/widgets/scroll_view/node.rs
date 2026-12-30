@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::callback::Callback;
 use crate::core::element::{Element, Key};
 use crate::core::node::{
-    ScrollbarAxis, ScrollbarZone, ScrollbarZonesParams, WidgetNode, compute_scrollbar_zones,
+    NodeId, ScrollbarAxis, ScrollbarZone, ScrollbarZonesParams, WidgetNode, compute_scrollbar_zones,
 };
 use crate::layout::axis::{Axis, requested_cross_axis};
 use crate::layout::measure::min_size_constrained;
@@ -50,9 +50,18 @@ pub struct RememberedScrollAnchor {
     pub pinned_bottom: bool,
 }
 
+/// Map mounted slots to logical rows. Keep at most one row outside the
+/// window while it owns keyboard focus.
+#[derive(Clone)]
+pub(super) struct FocusRows {
+    pub indices: Vec<usize>,
+    pub parked: Option<(usize, NodeId)>,
+}
+
 /// State for a scroll view node.
 #[derive(Clone)]
 pub struct ScrollViewNode {
+    pub(super) focus_rows: Option<Box<FocusRows>>,
     // Logical indices for the built window and selected rows beyond it.
     pub(super) lazy_rows: Vec<(usize, Key)>,
     pub(super) lazy_source: Option<std::rc::Weak<super::lazy::Source>>,

@@ -1440,6 +1440,8 @@ It also reports the caret and selection of
 [read-only text](widgets/input.md#read-only-text), which needs no `on_change`.
 ## Focus Events
 
+See [focus groups](focus.md#focus-groups) for `FocusGroup::on_move(Callback<Key>)` after keyboard navigation.
+
 Most widgets with focus-event props expose `on_focus(Callback<()>)` and
 `on_blur(Callback<()>)`. Exceptions with useful payloads: `DatePicker` uses
 `Callback<DateEvent>`, and `Radio` uses `Callback<usize>` (active option index).

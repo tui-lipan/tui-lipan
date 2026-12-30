@@ -45,13 +45,17 @@ impl Source {
         )
     }
 
+    pub(super) fn matches(&self, index: usize, key: &Key) -> bool {
+        index < self.count && (self.key)(index) == *key
+    }
+
     pub(super) fn find(&self, key: &Key, hint: usize) -> Option<usize> {
-        if hint < self.count && (self.key)(hint) == *key {
+        if self.matches(hint, key) {
             return Some(hint);
         }
         if let Some(index_of) = &self.index_of {
             let index = index_of(key)?;
-            return (index < self.count && (self.key)(index) == *key).then_some(index);
+            return self.matches(index, key).then_some(index);
         }
         (0..self.count).find(|&i| (self.key)(i) == *key)
     }
@@ -249,6 +253,16 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    pub(super) fn seek_row(&self, index: usize) {
+        self.position.borrow_mut().next = Some(Seek {
+            index,
+            delta: 0,
+            tail: false,
+            above: false,
+            below: false,
+        });
+    }
+
     /// On reparenting, the remembered row can be far from the estimated
     /// offset. Rebuild around its identity before applying the normal anchor.
     pub(super) fn restore(&self, anchor: &super::RememberedScrollAnchor) -> bool {
@@ -317,6 +331,7 @@ impl Window {
         offset: usize,
         height: usize,
         max: usize,
+        group: bool,
     ) -> bool {
         if height == 0 || self.range.is_empty() {
             return true;
@@ -336,12 +351,17 @@ impl Window {
         let bottom = offset.saturating_add(height);
         let above = self.range.start > 0 && offset < start;
         let below = self.range.end < self.count && bottom > end;
-        if !above && !below {
+        // A group also navigates the viewport immediately before and after
+        // this one. Recenter on the same visible anchor, without scrolling.
+        let refill = group
+            && ((self.range.start > 0 && offset.saturating_sub(height) < start)
+                || (self.range.end < self.count && bottom.saturating_add(height) > end));
+        if !above && !below && !refill {
             return true;
         }
         let (index, delta) = if offset == 0 {
             (0, 0)
-        } else if pos.tail {
+        } else if pos.tail && (above || below || first.is_none()) {
             (self.count - 1, 0)
         } else if above && start - offset <= height {
             (self.range.start, -((start - offset) as isize))

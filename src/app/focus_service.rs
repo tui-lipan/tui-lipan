@@ -367,6 +367,9 @@ pub(crate) fn focus_target_for_keyed_node(tree: &NodeTree, id: NodeId) -> Option
     if tree.node(id).is_focusable() {
         return Some(id);
     }
+    if tree.node(id).has_focus_group {
+        return tree.group_entry(id, None);
+    }
     if focus::in_excluded_scope(tree, id) {
         focus::find_first_focusable_descendant_unscoped(tree, id)
     } else {

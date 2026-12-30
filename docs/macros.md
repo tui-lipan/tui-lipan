@@ -201,6 +201,7 @@ rsx! {
 | `min_height` | Minimum row height |
 | `max_height` | Maximum row height |
 | `automation_id` | Tree-wide automation identity |
+| `focus_group` | Arrow-key, Home/End, and type-to-search focus group |
 
 ### Constructor Keys
 

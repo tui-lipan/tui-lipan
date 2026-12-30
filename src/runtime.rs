@@ -100,6 +100,13 @@ fn root_active_theme_for_extra_root(default_theme: &Theme, root: &Element) -> Th
     }
 }
 
+/// A single target along the bottom-up bubbling chain from a focused widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BubbleStep {
+    Component(ScopeId),
+    FocusGroup(NodeId),
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct BubbleKeyResult {
     pub(crate) handled: bool,
@@ -911,6 +918,115 @@ where
 
     fn run_root_update(&self, update: Update) -> UpdateLevel {
         update.run(&self.command_tx, self.ctx.env())
+    }
+
+    /// Collect components and focus groups from `focused` upward in tree order.
+    pub(crate) fn collect_bubble_steps(
+        &self,
+        focused: NodeId,
+    ) -> smallvec::SmallVec<[BubbleStep; 8]> {
+        let mut steps = smallvec::SmallVec::new();
+        let mut seen_scopes: smallvec::SmallVec<[ScopeId; 8]> = smallvec::SmallVec::new();
+        let mut blocked_groups = false;
+
+        if self.tree.is_valid(focused) {
+            let mut cur = self.tree.node(focused).parent;
+            while let Some(nid) = cur {
+                if !self.tree.is_valid(nid) {
+                    break;
+                }
+                let node = self.tree.node(nid);
+                if let crate::core::node::NodeKind::Group(group) = &node.kind
+                    && !seen_scopes.contains(&group.scope)
+                {
+                    seen_scopes.push(group.scope);
+                    steps.push(BubbleStep::Component(group.scope));
+                }
+                if node.inert
+                    || node.portal_suppressed
+                    || node.focus_scope() == crate::widgets::FocusScope::Exclude
+                {
+                    blocked_groups = true;
+                }
+                if !blocked_groups && node.has_focus_group {
+                    steps.push(BubbleStep::FocusGroup(nid));
+                }
+                if node.focus_scope() == crate::widgets::FocusScope::Contain {
+                    blocked_groups = true;
+                }
+                cur = node.parent;
+            }
+        }
+
+        if let Some(mut cur_scope) = seen_scopes.last().copied() {
+            while cur_scope != ScopeId(1) {
+                let next = self
+                    .components
+                    .parent_scope(cur_scope)
+                    .unwrap_or(ScopeId(1));
+                if next == cur_scope {
+                    break;
+                }
+                if !seen_scopes.contains(&next) {
+                    seen_scopes.push(next);
+                    steps.push(BubbleStep::Component(next));
+                }
+                cur_scope = next;
+            }
+        }
+        if !seen_scopes.contains(&ScopeId(1)) {
+            steps.push(BubbleStep::Component(ScopeId(1)));
+        }
+        steps
+    }
+
+    pub(crate) fn dispatch_scope_key(
+        &mut self,
+        scope: ScopeId,
+        key: KeyEvent,
+        result: &mut BubbleKeyResult,
+    ) -> bool {
+        let KeyUpdate { handled, update } = if scope == ScopeId(1) {
+            self.restore_app_theme();
+            self.component.on_key(key, &mut self.ctx)
+        } else {
+            self.components.on_key_by_scope(scope, key)
+        };
+        if self.sync_theme_request(true) {
+            result.updates.push((ScopeId(1), UpdateLevel::Full));
+        }
+        let level = update.run(&self.command_tx, self.ctx.env());
+        if level != UpdateLevel::None {
+            result.updates.push((scope, level));
+        }
+        result.handled = handled;
+        result.handled_by = handled.then_some(scope);
+        handled
+    }
+
+    pub(crate) fn dispatch_scope_paste(
+        &mut self,
+        scope: ScopeId,
+        text: &str,
+        origin: crate::PasteOrigin,
+        result: &mut BubbleKeyResult,
+    ) -> bool {
+        let KeyUpdate { handled, update } = if scope == ScopeId(1) {
+            self.restore_app_theme();
+            self.component.on_paste(text, origin, &mut self.ctx)
+        } else {
+            self.components.on_paste_by_scope(scope, text, origin)
+        };
+        if self.sync_theme_request(true) {
+            result.updates.push((ScopeId(1), UpdateLevel::Full));
+        }
+        let level = update.run(&self.command_tx, self.ctx.env());
+        if level != UpdateLevel::None {
+            result.updates.push((scope, level));
+        }
+        result.handled = handled;
+        result.handled_by = handled.then_some(scope);
+        handled
     }
 
     /// Bubble a key event up through component scopes, starting from the scope

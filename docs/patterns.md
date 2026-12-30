@@ -365,48 +365,37 @@ still resolve immediately, and `ctx.blur()` explicitly cancels both retained des
 
 #### Arrow Navigation Across a Group of Widgets
 
-Framework traversal is linear: Tab and Shift-Tab walk one ring. Arrow keys belong to the focused
-widget — `Tabs` moves its active tab, `List` moves its selection — and only reach the component
-when the focused widget ignores them, which is exactly the case for a row of `Button`s. That
-bubbling `on_key` is where grid-style navigation lives:
+Attach `.focus_group(...)` to any container instead of tracking focused keys and arrow navigation
+in `on_key`:
 
 ```rust
-const ROWS: [&[&str]; 2] = [&["cut", "copy", "paste"], &["undo", "redo"]];
-
-fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
-    let Some((row, col)) = ROWS.iter().enumerate().find_map(|(row, keys)| {
-        keys.iter()
-            .position(|key| ctx.has_focus_within_key(*key))
-            .map(|col| (row, col))
-    }) else {
-        return KeyUpdate::unhandled(Update::none());
-    };
-
-    // Rows differ in length, so a vertical move clamps onto the shorter row.
-    let in_row = |row: usize, col: usize| ROWS[row][col.min(ROWS[row].len() - 1)];
-    let target = match key.code {
-        KeyCode::Left => col.checked_sub(1).map(|col| in_row(row, col)),
-        KeyCode::Right => (col + 1 < ROWS[row].len()).then(|| in_row(row, col + 1)),
-        KeyCode::Up => row.checked_sub(1).map(|row| in_row(row, col)),
-        KeyCode::Down => (row + 1 < ROWS.len()).then(|| in_row(row + 1, col)),
-        _ => None,
-    };
-
-    match target {
-        Some(target) => {
-            ctx.request_focus(target);
-            KeyUpdate::handled(Update::render())
-        }
-        // Unhandled at the edges, so the key still reaches app and framework bindings.
-        None => KeyUpdate::unhandled(Update::none()),
-    }
-}
+let actions = VStack::new()
+    .gap(1)
+    .child(
+        HStack::new()
+            .gap(1)
+            .child(Button::new("Cut").key("cut"))
+            .child(Button::new("Copy").key("copy"))
+            .child(Button::new("Paste").key("paste"))
+            .focus_group(FocusGroup::horizontal()),
+    )
+    .child(
+        HStack::new()
+            .gap(1)
+            .child(Button::new("Undo").key("undo"))
+            .child(Button::new("Redo").key("redo"))
+            .focus_group(FocusGroup::horizontal()),
+    )
+    .focus_group(FocusGroup::vertical());
 ```
 
-`examples/widgets.rs` runs this over two button rows. Composite widgets that own a group — `Radio`,
-`DatePicker` — already implement the same idea internally as one tab stop plus arrows; follow that
-shape when a group is really one control, and keep the group's members out of the Tab ring with
-`.tab_stop(false)`.
+`FocusGroup` handles unmodified arrows along its axis plus `Home` and `End`, skips disabled items,
+reveals newly focused items inside surrounding `ScrollView`s, and collapses the outermost group
+into a single Tab stop. Use `.single_tab_stop(false)` on dialog button rows whose buttons should
+stay in the Tab ring, `.wrap(true)` to wrap at the ends, `.current_key(key)` to land on the active
+item when entering a rail or segmented control, and `.search_key("query")` to forward unhandled
+typing and paste to a search input. `examples/widgets.rs` uses nested `FocusGroup`s for its two
+button rows. See [Focus Groups](focus.md#focus-groups).
 
 ---
 

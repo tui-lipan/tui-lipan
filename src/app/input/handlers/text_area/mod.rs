@@ -689,8 +689,27 @@ pub(crate) fn handle_paste(
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
     let limit = ctx.clipboard_config.paste_max_bytes;
-    insert(tree, id, ctx, |context| {
+    insert(tree, id, ctx, false, |context| {
         router::dispatch_text_paste(text, context, limit)
+    })
+}
+
+/// Append a focus group's search input, preserving paste limits and hooks.
+pub(crate) fn handle_append(
+    tree: &mut NodeTree,
+    id: NodeId,
+    text: &str,
+    is_paste: bool,
+    ctx: &mut KeyCtx<'_>,
+) -> bool {
+    use crate::ui::capabilities::ClipboardContext;
+    let limit = ctx.clipboard_config.paste_max_bytes;
+    insert(tree, id, ctx, true, |context| {
+        if is_paste {
+            router::dispatch_text_paste(text, context, limit)
+        } else {
+            context.insert_text(text)
+        }
     })
 }
 
@@ -702,7 +721,7 @@ pub(crate) fn handle_late_command(
     ctx: &mut KeyCtx<'_>,
 ) -> bool {
     let (clipboard, config) = (ctx.clipboard, ctx.clipboard_config);
-    insert(tree, id, ctx, |context| {
+    insert(tree, id, ctx, false, |context| {
         router::perform_command(command, context, clipboard, config, None).mutated
     })
 }
@@ -711,6 +730,7 @@ fn insert(
     tree: &mut NodeTree,
     id: NodeId,
     ctx: &mut KeyCtx<'_>,
+    move_to_end: bool,
     insert: impl FnOnce(&mut TextAreaClipboardContext<'_>) -> bool,
 ) -> bool {
     let node = tree.node(id);
@@ -763,6 +783,12 @@ fn insert(
         bound_history.as_ref(),
         !images.is_empty() || !sentinels.is_empty(),
     );
+    if move_to_end {
+        editor.clear_secondary_cursors();
+        editor.set_anchor(None);
+        let end = editor.text().len();
+        editor.set_cursor(end);
+    }
 
     let before_text = editor.text().to_owned();
     let before_cursor = editor.cursor();
