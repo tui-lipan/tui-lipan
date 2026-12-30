@@ -9,7 +9,7 @@ use crate::app::input::keyboard;
 use crate::app::input::keymap::Action;
 use crate::core::element::Key;
 use crate::core::event::{KeyCode, KeyEvent};
-use crate::core::focus_group::FocusGroupAxis;
+use crate::core::focus_group::{FocusGroup, FocusGroupAxis};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::widgets::{
     FocusScope, ScrollEvent, ScrollMetrics, calc_scroll_view_window, normalize_input_offset,
@@ -365,6 +365,38 @@ pub(crate) fn has_ancestor_group(tree: &NodeTree, node_id: NodeId) -> bool {
     false
 }
 
+enum Navigation {
+    First,
+    Last,
+    Previous,
+    Next,
+}
+
+// Use the same match both when deferring ancestor scrolling and when bubbling
+// to the group. A single keyboard event cannot match a mouse or sequence step.
+fn navigation(group: &FocusGroup, key: KeyEvent) -> Option<Navigation> {
+    use FocusGroupAxis::{Horizontal, Vertical};
+    use Navigation::{First, Last, Next, Previous};
+    if key.mods.is_empty() {
+        match (group.axis, key.code) {
+            (_, KeyCode::Home) => return Some(First),
+            (_, KeyCode::End) => return Some(Last),
+            (Horizontal, KeyCode::Left) | (Vertical, KeyCode::Up) => return Some(Previous),
+            (Horizontal, KeyCode::Right) | (Vertical, KeyCode::Down) => return Some(Next),
+            _ => {}
+        }
+    }
+    let matches =
+        |keys: &crate::KeyBindings| keys.iter().any(|binding| binding.matches_sequence(&[key]));
+    if matches(&group.previous_keys) {
+        Some(Previous)
+    } else if matches(&group.next_keys) {
+        Some(Next)
+    } else {
+        None
+    }
+}
+
 /// Whether an ancestor [`FocusGroup`](crate::FocusGroup) of `focused_id` should see `key`
 /// before ancestor `ScrollView`/`PanView` bubbling can consume it.
 pub(crate) fn ancestor_group_claims_key_over_scroll_view(
@@ -375,15 +407,6 @@ pub(crate) fn ancestor_group_claims_key_over_scroll_view(
     if !tree.has_focus_groups() || !tree.is_valid(focused_id) {
         return false;
     }
-    let is_h_arrow = key.mods.is_empty() && matches!(key.code, KeyCode::Left | KeyCode::Right);
-    let is_v_arrow = key.mods.is_empty() && matches!(key.code, KeyCode::Up | KeyCode::Down);
-    let is_home_end = key.mods.is_empty() && matches!(key.code, KeyCode::Home | KeyCode::End);
-    let is_printable = extract_printable_key_text(key).is_some();
-
-    if !is_h_arrow && !is_v_arrow && !is_home_end && !is_printable {
-        return false;
-    }
-
     let mut cur = tree.node(focused_id).parent;
     while let Some(pid) = cur {
         if !tree.is_valid(pid) {
@@ -393,19 +416,11 @@ pub(crate) fn ancestor_group_claims_key_over_scroll_view(
         if node.inert || node.portal_suppressed || node.focus_scope() == FocusScope::Exclude {
             break;
         }
-        if let Some(group) = tree.focus_group(pid) {
-            if is_home_end {
-                return true;
-            }
-            if is_h_arrow && group.axis == FocusGroupAxis::Horizontal {
-                return true;
-            }
-            if is_v_arrow && group.axis == FocusGroupAxis::Vertical {
-                return true;
-            }
-            if is_printable && group.search_key.is_some() {
-                return true;
-            }
+        if let Some(group) = tree.focus_group(pid)
+            && (navigation(group, key).is_some()
+                || (group.search_key.is_some() && extract_printable_key_text(key).is_some()))
+        {
+            return true;
         }
         if node.focus_scope() == FocusScope::Contain {
             break;
@@ -665,14 +680,8 @@ pub(crate) fn extract_printable_key_text(key: KeyEvent) -> Option<SmallVec<[u8; 
 pub(crate) enum GroupKeyOutcome {
     Declined,
     Pending,
-    Moved {
-        target: NodeId,
-        item: NodeId,
-        scrolled: bool,
-    },
-    ForwardedSearch {
-        target: NodeId,
-    },
+    Moved { target: NodeId, item: NodeId },
+    ForwardedSearch { target: NodeId },
 }
 
 /// Report the group's direct item, even when focus landed inside a nested group.
@@ -694,84 +703,72 @@ pub(crate) fn handle_group_key(
     seen_home_end_group: &mut bool,
     seen_search_group: &mut bool,
 ) -> GroupKeyOutcome {
-    let Some(group) = tree.focus_group(group_id).cloned() else {
+    let Some(group) = tree.focus_group(group_id) else {
         return GroupKeyOutcome::Declined;
     };
 
-    // 1. Navigation keys (unmodified arrows along axis, Home, End)
-    if key.mods.is_empty() {
-        let boundary = matches!(key.code, KeyCode::Home | KeyCode::End);
-        let along_axis = matches!(
-            (group.axis, key.code),
-            (FocusGroupAxis::Horizontal, KeyCode::Left | KeyCode::Right)
-                | (FocusGroupAxis::Vertical, KeyCode::Up | KeyCode::Down)
-        );
-        if boundary || along_axis {
-            if boundary && std::mem::replace(seen_home_end_group, true) {
-                return GroupKeyOutcome::Declined;
-            }
-            if focused_text_editor_empty(tree, focused_id).is_some_and(|empty| boundary || !empty) {
-                return GroupKeyOutcome::Declined;
-            }
-            let mut items = Vec::new();
-            collect_children(tree, group_id, Some(focused_id), &mut items, true);
-            let Some(current) = find_focused_item_index(tree, &items, focused_id) else {
-                return GroupKeyOutcome::Declined;
-            };
-            let last = items.len() - 1;
-            // End searches from the tail towards the start, Home from the head.
-            let backwards = matches!(key.code, KeyCode::Left | KeyCode::Up | KeyCode::End);
-            let next = if boundary {
-                if backwards { last } else { 0 }
-            } else if backwards && current > 0 {
-                current - 1
-            } else if !backwards && current < last {
-                current + 1
-            } else if group.wrap {
-                if backwards { last } else { 0 }
-            } else {
-                return GroupKeyOutcome::Declined;
-            };
-            if next == current {
-                return GroupKeyOutcome::Declined;
-            }
-            if let GroupItem::Gap {
-                scroll,
-                first,
-                last,
-            } = items[next]
-            {
-                tree.focus_seek = Some(FocusSeek::Row {
-                    group: group_id,
-                    scroll,
-                    index: if backwards { last } else { first },
-                    backwards,
-                });
-                return GroupKeyOutcome::Pending;
-            }
-            if let Some(target) = resolve_item(tree, items[next], Some(focused_id))
-                && target != focused_id
-            {
-                let scrolled = reveal_in_ancestor_scroll_views(tree, target);
-                return GroupKeyOutcome::Moved {
-                    target,
-                    item: items[next].node_id(),
-                    scrolled,
-                };
-            }
+    if let Some(direction) = navigation(group, key) {
+        use Navigation::{First, Last, Next, Previous};
+        let boundary = matches!(direction, First | Last);
+        if boundary && std::mem::replace(seen_home_end_group, true) {
             return GroupKeyOutcome::Declined;
         }
+        if focused_text_editor_empty(tree, focused_id)
+            .is_some_and(|empty| boundary || !empty || extract_printable_key_text(key).is_some())
+        {
+            return GroupKeyOutcome::Declined;
+        }
+        let mut items = Vec::new();
+        collect_children(tree, group_id, Some(focused_id), &mut items, true);
+        let Some(current) = find_focused_item_index(tree, &items, focused_id) else {
+            return GroupKeyOutcome::Declined;
+        };
+        let last = items.len() - 1;
+        let next = match direction {
+            First => 0,
+            Last => last,
+            Previous if current > 0 => current - 1,
+            Next if current < last => current + 1,
+            Previous if group.wrap => last,
+            Next if group.wrap => 0,
+            _ => return GroupKeyOutcome::Declined,
+        };
+        if next == current {
+            return GroupKeyOutcome::Declined;
+        }
+        if let GroupItem::Gap {
+            scroll,
+            first,
+            last,
+        } = items[next]
+        {
+            let backwards = matches!(direction, Previous | Last);
+            tree.focus_seek = Some(FocusSeek::Row {
+                group: group_id,
+                scroll,
+                index: if backwards { last } else { first },
+                backwards,
+            });
+            return GroupKeyOutcome::Pending;
+        }
+        if let Some(target) = resolve_item(tree, items[next], Some(focused_id))
+            && target != focused_id
+        {
+            return GroupKeyOutcome::Moved {
+                target,
+                item: items[next].node_id(),
+            };
+        }
+        return GroupKeyOutcome::Declined;
     }
 
-    // 2. Type-to-search on the nearest group with search_key
-    if let Some(ref search_key) = group.search_key
-        && !*seen_search_group
-    {
+    // Type-to-search on the nearest group with search_key
+    if !*seen_search_group && let Some(search_key) = group.search_key.clone() {
         if let Some(text_bytes) = extract_printable_key_text(key) {
             *seen_search_group = true;
             if let Ok(text) = std::str::from_utf8(&text_bytes)
                 && let Some(target) =
-                    forward_to_search_target(tree, focused_id, search_key, text, false, key_ctx)
+                    forward_to_search_target(tree, focused_id, &search_key, text, false, key_ctx)
             {
                 return GroupKeyOutcome::ForwardedSearch { target };
             }
@@ -802,7 +799,7 @@ pub(crate) fn handle_group_key(
             }
             if let Some(text) = text
                 && let Some(target) =
-                    forward_to_search_target(tree, focused_id, search_key, &text, true, key_ctx)
+                    forward_to_search_target(tree, focused_id, &search_key, &text, true, key_ctx)
             {
                 return GroupKeyOutcome::ForwardedSearch { target };
             }

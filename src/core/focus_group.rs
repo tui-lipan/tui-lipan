@@ -1,7 +1,7 @@
 //! Arrow-key, Home/End, and type-to-search focus navigation for element containers.
 
-use crate::Callback;
 use crate::core::element::Key;
+use crate::{Callback, KeyBindings};
 
 /// Navigation axis of a [`FocusGroup`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub(crate) enum FocusGroupAxis {
 pub struct FocusGroup {
     pub(crate) axis: FocusGroupAxis,
     pub(crate) wrap: bool,
+    pub(crate) previous_keys: KeyBindings,
+    pub(crate) next_keys: KeyBindings,
     pub(crate) remember: bool,
     pub(crate) current_key: Option<Key>,
     pub(crate) single_tab_stop: bool,
@@ -40,6 +42,8 @@ impl std::fmt::Debug for FocusGroup {
         f.debug_struct("FocusGroup")
             .field("axis", &self.axis)
             .field("wrap", &self.wrap)
+            .field("previous_keys", &self.previous_keys)
+            .field("next_keys", &self.next_keys)
             .field("remember", &self.remember)
             .field("current_key", &self.current_key)
             .field("single_tab_stop", &self.single_tab_stop)
@@ -64,12 +68,28 @@ impl FocusGroup {
         Self {
             axis,
             wrap: false,
+            previous_keys: KeyBindings::default(),
+            next_keys: KeyBindings::default(),
             remember: true,
             current_key: None,
             single_tab_stop: true,
             search_key: None,
             on_move: None,
         }
+    }
+
+    /// Additional shortcuts for moving to the previous item, alongside Left or Up.
+    /// Only single keyboard steps match. Mouse and multi-step bindings are ignored.
+    pub fn previous_keys(mut self, keys: KeyBindings) -> Self {
+        self.previous_keys = keys;
+        self
+    }
+
+    /// Additional shortcuts for moving to the next item, alongside Right or Down.
+    /// Only single keyboard steps match. Mouse and multi-step bindings are ignored.
+    pub fn next_keys(mut self, keys: KeyBindings) -> Self {
+        self.next_keys = keys;
+        self
     }
 
     /// Control whether arrows wrap past the first and last items. Default: `false`.
@@ -99,7 +119,7 @@ impl FocusGroup {
     }
 
     /// Report the direct destination item's key after this group moves focus
-    /// with an arrow, Home or End. A nested group contributes its own key.
+    /// with a navigation key. A nested group contributes its own key.
     /// Unkeyed destinations and other focus changes emit nothing.
     pub fn on_move(mut self, callback: Callback<Key>) -> Self {
         self.on_move = Some(callback);

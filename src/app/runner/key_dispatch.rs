@@ -318,7 +318,7 @@ impl<C: Component> AppRunner<C> {
             framework_effects,
             command_registry,
             key_ctx: &mut key_ctx,
-            group_layout_dirty: false,
+            forwarded_search: false,
             #[cfg(feature = "terminal")]
             clipboard,
             #[cfg(feature = "terminal")]
@@ -332,18 +332,11 @@ impl<C: Component> AppRunner<C> {
                 .chord_mismatch_policy(key_dispatch_config.chord_mismatch_policy),
             &mut ops,
         );
+        let moved =
+            !ops.forwarded_search && (before != *ops.focused || ops.core.tree.focus_seek.is_some());
         let mut dispatch = ops.finish(outcome);
         let dirty_override = key_ctx.dirty_override;
-        if self.core.tree.has_focus_groups()
-            && (self.core.tree.focus_seek.is_some()
-                || (before != self.focus.focused
-                    && matches!(
-                        outcome,
-                        DispatchOutcome::Framework | DispatchOutcome::Bubble
-                    )
-                    && !matches!(key.code, KeyCode::Char(_))))
-            && self.settle_group_focus(before)
-        {
+        if moved && self.core.tree.has_focus_groups() && self.settle_group_focus(before) {
             dispatch.layout_dirty = true;
         }
         let handler = match outcome {
@@ -441,7 +434,7 @@ struct RunnerDispatchOps<'a, 'b, C: Component> {
     framework_effects: &'a mut Vec<FrameworkSideEffect>,
     command_registry: CommandRegistry,
     key_ctx: &'a mut KeyCtx<'b>,
-    group_layout_dirty: bool,
+    forwarded_search: bool,
     #[cfg(feature = "terminal")]
     clipboard: &'a crate::clipboard::ClipboardService,
     #[cfg(feature = "terminal")]
@@ -610,22 +603,15 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
                             handled_by_group = true;
                             break;
                         }
-                        GroupKeyOutcome::Moved {
-                            target,
-                            item,
-                            scrolled,
-                        } => {
+                        GroupKeyOutcome::Moved { target, item } => {
                             self.set_focus_target(target);
                             focus_group::report_move(&self.core.tree, group_id, item);
-                            if scrolled {
-                                self.group_layout_dirty = true;
-                            }
                             handled_by_group = true;
                             break;
                         }
                         GroupKeyOutcome::ForwardedSearch { target } => {
                             self.set_focus_target(target);
-                            self.group_layout_dirty = true;
+                            self.forwarded_search = true;
                             handled_by_group = true;
                             break;
                         }
@@ -650,7 +636,7 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
         if self.bubble.handled {
             result.dirty = false;
         }
-        if self.group_layout_dirty {
+        if self.forwarded_search {
             result.dirty = true;
             result.layout_dirty = true;
         }

@@ -785,18 +785,57 @@ impl Component for SearchEdgeApp {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
-        HStack::new()
-            .height(Length::Px(3))
-            .child(Button::new("Item").key("item"))
+        ScrollView::new()
             .child(
-                Input::new(ctx.state.query.clone())
-                    .cursor(ctx.state.cursor)
-                    .disabled(ctx.state.target_disabled)
-                    .on_change(ctx.link().callback(QueryEv))
-                    .key("q"),
+                HStack::new()
+                    .height(Length::Px(3))
+                    .child(Button::new("Item").key("item"))
+                    .child(
+                        Input::new(ctx.state.query.clone())
+                            .cursor(ctx.state.cursor)
+                            .disabled(ctx.state.target_disabled)
+                            .on_change(ctx.link().callback(QueryEv))
+                            .key("q"),
+                    )
+                    .focus_group(
+                        FocusGroup::horizontal()
+                            .search_key(ctx.state.search_key)
+                            .previous_keys("h, up".parse().unwrap())
+                            .next_keys("l, down, shift-1, g g, wheelup".parse().unwrap()),
+                    ),
             )
-            .focus_group(FocusGroup::horizontal().search_key(ctx.state.search_key))
+            .into()
     }
+}
+
+#[test]
+fn extra_keys_precede_search_and_scrolling_but_leave_typing_to_the_editor() {
+    let mut b = TestBackend::new_with_app(
+        App::new().focus_policy(FocusPolicy::Auto),
+        SearchEdgeApp,
+        (),
+    );
+    b.state_mut().query.clear();
+    b.render();
+    b.send_key(key(KeyCode::Char('l'))).unwrap();
+    assert_eq!(focused_key_str(&b).as_deref(), Some("q"));
+    assert!(b.state().query.is_empty());
+    b.send_key(key(KeyCode::Up)).unwrap();
+    assert_eq!(focused_key_str(&b).as_deref(), Some("item"));
+    b.send_key(KeyEvent::new(KeyCode::Char('&'), KeyMods::SHIFT).with_unshifted(Some('1')))
+        .unwrap();
+    assert_eq!(focused_key_str(&b).as_deref(), Some("q"));
+    assert!(b.state().query.is_empty());
+    b.send_key(key(KeyCode::Char('h'))).unwrap();
+    b.send_key(key(KeyCode::Up)).unwrap();
+    b.send_key(key(KeyCode::Up)).unwrap(); // Already at the start, the input declines.
+    assert_eq!(focused_key_str(&b).as_deref(), Some("q"));
+    assert_eq!(b.state().query, "h");
+    b.send_key(key(KeyCode::Delete)).unwrap();
+    b.send_key(key(KeyCode::Up)).unwrap();
+    assert_eq!(focused_key_str(&b).as_deref(), Some("item"));
+    b.send_key(key(KeyCode::Char('g'))).unwrap();
+    assert_eq!(b.state().query, "g");
 }
 
 #[test]
@@ -967,6 +1006,7 @@ impl Component for VirtualRows {
         }
         let group = FocusGroup::vertical()
             .current_key(Key::from("r50"))
+            .next_keys("j".parse().unwrap())
             .on_move(ctx.link().callback(|key| key));
         if matches!(self, Self::Lazy) {
             view.focus_group(group)
@@ -998,7 +1038,12 @@ fn group_seeks_rows_before_paint_and_before_the_next_repeat() {
         assert!(b.capture_frame().plain_text().contains("R50"));
         assert!(b.rect_of_key(&Key::from("r299")).is_none());
         for i in (51..65).filter(|i| *i != 54) {
-            b.send_key_repeat(key(KeyCode::Down)).unwrap();
+            b.send_key_repeat(key(if lazy {
+                KeyCode::Char('j')
+            } else {
+                KeyCode::Down
+            }))
+            .unwrap();
             assert_eq!(focused_key_str(&b), Some(format!("r{i}")), "lazy={lazy}");
         }
         for (code, i) in [(KeyCode::End, 299), (KeyCode::Up, 298), (KeyCode::Home, 0)] {
