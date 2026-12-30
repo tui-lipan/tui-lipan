@@ -51,11 +51,14 @@ impl<C: Component> AppRunner<C> {
                 if !tree.is_valid(scroll) || !tree.is_valid(group) {
                     return true;
                 }
-                if let Some((leaf, _)) =
+                if let Some((leaf, item)) =
                     focus_group::landed_item(tree, group, scroll, index, backwards)
                 {
                     target = leaf;
                     self.set_focus(leaf);
+                    if before != Some(leaf) {
+                        focus_group::report_move(&self.core.tree, group, item);
+                    }
                     break;
                 }
                 let NodeKind::ScrollView(sv) = &tree.node(scroll).kind else {

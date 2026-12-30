@@ -1,5 +1,6 @@
 //! Arrow-key, Home/End, and type-to-search focus navigation for element containers.
 
+use crate::Callback;
 use crate::core::element::Key;
 
 /// Navigation axis of a [`FocusGroup`].
@@ -23,14 +24,29 @@ pub(crate) enum FocusGroupAxis {
 ///     .child(Button::new("Confirm").key("confirm"))
 ///     .focus_group(FocusGroup::horizontal().wrap(true).single_tab_stop(false));
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FocusGroup {
     pub(crate) axis: FocusGroupAxis,
     pub(crate) wrap: bool,
     pub(crate) remember: bool,
     pub(crate) current_key: Option<Key>,
     pub(crate) single_tab_stop: bool,
+    pub(crate) on_move: Option<Callback<Key>>,
     pub(crate) search_key: Option<Key>,
+}
+
+impl std::fmt::Debug for FocusGroup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FocusGroup")
+            .field("axis", &self.axis)
+            .field("wrap", &self.wrap)
+            .field("remember", &self.remember)
+            .field("current_key", &self.current_key)
+            .field("single_tab_stop", &self.single_tab_stop)
+            .field("search_key", &self.search_key)
+            .field("on_move", &self.on_move.is_some())
+            .finish()
+    }
 }
 
 impl FocusGroup {
@@ -52,6 +68,7 @@ impl FocusGroup {
             current_key: None,
             single_tab_stop: true,
             search_key: None,
+            on_move: None,
         }
     }
 
@@ -78,6 +95,14 @@ impl FocusGroup {
     /// Pass `false` to keep every member in the Tab ring (for example dialog button rows).
     pub fn single_tab_stop(mut self, single_tab_stop: bool) -> Self {
         self.single_tab_stop = single_tab_stop;
+        self
+    }
+
+    /// Report the direct destination item's key after this group moves focus
+    /// with an arrow, Home or End. A nested group contributes its own key.
+    /// Unkeyed destinations and other focus changes emit nothing.
+    pub fn on_move(mut self, callback: Callback<Key>) -> Self {
+        self.on_move = Some(callback);
         self
     }
 

@@ -246,17 +246,21 @@ fn type_to_search_burst_does_not_lose_first_character() {
 
 // ── 2. Nested groups, Tab stops, single_tab_stop(false), and single-group overlay ──
 
-struct TabLayoutApp;
+struct TabLayoutApp {
+    shared_keys: bool,
+}
 
 #[derive(Default)]
 struct TabLayoutState {
     show_modal: bool,
     single_tab_stop: bool,
     modal_clicked: usize,
+    moves: Vec<Key>,
 }
 
 #[derive(Clone)]
 enum TabLayoutMsg {
+    Move(Key),
     ModalBtn(usize),
     CloseModal,
 }
@@ -271,11 +275,16 @@ impl Component for TabLayoutApp {
             show_modal: false,
             single_tab_stop: true,
             modal_clicked: 0,
+            moves: Vec::new(),
         }
     }
 
     fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
         match msg {
+            TabLayoutMsg::Move(key) => {
+                ctx.state.moves.push(key);
+                Update::none()
+            }
             TabLayoutMsg::ModalBtn(n) => {
                 ctx.state.modal_clicked = n;
                 Update::render()
@@ -293,19 +302,35 @@ impl Component for TabLayoutApp {
             .height(Length::Px(1))
             .child(Button::new("R1A").tab_stop(false).key("r1a"))
             .child(Button::new("R1B").tab_stop(false).key("r1b"))
-            .key("tools")
             .focus_group(FocusGroup::horizontal().single_tab_stop(single));
+        let row1 = if self.shared_keys {
+            row1.key("tools")
+        } else {
+            row1
+        };
         let row2 = HStack::new()
             .height(Length::Px(1))
-            .child(Button::new("R2A").key("r2a"))
+            .child(
+                Button::new("R2A")
+                    .on_click(Callback::new(|_| {}))
+                    .key("r2a"),
+            )
             .child(Button::new("R2B").key("r2b"))
-            .key("tools")
-            .focus_group(FocusGroup::horizontal().single_tab_stop(single));
+            .focus_group(
+                FocusGroup::horizontal()
+                    .single_tab_stop(single)
+                    .on_move(ctx.link().callback(TabLayoutMsg::Move)),
+            )
+            .key("tools");
         let nested = VStack::new()
             .height(Length::Px(2))
             .child(VStack::new().child(row1))
             .child(VStack::new().child(row2))
-            .focus_group(FocusGroup::vertical().single_tab_stop(single));
+            .focus_group(
+                FocusGroup::vertical()
+                    .single_tab_stop(single)
+                    .on_move(ctx.link().callback(TabLayoutMsg::Move)),
+            );
 
         let mut root = VStack::new()
             .child(Button::new("Before").key("before"))
@@ -358,8 +383,11 @@ impl Component for TabLayoutApp {
 
 #[test]
 fn nested_tab_stops_memory_and_single_group_overlay() {
-    let mut backend =
-        TestBackend::new_with_app(App::new().focus_policy(FocusPolicy::Auto), TabLayoutApp, ());
+    let mut backend = TestBackend::new_with_app(
+        App::new().focus_policy(FocusPolicy::Auto),
+        TabLayoutApp { shared_keys: true },
+        (),
+    );
     backend.set_viewport(Rect {
         x: 0,
         y: 0,
@@ -900,14 +928,17 @@ enum VirtualRows {
 }
 
 impl Component for VirtualRows {
-    type Message = ();
+    type Message = Key;
     type Properties = ();
-    type State = ();
-    fn create_state(&self, _: &()) {}
-    fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+    type State = Vec<Key>;
+    fn create_state(&self, _: &()) -> Self::State {
+        Vec::new()
+    }
+    fn update(&mut self, key: Key, ctx: &mut Context<Self>) -> Update {
+        ctx.state.push(key);
         Update::none()
     }
-    fn view(&self, _: &Context<Self>) -> Element {
+    fn view(&self, ctx: &Context<Self>) -> Element {
         let row = |i: usize| {
             Button::filled(format!("R{i}"))
                 .disabled(i == 54)
@@ -934,7 +965,9 @@ impl Component for VirtualRows {
                 view = view.child(row(i));
             }
         }
-        let group = FocusGroup::vertical().current_key(Key::from("r50"));
+        let group = FocusGroup::vertical()
+            .current_key(Key::from("r50"))
+            .on_move(ctx.link().callback(|key| key));
         if matches!(self, Self::Lazy) {
             view.focus_group(group)
         } else {
@@ -973,6 +1006,12 @@ fn group_seeks_rows_before_paint_and_before_the_next_repeat() {
             assert_eq!(focused_key_str(&b), Some(format!("r{i}")), "lazy={lazy}");
             assert!(b.capture_frame().plain_text().contains(&format!("R{i}")));
         }
+        let expected = (51..65)
+            .filter(|i| *i != 54)
+            .chain([299, 298, 0])
+            .map(|i| Key::from(format!("r{i}")))
+            .collect::<Vec<_>>();
+        assert_eq!(b.state(), &expected);
     }
 }
 
@@ -1055,4 +1094,45 @@ fn rsx_and_ui_macros_support_focus_group() {
     assert_eq!(focused_key_str(&backend).as_deref(), Some("ui-1"));
     backend.send_key(key(KeyCode::Right)).unwrap();
     assert_eq!(focused_key_str(&backend).as_deref(), Some("ui-2"));
+}
+
+#[test]
+fn only_the_navigating_group_reports_its_direct_destination() {
+    use tui_lipan::core::event::{MouseButton, MouseKind};
+    let mut backend = TestBackend::new_with_app(
+        App::new().focus_policy(FocusPolicy::Auto),
+        TabLayoutApp { shared_keys: false },
+        (),
+    );
+    backend.render();
+    for code in [
+        KeyCode::Tab,
+        KeyCode::Down,
+        KeyCode::Right,
+        KeyCode::Right,
+        KeyCode::Home,
+        KeyCode::End,
+    ] {
+        backend.send_key(key(code)).unwrap();
+    }
+    assert_eq!(focused_key_str(&backend).as_deref(), Some("r2b"));
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        backend
+            .send_mouse(MouseEvent {
+                kind,
+                x: 1,
+                y: 2,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+    }
+    assert_eq!(focused_key_str(&backend).as_deref(), Some("r2a"));
+    backend.send_key(key(KeyCode::Up)).unwrap(); // unkeyed first row
+    assert_eq!(
+        backend.state().moves,
+        ["tools", "r2b", "r2a", "r2b"].map(Key::from)
+    );
 }

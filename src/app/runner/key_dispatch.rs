@@ -610,8 +610,13 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
                             handled_by_group = true;
                             break;
                         }
-                        GroupKeyOutcome::Moved { target, scrolled } => {
+                        GroupKeyOutcome::Moved {
+                            target,
+                            item,
+                            scrolled,
+                        } => {
                             self.set_focus_target(target);
+                            focus_group::report_move(&self.core.tree, group_id, item);
                             if scrolled {
                                 self.group_layout_dirty = true;
                             }

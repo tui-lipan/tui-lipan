@@ -665,8 +665,23 @@ pub(crate) fn extract_printable_key_text(key: KeyEvent) -> Option<SmallVec<[u8; 
 pub(crate) enum GroupKeyOutcome {
     Declined,
     Pending,
-    Moved { target: NodeId, scrolled: bool },
-    ForwardedSearch { target: NodeId },
+    Moved {
+        target: NodeId,
+        item: NodeId,
+        scrolled: bool,
+    },
+    ForwardedSearch {
+        target: NodeId,
+    },
+}
+
+/// Report the group's direct item, even when focus landed inside a nested group.
+pub(crate) fn report_move(tree: &NodeTree, group: NodeId, item: NodeId) {
+    if let Some(callback) = tree.focus_group(group).and_then(|g| g.on_move.as_ref())
+        && let Some(key) = &tree.node(item).key
+    {
+        callback.emit(key.clone());
+    }
 }
 
 /// Offer `key` to `group_id` while `focused_id` holds focus.
@@ -738,7 +753,11 @@ pub(crate) fn handle_group_key(
                 && target != focused_id
             {
                 let scrolled = reveal_in_ancestor_scroll_views(tree, target);
-                return GroupKeyOutcome::Moved { target, scrolled };
+                return GroupKeyOutcome::Moved {
+                    target,
+                    item: items[next].node_id(),
+                    scrolled,
+                };
             }
             return GroupKeyOutcome::Declined;
         }

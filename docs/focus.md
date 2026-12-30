@@ -310,6 +310,10 @@ HStack::new()
   When the navigation and scrolling axes match, arrows and `Home`/`End` can move beyond the
   mounted rows of a virtualized or [lazy ScrollView](widgets/layout.md#building-rows-on-demand).
   For lazy rows, give `current_key` the key returned by the row key function.
+- **Movement events** — `.on_move(Callback<Key>)` runs after each arrow, Home or End move,
+  including wrapping and moves that mount a row before focusing it. Only the group that moved focus reports the destination's key. Entering
+  a nested group reports that group's own key. Unkeyed items, unchanged focus, Tab, pointer
+  input, focus requests, restoration and type-to-search emit nothing.
 - **Type-to-search**: with `.search_key(key)` set on the nearest group, printable text and paste
   the focused widget declined focus that input, move the caret to the end, and append there.
 
