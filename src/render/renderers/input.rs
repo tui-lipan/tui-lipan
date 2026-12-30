@@ -353,7 +353,7 @@ pub(crate) fn render_input(
 
         // Handle selection highlighting in the visible content
         if let Some((sel_start, sel_end)) = selection {
-            if is_focused && sel_start != sel_end && !truncate_head {
+            if !disabled && sel_start != sel_end && !truncate_head {
                 // We have a selection to render
                 // The viewport shows line[viewport_start..viewport_start+content.len()]
                 let viewport_end = viewport_start + content.len();

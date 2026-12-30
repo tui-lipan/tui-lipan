@@ -233,6 +233,140 @@ fn press<C: Component>(backend: &mut TestBackend<C>, button: MouseButton, x: u16
         .unwrap();
 }
 
+#[test]
+fn pointer_selection_is_independent_of_focus() {
+    use crate::widgets::{FocusScope, HexArea, HexAreaCursorEvent, Input};
+
+    struct Target(Element);
+
+    impl Component for Target {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+
+        fn create_state(&self, _: &()) {}
+        fn view(&self, _: &Context<Self>) -> Element {
+            self.0.clone()
+        }
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Mode {
+        Default,
+        Own,
+        Inherited,
+        Excluded,
+        Unfocusable,
+        Disabled,
+    }
+
+    use Mode::*;
+    for mode in [Default, Own, Inherited, Excluded, Unfocusable, Disabled] {
+        let disabled = mode == Disabled;
+        let focusable = mode != Unfocusable;
+        let highlight = crate::Style::new().bg(Color::Blue);
+        let hex_selection = Rc::new(std::cell::Cell::new((0, None)));
+        let record = hex_selection.clone();
+        let input = Input::new("abcdef")
+            .read_only(true)
+            .border(false)
+            .padding(0)
+            .selection_style(highlight)
+            .focusable(focusable)
+            .disabled(disabled);
+        let area = TextArea::new("abcdef")
+            .scroll_wheel(false)
+            .scrollbar(false)
+            .read_only(true)
+            .selection_style(highlight)
+            .focusable(focusable)
+            .disabled(disabled);
+        let doc = DocumentView::new("abcdef")
+            .selection_style(highlight)
+            .focusable(focusable);
+        let hex = HexArea::new(vec![0; 6])
+            .show_offsets(false)
+            .focusable(focusable)
+            .disabled(disabled)
+            .on_cursor_change(Callback::new(move |event: HexAreaCursorEvent| {
+                record.set((event.cursor, event.anchor));
+            }));
+        for (name, widget) in [
+            ("Input", input.key("target")),
+            ("TextArea", area.key("target")),
+            ("DocumentView", doc.key("target")),
+            ("HexArea", hex.key("target")),
+        ] {
+            // DocumentView has no disabled state.
+            if disabled && name == "DocumentView" {
+                continue;
+            }
+            let target = match mode {
+                Own => widget.pointer_focus(false),
+                Inherited => Frame::new()
+                    .border(false)
+                    .child(widget)
+                    .pointer_focus(false),
+                Excluded => Frame::new()
+                    .border(false)
+                    .focus_scope(FocusScope::Exclude)
+                    .child(widget)
+                    .into(),
+                _ => widget,
+            };
+            let clipboard = Rc::new(RefCell::new(MouseClipboardState::default()));
+            let app =
+                crate::App::new().clipboard_provider(MouseClipboardProvider(clipboard.clone()));
+            let mut backend = TestBackend::new_with_app(app, Target(target), ());
+            backend.render();
+            let case = format!("{name} {mode:?}");
+            let left = MouseButton::Left;
+            let step = if name == "HexArea" { 3 } else { 1 };
+            press(&mut backend, left, step, 0);
+            assert_eq!(backend.focused_key().is_some(), mode == Default, "{case}");
+            if name == "HexArea" {
+                assert_eq!(
+                    hex_selection.get(),
+                    (usize::from(!disabled), None),
+                    "{case}"
+                );
+            }
+            for kind in [MouseKind::Drag(left), MouseKind::Up(left)] {
+                backend
+                    .send_mouse(MouseEvent {
+                        kind,
+                        x: 3 * step,
+                        y: 0,
+                        mods: KeyMods::NONE,
+                    })
+                    .unwrap();
+            }
+            assert_eq!(backend.focused_key().is_some(), mode == Default, "{case}");
+            if name == "HexArea" {
+                let expected = if disabled { (0, None) } else { (3, Some(1)) };
+                assert_eq!(hex_selection.get(), expected, "{case}");
+            } else {
+                assert_eq!(
+                    backend.capture_frame().cell(2, 0).bg == Color::Blue,
+                    !disabled,
+                    "{case}"
+                );
+                backend
+                    .send_key(KeyEvent::new(KeyCode::Insert, KeyMods::CTRL))
+                    .unwrap();
+                assert_eq!(
+                    clipboard.borrow().clipboard,
+                    if disabled { "" } else { "bc" },
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
 fn node_origin<C: Component>(backend: &TestBackend<C>, id: NodeId) -> (u16, u16) {
     let rect = backend.runner.core.tree.node(id).rect;
     (rect.x.max(0) as u16, rect.y.max(0) as u16)

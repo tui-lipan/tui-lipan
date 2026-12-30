@@ -3,7 +3,6 @@
 //! Each method corresponds to a widget-specific branch that was previously
 //! inlined in the monolithic `dispatch_mouse` function in `events.rs`.
 
-use crate::app::focus_service;
 use crate::app::input::mouse;
 use crate::app::input::mouse::{
     CheckboxToggle, DocumentClick, DraggableTabBarAction, InputChange, ListSelect, ProgressChange,
@@ -701,15 +700,9 @@ impl<C: Component> AppRunner<C> {
             return false;
         }
 
-        let is_active = focus_service::click_target_is_active(
-            self.focus.policy,
-            self.focus.focused,
-            change.node_id,
-            change.focusable,
-        );
         let inner = change.rect.inner(change.border, change.padding);
 
-        if is_active && inner.w > 0 && inner.h > 0 && change.rect.contains(x as i16, y as i16) {
+        if inner.w > 0 && inner.h > 0 && change.rect.contains(x as i16, y as i16) {
             let (new_cursor, new_anchor, anchor_for_drag) = (change.dispatch.process_click)(
                 &change,
                 x,
@@ -810,19 +803,6 @@ impl<C: Component> AppRunner<C> {
         y: u16,
     ) -> (bool, bool) {
         if !self.core.tree.is_valid(hit) {
-            return (false, false);
-        }
-        let focusable = !matches!(
-            &self.core.tree.node(hit).kind,
-            NodeKind::DocumentView(doc) if !doc.focusable
-        );
-        let is_active = focus_service::click_target_is_active(
-            self.focus.policy,
-            self.focus.focused,
-            hit,
-            focusable,
-        );
-        if !is_active {
             return (false, false);
         }
         let NodeKind::DocumentView(doc) = &self.core.tree.node(hit).kind else {
@@ -1020,47 +1000,37 @@ impl<C: Component> AppRunner<C> {
 
     /// Handle left-click on an Input field.
     pub(crate) fn handle_input_click(&mut self, change: InputChange, x: u16) -> bool {
-        let is_active = focus_service::click_target_is_active(
-            self.focus.policy,
-            self.focus.focused,
-            change.node_id,
-            change.focusable,
+        let (new_cursor, new_anchor, anchor_for_drag) = mouse::process_input_click(
+            &change,
+            x,
+            &mut self.mouse.last_click,
+            self.core.ctx.env().now(),
         );
 
-        if is_active {
-            let (new_cursor, new_anchor, anchor_for_drag) = mouse::process_input_click(
-                &change,
-                x,
-                &mut self.mouse.last_click,
-                self.core.ctx.env().now(),
-            );
+        // Start drag tracking for selection
+        self.drag.active = ActiveDrag::Input(crate::app::input::drag::InputDrag {
+            id: change.node_id,
+            anchor: anchor_for_drag,
+        });
 
-            // Start drag tracking for selection
-            self.drag.active = ActiveDrag::Input(crate::app::input::drag::InputDrag {
-                id: change.node_id,
-                anchor: anchor_for_drag,
-            });
-
-            if let Some(cb) = &change.on_change {
-                if let NodeKind::Input(node) = &mut self.core.tree.node_mut(change.node_id).kind {
-                    node.uncontrolled
-                        .record_reported(change.value.clone(), new_cursor, new_anchor);
-                }
-                cb.emit(InputEvent {
-                    value: change.value,
-                    cursor: new_cursor,
-                    anchor: new_anchor,
-                });
-            } else if change.read_only {
-                self.widgets
-                    .read_only_selection
-                    .insert(change.node_id, (new_cursor, new_anchor));
+        if let Some(cb) = &change.on_change {
+            if let NodeKind::Input(node) = &mut self.core.tree.node_mut(change.node_id).kind {
+                node.uncontrolled
+                    .record_reported(change.value.clone(), new_cursor, new_anchor);
             }
-
-            self.animation.reset_blink();
-            return true;
+            cb.emit(InputEvent {
+                value: change.value,
+                cursor: new_cursor,
+                anchor: new_anchor,
+            });
+        } else if change.read_only {
+            self.widgets
+                .read_only_selection
+                .insert(change.node_id, (new_cursor, new_anchor));
         }
-        false
+
+        self.animation.reset_blink();
+        true
     }
 
     /// Handle left-click on a HexArea.
@@ -1072,17 +1042,7 @@ impl<C: Component> AppRunner<C> {
         y: u16,
     ) -> bool {
         let dispatch = match &self.core.tree.node(hit).kind {
-            NodeKind::HexArea(hex)
-                if !hex.disabled
-                    && focus_service::click_target_is_active(
-                        self.focus.policy,
-                        self.focus.focused,
-                        hit,
-                        true,
-                    ) =>
-            {
-                hex.dispatch
-            }
+            NodeKind::HexArea(hex) if !hex.disabled => hex.dispatch,
             _ => return false,
         };
         if let Some(drag) = (dispatch.handle_click)(

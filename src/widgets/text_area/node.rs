@@ -596,6 +596,7 @@ impl WidgetNode for TextAreaNode {
                 || self.has_diff_context_separator_click()
                 || self.has_diff_line_click()
                 || self.on_sentinel_click.is_some()
+                || self.read_only
                 || self.on_change.is_some()
                 || self.on_scroll.is_some()
                 || self.on_scroll_to.is_some()

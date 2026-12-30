@@ -346,7 +346,6 @@ mod tests {
             value: Arc::from(value),
             cursor: 0,
             anchor: None,
-            focusable: true,
             border: false,
             padding: Padding::default(),
             line_numbers: false,

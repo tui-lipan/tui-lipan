@@ -161,6 +161,7 @@ impl WidgetNode for InputNode {
     fn has_on_click(&self) -> bool {
         !self.disabled
             && (self.on_click.is_some()
+                || self.read_only
                 || self.on_change.is_some()
                 || self.on_submit.is_some()
                 || self.on_key.is_some())

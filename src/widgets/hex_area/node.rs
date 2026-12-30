@@ -239,6 +239,13 @@ fn hex_area_semantic_value(hex: &HexAreaNode) -> Option<crate::automation::Seman
 }
 
 impl WidgetNode for HexAreaNode {
+    fn hit_test_refinement(&self, _x: i16, _y: i16, _rect: Rect) -> Option<bool> {
+        // Selection and scrolling can target the area without keyboard focus.
+        // Only pointer_hit can tell whether a particular cell represents a byte.
+        (!self.disabled && (self.on_cursor_change.is_some() || self.on_scroll.is_some()))
+            .then_some(true)
+    }
+
     fn is_disabled(&self) -> bool {
         self.disabled
     }

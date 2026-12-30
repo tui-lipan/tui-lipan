@@ -25,6 +25,7 @@ pub(crate) struct CaptureInteraction<'a> {
     pub vim_mode: Option<TextAreaVimMode>,
     /// Copy highlights in flight, so a capture shows them as the next frame would.
     pub copy_feedback: Option<&'a crate::app::copy_feedback::CopyFeedbackState>,
+    pub read_only_selection: Option<&'a std::collections::HashMap<NodeId, (usize, Option<usize>)>>,
     /// Active live drag preview subtree, when dragging a `DragPreview::Element` source.
     pub drag_preview_node: Option<NodeId>,
     pub drag_preview_grab_offset: Option<(u16, u16)>,
@@ -91,6 +92,7 @@ fn render_headless(
         hovered,
         mouse_pos,
         copy_feedback,
+        read_only_selection,
         drag_preview_node,
         drag_preview_grab_offset,
         ..
@@ -112,7 +114,7 @@ fn render_headless(
         effect_phase,
         images_enabled: false,
         contrast_policy: ContrastPolicy::Off,
-        read_only_selection: None,
+        read_only_selection,
         scrollbar_metrics_cache: &scrollbar_metrics_cache,
         overlay_bg_snapshot: &overlay_bg_snapshot,
         join_index: &join_index,

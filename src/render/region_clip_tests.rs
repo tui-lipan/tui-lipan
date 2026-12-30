@@ -61,6 +61,7 @@ fn interaction() -> CaptureInteraction<'static> {
         mouse_pos: None,
         vim_mode: None,
         copy_feedback: None,
+        read_only_selection: None,
         drag_preview_node: None,
         drag_preview_grab_offset: None,
     }
