@@ -245,11 +245,11 @@ fn diff_split_text_for_source_lines(
 #[cfg(feature = "diff-view")]
 pub(crate) fn handle_diff_split_document_view_drag(
     tree: &NodeTree,
-    x: u16,
-    y: u16,
+    pointer: DocumentPointer,
     id: NodeId,
     anchor_local: usize,
 ) -> Option<DiffSplitSelectionResult> {
+    let DocumentPointer { x, y, .. } = pointer;
     let anchor_pane = diff_split_pane_for_doc(tree, id)?;
     let pair = diff_split_pair_for_document_view(tree, id)?;
     let peer_id = match anchor_pane {
@@ -263,7 +263,7 @@ pub(crate) fn handle_diff_split_document_view_drag(
         let NodeKind::DocumentView(anchor_doc) = &tree.node(id).kind else {
             return None;
         };
-        let cursor = document_view_cursor_from_coords(tree, x, y, id)?
+        let cursor = document_view_cursor_from_coords(tree, pointer, id)?
             .min(anchor_doc.visual_cache.flat_text.len());
         let anchor = anchor_local.min(anchor_doc.visual_cache.flat_text.len());
         let peer_cursor = match &tree.node(peer_id).kind {
@@ -291,7 +291,7 @@ pub(crate) fn handle_diff_split_document_view_drag(
         crate::widgets::DiffPane::Right => pair.right,
         crate::widgets::DiffPane::Unified => return None,
     };
-    let pointer_cursor = document_view_cursor_from_coords(tree, x, y, pointer_id)?;
+    let pointer_cursor = document_view_cursor_from_coords(tree, pointer, pointer_id)?;
 
     let NodeKind::DocumentView(anchor_doc) = &tree.node(id).kind else {
         return None;

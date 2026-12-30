@@ -1085,6 +1085,7 @@ mod tests {
                 column: 7,
                 row: 9,
                 sub_cell: None,
+                text_hit: None,
                 outside: false,
                 modifiers: KeyMods::SHIFT,
             }))

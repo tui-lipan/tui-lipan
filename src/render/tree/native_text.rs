@@ -132,14 +132,21 @@ pub(super) fn collect(
                     first = first.saturating_sub(usize::from(plan.extra_top));
                     count = usize::from(surface.cells.height());
                 }
-                let skip = (((clip.y - y) / ch).floor().max(0.) as usize).min(count);
-                let visible = ((clip.height / ch).ceil() as usize)
-                    .saturating_add(1)
-                    .min(count - skip);
-                // Scroll buffers include overscan. The compositor can move the
-                // viewport across this same drawing without repainting. Keep
-                // one line per source row throughout the scroll gesture.
-                let reflow = paragraphs && surface.native_scroll.is_none();
+                let skip = (((clip.y - y) / ch).ceil().max(0.) as usize).min(count);
+                let end = (((clip.y + clip.height - y) / ch).floor().max(0.) as usize).min(count);
+                let visible = end.saturating_sub(skip);
+                // The compositor can move the same scroll buffer without
+                // repainting. Keep the two rows that can slide through the
+                // clip tied to their source cells, including overscan.
+                let can_reflow = |top: f32| {
+                    paragraphs
+                        && surface.native_scroll.is_none_or(|plan| {
+                            plan.extra_left == 0
+                                && plan.extra_right == 0
+                                && top >= ch
+                                && top + ch < f32::from(surface.cells.height()) * ch
+                        })
+                };
                 let mut paragraph_start = None;
                 for (i, row) in doc
                     .visual_cache
@@ -165,15 +172,15 @@ pub(super) fn collect(
                         continue;
                     }
                     let row_index = first + skip + i;
-                    if reflow && !continuation {
-                        paragraph_start = Some((row_index, line.output.len()));
-                    }
                     let rect = NativeRect::new(
                         x + f32::from(*indent_cols) * cw,
                         y + (skip + i) as f32 * ch,
                         f32::from(layout.content_width - *indent_cols) * cw,
                         ch,
                     );
+                    if can_reflow(rect.y) && (!continuation || paragraph_start.is_none()) {
+                        paragraph_start = Some((row_index, line.output.len()));
+                    }
                     let heading = spans.first().and_then(|s| {
                         doc.doc_styles
                             .heading_styles
@@ -196,16 +203,20 @@ pub(super) fn collect(
                         continue;
                     };
                     let rows = &doc.visual_cache.lines;
-                    // Never reflow a fragment at the top or bottom of a scroll window.
-                    if rows.get(row_index + 1).is_some_and(|next| {
-                        matches!(
-                            next.kind,
-                            VisualLineKind::Text {
-                                continuation: true,
-                                ..
-                            }
-                        )
-                    }) {
+                    // Stop at the visible boundary even when the next
+                    // source row continues this paragraph offscreen.
+                    if i + 1 < visible
+                        && can_reflow(rect.y + ch)
+                        && rows.get(row_index + 1).is_some_and(|next| {
+                            next.source_line == row.source_line
+                                && matches!(
+                                    &next.kind,
+                                    VisualLineKind::Text {
+                                        continuation: true, links, indent_cols: indent, ..
+                                    } if links.is_empty() && indent == indent_cols
+                                )
+                        })
+                    {
                         continue;
                     }
                     paragraph_start = None;
@@ -243,7 +254,8 @@ pub(super) fn collect(
                         y: rect.y - (count - 1) as f32 * ch,
                         height: count as f32 * ch,
                         ..rect
-                    };
+                    }
+                    .intersection(clip);
                     if let Some(paragraph) = crate::host::NativeParagraph::from_rows(
                         op..line.output.len(),
                         &line.output[op..],

@@ -37,15 +37,28 @@ pub(crate) fn display_column(text: &str, byte_offset: usize) -> usize {
 /// When a column lands inside a wide character, its starting byte is returned.
 #[cfg(any(feature = "terminal", test))]
 pub(crate) fn byte_at_display_column(text: &str, column: usize) -> usize {
-    if column == 0 {
+    byte_at_display_hit(text, column, None)
+}
+
+/// Select at the closest whole grapheme boundary. A grid hit without
+/// sub-cell affinity retains the leading edge, even on a continuation.
+pub(crate) fn byte_at_display_hit(text: &str, column: usize, trailing: Option<bool>) -> usize {
+    if column == 0 && trailing != Some(true) {
         return 0;
     }
-
     let mut current = 0usize;
     for (byte, grapheme) in text.grapheme_indices(true) {
         let width = grapheme_width(grapheme);
         if current.saturating_add(width) > column {
-            return byte;
+            // Compare half-cell units so the second column of a wide
+            // character always snaps after it, including its leading half.
+            return if trailing
+                .is_some_and(|right| 2 * (column - current) + usize::from(right) >= width)
+            {
+                byte + grapheme.len()
+            } else {
+                byte
+            };
         }
         current = current.saturating_add(width);
     }

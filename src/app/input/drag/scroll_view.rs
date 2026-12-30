@@ -482,9 +482,9 @@ pub(crate) fn global_cursor_from_local(
 pub(crate) fn global_cursor_from_pointer(
     tree: &NodeTree,
     items: &[DocumentViewSharedLinearItem],
-    x: u16,
-    y: u16,
+    pointer: DocumentPointer,
 ) -> Option<usize> {
+    let DocumentPointer { x, y, .. } = pointer;
     if items.is_empty() {
         return None;
     }
@@ -496,7 +496,7 @@ pub(crate) fn global_cursor_from_pointer(
 
     if let Some(item) = pointer_doc {
         let nid = item.node_id?;
-        let local = document_view_cursor_from_coords(tree, x, y, nid)?;
+        let local = document_view_cursor_from_coords(tree, pointer, nid)?;
         return Some(item.global_start.saturating_add(local.min(item.text_len)));
     }
 
@@ -512,7 +512,7 @@ pub(crate) fn global_cursor_from_pointer(
         }
     }) {
         let nid = item.node_id?;
-        let local = document_view_cursor_from_coords(tree, x, y, nid)?;
+        let local = document_view_cursor_from_coords(tree, pointer, nid)?;
         return Some(item.global_start.saturating_add(local.min(item.text_len)));
     }
 

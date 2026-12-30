@@ -579,3 +579,266 @@ fn native_paragraphs_reflow_whole_visible_prose_and_map_mixed_direction_hits() {
     let frame = clipped.frame().unwrap().unwrap();
     assert!(frame.surfaces[0].paragraphs.is_empty());
 }
+
+#[test]
+fn scrolling_reflows_only_the_visible_interior_of_a_long_paragraph() {
+    use crate::host::{HostEvent, HostScroll, ScrollDelta};
+
+    struct Long;
+    impl Component for Long {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            DocumentView::new("aaaaaaa bbbbbbb ccccccc ddddddd eeeeeee fffffff ggggggg hhhhhhh")
+                .scroll_offset(2)
+                .scrollbar(false)
+                .into()
+        }
+    }
+
+    let mut options = profile();
+    options.columns = 8;
+    options.rows = 4;
+    options.native_rendering = true;
+    options.native_paragraphs = true;
+    for (delta, interior) in [
+        (-6., "ddddddd eeeeeee fffffff"),
+        (6., "ccccccc ddddddd eeeeeee"),
+    ] {
+        let mut app = HostedApp::new(App::new(), Long, (), options, ()).unwrap();
+        app.advance().unwrap();
+        let initial = app.frame().unwrap().unwrap();
+        let paragraph = &initial.surfaces[0].paragraphs[0];
+        assert_eq!(
+            paragraph.text().trim_end(),
+            "ccccccc ddddddd eeeeeee fffffff"
+        );
+        let generation = initial.generation;
+        app.presented(generation, PresentOutcome::Presented);
+        for _ in 0..2 {
+            app.dispatch(HostEvent::Scroll(HostScroll::new(
+                ScrollDelta::Pixels { x: 0.0, y: delta },
+                2,
+                1,
+            )));
+            app.advance().unwrap();
+            let frame = app.frame().unwrap().unwrap();
+            let surface = &frame.surfaces[1];
+            let [paragraph] = surface.paragraphs else {
+                panic!("expected reflow between the moving edges")
+            };
+            let lines = paragraph.reflow(|s| s.len() as f32 * 3.).unwrap();
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].text, interior);
+            // The final word's glyphs moved up two rows. Their target must
+            // stay fixed in the viewport as the surface slides past the pointer.
+            let last = interior.len() - 7;
+            let hit = lines[0]
+                .hit_test(
+                    54.,
+                    21.,
+                    &[crate::host::NativeCluster {
+                        bytes: last..last + 1,
+                        advance: 48.0..51.0,
+                        rtl: false,
+                    }],
+                )
+                .unwrap();
+            let input_y = surface.input_origin(frame.cell_size).y + i32::from(hit.row) * 20;
+            assert_eq!(input_y, if delta < 0. { 60 } else { 40 });
+            assert_eq!(paragraph.rect, NativeRect::new(0., 20., 80., 60.));
+            assert!(surface.origin.y + paragraph.rect.y as i32 >= surface.clip.y);
+            assert!(
+                surface.origin.y + (paragraph.rect.y + paragraph.rect.height) as i32
+                    <= surface.clip.y + surface.clip.height as i32
+            );
+            let generation = frame.generation;
+            app.presented(generation, PresentOutcome::Presented);
+        }
+    }
+}
+
+#[cfg(feature = "markdown")]
+#[test]
+fn selecting_reflowed_markdown_moves_highlights_with_the_original_cells() {
+    use crate::core::event::MouseButton;
+    use crate::host::{HostEvent, HostPointer, HostPointerKind, NativeCluster, NativeFont};
+
+    struct Rich;
+    impl Component for Rich {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            DocumentView::new("one **two** *three* 界abc אבג `end`")
+                .markdown()
+                .selection_style(Style::new().bg(Color::Blue))
+                .scrollbar(false)
+                .into()
+        }
+    }
+
+    let mut options = profile();
+    options.columns = 14;
+    options.native_rendering = true;
+    options.native_paragraphs = true;
+    let mut app = HostedApp::new(App::new(), Rich, (), options, ()).unwrap();
+    app.advance().unwrap();
+    let frame = app.frame().unwrap().unwrap();
+    let paragraph = &frame.surfaces[0].paragraphs[0];
+    assert!(
+        paragraph.reflow(|_| 1.).is_none(),
+        "a plain host must not lose styles"
+    );
+    let measure = |text: &str, spans: &[crate::host::NativeSpan]| {
+        assert_eq!(spans[0].start, 0);
+        for span in spans {
+            assert!(text.is_char_boundary(span.start as usize));
+            assert!((span.start as usize) < text.len());
+        }
+        text.chars().count() as f32 * 5.
+    };
+    let lines = paragraph.reflow_styled(measure).unwrap();
+    let [line] = lines.as_slice() else {
+        panic!("the measured text fits on one line")
+    };
+    assert_eq!(line.text, "one two three 界abc אבג end");
+    let style_at = |s: &str| {
+        line.spans
+            .iter()
+            .rfind(|span| span.start as usize <= line.text.find(s).unwrap())
+            .unwrap()
+    };
+    assert!(style_at("two").bold);
+    assert!(style_at("three").italic);
+    assert_eq!(style_at("end").font, NativeFont::Mono);
+    let cluster = |word: &str, advance| {
+        let start = line.text.find(word).unwrap();
+        NativeCluster {
+            bytes: start..start + word.len(),
+            advance,
+            rtl: false,
+        }
+    };
+    let clusters = [cluster("t", 20.0..25.0), cluster("a", 75.0..80.0)];
+    let map = line.hit_map();
+    let generation = frame.generation;
+    app.presented(generation, PresentOutcome::Presented);
+
+    for (kind, x, row) in [
+        (HostPointerKind::Down(MouseButton::Left), 21., 0),
+        (HostPointerKind::Drag(MouseButton::Left), 76., 1),
+    ] {
+        let hit = map.hit_test(x, 10., &clusters).unwrap();
+        assert_eq!(hit.row, row);
+        app.dispatch(HostEvent::Pointer(HostPointer::new(
+            kind, hit.column, hit.row,
+        )));
+    }
+    app.advance().unwrap();
+    let selected = app.frame().unwrap().unwrap();
+    let surface = &selected.surfaces[0];
+    assert_eq!(surface.damage, Damage::Full);
+    let paragraph = &surface.paragraphs[0];
+    assert!(paragraph.backdrop.is_some());
+    let lines = paragraph.reflow_styled(measure).unwrap();
+    let line = &lines[0];
+    let highlighted = |word: &str| {
+        line.spans
+            .iter()
+            .rfind(|span| span.start as usize <= line.text.find(word).unwrap())
+            .unwrap()
+            .background
+    };
+    assert_eq!(highlighted("one"), None);
+    assert_eq!(highlighted("two"), Some(Color::Blue));
+    assert_eq!(highlighted("界"), Some(Color::Blue));
+    assert_eq!(highlighted("end"), None);
+}
+
+#[test]
+fn shaped_drag_uses_the_visual_row_and_the_nearest_grapheme_boundary() {
+    use crate::core::event::MouseButton::Left;
+    use crate::host::{HostEvent, HostPointer, HostPointerKind, NativeCluster, NativeTextHit};
+    use std::{cell::RefCell, rc::Rc};
+
+    struct Prose(Rc<RefCell<String>>);
+    impl Component for Prose {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let selected = self.0.clone();
+            DocumentView::new("header\nab👩‍💻wxyz ABCDEFGH\ntrailer")
+                .scrollbar(false)
+                .on_select(Callback::new(
+                    move |event: crate::widgets::DocumentSelectEvent| {
+                        *selected.borrow_mut() = event.selected_text.to_string();
+                    },
+                ))
+                .into()
+        }
+    }
+
+    let mut options = profile();
+    options.columns = 8;
+    options.rows = 3;
+    options.native_rendering = true;
+    options.native_paragraphs = true;
+    let selected = Rc::new(RefCell::new(String::new()));
+    let mut app = HostedApp::new(App::new(), Prose(selected.clone()), (), options, ()).unwrap();
+    app.advance().unwrap();
+    let frame = app.frame().unwrap().unwrap();
+    let [paragraph] = frame.surfaces[0].paragraphs else {
+        panic!("expected reflow, found {:?}", frame.surfaces[0].primitives)
+    };
+    let lines = paragraph
+        .reflow_styled(|s, _| s.chars().count() as f32 * 4.)
+        .unwrap();
+    let [line] = lines.as_slice() else {
+        panic!("expected a single line")
+    };
+    assert_eq!(line.text, "ab👩‍💻wxyz ABCDEFGH");
+    let emoji = NativeCluster {
+        bytes: 2..2 + "👩‍💻".len(),
+        advance: 8.0..16.0,
+        rtl: false,
+    };
+    let map = line.hit_map();
+    let generation = frame.generation;
+    app.presented(generation, PresentOutcome::Presented);
+    let at = |kind, hit: NativeTextHit| {
+        let mut pointer = HostPointer::new(kind, 0, 1);
+        pointer.set_text_hit(hit.fraction >= 0.5);
+        pointer.column = hit.column;
+        pointer.row = hit.row;
+        HostEvent::Pointer(pointer)
+    };
+    let hit = |x| map.hit_test(x, 25., std::slice::from_ref(&emoji)).unwrap();
+    // Hit the right half of the first cell, then the left half of the second.
+    app.dispatch(at(HostPointerKind::Down(Left), hit(11.)));
+    app.dispatch(at(HostPointerKind::Drag(Left), hit(13.)));
+    app.advance().unwrap();
+    assert_eq!(selected.borrow().as_str(), "👩‍💻");
+
+    // The last glyph occupies the final cell of the scrollable viewport, but
+    // both drag reports are on the interior row of the shaped paragraph.
+    app.dispatch(at(HostPointerKind::Drag(Left), hit(10.)));
+    app.dispatch(at(HostPointerKind::Drag(Left), map.end_hit()));
+    app.advance().unwrap();
+    assert_eq!(selected.borrow().as_str(), "👩‍💻wxyz ABCDEFGH");
+    assert!(!app.runner.stationary_drag_autoscroll_pending());
+}

@@ -20,7 +20,7 @@ pub use pane_input::PaneInput;
 #[cfg(feature = "native-render")]
 mod paragraph;
 #[cfg(feature = "native-render")]
-pub use paragraph::{NativeCluster, NativeLine, NativeParagraph, NativeTextHit};
+pub use paragraph::{NativeCluster, NativeHitMap, NativeLine, NativeParagraph, NativeTextHit};
 #[cfg(feature = "native-render")]
 mod primitive;
 #[cfg(feature = "native-render")]
@@ -32,6 +32,7 @@ mod wait;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::app::runner::{BoxedHostedApp, HostedApp};
+pub(crate) use event::TextHit;
 pub use event::{
     HostEvent, HostPointer, HostPointerKind, HostScroll, HostSemanticAction,
     HostSemanticActionKind, HostSize, Preedit, ScrollDelta, SemanticScrollDirection,

@@ -845,8 +845,7 @@ impl<C: Component> AppRunner<C> {
             && content_rect.contains(x as i16, y as i16)
             && let Some(cursor) = crate::app::input::drag::document_view_cursor_from_coords(
                 &self.core.tree,
-                x,
-                y,
+                self.document_pointer(x, y),
                 hit,
             )
         {
