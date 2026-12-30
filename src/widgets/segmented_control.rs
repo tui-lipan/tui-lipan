@@ -321,7 +321,7 @@ impl Segment {
             overlay(self.focus, ThemeRole::Focus),
             overlay(self.hover, ThemeRole::Accent),
             segment_overlay(self.disabled, theme.muted.dim()),
-            canvas.focused(),
+            canvas.focus_visible(),
             canvas.hovered(),
             canvas.disabled(),
         );
