@@ -1103,7 +1103,7 @@ mod tests {
             }
         }
 
-        let scenarios: [(&str, String, Vec<&str>); 3] = [
+        let scenarios: [(&str, String, Vec<&str>); 4] = [
             (
                 "long_paragraph",
                 "Streaming prose with **bold**, `code`, and [link](https://example.org) and café 🌿. "
@@ -1140,6 +1140,19 @@ mod tests {
                     "rust\n",
                     "let reopened = 2;\n",
                     "```\nAfter fence.",
+                ],
+            ),
+            (
+                "table_absorbing_unterminated_rows",
+                format!(
+                    "{}\n\nName | Status\n--- | ---\nThe next service name",
+                    "Leading report context line for table streaming. ".repeat(12)
+                ),
+                vec![
+                    " | online\n",
+                    "- second service name",
+                    " | degraded\n",
+                    "plain paragraph after table\n",
                 ],
             ),
         ];

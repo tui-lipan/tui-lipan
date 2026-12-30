@@ -408,6 +408,46 @@ fn closed_block_next_line(
 
 // ─── Tail checkpoint builders ───────────────────────────────────────────────
 
+fn is_blank_line_block(block: &FormattedBlock) -> bool {
+    matches!(
+        block,
+        FormattedBlock::Lines(lines)
+            if lines.len() == 1
+                && lines[0].spans.len() == 1
+                && lines[0].spans[0].content.is_empty()
+                && lines[0].links.is_empty()
+    )
+}
+
+/// Returns true when `blocks[block_idx]` starts on the unterminated `last_line`
+/// immediately after a `FormattedBlock::Table` with no intervening source blank
+/// line. Appending `| ...` to `last_line` can turn it into another row of that
+/// table even if it currently parses as a paragraph or list item.
+fn unterminated_line_follows_table(
+    blocks: &[FormattedBlock],
+    block_idx: usize,
+    last_line: usize,
+) -> bool {
+    let Some(FormattedBlock::Table(table)) = blocks[..block_idx]
+        .iter()
+        .rev()
+        .find(|block| !is_blank_line_block(block))
+    else {
+        return false;
+    };
+    let table_next_line = table.source_line_start + 2 + table.rows.len();
+    if table_next_line != last_line {
+        return false;
+    }
+    match &blocks[block_idx] {
+        FormattedBlock::Lines(lines) => lines
+            .first()
+            .is_some_and(|line| line.source_line == last_line),
+        FormattedBlock::List(list) => list.source_line_start == last_line,
+        _ => false,
+    }
+}
+
 fn build_tail_checkpoint(
     blocks: &mut [FormattedBlock],
     last_kind: Option<ParsedBlockKind>,
@@ -419,6 +459,10 @@ fn build_tail_checkpoint(
     let kind = last_kind?;
     let block_idx = blocks.len().checked_sub(1)?;
     let last_line = src_lines.last()?.line_no;
+
+    if unterminated_line_follows_table(blocks, block_idx, last_line) {
+        return None;
+    }
 
     match (kind, &mut blocks[block_idx]) {
         (ParsedBlockKind::Paragraph { .. }, FormattedBlock::Lines(lines)) => {
@@ -2102,6 +2146,154 @@ mod tests {
         for case in cases {
             assert_stream_matches_cold_by_char(&fmt, &styles, case);
         }
+    }
+
+    #[test]
+    fn unterminated_line_after_table_absorbs_row_on_pipe_append() {
+        let styles = rich_styles();
+        let long_prefix = format!("{}\n\n", "Completed leading section prose. ".repeat(20));
+        assert!(long_prefix.len() > 512);
+
+        let spacings = [
+            MarkdownSpacing::BALANCED,
+            MarkdownSpacing::LOOSE,
+            MarkdownSpacing::COMPACT,
+            MarkdownSpacing {
+                between_blocks: SourceSpacing::Always,
+                ..MarkdownSpacing::BALANCED
+            },
+        ];
+
+        for spacing in spacings {
+            let fmt = MarkdownFormatter::default().spacing(spacing);
+
+            // Split before first internal pipe right after header + separator.
+            assert_stream_matches_cold_chunks(
+                &fmt,
+                &styles,
+                &[
+                    &format!("{long_prefix}Name | Status\n--- | ---\nThe next service name"),
+                    " | online\n",
+                    "Another service name",
+                    " | degraded\n",
+                ],
+            );
+
+            // Leading pipe only (no internal pipe yet) before first internal pipe arrives.
+            assert_stream_matches_cold_chunks(
+                &fmt,
+                &styles,
+                &[
+                    &format!("{long_prefix}Name | Status\n--- | ---\n| leading pipe service"),
+                    " | online |\n",
+                ],
+            );
+
+            // Split before first internal pipe after an existing data row.
+            assert_stream_matches_cold_chunks(
+                &fmt,
+                &styles,
+                &[
+                    &format!(
+                        "{long_prefix}Name | Status\n--- | ---\nalpha | ok\nThe next service name"
+                    ),
+                    " | online\n",
+                ],
+            );
+
+            // Potential unordered and ordered list items immediately after a table
+            // must also be absorbed into the table once an internal pipe arrives.
+            assert_stream_matches_cold_chunks(
+                &fmt,
+                &styles,
+                &[
+                    &format!("{long_prefix}Name | Status\n--- | ---\n- service item name"),
+                    " | online\n",
+                ],
+            );
+            assert_stream_matches_cold_chunks(
+                &fmt,
+                &styles,
+                &[
+                    &format!(
+                        "{long_prefix}Name | Status\n--- | ---\nalpha | ok\n1. numbered service item"
+                    ),
+                    " | online\n",
+                ],
+            );
+
+            // Blank line or terminated line after table must stay a separate paragraph.
+            assert_stream_matches_cold_chunks(
+                &fmt,
+                &styles,
+                &[
+                    &format!("{long_prefix}Name | Status\n--- | ---\n\nThe next service name"),
+                    " | online\n",
+                ],
+            );
+            assert_stream_matches_cold_chunks(
+                &fmt,
+                &styles,
+                &[
+                    &format!("{long_prefix}Name | Status\n--- | ---\nThe next service name\n"),
+                    " | online\n",
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn adjacent_block_dissolution_and_absorption_transitions_match_cold() {
+        let styles = rich_styles();
+        let fmt = MarkdownFormatter::default();
+        let long_para = format!("{}\n", "Adjacent paragraph body line. ".repeat(20));
+        assert!(long_para.len() > 512);
+
+        // Table separator dissolving back into preceding paragraph.
+        assert_stream_matches_cold_chunks(
+            &fmt,
+            &styles,
+            &[&format!("{long_para}Name | Status\n--- | ---"), "x\nnext"],
+        );
+
+        // Horizontal rule dissolving back into preceding paragraph.
+        assert_stream_matches_cold_chunks(
+            &fmt,
+            &styles,
+            &[&format!("{long_para}---"), "x continues paragraph"],
+        );
+
+        // Unterminated opening backtick fence invalidated by backtick in info string.
+        assert_stream_matches_cold_chunks(
+            &fmt,
+            &styles,
+            &[&format!("{long_para}```inline code"), "``` continues"],
+        );
+
+        // Long numeric line after ordered list becoming the next ordered list item.
+        let long_list: String = (0..25)
+            .map(|i| format!("{}. Existing ordered item {i} body text\n", i + 1))
+            .collect();
+        assert!(long_list.len() > 512);
+        assert_stream_matches_cold_chunks(
+            &fmt,
+            &styles,
+            &[
+                &format!("{long_list}123456789012345678"),
+                ". absorbed ordered item\n",
+            ],
+        );
+
+        // Table immediately after a long paragraph (no blank line) followed by
+        // an unterminated line that gains an internal pipe.
+        assert_stream_matches_cold_chunks(
+            &fmt,
+            &styles,
+            &[
+                &format!("{long_para}Name | Status\n--- | ---\nThe next service name"),
+                " | online\n",
+            ],
+        );
     }
 
     #[test]
