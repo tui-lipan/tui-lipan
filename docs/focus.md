@@ -59,8 +59,10 @@ clicking content inside a splitter still follows the normal pointer focus rules.
 A widget with `.focusable(true).tab_stop(false)` is omitted from Tab traversal but remains
 reachable by pointer focus and `ctx.request_focus(key)`. A non-focusable widget cannot become a
 focus target. An element subtree with `.pointer_focus(false)` keeps hit testing and pointer
-callbacks, Tab traversal, and explicit `request_focus` behavior; only pointer acquisition is
-disabled. Incidental controls such as `Accordion`, `DraggableTabBar`, `DragSource`, `Hyperlink`, `PanView`,
+callbacks, Tab traversal, and explicit `request_focus` behavior. Both this setting and
+`FocusScope::Exclude` let users click and drag to select text or bytes without moving keyboard focus.
+
+Incidental controls such as `Accordion`, `DraggableTabBar`, `DragSource`, `Hyperlink`, `PanView`,
 `Splitter`, and `Tabs` are not focusable by default; opt in when their keyboard behavior belongs in the app's focus
 ring. Input, editor, and primary data surfaces remain focusable by default.
 

@@ -12,8 +12,8 @@ use crate::widgets::internal::{
     terminal_node_selection_text,
 };
 use crate::widgets::{
-    DocumentSelectEvent, DragCancelEvent, DragOverEvent, DraggableTabTransferEvent, InputEvent,
-    ProgressEvent, ScrollEvent, ScrollMetrics, TabsEvent, TextAreaEvent, calc_scroll_view_window,
+    DocumentSelectEvent, DragCancelEvent, DragOverEvent, DraggableTabTransferEvent, ProgressEvent,
+    ScrollEvent, ScrollMetrics, TabsEvent, TextAreaEvent, calc_scroll_view_window,
     normalize_input_offset,
 };
 #[cfg(feature = "terminal")]
@@ -1178,43 +1178,6 @@ impl<C: Component> AppRunner<C> {
         } else if anchor.is_some() {
             node.emit_view_caret();
         }
-    }
-
-    /// Handle input mouse drag selection.
-    pub(crate) fn handle_input_drag(&mut self, x: u16, id: NodeId, anchor: usize) -> bool {
-        if let Some((value, cursor, anchor_opt, on_change, read_only)) =
-            drag::handle_input_drag(&self.core.tree, x, id, anchor)
-        {
-            // Only emit if cursor actually changed
-            let current_cursor = if let NodeKind::Input(node) = &self.core.tree.node(id).kind {
-                node.cursor
-            } else {
-                return false;
-            };
-
-            if cursor == current_cursor {
-                return false; // Cursor hasn't changed, no need to render
-            }
-
-            if let Some(cb) = on_change {
-                if let NodeKind::Input(node) = &mut self.core.tree.node_mut(id).kind {
-                    node.uncontrolled
-                        .record_reported(value.clone(), cursor, anchor_opt);
-                }
-                cb.emit(InputEvent {
-                    value,
-                    cursor,
-                    anchor: anchor_opt,
-                });
-            } else if read_only {
-                self.widgets
-                    .read_only_selection
-                    .insert(id, (cursor, anchor_opt));
-            }
-            self.animation.reset_blink();
-            return true;
-        }
-        false
     }
 
     pub(super) fn document_pointer(&self, x: u16, y: u16) -> drag::DocumentPointer {

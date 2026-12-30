@@ -1,7 +1,7 @@
 use crate::app::input::mouse::types::{
     CheckboxToggle, DocumentClick, DragSourceGrab, DraggableTabBarAction, FlowchartItemClick,
-    FrameLabelClick, GraphNodeClick, HitActions, InputChange, ListSelect, ProgressChange,
-    SliderChange, SplitterGrab, TableSelect, TabsChange, TextAreaChange,
+    FrameLabelClick, GraphNodeClick, HitActions, ListSelect, ProgressChange, SliderChange,
+    SplitterGrab, TableSelect, TabsChange, TextAreaChange,
 };
 #[cfg(feature = "diff-view")]
 use crate::app::input::mouse::types::{
@@ -633,31 +633,6 @@ pub(crate) fn gather_hit_actions(
         cur = n.parent;
     }
 
-    let input_change = match &node.kind {
-        NodeKind::Input(input_node) => {
-            let geometry = input_node.geometry(node.rect);
-            if input_node.accepts_pointer_text()
-                && geometry.field.contains(x as i16, y as i16)
-                && !geometry.content.is_empty()
-            {
-                Some(InputChange {
-                    on_change: input_node.on_change.clone(),
-                    value: input_node.value.clone(),
-                    cursor: input_node.cursor,
-                    focusable: input_node.focusable,
-                    prefix: input_node.prefix.clone(),
-                    content: geometry.content,
-                    node_id: node.id,
-                    read_only: input_node.read_only,
-                    masked: input_node.mask.is_some(),
-                })
-            } else {
-                None
-            }
-        }
-        _ => None,
-    };
-
     let list_select = match &node.kind {
         NodeKind::List(list_node)
             if list_node.on_select.is_some()
@@ -807,7 +782,6 @@ pub(crate) fn gather_hit_actions(
         on_drag,
         on_drag_end,
         document_click,
-        input_change,
         list_select,
         table_select,
         tabs_change,
@@ -1065,7 +1039,6 @@ pub(crate) fn gather_text_area_change(
         value: ta.value.clone(),
         cursor: ta.cursor,
         anchor: ta.anchor,
-        focusable: ta.focusable,
         border: ta.border,
         padding: ta.padding,
         line_numbers: ta.line_numbers,

@@ -589,6 +589,11 @@ impl WidgetNode for TextAreaNode {
         self.on_blur.as_ref()
     }
 
+    fn primary_hit_test_refinement(&self, _x: i16, _y: i16, _rect: Rect) -> Option<bool> {
+        // Read-only text supports drag selection without a click action.
+        (self.read_only && !self.disabled).then_some(true)
+    }
+
     fn has_on_click(&self) -> bool {
         !self.disabled
             && (self.on_click.is_some()

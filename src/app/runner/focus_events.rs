@@ -27,6 +27,13 @@ impl<C: Component> AppRunner<C> {
             crate::app::input::handlers::diagram::reveal_focus(&mut self.core.tree, focus.id);
         }
         if let Some(change) = change {
+            if let Some(id) = self.focus.focused
+                && self.core.tree.is_valid(id)
+                && let crate::core::node::NodeKind::Input(input) =
+                    &mut self.core.tree.node_mut(id).kind
+            {
+                input.selected_without_focus = false;
+            }
             self.core.focus.update_from_tree(
                 &self.core.tree,
                 self.focus.focused,

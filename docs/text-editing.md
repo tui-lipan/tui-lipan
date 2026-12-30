@@ -188,6 +188,9 @@ fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
 }
 ```
 
+`Input` hides its selection when it loses keyboard focus. A selection made by pointer
+without taking focus stays visible, so users can see what they are copying.
+
 Selections remain visible by default when a `TextArea` loses focus through
 keyboard or programmatic focus changes, matching `DocumentView`. Use
 `show_selection_when_unfocused(false)` to opt out, and set
