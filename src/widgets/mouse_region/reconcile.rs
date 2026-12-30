@@ -36,6 +36,7 @@ pub(crate) fn reconcile_mouse_region(
             on_right_drag: region.on_right_drag.clone(),
             on_right_drag_end: region.on_right_drag_end.clone(),
             right_drag_required_mods: region.right_drag_required_mods,
+            on_hover_press: region.on_hover_press.clone(),
             on_hover_change: region.on_hover_change.clone(),
             hit_test: region.hit_test.clone(),
             capture_click: region.capture_click,

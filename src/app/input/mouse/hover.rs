@@ -64,6 +64,7 @@ pub(crate) fn mouse_region_hover_state(
             Some(MouseRegionHoverState {
                 id,
                 identity: region.hover_identity,
+                on_hover_press: region.on_hover_press.clone(),
                 on_hover_change: region.on_hover_change.clone(),
                 affects_paint: node.hover_affects_paint(),
             })

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use tui_lipan::TestBackend;
-use tui_lipan::core::event::{MouseEvent, MouseKind};
+use tui_lipan::core::event::{MouseButton, MouseEvent, MouseKind};
 use tui_lipan::prelude::*;
 
 const DELAY: Duration = Duration::from_millis(1000);
@@ -100,6 +100,18 @@ fn swapping_tooltips_ends_the_old_fade_and_skips_the_new_one() {
         "the old tooltip kept fading over the new one"
     );
     assert!(shows(&backend, "Snooze-tip"));
+
+    // A press dismisses even an animated tooltip immediately.
+    backend
+        .send_mouse(MouseEvent {
+            x: 0,
+            y: 0,
+            kind: MouseKind::Down(MouseButton::Left),
+            mods: KeyMods::NONE,
+        })
+        .unwrap();
+    backend.render();
+    assert!(!shows(&backend, "Snooze-tip"));
 }
 
 #[test]

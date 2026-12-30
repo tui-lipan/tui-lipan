@@ -125,8 +125,13 @@ fn a_tooltip_describes_the_control_it_covers_while_closed_and_open() {
     assert!(save.focused);
     assert_eq!(save.description.as_deref(), Some("Saved just now"));
     assert_eq!(save.expanded, None);
+    // The press hides the popup, but the control keeps the updated description.
+    let text = app.snapshot().frame.plain_text();
+    assert!(!text.contains("Saved just now"), "{text}");
+    app.execute_script("key:x").unwrap();
     let text = app.snapshot().frame.plain_text();
     assert!(text.contains("Saved just now"), "{text}");
+    assert_eq!(help(&app, "save").as_deref(), Some("Saved just now"));
 }
 
 #[test]

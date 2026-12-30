@@ -724,6 +724,7 @@ pub(crate) struct MouseRegionHoverState {
     /// The region's `hover_identity`: the same node under another identity is another region.
     pub identity: u64,
     pub on_hover_change: Option<Callback<bool>>,
+    pub(crate) on_hover_press: Option<Callback<()>>,
     pub affects_paint: bool,
 }
 

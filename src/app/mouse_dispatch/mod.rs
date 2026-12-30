@@ -406,6 +406,14 @@ fn dispatch_mouse_inner<C: Component, T: MouseDispatchCtx<C>>(
     if should_update_hover {
         hover_dirty = ctx.update_hover(x, y);
     }
+    // Notify passive wrappers even when the child owns the click or starts a drag.
+    if matches!(mouse.kind, MouseKind::Down(_)) {
+        for region in &ctx.mouse_state().mouse_region_hover_chain {
+            if let Some(press) = &region.on_hover_press {
+                press.emit(());
+            }
+        }
+    }
 
     if let Some(result) = transition_scroll_wheel(ctx, mouse, x, y) {
         return result;

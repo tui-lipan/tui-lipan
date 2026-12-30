@@ -240,7 +240,7 @@ fn a_zero_skip_delay_always_waits() {
 }
 
 #[test]
-fn a_click_waits_for_hover_but_the_next_key_shows_the_tooltip() {
+fn a_press_cancels_pending_hover_but_the_next_key_shows_the_tooltip() {
     let mut backend = backend();
     let rect = backend.rect_of_key(&"beta".into()).unwrap();
     for kind in [
@@ -256,6 +256,7 @@ fn a_click_waits_for_hover_but_the_next_key_shows_the_tooltip() {
             })
             .unwrap();
     }
+    wait(&mut backend, DELAY + STEP);
     assert!(!shows(&backend, "tip-b"));
     hover(&mut backend, EMPTY);
     assert!(!shows(&backend, "tip-b"));
@@ -331,6 +332,61 @@ impl Component for StatefulTriggerApp {
             tooltip = tooltip.open(open);
         }
         VStack::new().height(Length::Px(1)).child(tooltip).into()
+    }
+}
+
+#[test]
+fn pressing_a_visible_tooltip_dismisses_it_until_reentry_and_keeps_the_click() {
+    for delay in [Duration::ZERO, DELAY] {
+        let mut backend = TestBackend::new(StatefulTriggerApp);
+        backend.state_mut().delay = delay;
+        backend.render();
+        let rect = rect_of(&backend, "count 0").unwrap();
+        let (x, y) = (rect.x as u16, rect.y as u16);
+        move_to(&mut backend, x, y);
+        wait(&mut backend, delay + STEP);
+        assert!(backend.capture_frame().plain_text().contains("tip"));
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    x,
+                    y,
+                    kind,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+            backend.render();
+            assert!(
+                !backend.capture_frame().plain_text().contains("tip"),
+                "{delay:?} {kind:?}"
+            );
+        }
+        move_to(&mut backend, x + 1, y);
+        wait(&mut backend, DELAY + STEP);
+        let frame = backend.capture_frame().plain_text();
+        assert!(
+            frame.contains("count 1") && !frame.contains("tip"),
+            "{frame}"
+        );
+        // Do not force a render here. An immediate tooltip needs to subscribe
+        // to re-entry even while the press is suppressing it.
+        for (x, y) in [(29, 5), (x, y)] {
+            backend
+                .send_mouse(MouseEvent {
+                    x,
+                    y,
+                    kind: MouseKind::Moved,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+        }
+        if !delay.is_zero() {
+            wait(&mut backend, delay + STEP);
+        }
+        assert!(backend.capture_frame().plain_text().contains("tip"));
     }
 }
 
