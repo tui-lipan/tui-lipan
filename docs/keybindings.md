@@ -257,6 +257,7 @@ See [`focus.md`](focus.md) for the full keyboard dispatch order and [`widgets/te
   - **Whitespace** separates steps: `ctrl+x b` → Ctrl+X, then `b`.
   - Each step is a single **combination** (`ctrl-shift-up`, `super-c`, …).
 - **`KeyBindings`**: **alternatives** for the same logical shortcut.
+  - For a single key without modifiers, use `KeyBindings::from(KeyCode::Up)`.
   - **Comma** separates alternatives: `ctrl+d, ctrl+q` → either binding.
 
 So `ctrl+x b, ctrl+q` means: *(Ctrl+X then B)* **or** *Ctrl+Q*.

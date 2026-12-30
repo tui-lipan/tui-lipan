@@ -316,7 +316,8 @@ HStack::new()
   `Home` and `End` look only on the first or last page and scroll there even if it has no control.
   For [lazy rows](widgets/layout.md#building-rows-on-demand), give `current_key` the key
   returned by the row key function.
-- Add `h` and `l` alongside the arrows with `.previous_keys("h".parse()?).next_keys("l".parse()?)`.
+- Add `h` and `l` alongside the arrows with
+  `.previous_keys(KeyCode::Char('h').into()).next_keys(KeyCode::Char('l').into())`.
   Mouse and multi-step bindings never match. Printable keys stay with the editor while typing.
 - **Movement events** — `.on_move(Callback<Key>)` runs after each navigation key move,
   including wrapping and moves that mount a row before focusing it. Only the group that moved focus reports the destination's key. Entering

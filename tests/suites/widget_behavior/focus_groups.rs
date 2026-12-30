@@ -854,8 +854,9 @@ impl Component for SearchEdgeApp {
                     .focus_group(
                         FocusGroup::horizontal()
                             .search_key(ctx.state.search_key)
-                            .previous_keys("h, up".parse().unwrap())
-                            .next_keys("l, down, shift-1, g g, wheelup".parse().unwrap()),
+                            .wrap(true)
+                            .previous_keys(KeyCode::Up.into())
+                            .next_keys("h, l, down, shift-1, g g, wheelup".parse().unwrap()),
                     ),
             )
             .into()
