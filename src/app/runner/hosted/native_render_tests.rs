@@ -764,3 +764,81 @@ fn selecting_reflowed_markdown_moves_highlights_with_the_original_cells() {
     assert_eq!(highlighted("界"), Some(Color::Blue));
     assert_eq!(highlighted("end"), None);
 }
+
+#[test]
+fn shaped_drag_uses_the_visual_row_and_the_nearest_grapheme_boundary() {
+    use crate::core::event::MouseButton::Left;
+    use crate::host::{HostEvent, HostPointer, HostPointerKind, NativeCluster, NativeTextHit};
+    use std::{cell::RefCell, rc::Rc};
+
+    struct Prose(Rc<RefCell<String>>);
+    impl Component for Prose {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let selected = self.0.clone();
+            DocumentView::new("header\nab👩‍💻wxyz ABCDEFGH\ntrailer")
+                .scrollbar(false)
+                .on_select(Callback::new(
+                    move |event: crate::widgets::DocumentSelectEvent| {
+                        *selected.borrow_mut() = event.selected_text.to_string();
+                    },
+                ))
+                .into()
+        }
+    }
+
+    let mut options = profile();
+    options.columns = 8;
+    options.rows = 3;
+    options.native_rendering = true;
+    options.native_paragraphs = true;
+    let selected = Rc::new(RefCell::new(String::new()));
+    let mut app = HostedApp::new(App::new(), Prose(selected.clone()), (), options, ()).unwrap();
+    app.advance().unwrap();
+    let frame = app.frame().unwrap().unwrap();
+    let [paragraph] = frame.surfaces[0].paragraphs else {
+        panic!("expected reflow, found {:?}", frame.surfaces[0].primitives)
+    };
+    let lines = paragraph
+        .reflow_styled(|s, _| s.chars().count() as f32 * 4.)
+        .unwrap();
+    let [line] = lines.as_slice() else {
+        panic!("expected a single line")
+    };
+    assert_eq!(line.text, "ab👩‍💻wxyz ABCDEFGH");
+    let emoji = NativeCluster {
+        bytes: 2..2 + "👩‍💻".len(),
+        advance: 8.0..16.0,
+        rtl: false,
+    };
+    let map = line.hit_map();
+    let generation = frame.generation;
+    app.presented(generation, PresentOutcome::Presented);
+    let at = |kind, hit: NativeTextHit| {
+        let mut pointer = HostPointer::new(kind, 0, 1);
+        pointer.set_text_hit(hit.fraction >= 0.5);
+        pointer.column = hit.column;
+        pointer.row = hit.row;
+        HostEvent::Pointer(pointer)
+    };
+    let hit = |x| map.hit_test(x, 25., std::slice::from_ref(&emoji)).unwrap();
+    // Hit the right half of the first cell, then the left half of the second.
+    app.dispatch(at(HostPointerKind::Down(Left), hit(11.)));
+    app.dispatch(at(HostPointerKind::Drag(Left), hit(13.)));
+    app.advance().unwrap();
+    assert_eq!(selected.borrow().as_str(), "👩‍💻");
+
+    // The last glyph occupies the final cell of the scrollable viewport, but
+    // both drag reports are on the interior row of the shaped paragraph.
+    app.dispatch(at(HostPointerKind::Drag(Left), hit(10.)));
+    app.dispatch(at(HostPointerKind::Drag(Left), map.end_hit()));
+    app.advance().unwrap();
+    assert_eq!(selected.borrow().as_str(), "👩‍💻wxyz ABCDEFGH");
+    assert!(!app.runner.stationary_drag_autoscroll_pending());
+}

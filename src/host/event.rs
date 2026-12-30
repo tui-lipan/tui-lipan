@@ -168,6 +168,13 @@ impl HostSize {
     }
 }
 
+/// Keep the physical row for edge scrolling and the logical half of the source cell for selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TextHit {
+    pub visual_row: u16,
+    pub trailing: bool,
+}
+
 /// A pointer event, at a cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -185,11 +192,23 @@ pub struct HostPointer {
     /// When `true`, `column`, `row`, and `sub_cell` are clamped to the nearest edge of the content
     /// area while the host still delivers the gesture under an active pointer grab.
     pub outside: bool,
+    pub(crate) text_hit: Option<TextHit>,
     /// The modifiers held.
     pub modifiers: KeyMods,
 }
 
 impl HostPointer {
+    /// Mark a shaped text hit before replacing the pointer coordinates with
+    /// the source cell. Pass `hit.fraction >= 0.5` for `trailing`. Selection
+    /// snaps to the nearer glyph edge while autoscroll uses the original row.
+    #[cfg(feature = "native-render")]
+    pub fn set_text_hit(&mut self, trailing: bool) {
+        self.text_hit = Some(TextHit {
+            visual_row: self.row,
+            trailing,
+        });
+    }
+
     /// A pointer event at a cell, with no modifiers held.
     pub const fn new(kind: HostPointerKind, column: u16, row: u16) -> Self {
         Self {
@@ -198,6 +217,7 @@ impl HostPointer {
             row,
             sub_cell: None,
             outside: false,
+            text_hit: None,
             modifiers: KeyMods::NONE,
         }
     }

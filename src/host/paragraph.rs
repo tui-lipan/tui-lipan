@@ -364,6 +364,20 @@ impl NativeLine<'_> {
 }
 
 impl NativeHitMap {
+    /// Trailing edge of the final logical character. Use this for unused
+    /// rows below the last reflowed line, including in right-to-left text.
+    pub fn end_hit(&self) -> NativeTextHit {
+        let cells = &self.source.cells;
+        let end = cells.partition_point(|cell| cell.byte < self.bytes.end);
+        // Only non-empty lines of complete source cells can produce a map.
+        let last = &cells[end - 1];
+        NativeTextHit {
+            column: last.column + (last.width - 1),
+            row: last.row,
+            fraction: 1.0_f32.next_down(),
+        }
+    }
+
     /// Resolve hits just like [`NativeLine::hit_test`], after the frame is released.
     pub fn hit_test(&self, x: f32, y: f32, clusters: &[NativeCluster]) -> Option<NativeTextHit> {
         let text = &self.source.text[self.bytes.clone()];

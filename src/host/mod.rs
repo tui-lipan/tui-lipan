@@ -32,6 +32,7 @@ mod wait;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::app::runner::{BoxedHostedApp, HostedApp};
+pub(crate) use event::TextHit;
 pub use event::{
     HostEvent, HostPointer, HostPointerKind, HostScroll, HostSemanticAction,
     HostSemanticActionKind, HostSize, Preedit, ScrollDelta, SemanticScrollDirection,

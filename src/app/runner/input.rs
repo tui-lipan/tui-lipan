@@ -2,7 +2,7 @@
 use super::input_queue::{EventSource, InputQueue};
 use super::inspector::AppInput;
 use super::key_dispatch::KeyHandler;
-use super::pointer_burst::{BurstEnd, CoalescedPointer, PointerBurst};
+use super::pointer_burst::{BurstEnd, CoalescedPointer, PointerBurst, PointerDetails};
 use super::{
     AppRunner, DirtyLevel, DirtyTracker, active_drag_dirty_level, apply_dirty_level,
     effective_active_drag_dirty_level, mouse_dispatch_dirty_level,
@@ -232,8 +232,8 @@ impl<C: Component> AppRunner<C> {
         dirty: &mut DirtyTracker,
     ) -> Result<bool> {
         crate::debug::increment_mouse_events();
-        self.mouse.sub_cell.set(pointer.sub_cell);
-        self.mouse.pointer_outside.set(pointer.outside);
+        let details = PointerDetails::from(pointer);
+        details.apply(&mut self.mouse);
         let motion_only = match self.receive_pointer(pointer) {
             CoalescedPointer::Ignored => false,
             CoalescedPointer::BoundWheel(trigger, mouse) => {
@@ -244,7 +244,7 @@ impl<C: Component> AppRunner<C> {
                 self.apply_pointer_leave(dirty);
                 false
             }
-            CoalescedPointer::Inside(mouse) => self.handle_mouse(mouse, input, dirty)?,
+            CoalescedPointer::Inside(mouse) => self.handle_mouse(mouse, details, input, dirty)?,
         };
         // A press can also arrive as the last report in a burst. Only dispatch knows
         // whether a tab, context menu or other handler took it before the paste fallback.
@@ -268,6 +268,7 @@ impl<C: Component> AppRunner<C> {
     fn handle_mouse<S: EventSource>(
         &mut self,
         mouse: MouseEvent,
+        details: PointerDetails,
         input: &mut InputQueue<S>,
         dirty: &mut DirtyTracker,
     ) -> Result<bool> {
@@ -287,15 +288,12 @@ impl<C: Component> AppRunner<C> {
             }
             kind => kind,
         };
-        let sub_cell = self.mouse.sub_cell.get();
-        let outside = self.mouse.pointer_outside.get();
-        let burst = PointerBurst::gather(mouse, sub_cell, outside, input, |pointer| {
+        let burst = PointerBurst::gather(mouse, details, input, |pointer| {
             self.receive_pointer(pointer)
         })?;
         // Forwarded with the report that is kept: stale pixels within the right cell are a pointer
         // that jitters where it should glide.
-        self.mouse.sub_cell.set(burst.sub_cell);
-        self.mouse.pointer_outside.set(burst.outside);
+        burst.details.apply(&mut self.mouse);
         let bound_wheel = match burst.end {
             BurstEnd::BoundWheel(trigger, mouse) => Some((trigger, mouse)),
             _ => None,
@@ -318,9 +316,8 @@ impl<C: Component> AppRunner<C> {
         match burst.end {
             BurstEnd::Drained | BurstEnd::BoundWheel(..) => {}
             BurstEnd::Left => self.apply_pointer_leave(dirty),
-            BurstEnd::Then(next, sub_cell, outside) => {
-                self.mouse.sub_cell.set(sub_cell);
-                self.mouse.pointer_outside.set(outside);
+            BurstEnd::Then(next, details) => {
+                details.apply(&mut self.mouse);
                 self.dispatch_pointer_drag(next, "input:drag", dirty);
             }
         }
@@ -334,9 +331,8 @@ impl<C: Component> AppRunner<C> {
         if self.dispatch_mouse(burst.mouse) {
             apply_dirty_level(dirty, self.motion_hover_dirty_level());
         }
-        if let BurstEnd::Then(next, sub_cell, outside) = burst.end {
-            self.mouse.sub_cell.set(sub_cell);
-            self.mouse.pointer_outside.set(outside);
+        if let BurstEnd::Then(next, details) = burst.end {
+            details.apply(&mut self.mouse);
             let before = active_drag_dirty_level(&self.drag.active);
             if self.dispatch_mouse(next) {
                 let after = active_drag_dirty_level(&self.drag.active);
@@ -363,9 +359,8 @@ impl<C: Component> AppRunner<C> {
         match burst.end {
             BurstEnd::Drained | BurstEnd::BoundWheel(..) => {}
             BurstEnd::Left => self.apply_pointer_leave(dirty),
-            BurstEnd::Then(next, sub_cell, outside) => {
-                self.mouse.sub_cell.set(sub_cell);
-                self.mouse.pointer_outside.set(outside);
+            BurstEnd::Then(next, details) => {
+                details.apply(&mut self.mouse);
                 if matches!(next.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
                     self.turn_wheel(next, 1, dirty);
                 } else if self.dispatch_mouse(next) {

@@ -295,8 +295,7 @@ pub(crate) fn apply_offscreen_shared_selection_patches(
 /// nearest ancestor `ScrollView`.
 pub(crate) fn handle_document_view_shared_linear_drag(
     tree: &NodeTree,
-    x: u16,
-    y: u16,
+    pointer: DocumentPointer,
     id: NodeId,
     anchor_local: usize,
     stable_anchor: Option<&SharedDocumentDragAnchor>,
@@ -319,14 +318,13 @@ pub(crate) fn handle_document_view_shared_linear_drag(
     let anchor_global = stable_anchor
         .and_then(|sa| anchor_global_for_shared_drag(&items, sa))
         .or_else(|| global_cursor_from_local(&items, id, anchor_local))?;
-    shared_linear_drag_with_globals(tree, scroll_view_id, x, y, &items, anchor_global)
+    shared_linear_drag_with_globals(tree, scroll_view_id, pointer, &items, anchor_global)
 }
 
 /// Shared linear drag when the anchor `DocumentView` node was swept off-screen.
 pub(crate) fn handle_document_view_shared_linear_drag_offscreen(
     tree: &NodeTree,
-    x: u16,
-    y: u16,
+    pointer: DocumentPointer,
     shared_selection_id: &str,
     scroll_view_id: NodeId,
     stable_anchor: &SharedDocumentDragAnchor,
@@ -339,18 +337,17 @@ pub(crate) fn handle_document_view_shared_linear_drag_offscreen(
         return None;
     }
     let anchor_global = anchor_global_for_shared_drag(&items, stable_anchor)?;
-    shared_linear_drag_with_globals(tree, scroll_view_id, x, y, &items, anchor_global)
+    shared_linear_drag_with_globals(tree, scroll_view_id, pointer, &items, anchor_global)
 }
 
 fn shared_linear_drag_with_globals(
     tree: &NodeTree,
     scroll_view_id: NodeId,
-    x: u16,
-    y: u16,
+    pointer: DocumentPointer,
     items: &[DocumentViewSharedLinearItem],
     anchor_global: usize,
 ) -> Option<DocumentViewSharedLinearDragResult> {
-    let cursor_global = global_cursor_from_pointer(tree, items, x, y)?;
+    let cursor_global = global_cursor_from_pointer(tree, items, pointer)?;
 
     let global_start = anchor_global.min(cursor_global);
     let global_end = anchor_global.max(cursor_global);

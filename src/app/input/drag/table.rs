@@ -529,8 +529,7 @@ fn document_view_table_rect_selection_from_coords(
 #[allow(clippy::type_complexity)]
 pub(crate) fn handle_document_view_drag(
     tree: &NodeTree,
-    x: u16,
-    y: u16,
+    pointer: DocumentPointer,
     id: NodeId,
     anchor: DocumentViewDragAnchor,
 ) -> Option<(
@@ -540,6 +539,7 @@ pub(crate) fn handle_document_view_drag(
     Option<Callback<DocumentSelectEvent>>,
     Option<Arc<str>>,
 )> {
+    let DocumentPointer { x, y, .. } = pointer;
     if !tree.is_valid(id) {
         return None;
     }
@@ -551,7 +551,7 @@ pub(crate) fn handle_document_view_drag(
 
     match anchor {
         DocumentViewDragAnchor::Linear(anchor) => {
-            let cursor = document_view_cursor_from_coords(tree, x, y, id)?;
+            let cursor = document_view_cursor_from_coords(tree, pointer, id)?;
             let clamped_cursor = cursor.min(doc.visual_cache.flat_text.len());
             let clamped_anchor = anchor.min(doc.visual_cache.flat_text.len());
             let start = clamped_anchor.min(clamped_cursor);

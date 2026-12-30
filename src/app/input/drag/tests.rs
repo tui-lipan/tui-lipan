@@ -195,8 +195,11 @@ fn document_view_dragging_above_selects_to_document_start() {
     assert_eq!(
         document_view_cursor_from_coords(
             &runtime.tree,
-            rect.x.saturating_add(3) as u16,
-            rect.y.saturating_sub(1).max(0) as u16,
+            super::DocumentPointer {
+                x: rect.x.saturating_add(3) as u16,
+                y: rect.y.saturating_sub(1).max(0) as u16,
+                trailing: None,
+            },
             document_view_id,
         ),
         Some(0)

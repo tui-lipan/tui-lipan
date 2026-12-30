@@ -638,6 +638,7 @@ pub(crate) struct MouseTrackingState {
     /// forwarding to a child that asked for pixel reports can pass on the precision it was given
     /// rather than the cell corner.
     pub sub_cell: Cell<Option<(u16, u16)>>,
+    pub text_hit: Option<crate::host::TextHit>,
     /// Whether the most recent host pointer report fell outside the window's content bounds
     /// during an active drag or release.
     pub pointer_outside: Cell<bool>,

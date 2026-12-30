@@ -84,6 +84,8 @@ ID callbacks can coexist with the original index callbacks.
 image destination. Unresolved labels remain clickable. `on_context_menu` pairs
 the same event with the mouse event. `on_select` reports the selected text
 through `DocumentSelectEvent::selected_text`, including image labels once.
+In [reflowed prose](hosting.md#reflowing-document-prose), dragging selects
+whole graphemes and autoscroll follows the displayed row.
 
 ### `ListEvent`
 

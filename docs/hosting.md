@@ -80,10 +80,15 @@ scroll range, layout and original `Surface::primitives` stay intact.
    shaping run's `rtl` flag. Include alignment offsets in advances and use
    one range per cluster, including ligatures.
 4. Check the surface clip and subtract `surface.origin` from the pointer.
-   Call `map.hit_test(x, y, &clusters)` and convert `(column + fraction, row)`
-   back to pixels with the original cell size. Keep the vertical fraction
-   within the line. Add `surface.input_origin(frame.cell_size)` before
-   dispatching the event. An overscan row can fall outside the logical
+   Call `map.hit_test(x, y, &clusters)`. For unused rows below the final line,
+   use that line's `map.end_hit()` to reach its logical end.
+5. Call `pointer.set_text_hit(hit.fraction >= 0.5)` **before** changing the
+   pointer coordinates. This preserves the displayed row for drag autoscroll
+   and lets selection reach either end of a grapheme. Convert
+   `(hit.column + hit.fraction, hit.row)` to pixels with the original cell size.
+   Keep the vertical fraction within the line. Add
+   `surface.input_origin(frame.cell_size)` and set the pointer's source cell
+   and sub-cell position. An overscan row can fall outside the logical
    viewport. Keep such events inside the viewport to avoid hitting a neighbor.
 
 If measuring fails or more rows would be needed, use the original operations.

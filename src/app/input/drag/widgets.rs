@@ -1113,13 +1113,22 @@ pub(crate) fn handle_hex_area_drag(
     true
 }
 
+/// A document selection endpoint in source cells. A shaped hit also
+/// identifies the logical half of the source cell under the pointer.
+#[derive(Clone, Copy)]
+pub(crate) struct DocumentPointer {
+    pub x: u16,
+    pub y: u16,
+    pub trailing: Option<bool>,
+}
+
 /// Resolve a flattened document byte cursor from viewport coordinates.
 pub(crate) fn document_view_cursor_from_coords(
     tree: &NodeTree,
-    x: u16,
-    y: u16,
+    pointer: DocumentPointer,
     id: NodeId,
 ) -> Option<usize> {
+    let DocumentPointer { x, y, trailing } = pointer;
     if !tree.is_valid(id) {
         return None;
     }
@@ -1199,10 +1208,16 @@ pub(crate) fn document_view_cursor_from_coords(
             line_start.saturating_add(line_len)
         });
     }
-    let byte_in_line =
+    let byte_in_line = if trailing.is_some()
+        && !left_of_content
+        && matches!(vline.kind, VisualLineKind::Text { .. })
+    {
+        crate::utils::spans::byte_at_display_hit(line_text, visual_col, trailing)
+    } else {
         crate::widgets::document_view::node::document_view_byte_in_line_from_visual_col(
             line_text, vline, visual_col,
-        );
+        )
+    };
 
     let line_start = doc
         .visual_cache

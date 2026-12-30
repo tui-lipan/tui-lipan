@@ -774,6 +774,7 @@ impl<C: Component> AppRunner<C> {
                             .is_some())
             }
             ActiveDrag::DocumentView(drag) => {
+                let y = self.mouse.text_hit.map_or(y, |hit| hit.visual_row);
                 if self.core.tree.is_valid(drag.id) {
                     self.selection_scroll_view_drag_edge_autoscroll_target(drag.id, y)
                         .is_some()
@@ -878,11 +879,12 @@ impl<C: Component> AppRunner<C> {
             ActiveDrag::DocumentView(drag) => {
                 let id = drag.id;
                 let scroll_view_id = drag.scroll_view_id;
+                let visual_y = self.mouse.text_hit.map_or(y, |hit| hit.visual_row);
                 let autoscrolled = if self.core.tree.is_valid(id) {
-                    self.maybe_autoscroll_selection_scroll_view_drag_edge(id, y)
-                        || self.maybe_autoscroll_document_view_drag_edge(id, y)
+                    self.maybe_autoscroll_selection_scroll_view_drag_edge(id, visual_y)
+                        || self.maybe_autoscroll_document_view_drag_edge(id, visual_y)
                 } else if let Some(sv_id) = scroll_view_id {
-                    self.maybe_autoscroll_selection_scroll_view_edge_for(sv_id, y)
+                    self.maybe_autoscroll_selection_scroll_view_edge_for(sv_id, visual_y)
                 } else {
                     false
                 };
@@ -1215,6 +1217,14 @@ impl<C: Component> AppRunner<C> {
         false
     }
 
+    pub(super) fn document_pointer(&self, x: u16, y: u16) -> drag::DocumentPointer {
+        drag::DocumentPointer {
+            x,
+            y,
+            trailing: self.mouse.text_hit.map(|hit| hit.trailing),
+        }
+    }
+
     /// Handle shared-selection drag when the anchor `DocumentView` has been
     /// swept off-screen.
     fn handle_offscreen_document_view_shared_drag(
@@ -1237,8 +1247,7 @@ impl<C: Component> AppRunner<C> {
 
         let Some(shared) = drag::handle_document_view_shared_linear_drag_offscreen(
             &self.core.tree,
-            x,
-            y,
+            self.document_pointer(x, y),
             shared_selection_id,
             scroll_view_id,
             anchor,
@@ -1340,8 +1349,12 @@ impl<C: Component> AppRunner<C> {
     ) -> bool {
         #[cfg(feature = "diff-view")]
         if let crate::app::input::drag::DocumentViewDragAnchor::Linear(anchor_local) = anchor
-            && let Some(diff_split) =
-                drag::handle_diff_split_document_view_drag(&self.core.tree, x, y, id, anchor_local)
+            && let Some(diff_split) = drag::handle_diff_split_document_view_drag(
+                &self.core.tree,
+                self.document_pointer(x, y),
+                id,
+                anchor_local,
+            )
         {
             let mut changed = false;
             for update in diff_split.updates {
@@ -1382,8 +1395,7 @@ impl<C: Component> AppRunner<C> {
         if let crate::app::input::drag::DocumentViewDragAnchor::Linear(anchor_local) = anchor
             && let Some(shared) = drag::handle_document_view_shared_linear_drag(
                 &self.core.tree,
-                x,
-                y,
+                self.document_pointer(x, y),
                 id,
                 anchor_local,
                 shared_drag_anchor,
@@ -1394,7 +1406,12 @@ impl<C: Component> AppRunner<C> {
         }
 
         if let Some((cursor, anchor_opt, table_rect_selection, on_select, selected_text)) =
-            drag::handle_document_view_drag(&self.core.tree, x, y, id, anchor)
+            drag::handle_document_view_drag(
+                &self.core.tree,
+                self.document_pointer(x, y),
+                id,
+                anchor,
+            )
         {
             let (current_cursor, current_anchor, current_table_rect_selection) =
                 if let NodeKind::DocumentView(node) = &self.core.tree.node(id).kind {
@@ -1783,9 +1800,11 @@ impl<C: Component> AppRunner<C> {
                 let stable = drag.shared_drag_anchor.clone();
                 let shared_sel_id = drag.shared_selection_id.clone();
                 let sv_id = drag.scroll_view_id;
+                let visual_y = self.mouse.text_hit.map_or(y, |hit| hit.visual_row);
                 if self.core.tree.is_valid(id) {
-                    let autoscrolled = self.maybe_autoscroll_selection_scroll_view_drag_edge(id, y)
-                        || self.maybe_autoscroll_document_view_drag_edge(id, y);
+                    let autoscrolled = self
+                        .maybe_autoscroll_selection_scroll_view_drag_edge(id, visual_y)
+                        || self.maybe_autoscroll_document_view_drag_edge(id, visual_y);
                     Some(
                         self.handle_document_view_drag(x, y, id, anchor, stable.as_ref())
                             || autoscrolled,
@@ -1794,7 +1813,7 @@ impl<C: Component> AppRunner<C> {
                     && let Some(sv_id) = sv_id
                 {
                     let autoscrolled =
-                        self.maybe_autoscroll_selection_scroll_view_edge_for(sv_id, y);
+                        self.maybe_autoscroll_selection_scroll_view_edge_for(sv_id, visual_y);
                     Some(
                         self.handle_offscreen_document_view_shared_drag(x, y, &shared_id, sv_id)
                             || autoscrolled,
