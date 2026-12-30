@@ -1825,6 +1825,10 @@ mod tests {
             Update::none()
         }
 
+        fn accepts_direct_drops(&self, _: &Context<Self>) -> bool {
+            true
+        }
+
         fn view(&self, _ctx: &Context<Self>) -> crate::core::element::Element {
             VStack::new()
                 .height(Length::Px(10))
@@ -2082,6 +2086,7 @@ mod tests {
             pane.publish(&runner);
             let frame = PaneFrame::read_from(&peer).unwrap();
             assert_eq!(frame.size(), (40, 10));
+            assert!(frame.accepts_direct_drops());
             assert_eq!(!frame.outline().is_empty(), accessibility);
             assert_eq!(terminal.previous().as_slice(), cells.as_slice());
             #[cfg(feature = "terminal")]
@@ -2099,12 +2104,50 @@ mod tests {
                 wakes.recv_timeout(LIMIT).unwrap();
                 let mut dirty = crate::app::interaction_state::DirtyTracker::default();
                 pane.sync_profile(&mut runner, &mut dirty);
+                use crate::dnd::{DirectDrop, DragPosition};
+                if accessibility {
+                    // The previous writer vanished while a preview was showing.
+                    // Its leave precedes this connection's first report.
+                    assert_eq!(
+                        pane.control.next_input(),
+                        Some(HostEvent::DirectDrop(DirectDrop::Leave))
+                    );
+                }
                 assert_eq!(pane.control.next_input(), Some(event));
+                let position = DragPosition {
+                    cell_x: 3,
+                    cell_y: 1,
+                    pixel_x: 27,
+                    pixel_y: 18,
+                };
+                let send = |drop| {
+                    let event = HostEvent::DirectDrop(drop);
+                    PaneInput::from_event(event.clone())
+                        .unwrap()
+                        .write_to(&peer)
+                        .unwrap();
+                    wakes.recv_timeout(LIMIT).unwrap();
+                    assert_eq!(pane.control.next_input(), Some(event));
+                };
+                send(DirectDrop::Over {
+                    position,
+                    files: false,
+                });
+                if accessibility {
+                    send(DirectDrop::Text {
+                        position,
+                        text: "東京\nZürich".into(),
+                    });
+                }
                 assert_eq!(runner.max_surfaces, PaneFrame::MAX_LAYERS);
             }
             pane.control.pause(true);
             assert_eq!(peer.read(&mut [0]).unwrap(), 0, "shell regains the pane");
             wakes.recv_timeout(LIMIT).unwrap();
+            if accessibility {
+                // A delivered copy already ended the preview.
+                assert_eq!(pane.control.next_input(), None);
+            }
             pane.control.pause(false);
         }
         // The last desktop never sends its hello. App exit must still free its connection

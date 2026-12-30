@@ -610,7 +610,8 @@ sends live changes as the handle moves and a final event on release.
 ### Drag And Drop Events
 
 Emitted by: `DragSource`, `DropTarget`. Drags from other applications through the host terminal
-are covered in [Drag and drop](drag-and-drop.md).
+are covered in [Drag and drop](drag-and-drop.md). When the host has handled
+negotiation, the root receives [direct drops](drag-and-drop.md#direct-drops).
 
 Keyboard activation uses the source center for the start and the destination
 center for over and drop. Use `event.insertion(DragSlotAxis::Vertical)` for a

@@ -852,6 +852,12 @@ where
         (self.deliver_host_drag_and_drop(event), false)
     }
 
+    pub(crate) fn on_direct_drop(&mut self, event: crate::dnd::DirectDrop) -> UpdateLevel {
+        self.restore_app_theme();
+        let update = self.component.on_direct_drop(event, &mut self.ctx);
+        self.run_root_update(update)
+    }
+
     /// Tell the app of files dropped on its host.
     pub(crate) fn on_files_dropped(&mut self, paths: &[std::path::PathBuf]) -> UpdateLevel {
         self.restore_app_theme();

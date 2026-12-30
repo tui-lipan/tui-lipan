@@ -42,6 +42,9 @@ pub enum HostEvent {
     Palette(HostTerminalColors),
     /// Something came of a drag or a drop.
     DragAndDrop(TaggedEvent),
+    /// A positioned drop handled directly by the host. See
+    /// [the root callback](crate::Component::on_direct_drop).
+    DirectDrop(crate::dnd::DirectDrop),
     /// Files were dropped on the host, which does not say where. The app
     /// [decides](crate::Component::on_files_dropped).
     FilesDropped(Vec<PathBuf>),

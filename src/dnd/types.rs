@@ -107,7 +107,7 @@ impl DropOperations {
 /// Where the pointer is, in cells and in pixels from the top-left of the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(
-    feature = "terminal-serde",
+    any(feature = "terminal-serde", feature = "native-pane"),
     derive(serde::Serialize, serde::Deserialize)
 )]
 pub struct DragPosition {

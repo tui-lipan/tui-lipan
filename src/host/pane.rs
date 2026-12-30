@@ -47,6 +47,7 @@ pub struct PaneFrameHandle {
     frame: std::rc::Rc<std::cell::RefCell<Arc<PaneFrame>>>,
     input: Option<std::rc::Rc<dyn Fn(super::PaneInput) -> bool>>,
     pub(crate) accessibility: bool,
+    pub(crate) drag_and_drop: bool,
     route: std::rc::Rc<super::pane_input::Route>,
 }
 
@@ -66,6 +67,7 @@ impl PaneFrameHandle {
         Self {
             frame: std::rc::Rc::new(std::cell::RefCell::new(frame)),
             accessibility: false,
+            drag_and_drop: false,
             input: None,
             route: Default::default(),
         }
@@ -75,6 +77,18 @@ impl PaneFrameHandle {
     /// accessibility tree while its native layers are visible. Off by default.
     pub fn accessibility(mut self, enabled: bool) -> Self {
         self.accessibility = enabled;
+        self
+    }
+
+    /// Let this trusted local app take positioned copies of text and files.
+    /// Both sides opt in. The displayed [`PaneFrame`] must
+    /// [accept direct drops](PaneFrame::accepts_direct_drops).
+    /// Off by default. The outer app registers for drops with
+    /// [`AcceptDrops`](crate::dnd::ProgramCommand::AcceptDrops). While a native frame
+    /// is visible the recipient gets [`Component::on_direct_drop`](crate::Component::on_direct_drop)
+    /// through [`Self::on_input`]. A refused transfer never falls back to paste.
+    pub fn drag_and_drop(mut self, enabled: bool) -> Self {
+        self.drag_and_drop = enabled;
         self
     }
 
@@ -116,6 +130,7 @@ impl PaneFrameHandle {
             HostEvent::Pointer(p) => Some(p.kind),
             _ => None,
         };
+        let commit = matches!(event, HostEvent::Text(_));
         let composition = match &event {
             HostEvent::Preedit(p) => Some(!p.text.is_empty()),
             HostEvent::Text(_) => Some(false),
@@ -135,8 +150,33 @@ impl PaneFrameHandle {
             if let Some(active) = composition {
                 self.route.composing.set(active);
             }
+        } else if commit {
+            // The PTY may carry committed text to synchronized panes. It
+            // cannot end the composition we showed on this connection.
+            self.end_composition();
         }
         accepted
+    }
+
+    pub(crate) fn can_drop(&self, previewed: bool) -> bool {
+        self.input.is_some()
+            && self.route.visible.get()
+            && (!previewed || self.route.drag_over.get())
+    }
+
+    pub(crate) fn send_drop(&self, drop: crate::dnd::DirectDrop) -> bool {
+        let over = matches!(drop, crate::dnd::DirectDrop::Over { .. });
+        if self.drag_and_drop && self.send(super::HostEvent::DirectDrop(drop)) {
+            self.route.drag_over.set(over);
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn leave_drop(&self) {
+        if self.route.drag_over.replace(false) {
+            self.send(super::HostEvent::DirectDrop(crate::dnd::DirectDrop::Leave));
+        }
     }
 
     pub(crate) fn grabs(&self, button: crate::core::event::MouseButton) -> bool {
@@ -147,6 +187,7 @@ impl PaneFrameHandle {
         if !visible {
             self.route.grab.set(None);
             self.leave();
+            self.leave_drop();
             self.end_composition();
         }
         self.route.visible.set(visible);
@@ -188,6 +229,22 @@ impl PaneFrame {
 }
 
 impl PaneFrame {
+    /// Advertise a receiver for positioned file and text copies in this frame.
+    /// Off by default. The terminal runner sets this from
+    /// [`Component::accepts_direct_drops`](crate::Component::accepts_direct_drops).
+    pub fn accept_direct_drops(&mut self, enabled: bool) {
+        self.header.direct_drops = enabled;
+        if enabled && !self.header.outline.is_empty() {
+            self.check_outline_budget();
+        }
+    }
+
+    /// Whether this frame advertises a receiver for positioned copies.
+    /// Older senders that omit this flag are treated as declining.
+    pub fn accepts_direct_drops(&self) -> bool {
+        self.header.direct_drops
+    }
+
     /// Include a read-only accessibility outline of the visible controls in this
     /// frame. Only share it with a trusted host that requested accessibility.
     /// Returns false and leaves plain terminal semantics if the outline exceeds
@@ -204,6 +261,10 @@ impl PaneFrame {
             return false;
         }
         self.header.outline = nodes;
+        self.check_outline_budget()
+    }
+
+    fn check_outline_budget(&mut self) -> bool {
         if serde_json::to_vec(&self.header).is_ok_and(|data| data.len() <= usize::from(u16::MAX)) {
             return true;
         }
@@ -228,6 +289,8 @@ impl fmt::Debug for PaneFrame {
 
 #[derive(Serialize, Deserialize)]
 struct Header {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    direct_drops: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outline: Vec<crate::automation::PaneNode>,
     cell: PixelSize,
@@ -412,6 +475,7 @@ impl PaneFrame {
             })
         });
         let header = Header {
+            direct_drops: false,
             outline: Vec::new(),
             cell: frame.cell_size,
             background: frame.background,

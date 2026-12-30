@@ -1,5 +1,5 @@
 //! Reverse half of the local pane connection. Only pointer reports, scroll
-//! gestures, explicit file drops and input-method composition cross this channel. The PTY keeps
+//! gestures, drops and input-method composition cross this channel. The PTY keeps
 //! keyboard shortcuts, terminal focus, paste and session ownership.
 use std::io::{self, Write};
 
@@ -9,6 +9,7 @@ use super::{HostEvent, HostPointerKind, ScrollDelta};
 #[cfg(unix)]
 use super::{HostPointer, HostScroll, Preedit};
 use crate::core::event::{KeyMods, MouseButton};
+use crate::dnd::DirectDrop;
 
 const MAX_TEXT: usize = 4096;
 const MAX_MESSAGE: usize = 16 * 1024;
@@ -24,6 +25,7 @@ pub struct PaneInput(Packet);
 pub(super) struct Route {
     pub(super) visible: std::cell::Cell<bool>,
     pub(super) hovering: std::cell::Cell<bool>,
+    pub(super) drag_over: std::cell::Cell<bool>,
     pub(super) composing: std::cell::Cell<bool>,
     pub(super) grab: std::cell::Cell<Option<MouseButton>>,
 }
@@ -36,6 +38,7 @@ enum Packet {
     Preedit(String, Option<(usize, usize)>),
     Commit(String),
     Files(Vec<std::path::PathBuf>),
+    Direct(DirectDrop),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -97,6 +100,27 @@ fn valid_files(paths: &[std::path::PathBuf]) -> bool {
             .all(|p| p.is_absolute() && p.to_str().is_some_and(valid_text))
 }
 
+fn valid_drop(event: &DirectDrop) -> bool {
+    let (position, valid) = match event {
+        DirectDrop::Leave => return true,
+        DirectDrop::Over { position, .. } => (position, true),
+        DirectDrop::Text { position, text } => (
+            position,
+            !text.is_empty()
+                && text.len() <= MAX_MESSAGE
+                && text
+                    .chars()
+                    .all(|c| !c.is_control() || matches!(c, '\r' | '\n' | '\t')),
+        ),
+        DirectDrop::Files { position, paths } => (position, valid_files(paths)),
+    };
+    valid
+        && position.cell_x <= u32::from(u16::MAX)
+        && position.cell_y <= u32::from(u16::MAX)
+        && position.pixel_x >= 0
+        && position.pixel_y >= 0
+}
+
 fn valid_scroll(x: f64, y: f64) -> bool {
     x.abs() <= 65535.0 && y.abs() <= 65535.0
 }
@@ -134,13 +158,8 @@ impl PaneInput {
                     p.outside,
                 )
             }
-            HostEvent::FilesDropped(paths) if valid_files(&paths) => {
-                let packet = Packet::Files(paths);
-                if serde_json::to_vec(&packet).ok()?.len() > MAX_MESSAGE {
-                    return None;
-                }
-                packet
-            }
+            HostEvent::FilesDropped(paths) if valid_files(&paths) => Packet::Files(paths),
+            HostEvent::DirectDrop(drop) if valid_drop(&drop) => Packet::Direct(drop),
             HostEvent::PointerLeft => Packet::Leave,
             HostEvent::Scroll(s) => {
                 let (pixels, x, y) = match s.delta {
@@ -163,6 +182,13 @@ impl PaneInput {
             HostEvent::Text(t) if valid_text(&t) => Packet::Commit(t),
             _ => return None,
         };
+        if matches!(
+            packet,
+            Packet::Files(_) | Packet::Direct(DirectDrop::Files { .. } | DirectDrop::Text { .. })
+        ) && serde_json::to_vec(&packet).ok()?.len() > MAX_MESSAGE
+        {
+            return None;
+        }
         Some(Self(packet))
     }
 
@@ -178,14 +204,20 @@ impl PaneInput {
     }
 
     /// Whether this report answers a pane's attention mark: a press, scroll
-    /// committed text or file drop. Motion, release and composition alone do not.
+    /// committed text or completed drop. Motion, release and composition alone do not.
     pub fn is_activation(&self) -> bool {
         matches!(
             self.0,
-            Packet::Pointer(_, Action::Down(_), _)
-                | Packet::Scroll(..)
-                | Packet::Commit(_)
-                | Packet::Files(_)
+            Packet::Pointer(_, Action::Down(_), _) | Packet::Scroll(..) | Packet::Commit(_)
+        ) || self.is_drop()
+    }
+
+    /// Whether this packet delivers a completed drop to exactly one recipient.
+    /// Hosts can distinguish it from typing, drag previews and pointer activation.
+    pub fn is_drop(&self) -> bool {
+        matches!(
+            self.0,
+            Packet::Files(_) | Packet::Direct(DirectDrop::Files { .. } | DirectDrop::Text { .. })
         )
     }
 
@@ -243,6 +275,7 @@ impl PaneInput {
                 HostEvent::Scroll(s)
             }
             Packet::Leave => HostEvent::PointerLeft,
+            Packet::Direct(drop) if valid_drop(&drop) => HostEvent::DirectDrop(drop),
             Packet::Preedit(t, c) if valid_composition(&t, c) => {
                 HostEvent::Preedit(Preedit::new(t, c))
             }
