@@ -265,7 +265,11 @@ impl<C: Component> AppRunner<C> {
                 super::apply_dirty_level(dirty, self.type_text(&text));
             }
             HostEvent::Preedit(preedit) => {
-                self.dismiss_keyboard_hover(dirty);
+                if preedit.text.is_empty() {
+                    self.dismiss_keyboard_hover(dirty);
+                } else {
+                    self.keyboard_input(dirty);
+                }
                 self.animation.reset_blink();
                 self.set_preedit(preedit);
                 dirty.mark_paint();

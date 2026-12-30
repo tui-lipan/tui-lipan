@@ -479,6 +479,25 @@ impl NodeTree {
         focused.filter(|id| Some(*id) != self.hidden_focus)
     }
 
+    /// Roving controls give each option a stable item identity while the active
+    /// option passes its focus key (and node) to the pressed sibling on release.
+    pub(crate) fn shares_roving_focus(&self, focused: NodeId, hit: NodeId) -> bool {
+        if !self.is_valid(focused) || !self.is_valid(hit) {
+            return false;
+        }
+        let active = self.node(focused);
+        let pressed = self.node(hit);
+        let is_option = |node: &Node| {
+            node.semantic_detail
+                .as_ref()
+                .is_some_and(|d| d.item.is_some())
+        };
+        active.parent == pressed.parent
+            && is_option(active)
+            && is_option(pressed)
+            && !pressed.kind.is_disabled()
+    }
+
     /// Create an empty tree.
     pub fn new() -> Self {
         Self {

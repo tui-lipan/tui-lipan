@@ -682,7 +682,7 @@ impl<C: Component> AppRunner<C> {
         let tree = &mut self.core.tree;
         if self.focus_visibility == crate::FocusVisibility::Always
             || tree.hidden_focus == Some(id)
-            || !tree.is_descendant(id, hit)
+            || !(tree.is_descendant(id, hit) || tree.shares_roving_focus(id, hit))
         {
             return;
         }

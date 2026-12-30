@@ -3647,7 +3647,7 @@
     {"name": "child", "description": "Set the child element.", "parameters": [{"name": "child", "type": "impl IntoElement"}], "default": "Spacer::new().into()"},
     {"name": "open", "description": "Set open state.", "parameters": [{"name": "open", "type": "bool"}], "default": "None"},
     {"name": "auto", "description": "Enable or disable auto-open on hover/focus.", "parameters": [{"name": "auto", "type": "bool"}], "default": "true"},
-    {"name": "show_on_focus", "description": "Enable or disable automatic display while the trigger has focus.", "parameters": [{"name": "show_on_focus", "type": "bool"}], "default": "true"},
+    {"name": "show_on_focus", "description": "Enable or disable automatic display while the trigger has visible keyboard focus.", "parameters": [{"name": "show_on_focus", "type": "bool"}], "default": "true"},
     {"name": "config", "description": "Replace the timing, surface and placement with a shared `TooltipConfig`.", "parameters": [{"name": "config", "type": "TooltipConfig"}], "default": "TooltipConfig::new()"},
     {"name": "animation", "description": "Animate popup content using shared visibility timing and effects. Root-portal scope only; the trigger remains active while content closes.", "parameters": [{"name": "animation", "type": "impl Into<Option<VisibilityAnimation>>"}], "default": "None"},
     {"name": "scope", "description": "Set overlay scope (`OverlayScope::RootPortal` by default, or `OverlayScope::Local`).", "parameters": [{"name": "scope", "type": "OverlayScope"}], "default": "OverlayScope::RootPortal"},

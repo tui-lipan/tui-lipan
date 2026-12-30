@@ -243,6 +243,29 @@ fn radio_is_one_tab_stop_and_arrows_change_selection() {
         .send_key(KeyEvent::new(KeyCode::Up, KeyMods::NONE))
         .unwrap();
     assert_eq!(changes.get(), 1);
+
+    // Click the option just above the active one. It inherits the group's focus key.
+    let key = first_key.unwrap();
+    let active = backend.rect_of_key(&key).unwrap();
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        backend
+            .send_mouse(MouseEvent {
+                kind,
+                x: active.x as u16,
+                y: active.y as u16 - active.h,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+    }
+    assert_eq!(changes.get(), 0);
+    assert!(!backend.has_visible_focus_within_key(key.clone()));
+    backend
+        .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
+        .unwrap();
+    assert!(backend.has_visible_focus_within_key(key));
 }
 
 #[test]
