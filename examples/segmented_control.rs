@@ -1,4 +1,5 @@
 //! Run with `cargo run --example segmented_control`.
+//! Pass `-- dark`, `-- light` or `-- ansi` to compare themes.
 use tui_lipan::prelude::*;
 
 struct Permissions;
@@ -68,7 +69,15 @@ impl Component for Permissions {
 }
 
 fn main() -> Result<()> {
+    let theme = match std::env::args().nth(1).as_deref() {
+        Some("dark") => Theme::one_dark(),
+        Some("light") => Theme::solarized_light(),
+        Some("ansi") => Theme::ansi(),
+        _ => Theme::default(),
+    };
     App::new()
+        .theme(theme)
+        .background(ScreenBackground::Theme)
         .focus_policy(FocusPolicy::Auto)
         .mount(Permissions)
         .run()

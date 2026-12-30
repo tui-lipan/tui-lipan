@@ -72,12 +72,23 @@ fn press(app: &mut TestBackend<Picker>, code: KeyCode) {
 #[test]
 fn manual_preview_survives_resize_without_changing_the_committed_value() {
     let mut app = TestBackend::new_with_app(
-        App::new().focus_policy(FocusPolicy::Auto),
+        App::new()
+            .theme(Theme::ansi())
+            .focus_policy(FocusPolicy::Auto),
         Picker { manual: true },
         (),
     );
     app.render();
     press(&mut app, KeyCode::Tab);
+    let initial = app.capture_frame();
+    let text = initial.plain_text();
+    assert!(text.contains("✓ Edits"), "{text}");
+    let selected = initial.row(1).iter().find(|c| c.symbol == "✓").unwrap();
+    // In ANSI the focus foreground equals the selection background.
+    let theme = app.theme();
+    assert_eq!(selected.bg, theme.selection.resolved_bg().unwrap());
+    assert_eq!(selected.fg, theme.selection.resolved_fg().unwrap());
+    assert!(selected.modifiers.underline.is_some());
     press(&mut app, KeyCode::Right);
     assert_eq!(app.state().previews, [3]);
     assert!(app.state().commits.is_empty());
@@ -91,7 +102,14 @@ fn manual_preview_survives_resize_without_changing_the_committed_value() {
     });
     app.render();
     let capture = app.capture_frame();
+    assert_eq!(capture.cell(0, 1).bg, app.theme().surface.element);
+    assert!(!capture.cell(0, 1).modifiers.reverse);
+    assert_eq!(capture.cell(7, 1).bg, selected.bg);
     assert!(capture.cell(7, 1).modifiers.bold);
+    assert_eq!(
+        capture.cell(19, 1).fg,
+        app.theme().focus.resolved_fg().unwrap()
+    );
     assert!(capture.cell(19, 1).modifiers.underline.is_some());
     let frame = capture.plain_text();
     assert!(
@@ -116,6 +134,17 @@ fn manual_preview_survives_resize_without_changing_the_committed_value() {
     assert!(segments[3].focused);
     assert_eq!(segments[3].selected, Some(false));
 
+    for (w, expected) in [(20, "✓Edi…"), (4, "…✓……")] {
+        app.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w,
+            h: 4,
+        });
+        app.render();
+        let text = app.capture_frame().plain_text();
+        assert!(text.contains(expected), "{text}");
+    }
     press(&mut app, KeyCode::Tab);
     assert_eq!(app.focused_key(), Some(&Key::from("after")));
     app.focus_prev();

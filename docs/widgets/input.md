@@ -1362,8 +1362,10 @@ option under [ID control](index.md#selection-highlight-contract).
 
 ## SegmentedControl
 
-Choose one value on a single row. A check marks the committed value. The
-underlined segment has keyboard focus. Use manual activation to preview a
+Choose one value on a single row. The committed value uses the theme’s selection
+fill and a check mark. Focus adds an underline and uses the focus role for
+previews. When focus returns to the current value, its selection colors stay
+visible. Use manual activation to preview a
 choice before applying it, as in [Permissions](../../examples/segmented_control.rs).
 
 ```rust
@@ -1388,8 +1390,8 @@ The row is one Tab stop and one item in a parent focus group.
 | `width` | `Length` | Whole row, defaults to `Flex(1)` |
 | `disabled` | `bool` | Disable the entire row |
 | `focus_key` | `impl Into<Arc<str>>` | Group entry key. Supply distinct keys for controls with identical IDs or labels |
-| `style` | `Style` | Shared surface, reverse video by default |
-| `checked_style`, `unchecked_style`, `disabled_style` | `Style` | Replace segment decorations (bold, plain and dim respectively) |
+| `style` | `Style` | Shared surface, defaults to the theme’s element background when available |
+| `checked_style`, `unchecked_style`, `disabled_style` | `Style` | Replace the selected, plain or disabled decoration |
 | `extend_checked_style`, `extend_unchecked_style`, `extend_disabled_style` | `Style` | Patch the default decoration |
 | `inherit_checked_style`, `inherit_unchecked_style`, `inherit_disabled_style` | `()` | Restore the default decoration |
 | `checked_style_slot`, `unchecked_style_slot`, `disabled_style_slot` | `StyleSlot` | Forward a decoration slot |
@@ -1398,8 +1400,9 @@ The row is one Tab stop and one item in a parent focus group.
 | `inherit_hover_style`, `inherit_focus_style` | `()` | Restore the theme role |
 | `hover_style_slot`, `focus_style_slot` | `StyleSlot` | Forward a slot directly |
 
-Segments share width equally. Labels truncate with an ellipsis and the check
-takes priority over the label. Allow at least one cell per segment.
+Segments share width equally. As space runs out, the gap after the check
+disappears first, then the label shortens with an ellipsis. A single cell
+still shows the check. Allow at least one cell per segment.
 
 ## Radio
 

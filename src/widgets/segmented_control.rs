@@ -2,12 +2,17 @@
 
 use std::sync::Arc;
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::automation::SemanticRole;
-use crate::style::StyleSlot;
+use crate::render::common::resolve_interactive_style_raw;
+use crate::style::{StyleSlot, ThemeRole};
+use crate::utils::text::truncate_end_with_ellipsis;
 use crate::widgets::choice::{Choice, IdControl, IdIndex};
 use crate::widgets::item_ids::identity_hash;
 use crate::{
-    Button, Callback, Element, FocusGroup, HStack, IntoElement, ItemId, Key, Length, Style,
+    Callback, CustomCanvas, CustomWidget, Element, FocusGroup, HStack, IntoElement, ItemId, Key,
+    KeyCode, KeyHandler, Length, Style,
 };
 
 /// When keyboard navigation commits a segment.
@@ -69,15 +74,12 @@ impl SegmentedControl {
             disabled: false,
             width: Length::Flex(1),
             focus_key: None,
-            style: Style::new().reverse(),
+            style: Style::default(),
             checked_style: StyleSlot::Inherit,
             unchecked_style: StyleSlot::Inherit,
             disabled_style: StyleSlot::Inherit,
             hover_style: StyleSlot::Inherit,
-            focus_style: StyleSlot::Extend(Style {
-                reverse: Some(false),
-                ..Style::new().underline()
-            }),
+            focus_style: StyleSlot::Extend(Style::new().underline()),
         }
     }
 
@@ -265,6 +267,7 @@ impl SegmentedControl {
         self.disabled_style = slot;
         self
     }
+
     fn key_namespace(&self) -> u64 {
         // Focus restoration uses tree-wide keys. Keep the namespace stable on reorder.
         self.focus_key.as_ref().map_or_else(
@@ -287,8 +290,70 @@ impl SegmentedControl {
     }
 }
 
-// Button resolves the scoped theme at paint time. Only the segment-specific
-// decorations (bold for current, dim for disabled) are local to the row.
+// Resolve at paint time so both the scoped theme and the allocated width are known.
+struct Segment {
+    label: Arc<str>,
+    checked: bool,
+    base: Style,
+    state: StyleSlot,
+    focus: StyleSlot,
+    hover: StyleSlot,
+    disabled: StyleSlot,
+}
+
+impl Segment {
+    fn draw(&self, canvas: &mut CustomCanvas<'_>) {
+        let theme = canvas.theme();
+        let mut surface = theme.role(ThemeRole::Base);
+        let element = theme.surface.element;
+        surface.bg = (!element.is_sentinel()).then(|| element.into());
+        let decoration = if self.checked {
+            theme.role(ThemeRole::Selection).bold()
+        } else {
+            Style::default()
+        };
+        let base = surface
+            .patch(self.base)
+            .patch(segment_overlay(self.state, decoration));
+
+        // In a 16-color palette the focus foreground can be the selection
+        // background. Preserve the selected pair, including on pointer hover.
+        let overlay = |slot: StyleSlot, role| {
+            let mut inherited = theme.role(role);
+            if self.checked {
+                inherited.fg = None;
+                inherited.bg = None;
+            }
+            segment_overlay(slot, inherited)
+        };
+        let style = resolve_interactive_style_raw(
+            base,
+            overlay(self.focus, ThemeRole::Focus),
+            overlay(self.hover, ThemeRole::Accent),
+            segment_overlay(self.disabled, theme.muted.dim()),
+            canvas.focused(),
+            canvas.hovered(),
+            canvas.disabled(),
+        );
+        canvas.fill(style);
+        let width = usize::from(canvas.width());
+        let mark = if !self.checked {
+            ""
+        } else if self.label.width() + 2 <= width {
+            "✓ "
+        } else {
+            "✓"
+        };
+        let mark_width = mark.width();
+        let label = truncate_end_with_ellipsis(&self.label, width.saturating_sub(mark_width));
+        let x = width.saturating_sub(mark_width + label.width()) / 2;
+        if self.checked {
+            canvas.text(x as u16, 0, mark, style);
+        }
+        canvas.text((x + mark_width) as u16, 0, &label, style);
+    }
+}
+
 fn segment_overlay(slot: StyleSlot, default: Style) -> Style {
     match slot {
         StyleSlot::Inherit => default,
@@ -308,7 +373,6 @@ impl From<SegmentedControl> for Element {
         let mut row = HStack::new().height(Length::Px(1)).width(control.width);
         let mut group = FocusGroup::horizontal().wrap(true).remember(false);
         let namespace = control.key_namespace();
-        let disabled_style = segment_overlay(control.disabled_style, Style::new().dim());
         let mut destinations = Vec::with_capacity(control.options.len());
 
         for (index, option) in control.options.into_iter().enumerate() {
@@ -323,21 +387,29 @@ impl From<SegmentedControl> for Element {
                 group = group.current_key(key.clone());
             }
 
-            let state = if checked {
-                segment_overlay(control.checked_style, Style::new().bold())
-            } else {
-                segment_overlay(control.unchecked_style, Style::default())
+            let face = Segment {
+                label: option.label.clone(),
+                checked,
+                base: control.style,
+                state: if checked {
+                    control.checked_style
+                } else {
+                    control.unchecked_style
+                },
+                focus: control.focus_style,
+                hover: control.hover_style,
+                disabled: control.disabled_style,
             };
-            let mut button = Button::filled(option.label.clone())
+            let mut segment = CustomWidget::new(move |canvas| face.draw(canvas))
                 .width(Length::Flex(1))
-                .padding(0)
+                .height(Length::Px(1))
+                .focusable(true)
                 .disabled(disabled)
-                .style(control.style.patch(state))
-                .disabled_style(disabled_style)
-                .hover_style_slot(control.hover_style)
-                .focus_style_slot(control.focus_style);
-            if checked {
-                button = button.icon("✓").icon_gap(0);
+                .semantic_role(SemanticRole::Radio)
+                .semantic_name(option.label.clone())
+                .semantic_selected(checked);
+            if let Some(detail) = option.description {
+                segment = segment.semantic_description(detail);
             }
             if !disabled {
                 let event = SegmentedEvent {
@@ -346,23 +418,28 @@ impl From<SegmentedControl> for Element {
                     label: option.label.clone(),
                 };
                 if let Some(select) = control.on_select.clone() {
-                    let click = event.clone();
-                    button = button.on_click(Callback::new(move |_| select.emit(click.clone())));
+                    let choice = event.clone();
+                    let activate = move || select.emit(choice.clone());
+                    let click = activate.clone();
+                    segment =
+                        segment
+                            .on_click(Callback::new(move |_| click()))
+                            .on_key(KeyHandler::new(move |key| {
+                                if key.is(KeyCode::Enter) || key.is(KeyCode::Char(' ')) {
+                                    activate();
+                                    return true;
+                                }
+                                false
+                            }));
                 }
                 destinations.push((key.clone(), event));
             }
-            // Give each segment the same minimum, independent of its label width.
-            let mut segment = button
-                .key(key)
-                .min_width(Length::Px(1))
-                .semantic_item(identity)
-                .semantic_role(SemanticRole::Radio)
-                .semantic_default_name(option.label)
-                .semantic_selected(checked);
-            if let Some(detail) = option.description {
-                segment = segment.semantic_description(detail);
-            }
-            row = row.child(segment);
+            row = row.child(
+                segment
+                    .key(key)
+                    .min_width(Length::Px(1))
+                    .semantic_item(identity),
+            );
         }
         let select = control
             .on_select
