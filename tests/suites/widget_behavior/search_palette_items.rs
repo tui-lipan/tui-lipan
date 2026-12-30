@@ -604,9 +604,11 @@ fn on_highlight_follows_controlled_query_reset_key_and_item_replacement() {
         keyed: bool,
     }
 
+    type Highlight = Option<(std::sync::Arc<str>, usize)>;
+
     struct DynamicRoot {
         initial: DynamicState,
-        highlights: Rc<RefCell<Vec<Option<(std::sync::Arc<str>, usize)>>>>,
+        highlights: Rc<RefCell<Vec<Highlight>>>,
     }
 
     impl Component for DynamicRoot {
