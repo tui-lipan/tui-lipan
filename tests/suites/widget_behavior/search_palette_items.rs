@@ -484,3 +484,336 @@ fn replacing_a_large_palette_invalidates_prepared_labels_and_prior_matches() {
     key(&mut backend, KeyCode::Enter);
     assert_eq!(*selected.borrow(), [(7, 7), (119, 119)]);
 }
+
+#[test]
+fn on_highlight_reports_mount_moves_queries_disabled_and_coexists_with_on_select() {
+    // 1. Mount with empty items reports initial None.
+    let empty_highlights = Rc::new(RefCell::new(Vec::new()));
+    let seen = empty_highlights.clone();
+    let _empty = backend(SearchPalette::new().items([]).on_highlight(Callback::new(
+        move |event: Option<SearchEvent<usize>>| {
+            seen.borrow_mut().push(event.map(|ev| ev.item.value));
+        },
+    )));
+    assert_eq!(*empty_highlights.borrow(), [None]);
+
+    // 2. auto_select(false) mounts with initial None, highlights on Down, clears on query change,
+    //    and deduplicates repeated None and repeated clicks on the same row.
+    let auto_off = Rc::new(RefCell::new(Vec::new()));
+    let seen = auto_off.clone();
+    let mut b = backend(
+        SearchPalette::new()
+            .items([SearchItem::new("alpha", 0), SearchItem::new("beta", 1)])
+            .auto_select(false)
+            .on_highlight(Callback::new(move |event: Option<SearchEvent<usize>>| {
+                seen.borrow_mut().push(event.map(|ev| ev.item.value));
+            })),
+    );
+    assert_eq!(*auto_off.borrow(), [None]);
+    b.focus_next();
+    key(&mut b, KeyCode::Down);
+    assert_eq!(*auto_off.borrow(), [None, Some(0)]);
+    // Typing resets selection back to None when auto_select(false).
+    key(&mut b, KeyCode::Char('a'));
+    key(&mut b, KeyCode::Char('l'));
+    assert_eq!(*auto_off.borrow(), [None, Some(0), None]);
+    // Clicking the matching row highlights it; clicking the same row again does not re-fire.
+    let frame = b.capture_frame();
+    let (x, y) = find(&frame, "p");
+    click(&mut b, x, y);
+    click(&mut b, x, y);
+    assert_eq!(*auto_off.borrow(), [None, Some(0), None, Some(0)]);
+
+    // 3. Disabled rows, keyboard/mouse moves, empty query results, reranking deduplication,
+    //    and coexistence with on_select + sync_selection(true).
+    let highlights = Rc::new(RefCell::new(Vec::new()));
+    let selections = Rc::new(RefCell::new(Vec::new()));
+    let h_seen = highlights.clone();
+    let s_seen = selections.clone();
+    let mut b = backend(
+        SearchPalette::new()
+            .items([
+                SearchItem::new("alpha", 0).disabled(true),
+                SearchItem::new("alpine", 1),
+                SearchItem::new("beta", 2),
+            ])
+            .sync_selection(true)
+            .on_highlight(Callback::new(move |event: Option<SearchEvent<usize>>| {
+                h_seen
+                    .borrow_mut()
+                    .push(event.map(|ev| (ev.item.value, ev.item.disabled)));
+            }))
+            .on_select(Callback::new(move |event: SearchEvent<usize>| {
+                s_seen.borrow_mut().push(event.item.value);
+            })),
+    );
+    assert_eq!(*highlights.borrow(), [Some((0, true))]);
+    assert_eq!(*selections.borrow(), [0]);
+
+    b.focus_next();
+    // Home while already on first row: on_select fires, on_highlight does not.
+    key(&mut b, KeyCode::Home);
+    assert_eq!(*highlights.borrow(), [Some((0, true))]);
+    assert_eq!(*selections.borrow(), [0, 0]);
+
+    // End moves to beta; second End does not duplicate on_highlight.
+    key(&mut b, KeyCode::End);
+    key(&mut b, KeyCode::End);
+    assert_eq!(*highlights.borrow(), [Some((0, true)), Some((2, false))]);
+    assert_eq!(*selections.borrow(), [0, 0, 2, 2]);
+
+    // Filter down to alpine, then refine further with alpine still top (no duplicate).
+    for ch in ['a', 'l', 'p', 'i', 'n'] {
+        key(&mut b, KeyCode::Char(ch));
+    }
+    assert_eq!(
+        *highlights.borrow(),
+        [
+            Some((0, true)),
+            Some((2, false)),
+            Some((0, true)),
+            Some((1, false)),
+        ]
+    );
+
+    // Filter to no matches -> single None; typing more still produces no duplicate None.
+    // on_select does not fire for empty results.
+    let selects_before_empty = selections.borrow().len();
+    key(&mut b, KeyCode::Char('z'));
+    key(&mut b, KeyCode::Char('z'));
+    assert_eq!(highlights.borrow().last().copied(), Some(None));
+    assert_eq!(
+        highlights.borrow().iter().filter(|h| h.is_none()).count(),
+        1
+    );
+    assert_eq!(selections.borrow().len(), selects_before_empty);
+
+    // Backspace back to a match -> reports alpine again.
+    key(&mut b, KeyCode::Backspace);
+    key(&mut b, KeyCode::Backspace);
+    assert_eq!(highlights.borrow().last().copied(), Some(Some((1, false))));
+}
+
+#[test]
+fn on_highlight_follows_controlled_query_reset_key_and_item_replacement() {
+    #[derive(Clone)]
+    struct DynamicState {
+        items: Vec<SearchItem<usize>>,
+        query: Option<std::sync::Arc<str>>,
+        reset_key: std::sync::Arc<str>,
+        keyed: bool,
+    }
+
+    type Highlight = Option<(std::sync::Arc<str>, usize)>;
+
+    struct DynamicRoot {
+        initial: DynamicState,
+        highlights: Rc<RefCell<Vec<Highlight>>>,
+    }
+
+    impl Component for DynamicRoot {
+        type Message = DynamicState;
+        type Properties = ();
+        type State = DynamicState;
+
+        fn create_state(&self, _: &()) -> Self::State {
+            self.initial.clone()
+        }
+
+        fn update(&mut self, next: Self::Message, ctx: &mut Context<Self>) -> Update {
+            ctx.state = next;
+            Update::render()
+        }
+
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let highlights = self.highlights.clone();
+            let mut palette = SearchPalette::new()
+                .items(ctx.state.items.clone())
+                .reset_key(ctx.state.reset_key.clone())
+                .on_highlight(Callback::new(move |event: Option<SearchEvent<usize>>| {
+                    highlights
+                        .borrow_mut()
+                        .push(event.map(|ev| (ev.item.label, ev.item.value)));
+                }));
+            if let Some(query) = &ctx.state.query {
+                palette = palette.query(query.clone());
+            }
+            if ctx.state.keyed {
+                palette = palette.item_key(|item| item.label.clone());
+            }
+            palette.into()
+        }
+    }
+
+    let highlights = Rc::new(RefCell::new(Vec::new()));
+    let mut state = DynamicState {
+        items: vec![SearchItem::new("alpha", 0), SearchItem::new("beta", 1)],
+        query: Some(std::sync::Arc::from("")),
+        reset_key: std::sync::Arc::from("page-1"),
+        keyed: true,
+    };
+    let mut backend = TestBackend::new(DynamicRoot {
+        initial: state.clone(),
+        highlights: highlights.clone(),
+    });
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 32,
+        h: 10,
+    });
+    backend.render();
+    let label = |s: &str, v: usize| Some((std::sync::Arc::from(s), v));
+    assert_eq!(*highlights.borrow(), [label("alpha", 0)]);
+
+    // Controlled query transitions: hit -> empty -> empty (deduped) -> hit.
+    state.query = Some(std::sync::Arc::from("beta"));
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    state.query = Some(std::sync::Arc::from("zzz"));
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    state.query = Some(std::sync::Arc::from("zzzz"));
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    state.query = Some(std::sync::Arc::from(""));
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    assert_eq!(
+        *highlights.borrow(),
+        [label("alpha", 0), label("beta", 1), None, label("alpha", 0),]
+    );
+
+    // Item replacement with item_key: prepending shifts alpha's index/value without re-firing.
+    state.items = vec![
+        SearchItem::new("gamma", 0),
+        SearchItem::new("alpha", 1),
+        SearchItem::new("beta", 2),
+    ];
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    assert_eq!(highlights.borrow().len(), 4);
+
+    // Removing alpha moves highlight to nearest visible item (beta).
+    state.items = vec![SearchItem::new("gamma", 0), SearchItem::new("beta", 1)];
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    assert_eq!(highlights.borrow().last().cloned(), Some(label("beta", 1)));
+
+    // Emptying items reports None; reloading reports the first item.
+    state.items = Vec::new();
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    assert_eq!(highlights.borrow().last().cloned(), Some(None));
+    state.items = vec![SearchItem::new("one", 0), SearchItem::new("two", 1)];
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    assert_eq!(highlights.borrow().last().cloned(), Some(label("one", 0)));
+
+    // Unkeyed replacement preserving highlighted value does not re-fire; reset_key on a new page
+    // with reused numeric values (0, 1) reports the new page's first item, and an empty page
+    // reports None.
+    let count_before_unkeyed_prepend = highlights.borrow().len();
+    state.keyed = false;
+    state.items = vec![
+        SearchItem::new("zero", 99),
+        SearchItem::new("one", 0),
+        SearchItem::new("two", 1),
+    ];
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    assert_eq!(highlights.borrow().len(), count_before_unkeyed_prepend);
+
+    state.query = None;
+    state.reset_key = std::sync::Arc::from("page-2");
+    state.items = vec![SearchItem::new("dark", 0), SearchItem::new("light", 1)];
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    assert_eq!(highlights.borrow().last().cloned(), Some(label("dark", 0)));
+
+    state.reset_key = std::sync::Arc::from("page-3");
+    state.items = Vec::new();
+    backend.dispatch(state.clone()).unwrap();
+    backend.render();
+    assert_eq!(highlights.borrow().last().cloned(), Some(None));
+
+    // Enabling sync_selection alongside a changed initial_selected_item_index preserves
+    // origin/main branch precedence (no extra on_select or reseed), while newly attaching
+    // on_highlight in the same update still reports the resulting highlighted item.
+    #[derive(Clone)]
+    struct SyncSeedState {
+        sync_selection: bool,
+        seed: Option<usize>,
+        attach_highlight: bool,
+    }
+    struct SyncSeedRoot {
+        selections: Rc<RefCell<Vec<usize>>>,
+        highlights: Rc<RefCell<Vec<Option<usize>>>>,
+    }
+    impl Component for SyncSeedRoot {
+        type Message = SyncSeedState;
+        type Properties = ();
+        type State = SyncSeedState;
+        fn create_state(&self, _: &()) -> Self::State {
+            SyncSeedState {
+                sync_selection: false,
+                seed: None,
+                attach_highlight: false,
+            }
+        }
+        fn update(&mut self, next: Self::Message, ctx: &mut Context<Self>) -> Update {
+            ctx.state = next;
+            Update::render()
+        }
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let selections = self.selections.clone();
+            let mut palette = SearchPalette::new()
+                .items([SearchItem::new("alpha", 0), SearchItem::new("beta", 1)])
+                .sync_selection(ctx.state.sync_selection)
+                .initial_selected_item_index(ctx.state.seed)
+                .on_select(Callback::new(move |ev: SearchEvent<usize>| {
+                    selections.borrow_mut().push(ev.item.value);
+                }));
+            if ctx.state.attach_highlight {
+                let highlights = self.highlights.clone();
+                palette =
+                    palette.on_highlight(Callback::new(move |ev: Option<SearchEvent<usize>>| {
+                        highlights.borrow_mut().push(ev.map(|ev| ev.item.value));
+                    }));
+            }
+            palette.into()
+        }
+    }
+    let sync_selections = Rc::new(RefCell::new(Vec::new()));
+    let late_highlights = Rc::new(RefCell::new(Vec::new()));
+    let mut sync_backend = TestBackend::new(SyncSeedRoot {
+        selections: sync_selections.clone(),
+        highlights: late_highlights.clone(),
+    });
+    sync_backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 32,
+        h: 10,
+    });
+    sync_backend.render();
+    assert!(sync_selections.borrow().is_empty());
+
+    sync_backend
+        .dispatch(SyncSeedState {
+            sync_selection: true,
+            seed: Some(1),
+            attach_highlight: true,
+        })
+        .unwrap();
+    sync_backend.render();
+    assert!(
+        sync_selections.borrow().is_empty(),
+        "sync_selection toggle must keep its precedence over a simultaneous seed change"
+    );
+    assert_eq!(
+        *late_highlights.borrow(),
+        [Some(0)],
+        "newly attached on_highlight must report the resulting highlighted item"
+    );
+}

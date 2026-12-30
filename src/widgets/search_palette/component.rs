@@ -62,6 +62,10 @@ pub(crate) struct SearchState {
     pending_selection_reset: Option<u64>,
     pending_preserved_selection: Option<(Option<usize>, usize)>,
     last_notified_selection: Option<SelectionIdentity>,
+    /// Last highlighted item identity delivered to `on_highlight`.
+    /// `None` means nothing has been reported yet (or `reset_key` restarted the palette);
+    /// `Some(None)` means `None` was reported; `Some(Some(id))` means source item `id` was reported.
+    last_notified_highlight: Option<Option<u64>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +205,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
             pending_selection_reset: None,
             pending_preserved_selection: None,
             last_notified_selection: None,
+            last_notified_highlight: None,
         }
     }
 
@@ -210,6 +215,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
         // When all items fit within the cap, create_state already computed the
         // complete result set synchronously - nothing to do.
         if matches_synchronously(&ctx.props) {
+            sync_highlight(&ctx.props, &mut ctx.state);
             return Update::none();
         }
 
@@ -220,6 +226,9 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
         let query_id = ctx.state.query_id + 1;
         ctx.state.query_id = query_id;
         ctx.state.pending_selection_reset = Some(query_id);
+        if !awaiting_initial_async_results(&ctx.props, &ctx.state) {
+            sync_highlight(&ctx.props, &mut ctx.state);
+        }
         Update::command_only(spawn_search(
             ctx.link().clone(),
             query_id,
@@ -237,12 +246,17 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
         let mut reset_selection = old_props.auto_select != ctx.props.auto_select;
         let mut should_refresh = reset_selection;
 
+        if ctx.props.on_highlight.is_none() {
+            ctx.state.last_notified_highlight = None;
+        }
+
         if old_props.reset_key != ctx.props.reset_key {
             if let QuerySource::Uncontrolled(input) = &mut ctx.state.query_source {
                 input.set_text(ctx.props.initial_query.to_string());
                 input.set_cursor(ctx.props.initial_query.len());
             }
             ctx.state.last_notified_selection = None;
+            ctx.state.last_notified_highlight = None;
             should_refresh = true;
             reset_selection = true;
         }
@@ -341,33 +355,52 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
             return refresh_results(ctx, selection);
         }
 
+        let mut needs_render = false;
+
         if old_props.sync_selection != ctx.props.sync_selection {
             sync_current_selection(&ctx.props, &mut ctx.state);
-            return Update::render();
+            needs_render = true;
         }
 
-        if old_props.primary_truncate_description_first
-            != ctx.props.primary_truncate_description_first
-            || old_props.primary_description_gap != ctx.props.primary_description_gap
-            || old_props.primary_min_label_width != ctx.props.primary_min_label_width
+        if !needs_render
+            && (old_props.primary_truncate_description_first
+                != ctx.props.primary_truncate_description_first
+                || old_props.primary_description_gap != ctx.props.primary_description_gap
+                || old_props.primary_min_label_width != ctx.props.primary_min_label_width)
         {
-            return Update::render();
+            needs_render = true;
         }
 
         // Controlled palettes often drive `initial_selected_item_index` from external
         // state (e.g. a TextArea key interceptor). Without this, the list highlight
         // never moves when only that prop changes.
-        if old_props.initial_selected_item_index != ctx.props.initial_selected_item_index {
+        if !needs_render
+            && old_props.initial_selected_item_index != ctx.props.initial_selected_item_index
+        {
             if ctx.props.initial_selected_item_index != current_selected_item_index(&ctx.state) {
                 ctx.state.pending_preserved_selection = None;
             }
             ctx.state.selected = initial_selection(&ctx.props, &ctx.state.results);
-            ctx.state.pending_selection_reset = None;
-            sync_current_selection(&ctx.props, &mut ctx.state);
-            return Update::render();
+            if !awaiting_initial_async_results(&ctx.props, &ctx.state) {
+                ctx.state.pending_selection_reset = None;
+                sync_current_selection(&ctx.props, &mut ctx.state);
+                sync_highlight(&ctx.props, &mut ctx.state);
+            }
+            needs_render = true;
         }
 
-        Update::none()
+        if old_props.on_highlight.is_none()
+            && ctx.props.on_highlight.is_some()
+            && !awaiting_initial_async_results(&ctx.props, &ctx.state)
+        {
+            sync_highlight(&ctx.props, &mut ctx.state);
+        }
+
+        if needs_render {
+            Update::render()
+        } else {
+            Update::none()
+        }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Element {
@@ -739,6 +772,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
                 ctx.state.pending_selection_reset = None;
                 ctx.state.pending_preserved_selection = None;
                 sync_current_selection(&ctx.props, &mut ctx.state);
+                sync_highlight(&ctx.props, &mut ctx.state);
                 Update::render()
             }
             SearchPaletteMsg::Selected(result_idx) => {
@@ -747,6 +781,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
                 ctx.state.pending_preserved_selection = None;
                 emit_search_event(&ctx.props, &ctx.state.results, result_idx, true);
                 remember_current_selection(&ctx.props, &mut ctx.state);
+                sync_highlight(&ctx.props, &mut ctx.state);
                 Update::render()
             }
             SearchPaletteMsg::Activated(result_idx) => {
@@ -771,6 +806,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
                     ctx.state.selected = 0;
                     emit_search_event(&ctx.props, &ctx.state.results, 0, true);
                     remember_current_selection(&ctx.props, &mut ctx.state);
+                    sync_highlight(&ctx.props, &mut ctx.state);
                     clear_pending_reset_after_navigation(&mut ctx.state, selected_item_index);
                 }
                 Update::render()
@@ -782,6 +818,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
                     ctx.state.selected = len - 1;
                     emit_search_event(&ctx.props, &ctx.state.results, len - 1, true);
                     remember_current_selection(&ctx.props, &mut ctx.state);
+                    sync_highlight(&ctx.props, &mut ctx.state);
                     clear_pending_reset_after_navigation(&mut ctx.state, selected_item_index);
                 }
                 Update::render()
@@ -797,6 +834,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
                     };
                     emit_search_event(&ctx.props, &ctx.state.results, ctx.state.selected, true);
                     remember_current_selection(&ctx.props, &mut ctx.state);
+                    sync_highlight(&ctx.props, &mut ctx.state);
                     clear_pending_reset_after_navigation(&mut ctx.state, selected_item_index);
                 }
                 Update::render()
@@ -812,6 +850,7 @@ impl<T: Clone + PartialEq + 'static> Component for SearchPaletteComponent<T> {
                     };
                     emit_search_event(&ctx.props, &ctx.state.results, ctx.state.selected, true);
                     remember_current_selection(&ctx.props, &mut ctx.state);
+                    sync_highlight(&ctx.props, &mut ctx.state);
                     clear_pending_reset_after_navigation(&mut ctx.state, selected_item_index);
                 }
                 Update::render()
@@ -998,6 +1037,7 @@ fn refresh_results<T: Clone + PartialEq + 'static>(
     ctx.state.selected = resolve_refreshed_selection(selection, &ctx.props, &ctx.state.results);
     if matches_synchronously(&ctx.props) {
         sync_current_selection(&ctx.props, &mut ctx.state);
+        sync_highlight(&ctx.props, &mut ctx.state);
         return Update::render();
     }
 
@@ -1010,6 +1050,9 @@ fn refresh_results<T: Clone + PartialEq + 'static>(
     {
         ctx.state.pending_preserved_selection = Some((item_index, result_index));
         sync_current_selection(&ctx.props, &mut ctx.state);
+    }
+    if !ctx.state.results.is_empty() {
+        sync_highlight(&ctx.props, &mut ctx.state);
     }
     Update::render_with_command(spawn_search(
         ctx.link().clone(),
@@ -1166,6 +1209,45 @@ fn current_selection_identity<T>(
     })
 }
 
+fn awaiting_initial_async_results<T>(props: &SearchPaletteProps<T>, state: &SearchState) -> bool {
+    state.pending_selection_reset.is_some()
+        && state.results.is_empty()
+        && (props.auto_select || props.initial_selected_item_index.is_some())
+}
+
+fn current_highlight_identity<T>(
+    props: &SearchPaletteProps<T>,
+    state: &SearchState,
+) -> Option<u64> {
+    let index = current_selected_item_index(state)?;
+    props.items.get(index)?;
+    Some(state.sources.get(index))
+}
+
+fn sync_highlight<T: Clone>(props: &SearchPaletteProps<T>, state: &mut SearchState) {
+    let Some(cb) = &props.on_highlight else {
+        state.last_notified_highlight = None;
+        return;
+    };
+
+    let current = current_highlight_identity(props, state);
+    if state.last_notified_highlight == Some(current) {
+        return;
+    }
+
+    let event = current.and_then(|_| {
+        let result = state.results.get(state.selected)?;
+        let item = props.items.get(result.item_index)?;
+        Some(SearchEvent {
+            match_index: state.selected,
+            item_index: result.item_index,
+            item: item.clone(),
+        })
+    });
+    state.last_notified_highlight = Some(current);
+    cb.emit(event);
+}
+
 fn remember_current_selection<T>(props: &SearchPaletteProps<T>, state: &mut SearchState) {
     state.last_notified_selection = current_selection_identity(props, state);
 }
@@ -1240,6 +1322,7 @@ fn navigate_up<T: Clone>(props: &SearchPaletteProps<T>, state: &mut SearchState)
         state.selected = next;
         emit_search_event(props, &state.results, state.selected, true);
         remember_current_selection(props, state);
+        sync_highlight(props, state);
     }
 }
 
@@ -1260,6 +1343,7 @@ fn navigate_down<T: Clone>(props: &SearchPaletteProps<T>, state: &mut SearchStat
         state.selected = next;
         emit_search_event(props, &state.results, state.selected, true);
         remember_current_selection(props, state);
+        sync_highlight(props, state);
     }
 }
 
@@ -2659,6 +2743,7 @@ mod tests {
             pending_selection_reset: None,
             pending_preserved_selection: None,
             last_notified_selection: None,
+            last_notified_highlight: None,
         };
 
         sync_current_selection(&palette.props, &mut state);
@@ -2696,6 +2781,7 @@ mod tests {
             pending_selection_reset: None,
             pending_preserved_selection: None,
             last_notified_selection: None,
+            last_notified_highlight: None,
         };
 
         navigate_down(&palette.props, &mut state);
@@ -3206,5 +3292,340 @@ mod tests {
             .update_from_boxed(ScopeId(2), Box::new(SearchPaletteMsg::ActivateSelected))
             .expect("async activation");
         assert_eq!(async_activations.borrow().last().copied(), Some((1, 101)));
+    }
+
+    #[test]
+    fn on_highlight_async_avoids_transient_none_and_reports_settled_results() {
+        #[derive(Clone)]
+        struct AsyncHighlightState {
+            items: Vec<SearchItem<usize>>,
+            query: Arc<str>,
+            auto_select: bool,
+            initial_selected: Option<usize>,
+        }
+
+        struct AsyncHighlightRoot {
+            initial: AsyncHighlightState,
+            highlights: Rc<RefCell<Vec<Option<Arc<str>>>>>,
+        }
+
+        impl Component for AsyncHighlightRoot {
+            type Message = AsyncHighlightState;
+            type State = AsyncHighlightState;
+            type Properties = ();
+
+            fn create_state(&self, _: &()) -> Self::State {
+                self.initial.clone()
+            }
+
+            fn update(&mut self, next: Self::Message, ctx: &mut Context<Self>) -> Update {
+                ctx.state = next;
+                Update::render()
+            }
+
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let highlights = Rc::clone(&self.highlights);
+                SearchPalette::<usize>::new()
+                    .items(ctx.state.items.clone())
+                    .item_key(|item| item.label.clone())
+                    .query(ctx.state.query.clone())
+                    .match_mode(SearchMatchMode::Hybrid)
+                    .sync_match_limit(2)
+                    .auto_select(ctx.state.auto_select)
+                    .initial_selected_item_index(ctx.state.initial_selected)
+                    .height(Length::Px(6))
+                    .on_highlight(Callback::new(move |event: Option<SearchEvent<usize>>| {
+                        highlights.borrow_mut().push(event.map(|ev| ev.item.label));
+                    }))
+                    .into()
+            }
+        }
+
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 10,
+        };
+        let make_items = |labels: &[&str]| -> Vec<SearchItem<usize>> {
+            labels
+                .iter()
+                .enumerate()
+                .map(|(i, label)| SearchItem::new(*label, i))
+                .collect()
+        };
+        let results_for = |items: &[SearchItem<usize>], query: &str| {
+            match_items(
+                &build_search_entries(items),
+                query,
+                SearchMatchMode::Hybrid,
+                crate::utils::matcher::CaseMatching::Smart,
+                crate::utils::matcher::Normalization::Smart,
+            )
+        };
+
+        // 1. Mount with non-empty async query and auto_select(true), then restore a saved
+        //    initial_selected_item_index before the first results arrive: no transient None,
+        //    and ResultsReady resolves the restored non-first seed ("target bravo").
+        let highlights = Rc::new(RefCell::new(Vec::new()));
+        let mut state = AsyncHighlightState {
+            items: make_items(&["noise", "target alpha", "target bravo", "other"]),
+            query: Arc::from("target"),
+            auto_select: true,
+            initial_selected: None,
+        };
+        let mut runtime = RuntimeCore::new_test(
+            AsyncHighlightRoot {
+                initial: state.clone(),
+                highlights: Rc::clone(&highlights),
+            },
+            (),
+            Rect::default(),
+            Theme::default(),
+            crate::app::context::SurfaceMode::Fullscreen,
+            Rc::new(Cell::new(true)),
+        );
+        runtime.init();
+        runtime.render_element(bounds, None, None, None);
+        assert!(
+            highlights.borrow().is_empty(),
+            "pending initial async search must not emit transient None"
+        );
+
+        state.initial_selected = Some(2);
+        runtime
+            .update_from_boxed(ScopeId(1), Box::new(state.clone()))
+            .unwrap();
+        runtime.render_element(bounds, None, None, None);
+        assert!(
+            highlights.borrow().is_empty(),
+            "updating initial_selected_item_index while initial async search is pending must not emit transient None"
+        );
+
+        runtime
+            .update_from_boxed(
+                ScopeId(2),
+                Box::new(SearchPaletteMsg::ResultsReady {
+                    query_id: 1,
+                    results: results_for(&state.items, "target"),
+                }),
+            )
+            .unwrap();
+        assert_eq!(*highlights.borrow(), [Some(Arc::from("target bravo"))]);
+
+        // Clear the seed and navigate back to the non-first row ("target bravo") so ResetToInitial
+        // query changes move the painted highlight back to row 0 ("target alpha") while pending.
+        state.initial_selected = None;
+        runtime
+            .update_from_boxed(ScopeId(1), Box::new(state.clone()))
+            .unwrap();
+        runtime.render_element(bounds, None, None, None);
+        runtime
+            .update_from_boxed(ScopeId(2), Box::new(SearchPaletteMsg::NavigateDown))
+            .unwrap();
+        assert_eq!(
+            *highlights.borrow(),
+            [
+                Some(Arc::from("target bravo")),
+                Some(Arc::from("target alpha")),
+                Some(Arc::from("target bravo")),
+            ]
+        );
+
+        // 2. While "target bravo" (row 1) is highlighted, typing "bravo" resets painted selection
+        //    to row 0 ("target alpha") while matching, then selects "target bravo" when ResultsReady
+        //    arrives. Both changes must be reported so on_highlight always matches the painted row.
+        state.query = Arc::from("bravo");
+        runtime
+            .update_from_boxed(ScopeId(1), Box::new(state.clone()))
+            .unwrap();
+        runtime.render_element(bounds, None, None, None);
+        assert_eq!(
+            highlights.borrow().last().cloned(),
+            Some(Some(Arc::from("target alpha"))),
+            "pending async ResetToInitial must report the painted highlighted row"
+        );
+        runtime
+            .update_from_boxed(
+                ScopeId(2),
+                Box::new(SearchPaletteMsg::ResultsReady {
+                    query_id: 2,
+                    results: results_for(&state.items, "bravo"),
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            highlights.borrow().last().cloned(),
+            Some(Some(Arc::from("target bravo")))
+        );
+
+        // 3. Query change to non-matching query keeps old results visible without transient None
+        //    while pending, then emits None when ResultsReady arrives.
+        let count_before_zzz = highlights.borrow().len();
+        state.query = Arc::from("zzz");
+        runtime
+            .update_from_boxed(ScopeId(1), Box::new(state.clone()))
+            .unwrap();
+        runtime.render_element(bounds, None, None, None);
+        assert_eq!(
+            highlights.borrow().len(),
+            count_before_zzz,
+            "pending async query must not emit transient None while old results stay visible"
+        );
+        runtime
+            .update_from_boxed(
+                ScopeId(2),
+                Box::new(SearchPaletteMsg::ResultsReady {
+                    query_id: 3,
+                    results: Vec::new(),
+                }),
+            )
+            .unwrap();
+        assert_eq!(highlights.borrow().last().cloned(), Some(None));
+
+        // 4. Query returns to "target", then items grow and rerank "target alpha" below "target":
+        //    preserved selection on "target alpha" must not re-fire.
+        state.query = Arc::from("target");
+        runtime
+            .update_from_boxed(ScopeId(1), Box::new(state.clone()))
+            .unwrap();
+        runtime.render_element(bounds, None, None, None);
+        runtime
+            .update_from_boxed(
+                ScopeId(2),
+                Box::new(SearchPaletteMsg::ResultsReady {
+                    query_id: 4,
+                    results: results_for(&state.items, "target"),
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            highlights.borrow().last().cloned(),
+            Some(Some(Arc::from("target alpha")))
+        );
+        let count_before_rerank = highlights.borrow().len();
+
+        state.items = make_items(&["noise", "target alpha", "target bravo", "target"]);
+        runtime
+            .update_from_boxed(ScopeId(1), Box::new(state.clone()))
+            .unwrap();
+        runtime.render_element(bounds, None, None, None);
+        runtime
+            .update_from_boxed(
+                ScopeId(2),
+                Box::new(SearchPaletteMsg::ResultsReady {
+                    query_id: 5,
+                    results: results_for(&state.items, "target"),
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            highlights.borrow().len(),
+            count_before_rerank,
+            "async reranking of the same highlighted item must not re-fire"
+        );
+
+        // 5. Replacing with disjoint items empties remapped results temporarily while async search
+        //    is pending: must not emit transient None, then emits the new match directly.
+        state.items = make_items(&["x1", "x2", "target fresh", "x3"]);
+        runtime
+            .update_from_boxed(ScopeId(1), Box::new(state.clone()))
+            .unwrap();
+        runtime.render_element(bounds, None, None, None);
+        assert_eq!(
+            highlights.borrow().len(),
+            count_before_rerank,
+            "pending async item replacement must not emit transient None"
+        );
+        // Stale query_id is ignored.
+        runtime
+            .update_from_boxed(
+                ScopeId(2),
+                Box::new(SearchPaletteMsg::ResultsReady {
+                    query_id: 5,
+                    results: Vec::new(),
+                }),
+            )
+            .unwrap();
+        assert_eq!(highlights.borrow().len(), count_before_rerank);
+        runtime
+            .update_from_boxed(
+                ScopeId(2),
+                Box::new(SearchPaletteMsg::ResultsReady {
+                    query_id: 6,
+                    results: results_for(&state.items, "target"),
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            highlights.borrow().last().cloned(),
+            Some(Some(Arc::from("target fresh")))
+        );
+
+        // 6. Mount with non-empty async query that yields zero matches reports a single None.
+        let empty_async_highlights = Rc::new(RefCell::new(Vec::new()));
+        let mut empty_async = RuntimeCore::new_test(
+            AsyncHighlightRoot {
+                initial: AsyncHighlightState {
+                    items: make_items(&["alpha", "beta", "gamma"]),
+                    query: Arc::from("zzz"),
+                    auto_select: true,
+                    initial_selected: None,
+                },
+                highlights: Rc::clone(&empty_async_highlights),
+            },
+            (),
+            Rect::default(),
+            Theme::default(),
+            crate::app::context::SurfaceMode::Fullscreen,
+            Rc::new(Cell::new(true)),
+        );
+        empty_async.init();
+        empty_async.render_element(bounds, None, None, None);
+        assert!(empty_async_highlights.borrow().is_empty());
+        empty_async
+            .update_from_boxed(
+                ScopeId(2),
+                Box::new(SearchPaletteMsg::ResultsReady {
+                    query_id: 1,
+                    results: Vec::new(),
+                }),
+            )
+            .unwrap();
+        assert_eq!(*empty_async_highlights.borrow(), [None]);
+
+        // 7. Mount async with auto_select(false) reports initial None immediately and does not
+        //    duplicate when ResultsReady arrives.
+        let auto_off_highlights = Rc::new(RefCell::new(Vec::new()));
+        let auto_off_items = make_items(&["alpha", "beta", "gamma"]);
+        let mut auto_off = RuntimeCore::new_test(
+            AsyncHighlightRoot {
+                initial: AsyncHighlightState {
+                    items: auto_off_items.clone(),
+                    query: Arc::from("a"),
+                    auto_select: false,
+                    initial_selected: None,
+                },
+                highlights: Rc::clone(&auto_off_highlights),
+            },
+            (),
+            Rect::default(),
+            Theme::default(),
+            crate::app::context::SurfaceMode::Fullscreen,
+            Rc::new(Cell::new(true)),
+        );
+        auto_off.init();
+        auto_off.render_element(bounds, None, None, None);
+        assert_eq!(*auto_off_highlights.borrow(), [None]);
+        auto_off
+            .update_from_boxed(
+                ScopeId(2),
+                Box::new(SearchPaletteMsg::ResultsReady {
+                    query_id: 1,
+                    results: results_for(&auto_off_items, "a"),
+                }),
+            )
+            .unwrap();
+        assert_eq!(*auto_off_highlights.borrow(), [None]);
     }
 }

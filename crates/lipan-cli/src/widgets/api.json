@@ -3898,6 +3898,7 @@
    "callbacks": [
     {"name": "item_key", "description": "Identify items across source updates when their values contain changing indices. Keys must be stable across refreshes and unique within the source list.", "parameters": [{"name": "key", "type": "fn(&SearchItem<T>) -> Arc<str>"}], "default": "None", "payload": "&SearchItem<T>", "returns": "Arc<str>"},
     {"name": "on_query_change", "description": "Set query change callback.", "parameters": [{"name": "cb", "type": "Callback<Arc<str>>"}], "default": "None", "payload": "Arc<str>"},
+    {"name": "on_highlight", "description": "Set highlight change callback for live previews.", "parameters": [{"name": "cb", "type": "Callback<Option<SearchEvent<T>>>"}], "default": "None", "payload": "Option<SearchEvent<T>>"},
     {"name": "on_select", "description": "Set selection callback.", "parameters": [{"name": "cb", "type": "Callback<SearchEvent<T>>"}], "default": "None", "payload": "SearchEvent<T>"},
     {"name": "input_key_interceptor", "description": "Set a pre-insertion key interceptor for the internal `Input` widget.", "parameters": [{"name": "handler", "type": "KeyHandler"}], "default": "None", "payload": "KeyEvent", "returns": "bool"},
     {"name": "on_activate", "description": "Handle activation by Enter, double-click, or a single click when `activate_on_click` is enabled.", "parameters": [{"name": "cb", "type": "Callback<SearchEvent<T>>"}], "default": "None", "payload": "SearchEvent<T>"},
@@ -9036,7 +9037,7 @@
    "import": "tui_lipan::SearchEvent",
    "kind": "struct",
    "source": "src/widgets/search_palette/mod.rs",
-   "description": "A search event emitted when an item is selected/activated.",
+   "description": "A search event emitted when an item is highlighted, selected, or activated.",
    "fields": [
     {"name": "match_index", "type": "usize", "description": "Index in the matched list."},
     {"name": "item_index", "type": "usize", "description": "Index in the source item list."},

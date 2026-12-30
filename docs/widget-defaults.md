@@ -1372,6 +1372,7 @@ Source: `src/widgets/search_palette/mod.rs` (`SearchPalette`).
 | `normalization` | `Normalization::Smart` |
 | `input_key_interceptor` | `None` |
 | `on_query_change` | `None` |
+| `on_highlight` | `None` |
 | `on_select` | `None` |
 | `on_activate` | `None` |
 | `on_context_menu` | `None` |
