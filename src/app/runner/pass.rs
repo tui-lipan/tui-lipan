@@ -257,7 +257,7 @@ impl<C: Component> AppRunner<C> {
             }
             HostEvent::Key(key) => self.handle_key(key, dirty),
             HostEvent::Text(text) => {
-                self.dismiss_keyboard_hover(dirty);
+                self.keyboard_input(dirty);
                 self.animation.reset_blink();
                 if self.preedit.take().is_some() {
                     dirty.mark_paint();
@@ -265,13 +265,17 @@ impl<C: Component> AppRunner<C> {
                 super::apply_dirty_level(dirty, self.type_text(&text));
             }
             HostEvent::Preedit(preedit) => {
-                self.dismiss_keyboard_hover(dirty);
+                if preedit.text.is_empty() {
+                    self.dismiss_keyboard_hover(dirty);
+                } else {
+                    self.keyboard_input(dirty);
+                }
                 self.animation.reset_blink();
                 self.set_preedit(preedit);
                 dirty.mark_paint();
             }
             HostEvent::Paste(text) => {
-                self.dismiss_keyboard_hover(dirty);
+                self.keyboard_input(dirty);
                 self.animation.reset_blink();
                 if self.dispatch_focused_paste(text.as_str(), crate::PasteOrigin::Terminal) {
                     dirty.mark_layout();

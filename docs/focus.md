@@ -4,8 +4,22 @@ Focus controls keyboard routing, traversal, pointer focus, focus scopes, and foc
 notifications. Configurable bindings and chords are documented in
 [`keybindings.md`](keybindings.md).
 
-[Dismiss pointer hover while typing](events.md#pointer-hover-and-typing) to keep
-the keyboard selection easy to see. This does not move focus.
+## Focus visibility
+
+With the default `FocusVisibility::Auto`, pressing a button, checkbox, tab or
+similar control hides its keyboard highlight even if it already had focus.
+The next key press, text input or paste restores the highlight and still
+reaches the app. Moving focus also restores it, so a dialog opened by a click
+shows its default button immediately.
+
+Editors, lists, calendar grids and pane borders keep their focus cues.
+Use `ctx.has_focus_within()` or `ctx.has_focus_within_key(key)` for active panes
+and selection. For a control's highlight use `ctx.has_visible_focus_within()`
+or `ctx.has_visible_focus_within_key(key)`. Both pairs update together.
+
+To keep the previous highlight and [hover](events.md#pointer-hover-and-typing)
+behavior, import `tui_lipan::FocusVisibility` and use
+`App::new().focus_visibility(FocusVisibility::Always).dismiss_hover_on_key(false)`.
 
 ## Host Window Focus
 

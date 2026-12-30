@@ -171,6 +171,16 @@ pub enum TextAreaNewlineBinding {
     EnterOrShiftEnter,
 }
 
+/// When press controls show keyboard focus. This never changes key routing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FocusVisibility {
+    /// Hide the indicator on a pointer-pressed control until keyboard input or a focus change.
+    #[default]
+    Auto,
+    /// Show focus regardless of how the control received it.
+    Always,
+}
+
 /// Controls framework-initiated focus movement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FocusPolicy {
@@ -515,6 +525,7 @@ pub struct App {
     pub(crate) user_keymap_policy: UserKeymapPolicy,
     pub(crate) key_dispatch_policy: KeyDispatchPolicy,
     pub(crate) focus_policy: FocusPolicy,
+    pub(crate) focus_visibility: FocusVisibility,
     pub(crate) terminal_key_policy: TerminalKeyPolicy,
     pub(crate) command_conflict_policy: CommandConflictPolicy,
     pub(crate) chord_mismatch_policy: ChordMismatchPolicy,
@@ -548,7 +559,7 @@ impl Default for App {
             title: None,
             surface_mode: SurfaceMode::default(),
             mouse_enabled: None,
-            dismiss_hover_on_key: false,
+            dismiss_hover_on_key: true,
             require_utf8: false,
             scroll_multiplier: ScrollMultiplier::default(),
             theme,
@@ -562,6 +573,7 @@ impl Default for App {
             user_keymap_policy: UserKeymapPolicy::default(),
             key_dispatch_policy: KeyDispatchPolicy::WidgetFirst,
             focus_policy: FocusPolicy::default(),
+            focus_visibility: FocusVisibility::default(),
             terminal_key_policy: TerminalKeyPolicy::FrameworkFirst,
             command_conflict_policy: CommandConflictPolicy::default(),
             chord_mismatch_policy: ChordMismatchPolicy::default(),
@@ -680,7 +692,7 @@ impl App {
         self
     }
 
-    /// Dismiss pointer hover on a key press, text input or paste. Off by default.
+    /// Dismiss pointer hover on a key press, text input or paste. Enabled by default.
     ///
     /// The pointer must move, click or scroll before it can hover again. This leaves
     /// the last pointer coordinates available to [`Context::last_mouse`](crate::Context::last_mouse)
@@ -844,6 +856,12 @@ impl App {
     /// [`Context::set_cursor_trail`](crate::Context::set_cursor_trail).
     pub fn cursor_trail(mut self, trail: crate::app::CursorTrail) -> Self {
         self.cursor_trail = Some(trail);
+        self
+    }
+
+    /// Choose when press controls show keyboard focus. Defaults to [`FocusVisibility::Auto`].
+    pub fn focus_visibility(mut self, visibility: FocusVisibility) -> Self {
+        self.focus_visibility = visibility;
         self
     }
 

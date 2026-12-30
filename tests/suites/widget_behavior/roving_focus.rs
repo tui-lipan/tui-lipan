@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use tui_lipan::Key;
 use tui_lipan::TestBackend;
+use tui_lipan::core::event::{MouseButton, MouseKind};
 use tui_lipan::prelude::*;
 
 struct DatePickerHarness {
@@ -187,10 +188,20 @@ fn date_picker_is_one_tab_stop_and_arrows_move_day() {
         .send_key(KeyEvent::new(KeyCode::PageDown, KeyMods::NONE))
         .unwrap();
     assert_eq!(last.get(), (2024, 2, 29));
-    assert_eq!(
-        backend.focused_key(),
-        Some(&Key::from("__tui_lipan_datepicker:Due"))
-    );
+    let day = Key::from("__tui_lipan_datepicker:Due");
+    assert_eq!(backend.focused_key(), Some(&day));
+
+    // The day button is also the keyboard cursor.
+    let rect = backend.rect_of_key(&day).unwrap();
+    backend
+        .send_mouse(MouseEvent {
+            kind: MouseKind::Down(MouseButton::Left),
+            x: rect.x as u16,
+            y: rect.y as u16,
+            mods: KeyMods::NONE,
+        })
+        .unwrap();
+    assert!(backend.has_visible_focus_within_key(day));
 }
 
 #[test]
@@ -232,6 +243,29 @@ fn radio_is_one_tab_stop_and_arrows_change_selection() {
         .send_key(KeyEvent::new(KeyCode::Up, KeyMods::NONE))
         .unwrap();
     assert_eq!(changes.get(), 1);
+
+    // Click the option just above the active one. It inherits the group's focus key.
+    let key = first_key.unwrap();
+    let active = backend.rect_of_key(&key).unwrap();
+    for kind in [
+        MouseKind::Down(MouseButton::Left),
+        MouseKind::Up(MouseButton::Left),
+    ] {
+        backend
+            .send_mouse(MouseEvent {
+                kind,
+                x: active.x as u16,
+                y: active.y as u16 - active.h,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+    }
+    assert_eq!(changes.get(), 0);
+    assert!(!backend.has_visible_focus_within_key(key.clone()));
+    backend
+        .send_key(KeyEvent::new(KeyCode::Down, KeyMods::NONE))
+        .unwrap();
+    assert!(backend.has_visible_focus_within_key(key));
 }
 
 #[test]

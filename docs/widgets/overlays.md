@@ -431,7 +431,8 @@ generic over `impl Into<Arc<str>>` must convert first: `let text: Arc<str> = tex
 
 Set `delay` to wait before a hover opens the tooltip, as desktop apps do: sweeping the pointer
 across a toolbar then opens nothing. Once one delayed tooltip has shown, a neighbour opens at once
-if the pointer reaches it within `skip_delay`. Focus always shows the tooltip immediately. A
+if the pointer reaches it within `skip_delay`. Visible keyboard focus skips the delay. Clicking
+a button follows the hover timer and moving away hides the tooltip. A
 controlled tooltip (`open(...)`) runs no hover timer, so it never warms its neighbours, and changing
 `delay` mid-hover counts from when the pointer arrived.
 
@@ -463,7 +464,7 @@ let cards = TooltipConfig::new()
 | `child` | `Element` | The element to add tooltip to |
 | `open` | `bool` | Controlled open state; overrides automatic behavior |
 | `auto` | `bool` | Auto-show on hover/focus |
-| `show_on_focus` | `bool` | Show automatically on focus (default `true`) |
+| `show_on_focus` | `bool` | Show automatically on [visible keyboard focus](../focus.md#focus-visibility) (default `true`) |
 | `delay` | `Duration` | Hover time before the tooltip opens (default zero) |
 | `skip_delay` | `Duration` | Open at once if another delayed tooltip closed this recently (default `DEFAULT_TOOLTIP_SKIP_DELAY`, 300 ms) |
 | `warmup_group` | `impl Into<Arc<str>>` | Warm up only with tooltips in the same group; tooltips without one share the default group |

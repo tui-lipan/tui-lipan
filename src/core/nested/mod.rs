@@ -491,6 +491,7 @@ struct ElementMetadata {
     semantic_live: Option<crate::automation::SemanticLive>,
     semantic_hidden: bool,
     semantic_value_sensitive: bool,
+    focus_cursor: bool,
     pointer_shape: Option<crate::style::PointerShape>,
     host_drag: Option<crate::dnd::HostDragSource>,
 }
@@ -515,6 +516,7 @@ impl ElementMetadata {
             semantic_live: self.semantic_live,
             semantic_hidden: self.semantic_hidden,
             semantic_value_sensitive: self.semantic_value_sensitive,
+            focus_cursor: self.focus_cursor,
             pointer_shape: self.pointer_shape,
             host_drag: self.host_drag,
             pointer_focus,
@@ -553,6 +555,7 @@ impl ElementMetadata {
         }
         element.semantic_hidden |= self.semantic_hidden;
         element.semantic_value_sensitive |= self.semantic_value_sensitive;
+        element.focus_cursor |= self.focus_cursor;
         element.pointer_shape = element.pointer_shape.or(self.pointer_shape);
         if element.host_drag.is_none() {
             element.host_drag = self.host_drag;
@@ -1391,6 +1394,7 @@ impl ComponentRegistry {
                 semantic_live,
                 semantic_hidden,
                 semantic_value_sensitive,
+                focus_cursor,
                 pointer_shape,
                 host_drag,
                 pointer_focus,
@@ -1409,6 +1413,7 @@ impl ComponentRegistry {
                 semantic_live,
                 semantic_hidden,
                 semantic_value_sensitive,
+                focus_cursor,
                 pointer_shape,
                 host_drag,
             };
@@ -1540,6 +1545,7 @@ impl ComponentRegistry {
             semantic_live,
             semantic_hidden,
             semantic_value_sensitive,
+            focus_cursor,
             pointer_shape,
             host_drag,
             pointer_focus,
@@ -1558,6 +1564,7 @@ impl ComponentRegistry {
             semantic_live,
             semantic_hidden,
             semantic_value_sensitive,
+            focus_cursor,
             pointer_shape,
             host_drag,
         };

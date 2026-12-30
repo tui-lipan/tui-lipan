@@ -496,7 +496,7 @@ impl DatePicker {
         } else if let Some(cb) = self.on_select.clone() {
             button = button.on_click(Callback::new(move |_: MouseEvent| cb.emit(date)));
         }
-        let cell: Element = if focused_cell {
+        let mut cell: Element = if focused_cell {
             if let Some(cb) = self.on_focus.clone() {
                 button = button.on_focus(Callback::new(move |_| cb.emit(date)));
             }
@@ -523,6 +523,8 @@ impl DatePicker {
         } else {
             button.into()
         };
+        // The button doubles as the calendar's keyboard cursor.
+        cell.focus_cursor = true;
         // The active day takes the focus key, and the node with it, from the last one.
         cell.semantic_item((date.year, date.month, date.day))
             .semantic_name(self.locale.day_label(date))

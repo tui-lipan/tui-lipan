@@ -195,6 +195,35 @@ fn entered_text_is_not_a_paste_to_a_text_area_and_vim_types_it_only_when_inserti
 }
 
 #[test]
+fn composing_text_reveals_pointer_focus_before_commit() {
+    use crate::core::event::MouseButton;
+    use crate::host::Preedit;
+
+    let (mut app, _) = host(|ctx, _| {
+        Button::new(if ctx.has_visible_focus_within() {
+            "shown"
+        } else {
+            "hidden"
+        })
+        .into()
+    });
+    for kind in [
+        HostPointerKind::Down(MouseButton::Left),
+        HostPointerKind::Up(MouseButton::Left),
+    ] {
+        app.dispatch(HostEvent::Pointer(HostPointer::new(kind, 1, 0)));
+    }
+    settle(&mut app);
+    app.dispatch(HostEvent::Preedit(Preedit::default()));
+    assert!(settle(&mut app).contains("hidden"));
+    app.dispatch(HostEvent::Preedit(Preedit::new("ka", Some((2, 2)))));
+    assert!(settle(&mut app).contains("shown"));
+    app.dispatch(HostEvent::Preedit(Preedit::default()));
+    settle(&mut app);
+    assert!(app.runner.core.ctx.has_visible_focus_within());
+}
+
+#[test]
 fn entered_text_no_widget_takes_goes_nowhere() {
     let (mut app, log) = host(|_, _| Button::new("ok").into());
     app.dispatch(text("\n"));

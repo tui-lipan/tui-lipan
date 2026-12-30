@@ -29,6 +29,7 @@ pub(crate) fn render_custom_widget(
         columns: left..left.saturating_add(visible.width).min(rect.w),
         rows: top..top.saturating_add(visible.height).min(rect.h),
         focused: state.ctx.focused == Some(node.id),
+        focus_visible: state.has_visible_focus(node.id),
         hovered: state.ctx.hovered == Some(node.id),
         disabled: custom.widget.disabled,
     };

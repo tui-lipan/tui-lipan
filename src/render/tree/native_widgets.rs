@@ -50,7 +50,7 @@ pub(crate) fn collect(
         let Some(bounds) = chrome_rect(tree, node.id, frame) else {
             continue;
         };
-        let mut paint = Control::new(node, focused, frame, output, bounds);
+        let mut paint = Control::new(node, tree.visible_focus(focused), frame, output, bounds);
         match &node.kind {
             NodeKind::Button(button) => paint.button(button),
             NodeKind::Checkbox(check) => paint.checkbox(check),

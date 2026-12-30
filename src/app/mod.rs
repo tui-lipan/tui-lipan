@@ -23,8 +23,8 @@ pub mod web_runner;
 pub use context::DevToolsConfig;
 pub use context::{
     App, ContrastPolicy, DEFAULT_COLOR_ANIMATION_FRAME_RATE, DEFAULT_FRAME_RATE, DevToolsMetric,
-    FocusChanged, FocusEntry, FocusPolicy, InlineHeight, InlineStartupPolicy, ScreenBackground,
-    ScrollMultiplier, SurfaceMode, TextAreaNewlineBinding,
+    FocusChanged, FocusEntry, FocusPolicy, FocusVisibility, InlineHeight, InlineStartupPolicy,
+    ScreenBackground, ScrollMultiplier, SurfaceMode, TextAreaNewlineBinding,
 };
 pub use cursor_trail::{
     CursorTrail, CursorTrailFill, CursorTrailGlyphs, CursorTrailMotion, CursorTrailParticles,

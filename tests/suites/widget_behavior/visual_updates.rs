@@ -44,8 +44,11 @@ impl Component for Change {
 
 fn assert_update(view: fn(bool) -> Element, setup: &[AutomationStep]) {
     let mount = |initial, w, h| {
-        let mut session = AutomationSession::new(
+        // The keys change styling while the pointer stays over the same subject.
+        let mut session = AutomationSession::with_app(
+            App::new().dismiss_hover_on_key(false),
             Change { view, initial },
+            (),
             AutomationOptions::default().viewport(w, h),
         )
         .unwrap();

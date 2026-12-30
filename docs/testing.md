@@ -79,6 +79,9 @@ Background commands remain asynchronous; call `pump()`
 later to process messages they produce. `window_focused()` exposes the current simulated value.
 This is independent of widget focus and `focused_key()`.
 
+Use `has_visible_focus_within_key(key)` to check the keyboard highlight after a
+click. `hovered_key()` returns the nearest key on the hovered node or its ancestors.
+
 ### Host theme and colors
 
 `theme() -> &Theme` returns the active app-wide theme (including any `Context::set_theme` called

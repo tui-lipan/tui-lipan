@@ -106,6 +106,7 @@ impl<C: Component> AppRunner<C> {
         if !self.core.tree.is_valid(runtime_id) || !self.core.tree.node(runtime_id).is_focusable() {
             return;
         }
+        self.reveal_focus(dirty);
         self.move_focus(runtime_id);
         self.notify_focus_change();
         self.animation.reset_blink();
@@ -140,6 +141,8 @@ impl<C: Component> AppRunner<C> {
                 input,
                 dirty,
             )?;
+            // Assistive activation uses a synthetic click, not a pointer gesture.
+            self.reveal_focus(dirty);
             return Ok(());
         }
         if node.id.is_item() {

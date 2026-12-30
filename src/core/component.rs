@@ -975,9 +975,13 @@ impl NodeChainState {
         *key_ref = keys;
 
         if changed {
-            self.generation
-                .set(self.generation.get().wrapping_add(1).max(1));
+            self.bump_generation();
         }
+    }
+
+    fn bump_generation(&self) {
+        self.generation
+            .set(self.generation.get().wrapping_add(1).max(1));
     }
 
     /// Walk the ancestor chain from `node` upward, collecting the scopes and keys that contain it.
@@ -1031,6 +1035,7 @@ impl NodeChainState {
 /// the views that read it before drawing.
 #[derive(Default)]
 pub(crate) struct FocusContext {
+    hidden: Cell<bool>,
     inner: NodeChainState,
 }
 
@@ -1041,6 +1046,10 @@ impl FocusContext {
         focused: Option<NodeId>,
         focused_key: Option<&Key>,
     ) {
+        let hidden = tree.visible_focus(focused) != focused;
+        if self.hidden.replace(hidden) != hidden {
+            self.inner.bump_generation();
+        }
         let mut cur = focused.filter(|id| tree.is_valid(*id));
 
         if cur.is_none()
@@ -2029,6 +2038,16 @@ impl<C: Component> Context<C> {
         let key = key.into();
         self.env.note_memo_dependency(MemoDependency::Focus);
         self.env.focus.has_focus_within_key(&key)
+    }
+
+    /// Like [`Self::has_focus_within`], but only while the control shows keyboard focus.
+    pub fn has_visible_focus_within(&self) -> bool {
+        self.has_focus_within() && !self.env.focus.hidden.get()
+    }
+
+    /// Like [`Self::has_focus_within_key`], respecting [`crate::FocusVisibility`].
+    pub fn has_visible_focus_within_key(&self, key: impl Into<Key>) -> bool {
+        self.has_focus_within_key(key) && !self.env.focus.hidden.get()
     }
 
     /// Accept a controlled [`TextArea`](crate::TextArea) change as the only view change.

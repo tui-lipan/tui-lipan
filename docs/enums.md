@@ -1368,6 +1368,15 @@ always chooses that enabled option.
 
 ## Focus & Input
 
+### `FocusVisibility`
+
+`App::focus_visibility` controls [keyboard highlights](focus.md#focus-visibility).
+
+| Variant | Behavior |
+|---|---|
+| `FocusVisibility::Auto` | Hide the pressed control's highlight until keyboard input or a focus change. **Default.** |
+| `FocusVisibility::Always` | Keep the highlight after pointer presses. |
+
 ### `FocusPolicy`
 
 | Variant | Behavior |

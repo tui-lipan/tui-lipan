@@ -63,7 +63,7 @@ impl<C: Component> AppRunner<C> {
             && !shortcut
         {
             self.animation.reset_blink();
-            self.dismiss_keyboard_hover(dirty);
+            self.keyboard_input(dirty);
             let level = self.type_text(key.text.as_str());
             apply_dirty_level(dirty, level);
             return level != DirtyLevel::None;
@@ -112,7 +112,7 @@ impl<C: Component> AppRunner<C> {
                 handler: KeyHandler::default(),
             };
         }
-        self.dismiss_keyboard_hover(dirty);
+        self.keyboard_input(dirty);
         let trace = self.trace_input(AppInput::Key(&key));
         let press = self.route_key(key, dirty);
         self.finish_key_trace(trace, press.handler.clone(), dirty.is_dirty());
@@ -397,7 +397,12 @@ impl<C: Component> AppRunner<C> {
         dirty: &mut DirtyTracker,
     ) {
         let before = effective_active_drag_dirty_level(&self.drag);
+        let hidden = self.core.tree.hidden_focus;
         if self.dispatch_mouse(mouse) {
+            // A drag may otherwise request only paint, even if a view draws its own indicator.
+            if hidden != self.core.tree.hidden_focus {
+                dirty.mark_full();
+            }
             let after = effective_active_drag_dirty_level(&self.drag);
             let level = self.pointer_dirty_level(mouse, before, after);
             self.mark_input_dirty(dirty, level, source);

@@ -242,7 +242,8 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.toggle_devtools()` | Toggle the built-in DevTools panel on the next tick |
 | `ctx.devtools_visible()` | Read the current runner-synchronized DevTools panel visibility |
 | `ctx.set_devtools_metrics(factory)` | Lazily replace the ordered label/value rows in the DevTools App tab without scheduling a frame; an empty iterator clears them |
-| `ctx.has_focus_within_key(key)` | Check if focus is within a subtree |
+| `ctx.has_focus_within()`, `ctx.has_focus_within_key(key)` | Check focus in this component or a keyed subtree |
+| `ctx.has_visible_focus_within()`, `ctx.has_visible_focus_within_key(key)` | Check [visible keyboard focus](focus.md#focus-visibility) in the same scope |
 | `ctx.text_area_scrollbars(key)` | Read resolved vertical/horizontal scrollbar visibility for a keyed `TextArea` from the previous frame |
 | `ctx.has_focus_within_scope(id)` | Check focus within a scope |
 | `ctx.toast()` | Show, dismiss or [activate a notification](widgets/overlays.md#toast-notifications) |
