@@ -310,7 +310,8 @@ HStack::new()
 - **Scrolling** — When the axes match, arrows and extra movement keys look for a control on
   screen or up to one viewport beyond the visible edge in that direction. If none is close,
   the `ScrollView` scrolls one step and focus stays put. Once focus is offscreen, navigation
-  resumes from the visible rows and Enter cannot press the hidden button. Wrapping starts
+  resumes from the visible rows and Enter cannot press a hidden button. Focused text editors
+  and terminals keep receiving keys while offscreen. Wrapping starts
   only at a content boundary and leaves the view in place if the opposite page has no control.
   `Home` and `End` look only on the first or last page and scroll there even if it has no control.
   For [lazy rows](widgets/layout.md#building-rows-on-demand), give `current_key` the key

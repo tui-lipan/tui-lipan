@@ -510,10 +510,24 @@ impl Component for ScopeAndEditorApp {
             )
             .key("notes");
 
-        VStack::new()
+        ScrollView::new()
+            .scroll_wheel_multiplier(20)
             .child(inner)
             .child(editor)
-            .child(Button::new("Bottom").key("bottom"))
+            .child(
+                Button::new("Bottom")
+                    .on_click(ctx.link().callback(|_| EditorChanged("clicked".into())))
+                    .key("bottom"),
+            )
+            .child(
+                Input::new(ctx.state.editor_text.clone())
+                    .on_change(
+                        ctx.link()
+                            .callback(|ev: InputEvent| EditorChanged(ev.value)),
+                    )
+                    .key("name"),
+            )
+            .child(Text::new("More").height(Length::Px(16)))
             .focus_group(FocusGroup::vertical())
     }
 }
@@ -582,6 +596,46 @@ fn disabled_scopes_home_end_and_text_area_rules() {
     assert_eq!(backend.state().editor_text, "hi");
     backend.send_key(key(KeyCode::Down)).unwrap();
     assert_eq!(focused_key_str(&backend).as_deref(), Some("notes"));
+}
+
+#[test]
+fn offscreen_editors_keep_input_and_hidden_buttons_bubble_enter() {
+    for target in ["name", "notes", "bottom"] {
+        let mut b = TestBackend::new(ScopeAndEditorApp);
+        b.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 60,
+            h: 8,
+        });
+        b.render();
+        assert!(b.focus_key(&Key::from(target)));
+        b.send_key(key(KeyCode::Char('a'))).unwrap();
+        b.send_mouse(MouseEvent {
+            kind: tui_lipan::core::event::MouseKind::ScrollDown,
+            x: 4,
+            y: 0,
+            mods: KeyMods::NONE,
+        })
+        .unwrap();
+        b.render();
+        let rect = b.rect_of_key(&Key::from(target)).unwrap();
+        assert!(
+            i32::from(rect.y) + i32::from(rect.h) <= 0,
+            "{target}: {rect:?}"
+        );
+        if target == "bottom" {
+            b.state_mut().root_keys.clear();
+            b.send_key(key(KeyCode::Enter)).unwrap();
+            assert_eq!(b.state().root_keys, [KeyCode::Enter]);
+            assert!(b.state().editor_text.is_empty());
+        } else {
+            b.send_key(key(KeyCode::Char('b'))).unwrap();
+            b.send_paste("cd").unwrap();
+            b.send_text("界").unwrap();
+            assert_eq!(b.state().editor_text, "abcd界", "{target}");
+        }
+    }
 }
 
 // ── 4. Interleaved component & group key order across policies ───────────────

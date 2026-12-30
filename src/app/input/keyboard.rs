@@ -601,13 +601,20 @@ pub(crate) fn dispatch_key(
         return false;
     }
 
-    if crate::app::input::focus_group::offscreen(tree, id) {
-        return false;
-    }
-
     // Classify the node before taking a &mut borrow so the immutable
     // reference is dropped before we call into the handler.
     let tag = handlers::classify_interactive(&tree.node(id).kind);
+    // Scrolling a field out of view must not interrupt typing. Other hidden
+    // controls decline the key so a group, component or binding can take it.
+    let keeps_keys = match tag {
+        handlers::InteractiveTag::Input | handlers::InteractiveTag::TextArea => true,
+        #[cfg(feature = "terminal")]
+        handlers::InteractiveTag::Terminal => true,
+        _ => false,
+    };
+    if !keeps_keys && crate::app::input::focus_group::offscreen(tree, id) {
+        return false;
+    }
     let rect = tree.node(id).rect;
 
     let handled = match tag {
