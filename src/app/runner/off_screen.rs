@@ -182,15 +182,8 @@ impl<C: Component> AppRunner<C> {
             );
             focus_service::release_closing_saves(&self.core.tree, &mut self.focus.focus_stack);
         }
-        if self.core.tree.has_focus_groups()
-            && self.focus.focused != before
-            && let Some(target) = self.focus.focused
-            && crate::app::input::focus_group::has_ancestor_group(&self.core.tree, target)
-        {
-            crate::app::input::focus_group::reveal_in_ancestor_scroll_views(
-                &mut self.core.tree,
-                target,
-            );
+        if self.focus.focused != before {
+            self.settle_group_focus(before);
         }
         self.notify_focus_change();
     }

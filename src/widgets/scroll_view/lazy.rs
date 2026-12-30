@@ -249,6 +249,16 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    pub(super) fn seek_row(&self, index: usize) {
+        self.position.borrow_mut().next = Some(Seek {
+            index,
+            delta: 0,
+            tail: false,
+            above: false,
+            below: false,
+        });
+    }
+
     /// On reparenting, the remembered row can be far from the estimated
     /// offset. Rebuild around its identity before applying the normal anchor.
     pub(super) fn restore(&self, anchor: &super::RememberedScrollAnchor) -> bool {

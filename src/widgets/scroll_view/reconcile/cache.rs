@@ -142,7 +142,7 @@ pub(crate) fn scroll_offset_for_target(
     }
 }
 
-fn reveal_offset(rect: ScrollRect, layout: &ScrollTargetLayout) -> usize {
+pub(super) fn reveal_offset(rect: ScrollRect, layout: &ScrollTargetLayout) -> usize {
     let current = layout.current_offset.min(layout.max_offset);
     if layout.viewport_height == 0 {
         return current;
@@ -199,7 +199,7 @@ fn child_fits_window(start: usize, end: usize, offset: usize, layout: &ScrollTar
         && end <= window.offset.saturating_add(window.visible_rows)
 }
 
-fn element_subtree_contains_key(element: &Element, target: &Key) -> bool {
+pub(super) fn element_subtree_contains_key(element: &Element, target: &Key) -> bool {
     if element.key.as_ref() == Some(target) {
         return true;
     }

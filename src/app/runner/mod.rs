@@ -1638,6 +1638,7 @@ impl<C: Component> AppRunner<C> {
         // Honor a focus request issued during the initial expand
         // (root `init()` or any child component's `init()`) before
         // falling back to the first focusable node.
+        let before = self.focus.focused;
         self.restore_focus_after_closed_overlays();
         self.apply_pending_focus_request();
         focus::restore_focus(
@@ -1649,6 +1650,9 @@ impl<C: Component> AppRunner<C> {
         );
         crate::app::focus_service::classify_focus_request(&self.core.tree, &mut self.focus.refs());
         self.ensure_overlay_focus();
+        if self.focus.focused != before {
+            self.settle_group_focus(before);
+        }
         self.core.focus.update_from_tree(
             &self.core.tree,
             self.focus.focused,

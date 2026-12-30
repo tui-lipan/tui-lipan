@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
+use crate::app::input::focus_group::{FocusRows, FocusSeek, aligned_group};
 use crate::core::element::Key;
 use crate::core::node::{NodeId, NodeKind};
 use crate::layout::reconcile::ReconcileCtx;
@@ -50,10 +51,28 @@ pub(crate) fn reconcile_scroll_view(
     } = ctx;
     let epoch = *epoch;
     let focus = *focus;
-    // A ScrollView directly annotated with `.focus_group(..)` keeps its non-lazy children mounted
-    // so arrow/Home/End navigation can reach and reveal items beyond the current viewport.
-    let effective_virtualize =
-        sv.virtualize && !(tree.node(id).has_focus_group && sv.window.is_none());
+    let group = aligned_group(tree, id, sv.axis);
+    let base = sv.window.as_ref().map_or(0, |window| window.range.start);
+    let count = sv
+        .window
+        .as_ref()
+        .map_or(sv.children.len(), |window| window.count);
+    let wanted = match &tree.focus_seek {
+        Some(FocusSeek::Row { scroll, index, .. }) if *scroll == id => Some(*index),
+        Some(FocusSeek::Key { group: owner, key }) if group == Some(*owner) => {
+            if let Some(window) = &sv.window {
+                window.source.find(key, base)
+            } else {
+                sv.children
+                    .iter()
+                    .position(|child| cache::element_subtree_contains_key(child, key))
+            }
+        }
+        _ => None,
+    };
+    let focus_row = wanted
+        .and_then(|i| i.checked_sub(base))
+        .filter(|&i| i < sv.children.len());
 
     // An `Integrated` scrollbar is painted *over* existing chrome, so it costs
     // no content column. The chrome is either the ScrollView's own border or -
@@ -223,7 +242,7 @@ pub(crate) fn reconcile_scroll_view(
                 &mut layout_cache,
                 &mut probe_virtual,
                 ScrollLayoutCachedParams {
-                    virtualize: effective_virtualize && sv.window.is_none(),
+                    virtualize: sv.virtualize && sv.window.is_none(),
                     viewport_w: narrow,
                     viewport_h: inner.h,
                     scroll_offset: scroll_offset_hint,
@@ -241,7 +260,7 @@ pub(crate) fn reconcile_scroll_view(
                     &mut layout_cache,
                     &mut virtual_cache,
                     ScrollLayoutCachedParams {
-                        virtualize: effective_virtualize && sv.window.is_none(),
+                        virtualize: sv.virtualize && sv.window.is_none(),
                         viewport_w: narrow,
                         viewport_h: inner.h,
                         scroll_offset: scroll_offset_hint,
@@ -258,7 +277,7 @@ pub(crate) fn reconcile_scroll_view(
                     &mut layout_cache,
                     &mut full_probe,
                     ScrollLayoutCachedParams {
-                        virtualize: effective_virtualize && sv.window.is_none(),
+                        virtualize: sv.virtualize && sv.window.is_none(),
                         viewport_w: inner.w,
                         viewport_h: inner.h,
                         scroll_offset: scroll_offset_hint,
@@ -276,7 +295,7 @@ pub(crate) fn reconcile_scroll_view(
                         &mut layout_cache,
                         &mut virtual_cache,
                         ScrollLayoutCachedParams {
-                            virtualize: effective_virtualize && sv.window.is_none(),
+                            virtualize: sv.virtualize && sv.window.is_none(),
                             viewport_w: narrow,
                             viewport_h: inner.h,
                             scroll_offset: scroll_offset_hint,
@@ -299,7 +318,7 @@ pub(crate) fn reconcile_scroll_view(
                 &mut layout_cache,
                 &mut probe_virtual,
                 ScrollLayoutCachedParams {
-                    virtualize: effective_virtualize && sv.window.is_none(),
+                    virtualize: sv.virtualize && sv.window.is_none(),
                     viewport_w: inner.w,
                     viewport_h: inner.h,
                     scroll_offset: scroll_offset_hint,
@@ -317,7 +336,7 @@ pub(crate) fn reconcile_scroll_view(
                     &mut layout_cache,
                     &mut virtual_cache,
                     ScrollLayoutCachedParams {
-                        virtualize: effective_virtualize && sv.window.is_none(),
+                        virtualize: sv.virtualize && sv.window.is_none(),
                         viewport_w,
                         viewport_h: inner.h,
                         scroll_offset: scroll_offset_hint,
@@ -342,7 +361,7 @@ pub(crate) fn reconcile_scroll_view(
             &mut layout_cache,
             &mut virtual_cache,
             ScrollLayoutCachedParams {
-                virtualize: effective_virtualize && sv.window.is_none(),
+                virtualize: sv.virtualize && sv.window.is_none(),
                 viewport_w,
                 viewport_h: inner.h,
                 scroll_offset: scroll_offset_hint,
@@ -486,7 +505,10 @@ pub(crate) fn reconcile_scroll_view(
         && smooth_scroll.is_animating()
         && sv.offset.is_some()
         && raw_target_offset.is_some();
-    let non_target_external_request = if let Some(requested) = request_offset {
+    let non_target_external_request = if focus_row.is_some() {
+        // A group move supersedes an old declarative target just like user scrolling.
+        Some(live_scroll_offset)
+    } else if let Some(requested) = request_offset {
         Some(requested)
     } else if let Some(input_offset) = input_offset {
         Some(input_offset)
@@ -651,6 +673,27 @@ pub(crate) fn reconcile_scroll_view(
         target_offset = None;
     }
 
+    let reveal_row = |layout: &crate::layout::stack::ScrollContentLayout, max_offset| {
+        let rect = *layout.rects.get(focus_row?)?;
+        Some(cache::reveal_offset(
+            rect,
+            &cache::ScrollTargetLayout {
+                max_offset,
+                current_offset: live_scroll_offset,
+                viewport_height: usize::from(viewport_height),
+                content_height: layout.content_height,
+                show_indicators: sv.show_scroll_indicators,
+                reveal_target: true,
+                reveal_margin: 0,
+            },
+        ))
+    };
+    if let Some(offset) = reveal_row(&content_layout, layout_max_offset) {
+        corrected_offset = offset;
+        target_offset = None;
+        wheel_scroll.cancel_at(offset);
+    }
+
     let hidden_viewport_offset = if viewport_height == 0 {
         Some(match sv.offset {
             Some(offset) if offset != usize::MAX => offset,
@@ -679,7 +722,7 @@ pub(crate) fn reconcile_scroll_view(
             &mut layout_cache,
             &mut virtual_cache,
             ScrollLayoutCachedParams {
-                virtualize: effective_virtualize,
+                virtualize: sv.virtualize,
                 viewport_w,
                 viewport_h: inner.h,
                 scroll_offset: corrected_offset,
@@ -751,7 +794,7 @@ pub(crate) fn reconcile_scroll_view(
                 &mut layout_cache,
                 &mut virtual_cache,
                 ScrollLayoutCachedParams {
-                    virtualize: effective_virtualize,
+                    virtualize: sv.virtualize,
                     viewport_w,
                     viewport_h: inner.h,
                     scroll_offset: measured_offset,
@@ -767,7 +810,10 @@ pub(crate) fn reconcile_scroll_view(
                 sv.show_scroll_indicators,
             )
             .max_offset;
-            corrected_offset = if was_bottom_intent {
+            corrected_offset = if let Some(offset) = reveal_row(&content_layout, layout_max_offset)
+            {
+                offset
+            } else if was_bottom_intent {
                 layout_max_offset
             } else {
                 corrected_offset.min(layout_max_offset)
@@ -862,12 +908,16 @@ pub(crate) fn reconcile_scroll_view(
     };
     let h_scrollbar_active = horizontal_overflow && sv.h_scrollbar && h_max_offset > 0;
 
+    // Tiny eager forms may start with a whole viewport of labels before
+    // their first control. Keep the same cutoff as exact row measurement.
+    let virtualize =
+        sv.virtualize && !(group.is_some() && sv.window.is_none() && count <= VIRTUAL_THRESHOLD);
     let overscan_rows = u16::from(pixel_scroll_overscan);
     let (mut visible_indices, mut visible_rects) = collect_visible_scroll_children(
         &sv.children,
         &content_layout,
         ScrollVisibleCollectCtx {
-            virtualize: effective_virtualize,
+            virtualize,
             inner,
             viewport_w,
             top_indicator,
@@ -919,6 +969,7 @@ pub(crate) fn reconcile_scroll_view(
         node.rect = rect;
         node.kind.set_scroll_view(ScrollViewNode {
             props: sv.props.clone(),
+            focus_rows: None,
             lazy_rows: Vec::new(),
             lazy_source: sv
                 .window
@@ -1108,7 +1159,7 @@ pub(crate) fn reconcile_scroll_view(
             &sv.children,
             &content_layout,
             ScrollVisibleCollectCtx {
-                virtualize: effective_virtualize,
+                virtualize,
                 inner,
                 viewport_w,
                 top_indicator,
@@ -1235,6 +1286,14 @@ pub(crate) fn reconcile_scroll_view(
     }
 
     let settled = sv.window.as_ref().is_none_or(|window| {
+        if let Some(index) = wanted
+            && index < count
+            && !window.range.contains(&index)
+        {
+            window.seek_row(index);
+            tree.lazy_scroll_scopes.push(window.scope);
+            return false;
+        }
         let needs_restore = !had_scroll_view_state
             && external_request.is_none()
             && anchor.as_ref().is_some_and(|anchor| window.restore(anchor));
@@ -1322,10 +1381,13 @@ pub(crate) fn reconcile_scroll_view(
         scroll_request_moved_uncontrolled =
             window.request_moved(scroll_request_moved_uncontrolled, settled);
     }
-    if let Some(cb) = sv.on_scroll.as_ref()
+    let focus_moved = focus_row.is_some() && effective_offset != old_offset && settled;
+    if focus_moved && let Some(cb) = sv.on_scroll_to.as_ref() {
+        cb.emit(effective_offset);
+    } else if let Some(cb) = sv.on_scroll.as_ref()
         && settled
         && hidden_viewport_offset.is_none()
-        && (controlled_offset_desynced || scroll_request_moved_uncontrolled)
+        && (focus_moved || controlled_offset_desynced || scroll_request_moved_uncontrolled)
     {
         cb.emit(ScrollEvent {
             offset: effective_offset,
@@ -1391,6 +1453,15 @@ pub(crate) fn reconcile_scroll_view(
                 );
                 lazy_rows.sort_unstable_by_key(|(i, _)| *i);
                 sv_node.lazy_rows = lazy_rows;
+            }
+            if group.is_some() && visible_indices.len() < count {
+                for index in &mut visible_indices {
+                    *index += base;
+                }
+                sv_node.focus_rows = Some(Box::new(FocusRows {
+                    indices: visible_indices,
+                    count,
+                }));
             }
             sv_node.offscreen_doc_selections = offscreen_doc_selections;
         }

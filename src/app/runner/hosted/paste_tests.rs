@@ -208,6 +208,16 @@ fn click(button: MouseButton) -> Vec<HostEvent> {
 
 #[test]
 fn an_app_sees_a_late_paste_into_a_text_widget_once() {
+    let seen = same(
+        |ctx, log| {
+            VStack::new()
+                .child(Button::filled("Search"))
+                .child(input(ctx, log).key("query"))
+                .focus_group(FocusGroup::vertical().search_key("query"))
+        },
+        &[ctrl('v'), key('b')],
+    );
+    assert_eq!(seen.last().unwrap(), "text one two[clip]b");
     for view in [input, pasted_area] as [View; 2] {
         let seen = same(view, &[key('a'), ctrl('v'), key('b')]);
         let pasted = seen.iter().filter(|line| line.contains("[clip]"));

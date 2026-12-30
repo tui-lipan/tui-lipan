@@ -53,6 +53,7 @@ pub struct RememberedScrollAnchor {
 /// State for a scroll view node.
 #[derive(Clone)]
 pub struct ScrollViewNode {
+    pub(crate) focus_rows: Option<Box<crate::app::input::focus_group::FocusRows>>,
     // Logical indices for the built window and selected rows beyond it.
     pub(super) lazy_rows: Vec<(usize, Key)>,
     pub(super) lazy_source: Option<std::rc::Weak<super::lazy::Source>>,

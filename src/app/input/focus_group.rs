@@ -22,11 +22,13 @@ struct RememberedItem {
     leaf_key: Option<Key>,
 }
 
+type OwnedKey = (Option<NodeId>, Key);
+
 /// Remembers the last focused item of each [`FocusGroup`](crate::FocusGroup).
 #[derive(Clone, Default)]
 pub(crate) struct FocusGroupMemory {
     by_node: FxHashMap<NodeId, RememberedItem>,
-    by_key: FxHashMap<Key, RememberedItem>,
+    by_key: std::collections::VecDeque<(OwnedKey, RememberedItem)>,
 }
 
 impl FocusGroupMemory {
@@ -35,20 +37,49 @@ impl FocusGroupMemory {
     }
 
     pub(crate) fn prune(&mut self, tree: &NodeTree) {
-        if self.by_node.is_empty() {
-            return;
-        }
         self.by_node
-            .retain(|id, _| tree.is_valid(*id) && tree.node(*id).has_focus_group);
+            .retain(|id, _| tree.focus_group(*id).is_some_and(|g| g.remember));
+        self.by_key
+            .retain(|((owner, _), _)| owner.is_none_or(|id| tree.is_valid(id)));
     }
 
     fn get(&self, tree: &NodeTree, group_id: NodeId) -> Option<&RememberedItem> {
-        if let Some(key) = tree.node(group_id).key.as_ref()
-            && let Some(item) = self.by_key.get(key)
-        {
-            return Some(item);
+        self.by_node.get(&group_id).or_else(|| {
+            let node = tree.node(group_id);
+            let key = node.key.as_ref()?;
+            self.by_key
+                .iter()
+                .find(|((owner, k), _)| *owner == node.parent && k == key)
+                .map(|(_, item)| item)
+        })
+    }
+
+    pub(crate) fn forget(&mut self, group: NodeId, owner: Option<NodeId>, key: Option<&Key>) {
+        self.by_node.remove(&group);
+        self.by_key
+            .retain(|((parent, k), _)| *parent != owner || Some(k) != key);
+    }
+
+    fn remember(
+        &mut self,
+        group: NodeId,
+        owner: Option<NodeId>,
+        key: Option<Key>,
+        item: RememberedItem,
+    ) {
+        // Only a stable key can survive unmounting. Keep recent siblings for remounts.
+        const LIMIT: usize = 128;
+        if let Some(key) = key {
+            let identity = (owner, key);
+            if self.by_key.front().is_some_and(|(id, _)| *id == identity) {
+                self.by_key.pop_front();
+            } else {
+                self.by_key.retain(|(id, _)| *id != identity);
+            }
+            self.by_key.push_front((identity, item.clone()));
+            self.by_key.truncate(LIMIT);
         }
-        self.by_node.get(&group_id)
+        self.by_node.insert(group, item);
     }
 }
 
@@ -75,13 +106,15 @@ pub(crate) fn record_focus_memory(tree: &mut NodeTree, focused: Option<NodeId>) 
             break;
         }
         if node.has_focus_group {
-            let item_key = tree.node(direct_item).key.clone();
-            let remembered = RememberedItem {
-                item_key,
-                item_id: direct_item,
-                leaf_key: leaf_key.clone(),
-            };
-            records.push((nid, node.key.clone(), remembered));
+            if tree.focus_group(nid).is_some_and(|g| g.remember) {
+                let item_key = tree.node(direct_item).key.clone();
+                let remembered = RememberedItem {
+                    item_key,
+                    item_id: direct_item,
+                    leaf_key: leaf_key.clone(),
+                };
+                records.push((nid, node.key.clone(), remembered));
+            }
             direct_item = nid;
         }
         if node.focus_scope() == FocusScope::Contain {
@@ -91,12 +124,9 @@ pub(crate) fn record_focus_memory(tree: &mut NodeTree, focused: Option<NodeId>) 
     }
 
     for (group_id, group_key, remembered) in records {
-        if let Some(key) = group_key {
-            tree.focus_group_memory
-                .by_key
-                .insert(key, remembered.clone());
-        }
-        tree.focus_group_memory.by_node.insert(group_id, remembered);
+        let owner = tree.node(group_id).parent;
+        tree.focus_group_memory
+            .remember(group_id, owner, group_key, remembered);
     }
 }
 
@@ -104,14 +134,71 @@ pub(crate) fn record_focus_memory(tree: &mut NodeTree, focused: Option<NodeId>) 
 pub(crate) enum GroupItem {
     Widget(NodeId),
     Group(NodeId),
+    Gap {
+        scroll: NodeId,
+        first: usize,
+        last: usize,
+    },
 }
 
 impl GroupItem {
     fn node_id(self) -> NodeId {
         match self {
             Self::Widget(id) | Self::Group(id) => id,
+            Self::Gap { scroll, .. } => scroll,
         }
     }
+}
+
+/// A transient request seen only during the layout that brings a group item into view.
+#[derive(Clone, Debug)]
+pub(crate) enum FocusSeek {
+    Row {
+        group: NodeId,
+        scroll: NodeId,
+        index: usize,
+        backwards: bool,
+    },
+    Key {
+        group: NodeId,
+        key: Key,
+    },
+}
+
+/// Logical row numbers for the mounted children of a virtualized scroll view.
+#[derive(Clone)]
+pub(crate) struct FocusRows {
+    pub indices: Vec<usize>,
+    pub count: usize,
+}
+
+pub(crate) fn aligned_group(
+    tree: &NodeTree,
+    id: NodeId,
+    axis: crate::widgets::ScrollAxis,
+) -> Option<NodeId> {
+    if !tree.has_focus_groups() {
+        return None;
+    }
+    let mut cur = Some(id);
+    while let Some(nid) = cur {
+        let node = tree.node(nid);
+        if node.inert || node.portal_suppressed || node.focus_scope() == FocusScope::Exclude {
+            break;
+        }
+        if let Some(group) = tree.focus_group(nid) {
+            let aligned = match group.axis {
+                FocusGroupAxis::Vertical => axis.vertical_enabled(),
+                FocusGroupAxis::Horizontal => axis.horizontal_enabled(),
+            };
+            return aligned.then_some(nid);
+        }
+        if node.focus_scope() == FocusScope::Contain {
+            break;
+        }
+        cur = node.parent;
+    }
+    None
 }
 
 /// Collect the direct items of `group_id` in tree order.
@@ -128,7 +215,7 @@ pub(crate) fn collect_group_items(
     if !tree.is_valid(group_id) {
         return out;
     }
-    collect_children(tree, group_id, focused, &mut out);
+    collect_children(tree, group_id, focused, &mut out, false);
     out
 }
 
@@ -137,9 +224,11 @@ fn collect_children(
     parent_id: NodeId,
     focused: Option<NodeId>,
     out: &mut Vec<GroupItem>,
+    navigation: bool,
 ) {
     let node = tree.node(parent_id);
     let skip_hidden_local = tree.hidden_local_popover_content(parent_id, focused);
+    let start = out.len();
     for &cid in &node.children {
         if Some(cid) == skip_hidden_local || !tree.is_valid(cid) {
             continue;
@@ -157,13 +246,41 @@ fn collect_children(
         if child.has_focus_group {
             if group_has_any_item(tree, cid, focused) {
                 out.push(GroupItem::Group(cid));
+            } else if child.is_focusable() && matches!(child.kind, NodeKind::ScrollView(_)) {
+                out.push(GroupItem::Widget(cid));
             }
             continue;
         }
         if child.is_focusable() {
             out.push(GroupItem::Widget(cid));
         }
-        collect_children(tree, cid, focused, out);
+        collect_children(tree, cid, focused, out, navigation);
+    }
+    // A scroll view contributes gaps in tree order only when it contains
+    // navigable items. A plain transcript retains its own scroll keys.
+    if navigation
+        && start < out.len()
+        && let NodeKind::ScrollView(sv) = &node.kind
+        && let Some(rows) = &sv.focus_rows
+        && let (Some(&first), Some(&last)) = (rows.indices.first(), rows.indices.last())
+    {
+        if first > 0 {
+            out.insert(
+                start,
+                GroupItem::Gap {
+                    scroll: parent_id,
+                    first: 0,
+                    last: first - 1,
+                },
+            );
+        }
+        if last + 1 < rows.count {
+            out.push(GroupItem::Gap {
+                scroll: parent_id,
+                first: last + 1,
+                last: rows.count - 1,
+            });
+        }
     }
 }
 
@@ -184,13 +301,10 @@ fn group_has_any_item(tree: &NodeTree, group_id: NodeId, focused: Option<NodeId>
             }
             continue;
         }
-        if child.has_focus_group {
-            if group_has_any_item(tree, cid, focused) {
-                return true;
-            }
-            continue;
-        }
-        if child.is_focusable() || group_has_any_item(tree, cid, focused) {
+        if (child.is_focusable()
+            && (!child.has_focus_group || matches!(child.kind, NodeKind::ScrollView(_))))
+            || group_has_any_item(tree, cid, focused)
+        {
             return true;
         }
     }
@@ -331,25 +445,24 @@ pub(crate) fn resolve_group_entry(
     if group.remember
         && let Some(rem) = tree.focus_group_memory.get(tree, group_id)
     {
+        // Two mounted instances may use the same local container key.
+        if let Some(&item) = items.iter().find(|item| {
+            item.node_id() == rem.item_id && tree.node(rem.item_id).key == rem.item_key
+        }) {
+            return resolve_item(tree, item, focused);
+        }
         if let Some(ref item_key) = rem.item_key {
             for &item in &items {
                 if tree.node(item.node_id()).key.as_ref() == Some(item_key) {
                     return resolve_item(tree, item, focused);
                 }
             }
-        } else {
+        } else if let Some(ref leaf_key) = rem.leaf_key {
             for &item in &items {
-                if item.node_id() == rem.item_id {
-                    return resolve_item(tree, item, focused);
-                }
-            }
-            if let Some(ref leaf_key) = rem.leaf_key {
-                for &item in &items {
-                    if let GroupItem::Group(gid) = item
-                        && find_key_descendant_in_group(tree, gid, leaf_key, focused).is_some()
-                    {
-                        return resolve_group_entry(tree, gid, focused);
-                    }
+                if let GroupItem::Group(gid) = item
+                    && find_key_descendant_in_group(tree, gid, leaf_key, focused).is_some()
+                {
+                    return resolve_group_entry(tree, gid, focused);
                 }
             }
         }
@@ -363,6 +476,7 @@ fn resolve_item(tree: &NodeTree, item: GroupItem, focused: Option<NodeId>) -> Op
     match item {
         GroupItem::Widget(wid) => Some(wid),
         GroupItem::Group(gid) => resolve_group_entry(tree, gid, focused),
+        GroupItem::Gap { .. } => None,
     }
 }
 
@@ -426,7 +540,83 @@ fn find_focused_item_index(
     items.iter().position(|&item| match item {
         GroupItem::Widget(wid) => wid == focused_id,
         GroupItem::Group(gid) => is_member_of_group(tree, gid, focused_id),
+        GroupItem::Gap { .. } => false,
     })
+}
+
+/// Entering a group may need a second layout for an unmounted preferred key.
+/// Only consider groups being entered, never redirect an arrow within a group.
+pub(crate) fn entry_seek(
+    tree: &NodeTree,
+    before: Option<NodeId>,
+    target: NodeId,
+) -> Option<FocusSeek> {
+    let mut cur = tree.node(target).parent;
+    while let Some(id) = cur {
+        if before.is_some_and(|old| tree.is_descendant(id, old)) {
+            break;
+        }
+        let node = tree.node(id);
+        if let Some(group) = tree.focus_group(id)
+            && group.single_tab_stop
+            && let Some(key) = group.current_key.as_ref().or_else(|| {
+                if !group.remember {
+                    return None;
+                }
+                tree.focus_group_memory.get(tree, id)?.item_key.as_ref()
+            })
+            && !node_matches_key_below(tree, id, target, key)
+            && resolve_group_entry(tree, id, before) == Some(target)
+        {
+            return Some(FocusSeek::Key {
+                group: id,
+                key: key.clone(),
+            });
+        }
+        if node.focus_scope() != FocusScope::None {
+            break;
+        }
+        cur = node.parent;
+    }
+    None
+}
+
+/// Resolve the requested row in the new tree, skipping disabled and decorative rows.
+pub(crate) fn landed_item(
+    tree: &NodeTree,
+    group: NodeId,
+    scroll: NodeId,
+    index: usize,
+    backwards: bool,
+) -> Option<(NodeId, NodeId)> {
+    let node = tree.node(scroll);
+    let NodeKind::ScrollView(sv) = &node.kind else {
+        return None;
+    };
+    let items = collect_group_items(tree, group, None);
+    let mut ordered = items.into_iter();
+    while let Some(item) = if backwards {
+        ordered.next_back()
+    } else {
+        ordered.next()
+    } {
+        let id = item.node_id();
+        let Some(slot) = node
+            .children
+            .iter()
+            .position(|&child| tree.is_descendant(child, id))
+        else {
+            continue;
+        };
+        let row = sv
+            .focus_rows
+            .as_ref()
+            .map_or(slot, |rows| rows.indices[slot]);
+        if (backwards && row <= index) || (!backwards && row >= index) {
+            return Some((resolve_item(tree, item, None)?, id));
+        }
+    }
+    None
 }
 
 /// Whether `focused_id` is a text editor (`Input` or `TextArea`, including `SearchPalette`'s
@@ -474,6 +664,7 @@ pub(crate) fn extract_printable_key_text(key: KeyEvent) -> Option<SmallVec<[u8; 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GroupKeyOutcome {
     Declined,
+    Pending,
     Moved { target: NodeId, scrolled: bool },
     ForwardedSearch { target: NodeId },
 }
@@ -494,70 +685,56 @@ pub(crate) fn handle_group_key(
 
     // 1. Navigation keys (unmodified arrows along axis, Home, End)
     if key.mods.is_empty() {
-        let editor_empty = focused_text_editor_empty(tree, focused_id);
-
-        if matches!(key.code, KeyCode::Home | KeyCode::End) {
-            if *seen_home_end_group {
+        let boundary = matches!(key.code, KeyCode::Home | KeyCode::End);
+        let along_axis = matches!(
+            (group.axis, key.code),
+            (FocusGroupAxis::Horizontal, KeyCode::Left | KeyCode::Right)
+                | (FocusGroupAxis::Vertical, KeyCode::Up | KeyCode::Down)
+        );
+        if boundary || along_axis {
+            if boundary && std::mem::replace(seen_home_end_group, true) {
                 return GroupKeyOutcome::Declined;
             }
-            *seen_home_end_group = true;
-            if editor_empty.is_some() {
+            if focused_text_editor_empty(tree, focused_id).is_some_and(|empty| boundary || !empty) {
                 return GroupKeyOutcome::Declined;
             }
-            let items = collect_group_items(tree, group_id, Some(focused_id));
-            let Some(cur_idx) = find_focused_item_index(tree, &items, focused_id) else {
+            let mut items = Vec::new();
+            collect_children(tree, group_id, Some(focused_id), &mut items, true);
+            let Some(current) = find_focused_item_index(tree, &items, focused_id) else {
                 return GroupKeyOutcome::Declined;
             };
-            let target_idx = if key.code == KeyCode::Home {
-                0
+            let last = items.len() - 1;
+            // End searches from the tail towards the start, Home from the head.
+            let backwards = matches!(key.code, KeyCode::Left | KeyCode::Up | KeyCode::End);
+            let next = if boundary {
+                if backwards { last } else { 0 }
+            } else if backwards && current > 0 {
+                current - 1
+            } else if !backwards && current < last {
+                current + 1
+            } else if group.wrap {
+                if backwards { last } else { 0 }
             } else {
-                items.len().saturating_sub(1)
+                return GroupKeyOutcome::Declined;
             };
-            if target_idx == cur_idx {
+            if next == current {
                 return GroupKeyOutcome::Declined;
             }
-            if let Some(target) = resolve_item(tree, items[target_idx], Some(focused_id))
-                && target != focused_id
+            if let GroupItem::Gap {
+                scroll,
+                first,
+                last,
+            } = items[next]
             {
-                let scrolled = reveal_in_ancestor_scroll_views(tree, target);
-                return GroupKeyOutcome::Moved { target, scrolled };
+                tree.focus_seek = Some(FocusSeek::Row {
+                    group: group_id,
+                    scroll,
+                    index: if backwards { last } else { first },
+                    backwards,
+                });
+                return GroupKeyOutcome::Pending;
             }
-            return GroupKeyOutcome::Declined;
-        }
-
-        let dir: Option<isize> = match (group.axis, key.code) {
-            (FocusGroupAxis::Horizontal, KeyCode::Left)
-            | (FocusGroupAxis::Vertical, KeyCode::Up) => Some(-1),
-            (FocusGroupAxis::Horizontal, KeyCode::Right)
-            | (FocusGroupAxis::Vertical, KeyCode::Down) => Some(1),
-            _ => None,
-        };
-
-        if let Some(delta) = dir {
-            if editor_empty == Some(false) {
-                return GroupKeyOutcome::Declined;
-            }
-            let items = collect_group_items(tree, group_id, Some(focused_id));
-            let Some(cur_idx) = find_focused_item_index(tree, &items, focused_id) else {
-                return GroupKeyOutcome::Declined;
-            };
-            let next_idx = if delta < 0 {
-                if cur_idx > 0 {
-                    Some(cur_idx - 1)
-                } else if group.wrap && items.len() > 1 {
-                    Some(items.len() - 1)
-                } else {
-                    None
-                }
-            } else if cur_idx + 1 < items.len() {
-                Some(cur_idx + 1)
-            } else if group.wrap && items.len() > 1 {
-                Some(0)
-            } else {
-                None
-            };
-            if let Some(next_idx) = next_idx
-                && let Some(target) = resolve_item(tree, items[next_idx], Some(focused_id))
+            if let Some(target) = resolve_item(tree, items[next], Some(focused_id))
                 && target != focused_id
             {
                 let scrolled = reveal_in_ancestor_scroll_views(tree, target);
@@ -593,12 +770,20 @@ pub(crate) fn handle_group_key(
             });
         if let Some(source) = paste_source {
             *seen_search_group = true;
-            if let Some(text) = crate::ui::router::read_paste_source(
+            let text = crate::ui::router::read_paste_source(
                 source,
                 key_ctx.clipboard,
                 key_ctx.clipboard_config,
-            ) && let Some(target) =
-                forward_to_search_target(tree, focused_id, search_key, &text, true, key_ctx)
+            );
+            if key_ctx
+                .clipboard
+                .paste_later(crate::clipboard::asking::Wanted::Source(source))
+            {
+                return GroupKeyOutcome::Pending;
+            }
+            if let Some(text) = text
+                && let Some(target) =
+                    forward_to_search_target(tree, focused_id, search_key, &text, true, key_ctx)
             {
                 return GroupKeyOutcome::ForwardedSearch { target };
             }

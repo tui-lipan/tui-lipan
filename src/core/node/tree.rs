@@ -429,6 +429,7 @@ pub(crate) struct NodeTree {
     focus_groups: FxHashMap<NodeId, Rc<crate::core::focus_group::FocusGroup>>,
     /// Remembers the last focused item of each focus group across frames.
     pub(crate) focus_group_memory: crate::app::input::focus_group::FocusGroupMemory,
+    pub(crate) focus_seek: Option<crate::app::input::focus_group::FocusSeek>,
     /// Lazy scroll scopes whose visible rows fell outside the built range.
     pub(crate) lazy_scroll_scopes: Vec<crate::callback::ScopeId>,
     /// Last input-driven offset for keyed `PanView`s.
@@ -525,6 +526,7 @@ impl NodeTree {
             movable_groups: FxHashMap::default(),
             focus_groups: FxHashMap::default(),
             focus_group_memory: crate::app::input::focus_group::FocusGroupMemory::default(),
+            focus_seek: None,
             lazy_scroll_scopes: Vec::new(),
             pan_input_offset_by_key: FxHashMap::default(),
             offscreen_doc_restore_stack: Vec::new(),
@@ -1926,6 +1928,11 @@ impl NodeTree {
     ) {
         match group {
             Some(group) => {
+                if !group.remember && !self.focus_group_memory.is_empty() {
+                    let node = self.arena.get(id);
+                    self.focus_group_memory
+                        .forget(id, node.parent, node.key.as_ref());
+                }
                 self.node_mut(id).has_focus_group = true;
                 self.focus_groups.insert(id, group);
             }
@@ -2304,6 +2311,8 @@ impl NodeTree {
                 crate::app::input::focus_group::resolve_group_entry(self, id, focused)
             {
                 out.push(entry);
+            } else if node.is_tab_stop() && matches!(node.kind, NodeKind::ScrollView(_)) {
+                out.push(id);
             }
             return;
         }

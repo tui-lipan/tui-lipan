@@ -293,16 +293,18 @@ impl Component for TabLayoutApp {
             .height(Length::Px(1))
             .child(Button::new("R1A").tab_stop(false).key("r1a"))
             .child(Button::new("R1B").tab_stop(false).key("r1b"))
+            .key("tools")
             .focus_group(FocusGroup::horizontal().single_tab_stop(single));
         let row2 = HStack::new()
             .height(Length::Px(1))
             .child(Button::new("R2A").key("r2a"))
             .child(Button::new("R2B").key("r2b"))
+            .key("tools")
             .focus_group(FocusGroup::horizontal().single_tab_stop(single));
         let nested = VStack::new()
             .height(Length::Px(2))
-            .child(row1)
-            .child(row2)
+            .child(VStack::new().child(row1))
+            .child(VStack::new().child(row2))
             .focus_group(FocusGroup::vertical().single_tab_stop(single));
 
         let mut root = VStack::new()
@@ -316,25 +318,36 @@ impl Component for TabLayoutApp {
                     .title("Confirm")
                     .on_close(ctx.link().callback(|_| TabLayoutMsg::CloseModal))
                     .child(
-                        HStack::new()
+                        ScrollView::new()
                             .height(Length::Px(1))
+                            .scrollbar(false)
+                            .child(Text::new("prompt"))
                             .child(
-                                Button::new("Cancel")
-                                    .tab_stop(false)
-                                    .on_click(ctx.link().callback(|_| TabLayoutMsg::ModalBtn(1)))
-                                    .key("modal-cancel"),
+                                HStack::new()
+                                    .height(Length::Px(1))
+                                    .child(
+                                        Button::new("Cancel")
+                                            .tab_stop(false)
+                                            .on_click(
+                                                ctx.link().callback(|_| TabLayoutMsg::ModalBtn(1)),
+                                            )
+                                            .key("modal-cancel"),
+                                    )
+                                    .child(
+                                        Button::new("Delete")
+                                            .tab_stop(false)
+                                            .on_click(
+                                                ctx.link().callback(|_| TabLayoutMsg::ModalBtn(2)),
+                                            )
+                                            .key("modal-delete"),
+                                    )
+                                    .focus_group(
+                                        FocusGroup::horizontal()
+                                            .wrap(true)
+                                            .current_key(Key::from("modal-delete")),
+                                    ),
                             )
-                            .child(
-                                Button::new("Delete")
-                                    .tab_stop(false)
-                                    .on_click(ctx.link().callback(|_| TabLayoutMsg::ModalBtn(2)))
-                                    .key("modal-delete"),
-                            )
-                            .focus_group(
-                                FocusGroup::horizontal()
-                                    .wrap(true)
-                                    .current_key(Key::from("modal-delete")),
-                            ),
+                            .virtualize(false),
                     ),
             );
         }
@@ -366,6 +379,11 @@ fn nested_tab_stops_memory_and_single_group_overlay() {
     backend.send_key(key(KeyCode::Right)).unwrap();
     assert_eq!(focused_key_str(&backend).as_deref(), Some("r2b"));
 
+    // Separate toolbar instances can reuse their container key.
+    backend.send_key(key(KeyCode::Up)).unwrap();
+    backend.send_key(key(KeyCode::Down)).unwrap();
+    assert_eq!(focused_key_str(&backend).as_deref(), Some("r2b"));
+
     // Tab leaves the entire nested group tree straight to "after".
     backend.send_key(key(KeyCode::Tab)).unwrap();
     assert_eq!(focused_key_str(&backend).as_deref(), Some("after"));
@@ -394,6 +412,7 @@ fn nested_tab_stops_memory_and_single_group_overlay() {
     backend.render();
     assert_eq!(focused_key_str(&backend).as_deref(), Some("modal-delete"));
 
+    assert!(backend.capture_frame().plain_text().contains("Delete"));
     backend.send_key(key(KeyCode::Left)).unwrap();
     assert_eq!(focused_key_str(&backend).as_deref(), Some("modal-cancel"));
     backend.send_key(key(KeyCode::Left)).unwrap(); // wraps to modal-delete
@@ -860,7 +879,7 @@ fn moving_focus_reveals_target_in_nested_scroll_views() {
     backend.render();
     assert_eq!(focused_key_str(&backend).as_deref(), Some("col-0"));
     let before = backend.capture_frame().plain_text();
-    assert!(before.contains("Header 0"), "{before}");
+    assert!(before.contains("Col0"), "{before}");
     assert!(!before.contains("Col5"), "{before}");
 
     // Move to the rightmost button in the horizontal ScrollView nested inside the vertical one.
@@ -872,6 +891,103 @@ fn moving_focus_reveals_target_in_nested_scroll_views() {
         text.contains("Col5") && !text.contains("Header 0"),
         "End should reveal Col5 in both vertical and horizontal ScrollViews:\n{text}"
     );
+}
+
+enum VirtualRows {
+    Eager,
+    Lazy,
+    Transcript,
+}
+
+impl Component for VirtualRows {
+    type Message = ();
+    type Properties = ();
+    type State = ();
+    fn create_state(&self, _: &()) {}
+    fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+    fn view(&self, _: &Context<Self>) -> Element {
+        let row = |i: usize| {
+            Button::filled(format!("R{i}"))
+                .disabled(i == 54)
+                .key(format!("r{i}"))
+        };
+        let mut view = ScrollView::new().height(Length::Px(3)).scrollbar(false);
+        if matches!(self, Self::Transcript) {
+            for i in 0..20 {
+                view = view.child(Text::new(format!("Line {i}")).key(format!("line{i}")));
+            }
+            return VStack::new()
+                .child(Button::filled("before"))
+                .child(
+                    view.focusable(true)
+                        .key("log")
+                        .focus_group(FocusGroup::horizontal()),
+                )
+                .into();
+        }
+        if matches!(self, Self::Lazy) {
+            view = view.lazy_children(300, |i| format!("r{i}").into(), row);
+        } else {
+            for i in 0..300 {
+                view = view.child(row(i));
+            }
+        }
+        let group = FocusGroup::vertical().current_key(Key::from("r50"));
+        if matches!(self, Self::Lazy) {
+            view.focus_group(group)
+        } else {
+            VStack::new().child(view).focus_group(group)
+        }
+    }
+}
+
+#[test]
+fn group_seeks_rows_before_paint_and_before_the_next_repeat() {
+    for lazy in [false, true] {
+        let mut b = TestBackend::new_with_app_and_viewport(
+            App::new().focus_policy(FocusPolicy::Auto),
+            if lazy {
+                VirtualRows::Lazy
+            } else {
+                VirtualRows::Eager
+            },
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 18,
+                h: 3,
+            },
+        );
+        assert_eq!(focused_key_str(&b).as_deref(), Some("r50"));
+        assert!(b.capture_frame().plain_text().contains("R50"));
+        assert!(b.rect_of_key(&Key::from("r299")).is_none());
+        for i in (51..65).filter(|i| *i != 54) {
+            b.send_key_repeat(key(KeyCode::Down)).unwrap();
+            assert_eq!(focused_key_str(&b), Some(format!("r{i}")), "lazy={lazy}");
+        }
+        for (code, i) in [(KeyCode::End, 299), (KeyCode::Up, 298), (KeyCode::Home, 0)] {
+            b.send_key(key(code)).unwrap();
+            assert_eq!(focused_key_str(&b), Some(format!("r{i}")), "lazy={lazy}");
+            assert!(b.capture_frame().plain_text().contains(&format!("R{i}")));
+        }
+    }
+}
+
+#[test]
+fn a_group_without_interactive_rows_leaves_the_transcript_scrollable() {
+    let mut b = TestBackend::new_with_app(
+        App::new().focus_policy(FocusPolicy::Auto),
+        VirtualRows::Transcript,
+        (),
+    );
+    b.send_key(key(KeyCode::Tab)).unwrap();
+    assert_eq!(focused_key_str(&b).as_deref(), Some("log"));
+    b.send_key(key(KeyCode::Down)).unwrap();
+    assert!(b.capture_frame().plain_text().contains("Line 3"));
+    assert!(b.rect_of_key(&Key::from("line19")).is_none());
 }
 
 struct MacroGroupApp;

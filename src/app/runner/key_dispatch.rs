@@ -80,6 +80,7 @@ impl<C: Component> AppRunner<C> {
 
     /// Dispatch a key press, or the host's auto-repeat of a held key.
     pub(crate) fn dispatch_layered_key_event(&mut self, key: KeyEvent) -> LayeredKeyEventResult {
+        let before = self.focus.focused;
         self.sync_runtime_keymap_config();
         self.framework_effects.clear();
 
@@ -331,7 +332,20 @@ impl<C: Component> AppRunner<C> {
                 .chord_mismatch_policy(key_dispatch_config.chord_mismatch_policy),
             &mut ops,
         );
-        let dispatch = ops.finish(outcome);
+        let mut dispatch = ops.finish(outcome);
+        let dirty_override = key_ctx.dirty_override;
+        if self.core.tree.has_focus_groups()
+            && (self.core.tree.focus_seek.is_some()
+                || (before != self.focus.focused
+                    && matches!(
+                        outcome,
+                        DispatchOutcome::Framework | DispatchOutcome::Bubble
+                    )
+                    && !matches!(key.code, KeyCode::Char(_))))
+            && self.settle_group_focus(before)
+        {
+            dispatch.layout_dirty = true;
+        }
         let handler = match outcome {
             DispatchOutcome::Unhandled => KeyHandler::Nobody,
             DispatchOutcome::Widget
@@ -359,7 +373,7 @@ impl<C: Component> AppRunner<C> {
             consumed: dispatch.handled,
             bubble,
             quit: dispatch.quit,
-            dirty_override: key_ctx.dirty_override,
+            dirty_override,
             mark_layout: dispatch.layout_dirty,
             mark_full: dispatch.dirty && !dispatch.layout_dirty,
             terminal_shift_navigation,
@@ -538,22 +552,6 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
         *self.focused_key = self.core.tree.node(target).key.clone();
         *self.focused_tag = Some(crate::layout::tag::tag_of_node(self.core.tree.node(target)));
         focus_service::release_closing_saves(&self.core.tree, self.focus_stack);
-        self.core.tree.record_focus_group_memory(Some(target));
-    }
-
-    fn after_tab_focus_move(&mut self, before: Option<NodeId>) {
-        if !self.core.tree.has_focus_groups() {
-            return;
-        }
-        if let Some(target) = *self.focused {
-            self.core.tree.record_focus_group_memory(Some(target));
-            if *self.focused != before
-                && focus_group::has_ancestor_group(&self.core.tree, target)
-                && focus_group::reveal_in_ancestor_scroll_views(&mut self.core.tree, target)
-            {
-                self.group_layout_dirty = true;
-            }
-        }
     }
 
     fn bubble_key(&mut self, key: KeyEvent) -> bool {
@@ -608,6 +606,10 @@ impl<C: Component> RunnerDispatchOps<'_, '_, C> {
                         &mut seen_search_group,
                     ) {
                         GroupKeyOutcome::Declined => {}
+                        GroupKeyOutcome::Pending => {
+                            handled_by_group = true;
+                            break;
+                        }
                         GroupKeyOutcome::Moved { target, scrolled } => {
                             self.set_focus_target(target);
                             if scrolled {
@@ -838,9 +840,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             {
                 return FrameworkDispatch::Handled;
             }
-            let before = *self.focused;
             if self.focus_overlay_next() {
-                self.after_tab_focus_move(before);
                 return FrameworkDispatch::Handled;
             }
             if focus::step_for_policy(
@@ -852,7 +852,6 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
                 focus::FocusDirection::Next,
             ) {
                 focus_service::release_closing_saves(&self.core.tree, self.focus_stack);
-                self.after_tab_focus_move(before);
                 return FrameworkDispatch::Handled;
             }
             return FrameworkDispatch::None;
@@ -872,9 +871,7 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
             {
                 return FrameworkDispatch::Handled;
             }
-            let before = *self.focused;
             if self.focus_overlay_prev() {
-                self.after_tab_focus_move(before);
                 return FrameworkDispatch::Handled;
             }
             if focus::step_for_policy(
@@ -886,7 +883,6 @@ impl<C: Component> DispatchOps for RunnerDispatchOps<'_, '_, C> {
                 focus::FocusDirection::Prev,
             ) {
                 focus_service::release_closing_saves(&self.core.tree, self.focus_stack);
-                self.after_tab_focus_move(before);
                 return FrameworkDispatch::Handled;
             }
             return FrameworkDispatch::None;

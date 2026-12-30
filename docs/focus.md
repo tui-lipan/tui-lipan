@@ -294,7 +294,9 @@ HStack::new()
   opaque.
 - **Entry**: entering a group via `Tab`, `Shift+Tab`, or arrows from a sibling lands on
   `current_key`, else the last focused item (matched by key when keyed, if `remember(true)`), else
-  the first enabled item. Nested groups resolve recursively.
+  the first enabled item. Nested groups resolve recursively. Each mounted group remembers its
+  own item. A keyed group can also recover a recent item when remounted under the same parent.
+  Use `.remember(false)` to clear and disable that memory.
 - **Tab ring**: with the default `single_tab_stop(true)`, only the outermost group is a Tab stop
   so `Tab` leaves the whole group tree. Pass `.single_tab_stop(false)` to keep every member in the
   Tab ring (such as dialog buttons).
@@ -304,7 +306,10 @@ HStack::new()
   up; `Home`/`End` stay on the nearest group. When a text editor (`Input`, `TextArea`, or a
   `SearchPalette` search field) has focus, a group moves away only while its text is empty and
   never on `Home`/`End`. Moving focus reveals the target in every surrounding `ScrollView` without
-  activating anything.
+  activating anything. Automatic focus and overlay entry also reveal the item before painting.
+  When the navigation and scrolling axes match, arrows and `Home`/`End` can move beyond the
+  mounted rows of a virtualized or [lazy ScrollView](widgets/layout.md#building-rows-on-demand).
+  For lazy rows, give `current_key` the key returned by the row key function.
 - **Type-to-search**: with `.search_key(key)` set on the nearest group, printable text and paste
   the focused widget declined focus that input, move the caret to the end, and append there.
 
