@@ -93,6 +93,7 @@ mod scroll_view;
 mod scrollbar;
 pub(crate) mod search_palette;
 mod segment_cap;
+mod segmented_control;
 mod select;
 mod selection;
 mod sequence_diagram;
@@ -309,6 +310,7 @@ pub use search_palette::{
 };
 pub(crate) use segment_cap::caps_fit_padding;
 pub use segment_cap::{CapSides, CapStyle};
+pub use segmented_control::{SegmentedActivation, SegmentedControl, SegmentedEvent};
 pub use select::{Select, SelectEvent};
 pub use selection::TripleClickSelectionMode;
 pub use sequence_diagram::{

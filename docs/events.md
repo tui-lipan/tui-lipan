@@ -228,6 +228,12 @@ pub struct CheckboxEvent {
 }
 ```
 
+### `SegmentedEvent`
+
+`SegmentedControl::on_highlight` reports keyboard moves. `on_select` reports
+automatic selection and explicit activation. Both carry `id: Option<ItemId>`,
+`index: usize` and the full `label: Arc<str>`.
+
 ### `RadioEvent`
 
 Emitted by: `Radio::on_select`

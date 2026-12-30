@@ -2107,6 +2107,53 @@
    ],
    "types": ["Choice", "ItemId", "RadioLayout", "CheckboxVariant", "Style", "StyleSlot", "Padding", "Length", "Callback", "RadioEvent", "KeyHandler", "KeyEvent"]
   },
+  "SegmentedControl": {
+   "source": "src/widgets/segmented_control.rs",
+   "element": true,
+   "constructors": [
+    {"name": "new", "signature": "pub fn new(options: impl IntoIterator<Item = impl Into<Arc<str>>>) -> Self", "description": "Create a row of equally sized segments from labels."},
+    {"name": "choices", "signature": "pub fn choices(choices: impl IntoIterator<Item = Choice>) -> Self", "description": "Create segments with stable IDs, accessible descriptions and disabled states."}
+   ],
+   "properties": [
+    {"name": "activation", "description": "Choose whether keyboard movement also selects.", "parameters": [{"name": "activation", "type": "SegmentedActivation"}], "default": "SegmentedActivation::Automatic"},
+    {"name": "selected_id", "description": "Control the committed option by ID. Even `None` overrides an index.", "parameters": [{"name": "id", "type": "impl Into<Option<ItemId>>"}], "default": "None"},
+    {"name": "selected", "description": "Set selected index.", "parameters": [{"name": "selected", "type": "impl Into<Option<usize>>"}], "default": "None"},
+    {"name": "focus_key", "description": "Key for programmatic entry. Give controls with the same options distinct keys.", "parameters": [{"name": "key", "type": "impl Into<Arc<str>>"}], "default": "None"},
+    {"name": "disabled", "description": "Set disabled state.", "parameters": [{"name": "disabled", "type": "bool"}], "default": "false"},
+    {"name": "style", "description": "Set base style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::new().reverse()"},
+    {"name": "hover_style", "description": "Set hover style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
+    {"name": "extend_hover_style", "description": "Extend the themed hover style with the given style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
+    {"name": "inherit_hover_style", "description": "Inherit hover style from the active theme.", "parameters": []},
+    {"name": "hover_style_slot", "description": "Set hover style slot directly for composite forwarding.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
+    {"name": "focus_style", "description": "Set focus style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Extend(Style { reverse: Some(false), ..Style::new().underline() })"},
+    {"name": "extend_focus_style", "description": "Extend the themed focus style with the given style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Extend(Style { reverse: Some(false), ..Style::new().underline() })"},
+    {"name": "inherit_focus_style", "description": "Inherit focus style from the active theme.", "parameters": []},
+    {"name": "focus_style_slot", "description": "Set focus style slot directly for composite forwarding.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Extend(Style { reverse: Some(false), ..Style::new().underline() })"},
+    {"name": "checked_style", "description": "Set checked style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
+    {"name": "extend_checked_style", "description": "Patch the default checked segment style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
+    {"name": "inherit_checked_style", "description": "Restore the default checked segment style.", "parameters": []},
+    {"name": "checked_style_slot", "description": "Forward a checked style slot.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
+    {"name": "unchecked_style", "description": "Set unchecked style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
+    {"name": "extend_unchecked_style", "description": "Patch the default unchecked segment style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
+    {"name": "inherit_unchecked_style", "description": "Restore the default unchecked segment style.", "parameters": []},
+    {"name": "unchecked_style_slot", "description": "Forward an unchecked style slot.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"},
+    {"name": "width", "description": "Set the width of the whole row.", "parameters": [{"name": "width", "type": "Length"}], "default": "Length::Flex(1)"},
+    {"name": "disabled_style", "description": "Set disabled style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
+    {"name": "extend_disabled_style", "description": "Patch the default disabled segment style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
+    {"name": "inherit_disabled_style", "description": "Restore the default disabled segment style.", "parameters": []},
+    {"name": "disabled_style_slot", "description": "Forward a disabled style slot.", "parameters": [{"name": "slot", "type": "StyleSlot"}], "default": "StyleSlot::Inherit"}
+   ],
+   "callbacks": [
+    {"name": "on_highlight", "description": "Report the preview destination of each keyboard move, before selection.", "parameters": [{"name": "cb", "type": "Callback<SegmentedEvent>"}], "default": "None", "payload": "SegmentedEvent"},
+    {"name": "on_select", "description": "Report a committed segment, including explicit activation of the current value.", "parameters": [{"name": "cb", "type": "Callback<SegmentedEvent>"}], "default": "None", "payload": "SegmentedEvent"}
+   ],
+   "methods": [],
+   "guide": "widgets/input.md#segmentedcontrol",
+   "examples": [
+    {"name": "segmented_control", "path": "examples/segmented_control.rs"}
+   ],
+   "types": ["Choice", "SegmentedActivation", "ItemId", "Style", "StyleSlot", "Length", "Callback", "SegmentedEvent"]
+  },
   "Select": {
    "source": "src/widgets/select/mod.rs",
    "element": true,
@@ -4903,7 +4950,7 @@
    "import": "tui_lipan::Choice",
    "kind": "struct",
    "source": "src/widgets/choice.rs",
-   "description": "An option shared by Select, ComboBox, MultiSelect and Radio.",
+   "description": "An option shared by Select, ComboBox, MultiSelect, Radio and SegmentedControl.",
    "constructors": [
     {"name": "new", "signature": "pub fn new(id: impl Into<ItemId>, label: impl Into<Arc<str>>) -> Self", "description": "Create an option with a stable collection-local ID."}
    ],
@@ -9099,6 +9146,27 @@
     {"name": "External", "description": "Display every supplied item in source order without matching, scoring, priority sorting, or a synchronous match cap. The caller owns filtering."}
    ]
   },
+  "SegmentedActivation": {
+   "import": "tui_lipan::SegmentedActivation",
+   "kind": "enum",
+   "source": "src/widgets/segmented_control.rs",
+   "description": "When keyboard navigation commits a segment.",
+   "variants": [
+    {"name": "Automatic", "description": "Select each segment as the highlight moves."},
+    {"name": "Manual", "description": "Preview until Enter, Space or a click."}
+   ]
+  },
+  "SegmentedEvent": {
+   "import": "tui_lipan::SegmentedEvent",
+   "kind": "struct",
+   "source": "src/widgets/segmented_control.rs",
+   "description": "A segment highlighted or selected in a `SegmentedControl`.",
+   "fields": [
+    {"name": "id", "type": "Option<ItemId>", "description": "Application ID, if supplied."},
+    {"name": "index", "type": "usize", "description": "Position in the source options, including disabled choices."},
+    {"name": "label", "type": "Arc<str>", "description": "Original label, before truncation."}
+   ]
+  },
   "SelectEvent": {
    "import": "tui_lipan::SelectEvent",
    "kind": "struct",
@@ -11295,6 +11363,7 @@
    "QrCode": "data",
    "Radio": "options",
    "Scrollbar": "target",
+   "SegmentedControl": "options",
    "Slider": "value",
    "Sparkline": "data",
    "Splitter": "orientation",

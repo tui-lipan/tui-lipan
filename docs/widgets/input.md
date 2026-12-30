@@ -1352,13 +1352,54 @@ let stop = Select::new()
 ```
 
 Use the same `Choice` values with `ComboBox::new().choices(...)`,
-`MultiSelect::new().choices(...)` and `Radio::choices(...)`. The original
+`MultiSelect::new().choices(...)`, `Radio::choices(...)` and `SegmentedControl::choices(...)`. The original
 string constructors still work. `Choice::new(id, label)` accepts
 `impl Into<ItemId>` and `impl Into<Arc<str>>`. Both `description(impl Into<Arc<str>>)`
 and `disabled(bool)` are optional. Disabled options keep an existing selection
 or check. Navigation and activation skip them. ComboBox knows its options while it
 filters, but give them IDs when the options themselves change. Supply a unique ID for every
 option under [ID control](index.md#selection-highlight-contract).
+
+## SegmentedControl
+
+Choose one value on a single row. A check marks the committed value. The
+underlined segment has keyboard focus. Use manual activation to preview a
+choice before applying it, as in [Permissions](../../examples/segmented_control.rs).
+
+```rust
+let permissions = SegmentedControl::new(["Ask", "Edits", "Full access"])
+    .selected(0)
+    .activation(SegmentedActivation::Manual);
+```
+
+Tab enters on the current value or the first enabled segment. Left and Right
+wrap, Home and End jump to the ends, and disabled choices are skipped.
+The row is one Tab stop and one item in a parent focus group.
+
+| Prop | Type | Description |
+|------|------|-------------|
+| `options` | `impl IntoIterator<Item = impl Into<Arc<str>>>` | Constructor labels |
+| `SegmentedControl::choices` | `impl IntoIterator<Item = Choice>` | IDs, accessible descriptions and disabled states |
+| `selected` | `impl Into<Option<usize>>` | Committed index, initially none |
+| `selected_id` | `impl Into<Option<ItemId>>` | Overrides the index even when cleared |
+| `activation` | `SegmentedActivation` | `Automatic` (default) selects on movement. `Manual` waits for Enter, Space or click |
+| `on_highlight` | `Callback<SegmentedEvent>` | Keyboard move, before any selection |
+| `on_select` | `Callback<SegmentedEvent>` | Feed the committed index or ID back into the control |
+| `width` | `Length` | Whole row, defaults to `Flex(1)` |
+| `disabled` | `bool` | Disable the entire row |
+| `focus_key` | `impl Into<Arc<str>>` | Group entry key. Supply distinct keys for controls with identical IDs or labels |
+| `style` | `Style` | Shared surface, reverse video by default |
+| `checked_style`, `unchecked_style`, `disabled_style` | `Style` | Replace segment decorations (bold, plain and dim respectively) |
+| `extend_checked_style`, `extend_unchecked_style`, `extend_disabled_style` | `Style` | Patch the default decoration |
+| `inherit_checked_style`, `inherit_unchecked_style`, `inherit_disabled_style` | `()` | Restore the default decoration |
+| `checked_style_slot`, `unchecked_style_slot`, `disabled_style_slot` | `StyleSlot` | Forward a decoration slot |
+| `hover_style`, `focus_style` | `Style` | Replace the themed overlay |
+| `extend_hover_style`, `extend_focus_style` | `Style` | Patch the themed overlay |
+| `inherit_hover_style`, `inherit_focus_style` | `()` | Restore the theme role |
+| `hover_style_slot`, `focus_style_slot` | `StyleSlot` | Forward a slot directly |
+
+Segments share width equally. Labels truncate with an ellipsis and the check
+takes priority over the label. Allow at least one cell per segment.
 
 ## Radio
 

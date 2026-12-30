@@ -7,7 +7,7 @@ pub(crate) use super::item_ids::IdIndex;
 use super::list::ListItemSemantic;
 use crate::ItemId;
 
-/// An option shared by Select, ComboBox, MultiSelect and Radio.
+/// An option shared by Select, ComboBox, MultiSelect, Radio and SegmentedControl.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub(crate) id: Option<ItemId>,

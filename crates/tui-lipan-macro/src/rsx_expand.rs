@@ -264,6 +264,7 @@ const CONSTRUCTOR_KEYS: &[(&str, &str)] = &[
     ("ProgressBar", "progress"),
     ("QrCode", "data"),
     ("Radio", "options"),
+    ("SegmentedControl", "options"),
     ("Scrollbar", "target"),
     ("Slider", "value"),
     ("Sparkline", "data"),
