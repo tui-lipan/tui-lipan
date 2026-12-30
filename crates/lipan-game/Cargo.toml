@@ -1,6 +1,6 @@
 [package]
 name = "lipan-game"
-version = "0.64.0"
+version = "0.64.1"
 edition = "2024"
 rust-version = "1.96"
 license = "MPL-2.0"
@@ -15,7 +15,7 @@ exclude = ["AGENTS.md"]
 
 [dependencies]
 serde_json = "1.0.157"
-tui-lipan = { path = "../..", version = "0.64.0", default-features = false }
+tui-lipan = { path = "../..", version = "0.64.1", default-features = false }
 
 [[example]]
 name = "night_ferry"
