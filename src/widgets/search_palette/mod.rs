@@ -363,7 +363,7 @@ where
         .collect()
 }
 
-/// A search event emitted when an item is selected/activated.
+/// A search event emitted when an item is highlighted, selected, or activated.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SearchEvent<T> {
@@ -625,6 +625,7 @@ pub(crate) struct SearchPaletteProps<T> {
     input_key_interceptor: Option<KeyHandler>,
     // Callbacks
     on_query_change: Option<Callback<Arc<str>>>,
+    on_highlight: Option<Callback<Option<SearchEvent<T>>>>,
     on_select: Option<Callback<SearchEvent<T>>>,
     on_activate: Option<Callback<SearchEvent<T>>>,
     on_context_menu: Option<Callback<(SearchEvent<T>, crate::MouseEvent)>>,
@@ -724,6 +725,7 @@ impl<T: PartialEq> PartialEq for SearchPaletteProps<T> {
             && self.normalization == other.normalization
             && self.input_key_interceptor.is_some() == other.input_key_interceptor.is_some()
             && self.on_query_change == other.on_query_change
+            && self.on_highlight == other.on_highlight
             && self.on_select == other.on_select
             && self.on_activate == other.on_activate
             && self.on_context_menu == other.on_context_menu
@@ -926,6 +928,7 @@ impl<T: Clone + PartialEq> Default for SearchPalette<T> {
                 normalization: Normalization::Smart,
                 input_key_interceptor: None,
                 on_query_change: None,
+                on_highlight: None,
                 on_select: None,
                 on_activate: None,
                 on_context_menu: None,
@@ -1022,6 +1025,9 @@ impl<T: Clone + PartialEq> SearchPalette<T> {
     /// initial selection or when query/result changes move the internal
     /// selection to a different source item. Reranking the same selected source
     /// item does not emit a duplicate callback.
+    ///
+    /// For live previews that must also clear when no result is highlighted,
+    /// prefer [`on_highlight`](Self::on_highlight).
     pub fn sync_selection(mut self, sync: bool) -> Self {
         self.props.sync_selection = sync;
         self
@@ -1152,12 +1158,36 @@ impl<T: Clone + PartialEq> SearchPalette<T> {
         self
     }
 
+    /// Set highlight change callback for live previews.
+    ///
+    /// Reports the actually highlighted result, or `None` when nothing is
+    /// highlighted (no matches, an empty item list, or [`auto_select`](Self::auto_select)`(false)`
+    /// with nothing chosen). Fires at mount (including an initial `None`), on
+    /// keyboard and mouse moves, query changes, [`reset_key`](Self::reset_key),
+    /// item replacement, controlled and uncontrolled queries, and asynchronous
+    /// result updates.
+    ///
+    /// Fires once per change of highlighted item identity ([`item_key`](Self::item_key)
+    /// when set, else the palette's value/index identity). Reranking the same
+    /// item does not emit again, and pending asynchronous searches do not emit a
+    /// transient `None` while prior results remain visible. Disabled items follow
+    /// the palette's normal highlight behavior.
+    ///
+    /// Use this callback instead of [`on_select`](Self::on_select) with
+    /// [`sync_selection`](Self::sync_selection)`(true)` when driving a preview
+    /// that needs to clear on empty results. Both callbacks may be set together.
+    pub fn on_highlight(mut self, cb: Callback<Option<SearchEvent<T>>>) -> Self {
+        self.props.on_highlight = Some(cb);
+        self
+    }
+
     /// Set selection callback.
     ///
     /// By default this fires for explicit keyboard or mouse selection changes.
     /// Combine with [`sync_selection`](Self::sync_selection) to also receive the
     /// currently visible selection when the palette initializes or when query
-    /// changes move the internal selection.
+    /// changes move the internal selection. Use [`on_highlight`](Self::on_highlight)
+    /// for previews that also need to know when nothing is highlighted.
     pub fn on_select(mut self, cb: Callback<SearchEvent<T>>) -> Self {
         self.props.on_select = Some(cb);
         self

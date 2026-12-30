@@ -103,8 +103,7 @@ enum Msg {
     ToggleSearch(bool),
     ToggleThemePicker(bool),
     SearchActivated(SearchEvent<Arc<str>>),
-    ThemePreview(usize),
-    ThemePreviewQuery(Arc<str>),
+    ThemePreview(Option<usize>),
     ThemeActivated(usize),
     InputChanged(TextAreaEvent),
     StartStreaming,
@@ -426,26 +425,15 @@ impl Component for OpencodeScrollRepro {
                 Update::render()
             }
             Msg::ThemePreview(index) => {
-                if ctx.state.theme_index != index {
-                    ctx.state.theme_index = index;
+                let next = index.or(ctx.state.original_theme_index);
+                if let Some(next) = next
+                    && ctx.state.theme_index != next
+                {
+                    ctx.state.theme_index = next;
                     Update::full()
                 } else {
                     Update::none()
                 }
-            }
-            Msg::ThemePreviewQuery(query) => {
-                if let Some(index) = first_theme_match(query.as_ref()) {
-                    if ctx.state.theme_index != index {
-                        ctx.state.theme_index = index;
-                        return Update::full();
-                    }
-                } else if let Some(original) = ctx.state.original_theme_index
-                    && ctx.state.theme_index != original
-                {
-                    ctx.state.theme_index = original;
-                    return Update::full();
-                }
-                Update::none()
             }
             Msg::ThemeActivated(index) => {
                 ctx.state.theme_index = index;
@@ -1010,18 +998,15 @@ impl Component for OpencodeScrollRepro {
         let content = if ctx.state.show_theme_picker {
             let theme_overlay = SearchPalette::<usize>::new()
                 .items(build_theme_items(ctx.state.theme_index))
-                .sync_selection(true)
                 .height(Length::Auto)
                 .input_border(false)
                 .list_border(false)
                 .list_scrollbar(true)
                 .list_selection_full_width(true)
                 .list_item_hover_style(Style::new().bg(palette.subtle))
-                .on_select(
-                    ctx.link()
-                        .callback(|ev: SearchEvent<usize>| Msg::ThemePreview(ev.item.value)),
-                )
-                .on_query_change(ctx.link().callback(Msg::ThemePreviewQuery))
+                .on_highlight(ctx.link().callback(|ev: Option<SearchEvent<usize>>| {
+                    Msg::ThemePreview(ev.map(|ev| ev.item.value))
+                }))
                 .on_activate(
                     ctx.link()
                         .callback(|ev: SearchEvent<usize>| Msg::ThemeActivated(ev.item.value)),
@@ -1685,19 +1670,6 @@ fn build_theme_items(active_index: usize) -> Vec<SearchItem<usize>> {
         .enumerate()
         .map(|(index, (name, _))| SearchItem::new(*name, index).active(index == active_index))
         .collect()
-}
-
-fn first_theme_match(query: &str) -> Option<usize> {
-    let q = query.trim().to_ascii_lowercase();
-    if q.is_empty() {
-        return None;
-    }
-
-    BUILTIN_THEMES
-        .iter()
-        .enumerate()
-        .find(|(_, (name, _))| name.to_ascii_lowercase().contains(q.as_str()))
-        .map(|(index, _)| index)
 }
 
 fn apply_markdown_doc_syntax(

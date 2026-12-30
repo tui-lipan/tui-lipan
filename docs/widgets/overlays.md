@@ -728,9 +728,10 @@ secondary color.
 the theme's muted style with dim text, including custom-rendered text, status and
 gutter content, and label/description spinners with their labels. Explicit slot
 colours are muted even while the row is selected. Disabled
-rows remain selectable for inspection and emit `on_select`, but never emit
-`on_activate` through the keyboard or mouse. Navigation and result counts
-include them. CommandPalette uses this behaviour for `show_disabled(true)`.
+rows remain selectable for inspection and emit `on_highlight` and `on_select`,
+but never emit `on_activate` through the keyboard or mouse. Navigation and
+result counts include them. CommandPalette uses this behaviour for
+`show_disabled(true)`.
 
 For async or server-backed filtering, use `.match_mode(SearchMatchMode::External)`
 and `.on_query_change(...)` to start the caller's search. Replace `.items(...)`
@@ -778,7 +779,7 @@ order is the visual order navigation walks.
 | `items` | `impl IntoIterator<Item = SearchItem<T>>` / `items_arc` | Flat searchable items (clears entries; prefer `items_arc` when sharing) |
 | `entries` | `impl IntoIterator<Item = SearchEntry<T>>` / `entries_arc` | Grouped entries via item/header/spacer rows (prefer `entries_arc` when sharing) |
 | `sync_match_limit` | `usize` | Max item count that still matches synchronously (default: `100`) |
-| `sync_selection` | `bool` | Keep `on_select` synced with the selected source item; reranking that item alone does not emit again |
+| `sync_selection` | `bool` | Keep `on_select` synced with the selected source item; reranking that item alone does not emit again. Prefer `on_highlight` for previews that also need to clear on empty results |
 | `preserve_item_order` | `bool` | Keep matched rows in source order instead of fuzzy-score order; applies to synchronous and asynchronous results |
 | `initial_query` | `impl Into<Arc<str>>` | Pre-populate search field |
 | `reset_key` | `Option<Arc<str>>` | Changing the value returns the search field to `initial_query` with an empty undo history and the highlight to `initial_selected_item_index` while the palette stays mounted, so focus and the state of `results_header` survive. Use it when one palette presents several pages, such as category tabs |
@@ -796,9 +797,19 @@ order is the visual order navigation walks.
 | Prop | Type | Description |
 |------|------|-------------|
 | `on_query_change` | `Callback<Arc<str>>` | Fired when the query text changes |
-| `on_select` | `Callback<SearchEvent<T>>` | Fired when selection moves; with `sync_selection(true)` also fires for initial/result-driven source-item changes |
+| `on_highlight` | `Callback<Option<SearchEvent<T>>>` | Fired when the highlighted result changes, or with `None` when nothing is highlighted. Use this for previews |
+| `on_select` | `Callback<SearchEvent<T>>` | Fired when selection moves; with `sync_selection(true)` also fires for initial/result-driven source-item changes (hits only) |
 | `on_activate` | `Callback<SearchEvent<T>>` | Fired on Enter, double-click, or a single click with `activate_on_click(true)` |
 | `on_context_menu` | `Callback<(SearchEvent<T>, MouseEvent)>` | Right-button press on an enabled result without changing selection or focus |
+
+Use `on_highlight` to drive a live preview. It reports the highlighted result at
+mount (including an initial `None` when items are empty, nothing matches, or
+`auto_select(false)` leaves nothing chosen), on keyboard and mouse moves, query
+changes, `reset_key`, item replacement, controlled and uncontrolled queries, and
+async results. It fires once per change of highlighted item identity (`item_key`
+when set, else value/index identity): reranking the same item does not re-fire,
+and a pending async search keeps the current highlight without emitting a
+transient `None`. Both `on_highlight` and `on_select` may be set together.
 
 ### Input forwarding
 
