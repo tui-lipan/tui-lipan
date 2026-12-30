@@ -43,6 +43,8 @@ pub struct MouseRegion {
     pub(crate) on_right_drag_end: Option<Callback<MouseDragEvent>>,
     pub(crate) right_drag_required_mods: Option<KeyMods>,
     pub(crate) on_hover_change: Option<Callback<bool>>,
+    /// Observe a press on a hovered region without making it a click target.
+    pub(crate) on_hover_press: Option<Callback<()>>,
     pub(crate) hit_test: Option<Arc<dyn Fn(u16, u16) -> bool + Send + Sync>>,
     pub(crate) capture_click: bool,
     pub(crate) click_through: bool,
@@ -369,6 +371,7 @@ impl crate::layout::hash::LayoutHash for MouseRegion {
         self.on_right_drag_end.is_some().hash(hasher);
         self.right_drag_required_mods.hash(hasher);
         self.on_hover_change.is_some().hash(hasher);
+        self.on_hover_press.is_some().hash(hasher);
         self.capture_click.hash(hasher);
         self.click_through.hash(hasher);
         self.wheel_passthrough.hash(hasher);

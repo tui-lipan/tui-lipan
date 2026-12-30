@@ -431,10 +431,13 @@ generic over `impl Into<Arc<str>>` must convert first: `let text: Arc<str> = tex
 
 Set `delay` to wait before a hover opens the tooltip, as desktop apps do: sweeping the pointer
 across a toolbar then opens nothing. Once one delayed tooltip has shown, a neighbour opens at once
-if the pointer reaches it within `skip_delay`. Visible keyboard focus skips the delay. Clicking
-a button follows the hover timer and moving away hides the tooltip. A
-controlled tooltip (`open(...)`) runs no hover timer, so it never warms its neighbours, and changing
-`delay` mid-hover counts from when the pointer arrived.
+if the pointer reaches it within `skip_delay`. Visible keyboard focus skips the delay. Pressing a
+mouse button on the trigger immediately hides its automatic tooltip and cancels any pending
+delay. Moving within the trigger keeps it hidden until the pointer leaves and re-enters.
+The trigger still receives the press and keeps its hover styling.
+
+A controlled tooltip (`open(...)`) follows the supplied value even on a press. It runs no hover
+timer, so it never warms its neighbours. Changing `delay` mid-hover counts from when the pointer arrived.
 
 Nested tooltips, such as a button's tooltip on a row with a hover card, behave like one set of
 controls. One shows at a time: while the pointer is on the nested trigger, the outer tooltip hides.

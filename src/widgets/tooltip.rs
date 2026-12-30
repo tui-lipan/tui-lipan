@@ -446,6 +446,8 @@ struct TooltipState {
     reveal: HoverReveal,
     /// Whether the pointer is on the trigger, nested triggers included.
     trigger_hovered: bool,
+    /// A press silences this hover until the pointer leaves the trigger.
+    hover_dismissed: bool,
     /// The nested tooltips whose trigger has the pointer. While any does, this one steps aside.
     nested: Vec<usize>,
     /// The tooltip this one told the pointer is on its trigger, owed a leave.
@@ -539,6 +541,7 @@ impl TooltipProps {
 
 enum TooltipMsg {
     Hover(bool),
+    Press,
     Reveal(u64),
     /// The pointer entered or left the trigger of a tooltip nested in this one's trigger.
     Nested(NestedHover),
@@ -656,6 +659,7 @@ impl Component for TooltipComponent {
             trigger_key: Key::from(format!("tooltip-trigger-{}", id)),
             reveal: HoverReveal::default(),
             trigger_hovered: false,
+            hover_dismissed: false,
             nested: Vec::new(),
             reported_to: None,
             shown,
@@ -708,11 +712,21 @@ impl Component for TooltipComponent {
 
     fn update(&mut self, msg: Self::Message, ctx: &mut Context<Self>) -> Update {
         match msg {
+            TooltipMsg::Press => {
+                if ctx.props.open.is_some() || !ctx.props.auto || ctx.state.hover_dismissed {
+                    return Update::none();
+                }
+                ctx.state.hover_dismissed = true;
+                ctx.state.fade_cut.set(true);
+                let _ = ctx.state.reveal.reset();
+                Update::render()
+            }
             TooltipMsg::Hover(hovered) => {
                 ctx.state.trigger_hovered = hovered;
                 ctx.state.handoff.store(false, Ordering::Relaxed);
                 Self::sync_report(ctx);
                 if !hovered {
+                    ctx.state.hover_dismissed = false;
                     // A nested trigger's leave may arrive after this one's: the pointer is gone.
                     ctx.state.nested.clear();
                 }
@@ -805,20 +819,23 @@ impl Component for TooltipComponent {
             ctx.use_context::<NestedTooltip>().unwrap_or(own)
         };
         let nested = crate::widgets::ContextProvider::new(provided).child(ctx.props.child.clone());
-        let region = MouseRegion::new()
+        let mut region = MouseRegion::new()
             .child(nested)
             .fitted_to_child()
             .on_hover_change(ctx.link().callback(TooltipMsg::Hover));
+        region.on_hover_press = Some(ctx.link().callback(|()| TooltipMsg::Press));
         let trigger: Element = region.into();
         let trigger = trigger.key(ctx.state.trigger_key.clone());
 
+        // Keep tracking the hover boundary even while dismissed. Otherwise a
+        // trigger without hover styling may never repaint on re-entry.
         let hover_open = if delayed {
             ctx.state.reveal.revealed()
         } else {
             ctx.has_hover_within_key(ctx.state.trigger_key.clone())
         };
         let auto_open = ctx.props.auto
-            && (hover_open
+            && ((hover_open && !ctx.state.hover_dismissed)
                 || (ctx.props.show_on_focus
                     && ctx.has_visible_focus_within_key(ctx.state.trigger_key.clone())));
         ctx.state
@@ -848,7 +865,7 @@ impl Component for TooltipComponent {
                     animation.enter.duration = Duration::ZERO;
                 }
             }
-        } else if was_visible && config.animation.is_some() {
+        } else if was_visible && !ctx.state.fade_cut.get() && config.animation.is_some() {
             let env = ctx.env();
             let swapped = env.tooltip_opened_at.get().is_some_and(|(id, opened)| {
                 id != ctx.state.id && env.elapsed(opened) < SWAP_WINDOW
