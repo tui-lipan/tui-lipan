@@ -197,7 +197,7 @@ pub(crate) fn render_checkbox_node(
     _rrect: crate::render::layout::Rect,
     clip_bounds: Option<Rect>,
 ) {
-    let is_focused = Some(node_id) == state.ctx.focused && !node.disabled;
+    let is_focused = state.has_visible_focus(node_id) && !node.disabled;
     let is_hovered = Some(node_id) == state.ctx.hovered && !node.disabled;
     let contrast_policy = state.ctx.contrast_policy;
     let theme = state.ctx.tree.node(node_id).active_theme();

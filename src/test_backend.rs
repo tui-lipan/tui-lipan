@@ -580,7 +580,7 @@ where
     /// Returns `true` if that changed anything or something rendered.
     pub fn send_text(&mut self, text: &str) -> Result<bool> {
         let mut dirty = DirtyTracker::default();
-        self.runner.dismiss_keyboard_hover(&mut dirty);
+        self.runner.keyboard_input(&mut dirty);
         match self.runner.type_text(text) {
             DirtyLevel::None => {}
             _ => dirty.mark_full(),
@@ -591,7 +591,7 @@ where
     /// Inject a text paste event through the same focused-widget pipeline as the real runner.
     pub fn send_paste(&mut self, text: &str) -> Result<bool> {
         let mut dirty = DirtyTracker::default();
-        self.runner.dismiss_keyboard_hover(&mut dirty);
+        self.runner.keyboard_input(&mut dirty);
         let handled = self.runner.paste(text);
         if handled {
             dirty.mark_full();
@@ -987,6 +987,30 @@ where
             cur = node.parent;
         }
         false
+    }
+
+    /// Whether the focused control within `key` shows keyboard focus.
+    pub fn has_visible_focus_within_key(&self, key: impl Into<crate::core::element::Key>) -> bool {
+        self.runner
+            .core
+            .tree
+            .visible_focus(self.focused())
+            .is_some()
+            && self.has_focus_within_key(key)
+    }
+
+    /// The nearest key on the hovered node or one of its ancestors.
+    pub fn hovered_key(&self) -> Option<&crate::core::element::Key> {
+        let tree = &self.runner.core.tree;
+        let mut current = self.hovered();
+        while let Some(id) = current.filter(|id| tree.is_valid(*id)) {
+            let node = tree.node(id);
+            if let Some(key) = &node.key {
+                return Some(key);
+            }
+            current = node.parent;
+        }
+        None
     }
 
     /// Returns the node id currently under the mouse, if any.
@@ -2579,6 +2603,18 @@ mod tests {
     }
 
     #[test]
+    fn a_pointer_pressed_trigger_does_not_hide_dialog_or_restored_focus() {
+        let mut backend = TestBackend::new(DeferredFocusHarness { auto_focus: true });
+        click_button(&mut backend);
+        assert!(backend.has_focus_within_key("outside-a"));
+        assert!(!backend.has_visible_focus_within_key("outside-a"));
+        backend.dispatch(DeferredFocusMsg::Open).unwrap();
+        assert!(backend.has_visible_focus_within_key("inside"));
+        backend.dispatch(DeferredFocusMsg::Close).unwrap();
+        assert!(backend.has_visible_focus_within_key("outside-a"));
+    }
+
+    #[test]
     fn outside_focus_request_is_deferred_until_modal_dismissal() {
         let mut backend = open_deferred_focus_harness();
 
@@ -3260,6 +3296,8 @@ mod tests {
             log.borrow().as_slice(),
             ["mouse:first", "focus:first", "hook:none->first"]
         );
+        assert!(backend.has_focus_within_key("first"));
+        assert!(!backend.has_visible_focus_within_key("first"));
     }
 
     #[test]
@@ -4137,6 +4175,81 @@ mod tests {
         let mut backend = TestBackend::new(root);
         backend.focus_next();
         backend
+    }
+
+    #[test]
+    fn pointer_focus_hides_only_the_indicator_until_keyboard_input() {
+        let mut backend = focused_button_backend(ButtonActivationRoot::enabled());
+        let visible = |backend: &TestBackend<ButtonActivationRoot>| {
+            backend.has_visible_focus_within_key("activate-button")
+        };
+        let key = Key::from("activate-button");
+        assert!(visible(&backend));
+        click_button(&mut backend);
+        assert_eq!(backend.focused_key(), Some(&key));
+        assert_eq!(backend.hovered_key(), Some(&key));
+        assert!(!visible(&backend));
+        backend
+            .send_key(plain_code(KeyCode::Enter).with_kind(crate::KeyEventKind::Release))
+            .unwrap();
+        backend
+            .send_key(plain_code(KeyCode::Modifier(crate::ModifierKey::LeftShift)))
+            .unwrap();
+        assert!(!visible(&backend));
+        assert!(backend.send_key(plain_code(KeyCode::Enter)).unwrap());
+        assert_eq!(backend.state().clicks.len(), 2);
+        assert!(visible(&backend));
+        assert_eq!(backend.hovered_key(), None);
+
+        click_button(&mut backend);
+        assert!(!visible(&backend));
+        backend.send_paste("paste").unwrap();
+        assert!(visible(&backend));
+        click_button(&mut backend);
+        backend.send_text("text").unwrap();
+        assert!(visible(&backend));
+    }
+
+    #[test]
+    fn pointer_focus_paints_the_button_and_view_consistently() {
+        struct Marker;
+        impl Component for Marker {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, ctx: &Context<Self>) -> Element {
+                let shown =
+                    ctx.has_visible_focus_within() && ctx.has_visible_focus_within_key("go");
+                Button::new(if shown { "Go!" } else { "Go" })
+                    .focus_style(Style::new().bg(Color::Rgb(30, 60, 90)))
+                    .hover_style(Style::new())
+                    .key("go")
+            }
+        }
+        for policy in [crate::FocusVisibility::Auto, crate::FocusVisibility::Always] {
+            let app = crate::App::new()
+                .focus_visibility(policy)
+                .dismiss_hover_on_key(false);
+            let mut backend = TestBackend::new_with_app(app, Marker, ());
+            click_button(&mut backend);
+            let check = |frame: crate::capture::CapturedFrame, expected| {
+                assert_eq!(frame.plain_text().contains("Go!"), expected);
+                assert_eq!(
+                    first_cell_with_symbol(&frame, "G").bg == Color::Rgb(30, 60, 90),
+                    expected
+                );
+            };
+            check(
+                backend.capture_frame(),
+                policy == crate::FocusVisibility::Always,
+            );
+            assert!(!backend.send_key(plain_key('x')).unwrap());
+            check(backend.capture_frame(), true);
+        }
     }
 
     #[test]
@@ -8122,11 +8235,7 @@ mod tests {
 
     #[test]
     fn typing_dismisses_hover_until_the_pointer_moves() {
-        let mut backend = TestBackend::new_with_app(
-            crate::App::new().dismiss_hover_on_key(true),
-            TooltipHoverRoot,
-            (),
-        );
+        let mut backend = TestBackend::new(TooltipHoverRoot);
         let point = |x| MouseEvent {
             x,
             y: 0,

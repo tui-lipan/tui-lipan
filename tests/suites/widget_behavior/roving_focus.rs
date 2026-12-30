@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use tui_lipan::Key;
 use tui_lipan::TestBackend;
+use tui_lipan::core::event::{MouseButton, MouseKind};
 use tui_lipan::prelude::*;
 
 struct DatePickerHarness {
@@ -187,10 +188,20 @@ fn date_picker_is_one_tab_stop_and_arrows_move_day() {
         .send_key(KeyEvent::new(KeyCode::PageDown, KeyMods::NONE))
         .unwrap();
     assert_eq!(last.get(), (2024, 2, 29));
-    assert_eq!(
-        backend.focused_key(),
-        Some(&Key::from("__tui_lipan_datepicker:Due"))
-    );
+    let day = Key::from("__tui_lipan_datepicker:Due");
+    assert_eq!(backend.focused_key(), Some(&day));
+
+    // The day button is also the keyboard cursor.
+    let rect = backend.rect_of_key(&day).unwrap();
+    backend
+        .send_mouse(MouseEvent {
+            kind: MouseKind::Down(MouseButton::Left),
+            x: rect.x as u16,
+            y: rect.y as u16,
+            mods: KeyMods::NONE,
+        })
+        .unwrap();
+    assert!(backend.has_visible_focus_within_key(day));
 }
 
 #[test]

@@ -201,8 +201,8 @@ pub use crate::app::{
     App, ContrastPolicy, CursorTrail, CursorTrailFill, CursorTrailGlyphs, CursorTrailMotion,
     CursorTrailParticles, CursorTrailSettle, CursorTrailSpring, CursorTrailTrigger,
     DEFAULT_COLOR_ANIMATION_FRAME_RATE, DEFAULT_FRAME_RATE, DevToolsMetric, FocusChanged,
-    FocusEntry, FocusPolicy, InlineHeight, InlineStartupPolicy, ScreenBackground, ScrollMultiplier,
-    SurfaceMode, TextAreaNewlineBinding,
+    FocusEntry, FocusPolicy, FocusVisibility, InlineHeight, InlineStartupPolicy, ScreenBackground,
+    ScrollMultiplier, SurfaceMode, TextAreaNewlineBinding,
 };
 pub use crate::mockup::Mockup;
 

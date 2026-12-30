@@ -66,8 +66,9 @@ after scrolling, ancestor clipping and partial redraws.
 
 All three use `u16` coordinates where applicable and the framework's `Style`.
 The same writes reach terminal, hosted and web frames and text captures.
-Use `theme()` for the scoped palette and `focused()`, `hovered()` and
-`disabled()` to paint feedback. Hover tracks interactive leaves and those
+Use `theme()` for the scoped palette, `focused()` for selection and
+`focus_visible()` for the [keyboard highlight](../focus.md#focus-visibility).
+Use `hovered()` and `disabled()` to paint feedback. Hover tracks interactive leaves and those
 with a move handler. Honor `theme().focus_decoration` for optional focus chrome.
 
 ## Input and accessibility

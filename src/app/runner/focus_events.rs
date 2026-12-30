@@ -5,7 +5,21 @@ use crate::core::nested::ComponentEvent;
 use super::AppRunner;
 
 impl<C: Component> AppRunner<C> {
+    pub(super) fn reveal_focus(&mut self, dirty: &mut super::DirtyTracker) {
+        if self.core.tree.hidden_focus.take().is_some() {
+            self.core.focus.update_from_tree(
+                &self.core.tree,
+                self.focus.focused,
+                self.focus.focused_key.as_ref(),
+            );
+            dirty.mark_full();
+        }
+    }
+
     pub(crate) fn notify_focus_change(&mut self) {
+        if self.core.tree.hidden_focus != self.focus.focused {
+            self.core.tree.hidden_focus = None;
+        }
         self.drag
             .reconcile_keyboard_drag(&mut self.core.tree, self.focus.focused);
         let previous_cursor = self

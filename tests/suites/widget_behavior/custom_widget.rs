@@ -303,7 +303,12 @@ impl Component for Control {
         let clicked = ctx.state.events.contains(&"click");
         let link = ctx.link();
         let leaf = CustomWidget::new(move |canvas| {
-            canvas.text(0, 0, if clicked { "Done" } else { "Open" }, Style::new());
+            let label = match (clicked, canvas.focused(), canvas.focus_visible()) {
+                (true, true, true) => "DONE",
+                (true, true, false) => "Done",
+                _ => "Open",
+            };
+            canvas.text(0, 0, label, Style::new());
             canvas.text(4, 0, "界", Style::new());
         })
         .measure(|_, _| (5, 1))
@@ -381,7 +386,16 @@ fn pointer_local_coordinates_focus_bubbling_and_fresh_callbacks_on_reuse() {
             .plain_text()
             .starts_with(">>>Done |")
     );
-    for key in [KeyCode::Enter, KeyCode::Char('b'), KeyCode::Tab] {
+    backend
+        .send_key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE))
+        .unwrap();
+    assert!(
+        backend
+            .capture_frame()
+            .plain_text()
+            .starts_with(">>>DONE |")
+    );
+    for key in [KeyCode::Char('b'), KeyCode::Tab] {
         backend.send_key(KeyEvent::new(key, KeyMods::NONE)).unwrap();
     }
     backend.pump().unwrap();
@@ -475,7 +489,7 @@ fn hosted_cells_and_accessible_action_share_the_control() {
         drawer.id,
         HostSemanticActionKind::Activate,
     )));
-    assert!(pump(&mut app).starts_with(">>>Done |"));
+    assert!(pump(&mut app).starts_with(">>>DONE |"));
     let tree = app.semantics();
     let drawer = tree.node(drawer.id).unwrap();
     assert_eq!(drawer.expanded, Some(true));

@@ -152,6 +152,10 @@ pub(crate) struct RenderState<'a, 'b, 'c> {
 }
 
 impl RenderState<'_, '_, '_> {
+    pub(crate) fn has_visible_focus(&self, id: NodeId) -> bool {
+        self.ctx.tree.visible_focus(self.ctx.focused) == Some(id)
+    }
+
     pub(crate) fn placed_rect(&self, rect: Rect, offset: RenderOffset) -> Rect {
         let mut rect = offset.apply_to_rect(rect);
         rect.x = rect.x.saturating_add(self.content.x as i16);
@@ -1271,7 +1275,7 @@ fn render_subtree_skipping(
                 rect.y = rect.y.saturating_add(state.content.y as i16);
                 let hovered =
                     render_splitter_node(state, id, splitter, rect, current_clip, node_offset);
-                let focused_handle = (state.ctx.focused == Some(id)
+                let focused_handle = (state.has_visible_focus(id)
                     && splitter.active_handle.is_none())
                 .then_some(splitter.selected_handle);
                 line_bars.finish(
@@ -1993,7 +1997,7 @@ fn render_node(
             defer_mouse_region_post = is_hovered && !region.hover_effects.is_empty();
         }
         NodeKind::DragSource(source) => {
-            defer_drag_feedback = state.ctx.focused == Some(node_id) && !source.is_dragging;
+            defer_drag_feedback = state.has_visible_focus(node_id) && !source.is_dragging;
             let dragging_style = resolve_slot(
                 state.ctx.tree.node(node_id).active_theme(),
                 ThemeRole::DragSource,

@@ -30,6 +30,7 @@ pub(crate) struct CustomArea {
     pub columns: Range<u16>,
     pub rows: Range<u16>,
     pub focused: bool,
+    pub focus_visible: bool,
     pub hovered: bool,
     pub disabled: bool,
 }
@@ -54,6 +55,10 @@ impl CustomCanvas<'_> {
     /// Whether this leaf owns keyboard focus.
     pub fn focused(&self) -> bool {
         self.area.focused
+    }
+    /// Whether to paint a keyboard focus indicator. Use [`Self::focused`] for selection.
+    pub fn focus_visible(&self) -> bool {
+        self.area.focus_visible
     }
     /// Whether this leaf is the current hover target.
     pub fn hovered(&self) -> bool {

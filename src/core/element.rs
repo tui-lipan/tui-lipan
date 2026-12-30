@@ -150,6 +150,8 @@ pub struct Element {
     pub(crate) semantic_value_sensitive: bool,
     /// Whether pointer presses may acquire focus in this subtree.
     pub(crate) pointer_focus: bool,
+    /// The control represents a navigation cursor, e.g. the active calendar day.
+    pub(crate) focus_cursor: bool,
     /// Explicit mouse pointer for this element and descendants without an override.
     pub(crate) pointer_shape: Option<crate::style::PointerShape>,
     /// What this element offers when dragged out of the app; see [`Element::host_drag`].
@@ -186,6 +188,7 @@ impl Element {
             semantic_hidden: false,
             semantic_value_sensitive: false,
             pointer_focus: true,
+            focus_cursor: false,
             pointer_shape: None,
             host_drag: None,
             kind,

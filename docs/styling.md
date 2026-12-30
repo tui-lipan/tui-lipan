@@ -992,6 +992,7 @@ Notes:
 
 - `Theme::custom(fg, bg, accent)` derives `accent`, `selection`, `focus`, `border`, `muted`, `diff`, `document`, `syntax`, `scrollbar`, and `splitter` defaults from those three colors.
 - Generic `hover` is disabled by default. Opt in with `Theme::hover(...)` when you want row/surface hover feedback.
+- [Focus visibility](focus.md#focus-visibility) determines when a pressed control paints its focus style, including an explicit style. Selection and pane borders follow actual focus.
 - `Theme::focus_decoration(false)` is the complete theme-level focus-decoration kill switch. It suppresses inherited and extended `theme.focus`, per-widget focus palettes, automatic frame focus chrome, and `scrollbar.thumb_focus`. Explicit widget focus styles still render.
 - `Theme::focus(Style::default())` only empties the generic focus role; use it when per-widget focus palettes should remain active.
 - `Input`, `TextArea`, and embedded `SearchPalette` query inputs inherit `theme.caret`; their explicit caret setters override the inherited shape, blink, or color. `ThemePalette` defaults to a steady block caret colored with its accent.
