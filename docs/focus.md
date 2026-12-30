@@ -307,9 +307,14 @@ HStack::new()
   `SearchPalette` search field) has focus, a group moves away only while its text is empty and
   never on `Home`/`End`. Moving focus reveals the target in every surrounding `ScrollView` without
   activating anything. Automatic focus and overlay entry also reveal the item before painting.
-  When the navigation and scrolling axes match, arrows and `Home`/`End` can move beyond the
-  mounted rows of a virtualized or [lazy ScrollView](widgets/layout.md#building-rows-on-demand).
-  For lazy rows, give `current_key` the key returned by the row key function.
+- **Scrolling** — When the axes match, arrows and extra movement keys look for a control on
+  screen or up to one viewport beyond the visible edge in that direction. If none is close,
+  the `ScrollView` scrolls one step and focus stays put. Once focus is offscreen, navigation
+  resumes from the visible rows and Enter cannot press the hidden button. Wrapping starts
+  only at a content boundary and leaves the view in place if the opposite page has no control.
+  `Home` and `End` look only on the first or last page and scroll there even if it has no control.
+  For [lazy rows](widgets/layout.md#building-rows-on-demand), give `current_key` the key
+  returned by the row key function.
 - Add `h` and `l` alongside the arrows with `.previous_keys("h".parse()?).next_keys("l".parse()?)`.
   Mouse and multi-step bindings never match. Printable keys stay with the editor while typing.
 - **Movement events** — `.on_move(Callback<Key>)` runs after each navigation key move,

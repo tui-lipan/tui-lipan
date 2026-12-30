@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
-use crate::app::input::focus_group::{FocusRows, FocusSeek, aligned_group};
+use crate::app::input::focus_group::{FocusSeek, aligned_group};
 use crate::core::element::Key;
 use crate::core::node::{NodeId, NodeKind};
 use crate::layout::reconcile::ReconcileCtx;
@@ -11,7 +11,7 @@ use crate::widgets::internal::ScrollViewNode;
 use crate::widgets::scroll::{
     KineticScrollState, SmoothScrollState, apply_scroll_request, scroll_metrics,
 };
-use crate::widgets::scroll_view::node::OffscreenDocSelection;
+use crate::widgets::scroll_view::node::{FocusRows, OffscreenDocSelection};
 use crate::widgets::scroll_view::utils::calc_scroll_view_window;
 use crate::widgets::{
     ScrollEvent, ScrollMetrics, ScrollRequest, ScrollTarget, ScrollView, ScrollViewLayoutCache,
@@ -57,8 +57,21 @@ pub(crate) fn reconcile_scroll_view(
         .window
         .as_ref()
         .map_or(sv.children.len(), |window| window.count);
+    let (edge, probing) = match &tree.focus_seek {
+        Some(FocusSeek::Edge {
+            scroll,
+            group,
+            end,
+            wrap,
+        }) if *scroll == id => {
+            let horizontal = tree
+                .focus_group(*group)
+                .is_some_and(|g| g.axis == crate::core::focus_group::FocusGroupAxis::Horizontal);
+            (Some((horizontal, *end)), *wrap)
+        }
+        _ => (None, false),
+    };
     let wanted = match &tree.focus_seek {
-        Some(FocusSeek::Row { scroll, index, .. }) if *scroll == id => Some(*index),
         Some(FocusSeek::Key { group: owner, key }) if group == Some(*owner) => {
             if let Some(window) = &sv.window {
                 window.source.find(key, base)
@@ -674,6 +687,9 @@ pub(crate) fn reconcile_scroll_view(
     }
 
     let reveal_row = |layout: &crate::layout::stack::ScrollContentLayout, max_offset| {
+        if let Some((false, end)) = edge {
+            return Some(if end { max_offset } else { 0 });
+        }
         let rect = *layout.rects.get(focus_row?)?;
         Some(cache::reveal_offset(
             rect,
@@ -889,7 +905,9 @@ pub(crate) fn reconcile_scroll_view(
     };
     let reveal_changed = sv.horizontal_reveal_range != old_horizontal_reveal_range
         || (old_viewport_w > 0 && old_viewport_w != viewport_w);
-    let effective_h_offset = if reveal_changed {
+    let effective_h_offset = if let Some((true, end)) = edge {
+        if end { h_max_offset } else { 0 }
+    } else if reveal_changed {
         sv.horizontal_reveal_range
             .map(|(start, end)| {
                 horizontal_offset_revealing_range(
@@ -912,7 +930,11 @@ pub(crate) fn reconcile_scroll_view(
     // their first control. Keep the same cutoff as exact row measurement.
     let virtualize =
         sv.virtualize && !(group.is_some() && sv.window.is_none() && count <= VIRTUAL_THRESHOLD);
-    let overscan_rows = u16::from(pixel_scroll_overscan);
+    let overscan_rows = if group.is_some() && sv.axis.vertical_enabled() {
+        viewport_height
+    } else {
+        u16::from(pixel_scroll_overscan)
+    };
     let (mut visible_indices, mut visible_rects) = collect_visible_scroll_children(
         &sv.children,
         &content_layout,
@@ -964,6 +986,22 @@ pub(crate) fn reconcile_scroll_view(
         }
     }
 
+    // Keep focus alive outside paint, hit testing and item collection.
+    let focused_row = group.and_then(|_| {
+        let focused = focus?.focused_node_id()?;
+        let node = tree.node(id);
+        let NodeKind::ScrollView(old) = &node.kind else {
+            return None;
+        };
+        let rows = old.focus_rows.as_ref()?;
+        rows.indices
+            .iter()
+            .copied()
+            .zip(node.children.iter().copied())
+            .chain(rows.parked)
+            .find(|&(_, row)| tree.is_descendant(row, focused))
+    });
+    let focused_position = focused_row.filter(|&(_, row)| tree.node(row).key.is_none());
     let old_children = {
         let node = tree.node_mut(id);
         node.rect = rect;
@@ -1064,6 +1102,11 @@ pub(crate) fn reconcile_scroll_view(
             offscreen_doc_selections: HashMap::new(),
             pixel_scroll_overscan,
         });
+        if let Some((_, row)) = focused_row
+            && !node.children.contains(&row)
+        {
+            node.children.push(row);
+        }
         std::mem::take(&mut node.children)
     };
 
@@ -1083,6 +1126,7 @@ pub(crate) fn reconcile_scroll_view(
             viewport_w,
             viewport_h: viewport_height,
             old_children,
+            focused_position,
             visible_doc_restores: &mut visible_doc_restores,
             focus,
             overlay_state,
@@ -1276,6 +1320,7 @@ pub(crate) fn reconcile_scroll_view(
                     viewport_w,
                     viewport_h: viewport_height,
                     old_children: new_children,
+                    focused_position,
                     visible_doc_restores: &mut visible_doc_restores,
                     focus,
                     overlay_state,
@@ -1304,13 +1349,14 @@ pub(crate) fn reconcile_scroll_view(
                 effective_offset,
                 visible_rows,
                 max_offset,
+                group.is_some(),
             );
         if !ready {
             tree.lazy_scroll_scopes.push(window.scope);
         }
         ready
     });
-    let viewport_event = if !settled {
+    let viewport_event = if !settled || probing {
         if let NodeKind::ScrollView(node) = &mut tree.node_mut(id).kind {
             node.viewport_snapshot = old_viewport_snapshot;
         }
@@ -1381,12 +1427,16 @@ pub(crate) fn reconcile_scroll_view(
         scroll_request_moved_uncontrolled =
             window.request_moved(scroll_request_moved_uncontrolled, settled);
     }
-    let focus_moved = focus_row.is_some() && effective_offset != old_offset && settled;
+    let focus_moved = (focus_row.is_some() || matches!(edge, Some((false, _))))
+        && effective_offset != old_offset
+        && settled
+        && !probing;
     if focus_moved && let Some(cb) = sv.on_scroll_to.as_ref() {
         cb.emit(effective_offset);
     } else if let Some(cb) = sv.on_scroll.as_ref()
         && settled
         && hidden_viewport_offset.is_none()
+        && !probing
         && (focus_moved || controlled_offset_desynced || scroll_request_moved_uncontrolled)
     {
         cb.emit(ScrollEvent {
@@ -1412,6 +1462,37 @@ pub(crate) fn reconcile_scroll_view(
         }
     }
 
+    let parked_focus = focused_row.filter(|&(index, row)| {
+        if new_children.contains(&row)
+            || index >= count
+            || index
+                .checked_sub(base)
+                .is_some_and(|i| visible_indices.contains(&i))
+        {
+            return false;
+        }
+        // A removed row must not survive as a parked focus target.
+        let same_row = match &sv.window {
+            Some(window) => tree
+                .node(row)
+                .key
+                .as_ref()
+                .is_some_and(|key| window.source.matches(index, key)),
+            None => crate::layout::tag::can_reuse(tree.node(row), &sv.children[index]),
+        };
+        if !same_row {
+            return false;
+        }
+        let mut pending = vec![row];
+        while let Some(child) = pending.pop() {
+            let node = tree.node_mut(child);
+            node.epoch = epoch;
+            node.rect = Rect::default();
+            pending.extend_from_slice(&node.children);
+            tree.note_kind_set(child);
+        }
+        true
+    });
     {
         let node = tree.node_mut(id);
         if let NodeKind::ScrollView(sv_node) = &mut node.kind {
@@ -1454,13 +1535,13 @@ pub(crate) fn reconcile_scroll_view(
                 lazy_rows.sort_unstable_by_key(|(i, _)| *i);
                 sv_node.lazy_rows = lazy_rows;
             }
-            if group.is_some() && visible_indices.len() < count {
-                for index in &mut visible_indices {
-                    *index += base;
+            if group.is_some() {
+                for i in &mut visible_indices {
+                    *i += base;
                 }
                 sv_node.focus_rows = Some(Box::new(FocusRows {
                     indices: visible_indices,
-                    count,
+                    parked: parked_focus,
                 }));
             }
             sv_node.offscreen_doc_selections = offscreen_doc_selections;

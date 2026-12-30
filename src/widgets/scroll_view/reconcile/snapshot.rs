@@ -390,6 +390,7 @@ pub(crate) struct ScrollVisibleReconcileCtx<'a> {
     pub viewport_w: u16,
     pub viewport_h: u16,
     pub old_children: Vec<NodeId>,
+    pub focused_position: Option<(usize, NodeId)>,
     pub visible_doc_restores: &'a mut HashMap<Key, OffscreenDocSelection>,
     pub focus: Option<&'a FocusContext>,
     pub overlay_state: &'a mut OverlayState,
@@ -408,12 +409,25 @@ pub(crate) fn reconcile_visible_scroll_children(
         viewport_w,
         viewport_h,
         old_children,
+        focused_position,
         visible_doc_restores,
         focus,
         overlay_state,
     } = ctx;
     let visible_children: Vec<_> = visible_indices.iter().map(|&i| &children[i]).collect();
-    let plan = stack_reuse_plan(tree, &old_children, &visible_children);
+    let mut plan = stack_reuse_plan(tree, &old_children, &visible_children);
+    // Unkeyed eager rows normally reuse by window slot. The focused row
+    // must follow its content index as the window slides underneath it.
+    if let Some((index, row)) = focused_position {
+        for (slot, &i) in plan.iter_mut().zip(visible_indices) {
+            if *slot == Some(row) {
+                *slot = None;
+            }
+            if i == index && crate::layout::tag::can_reuse(tree.node(row), &children[i]) {
+                *slot = Some(row);
+            }
+        }
+    }
 
     let prev_constraint_avail = overlay_state
         .constraint_avail

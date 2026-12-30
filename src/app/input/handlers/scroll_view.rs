@@ -209,7 +209,12 @@ pub(crate) fn reveal(tree: &mut NodeTree, node_id: NodeId, item: crate::Rect, pa
 }
 
 /// Move the view to `next` as the user's own scroll, ending any scroll in progress.
-fn commit_offset(tree: &mut NodeTree, node_id: NodeId, next: usize, metrics: ScrollMetrics) {
+pub(crate) fn commit_offset(
+    tree: &mut NodeTree,
+    node_id: NodeId,
+    next: usize,
+    metrics: ScrollMetrics,
+) {
     let node = tree.node_mut(node_id);
     let key = node.key.clone();
     let NodeKind::ScrollView(sv) = &mut node.kind else {

@@ -964,6 +964,7 @@ enum VirtualRows {
     Eager,
     Lazy,
     Transcript,
+    Sparse(bool, Rc<std::cell::Cell<usize>>),
 }
 
 impl Component for VirtualRows {
@@ -984,6 +985,33 @@ impl Component for VirtualRows {
                 .key(format!("r{i}"))
         };
         let mut view = ScrollView::new().height(Length::Px(3)).scrollbar(false);
+        if let Self::Sparse(lazy, built) = self {
+            let built = built.clone();
+            let click = ctx.link().callback(|_| Key::from("click"));
+            let sparse = move |i: usize| {
+                built.set(built.get() + 1);
+                if matches!(i, 0 | 10) {
+                    Button::new(format!("R{i}"))
+                        .on_click(click.clone())
+                        .key(format!("r{i}"))
+                } else {
+                    Text::new(format!("line {i}")).key(format!("r{i}"))
+                }
+            };
+            view = if *lazy {
+                view.lazy_children(300, |i| format!("r{i}").into(), sparse)
+            } else {
+                view.children(
+                    (0..300).map(|i| VStack::new().height(Length::Px(1)).child(sparse(i)).into()),
+                )
+            };
+            return VStack::new().child(view).focus_group(
+                FocusGroup::vertical()
+                    .wrap(true)
+                    .next_keys("j".parse().unwrap())
+                    .on_move(ctx.link().callback(|key| key)),
+            );
+        }
         if matches!(self, Self::Transcript) {
             for i in 0..20 {
                 view = view.child(Text::new(format!("Line {i}")).key(format!("line{i}")));
@@ -1005,6 +1033,7 @@ impl Component for VirtualRows {
             }
         }
         let group = FocusGroup::vertical()
+            .wrap(true)
             .current_key(Key::from("r50"))
             .next_keys("j".parse().unwrap())
             .on_move(ctx.link().callback(|key| key));
@@ -1046,17 +1075,82 @@ fn group_seeks_rows_before_paint_and_before_the_next_repeat() {
             .unwrap();
             assert_eq!(focused_key_str(&b), Some(format!("r{i}")), "lazy={lazy}");
         }
-        for (code, i) in [(KeyCode::End, 299), (KeyCode::Up, 298), (KeyCode::Home, 0)] {
+        for (code, i) in [
+            (KeyCode::End, 299),
+            (KeyCode::Up, 298),
+            (KeyCode::Home, 0),
+            (KeyCode::Up, 299),
+            (KeyCode::Down, 0),
+        ] {
             b.send_key(key(code)).unwrap();
             assert_eq!(focused_key_str(&b), Some(format!("r{i}")), "lazy={lazy}");
             assert!(b.capture_frame().plain_text().contains(&format!("R{i}")));
         }
         let expected = (51..65)
             .filter(|i| *i != 54)
-            .chain([299, 298, 0])
+            .chain([299, 298, 0, 299, 0])
             .map(|i| Key::from(format!("r{i}")))
             .collect::<Vec<_>>();
         assert_eq!(b.state(), &expected);
+    }
+}
+
+#[test]
+fn sparse_group_scrolls_one_step_until_a_control_is_close() {
+    for lazy in [true, false] {
+        let built = Rc::new(std::cell::Cell::new(0));
+        let mut b = TestBackend::new_with_app_and_viewport(
+            App::new().focus_policy(FocusPolicy::Auto),
+            VirtualRows::Sparse(lazy, built.clone()),
+            (),
+            Rect {
+                x: 0,
+                y: 0,
+                w: 18,
+                h: 3,
+            },
+        );
+        built.set(0);
+        for top in 1..=5 {
+            b.send_key_repeat(key(if lazy {
+                KeyCode::Char('j')
+            } else {
+                KeyCode::Down
+            }))
+            .unwrap();
+            if lazy {
+                assert!(built.get() <= 27, "built {} rows", built.get());
+            }
+            built.set(0);
+            assert_eq!(focused_key_str(&b).as_deref(), Some("r0"));
+            assert!(
+                b.capture_frame()
+                    .plain_text()
+                    .starts_with(&format!("line {top}"))
+            );
+            b.send_key(key(KeyCode::Enter)).unwrap();
+            assert!(b.state().is_empty());
+        }
+        b.send_key(key(KeyCode::Down)).unwrap();
+        assert_eq!(focused_key_str(&b).as_deref(), Some("r10"));
+        assert!(b.capture_frame().plain_text().contains("R10"));
+        built.set(0);
+        b.send_key(key(KeyCode::Down)).unwrap();
+        if lazy {
+            assert!(built.get() <= 27, "built {} rows", built.get());
+        }
+        assert!(b.capture_frame().plain_text().contains("line 11"));
+        b.send_key(key(KeyCode::End)).unwrap();
+        assert!(b.capture_frame().plain_text().contains("line 299"));
+        assert_eq!(focused_key_str(&b).as_deref(), Some("r10"));
+        b.send_key(key(KeyCode::Enter)).unwrap();
+        b.send_key(key(KeyCode::Up)).unwrap();
+        assert!(b.capture_frame().plain_text().contains("line 296"));
+        assert_eq!(b.state(), &[Key::from("r10")]);
+        b.send_key(key(KeyCode::Home)).unwrap();
+        assert_eq!(focused_key_str(&b).as_deref(), Some("r0"));
+        b.send_key(key(KeyCode::Up)).unwrap();
+        assert!(b.capture_frame().plain_text().contains("R0"));
     }
 }
 

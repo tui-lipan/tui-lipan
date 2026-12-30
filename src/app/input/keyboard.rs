@@ -601,6 +601,10 @@ pub(crate) fn dispatch_key(
         return false;
     }
 
+    if crate::app::input::focus_group::offscreen(tree, id) {
+        return false;
+    }
+
     // Classify the node before taking a &mut borrow so the immutable
     // reference is dropped before we call into the handler.
     let tag = handlers::classify_interactive(&tree.node(id).kind);

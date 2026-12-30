@@ -3,7 +3,7 @@ use crate::core::component::Component;
 use crate::core::nested::ComponentEvent;
 
 use crate::app::input::focus_group::{self, FocusSeek};
-use crate::core::node::{NodeId, NodeKind};
+use crate::core::node::NodeId;
 
 use super::AppRunner;
 
@@ -33,51 +33,47 @@ impl<C: Component> AppRunner<C> {
             return false;
         }
         let mut changed = false;
-        if let Some(FocusSeek::Row {
-            group,
-            scroll,
-            mut index,
-            backwards,
-        }) = self.core.tree.focus_seek.take()
+        let seek = self.core.tree.focus_seek.take();
+        if matches!(seek, Some(FocusSeek::Step)) {
+            self.layout_group_focus(None);
+            return true;
+        }
+        if let Some(
+            edge @ FocusSeek::Edge {
+                group,
+                scroll,
+                end,
+                wrap,
+            },
+        ) = seek
         {
-            loop {
-                self.layout_group_focus(Some(FocusSeek::Row {
+            self.layout_group_focus(Some(edge));
+            let tree = &self.core.tree;
+            if !tree.is_valid(scroll) || !tree.is_valid(group) {
+                return true;
+            }
+            let landed = focus_group::landed_item(tree, group, scroll, end);
+            if wrap && landed.is_none_or(|(leaf, _)| before == Some(leaf)) {
+                // Both probes are private: a failed wrap must not publish
+                // a scroll or leave the viewport at the opposite end.
+                self.layout_group_focus(Some(FocusSeek::Edge {
                     group,
                     scroll,
-                    index,
-                    backwards,
+                    end: !end,
+                    wrap: true,
                 }));
-                let tree = &self.core.tree;
-                if !tree.is_valid(scroll) || !tree.is_valid(group) {
-                    return true;
-                }
-                if let Some((leaf, item)) =
-                    focus_group::landed_item(tree, group, scroll, index, backwards)
-                {
-                    target = leaf;
-                    self.set_focus(leaf);
-                    if before != Some(leaf) {
-                        focus_group::report_move(&self.core.tree, group, item);
-                    }
-                    break;
-                }
-                let NodeKind::ScrollView(sv) = &tree.node(scroll).kind else {
-                    return true;
-                };
-                let Some(rows) = &sv.focus_rows else { break };
-                let next = if backwards {
-                    rows.indices
-                        .first()
-                        .and_then(|i| i.checked_sub(1))
-                        .filter(|&i| i < index)
-                } else {
-                    rows.indices
-                        .last()
-                        .map(|i| i + 1)
-                        .filter(|&i| i > index && i < rows.count)
-                };
-                let Some(next) = next else { break };
-                index = next;
+                return true;
+            }
+            if wrap {
+                focus_group::publish_wrap(&mut self.core.tree, group, scroll);
+            }
+            let Some((leaf, item)) = landed else {
+                return true;
+            };
+            target = leaf;
+            self.set_focus(leaf);
+            if before != Some(leaf) {
+                focus_group::report_move(&self.core.tree, group, item);
             }
             changed = true;
         } else if before != Some(target)

@@ -11,9 +11,7 @@ use crate::core::element::Key;
 use crate::core::event::{KeyCode, KeyEvent};
 use crate::core::focus_group::{FocusGroup, FocusGroupAxis};
 use crate::core::node::{NodeId, NodeKind, NodeTree};
-use crate::widgets::{
-    FocusScope, ScrollEvent, ScrollMetrics, calc_scroll_view_window, normalize_input_offset,
-};
+use crate::widgets::{FocusScope, ScrollMetrics, calc_scroll_view_window, normalize_input_offset};
 
 #[derive(Clone, Debug)]
 struct RememberedItem {
@@ -134,11 +132,7 @@ pub(crate) fn record_focus_memory(tree: &mut NodeTree, focused: Option<NodeId>) 
 pub(crate) enum GroupItem {
     Widget(NodeId),
     Group(NodeId),
-    Gap {
-        scroll: NodeId,
-        first: usize,
-        last: usize,
-    },
+    Gap { scroll: NodeId, end: bool },
 }
 
 impl GroupItem {
@@ -153,23 +147,17 @@ impl GroupItem {
 /// A transient request seen only during the layout that brings a group item into view.
 #[derive(Clone, Debug)]
 pub(crate) enum FocusSeek {
-    Row {
+    Step,
+    Edge {
         group: NodeId,
         scroll: NodeId,
-        index: usize,
-        backwards: bool,
+        end: bool,
+        wrap: bool,
     },
     Key {
         group: NodeId,
         key: Key,
     },
-}
-
-/// Logical row numbers for the mounted children of a virtualized scroll view.
-#[derive(Clone)]
-pub(crate) struct FocusRows {
-    pub indices: Vec<usize>,
-    pub count: usize,
 }
 
 pub(crate) fn aligned_group(
@@ -215,7 +203,7 @@ pub(crate) fn collect_group_items(
     if !tree.is_valid(group_id) {
         return out;
     }
-    collect_children(tree, group_id, focused, &mut out, false);
+    collect_children(tree, group_id, focused, &mut out, None);
     out
 }
 
@@ -224,7 +212,7 @@ fn collect_children(
     parent_id: NodeId,
     focused: Option<NodeId>,
     out: &mut Vec<GroupItem>,
-    navigation: bool,
+    navigation: Option<Navigation>,
 ) {
     let node = tree.node(parent_id);
     let skip_hidden_local = tree.hidden_local_popover_content(parent_id, focused);
@@ -256,32 +244,102 @@ fn collect_children(
         }
         collect_children(tree, cid, focused, out, navigation);
     }
-    // A scroll view contributes gaps in tree order only when it contains
-    // navigable items. A plain transcript retains its own scroll keys.
-    if navigation
-        && start < out.len()
-        && let NodeKind::ScrollView(sv) = &node.kind
-        && let Some(rows) = &sv.focus_rows
-        && let (Some(&first), Some(&last)) = (rows.indices.first(), rows.indices.last())
-    {
-        if first > 0 {
-            out.insert(
-                start,
-                GroupItem::Gap {
-                    scroll: parent_id,
-                    first: 0,
-                    last: first - 1,
-                },
-            );
-        }
-        if last + 1 < rows.count {
-            out.push(GroupItem::Gap {
-                scroll: parent_id,
-                first: last + 1,
-                last: rows.count - 1,
-            });
+    // A gap represents remaining scroll travel, even when the last mounted
+    // item is a long way from the end. Never walk past it to wrap early.
+    let (Some(direction), NodeKind::ScrollView(sv)) = (navigation, &node.kind) else {
+        return;
+    };
+    let Some(owner) = aligned_group(tree, parent_id, sv.axis) else {
+        return;
+    };
+    let inside = focused.filter(|&id| id != parent_id && tree.is_descendant(parent_id, id));
+    if start == out.len() && inside.is_none() {
+        return;
+    }
+    let horizontal = tree
+        .focus_group(owner)
+        .is_some_and(|g| g.axis == FocusGroupAxis::Horizontal);
+    let (offset, max) = if horizontal {
+        (sv.h_offset, sv.h_max_offset)
+    } else {
+        (sv.offset, sv.max_offset)
+    };
+    if max == 0 {
+        return;
+    }
+    let viewport = sv.content_viewport_rect(node.rect);
+    let backwards = matches!(direction, Navigation::Previous | Navigation::Last);
+    let detached = inside.filter(|&id| viewport.intersection(&tree.node(id).rect).is_empty());
+    let mut range = viewport;
+    if matches!(direction, Navigation::Next | Navigation::Previous) {
+        if horizontal {
+            if backwards {
+                range.x = range.x.saturating_sub_unsigned(range.w);
+            }
+            range.w = range.w.saturating_mul(2);
+        } else {
+            if backwards {
+                range.y = range.y.saturating_sub_unsigned(range.h);
+            }
+            range.h = range.h.saturating_mul(2);
         }
     }
+    out.extract_if(start.., |item| {
+        !matches!(item, GroupItem::Gap { .. })
+            && (Some(item.node_id()) == detached
+                || range
+                    .intersection(&tree.node(item.node_id()).rect)
+                    .is_empty())
+    })
+    .for_each(drop);
+    if let Some(id) = detached {
+        // Resume at the near edge of the screen, even after a large scroll.
+        if matches!(direction, Navigation::Previous | Navigation::First) {
+            out.push(GroupItem::Widget(id));
+        } else {
+            out.insert(start, GroupItem::Widget(id));
+        }
+    }
+    // Entering from a sibling starts at the visible edge. Only the view
+    // containing focus can wrap or take an ordinary scroll step.
+    let within = inside.is_some() || matches!(direction, Navigation::First | Navigation::Last);
+    if within && offset > 0 {
+        out.insert(
+            start,
+            GroupItem::Gap {
+                scroll: parent_id,
+                end: false,
+            },
+        );
+    }
+    if within && offset < max {
+        out.push(GroupItem::Gap {
+            scroll: parent_id,
+            end: true,
+        });
+    }
+}
+
+pub(crate) fn offscreen(tree: &NodeTree, focused: NodeId) -> bool {
+    if !tree.has_focus_groups() {
+        return false;
+    }
+    let rect = tree.node(focused).rect;
+    let mut cur = tree.node(focused).parent;
+    while let Some(id) = cur {
+        let node = tree.node(id);
+        if let NodeKind::ScrollView(sv) = &node.kind
+            && aligned_group(tree, id, sv.axis).is_some()
+            && sv
+                .content_viewport_rect(node.rect)
+                .intersection(&rect)
+                .is_empty()
+        {
+            return true;
+        }
+        cur = node.parent;
+    }
+    false
 }
 
 fn group_has_any_item(tree: &NodeTree, group_id: NodeId, focused: Option<NodeId>) -> bool {
@@ -365,6 +423,7 @@ pub(crate) fn has_ancestor_group(tree: &NodeTree, node_id: NodeId) -> bool {
     false
 }
 
+#[derive(Clone, Copy)]
 enum Navigation {
     First,
     Last,
@@ -596,42 +655,28 @@ pub(crate) fn entry_seek(
     None
 }
 
-/// Resolve the requested row in the new tree, skipping disabled and decorative rows.
+/// Home, End and wrapping inspect only the destination viewport.
 pub(crate) fn landed_item(
     tree: &NodeTree,
     group: NodeId,
     scroll: NodeId,
-    index: usize,
-    backwards: bool,
+    end: bool,
 ) -> Option<(NodeId, NodeId)> {
     let node = tree.node(scroll);
     let NodeKind::ScrollView(sv) = &node.kind else {
         return None;
     };
-    let items = collect_group_items(tree, group, None);
-    let mut ordered = items.into_iter();
-    while let Some(item) = if backwards {
-        ordered.next_back()
-    } else {
-        ordered.next()
-    } {
-        let id = item.node_id();
-        let Some(slot) = node
-            .children
-            .iter()
-            .position(|&child| tree.is_descendant(child, id))
-        else {
-            continue;
-        };
-        let row = sv
-            .focus_rows
-            .as_ref()
-            .map_or(slot, |rows| rows.indices[slot]);
-        if (backwards && row <= index) || (!backwards && row >= index) {
-            return Some((resolve_item(tree, item, None)?, id));
-        }
-    }
-    None
+    let viewport = sv.content_viewport_rect(node.rect);
+    let mut items = collect_group_items(tree, group, None)
+        .into_iter()
+        .filter(|item| {
+            let id = item.node_id();
+            id != scroll
+                && tree.is_descendant(scroll, id)
+                && !viewport.intersection(&tree.node(id).rect).is_empty()
+        });
+    let item = if end { items.next_back() } else { items.next() }?;
+    Some((resolve_item(tree, item, None)?, item.node_id()))
 }
 
 /// Whether `focused_id` is a text editor (`Input` or `TextArea`, including `SearchPalette`'s
@@ -719,7 +764,13 @@ pub(crate) fn handle_group_key(
             return GroupKeyOutcome::Declined;
         }
         let mut items = Vec::new();
-        collect_children(tree, group_id, Some(focused_id), &mut items, true);
+        collect_children(
+            tree,
+            group_id,
+            Some(focused_id),
+            &mut items,
+            Some(direction),
+        );
         let Some(current) = find_focused_item_index(tree, &items, focused_id) else {
             return GroupKeyOutcome::Declined;
         };
@@ -736,19 +787,30 @@ pub(crate) fn handle_group_key(
         if next == current {
             return GroupKeyOutcome::Declined;
         }
-        if let GroupItem::Gap {
-            scroll,
-            first,
-            last,
-        } = items[next]
-        {
-            let backwards = matches!(direction, Previous | Last);
-            tree.focus_seek = Some(FocusSeek::Row {
-                group: group_id,
-                scroll,
-                index: if backwards { last } else { first },
-                backwards,
-            });
+        if let GroupItem::Gap { scroll, end } = items[next] {
+            tree.focus_seek = if boundary || end != matches!(direction, Next) {
+                Some(FocusSeek::Edge {
+                    group: group_id,
+                    scroll,
+                    end,
+                    wrap: !boundary,
+                })
+            } else {
+                let code = match (group.axis, end) {
+                    (FocusGroupAxis::Vertical, true) => KeyCode::Down,
+                    (FocusGroupAxis::Vertical, false) => KeyCode::Up,
+                    (FocusGroupAxis::Horizontal, true) => KeyCode::Right,
+                    (FocusGroupAxis::Horizontal, false) => KeyCode::Left,
+                };
+                if !super::handlers::scroll_view::scroll_by_key(
+                    tree,
+                    scroll,
+                    &KeyEvent::new(code, crate::KeyMods::NONE),
+                ) {
+                    return GroupKeyOutcome::Declined;
+                }
+                Some(FocusSeek::Step)
+            };
             return GroupKeyOutcome::Pending;
         }
         if let Some(target) = resolve_item(tree, items[next], Some(focused_id))
@@ -1005,7 +1067,7 @@ fn reveal_rect_in_scroll_view(
     if let Some((changed, next, layout_offset, metrics)) = v_plan {
         dy = layout_offset as i64 - next as i64;
         if changed {
-            commit_scroll_view_vertical_offset(tree, sv_id, next, metrics);
+            super::handlers::scroll_view::commit_offset(tree, sv_id, next, metrics);
             scrolled = true;
         }
     }
@@ -1075,36 +1137,18 @@ fn compute_vertical_reveal_offset(
     next.min(max_offset)
 }
 
-fn commit_scroll_view_vertical_offset(
-    tree: &mut NodeTree,
-    node_id: NodeId,
-    next: usize,
-    metrics: ScrollMetrics,
-) {
-    let node = tree.node_mut(node_id);
-    let key = node.key.clone();
-    let NodeKind::ScrollView(sv) = &mut node.kind else {
-        return;
-    };
-    sv.smooth_scroll.cancel_at(next);
-    sv.cancelled_scroll_target = sv.scroll_target.clone();
-    sv.cancelled_reveal_target = sv.reveal_target;
-    sv.offset = next;
-    sv.scroll_override = Some(next);
-    sv.scroll_handler_dirty = true;
-    let (on_scroll, on_scroll_to) = (sv.on_scroll.clone(), sv.on_scroll_to.clone());
-    if let Some(key) = key {
-        tree.scroll_input_offset_by_key.insert(key, next);
-    }
-
-    if let Some(cb) = on_scroll_to {
-        cb.emit(next);
-    } else if let Some(cb) = on_scroll {
-        cb.emit(ScrollEvent {
-            offset: next,
-            metrics,
-            source_line: None,
-        });
+pub(crate) fn publish_wrap(tree: &mut NodeTree, group: NodeId, scroll: NodeId) {
+    if tree
+        .focus_group(group)
+        .is_some_and(|g| g.axis == FocusGroupAxis::Vertical)
+        && let NodeKind::ScrollView(sv) = &tree.node(scroll).kind
+    {
+        let metrics = ScrollMetrics {
+            len: sv.content_height,
+            visible: usize::from(sv.content_viewport_rect(tree.node(scroll).rect).h),
+            max_offset: sv.max_offset,
+        };
+        super::handlers::scroll_view::commit_offset(tree, scroll, sv.offset, metrics);
     }
 }
 
