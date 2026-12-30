@@ -9,10 +9,9 @@ use crate::render::common::resolve_interactive_style_raw;
 use crate::style::{StyleSlot, ThemeRole};
 use crate::utils::text::truncate_end_with_ellipsis;
 use crate::widgets::choice::{Choice, IdControl, IdIndex};
-use crate::widgets::item_ids::identity_hash;
 use crate::{
-    Callback, CustomCanvas, CustomWidget, Element, FocusGroup, HStack, IntoElement, ItemId, Key,
-    KeyCode, KeyHandler, Length, Style,
+    Callback, Component, Context, CustomCanvas, CustomWidget, Element, HStack, IntoElement, ItemId,
+    Key, KeyCode, KeyEventKind, KeyHandler, Length, SemanticChecked, Style, Update,
 };
 
 /// When keyboard navigation commits a segment.
@@ -42,7 +41,7 @@ pub struct SegmentedEvent {
 /// Left and Right wrap across enabled segments. Home and End jump to the
 /// first and last. Feed [`on_select`](Self::on_select) back into
 /// [`selected`](Self::selected) or [`selected_id`](Self::selected_id).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct SegmentedControl {
     options: Vec<Choice>,
     identity: IdControl,
@@ -124,7 +123,7 @@ impl SegmentedControl {
         self
     }
 
-    /// Key for programmatic entry. Give controls with the same options distinct keys.
+    /// Stable key on the active segment. Defaults to a key unique to this mount.
     pub fn focus_key(mut self, key: impl Into<Arc<str>>) -> Self {
         self.focus_key = Some(key.into());
         self
@@ -267,27 +266,6 @@ impl SegmentedControl {
         self.disabled_style = slot;
         self
     }
-
-    fn key_namespace(&self) -> u64 {
-        // Focus restoration uses tree-wide keys. Keep the namespace stable on reorder.
-        self.focus_key.as_ref().map_or_else(
-            || {
-                let mut keys: Vec<_> = self
-                    .options
-                    .iter()
-                    .map(|option| {
-                        option
-                            .id
-                            .as_ref()
-                            .map_or_else(|| identity_hash(&option.label), identity_hash)
-                    })
-                    .collect();
-                keys.sort_unstable();
-                identity_hash(keys)
-            },
-            identity_hash,
-        )
-    }
 }
 
 // Resolve at paint time so both the scoped theme and the allocated width are known.
@@ -362,6 +340,18 @@ fn segment_overlay(slot: StyleSlot, default: Style) -> Style {
     }
 }
 
+#[derive(Clone, PartialEq, Hash)]
+enum SegmentId {
+    Id(ItemId),
+    Index(usize),
+}
+
+#[derive(Clone, PartialEq)]
+struct Props {
+    control: SegmentedControl,
+    identities: Vec<SegmentId>,
+}
+
 impl From<SegmentedControl> for Element {
     fn from(mut control: SegmentedControl) -> Self {
         let ids = IdIndex::choices(
@@ -369,24 +359,138 @@ impl From<SegmentedControl> for Element {
             &mut control.options,
             control.identity.by_id.is_some(),
         );
-        let selected = control.identity.resolve(&ids, control.selected);
-        let mut row = HStack::new().height(Length::Px(1)).width(control.width);
-        let mut group = FocusGroup::horizontal().wrap(true).remember(false);
-        let namespace = control.key_namespace();
-        let mut destinations = Vec::with_capacity(control.options.len());
+        control.selected = control.identity.resolve(&ids, control.selected);
+        let identities = control
+            .options
+            .iter()
+            .enumerate()
+            .map(|(index, option)| match &option.id {
+                Some(id) if ids.get(id) == Some(index) => SegmentId::Id(id.clone()),
+                _ => SegmentId::Index(index),
+            })
+            .collect();
+        crate::child(
+            || Segments,
+            Props {
+                control,
+                identities,
+            },
+        )
+        .semantic_role(SemanticRole::RadioGroup)
+    }
+}
 
-        for (index, option) in control.options.into_iter().enumerate() {
-            let checked = selected == Some(index);
-            let disabled = control.disabled || option.disabled;
-            let id = option.id.as_ref().filter(|id| ids.get(id) == Some(index));
-            let identity = identity_hash((id, id.is_none().then_some(index)));
-            let key = Key::from(format!(
-                "__tui_lipan_segment:{namespace:016x}:{identity:016x}"
-            ));
-            if checked && !disabled {
-                group = group.current_key(key.clone());
+impl Props {
+    fn selected(&self) -> Option<&SegmentId> {
+        self.identities.get(self.control.selected?)
+    }
+
+    fn preview_index(&self, preview: Option<&SegmentId>) -> Option<usize> {
+        let id = preview?;
+        self.identities
+            .iter()
+            .position(|item| item == id)
+            .filter(|&i| !self.control.options[i].disabled)
+    }
+
+    fn active(&self, preview: Option<&SegmentId>) -> Option<usize> {
+        let control = &self.control;
+        if control.disabled {
+            return None;
+        }
+        self.preview_index(preview)
+            .or_else(|| super::choice::active_index(&control.options, control.selected))
+    }
+
+    fn event(&self, index: usize) -> SegmentedEvent {
+        let option = &self.control.options[index];
+        SegmentedEvent {
+            index,
+            id: option.id.clone(),
+            label: option.label.clone(),
+        }
+    }
+}
+
+struct Segments;
+
+enum Msg {
+    Key(KeyCode),
+    Blur,
+}
+
+impl Component for Segments {
+    type Properties = Props;
+    type Message = Msg;
+    type State = Option<SegmentId>;
+
+    fn create_state(&self, _: &Props) -> Self::State {
+        None
+    }
+
+    fn on_props_changed(&mut self, old: &Props, ctx: &mut Context<Self>) -> Update {
+        if ctx.props.control.disabled
+            || ctx.props.control.activation != SegmentedActivation::Manual
+            || old.selected() != ctx.props.selected()
+            || ctx.props.preview_index(ctx.state.as_ref()).is_none()
+        {
+            ctx.state = None;
+        }
+        Update::none()
+    }
+
+    fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
+        let Msg::Key(code) = msg else {
+            return if ctx.state.take().is_some() {
+                Update::render()
+            } else {
+                Update::none()
+            };
+        };
+        let Some(current) = ctx.props.active(ctx.state.as_ref()) else {
+            return Update::none();
+        };
+        let control = &ctx.props.control;
+        let index = if matches!(code, KeyCode::Enter | KeyCode::Char(' ')) {
+            current
+        } else {
+            let Some(next) = super::choice::navigate(&control.options, current, code)
+                .filter(|&next| next != current)
+            else {
+                return Update::none();
+            };
+            if let Some(cb) = &control.on_highlight {
+                cb.emit(ctx.props.event(next));
             }
+            if control.activation == SegmentedActivation::Manual {
+                ctx.state = Some(ctx.props.identities[next].clone());
+                return Update::render();
+            }
+            next
+        };
+        if let Some(cb) = &control.on_select {
+            cb.emit(ctx.props.event(index));
+        }
+        Update::none()
+    }
 
+    fn view(&self, ctx: &Context<Self>) -> Element {
+        let control = &ctx.props.control;
+        let active = ctx.props.active(ctx.state.as_ref());
+        let mut row = HStack::new().height(Length::Px(1)).width(control.width);
+        // Keep equal columns stable as the check moves, including in auto-sized dialogs.
+        let natural = control
+            .options
+            .iter()
+            .map(|o| o.label.width())
+            .max()
+            .unwrap_or(0)
+            .saturating_add(4)
+            .min(u16::MAX as usize) as u16;
+        for (index, option) in control.options.iter().enumerate() {
+            let checked = control.selected == Some(index);
+            let disabled = control.disabled || option.disabled;
+            let is_active = active == Some(index);
             let face = Segment {
                 label: option.label.clone(),
                 checked,
@@ -403,65 +507,60 @@ impl From<SegmentedControl> for Element {
             let mut segment = CustomWidget::new(move |canvas| face.draw(canvas))
                 .width(Length::Flex(1))
                 .height(Length::Px(1))
-                .focusable(true)
+                .measure(move |_, _| (natural, 1))
+                .focusable(is_active)
                 .disabled(disabled)
                 .semantic_role(SemanticRole::Radio)
                 .semantic_name(option.label.clone())
-                .semantic_selected(checked);
-            if let Some(detail) = option.description {
-                segment = segment.semantic_description(detail);
+                .semantic_selected(checked)
+                .semantic_checked(if checked {
+                    SemanticChecked::True
+                } else {
+                    SemanticChecked::False
+                });
+            if let Some(detail) = &option.description {
+                segment = segment.semantic_description(detail.clone());
             }
-            if !disabled {
-                let event = SegmentedEvent {
-                    index,
-                    id: option.id.clone(),
-                    label: option.label.clone(),
-                };
-                if let Some(select) = control.on_select.clone() {
-                    let choice = event.clone();
-                    let activate = move || select.emit(choice.clone());
-                    let click = activate.clone();
-                    segment =
-                        segment
-                            .on_click(Callback::new(move |_| click()))
-                            .on_key(KeyHandler::new(move |key| {
-                                if key.is(KeyCode::Enter) || key.is(KeyCode::Char(' ')) {
-                                    activate();
+            if !disabled && let Some(select) = control.on_select.clone() {
+                let event = ctx.props.event(index);
+                segment = segment.on_click(Callback::new(move |_| select.emit(event.clone())));
+            }
+            let element = if is_active {
+                let link = ctx.link().clone();
+                let key =
+                    control.focus_key.clone().map(Key::from).unwrap_or_else(|| {
+                        Key::from(format!("__tui_lipan_segment:{}", link.scope.0))
+                    });
+                let can_select = control.on_select.is_some();
+                segment
+                    .on_blur(link.callback(|_| Msg::Blur))
+                    .on_key(KeyHandler::new(move |key| {
+                        if !key.mods.is_empty() {
+                            return false;
+                        }
+                        match key.code {
+                            KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End => {}
+                            KeyCode::Enter | KeyCode::Char(' ') if can_select => {
+                                if key.kind != KeyEventKind::Press {
                                     return true;
                                 }
-                                false
-                            }));
-                }
-                destinations.push((key.clone(), event));
-            }
-            row = row.child(
-                segment
+                            }
+                            _ => return false,
+                        }
+                        link.send(Msg::Key(key.code));
+                        true
+                    }))
                     .key(key)
+            } else {
+                segment.into()
+            };
+            // The one focus key moves between siblings. Semantic identity stays with the choice.
+            row = row.child(
+                element
                     .min_width(Length::Px(1))
-                    .semantic_item(identity),
+                    .semantic_item(&ctx.props.identities[index]),
             );
         }
-        let select = control
-            .on_select
-            .filter(|_| control.activation == SegmentedActivation::Automatic);
-        if select.is_some() || control.on_highlight.is_some() {
-            group = group.on_move(Callback::new(move |key| {
-                if let Some((_, event)) = destinations.iter().find(|(k, _)| *k == key) {
-                    if let Some(cb) = &control.on_highlight {
-                        cb.emit(event.clone());
-                    }
-                    if let Some(cb) = &select {
-                        cb.emit(event.clone());
-                    }
-                }
-            }));
-        }
-        let row = row
-            .focus_group(group)
-            .semantic_role(SemanticRole::RadioGroup);
-        match control.focus_key {
-            Some(key) => row.key(key),
-            None => row,
-        }
+        row.into()
     }
 }

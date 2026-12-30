@@ -143,9 +143,9 @@ omits controls that no longer fit.
 Focus restore matches by key with a tree-wide first hit. Two focusable nodes that
 share a key therefore teleport focus silently. Debug builds assert unique
 focusable keys after reconcile; colliding non-focusable keys (reconcile siblings)
-are allowed. Prefer distinct derived defaults (`Radio` hashes labels;
-`SegmentedControl` hashes IDs or labels, and `DatePicker` uses `title`) or an explicit `.focus_key(...)` when duplicates are
-possible.
+are allowed. `SegmentedControl` uses one key per mounted instance, independent
+of its options. `Radio` hashes labels and `DatePicker` uses `title`. Set an
+explicit `.focus_key(...)` when these defaults could collide.
 
 ## Programmatic Focus
 

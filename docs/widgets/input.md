@@ -1365,8 +1365,7 @@ option under [ID control](index.md#selection-highlight-contract).
 Choose one value on a single row. The committed value uses the theme’s selection
 fill and a check mark. Focus adds an underline and uses the focus role for
 previews. When focus returns to the current value, its selection colors stay
-visible. Use manual activation to preview a
-choice before applying it, as in [Permissions](../../examples/segmented_control.rs).
+visible. Use manual activation to preview a choice before applying it, as in [Permissions](../../examples/segmented_control.rs).
 
 ```rust
 let permissions = SegmentedControl::new(["Ask", "Edits", "Full access"])
@@ -1376,7 +1375,14 @@ let permissions = SegmentedControl::new(["Ask", "Edits", "Full access"])
 
 Tab enters on the current value or the first enabled segment. Left and Right
 wrap, Home and End jump to the ends, and disabled choices are skipped.
-The row is one Tab stop and one item in a parent focus group.
+The row is one Tab stop and one item in a parent focus group. Holding Enter
+or Space commits only on the initial press.
+
+In automatic mode, focus follows the value supplied by the app. If the app
+declines a change, the next arrow starts from the committed value. In manual
+mode, a preview follows a unique choice ID across reordering. Plain labels
+use their index. Leaving the control, changing the committed value or removing
+or disabling the previewed choice resets the preview.
 
 | Prop | Type | Description |
 |------|------|-------------|
@@ -1389,7 +1395,7 @@ The row is one Tab stop and one item in a parent focus group.
 | `on_select` | `Callback<SegmentedEvent>` | Feed the committed index or ID back into the control |
 | `width` | `Length` | Whole row, defaults to `Flex(1)` |
 | `disabled` | `bool` | Disable the entire row |
-| `focus_key` | `impl Into<Arc<str>>` | Group entry key. Supply distinct keys for controls with identical IDs or labels |
+| `focus_key` | `impl Into<Arc<str>>` | Key on the active segment, unique per mounted control by default |
 | `style` | `Style` | Shared surface, defaults to the theme’s element background when available |
 | `checked_style`, `unchecked_style`, `disabled_style` | `Style` | Replace the selected, plain or disabled decoration |
 | `extend_checked_style`, `extend_unchecked_style`, `extend_disabled_style` | `Style` | Patch the default decoration |
@@ -1400,7 +1406,8 @@ The row is one Tab stop and one item in a parent focus group.
 | `inherit_hover_style`, `inherit_focus_style` | `()` | Restore the theme role |
 | `hover_style_slot`, `focus_style_slot` | `StyleSlot` | Forward a slot directly |
 
-Segments share width equally. As space runs out, the gap after the check
+Segments share width equally. Auto sizing makes room for the longest label,
+the check and padding. As space runs out, the gap after the check
 disappears first, then the label shortens with an ellipsis. A single cell
 still shows the check. Allow at least one cell per segment.
 

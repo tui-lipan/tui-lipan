@@ -8,7 +8,7 @@ use rustc_hash::FxHasher;
 use crate::ItemId;
 use crate::callback::{Callback, KeyHandler};
 use crate::core::element::{Element, IntoElement};
-use crate::core::event::{KeyCode, KeyEvent, MouseEvent};
+use crate::core::event::{KeyEvent, MouseEvent};
 use crate::style::{Length, Padding, Style, StyleSlot};
 use crate::widgets::choice::{Choice, IdControl, IdIndex};
 use crate::widgets::{Checkbox, CheckboxEvent, CheckboxVariant, HStack, VStack};
@@ -308,10 +308,7 @@ impl From<Radio> for Element {
         radio.selected = radio.identity.resolve(&ids, radio.selected);
         let options: Arc<[Choice]> = radio.options.into();
         let len = options.len();
-        let active = radio
-            .selected
-            .filter(|&i| i < len && !options[i].disabled)
-            .or_else(|| options.iter().position(|option| !option.disabled));
+        let active = super::choice::active_index(&options, radio.selected);
         let focus_key = radio
             .focus_key
             .clone()
@@ -452,16 +449,10 @@ fn handle_radio_key(
         return false;
     }
 
-    let enabled = |&index: &usize| !options[index].disabled;
-    let next = match key.code {
-        KeyCode::Up | KeyCode::Left => (0..current).rev().chain((current..len).rev()).find(enabled),
-        KeyCode::Down | KeyCode::Right => (current + 1..len).chain(0..=current).find(enabled),
-        KeyCode::Home => (0..len).find(enabled),
-        KeyCode::End => (0..len).rfind(enabled),
-        _ => return false,
+    let Some(next) = super::choice::navigate(options, current, key.code) else {
+        return false;
     };
-
-    if let Some(next) = next.filter(|&next| next != current)
+    if next != current
         && let Some(cb) = on_select
     {
         cb.emit(RadioEvent {

@@ -2118,7 +2118,7 @@
     {"name": "activation", "description": "Choose whether keyboard movement also selects.", "parameters": [{"name": "activation", "type": "SegmentedActivation"}], "default": "SegmentedActivation::Automatic"},
     {"name": "selected_id", "description": "Control the committed option by ID. Even `None` overrides an index.", "parameters": [{"name": "id", "type": "impl Into<Option<ItemId>>"}], "default": "None"},
     {"name": "selected", "description": "Set selected index.", "parameters": [{"name": "selected", "type": "impl Into<Option<usize>>"}], "default": "None"},
-    {"name": "focus_key", "description": "Key for programmatic entry. Give controls with the same options distinct keys.", "parameters": [{"name": "key", "type": "impl Into<Arc<str>>"}], "default": "None"},
+    {"name": "focus_key", "description": "Stable key on the active segment. Defaults to a key unique to this mount.", "parameters": [{"name": "key", "type": "impl Into<Arc<str>>"}], "default": "None"},
     {"name": "disabled", "description": "Set disabled state.", "parameters": [{"name": "disabled", "type": "bool"}], "default": "false"},
     {"name": "style", "description": "Set base style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
     {"name": "hover_style", "description": "Set hover style.", "parameters": [{"name": "style", "type": "Style"}], "default": "StyleSlot::Inherit"},
