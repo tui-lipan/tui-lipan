@@ -175,12 +175,15 @@ impl From<Badge> for Element {
             badge.cap_same_color,
         );
 
+        // Caps and padding are measured in cells. Keep the label on that same grid.
+        let mut label = Text::new(content).style(text_style);
+        label.presentation.preserve_cells = true;
         let badge_el = Frame::new()
             .border(badge.border)
             .border_style(badge.border_style)
             .padding(padding)
             .style(badge_style)
-            .child(Text::new(content).style(text_style))
+            .child(label)
             .width(badge.width)
             .height(badge.height);
 

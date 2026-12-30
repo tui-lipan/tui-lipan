@@ -11,6 +11,7 @@ use super::{
     UnderlineStyle,
 };
 use crate::style::Color;
+use crate::utils::text::is_private_use;
 
 mod boxdraw;
 mod font;
@@ -387,14 +388,6 @@ fn glyph_room(
     }
 }
 
-/// Private-use code points: where icon fonts such as Nerd Font keep their symbols.
-pub(super) fn is_private_use(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}'
-    )
-}
-
 fn glyph_for(ch: char) -> Option<[u8; 8]> {
     BASIC_FONTS
         .get(ch)
@@ -482,9 +475,7 @@ fn classify_fallback(ch: char) -> BitmapGlyphFallback {
         }
         '⠂' | '⠒' | '⠐' | '⠠' => BitmapGlyphFallback::Ascii('.'),
         '│' | '┃' | '║' => BitmapGlyphFallback::Ascii('|'),
-        '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}' => {
-            BitmapGlyphFallback::IconPlaceholder
-        }
+        _ if is_private_use(ch) => BitmapGlyphFallback::IconPlaceholder,
         _ => BitmapGlyphFallback::MissingBox,
     }
 }

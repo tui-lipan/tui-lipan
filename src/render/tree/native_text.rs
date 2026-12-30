@@ -271,7 +271,10 @@ pub(super) fn collect(
             // Only replace an exact, single-line label. Preserve alignment, indicators,
             // glyph art, marquee and custom source rendering through the cell fallback.
             NodeKind::Text(label)
-                if label.source.is_none() && node.rect.h == 1 && node.rect.w >= 3 =>
+                if !label.presentation.preserve_cells
+                    && label.source.is_none()
+                    && node.rect.h == 1
+                    && node.rect.w >= 3 =>
             {
                 line.emit(bounds, &label.spans, None, 0.75, Column::Text);
             }
@@ -353,7 +356,9 @@ impl Line<'_, '_> {
             || label.len() > 16384
             || !label.chars().any(char::is_alphabetic)
             || label.chars().any(|c| {
-                c.is_control() || matches!(c,'\u{2500}'..='\u{259f}'|'\u{e000}'..='\u{f8ff}')
+                c.is_control()
+                    || matches!(c, '\u{2500}'..='\u{259f}')
+                    || crate::utils::text::is_private_use(c)
             })
             || label.contains("   ")
         {
