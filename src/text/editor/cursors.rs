@@ -402,7 +402,7 @@ impl MultiEdit {
 
     /// Rewrite the affected span in one pass, including coincident points
     /// after adjacent deletions. The public edit remains one replacement.
-    pub(crate) fn replay(&self, core: &mut TextBufferCore, undo: bool, emit: bool) {
+    pub(crate) fn replay(&self, core: &mut TextBufferCore, undo: bool) {
         let start = self.points[0].before;
         let mut from = start;
         let mut value = String::new();
@@ -436,7 +436,7 @@ impl MultiEdit {
         cursors.retain(|c| c.cursor != cursor);
         cursors.dedup_by_key(|c| c.cursor);
         core.secondary = CursorSet::new(cursors.into_iter());
-        core.last_edit = emit.then(|| TextEditEvent {
+        core.last_edit = Some(TextEditEvent {
             start,
             deleted: Arc::from(&core.text[start..from]),
             inserted: Arc::from(value.as_str()),
@@ -462,7 +462,7 @@ impl TextBufferCore {
         if text.is_empty() && edit.points.iter().all(|p| p.deleted.is_empty()) {
             return false;
         }
-        edit.replay(self, false, true);
+        edit.replay(self, false);
         self.history.record_multi(edit);
         true
     }

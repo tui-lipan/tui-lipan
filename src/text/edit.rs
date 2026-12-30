@@ -22,6 +22,7 @@ pub(crate) struct EditMetadata {
 /// Metadata produced when a [`TextEdit`] is applied or undone.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct RestoredMetadata {
+    pub(crate) history_replay: bool,
     pub(crate) images: Option<Vec<ImageContent>>,
     pub(crate) sentinels: Option<Vec<TextAreaSentinel>>,
 }
@@ -180,6 +181,7 @@ impl TextEdit {
         *cursor = self.cursor_after;
         *anchor = self.anchor_after;
         self.metadata.as_deref().map(|meta| RestoredMetadata {
+            history_replay: false,
             images: meta.images_after.clone(),
             sentinels: meta.sentinels_after.clone(),
         })
@@ -196,6 +198,7 @@ impl TextEdit {
         *cursor = self.cursor_before;
         *anchor = self.anchor_before;
         self.metadata.as_deref().map(|meta| RestoredMetadata {
+            history_replay: false,
             images: meta.images_before.clone(),
             sentinels: meta.sentinels_before.clone(),
         })

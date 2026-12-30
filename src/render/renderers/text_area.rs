@@ -54,14 +54,7 @@ fn expand_tabs_in_spans(
         .into_iter()
         .map(|span| {
             let new_content = expand_tabs(span.content.as_ref(), col, tab_stop).into_owned();
-            for ch in span.content.chars() {
-                let w = if ch == '\t' {
-                    tab_stop - (col % tab_stop)
-                } else {
-                    unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)
-                };
-                col += w;
-            }
+            col += str_visual_width(&new_content, None);
             Span::styled(new_content, span.style)
         })
         .collect()

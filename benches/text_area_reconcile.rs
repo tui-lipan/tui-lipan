@@ -231,6 +231,50 @@ fn bench_text_area_reconcile(c: &mut Criterion) {
         });
     });
 
+    // A new revision on every dispatch prevents whole-value cache hits.
+    // The cold backend starts with an empty editor mounted at the same size.
+    let paragraph =
+        "one two three four five six seven eight nine ten ".repeat(2) + "列 e\u{301} 👩‍💻\n";
+    let half = paragraph.repeat(2048);
+    let mount = |value: &str| {
+        let mut backend = TestBackend::new_with_viewport(
+            BenchTextArea,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 80,
+                h: 24,
+            },
+        );
+        let state = backend.state_mut();
+        state.value = Arc::from(value);
+        state.sentinels.clear();
+        state.images.clear();
+        backend.render();
+        backend
+    };
+    for cold in [false, true] {
+        let mut editor = mount(&format!("{half}edit 0\n{half}"));
+        let mut revision = 0;
+        let case = if cold { "cold" } else { "local" };
+        group.bench_function(format!("wrapped_edit/{case}"), |b| {
+            b.iter_batched(
+                || {
+                    revision += 1;
+                    let value = Arc::from(format!("{half}edit {revision}\n{half}"));
+                    (cold.then(|| mount("")), value)
+                },
+                |(mut fresh, value)| {
+                    let backend = fresh.as_mut().unwrap_or(&mut editor);
+                    backend.dispatch(BenchMsg::Value(value)).unwrap();
+                    black_box(backend.element());
+                    fresh
+                },
+                criterion::BatchSize::PerIteration,
+            );
+        });
+    }
+
     let mut flip_value = false;
     group.bench_function("cache_miss_value_toggle", |b| {
         b.iter(|| {

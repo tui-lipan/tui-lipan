@@ -86,6 +86,67 @@ fn press(app: &mut TestBackend<Source>, key: KeyCode, mods: KeyMods) {
 }
 
 #[test]
+fn wrapped_edits_and_history_map_the_selection_and_untouched_suffix() {
+    let mut app = TestBackend::new_with_viewport(
+        Source,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 17,
+            h: 8,
+        },
+    );
+    let text = "one two three four five\n列e\u{301}\n👩‍💻 tail";
+    let start = text.find("four").unwrap();
+    let end = text.find("👩").unwrap();
+    app.state_mut().preset = TextAreaPreset::Prose;
+    let editor = &mut app.state_mut().editor;
+    *editor = TextEditor::new(text);
+    editor.set_cursor(start);
+    editor.set_anchor(Some(end));
+    app.render();
+    assert!(app.focus_key(&"code".into()));
+    let mut suffix = end..text.len();
+    for (i, (key, mods)) in [
+        ('猫', KeyMods::NONE),
+        ('z', KeyMods::CTRL),
+        ('y', KeyMods::CTRL),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let before = &app.state().editor;
+        let mut replayed = before.text().to_owned();
+        let selection = (before.cursor(), before.anchor());
+        press(&mut app, KeyCode::Char(key), mods);
+        assert_eq!(app.state().edits.len(), i + 1);
+        let event = &app.state().edits[i];
+        let editor = &app.state().editor;
+        assert_eq!((event.cursor_before, event.anchor_before), selection);
+        assert_eq!(
+            (event.cursor_after, event.anchor_after),
+            (editor.cursor(), editor.anchor())
+        );
+        let removed = event.start..event.start + event.deleted.len();
+        assert_eq!(&replayed[removed.clone()], event.deleted.as_ref());
+        replayed.replace_range(removed, &event.inserted);
+        assert_eq!(replayed, editor.text());
+        suffix = event.map_range(suffix).unwrap();
+        assert_eq!(&replayed[suffix.clone()], "👩‍💻 tail");
+        if i == 1 {
+            assert_eq!(editor.text(), text);
+            assert_eq!((editor.cursor(), editor.anchor()), (start, Some(end)));
+        } else {
+            assert_eq!(editor.text(), "one two three 猫👩‍💻 tail");
+            assert_eq!(
+                (editor.cursor(), editor.anchor()),
+                (start + '猫'.len_utf8(), None)
+            );
+        }
+    }
+}
+
+#[test]
 fn reverse_selection_line_edits_are_atomic_and_preserve_the_excluded_line() {
     let mut app = TestBackend::new(Source);
     app.render();

@@ -4584,6 +4584,35 @@ fn visual_vertical_nav_from_wrap_row_end_descends_one_row_at_a_time() {
 }
 
 #[test]
+fn selecting_up_to_a_soft_wrap_keeps_the_last_cluster_whole() {
+    for (cluster, width) in [("👩‍💻", 2), ("e\u{301}", 1)] {
+        let start = 40 - width;
+        let value = format!("{}{cluster}{}", "a".repeat(start), "b".repeat(40));
+        let tree = reconcile_text_area(
+            TextArea::new(value.as_str())
+                .border(false)
+                .scrollbar(false)
+                .into(),
+        );
+        let NodeKind::TextArea(node) = &tree.node(tree.root).kind else {
+            panic!("expected TextArea node");
+        };
+        let mut editor = TextEditor::new(&value);
+        editor.set_cursor(value.len());
+        assert!(perform_visual_vertical_nav(
+            &mut editor,
+            Action::SelectUp,
+            node.visual_cache.latest_lines().unwrap(),
+            None,
+            8,
+            &[],
+        ));
+        assert_eq!(editor.cursor(), start);
+        assert_eq!(editor.anchor(), Some(value.len()));
+    }
+}
+
+#[test]
 fn visual_vertical_nav_clamps_offsets_inside_unicode_characters() {
     let value = "abc\n• OpenCode";
     let bullet = value.find('•').expect("test value contains bullet");

@@ -1,4 +1,5 @@
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The laid out rows a caret moves over, and what is needed to measure columns in them.
 #[derive(Clone, Copy)]
@@ -69,14 +70,16 @@ impl VisualRows<'_> {
             &insertions,
         );
         let byte = clamp_text_area_cursor(value, (logical_line_start + offset).min(target_str_end));
-        // Keep the cursor on the target row: when the projected column reaches the
-        // shared soft-wrap boundary, step back one char so it stays on this row
-        // instead of falling through to the next continuation row's first column.
+        // A shared end belongs to the next row. Back up one displayed
+        // unit so Shift+Up cannot select only part of a joined glyph.
         if target_ends_at_soft_wrap && byte >= target_str_end {
-            return clamp_text_area_cursor(
-                value,
-                crate::utils::text::prev_char_boundary(value, target_str_end).max(target_str_start),
-            );
+            if self.sentinel.is_none() {
+                let row = &value[target_str_start..target_str_end];
+                return target_str_start
+                    + row.grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
+            }
+            return crate::utils::text::prev_char_boundary(value, target_str_end)
+                .max(target_str_start);
         }
         byte
     }

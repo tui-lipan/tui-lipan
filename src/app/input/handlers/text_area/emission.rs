@@ -44,7 +44,10 @@ pub(super) fn emit_text_area_editor_change(
 ) -> bool {
     let mut edit = editor.take_last_edit();
     let restored_metadata = editor.take_last_restored_metadata();
-    let is_history_replay = edit.is_none() && editor.text() != emission.old_value;
+    let is_history_replay = restored_metadata
+        .as_ref()
+        .is_some_and(|meta| meta.history_replay)
+        || (edit.is_none() && editor.text() != emission.old_value);
     let mut current_value = editor.text().to_owned();
     let cursor = editor.cursor();
     let anchor = editor.anchor();
