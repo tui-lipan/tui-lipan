@@ -369,7 +369,7 @@ pub(super) enum SharedFormatKey {
 pub(crate) struct SharedDocument {
     document: FormattedDocument,
     #[cfg(feature = "markdown")]
-    resume: Option<Box<(Arc<str>, super::format_markdown::Checkpoint)>>,
+    resume: Option<Box<(Arc<str>, super::format_markdown_stream::StreamCheckpoint)>>,
 }
 
 impl SharedDocument {
@@ -435,7 +435,7 @@ pub(super) fn shared_format(
                 let (old, point) = doc.resume.as_deref()?;
                 value
                     .starts_with(old.as_ref())
-                    .then_some((&doc.document, *point))
+                    .then_some((&doc.document, point))
             });
             let (document, next) = markdown.format_stream(input, prefix);
             let doc = Rc::new(SharedDocument {

@@ -137,7 +137,7 @@ impl MarkdownSpacing {
         attach_colon_lead_ins: true,
     };
 
-    fn needs_blank_between(
+    pub(super) fn needs_blank_between(
         &self,
         prev: ParsedBlockKind,
         next: ParsedBlockKind,
@@ -237,7 +237,7 @@ impl ContentFormatter for MarkdownFormatter {
     }
 
     fn format(&self, input: FormatInput<'_>) -> FormattedDocument {
-        self.format_stream(input, None).0
+        super::format_markdown_stream::format_markdown_stream(self, input, None, false).0
     }
 
     fn cache_key(&self) -> u64 {
@@ -281,7 +281,7 @@ impl ContentFormatter for MarkdownFormatter {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ParsedBlockKind {
+pub(super) enum ParsedBlockKind {
     Blank,
     Heading,
     Paragraph { ends_with_colon: bool },
@@ -293,59 +293,37 @@ enum ParsedBlockKind {
     HorizontalRule,
 }
 
-/// Resume only after a blank between top-level blocks. The first line
-/// following the blank must already have a newline. Otherwise an append
-/// could still turn it into an indented continuation of the previous list.
-#[derive(Clone, Copy)]
-pub(super) struct Checkpoint {
-    byte: usize,
-    line: usize,
-    blocks: usize,
-    previous: ParsedBlockKind,
-    blank: usize,
-}
-
 impl MarkdownFormatter {
     pub(super) fn format_stream(
         &self,
         input: FormatInput<'_>,
-        prefix: Option<(&FormattedDocument, Checkpoint)>,
-    ) -> (FormattedDocument, Option<Checkpoint>) {
-        let styles = if self.styles == DocumentStyles::default() {
-            input.document_styles.unwrap_or(&self.styles)
-        } else {
-            &self.styles
-        };
-        let (byte, line) = prefix.map_or((0, 0), |(_, point)| (point.byte, point.line));
-        let lines: Vec<_> = (line..).zip(input.value[byte..].split('\n')).collect();
-        let parsed = parse_blocks(&lines, self, styles);
-        let (blocks, mut next) = space_blocks(parsed, self.spacing, prefix, line + lines.len() - 1);
-        if let Some(point) = &mut next {
-            point.byte = byte
-                + lines[..point.line - line]
-                    .iter()
-                    .map(|(_, text)| text.len() + 1)
-                    .sum::<usize>();
-        }
-        (FormattedDocument { blocks }, next)
+        prefix: Option<(
+            &FormattedDocument,
+            &super::format_markdown_stream::StreamCheckpoint,
+        )>,
+    ) -> (
+        FormattedDocument,
+        Option<super::format_markdown_stream::StreamCheckpoint>,
+    ) {
+        super::format_markdown_stream::format_markdown_stream(self, input, prefix, true)
     }
 }
 
-struct ParsedBlock {
-    kind: ParsedBlockKind,
-    block: FormattedBlock,
-    source_line: usize,
+pub(super) struct ParsedBlock {
+    pub(super) kind: ParsedBlockKind,
+    pub(super) block: FormattedBlock,
+    pub(super) source_line: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FenceOpen<'a> {
-    marker: char,
-    len: usize,
-    lang: Option<&'a str>,
-    indent: usize,
+pub(super) struct FenceOpen<'a> {
+    pub(super) marker: char,
+    pub(super) len: usize,
+    pub(super) lang: Option<&'a str>,
+    pub(super) indent: usize,
 }
 
-fn parse_blocks(
+pub(super) fn parse_blocks(
     lines: &[(usize, &str)],
     fmt: &MarkdownFormatter,
     styles: &DocumentStyles,
@@ -558,7 +536,7 @@ fn parse_blocks(
     parsed
 }
 
-fn consume_fenced_top_level_block(
+pub(super) fn consume_fenced_top_level_block(
     lines: &[(usize, &str)],
     i: &mut usize,
     open: FenceOpen<'_>,
@@ -566,7 +544,8 @@ fn consume_fenced_top_level_block(
     fmt: &MarkdownFormatter,
 ) -> ParsedBlock {
     *i += 1;
-    let mut code_lines: Vec<String> = Vec::new();
+    let mut code = String::new();
+    let mut has_line = false;
     let mut fence_closed = false;
     while *i < lines.len() {
         let raw = lines[*i].1;
@@ -575,16 +554,25 @@ fn consume_fenced_top_level_block(
             fence_closed = true;
             break;
         }
-        let code_line = if open.indent > 0 {
-            strip_leading_columns(raw, open.indent)
+        if has_line {
+            code.push('\n');
+        }
+        if open.indent > 0 {
+            push_stripped_leading_columns(&mut code, raw, open.indent);
         } else {
-            raw.to_string()
-        };
-        code_lines.push(code_line);
+            code.push_str(raw);
+        }
+        has_line = true;
         *i += 1;
     }
 
-    let block = build_fenced_block(open.lang, code_lines, fence_closed, start_line, fmt);
+    let block = build_fenced_block_from_code(
+        open.lang.map(Arc::from),
+        Arc::<str>::from(code),
+        fence_closed,
+        start_line,
+        fmt,
+    );
     let kind = fenced_block_kind(&block);
     ParsedBlock {
         kind,
@@ -593,44 +581,31 @@ fn consume_fenced_top_level_block(
     }
 }
 
-fn fenced_block_kind(block: &FormattedBlock) -> ParsedBlockKind {
+pub(super) fn fenced_block_kind(block: &FormattedBlock) -> ParsedBlockKind {
     match block {
         FormattedBlock::Diagram(_) => ParsedBlockKind::Diagram,
         _ => ParsedBlockKind::CodeBlock,
     }
 }
 
-fn apply_block_spacing(parsed: Vec<ParsedBlock>, spacing: MarkdownSpacing) -> Vec<FormattedBlock> {
-    space_blocks(parsed, spacing, None, 0).0
-}
-
-fn space_blocks(
+pub(super) fn apply_block_spacing(
     parsed: Vec<ParsedBlock>,
     spacing: MarkdownSpacing,
-    prefix: Option<(&FormattedDocument, Checkpoint)>,
-    last_line: usize,
-) -> (Vec<FormattedBlock>, Option<Checkpoint>) {
+) -> Vec<FormattedBlock> {
     let has_content = parsed
         .iter()
         .any(|item| item.kind != ParsedBlockKind::Blank);
     if !has_content {
         if spacing.between_blocks == SourceSpacing::Never {
-            return (Vec::new(), None);
+            return Vec::new();
         }
-        return (
-            parsed.into_iter().take(1).map(|item| item.block).collect(),
-            None,
-        );
+        return parsed.into_iter().take(1).map(|item| item.block).collect();
     }
 
-    let mut checkpoint = prefix.map(|(_, point)| point);
-    let mut out = Vec::with_capacity(parsed.len() + checkpoint.map_or(0, |point| point.blocks));
-    if let Some((document, point)) = prefix {
-        out.extend_from_slice(&document.blocks[..point.blocks]);
-    }
-    let mut prev_kind = checkpoint.map(|point| point.previous);
+    let mut out = Vec::with_capacity(parsed.len());
+    let mut prev_kind: Option<ParsedBlockKind> = None;
     let mut prev_end_source_line: Option<usize> = None;
-    let mut pending_blank_line = checkpoint.map(|point| point.blank);
+    let mut pending_blank_line: Option<usize> = None;
 
     for item in parsed {
         if item.kind == ParsedBlockKind::Blank {
@@ -638,20 +613,6 @@ fn space_blocks(
                 pending_blank_line = Some(item.source_line);
             }
             continue;
-        }
-
-        // Save the state *before* spacing this boundary. The first block
-        // in the tail may still become a table when a separator arrives.
-        if item.source_line < last_line
-            && let (Some(previous), Some(blank)) = (prev_kind, pending_blank_line)
-        {
-            checkpoint = Some(Checkpoint {
-                byte: 0,
-                line: item.source_line,
-                blocks: out.len(),
-                previous,
-                blank,
-            });
         }
 
         if let Some(prev) = prev_kind
@@ -667,10 +628,10 @@ fn space_blocks(
         out.push(item.block);
     }
 
-    (out, checkpoint)
+    out
 }
 
-fn last_visual_source_line(block: &FormattedBlock) -> Option<usize> {
+pub(super) fn last_visual_source_line(block: &FormattedBlock) -> Option<usize> {
     match block {
         FormattedBlock::Lines(lines) => lines.last().map(|line| line.source_line),
         FormattedBlock::HorizontalRule { source_line } => Some(*source_line),
@@ -703,7 +664,7 @@ fn last_visual_source_line(block: &FormattedBlock) -> Option<usize> {
     }
 }
 
-fn lines_end_with_colon(lines: &[FormattedLine]) -> bool {
+pub(super) fn lines_end_with_colon(lines: &[FormattedLine]) -> bool {
     lines
         .iter()
         .rev()
@@ -713,15 +674,16 @@ fn lines_end_with_colon(lines: &[FormattedLine]) -> bool {
         == Some(':')
 }
 
-fn build_fenced_block(
-    lang: Option<&str>,
-    code_lines: Vec<String>,
+pub(super) fn build_fenced_block_from_code(
+    lang: Option<Arc<str>>,
+    code: Arc<str>,
     fence_closed: bool,
     source_line_start: usize,
     fmt: &MarkdownFormatter,
 ) -> FormattedBlock {
-    let code = Arc::<str>::from(code_lines.join("\n"));
-    let is_mermaid = lang.is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"));
+    let is_mermaid = lang
+        .as_deref()
+        .is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"));
     // Only commit to rendering a diagram once the fence actually closes.
     // While the user is mid-typing the opening fence, the heavy diagram would
     // otherwise pop in and reflow the document.
@@ -738,13 +700,13 @@ fn build_fenced_block(
     }
 
     FormattedBlock::CodeBlock(FormattedCodeBlock {
-        language: lang.map(Arc::from),
+        language: lang,
         code,
         source_line_start,
     })
 }
 
-fn blank_line_block(source_line: usize) -> FormattedBlock {
+pub(super) fn blank_line_block(source_line: usize) -> FormattedBlock {
     FormattedBlock::Lines(vec![FormattedLine {
         spans: vec![Span::new("")],
         source_line,
@@ -753,7 +715,7 @@ fn blank_line_block(source_line: usize) -> FormattedBlock {
     }])
 }
 
-fn is_plain_label(text: &str) -> bool {
+pub(super) fn is_plain_label(text: &str) -> bool {
     // Plain labels and numbers are common in tables. Only bypass Markdown
     // when the entire input must be a single literal text event. In particular
     // leave escapes, entities, block markers and edge whitespace to the parser.
@@ -766,7 +728,7 @@ fn is_plain_label(text: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-' | b':' | b',' | b'/'))
 }
 
-fn parse_inline(
+pub(super) fn parse_inline(
     text: &str,
     fmt: &MarkdownFormatter,
     styles: &DocumentStyles,
@@ -899,7 +861,11 @@ fn parse_inline(
     (spans, links)
 }
 
-fn strip_inline_prefix(spans: &mut Vec<Span>, links: &mut [FormattedLink], prefix_len: usize) {
+pub(super) fn strip_inline_prefix(
+    spans: &mut Vec<Span>,
+    links: &mut [FormattedLink],
+    prefix_len: usize,
+) {
     if prefix_len == 0 {
         return;
     }
@@ -924,11 +890,11 @@ fn strip_inline_prefix(spans: &mut Vec<Span>, links: &mut [FormattedLink], prefi
     }
 }
 
-fn needs_inline_prefix(text: &str) -> bool {
+pub(super) fn needs_inline_prefix(text: &str) -> bool {
     parse_heading(text).is_some() || parse_list_marker(text).is_some() || is_horizontal_rule(text)
 }
 
-fn merge_styles(stack: &[Style]) -> Style {
+pub(super) fn merge_styles(stack: &[Style]) -> Style {
     let mut out = Style::default();
     for s in stack {
         out = out.patch(*s);
@@ -936,11 +902,11 @@ fn merge_styles(stack: &[Style]) -> Style {
     out
 }
 
-fn parse_fence_start(line: &str) -> Option<FenceOpen<'_>> {
+pub(super) fn parse_fence_start(line: &str) -> Option<FenceOpen<'_>> {
     parse_fence_start_at(line, 0)
 }
 
-fn parse_fence_start_at(line: &str, container_col: usize) -> Option<FenceOpen<'_>> {
+pub(super) fn parse_fence_start_at(line: &str, container_col: usize) -> Option<FenceOpen<'_>> {
     let (indent, rest) = line_leading_columns(line);
     if indent < container_col {
         return None;
@@ -952,7 +918,10 @@ fn parse_fence_start_at(line: &str, container_col: usize) -> Option<FenceOpen<'_
     parse_fence_start_trimmed(rest, rel_indent)
 }
 
-fn parse_fence_start_trimmed(trimmed_start: &str, indent: usize) -> Option<FenceOpen<'_>> {
+pub(super) fn parse_fence_start_trimmed(
+    trimmed_start: &str,
+    indent: usize,
+) -> Option<FenceOpen<'_>> {
     let marker = trimmed_start.chars().next()?;
     if marker != '`' && marker != '~' {
         return None;
@@ -992,11 +961,11 @@ pub(super) fn closed_fence(lines: &[&str], block: &FormattedCodeBlock) -> bool {
         .is_some_and(|line| is_fence_close_trimmed(line.trim_start(), open))
 }
 
-fn is_fence_close(line: &str, open: FenceOpen<'_>) -> bool {
+pub(super) fn is_fence_close(line: &str, open: FenceOpen<'_>) -> bool {
     is_fence_close_at(line, 0, open)
 }
 
-fn is_fence_close_at(line: &str, container_col: usize, open: FenceOpen<'_>) -> bool {
+pub(super) fn is_fence_close_at(line: &str, container_col: usize, open: FenceOpen<'_>) -> bool {
     let (indent, rest) = line_leading_columns(line);
     if indent < container_col || indent - container_col > 3 {
         return false;
@@ -1012,7 +981,7 @@ fn is_fence_close_trimmed(trimmed_start: &str, open: FenceOpen<'_>) -> bool {
     count >= open.len && trimmed_start[count..].trim().is_empty()
 }
 
-fn parse_heading(trimmed: &str) -> Option<(usize, &str)> {
+pub(super) fn parse_heading(trimmed: &str) -> Option<(usize, &str)> {
     let mut level = 0usize;
     for ch in trimmed.chars() {
         if ch == '#' {
@@ -1033,7 +1002,7 @@ fn parse_heading(trimmed: &str) -> Option<(usize, &str)> {
     }
 }
 
-fn is_horizontal_rule(trimmed: &str) -> bool {
+pub(super) fn is_horizontal_rule(trimmed: &str) -> bool {
     let mut marks = trimmed.bytes().filter(|&b| b != b' ');
     let Some(mark @ (b'-' | b'*' | b'_')) = marks.next() else {
         return false;
@@ -1041,11 +1010,11 @@ fn is_horizontal_rule(trimmed: &str) -> bool {
     marks.next() == Some(mark) && marks.next() == Some(mark) && marks.all(|b| b == mark)
 }
 
-fn looks_like_table_row(line: &str) -> bool {
+pub(super) fn looks_like_table_row(line: &str) -> bool {
     table_body(line).contains('|')
 }
 
-fn looks_like_table_separator(line: &str) -> bool {
+pub(super) fn looks_like_table_separator(line: &str) -> bool {
     let cells = parse_table_cells(line.trim());
     if cells.len() < 2 {
         return false;
@@ -1115,7 +1084,7 @@ fn strip_quote_depth(line: &str, depth: u16) -> &str {
 }
 
 /// Visual column count for leading spaces and tabs (tab advances to next 4-col tab stop).
-fn line_leading_columns(line: &str) -> (usize, &str) {
+pub(super) fn line_leading_columns(line: &str) -> (usize, &str) {
     let mut col = 0usize;
     let mut byte_i = 0usize;
     for ch in line.chars() {
@@ -1134,7 +1103,7 @@ fn line_leading_columns(line: &str) -> (usize, &str) {
     (col, &line[byte_i..])
 }
 
-fn strip_leading_columns(line: &str, columns: usize) -> String {
+pub(super) fn push_stripped_leading_columns(out: &mut String, line: &str, columns: usize) {
     let mut col = 0usize;
     let mut byte_i = 0usize;
     for ch in line.chars() {
@@ -1145,9 +1114,11 @@ fn strip_leading_columns(line: &str, columns: usize) -> String {
         };
         if col.saturating_add(advance) > columns {
             let remaining_cols = col.saturating_add(advance).saturating_sub(columns);
-            let mut stripped = " ".repeat(remaining_cols);
-            stripped.push_str(&line[byte_i + ch.len_utf8()..]);
-            return stripped;
+            for _ in 0..remaining_cols {
+                out.push(' ');
+            }
+            out.push_str(&line[byte_i + ch.len_utf8()..]);
+            return;
         }
         col += advance;
         byte_i += ch.len_utf8();
@@ -1155,10 +1126,10 @@ fn strip_leading_columns(line: &str, columns: usize) -> String {
             break;
         }
     }
-    line[byte_i..].to_string()
+    out.push_str(&line[byte_i..]);
 }
 
-fn leading_columns_from(line: &str, start_col: usize) -> usize {
+pub(super) fn leading_columns_from(line: &str, start_col: usize) -> usize {
     let mut col = start_col;
     for ch in line.chars() {
         match ch {
@@ -1171,7 +1142,7 @@ fn leading_columns_from(line: &str, start_col: usize) -> usize {
 }
 
 /// List marker at any leading indent: `(marker_column, ordered, start_number, item_text)`.
-fn parse_indented_list_line(line: &str) -> Option<(usize, bool, usize, &str)> {
+pub(super) fn parse_indented_list_line(line: &str) -> Option<(usize, bool, usize, &str)> {
     let (indent, rest) = line_leading_columns(line);
     let (ordered, num, content) = parse_list_marker(rest)?;
     Some((indent, ordered, num, content))
@@ -1179,7 +1150,7 @@ fn parse_indented_list_line(line: &str) -> Option<(usize, bool, usize, &str)> {
 
 /// Parse a list whose first line is at `lines[*i]` with marker column ≥ `min_marker_indent`.
 /// Advances `*i` past all consumed lines; leaves `*i` on the first line not in this list.
-fn parse_list_at(
+pub(super) fn parse_list_at(
     lines: &[(usize, &str)],
     i: &mut usize,
     min_marker_indent: usize,
@@ -1245,11 +1216,11 @@ fn parse_list_at(
 
 /// Lines after the list marker line for one item: continuations and nested lists.
 #[derive(Clone, Copy)]
-struct ListItemIndent {
-    content_col: usize,
+pub(super) struct ListItemIndent {
+    pub(super) content_col: usize,
 }
 
-fn parse_list_item_body(
+pub(super) fn parse_list_item_body(
     lines: &[(usize, &str)],
     i: &mut usize,
     indent: ListItemIndent,
@@ -1400,7 +1371,7 @@ fn parse_list_item_tail(
     apply_block_spacing(blocks, fmt.spacing)
 }
 
-fn consume_fenced_list_block(
+pub(super) fn consume_fenced_list_block(
     lines: &[(usize, &str)],
     i: &mut usize,
     container_col: usize,
@@ -1413,16 +1384,16 @@ fn consume_fenced_list_block(
         *i += 1;
     }
     let fence_col = container_col.saturating_add(open.indent);
-    let mut code_lines: Vec<String> = Vec::new();
+    let mut code = String::new();
+    let mut has_line = false;
+    let mut non_blank_code_len = 0usize;
     let mut fence_closed = false;
     while *i < lines.len() {
         let raw = lines[*i].1;
         if !raw.trim().is_empty() {
             let (line_ind, _) = line_leading_columns(raw);
             if line_ind < container_col {
-                while code_lines.last().is_some_and(|line| line.is_empty()) {
-                    code_lines.pop();
-                }
+                code.truncate(non_blank_code_len);
                 break;
             }
             if is_fence_close_at(raw, container_col, open) {
@@ -1432,14 +1403,28 @@ fn consume_fenced_list_block(
             }
         }
 
-        code_lines.push(strip_leading_columns(raw, fence_col));
+        if has_line {
+            code.push('\n');
+        }
+        let line_start = code.len();
+        push_stripped_leading_columns(&mut code, raw, fence_col);
+        if code.len() > line_start {
+            non_blank_code_len = code.len();
+        }
+        has_line = true;
         *i += 1;
     }
 
-    build_fenced_block(open.lang, code_lines, fence_closed, start_line, fmt)
+    build_fenced_block_from_code(
+        open.lang.map(Arc::from),
+        Arc::<str>::from(code),
+        fence_closed,
+        start_line,
+        fmt,
+    )
 }
 
-fn parse_list_marker(trimmed: &str) -> Option<(bool, usize, &str)> {
+pub(super) fn parse_list_marker(trimmed: &str) -> Option<(bool, usize, &str)> {
     // Unordered: - item / * item / + item
     if let Some(rest) = trimmed.strip_prefix("- ") {
         return Some((false, 1, rest));
