@@ -1,7 +1,7 @@
 //! Use the overlay's own silhouette for its outer frame. A title, footer or
 //! copy action keeps the exact glyphs and hit regions laid out by Frame.
 use super::{Control, colors, frames};
-use crate::core::node::{NodeKind, NodeTree};
+use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::host::{NativePrimitive, NativeRect, PresentationFrame};
 use crate::overlay::OverlayLayer;
 use crate::render::tree::{native_geometry::chrome_rect, surfaces::overlay_key};
@@ -14,6 +14,7 @@ use std::ops::Range;
 
 pub(super) fn collect(
     tree: &NodeTree,
+    focused: Option<NodeId>,
     frame: &PresentationFrame<'_>,
     output: &mut [super::super::NativeDrawing],
 ) {
@@ -49,7 +50,7 @@ pub(super) fn collect(
         {
             continue;
         }
-        let mut paint = Control::new(node, None, frame, output, bounds);
+        let mut paint = Control::new(tree, node, focused, frame, output, bounds);
         let start = paint.output.len();
         let radius = surface.corner_radius;
         paint.rect = paint.translated(
@@ -90,6 +91,7 @@ struct Outline {
     radius: f32,
     weight: f32,
     double: bool,
+    dash: Option<(f32, f32)>,
     joined: bool,
     overlay: bool,
 }
@@ -142,7 +144,7 @@ impl Control<'_, '_> {
 
         // Use the focused paint, validating exposed corners before replacing
         // any glyphs. An accent can occupy a whole edge including its ends.
-        let corners = [
+        let mut corners = [
             (0, 0, Edge::Left, Edge::Top),
             (w - 1, 0, Edge::Right, Edge::Top),
             (0, h - 1, Edge::Left, Edge::Bottom),
@@ -154,29 +156,36 @@ impl Control<'_, '_> {
         let (_, (x, y, _, _)) = corners.clone().next()?;
         let (ink, paper) = colors(self.relative_cell(x, y)?);
         ink.to_rgb()?;
-        let style = [panel.focus_border_style(), Some(panel.border_style)]
-            .into_iter()
-            .flatten()
-            .find(|style| {
-                let g = style.glyphs();
-                let glyphs = [g.top_left, g.top_right, g.bottom_left, g.bottom_right];
-                corners.clone().all(|(i, (x, y, _, _))| {
-                    self.relative_cell(x, y)
-                        .is_some_and(|c| c.symbol() == glyphs[i] && colors(c).0 == ink)
-                })
-            })?;
+        // A dashed rule and a solid one can use identical corners.
+        let style = panel
+            .focus_border_style()
+            .filter(|_| self.focused)
+            .unwrap_or(panel.border_style);
+        let g = style.glyphs();
+        let glyphs = [g.top_left, g.top_right, g.bottom_left, g.bottom_right];
+        if !corners.all(|(i, (x, y, _, _))| {
+            self.relative_cell(x, y)
+                .is_some_and(|c| c.symbol() == glyphs[i] && colors(c).0 == ink)
+        }) {
+            return None;
+        }
         let pixel = self.rule_width();
-        let weight = match style {
-            BorderStyle::Plain | BorderStyle::Rounded | BorderStyle::Double => pixel,
-            BorderStyle::Thick => 2. * pixel,
-            _ => return None,
+        let (weight, dashes) = match style {
+            BorderStyle::Plain | BorderStyle::Rounded | BorderStyle::Double => (pixel, 0.),
+            BorderStyle::Thick => (2. * pixel, 0.),
+            BorderStyle::LightDoubleDashed => (pixel, 2.),
+            BorderStyle::HeavyDoubleDashed => (2. * pixel, 2.),
+            BorderStyle::LightTripleDashed => (pixel, 3.),
+            BorderStyle::HeavyTripleDashed => (2. * pixel, 3.),
+            BorderStyle::LightQuadrupleDashed => (pixel, 4.),
+            BorderStyle::HeavyQuadrupleDashed => (2. * pixel, 4.),
+            BorderStyle::Custom { .. } => return None,
         };
         let radius = if style == BorderStyle::Rounded {
             radius
         } else {
             0.
         };
-        let g = style.glyphs();
         let mut thumbs = Vec::new();
         for (edge, glyph) in [(Edge::Left, g.left), (Edge::Right, g.right)] {
             if !decorated(edge) {
@@ -309,7 +318,7 @@ impl Control<'_, '_> {
         // both rails of a double border (or the full thick stroke) past
         // the clip so a narrower accent cannot expose a second color.
         let mut stroke_rect = body;
-        if matches!(style, BorderStyle::Thick | BorderStyle::Double) {
+        if dashes > 0. || matches!(style, BorderStyle::Thick | BorderStyle::Double) {
             let extend = |edge| if decorated(edge) { depth } else { 0. };
             let left = extend(Edge::Left);
             let top = if panel.has_header {
@@ -330,6 +339,17 @@ impl Control<'_, '_> {
             radius,
             weight,
             double: style == BorderStyle::Double,
+            dash: (dashes > 0.).then(|| {
+                // Use the same physical pitch on both axes. The first
+                // vertical dash touches a filled header from below.
+                let pitch = (2. * self.cw.max(6.) / dashes).round();
+                let top = if panel.has_header && decorated(Edge::Top) {
+                    r.y + self.ch
+                } else {
+                    stroke_rect.y + weight
+                };
+                (pitch, top)
+            }),
             joined,
             overlay: layer.is_some(),
         };
@@ -434,7 +454,7 @@ impl Control<'_, '_> {
         };
         // Glass hosts identify the panel fill by its original contour.
         // Only the stroke may extend beyond it to clear a decorated edge.
-        let separate = line && outline.stroke_rect != outline.body;
+        let separate = line && (outline.dash.is_some() || outline.stroke_rect != outline.body);
         self.output.push(NativePrimitive::Box {
             rect: outline.body,
             clip,
@@ -444,7 +464,9 @@ impl Control<'_, '_> {
             replace: None,
         });
         let clip = clip.intersection(outline.body);
-        if separate {
+        if line && let Some((pitch, top)) = outline.dash {
+            self.dashed_band(outline, clip, pitch, top);
+        } else if separate {
             self.output.push(NativePrimitive::Box {
                 rect: outline.stroke_rect,
                 clip,
@@ -466,6 +488,61 @@ impl Control<'_, '_> {
                     stroke: Some((outline.ink, outline.weight)),
                     replace: None,
                 });
+            }
+        }
+    }
+
+    // Anchor every band to the whole edge, including strips split by
+    // labels. The horizontal runs own the corners so no pixel is stroked twice.
+    fn dashed_band(&mut self, outline: &Outline, clip: NativeRect, pitch: f32, top: f32) {
+        let r = outline.stroke_rect;
+        let w = outline.weight;
+        let bottom = r.y + r.height - w;
+        let right = r.x + r.width - w;
+        for (vertical, edge) in [
+            (false, NativeRect::new(r.x, r.y, r.width, w)),
+            (false, NativeRect::new(r.x, bottom, r.width, w)),
+            (true, NativeRect::new(r.x, top, w, bottom - top)),
+            (true, NativeRect::new(right, top, w, bottom - top)),
+        ] {
+            let band = edge.intersection(clip);
+            if band.width <= 0. || band.height <= 0. {
+                continue;
+            }
+            let (origin, length, start, end) = if vertical {
+                (edge.y, edge.height, band.y, band.y + band.height)
+            } else {
+                (edge.x, edge.width, band.x, band.x + band.width)
+            };
+            // Distribute the remainder between gaps, with a solid run
+            // at both ends and boundaries snapped to physical pixels.
+            let ink = (pitch * 0.6).round();
+            let gaps = ((length - ink) / pitch).round() as u32;
+            let step = (length - ink) / gaps.max(1) as f32;
+            let first = ((start - origin) / step.max(1.)).floor() as u32;
+            for i in first.min(gaps)..=gaps {
+                let at = (origin + i as f32 * step).round();
+                let from = if i == 0 { origin } else { at };
+                if from >= end {
+                    break;
+                }
+                let to = if i == gaps { origin + length } else { at + ink };
+                let run = if vertical {
+                    NativeRect::new(edge.x, from, w, to - from)
+                } else {
+                    NativeRect::new(from, edge.y, to - from, w)
+                };
+                let clip = band.intersection(run);
+                if clip.width > 0. && clip.height > 0. {
+                    self.output.push(NativePrimitive::Box {
+                        rect: r,
+                        clip,
+                        radius: 0.,
+                        fill: Color::Transparent,
+                        stroke: Some((outline.ink, w)),
+                        replace: None,
+                    });
+                }
             }
         }
     }

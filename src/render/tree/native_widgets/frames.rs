@@ -978,6 +978,132 @@ mod tests {
     }
 
     #[test]
+    fn dashed_rails_meet_the_header_and_keep_their_spacing_across_label_gaps() {
+        use BorderStyle::*;
+        use DecorationGlyph::Custom;
+        struct Dashed(BorderStyle, bool);
+        impl Component for Dashed {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                let mut bar = EdgeDecoration::new(Edge::Top)
+                    .glyph(Custom(' '))
+                    .style(Style::new().fg(INK).bg(INK));
+                if self.1 {
+                    bar = bar
+                        .cap_start(Custom('▐'))
+                        .cap_end(Custom('▌'))
+                        .style(Style::new().fg(INK).bg(PANEL));
+                }
+                Frame::new()
+                    .centered_border(true)
+                    .border_style(self.0)
+                    .focus_border_style(if self.1 { Plain } else { Thick })
+                    .style(Style::new().fg(Color::White).bg(PANEL))
+                    .title_content(Text::new("Build").style(Style::new().bg(INK)))
+                    .decoration(bar)
+                    .footer_center("Test")
+                    .child(
+                        List::new()
+                            .border(false)
+                            .focusable(false)
+                            .scrollbar(true)
+                            .scrollbar_config(
+                                ScrollbarConfig::new()
+                                    .variant(ScrollbarVariant::Integrated)
+                                    .thumb('▐')
+                                    .thumb_style(Style::new().fg(Color::Cyan)),
+                            )
+                            .items((0..40).map(|i| ListItem::new(format!("log {i}")))),
+                    )
+                    .into()
+            }
+        }
+        for (styles, weight, width) in [
+            (
+                [LightDoubleDashed, LightTripleDashed, LightQuadrupleDashed],
+                1.,
+                10,
+            ),
+            (
+                [HeavyDoubleDashed, HeavyTripleDashed, HeavyQuadrupleDashed],
+                2.,
+                11,
+            ),
+        ] {
+            let mut profile = HostProfile::new(31, 11, PixelSize { width, height: 21 });
+            profile.native_rendering = true;
+            let mut previous = (0, 0);
+            for style in styles {
+                let mut app =
+                    HostedApp::new(App::new(), Dashed(style, weight == 1.), (), profile, ())
+                        .unwrap();
+                let frame = app.frame().unwrap().unwrap();
+                let pane = &frame.surfaces[0];
+                assert_eq!(pane.cells.cell(0, 2).unwrap().symbol(), style.glyphs().left);
+                let ops = pane.primitives;
+                assert!(
+                    ops.iter().any(|op| matches!(
+                        op,
+                        NativePrimitive::Accent {
+                            fill: Color::Cyan,
+                            ..
+                        }
+                    )),
+                    "{style:?} thumb"
+                );
+                let label = ops
+                    .iter()
+                    .find_map(|op| match op {
+                        NativePrimitive::Label {
+                            clip, footer: true, ..
+                        } => Some(*clip),
+                        _ => None,
+                    })
+                    .unwrap();
+                let mut rows = Vec::new();
+                let mut columns = Vec::new();
+                for op in ops {
+                    if let NativePrimitive::Box {
+                        clip,
+                        stroke: Some((_, w)),
+                        ..
+                    } = op
+                    {
+                        assert_eq!(*w, weight);
+                        let overlap = clip.intersection(label);
+                        assert_eq!(overlap.width * overlap.height, 0.);
+                        if clip.x < width as f32 && clip.y < 210. {
+                            rows.push(clip.y);
+                        }
+                        if clip.y >= 210. && clip.x >= width as f32 && clip.width > weight {
+                            columns.push(clip.x);
+                        }
+                    }
+                }
+                assert_eq!(rows[0], 21.);
+                assert!(rows.len() > previous.0 && columns.len() > previous.1);
+                previous = (rows.len(), columns.len());
+                let step = rows[1] - rows[0];
+                for pair in columns.windows(2) {
+                    // A dash that resumes at the label clip can be partial.
+                    if pair[1] < label.x || pair[0] > label.x + label.width {
+                        assert!(
+                            (pair[1] - pair[0] - step).abs() <= 1.,
+                            "{style:?}: {pair:?} vs {step}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn only_a_full_promoted_frame_insets_its_shadow_to_the_half_caps() {
         use crate::widgets::DecorationGlyph::Custom;
         struct Float {

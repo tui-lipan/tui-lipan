@@ -410,9 +410,11 @@ height. Top tabs on a bottom-anchored panel shift every time the content resizes
 frame has only one line and draws its tabs there whatever the edge says.
 
 **Native frames** keep the same layout, label actions and scrollbar targets as
-their terminal cells. Plain, thick and double borders keep square corners,
-including the background and shadow of a matching overlay. For curved edges
-use `BorderStyle::Rounded` and give overlays a nonzero chrome radius.
+their terminal cells. Plain, thick, double and dashed borders keep square
+corners, including the background and shadow of a matching overlay.
+Light and heavy dashed styles use the same dash spacing on all four sides.
+For curved edges use `BorderStyle::Rounded` and give overlays a nonzero
+chrome radius.
 Hosts can draw the outline around a pane or dialog and
 interrupt it for embedded header and footer labels. To separate adjacent
 frames without spending a row or column on padding, use

@@ -27,7 +27,7 @@ pub(crate) fn collect(
     output: &mut [super::NativeDrawing],
     native_text: bool,
 ) {
-    overlay::collect(tree, frame, output);
+    overlay::collect(tree, focused, frame, output);
     for node in tree.iter() {
         if node.portal_suppressed
             || !matches!(
@@ -51,7 +51,7 @@ pub(crate) fn collect(
         let Some(bounds) = chrome_rect(tree, node.id, frame) else {
             continue;
         };
-        let mut paint = Control::new(node, tree.visible_focus(focused), frame, output, bounds);
+        let mut paint = Control::new(tree, node, focused, frame, output, bounds);
         match &node.kind {
             NodeKind::Button(button) if native_text => paint.button(button),
             NodeKind::Button(button) if button.variant == ButtonVariant::Outlined => {
@@ -137,6 +137,7 @@ fn center(rect: NativeRect, width: f32, height: f32) -> NativeRect {
 
 impl<'a, 'b> Control<'a, 'b> {
     fn new(
+        tree: &NodeTree,
         node: &'a Node,
         focused: Option<NodeId>,
         frame: &PresentationFrame<'a>,
@@ -149,7 +150,12 @@ impl<'a, 'b> Control<'a, 'b> {
             clip,
             theme,
             grid: frame.surfaces[index].cells,
-            focused: focused == Some(node.id) && theme.focus_decoration,
+            focused: if matches!(node.kind, NodeKind::Frame(_)) {
+                // A frame also adopts its focus border for a focused child.
+                focused.is_some_and(|id| tree.is_descendant(node.id, id))
+            } else {
+                tree.visible_focus(focused) == Some(node.id) && theme.focus_decoration
+            },
             backdrop: Color::Transparent,
             cw: frame.cell_size.width.max(1) as f32,
             ch: frame.cell_size.height.max(1) as f32,
