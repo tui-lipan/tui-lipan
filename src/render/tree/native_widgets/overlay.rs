@@ -241,10 +241,21 @@ impl Control<'_, '_> {
             }
         }
 
+        let joined = heading == Heading::Joined || (panel.has_header && !content && !half_caps);
+        let centered = panel.centered_border && layer.is_none();
+        // Box strokes extend inward. Include both rails when centering
+        // a double border and keep a joined heading flush with the top.
+        let depth = if style == BorderStyle::Double {
+            3. * weight
+        } else {
+            weight
+        };
         // Reserve half a thumb on either side while keeping the stroke
         // center and thumb center identical, including fractional scaling.
         let overhang = (self.cw * 0.2).round().min((self.cw - weight).max(0.));
-        let side = if thumbs
+        let side = if centered {
+            ((self.cw - depth) * 0.5).max(0.)
+        } else if thumbs
             .iter()
             .any(|t| matches!(t.edge, Edge::Left | Edge::Right))
         {
@@ -253,7 +264,9 @@ impl Control<'_, '_> {
             0.
         };
         let inset = |edge, i: usize| {
-            if !rows[i].is_empty() {
+            if centered && (edge == Edge::Bottom || !joined) {
+                ((self.ch - depth) * 0.5).max(0.)
+            } else if !rows[i].is_empty() {
                 (self.ch * 0.5).floor()
             } else if thumbs.iter().any(|t| t.edge == edge) {
                 overhang
@@ -287,11 +300,6 @@ impl Control<'_, '_> {
         // the clip so a narrower accent cannot expose a second color.
         let mut stroke_rect = body;
         if matches!(style, BorderStyle::Thick | BorderStyle::Double) {
-            let depth = if style == BorderStyle::Double {
-                3. * weight
-            } else {
-                weight
-            };
             let extend = |edge| if decorated(edge) { depth } else { 0. };
             let left = extend(Edge::Left);
             let top = if panel.has_header {
@@ -312,7 +320,7 @@ impl Control<'_, '_> {
             radius,
             weight,
             double: style == BorderStyle::Double,
-            joined: heading == Heading::Joined || (panel.has_header && !content && !half_caps),
+            joined,
             overlay: layer.is_some(),
         };
         if layer.is_some() {
@@ -355,14 +363,15 @@ impl Control<'_, '_> {
             self.band(&outline, strip, true);
         }
         for thumb in thumbs {
-            let thickness = 2. * overhang + weight;
+            let rail = if centered { depth } else { weight };
+            let thickness = 2. * overhang + rail;
             let length = thumb.range.end - thumb.range.start;
             let rect = match thumb.edge {
                 Edge::Left | Edge::Right => {
                     let x = if thumb.edge == Edge::Left {
                         body.x - overhang
                     } else {
-                        body.x + body.width - weight - overhang
+                        body.x + body.width - rail - overhang
                     };
                     NativeRect::new(x, r.y + thumb.range.start, thickness, length)
                 }
@@ -370,7 +379,7 @@ impl Control<'_, '_> {
                     let y = if thumb.edge == Edge::Top {
                         body.y - overhang
                     } else {
-                        body.y + body.height - weight - overhang
+                        body.y + body.height - rail - overhang
                     };
                     NativeRect::new(r.x + thumb.range.start, y, length, thickness)
                 }

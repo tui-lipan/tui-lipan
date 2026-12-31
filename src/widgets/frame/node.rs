@@ -71,6 +71,8 @@ pub struct FrameNode {
     pub border_gradient: Option<crate::ColorGradient>,
     /// Join borders with neighboring frames when edges touch.
     pub join_frame: bool,
+    /// Center native strokes in the reserved border cells.
+    pub centered_border: bool,
     /// Visually separate a preceding heading from the top stroke.
     pub detached_heading: bool,
     /// Base style (border + background).
@@ -380,6 +382,7 @@ impl Default for FrameNode {
             border_merge_mode: BorderMergeMode::Exact,
             border_gradient: None,
             join_frame: false,
+            centered_border: false,
             detached_heading: false,
             style: Style::default(),
             width: Length::Flex(1),

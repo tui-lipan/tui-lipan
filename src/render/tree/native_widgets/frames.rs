@@ -92,7 +92,9 @@ pub(super) fn paint(
     if body
         .and_then(|(body, radius)| {
             if let Some((area, Some(fill))) = bar {
-                bar_corners(paint, area, body, radius, fill, panel.detached_heading);
+                // Keep the entire turn inside the padded cap after insetting the sides.
+                let cap = radius.min(paint.cw - (body.x - area.x));
+                bar_corners(paint, area, body, cap, fill, panel.detached_heading);
             }
             decorations(paint, panel, body, radius, start)
         })
@@ -703,6 +705,87 @@ mod tests {
                 .collect::<Vec<_>>()
         });
         assert_eq!(cells[0], cells[1]);
+    }
+
+    #[test]
+    fn centered_borders_leave_space_between_tiles_and_align_headings_and_thumbs() {
+        struct Tiles;
+        impl Component for Tiles {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                let bar: Element = HStack::new()
+                    .padding((0, 1))
+                    .height(Length::Px(1))
+                    .style(Style::new().bg(INK))
+                    .child(Text::new("Build"))
+                    .into();
+                let tile = || {
+                    Frame::new()
+                        .height(Length::Px(5))
+                        .centered_border(true)
+                        .border_style(BorderStyle::Rounded)
+                        .style(Style::new().fg(Color::White).bg(PANEL))
+                        .child(
+                            List::new()
+                                .border(false)
+                                .scrollbar(true)
+                                .scrollbar_config(
+                                    ScrollbarConfig::new()
+                                        .variant(ScrollbarVariant::Integrated)
+                                        .thumb('▐')
+                                        .thumb_style(Style::new().fg(Color::Cyan)),
+                                )
+                                .items((0..10).map(|i| ListItem::new(format!("Entry {i}")))),
+                        )
+                };
+                VStack::new()
+                    .style(Style::new().bg(BASE))
+                    .child(bar.semantic_role(SemanticRole::Heading))
+                    .child(tile())
+                    .child(tile())
+                    .into()
+            }
+        }
+        let mut profile = HostProfile::new(
+            12,
+            11,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        profile.native_rendering = true;
+        let mut app = HostedApp::new(App::new(), Tiles, (), profile, ()).unwrap();
+        let frame = app.frame().unwrap().unwrap();
+        let surface = &frame.surfaces[0];
+        let ops = surface.primitives;
+        // The first top edge meets the bar. The facing strokes of the
+        // two frames are a cell height apart, centered on rows 5 and 6.
+        for (top, bottom) in [(20., 110.5), (129.5, 210.5)] {
+            assert!(ops.iter().any(|op| matches!(op,
+                NativePrimitive::Box { rect, stroke: Some((_, 1.)), .. }
+                if rect.x == 4.5 && rect.width == 111.
+                    && rect.y == top && rect.y + rect.height == bottom
+            )));
+        }
+        for x in [0., 110.] {
+            assert!(ops.iter().any(|op| matches!(op,
+                NativePrimitive::Box { rect, clip, fill: INK, .. }
+                if rect.x == 4.5 && rect.width == 111. && rect.height > 20.
+                    && clip.x == x && clip.width == 10. && clip.height == 20.
+            )));
+        }
+        assert_eq!(surface.cells.cell(11, 2).unwrap().symbol(), "▐");
+        assert!(ops.iter().any(|op| matches!(op,
+            NativePrimitive::Accent { rect, .. }
+            if rect.x + rect.width * 0.5 == 115. && rect.y == 40.
+        )));
     }
 
     #[test]

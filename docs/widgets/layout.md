@@ -368,6 +368,7 @@ over clickable labels.
 | `border_merge_mode` | `BorderMergeMode` | `Replace` \| `Exact` \| `Fuzzy` (default `Exact`) |
 | `border_gradient` | `Option<ColorGradient>` | Horizontal RGB gradient for border glyphs in `BorderMergeMode::Replace`. Labels and merged borders retain their solid style. |
 | `join_frame` | `bool` | Draw junction caps when adjacent to another bordered Frame |
+| `centered_border` | `bool` | Center native strokes in the reserved border cells (default `false`) |
 | `detached_heading` | `bool` | Leave a visual gap below a preceding heading on native hosts (default `false`) |
 | `active_tab` | `usize` | Active border tab index |
 | `tab_titles` | `IntoIterator<Item = impl Into<RichText>>` | Border-embedded tab titles |
@@ -413,8 +414,13 @@ their terminal cells. Plain, thick and double borders keep square corners,
 including the background and shadow of a matching overlay. For curved edges
 use `BorderStyle::Rounded` and give overlays a nonzero chrome radius.
 Hosts can draw the outline around a pane or dialog and
-interrupt it for embedded header and footer labels. Each edge moves inward
-only when it carries a label. A padded, single-row heading marked with
+interrupt it for embedded header and footer labels. To separate adjacent
+frames without spending a row or column on padding, use
+`.centered_border(true)`. The strokes and integrated thumbs sit in the
+middle of their cells. A joined heading stays flush and follows the inset
+sides. Outer overlay contours keep their usual placement.
+
+A padded, single-row heading marked with
 `Element::semantic_role(SemanticRole::Heading)` immediately above an unlabeled
 frame can share its rounded outline when the two siblings are flush and equally
 wide. Set `.detached_heading(true)` on the frame to give the bar its own

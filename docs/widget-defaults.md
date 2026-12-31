@@ -496,6 +496,7 @@ Note: `Frame` is the public builder; these defaults come from its `FrameNode` ba
 | `border_merge_mode` | `BorderMergeMode::Exact` |
 | `border_gradient` | `None` |
 | `join_frame` | `false` |
+| `centered_border` | `false` |
 | `detached_heading` | `false` |
 | `style` | `Style::default()` |
 | `width` | `Length::Flex(1)` |

@@ -159,6 +159,7 @@
     {"name": "border_edges", "description": "Set which border edges reserve layout space and render as frame chrome.", "parameters": [{"name": "border_edges", "type": "BorderEdges"}], "default": "BorderEdges::All"},
     {"name": "border_merge_mode", "description": "Set merge behavior for overlapping frame border symbols.", "parameters": [{"name": "merge_mode", "type": "BorderMergeMode"}], "default": "BorderMergeMode::Exact"},
     {"name": "border_gradient", "description": "Paint unmerged border glyphs with a horizontal RGB ramp.", "parameters": [{"name": "gradient", "type": "Option<ColorGradient>"}], "default": "None"},
+    {"name": "centered_border", "description": "Center native strokes in the reserved border cells.", "parameters": [{"name": "centered", "type": "bool"}], "default": "false"},
     {"name": "detached_heading", "description": "Leave a small gap under a flush, single-row sibling marked as a heading.", "parameters": [{"name": "detached", "type": "bool"}], "default": "false"},
     {"name": "join_frame", "description": "Join borders with neighboring frames when edges touch.", "parameters": [{"name": "join", "type": "bool"}], "default": "false"},
     {"name": "padding", "description": "Set padding.", "parameters": [{"name": "padding", "type": "impl Into<Padding>"}], "default": "Padding::default()"},

@@ -785,6 +785,15 @@ impl Frame {
         self
     }
 
+    /// Center native strokes in the reserved border cells.
+    ///
+    /// Adjacent frames gain space without changing layout or hit targets.
+    /// A joined heading stays flush and follows the inset sides.
+    pub fn centered_border(mut self, centered: bool) -> Self {
+        self.props.centered_border = centered;
+        self
+    }
+
     /// Leave a small gap under a flush, single-row sibling marked as a heading.
     ///
     /// Native drawing uses space within both border rows so a bar below the
@@ -1031,6 +1040,7 @@ impl crate::layout::hash::LayoutHash for Frame {
         self.props.border_edges.hash(hasher);
         self.props.border_merge_mode.hash(hasher);
         self.props.join_frame.hash(hasher);
+        self.props.centered_border.hash(hasher);
         self.props.detached_heading.hash(hasher);
         self.props.padding.hash(hasher);
         self.props.compact.hash(hasher);
