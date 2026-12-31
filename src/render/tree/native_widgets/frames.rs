@@ -3,7 +3,6 @@
 //! taken over a band, in which case that paint must survive intact.
 use super::{Control, colors, overlay::Heading};
 use crate::app::presentation::OverlaySurfaceKey;
-use crate::automation::SemanticRole;
 use crate::core::node::{Node, NodeTree};
 use crate::host::{NativePrimitive, NativeRect, PresentationFrame};
 use crate::render::common::{from_cell_color, paint_to_cell_bg, to_cell_color};
@@ -11,7 +10,7 @@ use crate::render::renderers::frame::render::decoration_band;
 use crate::render::tree::{native_geometry::chrome_rect, surfaces::inherited_surface_bg};
 use crate::style::{BorderEdges, Color, Edge, Padding, Rect};
 use crate::widgets::internal::{FrameNode, compute_frame_geometry};
-use crate::widgets::{DecorationGlyph, DecorationPlacement, EdgeDecoration};
+use crate::widgets::{DecorationGlyph, DecorationPlacement, EdgeDecoration, HeadingMode};
 
 fn parent_background(tree: &NodeTree, node: &Node, frame: &PresentationFrame<'_>) -> Color {
     node.parent.map_or(Color::Reset, |parent| {
@@ -33,7 +32,7 @@ pub(super) fn status_bar(
     if node.rect.h != 1 || node.rect.w < 2 || bar != paint.clip {
         return;
     }
-    let Some(fills) = cap_colors(paint, bar, false) else {
+    let Some(fills) = cap_colors(paint, bar) else {
         return;
     };
     // Match detached headings on frames with centered borders. The curve
@@ -90,12 +89,17 @@ pub(super) fn paint(
         // An inline decoration occupies a band. It does not lift the panel.
         0.
     };
-    let bar =
-        if panel.border && !panel.has_header && !panel.header.has_labels() && node.rect == inner {
-            preceding_bar(tree, node, frame, index, paint)
-        } else {
-            None
-        };
+    let detached = panel.heading_mode == HeadingMode::Detached;
+    let bar = if panel.heading_mode != HeadingMode::Independent
+        && panel.border
+        && !panel.has_header
+        && !panel.header.has_labels()
+        && node.rect == inner
+    {
+        preceding_bar(tree, node, frame, index, paint)
+    } else {
+        None
+    };
     if !outer_overlay {
         // A pane is composited over its terminal fallback. A transparent
         // hole would expose the square cell underneath. Reset resolves to
@@ -107,7 +111,7 @@ pub(super) fn paint(
     paint.rect = paint.translated(node.rect, inner);
     let body = if panel.border {
         let heading = match bar {
-            Some(_) if panel.detached_heading => Heading::Detached,
+            Some(_) if detached => Heading::Detached,
             Some((_, Some(_))) => Heading::Joined,
             Some((_, None)) => Heading::GlyphCaps,
             None => Heading::None,
@@ -121,7 +125,7 @@ pub(super) fn paint(
         if let Some((area, Some(fill))) = bar {
             // Keep the entire turn inside the padded cap after insetting the sides.
             let cap = radius.min(paint.cw - (body.x - area.x));
-            bar_corners(paint, area, body, cap, [fill; 2], panel.detached_heading);
+            bar_corners(paint, area, body, cap, [fill; 2], detached);
         }
         decorations(paint, panel, body, radius, start).is_some()
     }) else {
@@ -153,7 +157,7 @@ fn preceding_bar(
     let siblings = &tree.node(node.parent?).children;
     let at = siblings.iter().position(|&id| id == node.id)?;
     let heading = tree.node(*siblings.get(at.checked_sub(1)?)?);
-    if heading.semantic_role != Some(SemanticRole::Heading) || heading.rect.h != 1 {
+    if heading.rect.h != 1 {
         return None;
     }
     let (owner, area, clip) = chrome_rect(tree, heading.id, frame)?;
@@ -165,22 +169,21 @@ fn preceding_bar(
     {
         return None;
     }
-    Some((area, cap_fill(paint, area, false)))
+    Some((area, cap_fill(paint, area)))
 }
 
-fn cap_fill(paint: &Control<'_, '_>, bar: NativeRect, integrated: bool) -> Option<Color> {
-    let [a, b] = cap_colors(paint, bar, integrated)?;
+fn cap_fill(paint: &Control<'_, '_>, bar: NativeRect) -> Option<Color> {
+    let [a, b] = cap_colors(paint, bar)?;
     (a == b).then_some(a)
 }
 
-fn cap_colors(paint: &Control<'_, '_>, bar: NativeRect, integrated: bool) -> Option<[Color; 2]> {
+fn cap_colors(paint: &Control<'_, '_>, bar: NativeRect) -> Option<[Color; 2]> {
     let left = paint.at(bar.x, bar.y)?;
     let right = paint.at(bar.x + bar.width - paint.cw, bar.y)?;
-    let (a, b) = match (left.symbol(), right.symbol()) {
-        (" ", " ") => (colors(left).1, colors(right).1),
-        ("▐", "▌") if integrated => (colors(left).0, colors(right).0),
-        _ => return None,
-    };
+    if left.symbol() != " " || right.symbol() != " " {
+        return None;
+    }
+    let (a, b) = (colors(left).1, colors(right).1);
     (a.to_rgb().is_some() && b.to_rgb().is_some()).then_some([a, b])
 }
 
@@ -210,11 +213,11 @@ fn bar_corners(
     }
 }
 
-pub(super) fn border_decoration(panel: &FrameNode, edge: Edge) -> bool {
+pub(super) fn border_decoration(panel: &FrameNode, edge: Edge) -> Option<&EdgeDecoration> {
     panel
         .decorations
         .iter()
-        .any(|d| d.edge == edge && d.placement == DecorationPlacement::Border)
+        .rfind(|d| d.edge == edge && d.placement == DecorationPlacement::Border)
 }
 
 pub(super) fn decorations(
@@ -258,10 +261,10 @@ pub(super) fn decorations(
             band = band.inset(Padding {
                 left: sides
                     .left
-                    .max(u16::from(border_decoration(panel, Edge::Left))),
+                    .max(u16::from(border_decoration(panel, Edge::Left).is_some())),
                 right: sides
                     .right
-                    .max(u16::from(border_decoration(panel, Edge::Right))),
+                    .max(u16::from(border_decoration(panel, Edge::Right).is_some())),
                 ..Padding::default()
             });
         }
@@ -274,8 +277,18 @@ pub(super) fn decorations(
             && decoration.edge == Edge::Top
             && decoration.placement == DecorationPlacement::Border
         {
-            let fill = cap_fill(paint, area, true)?;
-            if paint.at(area.x, area.y)?.symbol() == " " {
+            if decoration.half_cell_caps {
+                for (x, cap) in [
+                    (area.x, decoration.cap_start),
+                    (area.x + area.width - paint.cw, decoration.cap_end),
+                ] {
+                    let glyph = cap.unwrap_or(decoration.glyph).resolve(Edge::Top);
+                    if paint.at(x, area.y)?.symbol() != glyph.encode_utf8(&mut [0; 4]) {
+                        return None;
+                    }
+                }
+            } else {
+                let fill = cap_fill(paint, area)?;
                 bar_corners(paint, area, body, radius, [fill; 2], false);
             }
             continue;
@@ -645,7 +658,7 @@ mod tests {
     use crate::automation::SemanticRole;
     use crate::host::{HostProfile, HostedApp, NativePrimitive, PixelSize};
     use crate::prelude::*;
-    use crate::widgets::{DecorationGlyph, DecorationPlacement, EdgeDecoration};
+    use crate::widgets::{DecorationGlyph, DecorationPlacement, EdgeDecoration, HeadingMode};
 
     const INK: Color = Color::Rgb(241, 53, 120);
     const BASE: Color = Color::Rgb(5, 6, 12);
@@ -767,9 +780,10 @@ mod tests {
                     .style(Style::new().bg(INK))
                     .child(Text::new("Build"))
                     .into();
-                let tile = || {
+                let tile = |mode| {
                     Frame::new()
                         .height(Length::Px(5))
+                        .heading_mode(mode)
                         .centered_border(true)
                         .border_style(BorderStyle::Rounded)
                         .style(Style::new().fg(Color::White).bg(PANEL))
@@ -788,9 +802,9 @@ mod tests {
                 };
                 VStack::new()
                     .style(Style::new().bg(BASE))
-                    .child(bar.semantic_role(SemanticRole::Heading))
-                    .child(tile())
-                    .child(tile())
+                    .child(bar)
+                    .child(tile(HeadingMode::Joined))
+                    .child(tile(HeadingMode::Independent))
                     .into()
             }
         }
@@ -861,8 +875,9 @@ mod tests {
                     frame = frame.decoration(
                         EdgeDecoration::new(Edge::Top)
                             .glyph(Custom(' '))
-                            .cap_start(Custom('▐'))
-                            .cap_end(Custom('▌'))
+                            .cap_start(Custom('<'))
+                            .cap_end(Custom('>'))
+                            .half_cell_caps(true)
                             .style(Style::new().fg(INK).bg(PANEL)),
                     );
                 }
@@ -926,7 +941,7 @@ mod tests {
             let frame = app.frame().unwrap().unwrap();
             let surface = &frame.surfaces[usize::from(modal)];
             let (left, right, cap) = if half {
-                (0, 8, ("▐", "▌"))
+                (0, 8, ("<", ">"))
             } else {
                 (1, 7, ("<", ">"))
             };
@@ -1010,7 +1025,7 @@ mod tests {
 
     #[test]
     fn only_a_flush_heading_gets_a_solid_seam_on_a_dashed_frame() {
-        struct Seam(Option<&'static str>, bool, bool);
+        struct Seam(Option<&'static str>, bool, Option<HeadingMode>);
         impl Component for Seam {
             type Properties = ();
             type State = ();
@@ -1029,15 +1044,14 @@ mod tests {
                         .into();
                     root = root.child(bar.semantic_role(SemanticRole::Heading));
                 }
-                root.child(
-                    Frame::new()
-                        .border_style(BorderStyle::HeavyTripleDashed)
-                        .style(Style::new().fg(Color::White))
-                        .centered_border(self.1)
-                        .detached_heading(self.2)
-                        .child(Text::new("log")),
-                )
-                .into()
+                let mut frame = Frame::new()
+                    .border_style(BorderStyle::HeavyTripleDashed)
+                    .style(Style::new().fg(Color::White))
+                    .centered_border(self.1);
+                if let Some(mode) = self.2 {
+                    frame = frame.heading_mode(mode);
+                }
+                root.child(frame.child(Text::new("log"))).into()
             }
         }
         let mut profile = HostProfile::new(
@@ -1052,11 +1066,13 @@ mod tests {
         let padded = Some(" Build    ");
         let capped = Some("<Build   >");
         for (pane, joined) in [
-            (Seam(padded, true, false), true),
-            (Seam(capped, false, false), true),
-            (Seam(capped, true, false), false),
-            (Seam(padded, false, true), false),
-            (Seam(None, false, false), false),
+            // A semantic heading alone never joins the frame.
+            (Seam(padded, false, None), false),
+            (Seam(padded, true, Some(HeadingMode::Joined)), true),
+            (Seam(capped, false, Some(HeadingMode::Joined)), true),
+            (Seam(capped, true, Some(HeadingMode::Joined)), false),
+            (Seam(padded, false, Some(HeadingMode::Detached)), false),
+            (Seam(None, false, Some(HeadingMode::Joined)), false),
         ] {
             let mut app = HostedApp::new(App::new(), pane, (), profile, ()).unwrap();
             let frame = app.frame().unwrap().unwrap();
@@ -1107,6 +1123,7 @@ mod tests {
                     bar = bar
                         .cap_start(Custom('▐'))
                         .cap_end(Custom('▌'))
+                        .half_cell_caps(true)
                         .style(Style::new().fg(INK).bg(PANEL));
                 }
                 Frame::new()
@@ -1224,6 +1241,7 @@ mod tests {
         struct Float {
             padding: u16,
             resize: f32,
+            half: bool,
         }
         impl Component for Float {
             type Properties = ();
@@ -1243,6 +1261,7 @@ mod tests {
                             .glyph(Custom(' '))
                             .cap_start(Custom('▐'))
                             .cap_end(Custom('▌'))
+                            .half_cell_caps(self.half)
                             .style(Style::new().fg(INK).bg(PANEL)),
                     )
                     .child(Text::new("log"));
@@ -1263,14 +1282,29 @@ mod tests {
         );
         profile.native_rendering = true;
         profile.max_surfaces = 4;
-        for (padding, resize) in [(0, 0.), (1, 0.), (0, -0.5)] {
-            let mut app =
-                HostedApp::new(App::new(), Float { padding, resize }, (), profile, ()).unwrap();
+        for (padding, resize, half) in [
+            (0, 0., true),
+            (0, 0., false),
+            (1, 0., true),
+            (0, -0.5, true),
+        ] {
+            let mut app = HostedApp::new(
+                App::new(),
+                Float {
+                    padding,
+                    resize,
+                    half,
+                },
+                (),
+                profile,
+                (),
+            )
+            .unwrap();
             let frame = app.frame().unwrap().unwrap();
             let pane = &frame.surfaces[1];
             let chrome = pane.chrome_box.unwrap();
             assert!(pane.shadow.is_some());
-            if padding == 0 && resize == 0. {
+            if half && padding == 0 && resize == 0. {
                 assert_eq!((chrome.x, chrome.width, chrome.height), (6, 121, 125));
                 assert_eq!(pane.corner_radius, 0.);
                 assert_eq!(pane.clip.width, 132);

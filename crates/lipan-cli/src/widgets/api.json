@@ -160,7 +160,8 @@
     {"name": "border_merge_mode", "description": "Set merge behavior for overlapping frame border symbols.", "parameters": [{"name": "merge_mode", "type": "BorderMergeMode"}], "default": "BorderMergeMode::Exact"},
     {"name": "border_gradient", "description": "Paint unmerged border glyphs with a horizontal RGB ramp.", "parameters": [{"name": "gradient", "type": "Option<ColorGradient>"}], "default": "None"},
     {"name": "centered_border", "description": "Center native strokes in the reserved border cells.", "parameters": [{"name": "centered", "type": "bool"}], "default": "false"},
-    {"name": "detached_heading", "description": "Leave a small gap under a flush, single-row sibling marked as a heading.", "parameters": [{"name": "detached", "type": "bool"}], "default": "false"},
+    {"name": "heading_mode", "description": "Choose how the native frame meets a flush, single-row heading above it.", "parameters": [{"name": "mode", "type": "HeadingMode"}], "default": "HeadingMode::Independent"},
+    {"name": "detached_heading", "description": "Shorthand for `HeadingMode::Detached` when true or `HeadingMode::Joined` when false.", "parameters": [{"name": "detached", "type": "bool"}]},
     {"name": "join_frame", "description": "Join borders with neighboring frames when edges touch.", "parameters": [{"name": "join", "type": "bool"}], "default": "false"},
     {"name": "padding", "description": "Set padding.", "parameters": [{"name": "padding", "type": "impl Into<Padding>"}], "default": "Padding::default()"},
     {"name": "decoration", "description": "Add an edge decoration.", "parameters": [{"name": "decoration", "type": "EdgeDecoration"}]},
@@ -198,7 +199,7 @@
     {"name": "search_palette_hub", "path": "examples/search_palette_hub.rs"},
     {"name": "animated_showcase", "path": "examples/animated_showcase.rs"}
    ],
-   "types": ["RichText", "Style", "TabEdge", "TabVariant", "BorderLabels", "FrameLabel", "StyleSlot", "BorderStyle", "BorderEdges", "BorderMergeMode", "ColorGradient", "Padding", "EdgeDecoration", "Element", "Length", "FocusScope", "Align", "Callback", "TabsEvent"]
+   "types": ["RichText", "Style", "TabEdge", "TabVariant", "BorderLabels", "FrameLabel", "StyleSlot", "BorderStyle", "BorderEdges", "BorderMergeMode", "ColorGradient", "HeadingMode", "Padding", "EdgeDecoration", "Element", "Length", "FocusScope", "Align", "Callback", "TabsEvent"]
   },
   "Grid": {
    "source": "src/widgets/grid/mod.rs",
@@ -6169,7 +6170,8 @@
     {"name": "focus_style", "type": "Option<Style>", "description": "Optional style applied when focused."},
     {"name": "hover_style", "type": "Option<Style>", "description": "Optional style applied when hovered."},
     {"name": "cap_start", "type": "Option<DecorationGlyph>", "description": "Optional glyph for the start cap (top/left)."},
-    {"name": "cap_end", "type": "Option<DecorationGlyph>", "description": "Optional glyph for the end cap (bottom/right)."}
+    {"name": "cap_end", "type": "Option<DecorationGlyph>", "description": "Optional glyph for the end cap (bottom/right)."},
+    {"name": "half_cell_caps", "type": "bool", "description": "Align native side borders to half-cell caps on a header decoration."}
    ],
    "constructors": [
     {"name": "new", "signature": "pub fn new(edge: Edge) -> Self", "description": "Create a new decoration targeting the given edge."}
@@ -6182,6 +6184,7 @@
     {"name": "hover_style", "description": "Set the style used when hovered.", "parameters": [{"name": "style", "type": "Style"}]},
     {"name": "cap_start", "description": "Set the start cap glyph.", "parameters": [{"name": "glyph", "type": "DecorationGlyph"}]},
     {"name": "cap_end", "description": "Set the end cap glyph.", "parameters": [{"name": "glyph", "type": "DecorationGlyph"}]},
+    {"name": "half_cell_caps", "description": "Align native side borders with the inner half of each header cap cell.", "parameters": [{"name": "half", "type": "bool"}]},
     {"name": "placement", "description": "Set the placement relative to the frame.", "parameters": [{"name": "placement", "type": "DecorationPlacement"}]}
    ]
   },
@@ -7132,6 +7135,17 @@
    "fields": [
     {"name": "row", "type": "usize", "description": "Zero-based row index in the grid."},
     {"name": "col", "type": "usize", "description": "Zero-based column index in the grid."}
+   ]
+  },
+  "HeadingMode": {
+   "import": "tui_lipan::HeadingMode",
+   "kind": "enum",
+   "source": "src/widgets/frame/mod.rs",
+   "description": "How a native frame meets a flush, single-row sibling directly above it.",
+   "variants": [
+    {"name": "Independent", "description": "Leave the sibling untouched and draw the frame independently."},
+    {"name": "Joined", "description": "Share the frame outline with the heading."},
+    {"name": "Detached", "description": "Give the heading its own corners and leave space above the frame."}
    ]
   },
   "HeatmapCellMode": {

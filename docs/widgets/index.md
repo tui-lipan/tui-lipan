@@ -42,7 +42,7 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `HStack` | Horizontal stack container |
 | `ZStack` | Overlay container (children stacked) |
 | `Canvas` | Absolute-positioned child container with local `Rect` placement |
-| `Frame` | Container with optional centered borders, joined or detached headings, header/footer labels and tabs |
+| `Frame` | Container with optional centered borders, [heading modes](../enums.md#headingmode), header/footer labels and tabs |
 | `Grid` | Explicit tracks or auto-fit columns by minimum cell width |
 | `Flow` | Wrapping rows with optional row limit and hidden count |
 | `ScrollView` | Scrollable container with [on-demand rows and indexed key lookup](layout.md#building-rows-on-demand) or retained offscreen controls for forms |

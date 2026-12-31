@@ -115,8 +115,9 @@ impl Control<'_, '_> {
         let r = self.rect;
         let w = (r.width / self.cw).round() as u16;
         let h = (r.height / self.ch).round() as u16;
-        let decorated = |edge| frames::border_decoration(panel, edge);
-        let content = panel.has_header && !decorated(Edge::Top);
+        let decorated = |edge| frames::border_decoration(panel, edge).is_some();
+        let header = frames::border_decoration(panel, Edge::Top);
+        let content = panel.has_header && header.is_none();
         if w < 3
             || h < 3
             || !panel.border
@@ -132,10 +133,7 @@ impl Control<'_, '_> {
 
         // A content header owns its cells between the two corners. A filled
         // top decoration may also occupy both corners (padded or half caps).
-        let half_caps = panel.has_header
-            && decorated(Edge::Top)
-            && self.relative_cell(0, 0)?.symbol() == "▐"
-            && self.relative_cell(w - 1, 0)?.symbol() == "▌";
+        let half_caps = panel.has_header && header.is_some_and(|d| d.half_cell_caps);
 
         // Unlike a label, a live header stays in the cell layer. Insetting
         // an overlay's clip would cut off the top half of those glyphs.

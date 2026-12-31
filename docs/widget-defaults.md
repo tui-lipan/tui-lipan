@@ -498,7 +498,7 @@ Note: `Frame` is the public builder; these defaults come from its `FrameNode` ba
 | `border_gradient` | `None` |
 | `join_frame` | `false` |
 | `centered_border` | `false` |
-| `detached_heading` | `false` |
+| `heading_mode` | `HeadingMode::Independent` |
 | `style` | `Style::default()` |
 | `width` | `Length::Flex(1)` |
 | `height` | `Length::Flex(1)` |
