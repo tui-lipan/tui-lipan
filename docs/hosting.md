@@ -36,8 +36,8 @@ clip and opacity. Interpret the operations together with the original cells.
   `glyphs` is true. Keep all other cell backgrounds.
 - Draw boxes and text in order above the cells and below foreground images.
   For `Label`, lift the glyphs from the source `rect` once, apply `offset_x`,
-  then clip to the label gap. A noninteractive title can move one cell away
-  from a corner. Interactive labels and toast actions keep their hit regions.
+  then clip to the label gap. Frame headers and footers keep their original
+  cell columns. Their gaps narrow near rounded corners.
   Map shaped text hits back to the original cells. Badge labels and lines
   containing private-use icons keep their grid spacing on native hosts.
 - Let labels and `Accent` marks extend past the contour within their

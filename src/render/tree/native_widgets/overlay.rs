@@ -345,17 +345,7 @@ impl Control<'_, '_> {
                 }
                 continue;
             }
-            let interactive = if i == 0 {
-                panel.header.has_interactive_labels()
-            } else {
-                panel.footer.has_interactive_labels()
-            };
-            self.label_row(
-                &outline,
-                i == 1,
-                labels,
-                interactive || layer == Some(OverlayLayer::Toast),
-            );
+            self.label_row(&outline, i == 1, labels);
         }
         for x in [r.x, r.x + r.width - self.cw] {
             let strip = NativeRect::new(x, r.y + self.ch, self.cw, r.height - 2. * self.ch);
@@ -466,7 +456,7 @@ impl Control<'_, '_> {
         }
     }
 
-    fn label_row(&mut self, outline: &Outline, footer: bool, labels: &[Range<u16>], fixed: bool) {
+    fn label_row(&mut self, outline: &Outline, footer: bool, labels: &[Range<u16>]) {
         let r = self.rect;
         let y = if footer {
             r.y + r.height - self.ch
@@ -476,8 +466,7 @@ impl Control<'_, '_> {
         let right = r.x + r.width;
         let ch = self.ch;
         let strip = |start: f32, end: f32| NativeRect::new(start, y, end - start, ch);
-        // Restore the entire row before painting any gaps or shifted
-        // glyphs. A label can straddle two original cell masks.
+        // Restore the entire row before drawing gaps that span cell masks.
         let mut mask_start = r.x;
         for label in labels {
             let x = r.x + f32::from(label.start) * self.cw;
@@ -490,25 +479,24 @@ impl Control<'_, '_> {
 
         let mut line_start = r.x;
         let gap = (self.cw * 0.5).floor();
+        // Keep the label in its cells. Narrow the gap near a corner so the
+        // stroke can finish the turn without crossing into the text.
+        let radius = if outline.joined && !footer {
+            0.
+        } else {
+            outline.radius
+        };
+        let left_turn = outline.body.x + radius;
+        let right_turn = outline.body.x + outline.body.width - radius;
         for (i, label) in labels.iter().enumerate() {
             let x = r.x + f32::from(label.start) * self.cw;
             let end = r.x + f32::from(label.end) * self.cw;
             let rect = strip(x, end);
-            // Leave room for the curve when a noninteractive title has no
-            // cell padding. Never move a hit target or crowd a neighbor.
             let next = labels
                 .get(i + 1)
                 .map_or(right, |l| r.x + f32::from(l.start) * self.cw);
-            let offset_x = if !fixed && x == r.x + self.cw && next - end >= 3. * self.cw {
-                self.cw
-            } else if !fixed && end == right - self.cw && x - line_start >= 2. * self.cw {
-                -self.cw
-            } else {
-                0.
-            };
-            let from = (x + offset_x - gap).max(line_start);
-            // Do not clip a neighboring label when both slots truncate.
-            let to = (end + offset_x + gap).min(next);
+            let from = (x - gap).max(left_turn.min(x)).max(line_start);
+            let to = (end + gap).min(right_turn.max(end)).min(next);
             self.band(outline, strip(line_start, from), true);
             let clip = strip(from, to);
             self.band(outline, clip, false);
@@ -518,7 +506,7 @@ impl Control<'_, '_> {
                 background: outline.paper,
                 footer,
                 overlay: outline.overlay,
-                offset_x,
+                offset_x: 0.,
             });
             line_start = to;
         }

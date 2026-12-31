@@ -1082,15 +1082,22 @@ mod tests {
                                 op,
                                 NativePrimitive::Label {
                                     footer: true,
-                                    offset_x: 10.,
+                                    offset_x: 0.,
                                     ..
                                 }
                             )
                         })
-                        .expect("flush footer clears the curve");
-                    let NativePrimitive::Label { clip: gap, .. } = ops[index] else {
+                        .expect("footer keeps its original column");
+                    let NativePrimitive::Label {
+                        rect, clip: gap, ..
+                    } = ops[index]
+                    else {
                         unreachable!()
                     };
+                    assert_eq!(rect.intersection(gap), rect);
+                    if style == BorderStyle::Rounded {
+                        assert!(gap.x >= rect.x - 2., "the footer gap cuts into the turn");
+                    }
                     for later in &ops[index + 1..] {
                         if let NativePrimitive::Box {
                             rect,
@@ -1102,7 +1109,7 @@ mod tests {
                             let overlap = rect.intersection(*clip).intersection(gap);
                             assert!(
                                 overlap.width == 0. || overlap.height == 0.,
-                                "the parent fill must not cover the shifted last glyph"
+                                "the parent fill must not cover the footer"
                             );
                         }
                     }
@@ -1146,8 +1153,9 @@ mod tests {
                     let (ink, bend) = stroke_at(6.5, 169.5);
                     assert_eq!(ink, INK);
                     assert!((1.0..2.0).contains(&bend));
-                    assert!(stroke_at(9.5, 169.5).1 < bend);
-                    assert_eq!(stroke_at(10.5, 169.5), (Color::White, 1.));
+                    assert!(stroke_at(7.5, 169.5).1 < bend);
+                    // The line resumes after "Ready" and the half-cell gap.
+                    assert_eq!(stroke_at(65.5, 169.5), (Color::White, 1.));
                     assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Box{rect,radius,fill:INK,..} if rect.y==0. && rect.width==260. && *radius>0.)));
                     assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Box{rect,radius,stroke:Some(_),..} if rect.y==20. && rect.width==260. && *radius==0.)));
                 }

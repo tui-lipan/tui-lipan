@@ -324,7 +324,13 @@ fn assert_outer_border(surface: &Surface<'_>, cell: PixelSize) -> NativeRect {
     };
     assert!(masked(NativeRect::new(0.0, 0.0, cw, ch)));
     assert!(!masked(title), "native border erased the embedded title");
-    assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Label {rect,clip,overlay:true,footer:false,offset_x,..} if *rect==title && clip.x<=rect.x+offset_x && clip.x+clip.width>=rect.x+offset_x+rect.width )), "the title must be visible across the stroke");
+    assert!(
+        surface.primitives.iter().any(|op| matches!(op,
+            NativePrimitive::Label { rect, clip, overlay: true, footer: false, offset_x: 0., .. }
+            if *rect == title && rect.intersection(*clip) == title
+        )),
+        "the title must be visible at its original cell position"
+    );
     body
 }
 
@@ -570,13 +576,21 @@ fn footer_and_header_move_independently_without_reflowing_content() {
                 NativePrimitive::Label {
                     footer: true,
                     overlay: true,
+                    offset_x: 0.,
+                    rect,
                     ..
-                }
+                } if rect.x == 160.
             )),
             footer
         );
         if header {
-            assert!(overlay.primitives.iter().any(|op|matches!(op,NativePrimitive::Label{footer:false,rect,offset_x,..} if rect.x+offset_x==20.)), "the title aligns with the field");
+            assert!(
+                overlay.primitives.iter().any(|op| matches!(op,
+                    NativePrimitive::Label { footer: false, rect, offset_x: 0., .. }
+                    if rect.x == 10.
+                )),
+                "the title stays one cell to the left of the padded field"
+            );
         }
     }
 }
