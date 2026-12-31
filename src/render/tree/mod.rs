@@ -3486,8 +3486,8 @@ pub(crate) fn native_display_list(
         return output;
     }
     native_widgets::collect(tree, focused, frame, &mut output, native_text);
-    if native_text {
-        native_text::collect(tree, frame, &mut output, paragraphs);
+    if native_text || paragraphs {
+        native_text::collect(tree, frame, &mut output, native_text, paragraphs);
     }
     output
 }

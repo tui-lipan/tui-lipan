@@ -22,18 +22,18 @@ pub(super) fn collect(
     tree: &NodeTree,
     frame: &PresentationFrame<'_>,
     output: &mut [super::NativeDrawing],
+    native_text: bool,
     paragraphs: bool,
 ) {
     let cw = frame.cell_size.width as f32;
     let ch = frame.cell_size.height as f32;
     for node in tree.iter() {
-        if !matches!(
-            node.kind,
-            NodeKind::Text(_)
-                | NodeKind::DocumentView(_)
-                | NodeKind::List(_)
-                | NodeKind::Checkbox(_)
-        ) {
+        let eligible = match node.kind {
+            NodeKind::DocumentView(_) => true,
+            NodeKind::Text(_) | NodeKind::List(_) | NodeKind::Checkbox(_) => native_text,
+            _ => false,
+        };
+        if !eligible {
             continue;
         }
         let Some((index, bounds, clip)) = surface_rect(tree, node.id, frame) else {

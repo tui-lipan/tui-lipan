@@ -22,9 +22,18 @@ a list of `NativePrimitive` operations for controls and frames alongside its
 complete cell grid. Labels, buttons and documents keep their cell spacing.
 Leave the setting off (the default) for a grid-only host.
 
-To shape eligible text separately, also set `profile.native_text = true`.
-Only enable it if the host can map shaped text hits back to cells. Discard
-the old hit maps whenever the host replaces a surface's drawing list.
+With native rendering enabled, choose which text the window shapes.
+Both options default to `false`.
+
+| `native_text` | `native_paragraphs` | Eligible labels and buttons | Eligible document lines |
+| --- | --- | --- | --- |
+| `false` | `false` | Grid | Grid |
+| `false` | `true` | Grid | Shaped with optional reflow |
+| `true` | `false` | Shaped | Shaped within each row |
+| `true` | `true` | Shaped | Shaped with optional reflow |
+
+Enable either option only if the host can map shaped text hits back to cells.
+Discard old hit maps whenever the host replaces a surface's drawing list.
 
 Coordinates are physical pixels relative to the surface. Apply its origin,
 clip and opacity. Interpret the operations together with the original cells.
@@ -67,8 +76,9 @@ persists until changed and leaves terminal output alone.
 
 ### Reflowing document prose
 
-A standalone window with native rendering and native text enabled can set
-`profile.native_paragraphs = true`. Each `Surface::paragraphs` entry covers
+A window that previously enabled both text options can now set
+`profile.native_text = false` and keep `profile.native_paragraphs = true`
+to shape only `DocumentView` prose. Each `Surface::paragraphs` entry covers
 the visible portion of a soft-wrapped `DocumentView` paragraph. The grid,
 scroll range, layout and original `Surface::primitives` stay intact.
 

@@ -423,9 +423,10 @@ or unmount disconnects the resize observer and releases both resources.
 ### Hosted runtime state
 
 An opt-in native host can [reflow prose](hosting.md#reflowing-document-prose)
-inside a document's existing row allocation. Paragraphs travel with each
-retained surface. The framework derives style runs and selection from the
-painted cells. It pins rows crossing a moving clip to their source rows.
+inside a document's existing row allocation while keeping controls and labels
+on the cell grid. Paragraphs travel with each retained surface. The framework
+derives style runs and selection from the painted cells. It pins rows crossing
+a moving clip to their source rows.
 Hosts can retain each line's glyph-to-cell map until the next presentation.
 Changes to the paragraph invalidate damage alongside the drawing list.
 

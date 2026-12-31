@@ -215,6 +215,7 @@ fn native_text_and_controls_follow_the_host_and_the_current_view() {
         fn view(&self, ctx: &Context<Self>) -> Element {
             ctx.set_native_rendering(ctx.state);
             VStack::new()
+                .child(Text::new("Label"))
                 .child(Button::filled("Open").padding(0))
                 .child(Slider::new(0.0).show_value(false))
                 .child(DocumentView::new("office אבג 界abc").scrollbar(false))
@@ -233,8 +234,9 @@ fn native_text_and_controls_follow_the_host_and_the_current_view() {
     assert!(frame.surfaces[0].paragraphs.is_empty());
 
     options.native_rendering = true;
-    for native_text in [false, true] {
+    for (native_text, paragraphs) in [(false, false), (true, false), (false, true), (true, true)] {
         options.native_text = native_text;
+        options.native_paragraphs = paragraphs;
         let mut app = host(options);
         for enabled in [true, false, true] {
             app.advance().unwrap();
@@ -248,14 +250,15 @@ fn native_text_and_controls_follow_the_host_and_the_current_view() {
                     .any(|op| matches!(op, NativePrimitive::Box { .. })),
                 enabled
             );
-            assert_eq!(
-                surface
-                    .primitives
-                    .iter()
-                    .any(|op| matches!(op, NativePrimitive::Text {text, ..} if text == "Open")),
-                enabled && native_text
-            );
-            assert_eq!(!surface.paragraphs.is_empty(), enabled && native_text);
+            let shaped = |prefix: &str| {
+                surface.primitives.iter().any(|op| {
+                    matches!(op, NativePrimitive::Text { text, .. } if text.starts_with(prefix))
+                })
+            };
+            assert_eq!(shaped("Label"), enabled && native_text);
+            assert_eq!(shaped("Open"), enabled && native_text);
+            assert_eq!(shaped("office"), enabled && (native_text || paragraphs));
+            assert_eq!(!surface.paragraphs.is_empty(), enabled && paragraphs);
             if !enabled {
                 assert!(surface.primitives.is_empty());
             }
@@ -692,6 +695,7 @@ fn native_paragraphs_reflow_whole_visible_prose_and_map_mixed_direction_hits() {
     let fallback = ordinary.frame().unwrap().unwrap();
     let cells = fallback.surfaces[0].cells;
     assert!(fallback.surfaces[0].paragraphs.is_empty());
+    options.native_text = false;
     options.native_paragraphs = true;
     let mut app = host(options);
     let frame = app.frame().unwrap().unwrap();

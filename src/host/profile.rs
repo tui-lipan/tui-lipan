@@ -27,13 +27,15 @@ pub struct HostProfile {
     /// Off by default. Enable when the host draws [surface primitives](super::Surface::primitives).
     #[cfg(feature = "native-render")]
     pub native_rendering: bool,
-    /// Replace eligible cell text with shaped runs, including button labels.
+    /// Shape eligible labels, button text and individual document lines.
     /// Off by default. Requires [native rendering](Self::native_rendering) and a host
     /// that maps pointer positions through shaped text.
     #[cfg(feature = "native-render")]
     pub native_text: bool,
-    /// Collect visible prose for optional proportional reflow. Requires
-    /// [native text](Self::native_text). See [surface paragraphs](super::Surface::paragraphs).
+    /// Shape eligible document lines and collect [paragraphs](super::Surface::paragraphs)
+    /// for proportional reflow. Leave [native text](Self::native_text) off to keep other
+    /// widgets on the grid. Requires [native rendering](Self::native_rendering) and a
+    /// host that maps pointer positions through shaped text.
     #[cfg(feature = "native-render")]
     pub native_paragraphs: bool,
 }
