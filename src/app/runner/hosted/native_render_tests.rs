@@ -327,7 +327,7 @@ fn assert_outer_border(surface: &Surface<'_>, cell: PixelSize) -> NativeRect {
     assert!(
         surface.primitives.iter().any(|op| matches!(op,
             NativePrimitive::Label { rect, clip, overlay: true, footer: false, offset_x: 0., .. }
-            if *rect == title && rect.intersection(*clip) == title
+            if *rect == title && *clip == title
         )),
         "the title must be visible at its original cell position"
     );
@@ -537,7 +537,7 @@ fn footer_and_header_move_independently_without_reflowing_content() {
             let style = Style::new().fg(Color::Red).bg(Color::Blue);
             let mut frame = Frame::new().style(style).padding((0, 1));
             if self.0 {
-                frame = frame.title("Keybindings");
+                frame = frame.title(" Keybindings ");
             }
             if self.1 {
                 frame = frame.footer_right("Options");
@@ -577,19 +577,19 @@ fn footer_and_header_move_independently_without_reflowing_content() {
                     footer: true,
                     overlay: true,
                     offset_x: 0.,
-                    rect,
+                    rect, clip,
                     ..
-                } if rect.x == 160.
+                } if rect.x == 160. && rect == clip
             )),
             footer
         );
         if header {
             assert!(
                 overlay.primitives.iter().any(|op| matches!(op,
-                    NativePrimitive::Label { footer: false, rect, offset_x: 0., .. }
-                    if rect.x == 10.
+                    NativePrimitive::Label { footer: false, rect, clip, offset_x: 0., .. }
+                    if rect.x == 10. && rect.width == 130. && rect == clip
                 )),
-                "the title stays one cell to the left of the padded field"
+                "only the title cells, including the authored spaces, interrupt the rule"
             );
         }
     }

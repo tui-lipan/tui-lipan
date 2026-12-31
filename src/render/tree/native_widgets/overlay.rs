@@ -563,51 +563,29 @@ impl Control<'_, '_> {
         let right = r.x + r.width;
         let ch = self.ch;
         let strip = |start: f32, end: f32| NativeRect::new(start, y, end - start, ch);
-        // Restore the entire row before drawing gaps that span cell masks.
-        let mut mask_start = r.x;
+        let mut start = r.x;
         for label in labels {
             let x = r.x + f32::from(label.start) * self.cw;
             let end = r.x + f32::from(label.end) * self.cw;
-            self.mask(strip(mask_start, x), true);
-            self.mask(strip(x, end), false);
-            mask_start = end;
-        }
-        self.mask(strip(mask_start, right), true);
-
-        let mut line_start = r.x;
-        let gap = (self.cw * 0.5).floor();
-        // Keep the label in its cells. Narrow the gap near a corner so the
-        // stroke can finish the turn without crossing into the text.
-        let radius = if outline.joined && !footer {
-            0.
-        } else {
-            outline.radius
-        };
-        let left_turn = outline.body.x + radius;
-        let right_turn = outline.body.x + outline.body.width - radius;
-        for (i, label) in labels.iter().enumerate() {
-            let x = r.x + f32::from(label.start) * self.cw;
-            let end = r.x + f32::from(label.end) * self.cw;
+            let rule = strip(start, x);
+            self.mask(rule, true);
+            self.band(outline, rule, true);
             let rect = strip(x, end);
-            let next = labels
-                .get(i + 1)
-                .map_or(right, |l| r.x + f32::from(l.start) * self.cw);
-            let from = (x - gap).max(left_turn.min(x)).max(line_start);
-            let to = (end + gap).min(right_turn.max(end)).min(next);
-            self.band(outline, strip(line_start, from), true);
-            let clip = strip(from, to);
-            self.band(outline, clip, false);
+            self.mask(rect, false);
+            self.band(outline, rect, false);
             self.output.push(NativePrimitive::Label {
                 rect,
-                clip,
+                clip: rect,
                 background: outline.paper,
                 footer,
                 overlay: outline.overlay,
                 offset_x: 0.,
             });
-            line_start = to;
+            start = end;
         }
-        self.band(outline, strip(line_start, right), true);
+        let rule = strip(start, right);
+        self.mask(rule, true);
+        self.band(outline, rule, true);
     }
 
     fn edge(

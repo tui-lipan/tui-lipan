@@ -1140,8 +1140,14 @@ mod tests {
                     .iter()
                     .find_map(|op| match op {
                         NativePrimitive::Label {
-                            clip, footer: true, ..
-                        } => Some(*clip),
+                            rect,
+                            clip,
+                            footer: true,
+                            ..
+                        } => {
+                            assert_eq!(rect, clip);
+                            Some(*rect)
+                        }
                         _ => None,
                     })
                     .unwrap();
@@ -1460,10 +1466,7 @@ mod tests {
                     else {
                         unreachable!()
                     };
-                    assert_eq!(rect.intersection(gap), rect);
-                    if style == BorderStyle::Rounded {
-                        assert!(gap.x >= rect.x - 2., "the footer gap cuts into the turn");
-                    }
+                    assert_eq!(gap, rect);
                     for later in &ops[index + 1..] {
                         if let NativePrimitive::Box {
                             rect,
@@ -1520,8 +1523,8 @@ mod tests {
                     assert_eq!(ink, INK);
                     assert!((1.0..2.0).contains(&bend));
                     assert!(stroke_at(7.5, 169.5).1 < bend);
-                    // The line resumes after "Ready" and the half-cell gap.
-                    assert_eq!(stroke_at(65.5, 169.5), (Color::White, 1.));
+                    // The line resumes immediately after the last cell of "Ready".
+                    assert_eq!(stroke_at(60.5, 169.5), (Color::White, 1.));
                     assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Box{rect,radius,fill:INK,..} if rect.y==0. && rect.width==260. && *radius>0.)));
                     assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Box{rect,radius,stroke:Some(_),..} if rect.y==20. && rect.width==260. && *radius==0.)));
                 }
