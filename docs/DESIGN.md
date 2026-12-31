@@ -436,7 +436,9 @@ another app on that thread.
 
 For [native drawing](hosting.md#native-drawing-in-a-window), each retained
 surface owns its cell fallback and the pixel operations derived from that paint.
-The runner compares operations before settling damage. An in-process window
+Geometry preserves cell text unless the host explicitly requests shaping.
+The runner compares operations before settling damage, including when a view
+turns native drawing off or back on. An in-process window
 borrows the result and a native pane serializes it. Composing embedded panes
 after local drawing keeps each app responsible for its own surfaces.
 [Positioned drops](hosting.md#routing-drops-between-panes) use those same

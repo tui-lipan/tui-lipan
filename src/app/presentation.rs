@@ -469,6 +469,8 @@ impl Changes {
 /// The retained frame on its way to a host.
 #[derive(Default)]
 pub(crate) struct Presentation {
+    #[cfg(feature = "native-render")]
+    native_disabled: bool,
     #[cfg(all(feature = "native-pane", feature = "terminal"))]
     panes: panes::Panes,
     /// The fill behind reset cells can change without altering the grid.
@@ -530,18 +532,29 @@ impl Presentation {
         tree: &crate::core::node::NodeTree,
         focused: Option<NodeId>,
         cell_size: PixelSize,
-        paragraphs: bool,
+        disabled: bool,
+        native: Option<(bool, bool)>,
     ) {
-        let Some(frame) = self.local_frame(cell_size, None, &self.pending) else {
+        let changed = self.native_disabled != disabled;
+        self.native_disabled = disabled;
+        let lists = if let Some((native_text, paragraphs)) = native.filter(|_| !disabled) {
+            let Some(frame) = self.local_frame(cell_size, None, &self.pending) else {
+                return;
+            };
+            crate::render::tree::native_display_list(tree, focused, &frame, native_text, paragraphs)
+        } else if changed {
+            Vec::new()
+        } else {
             return;
         };
-        let lists = crate::render::tree::native_display_list(tree, focused, &frame, paragraphs);
+        let mut lists = lists.into_iter();
         let layers = self
             .frame
             .iter_mut()
             .chain(self.overlays.iter_mut().map(|o| &mut o.frame));
-        for (layer, list) in layers.zip(lists) {
-            if layer.drawing != list {
+        for layer in layers {
+            let list = lists.next().unwrap_or_default();
+            if changed || layer.drawing != list {
                 // A slider can move less than a cell. Removing a replacement
                 // also needs to restore any glyphs the host had suppressed.
                 layer.drawing = list;
@@ -943,20 +956,31 @@ impl Presentation {
         }
         self.begin_presentation()?;
         let frame = self.local_frame(cell_size, background, self.in_flight.as_ref()?)?;
-        #[cfg(feature = "native-render")]
-        let frame = {
-            let mut frame = frame;
-            for (surface, overlay) in frame.surfaces.iter_mut().skip(1).zip(&self.overlays) {
-                if overlay.frame.drawing.square_contour {
-                    surface.corner_radius = 0.0;
-                }
-            }
-            frame
-        };
         #[cfg(all(feature = "native-pane", feature = "terminal"))]
         let frame = {
             let mut frame = frame;
             frame.cursor = self.panes.compose(&mut frame.surfaces, frame.cursor);
+            frame
+        };
+        #[cfg(feature = "native-render")]
+        let frame = {
+            let mut frame = frame;
+            if self.native_disabled {
+                // Embedded apps supply their own operations independently of our paint.
+                for surface in &mut frame.surfaces {
+                    surface.primitives = &[];
+                    surface.paragraphs = &[];
+                    surface.corner_radius = 0.0;
+                    surface.shadow = None;
+                    surface.chrome_box = None;
+                }
+            } else {
+                for (surface, overlay) in frame.surfaces.iter_mut().skip(1).zip(&self.overlays) {
+                    if overlay.frame.drawing.square_contour {
+                        surface.corner_radius = 0.0;
+                    }
+                }
+            }
             frame
         };
         Some(frame)

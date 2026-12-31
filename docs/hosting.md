@@ -18,9 +18,13 @@ each generation. No application changes are required.
 Enable the `native-render` feature and set `profile.native_rendering = true`
 on the `HostProfile` you pass to `HostedApp::new`. The app uses the same
 widgets, theme, layout and hit regions as in a terminal. Each surface borrows
-a list of `NativePrimitive` operations for controls and shaped text alongside
-its complete cell grid. Standalone hosts need no pane connection or serializer.
+a list of `NativePrimitive` operations for controls and frames alongside its
+complete cell grid. Labels, buttons and documents keep their cell spacing.
 Leave the setting off (the default) for a grid-only host.
+
+To shape eligible text separately, also set `profile.native_text = true`.
+Only enable it if the host can map shaped text hits back to cells. Discard
+the old hit maps whenever the host replaces a surface's drawing list.
 
 Coordinates are physical pixels relative to the surface. Apply its origin,
 clip and opacity. Interpret the operations together with the original cells.
@@ -53,13 +57,18 @@ A changed or removed list gives the surface `Damage::Full`, even when cells
 are identical. Acknowledge the frame as usual so skipped updates can be retried.
 
 [Native application panes](#native-application-panes) use the same drawing
-path. An embedded app supplies its own operations independently of the
-outer window's setting.
+path with grid text. Each embedded app supplies its own operations.
+
+An app can switch to its cell drawing at runtime by calling
+`ctx.set_native_rendering(false)` in its root view. This also suppresses
+rounded clips, shadows and embedded panes' native operations on that paint.
+Passing `true` restores the host's configured capabilities. The choice
+persists until changed and leaves terminal output alone.
 
 ### Reflowing document prose
 
-A standalone window can set both `profile.native_rendering` and
-`profile.native_paragraphs` to `true`. Each `Surface::paragraphs` entry covers
+A standalone window with native rendering and native text enabled can set
+`profile.native_paragraphs = true`. Each `Surface::paragraphs` entry covers
 the visible portion of a soft-wrapped `DocumentView` paragraph. The grid,
 scroll range, layout and original `Surface::primitives` stay intact.
 

@@ -1797,6 +1797,8 @@ mod tests {
                 host: Default::default(),
                 host_cell: Default::default(),
                 host_surface_limit: Default::default(),
+                #[cfg(feature = "native-render")]
+                native_disabled: Default::default(),
                 host_drag_and_drop: Default::default(),
                 program_resume_host: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
@@ -2129,6 +2131,8 @@ mod tests {
                 host: Default::default(),
                 host_cell: Default::default(),
                 host_surface_limit: Default::default(),
+                #[cfg(feature = "native-render")]
+                native_disabled: Default::default(),
                 host_drag_and_drop: Default::default(),
                 program_resume_host: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),
@@ -2381,6 +2385,8 @@ mod tests {
                 host: Default::default(),
                 host_cell: Default::default(),
                 host_surface_limit: Default::default(),
+                #[cfg(feature = "native-render")]
+                native_disabled: Default::default(),
                 host_drag_and_drop: Default::default(),
                 program_resume_host: Default::default(),
                 devtools_request: Rc::new(RefCell::new(None)),

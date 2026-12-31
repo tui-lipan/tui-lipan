@@ -220,7 +220,7 @@ fn update(&mut self, msg: Msg, ctx: &mut Context<Self>) -> Update {
 
 ## Context Methods
 
-Context methods that change runtime settings, register observers, or request actions take
+Most context methods that change runtime settings, register observers, or request actions take
 `&mut self`. Call them from `init`, `update`, or another lifecycle hook. Reads such as
 `ctx.theme()`, `ctx.use_context::<T>()` and `ctx.select_context(...)` take `&self` and are available in `view`.
 View animations are declarative. Methods such as `ctx.transition(...)` read or declare
@@ -232,6 +232,7 @@ an animation for the current view. Explicit restart and snap methods take `&mut 
 | `ctx.props` | Read-only access to current properties |
 | `ctx.link()` | Build callbacks and commands |
 | `ctx.is_agent_action()` | True during an [MCP action](automation.md#live-mcp) and updates sent through its synchronous `Link` chain (Unix, `mcp`). Store it in state for display or carry it into a background command. |
+| `ctx.set_native_rendering(enabled)` | Allow or suppress [native drawing](hosting.md#native-drawing-in-a-window) for this paint and subsequent paints. Call from the root view (`native-render`). |
 | `ctx.viewport()` | Root viewport bounds in cells, including in nested components |
 | `ctx.breakpoint(medium, large)` | Classify the viewport width. For a container, use [`Breakpoint::for_width`](widgets/layout.md#splitter) with its allocated width |
 | `ctx.request_focus(key)` | Move focus to a keyed widget, including before mount or inside an excluded scope |

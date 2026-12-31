@@ -38,6 +38,7 @@ struct Placement {
     clip: PixelRect,
     cell: PixelSize,
     caret: bool,
+    native_disabled: bool,
 }
 
 impl Drop for Pane {
@@ -211,6 +212,7 @@ impl Presentation {
                 },
                 cell,
                 caret: focused == Some(node.id) && term.show_cursor_requested,
+                native_disabled: self.native_disabled,
             };
             if let Some(index) = previous
                 .iter()

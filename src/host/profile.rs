@@ -23,13 +23,17 @@ pub struct HostProfile {
     /// Maximum number of surfaces a frame may contain, including the base surface. Values below
     /// `1` are treated as `1`.
     pub max_surfaces: usize,
-    /// Request pixel geometry and text runs alongside each surface's complete cell grid.
-    /// Off by default. Enable only if the host draws [`Surface::primitives`](super::Surface::primitives)
-    /// and maps pointer positions through its shaped text.
+    /// Request pixel geometry for controls and frames alongside the complete cell grid.
+    /// Off by default. Enable when the host draws [surface primitives](super::Surface::primitives).
     #[cfg(feature = "native-render")]
     pub native_rendering: bool,
+    /// Replace eligible cell text with shaped runs, including button labels.
+    /// Off by default. Requires [native rendering](Self::native_rendering) and a host
+    /// that maps pointer positions through shaped text.
+    #[cfg(feature = "native-render")]
+    pub native_text: bool,
     /// Collect visible prose for optional proportional reflow. Requires
-    /// [native rendering](Self::native_rendering). See [`Surface::paragraphs`](super::Surface::paragraphs).
+    /// [native text](Self::native_text). See [surface paragraphs](super::Surface::paragraphs).
     #[cfg(feature = "native-render")]
     pub native_paragraphs: bool,
 }
@@ -47,6 +51,8 @@ impl HostProfile {
             max_surfaces: 1,
             #[cfg(feature = "native-render")]
             native_rendering: false,
+            #[cfg(feature = "native-render")]
+            native_text: false,
             #[cfg(feature = "native-render")]
             native_paragraphs: false,
         }

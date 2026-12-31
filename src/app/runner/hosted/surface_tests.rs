@@ -4327,6 +4327,7 @@ fn connected_terminal_keeps_the_child_palette_inside_the_pty_and_restores_its_ce
             KeyUpdate::unhandled(Update::none())
         }
         fn view(&self, ctx: &Context<Self>) -> Element {
+            ctx.set_native_rendering(ctx.state != 'p');
             let tty = Terminal::new()
                 .content("PTY")
                 .focusable(false)
@@ -4357,7 +4358,12 @@ fn connected_terminal_keeps_the_child_palette_inside_the_pty_and_restores_its_ce
         }
     }
 
-    let mut child = make_host(PaletteApp, 80, 24, 16);
+    let mut profile = HostProfile::new(80, 24, CELL);
+    profile.clock = ClockMode::Controlled;
+    profile.max_surfaces = 16;
+    profile.native_rendering = true;
+    profile.native_text = true;
+    let mut child = HostedApp::new(App::new(), PaletteApp, (), profile, ()).unwrap();
     let mut snapshot = || {
         assert_eq!(child.advance().unwrap(), Wait::Now);
         let frame = child.frame().unwrap().unwrap();
@@ -4395,6 +4401,19 @@ fn connected_terminal_keeps_the_child_palette_inside_the_pty_and_restores_its_ce
     assert_ne!(modal.id, id);
     let generation = frame.generation;
     desktop.presented(generation, PresentOutcome::Presented);
+
+    // The parent can hide and restore embedded drawing without changing the child's frame.
+    for (key, plain) in [('p', true), ('c', false)] {
+        desktop.dispatch(key_event(KeyCode::Char(key)));
+        desktop.advance().unwrap();
+        let frame = desktop.frame().unwrap().unwrap();
+        assert_eq!(frame.surfaces[1].id, id);
+        assert_eq!(frame.surfaces[1].damage, Damage::Full);
+        assert_eq!(frame.surfaces[1].primitives.is_empty(), plain);
+        assert_eq!(frame.surfaces[2].primitives.is_empty(), plain);
+        let generation = frame.generation;
+        desktop.presented(generation, PresentOutcome::Presented);
+    }
 
     // A redraw of the host alone must not trigger re-uploading another app's content.
     desktop.request_redraw();

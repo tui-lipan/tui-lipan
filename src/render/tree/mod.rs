@@ -3475,6 +3475,7 @@ pub(crate) fn native_display_list(
     tree: &NodeTree,
     focused: Option<NodeId>,
     frame: &crate::host::PresentationFrame<'_>,
+    native_text: bool,
     paragraphs: bool,
 ) -> Vec<NativeDrawing> {
     let mut output = vec![NativeDrawing::default(); frame.surfaces.len()];
@@ -3482,8 +3483,10 @@ pub(crate) fn native_display_list(
     if frame.cell_size.width == 0 || frame.cell_size.height == 0 {
         return output;
     }
-    native_widgets::collect(tree, focused, frame, &mut output);
-    native_text::collect(tree, frame, &mut output, paragraphs);
+    native_widgets::collect(tree, focused, frame, &mut output, native_text);
+    if native_text {
+        native_text::collect(tree, frame, &mut output, paragraphs);
+    }
     output
 }
 mod offset;
