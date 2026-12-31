@@ -32,9 +32,9 @@ pub(crate) fn collect(
         if node.portal_suppressed {
             continue;
         }
-        match &node.kind {
-            NodeKind::HStack(stack) if stack.props.rounded_bar => {}
-            NodeKind::StatusBarLayout(bar) if bar.rounded => {}
+        let bar = match &node.kind {
+            NodeKind::HStack(stack) => Some((stack.props.rounded_bar, stack.props.inset_bar_ends)),
+            NodeKind::StatusBarLayout(bar) => Some((bar.rounded, bar.inset_ends)),
             NodeKind::Button(_)
             | NodeKind::Checkbox(_)
             | NodeKind::Input(_)
@@ -46,18 +46,21 @@ pub(crate) fn collect(
             | NodeKind::ScrollView(_)
             | NodeKind::Table(_)
             | NodeKind::DocumentView(_)
-            | NodeKind::Scrollbar(_) => {}
+            | NodeKind::Scrollbar(_) => None,
             _ => continue,
+        };
+        if bar == Some((false, false)) {
+            continue;
         }
         let Some(bounds) = chrome_rect(tree, node.id, frame) else {
             continue;
         };
         let mut paint = Control::new(tree, node, focused, frame, output, bounds);
+        if let Some((rounded, inset_ends)) = bar {
+            frames::status_bar(&mut paint, tree, node, frame, rounded, inset_ends);
+            continue;
+        }
         match &node.kind {
-            NodeKind::HStack(_) | NodeKind::StatusBarLayout(_) => {
-                frames::status_bar(&mut paint, tree, node, frame);
-                continue;
-            }
             NodeKind::Button(button) if native_text => paint.button(button),
             NodeKind::Button(button) if button.variant == ButtonVariant::Outlined => {
                 paint.border(paint.rect);

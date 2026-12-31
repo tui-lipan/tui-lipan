@@ -27,6 +27,7 @@ pub struct StatusBar {
     width: Length,
     height: Length,
     rounded: bool,
+    inset_ends: bool,
     reserve_center_space: bool,
     loading: bool,
     loading_label: Arc<str>,
@@ -51,6 +52,7 @@ impl Default for StatusBar {
             width: Length::Flex(1),
             height: Length::Px(1),
             rounded: false,
+            inset_ends: false,
             reserve_center_space: false,
             loading: false,
             loading_label: "Loading".into(),
@@ -147,6 +149,15 @@ impl StatusBar {
     /// end caps and hit targets keep their original cell positions.
     pub fn rounded(mut self, rounded: bool) -> Self {
         self.rounded = rounded;
+        self
+    }
+
+    /// Inset each end of a single-row bar by roughly half a cell on native hosts.
+    ///
+    /// Works with square or [rounded](Self::rounded) ends. Both outer cells
+    /// must be blank with solid backgrounds. Layout and hit targets stay put.
+    pub fn inset_ends(mut self, inset: bool) -> Self {
+        self.inset_ends = inset;
         self
     }
 
@@ -267,6 +278,7 @@ impl From<StatusBar> for Element {
             StatusBarLayout {
                 priorities: bar.priorities,
                 rounded: bar.rounded,
+                inset_ends: bar.inset_ends,
                 reserve_center_space: bar.reserve_center_space,
                 left: Box::new(build_section(
                     left_items,
@@ -305,6 +317,7 @@ impl From<StatusBar> for Element {
                 .style(bar.style)
                 .padding(bar.padding);
             base.props.rounded_bar = bar.rounded;
+            base.props.inset_bar_ends = bar.inset_ends;
 
             match (left_has_content, right_has_content) {
                 (true, true) => base

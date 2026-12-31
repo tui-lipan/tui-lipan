@@ -471,6 +471,7 @@ Note: Applies to the shared props backing stack container defaults.
 | `border_style` | `BorderStyle::Plain` |
 | `even_flex` | `false` |
 | `rounded_bar` | `false` |
+| `inset_bar_ends` | `false` |
 
 ## Frame/FrameNode
 

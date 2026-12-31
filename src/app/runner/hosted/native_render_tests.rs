@@ -129,25 +129,26 @@ fn badges_and_private_use_icons_keep_their_cells_beside_shaped_text() {
 }
 
 #[test]
-fn rounded_status_bar_keeps_distinct_end_colors_and_original_cells() {
+fn status_bar_rounding_and_insets_keep_distinct_end_colors_and_original_cells() {
     const LEFT: Color = Color::Rgb(180, 90, 75);
     const RIGHT: Color = Color::Rgb(65, 110, 180);
     struct Bars;
     impl Component for Bars {
         type Properties = ();
-        type State = bool;
-        type Message = ();
-        fn create_state(&self, _: &()) -> bool {
-            false
+        type State = (bool, bool);
+        type Message = (bool, bool);
+        fn create_state(&self, _: &()) -> Self::State {
+            (false, false)
         }
-        fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
-            ctx.state = !ctx.state;
+        fn update(&mut self, ends: Self::Message, ctx: &mut Context<Self>) -> Update {
+            ctx.state = ends;
             Update::render()
         }
         fn view(&self, ctx: &Context<Self>) -> Element {
             let bar = || {
                 StatusBar::new()
-                    .rounded(ctx.state)
+                    .rounded(ctx.state.0)
+                    .inset_ends(ctx.state.1)
                     .padding(0)
                     .left(Text::new(" A ").style(Style::new().bg(LEFT)))
                     .right(Text::new(" B ").style(Style::new().bg(RIGHT)))
@@ -164,7 +165,14 @@ fn rounded_status_bar_keeps_distinct_end_colors_and_original_cells() {
     options.native_rendering = true;
     options.columns = 20;
     let mut app = HostedApp::new(App::new(), Bars, (), options, ()).unwrap();
-    for rounded in [false, true, false] {
+    for (rounded, inset_ends, inset, radius) in [
+        (false, false, 0., 0.),
+        (true, false, 0., 10.),
+        (true, true, 4.5, 5.5),
+        (false, true, 4.5, 0.),
+        (false, false, 0., 0.),
+    ] {
+        app.runner.core.ctx.link().send((rounded, inset_ends));
         app.advance().unwrap();
         let frame = app.frame().unwrap().expect("changed bar paint");
         let surface = &frame.surfaces[0];
@@ -177,11 +185,12 @@ fn rounded_status_bar_keeps_distinct_end_colors_and_original_cells() {
             for (x, color) in [(0., LEFT), (190., RIGHT)] {
                 assert_eq!(
                     surface.primitives.iter().any(|op| matches!(op,
-                        NativePrimitive::Box { rect, clip, fill, radius: 5.5, .. }
-                        if *fill == color && *rect == NativeRect::new(4.5, y, 191., 20.)
+                        NativePrimitive::Box { rect, clip, fill, radius: r, .. }
+                        if *fill == color && *r == radius
+                            && *rect == NativeRect::new(inset, y, 200. - 2. * inset, 20.)
                             && *clip == NativeRect::new(x, y, 10., 20.)
                     )),
-                    rounded
+                    rounded || inset_ends
                 );
             }
         }
@@ -190,10 +199,9 @@ fn rounded_status_bar_keeps_distinct_end_colors_and_original_cells() {
             .iter()
             .filter(|op| matches!(op, NativePrimitive::Mask { .. }))
             .count();
-        assert_eq!(masks, if rounded { 4 } else { 0 });
+        assert_eq!(masks, if rounded || inset_ends { 4 } else { 0 });
         let generation = frame.generation;
         app.presented(generation, PresentOutcome::Presented);
-        app.runner.core.ctx.link().send(());
     }
 }
 

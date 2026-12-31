@@ -27,6 +27,8 @@ pub(super) fn status_bar(
     tree: &NodeTree,
     node: &Node,
     frame: &PresentationFrame<'_>,
+    rounded: bool,
+    inset_ends: bool,
 ) {
     let bar = paint.rect;
     if node.rect.h != 1 || node.rect.w < 2 || bar != paint.clip {
@@ -35,10 +37,18 @@ pub(super) fn status_bar(
     let Some(fills) = cap_colors(paint, bar) else {
         return;
     };
-    // Match detached headings on frames with centered borders. The curve
-    // stays in the blank part of the end cell on each side.
-    let inset = (paint.cw - paint.rule_width()) * 0.5;
-    let radius = (paint.cw - inset).min(bar.height * 0.5);
+    // Match centered frame borders when inset. Keep any curve inside
+    // the blank portion of the end cell.
+    let inset = if inset_ends {
+        (paint.cw - paint.rule_width()) * 0.5
+    } else {
+        0.
+    };
+    let radius = if rounded {
+        (paint.cw - inset).min(bar.height * 0.5)
+    } else {
+        0.
+    };
     paint.backdrop = parent_background(tree, node, frame);
     bar_corners(paint, bar, bar.inset(inset, 0.), radius, fills, true);
 }
