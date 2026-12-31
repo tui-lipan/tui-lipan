@@ -378,6 +378,18 @@ pub enum TabEdge {
     Bottom,
 }
 
+/// How a native frame meets a flush, single-row sibling directly above it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HeadingMode {
+    /// Leave the sibling untouched and draw the frame independently.
+    #[default]
+    Independent,
+    /// Share the frame outline with the heading.
+    Joined,
+    /// Give the heading its own corners and leave space above the frame.
+    Detached,
+}
+
 /// Where an edge decoration is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DecorationPlacement {
@@ -516,6 +528,8 @@ pub struct EdgeDecoration {
     pub cap_start: Option<DecorationGlyph>,
     /// Optional glyph for the end cap (bottom/right).
     pub cap_end: Option<DecorationGlyph>,
+    /// Align native side borders to half-cell caps on a header decoration.
+    pub half_cell_caps: bool,
 }
 
 impl EdgeDecoration {
@@ -531,6 +545,7 @@ impl EdgeDecoration {
             hover_style: None,
             cap_start: None,
             cap_end: None,
+            half_cell_caps: false,
         }
     }
 
@@ -573,6 +588,15 @@ impl EdgeDecoration {
     /// Set the end cap glyph.
     pub fn cap_end(mut self, glyph: DecorationGlyph) -> Self {
         self.cap_end = Some(glyph);
+        self
+    }
+
+    /// Align native side borders with the inner half of each header cap cell.
+    ///
+    /// Applies to a top border decoration on a frame with live title content.
+    /// The cap glyphs keep their original cell paint.
+    pub fn half_cell_caps(mut self, half: bool) -> Self {
+        self.half_cell_caps = half;
         self
     }
 
@@ -785,15 +809,31 @@ impl Frame {
         self
     }
 
-    /// Leave a small gap under a flush, single-row sibling marked as a heading.
+    /// Center native strokes in the reserved border cells.
     ///
-    /// Native drawing uses space within both border rows so a bar below the
-    /// frame also stays clear of its bottom edge. The heading and
-    /// content keep their layout, hit regions and terminal cells. By default
-    /// a padded heading joins the frame.
-    pub fn detached_heading(mut self, detached: bool) -> Self {
-        self.props.detached_heading = detached;
+    /// Adjacent frames gain space without changing layout or hit targets.
+    /// A joined heading stays flush and follows the inset sides.
+    pub fn centered_border(mut self, centered: bool) -> Self {
+        self.props.centered_border = centered;
         self
+    }
+
+    /// Choose how the native frame meets a flush, single-row heading above it.
+    ///
+    /// The preceding sibling must have the same width. Layout, hit regions
+    /// and terminal cells stay unchanged. Defaults to [`HeadingMode::Independent`].
+    pub fn heading_mode(mut self, mode: HeadingMode) -> Self {
+        self.props.heading_mode = mode;
+        self
+    }
+
+    /// Shorthand for [`HeadingMode::Detached`] when true or [`HeadingMode::Joined`] when false.
+    pub fn detached_heading(self, detached: bool) -> Self {
+        self.heading_mode(if detached {
+            HeadingMode::Detached
+        } else {
+            HeadingMode::Joined
+        })
     }
 
     /// Join borders with neighboring frames when edges touch.
@@ -1031,7 +1071,8 @@ impl crate::layout::hash::LayoutHash for Frame {
         self.props.border_edges.hash(hasher);
         self.props.border_merge_mode.hash(hasher);
         self.props.join_frame.hash(hasher);
-        self.props.detached_heading.hash(hasher);
+        self.props.centered_border.hash(hasher);
+        self.props.heading_mode.hash(hasher);
         self.props.padding.hash(hasher);
         self.props.compact.hash(hasher);
         self.props.collapsible.hash(hasher);
@@ -1044,6 +1085,7 @@ impl crate::layout::hash::LayoutHash for Frame {
             decoration.glyph.hash(hasher);
             decoration.cap_start.hash(hasher);
             decoration.cap_end.hash(hasher);
+            decoration.half_cell_caps.hash(hasher);
         }
         hash_border_labels(&self.props.header, hasher);
         hash_border_labels(&self.props.footer, hasher);

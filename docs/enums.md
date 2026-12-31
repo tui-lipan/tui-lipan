@@ -574,6 +574,16 @@ leave that neighbor's border-title text (and spaces next to it) alone. Ordinary 
 still replaced. Plain backdrop spaces still accept a border. `Replace` still overwrites so an
 occluding frame can wipe the seam.
 
+### `HeadingMode`
+
+How a [Frame](widgets/layout.md#frame) meets the preceding single-row sibling on a native host.
+
+| Variant | Effect |
+|---------|--------|
+| `HeadingMode::Independent` | Draw the frame on its own **(default)** |
+| `HeadingMode::Joined` | Share the outline with a flush heading of equal width |
+| `HeadingMode::Detached` | Round the heading separately and leave space above the frame |
+
 ### `TabEdge`
 
 Which border line a `Frame` draws its tab strip on. Tabs share the line with that border's own

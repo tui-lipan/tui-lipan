@@ -1826,6 +1826,16 @@ impl<C: Component> Context<C> {
         self.env.host_surface_limit.get().max(1)
     }
 
+    /// Allow or suppress native drawing for this app. Enabled by default.
+    ///
+    /// Call from the root view to apply the choice to the current paint, including
+    /// embedded panes. Enabling restores only the host's configured capabilities.
+    /// Terminal output is unchanged.
+    #[cfg(feature = "native-render")]
+    pub fn set_native_rendering(&self, enabled: bool) {
+        self.env.native_disabled.set(!enabled);
+    }
+
     /// Return the generation for the cached host terminal colors.
     ///
     /// Starts at `0` and increments whenever the runner observes a different

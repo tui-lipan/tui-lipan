@@ -1,7 +1,7 @@
 //! Use the overlay's own silhouette for its outer frame. A title, footer or
 //! copy action keeps the exact glyphs and hit regions laid out by Frame.
 use super::{Control, colors, frames};
-use crate::core::node::{NodeKind, NodeTree};
+use crate::core::node::{NodeId, NodeKind, NodeTree};
 use crate::host::{NativePrimitive, NativeRect, PresentationFrame};
 use crate::overlay::OverlayLayer;
 use crate::render::tree::{native_geometry::chrome_rect, surfaces::overlay_key};
@@ -14,6 +14,7 @@ use std::ops::Range;
 
 pub(super) fn collect(
     tree: &NodeTree,
+    focused: Option<NodeId>,
     frame: &PresentationFrame<'_>,
     output: &mut [super::super::NativeDrawing],
 ) {
@@ -49,7 +50,7 @@ pub(super) fn collect(
         {
             continue;
         }
-        let mut paint = Control::new(node, None, frame, output, bounds);
+        let mut paint = Control::new(tree, node, focused, frame, output, bounds);
         let start = paint.output.len();
         let radius = surface.corner_radius;
         paint.rect = paint.translated(
@@ -58,7 +59,7 @@ pub(super) fn collect(
         );
         let body = paint.outline(panel, radius, Some(overlay.layer), Heading::None);
         paint.rect = rect;
-        if let Some((_, radius)) = body.filter(|&(r, radius)| {
+        if let Some((_, radius, _)) = body.filter(|&(r, radius, _)| {
             frames::decorations(&mut paint, panel, r, radius, start).is_some()
         }) {
             output[index].square_contour = radius == 0.;
@@ -73,6 +74,7 @@ pub(super) fn collect(
 pub(super) enum Heading {
     None,
     Joined,
+    GlyphCaps,
     Detached,
 }
 
@@ -90,6 +92,7 @@ struct Outline {
     radius: f32,
     weight: f32,
     double: bool,
+    dash: Option<(f32, f32)>,
     joined: bool,
     overlay: bool,
 }
@@ -108,12 +111,13 @@ impl Control<'_, '_> {
         radius: f32,
         layer: Option<OverlayLayer>,
         heading: Heading,
-    ) -> Option<(NativeRect, f32)> {
+    ) -> Option<(NativeRect, f32, bool)> {
         let r = self.rect;
         let w = (r.width / self.cw).round() as u16;
         let h = (r.height / self.ch).round() as u16;
-        let decorated = |edge| frames::border_decoration(panel, edge);
-        let content = panel.has_header && !decorated(Edge::Top);
+        let decorated = |edge| frames::border_decoration(panel, edge).is_some();
+        let header = frames::border_decoration(panel, Edge::Top);
+        let content = panel.has_header && header.is_none();
         if w < 3
             || h < 3
             || !panel.border
@@ -129,10 +133,7 @@ impl Control<'_, '_> {
 
         // A content header owns its cells between the two corners. A filled
         // top decoration may also occupy both corners (padded or half caps).
-        let half_caps = panel.has_header
-            && decorated(Edge::Top)
-            && self.relative_cell(0, 0)?.symbol() == "▐"
-            && self.relative_cell(w - 1, 0)?.symbol() == "▌";
+        let half_caps = panel.has_header && header.is_some_and(|d| d.half_cell_caps);
 
         // Unlike a label, a live header stays in the cell layer. Insetting
         // an overlay's clip would cut off the top half of those glyphs.
@@ -142,7 +143,7 @@ impl Control<'_, '_> {
 
         // Use the focused paint, validating exposed corners before replacing
         // any glyphs. An accent can occupy a whole edge including its ends.
-        let corners = [
+        let mut corners = [
             (0, 0, Edge::Left, Edge::Top),
             (w - 1, 0, Edge::Right, Edge::Top),
             (0, h - 1, Edge::Left, Edge::Bottom),
@@ -154,29 +155,36 @@ impl Control<'_, '_> {
         let (_, (x, y, _, _)) = corners.clone().next()?;
         let (ink, paper) = colors(self.relative_cell(x, y)?);
         ink.to_rgb()?;
-        let style = [panel.focus_border_style(), Some(panel.border_style)]
-            .into_iter()
-            .flatten()
-            .find(|style| {
-                let g = style.glyphs();
-                let glyphs = [g.top_left, g.top_right, g.bottom_left, g.bottom_right];
-                corners.clone().all(|(i, (x, y, _, _))| {
-                    self.relative_cell(x, y)
-                        .is_some_and(|c| c.symbol() == glyphs[i] && colors(c).0 == ink)
-                })
-            })?;
+        // A dashed rule and a solid one can use identical corners.
+        let style = panel
+            .focus_border_style()
+            .filter(|_| self.focused)
+            .unwrap_or(panel.border_style);
+        let g = style.glyphs();
+        let glyphs = [g.top_left, g.top_right, g.bottom_left, g.bottom_right];
+        if !corners.all(|(i, (x, y, _, _))| {
+            self.relative_cell(x, y)
+                .is_some_and(|c| c.symbol() == glyphs[i] && colors(c).0 == ink)
+        }) {
+            return None;
+        }
         let pixel = self.rule_width();
-        let weight = match style {
-            BorderStyle::Plain | BorderStyle::Rounded | BorderStyle::Double => pixel,
-            BorderStyle::Thick => 2. * pixel,
-            _ => return None,
+        let (weight, dashes) = match style {
+            BorderStyle::Plain | BorderStyle::Rounded | BorderStyle::Double => (pixel, 0.),
+            BorderStyle::Thick => (2. * pixel, 0.),
+            BorderStyle::LightDoubleDashed => (pixel, 2.),
+            BorderStyle::HeavyDoubleDashed => (2. * pixel, 2.),
+            BorderStyle::LightTripleDashed => (pixel, 3.),
+            BorderStyle::HeavyTripleDashed => (2. * pixel, 3.),
+            BorderStyle::LightQuadrupleDashed => (pixel, 4.),
+            BorderStyle::HeavyQuadrupleDashed => (2. * pixel, 4.),
+            BorderStyle::Custom { .. } => return None,
         };
         let radius = if style == BorderStyle::Rounded {
             radius
         } else {
             0.
         };
-        let g = style.glyphs();
         let mut thumbs = Vec::new();
         for (edge, glyph) in [(Edge::Left, g.left), (Edge::Right, g.right)] {
             if !decorated(edge) {
@@ -241,19 +249,38 @@ impl Control<'_, '_> {
             }
         }
 
+        let joined = heading == Heading::Joined || (panel.has_header && !content && !half_caps);
+        let centered = panel.centered_border && layer.is_none();
+        // Box strokes extend inward. Include both rails when centering
+        // a double border and keep a joined heading flush with the top.
+        let depth = if style == BorderStyle::Double {
+            3. * weight
+        } else {
+            weight
+        };
         // Reserve half a thumb on either side while keeping the stroke
         // center and thumb center identical, including fractional scaling.
         let overhang = (self.cw * 0.2).round().min((self.cw - weight).max(0.));
-        let side = if thumbs
+        let spare = (self.cw - depth).max(0.);
+        let (left, right) = if half_caps {
+            // Both block glyphs split at the same pixel, rounding up for
+            // odd widths. Align the outer rail to the painted half.
+            let split = (self.cw * 0.5).round();
+            (split.min(spare), (self.cw - split).min(spare))
+        } else if centered {
+            (spare * 0.5, spare * 0.5)
+        } else if thumbs
             .iter()
             .any(|t| matches!(t.edge, Edge::Left | Edge::Right))
         {
-            overhang
+            (overhang, overhang)
         } else {
-            0.
+            (0., 0.)
         };
         let inset = |edge, i: usize| {
-            if !rows[i].is_empty() {
+            if centered && (edge == Edge::Bottom || !joined) {
+                ((self.ch - depth) * 0.5).max(0.)
+            } else if !rows[i].is_empty() {
                 (self.ch * 0.5).floor()
             } else if thumbs.iter().any(|t| t.edge == edge) {
                 overhang
@@ -270,28 +297,27 @@ impl Control<'_, '_> {
         } else {
             0.
         };
-        let top = if content || half_caps {
+        let top = if half_caps {
+            // The whole header row is clipped away. Keep even the inner
+            // rail of a double border straight below a short header.
+            0.
+        } else if content {
             (self.ch * 0.5).floor()
         } else {
             inset(Edge::Top, 0).max(gap)
         };
         let bottom = inset(Edge::Bottom, 1).max(gap);
         let body = NativeRect::new(
-            r.x + side,
+            r.x + left,
             r.y + top,
-            r.width - 2. * side,
+            r.width - left - right,
             r.height - top - bottom,
         );
         // A decoration replaces the entire rule. On a square edge, push
         // both rails of a double border (or the full thick stroke) past
         // the clip so a narrower accent cannot expose a second color.
         let mut stroke_rect = body;
-        if matches!(style, BorderStyle::Thick | BorderStyle::Double) {
-            let depth = if style == BorderStyle::Double {
-                3. * weight
-            } else {
-                weight
-            };
+        if dashes > 0. || matches!(style, BorderStyle::Thick | BorderStyle::Double) {
             let extend = |edge| if decorated(edge) { depth } else { 0. };
             let left = extend(Edge::Left);
             let top = if panel.has_header {
@@ -312,7 +338,19 @@ impl Control<'_, '_> {
             radius,
             weight,
             double: style == BorderStyle::Double,
-            joined: heading == Heading::Joined || (panel.has_header && !content && !half_caps),
+            dash: (dashes > 0.).then(|| {
+                // Use the same physical pitch on both axes. The first
+                // vertical dash touches a filled header from below.
+                let pitch = (2. * self.cw.max(6.) / dashes).round();
+                let top = if panel.has_header && decorated(Edge::Top) {
+                    r.y + self.ch
+                } else {
+                    stroke_rect.y + weight
+                };
+                (pitch, top)
+            }),
+            // Glyph caps keep their own geometry, even when they touch the rule.
+            joined: joined || (heading == Heading::GlyphCaps && dashes > 0.),
             overlay: layer.is_some(),
         };
         if layer.is_some() {
@@ -323,31 +361,16 @@ impl Control<'_, '_> {
         }
         for (i, labels) in rows.iter().enumerate() {
             if i == 0 && panel.has_header {
-                if content || half_caps {
-                    // Preserve the live header, including the shaped caps.
-                    // Half blocks occupy the inner half of each corner cell.
-                    let end = if half_caps { self.cw * 0.5 } else { self.cw };
-                    for x in [r.x, r.x + r.width - end] {
-                        let corner = NativeRect::new(x, r.y, end, self.ch);
-                        if !half_caps {
-                            self.mask(corner, true);
-                        }
+                if content {
+                    for x in [r.x, r.x + r.width - self.cw] {
+                        let corner = NativeRect::new(x, r.y, self.cw, self.ch);
+                        self.mask(corner, true);
                         self.band(&outline, corner, true);
                     }
                 }
                 continue;
             }
-            let interactive = if i == 0 {
-                panel.header.has_interactive_labels()
-            } else {
-                panel.footer.has_interactive_labels()
-            };
-            self.label_row(
-                &outline,
-                i == 1,
-                labels,
-                interactive || layer == Some(OverlayLayer::Toast),
-            );
+            self.label_row(&outline, i == 1, labels);
         }
         for x in [r.x, r.x + r.width - self.cw] {
             let strip = NativeRect::new(x, r.y + self.ch, self.cw, r.height - 2. * self.ch);
@@ -355,14 +378,24 @@ impl Control<'_, '_> {
             self.band(&outline, strip, true);
         }
         for thumb in thumbs {
-            let thickness = 2. * overhang + weight;
+            let (rail, overhang) = if half_caps && matches!(thumb.edge, Edge::Left | Edge::Right) {
+                let inset = if thumb.edge == Edge::Left {
+                    left
+                } else {
+                    right
+                };
+                (depth, overhang.min(inset).min(spare - inset))
+            } else {
+                (if centered { depth } else { weight }, overhang)
+            };
+            let thickness = 2. * overhang + rail;
             let length = thumb.range.end - thumb.range.start;
             let rect = match thumb.edge {
                 Edge::Left | Edge::Right => {
                     let x = if thumb.edge == Edge::Left {
                         body.x - overhang
                     } else {
-                        body.x + body.width - weight - overhang
+                        body.x + body.width - rail - overhang
                     };
                     NativeRect::new(x, r.y + thumb.range.start, thickness, length)
                 }
@@ -370,7 +403,7 @@ impl Control<'_, '_> {
                     let y = if thumb.edge == Edge::Top {
                         body.y - overhang
                     } else {
-                        body.y + body.height - weight - overhang
+                        body.y + body.height - rail - overhang
                     };
                     NativeRect::new(r.x + thumb.range.start, y, length, thickness)
                 }
@@ -382,7 +415,7 @@ impl Control<'_, '_> {
                 radius: rect.width.min(rect.height) * 0.5,
             });
         }
-        Some((body, radius))
+        Some((body, radius, half_caps))
     }
 
     pub(super) fn mask(&mut self, rect: NativeRect, glyphs: bool) {
@@ -421,7 +454,7 @@ impl Control<'_, '_> {
         };
         // Glass hosts identify the panel fill by its original contour.
         // Only the stroke may extend beyond it to clear a decorated edge.
-        let separate = line && outline.stroke_rect != outline.body;
+        let separate = line && (outline.dash.is_some() || outline.stroke_rect != outline.body);
         self.output.push(NativePrimitive::Box {
             rect: outline.body,
             clip,
@@ -431,7 +464,9 @@ impl Control<'_, '_> {
             replace: None,
         });
         let clip = clip.intersection(outline.body);
-        if separate {
+        if line && let Some((pitch, top)) = outline.dash {
+            self.dashed_band(outline, clip, pitch, top);
+        } else if separate {
             self.output.push(NativePrimitive::Box {
                 rect: outline.stroke_rect,
                 clip,
@@ -457,7 +492,66 @@ impl Control<'_, '_> {
         }
     }
 
-    fn label_row(&mut self, outline: &Outline, footer: bool, labels: &[Range<u16>], fixed: bool) {
+    // Anchor every band to the whole edge, including strips split by
+    // labels. The horizontal runs own the corners so no pixel is stroked twice.
+    fn dashed_band(&mut self, outline: &Outline, clip: NativeRect, pitch: f32, top: f32) {
+        let r = outline.stroke_rect;
+        let w = outline.weight;
+        let bottom = r.y + r.height - w;
+        let right = r.x + r.width - w;
+        for (vertical, edge) in [
+            (false, NativeRect::new(r.x, r.y, r.width, w)),
+            (false, NativeRect::new(r.x, bottom, r.width, w)),
+            (true, NativeRect::new(r.x, top, w, bottom - top)),
+            (true, NativeRect::new(right, top, w, bottom - top)),
+        ] {
+            let band = edge.intersection(clip);
+            if band.width <= 0. || band.height <= 0. {
+                continue;
+            }
+            let (origin, length, start, end) = if vertical {
+                (edge.y, edge.height, band.y, band.y + band.height)
+            } else {
+                (edge.x, edge.width, band.x, band.x + band.width)
+            };
+            // Distribute the remainder between gaps, with a solid run
+            // at both ends and boundaries snapped to physical pixels.
+            let ink = if outline.joined && !vertical && edge.y == self.rect.y {
+                length
+            } else {
+                (pitch * 0.6).round()
+            };
+            let gaps = ((length - ink) / pitch).round() as u32;
+            let step = (length - ink) / gaps.max(1) as f32;
+            let first = ((start - origin) / step.max(1.)).floor() as u32;
+            for i in first.min(gaps)..=gaps {
+                let at = (origin + i as f32 * step).round();
+                let from = if i == 0 { origin } else { at };
+                if from >= end {
+                    break;
+                }
+                let to = if i == gaps { origin + length } else { at + ink };
+                let run = if vertical {
+                    NativeRect::new(edge.x, from, w, to - from)
+                } else {
+                    NativeRect::new(from, edge.y, to - from, w)
+                };
+                let clip = band.intersection(run);
+                if clip.width > 0. && clip.height > 0. {
+                    self.output.push(NativePrimitive::Box {
+                        rect: r,
+                        clip,
+                        radius: 0.,
+                        fill: Color::Transparent,
+                        stroke: Some((outline.ink, w)),
+                        replace: None,
+                    });
+                }
+            }
+        }
+    }
+
+    fn label_row(&mut self, outline: &Outline, footer: bool, labels: &[Range<u16>]) {
         let r = self.rect;
         let y = if footer {
             r.y + r.height - self.ch
@@ -467,53 +561,29 @@ impl Control<'_, '_> {
         let right = r.x + r.width;
         let ch = self.ch;
         let strip = |start: f32, end: f32| NativeRect::new(start, y, end - start, ch);
-        // Restore the entire row before painting any gaps or shifted
-        // glyphs. A label can straddle two original cell masks.
-        let mut mask_start = r.x;
+        let mut start = r.x;
         for label in labels {
             let x = r.x + f32::from(label.start) * self.cw;
             let end = r.x + f32::from(label.end) * self.cw;
-            self.mask(strip(mask_start, x), true);
-            self.mask(strip(x, end), false);
-            mask_start = end;
-        }
-        self.mask(strip(mask_start, right), true);
-
-        let mut line_start = r.x;
-        let gap = (self.cw * 0.5).floor();
-        for (i, label) in labels.iter().enumerate() {
-            let x = r.x + f32::from(label.start) * self.cw;
-            let end = r.x + f32::from(label.end) * self.cw;
+            let rule = strip(start, x);
+            self.mask(rule, true);
+            self.band(outline, rule, true);
             let rect = strip(x, end);
-            // Leave room for the curve when a noninteractive title has no
-            // cell padding. Never move a hit target or crowd a neighbor.
-            let next = labels
-                .get(i + 1)
-                .map_or(right, |l| r.x + f32::from(l.start) * self.cw);
-            let offset_x = if !fixed && x == r.x + self.cw && next - end >= 3. * self.cw {
-                self.cw
-            } else if !fixed && end == right - self.cw && x - line_start >= 2. * self.cw {
-                -self.cw
-            } else {
-                0.
-            };
-            let from = (x + offset_x - gap).max(line_start);
-            // Do not clip a neighboring label when both slots truncate.
-            let to = (end + offset_x + gap).min(next);
-            self.band(outline, strip(line_start, from), true);
-            let clip = strip(from, to);
-            self.band(outline, clip, false);
+            self.mask(rect, false);
+            self.band(outline, rect, false);
             self.output.push(NativePrimitive::Label {
                 rect,
-                clip,
+                clip: rect,
                 background: outline.paper,
                 footer,
                 overlay: outline.overlay,
-                offset_x,
+                offset_x: 0.,
             });
-            line_start = to;
+            start = end;
         }
-        self.band(outline, strip(line_start, right), true);
+        let rule = strip(start, right);
+        self.mask(rule, true);
+        self.band(outline, rule, true);
     }
 
     fn edge(

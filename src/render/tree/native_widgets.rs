@@ -25,34 +25,46 @@ pub(crate) fn collect(
     focused: Option<NodeId>,
     frame: &PresentationFrame<'_>,
     output: &mut [super::NativeDrawing],
+    native_text: bool,
 ) {
-    overlay::collect(tree, frame, output);
+    overlay::collect(tree, focused, frame, output);
     for node in tree.iter() {
-        if node.portal_suppressed
-            || !matches!(
-                node.kind,
-                NodeKind::Button(_)
-                    | NodeKind::Checkbox(_)
-                    | NodeKind::Input(_)
-                    | NodeKind::Slider(_)
-                    | NodeKind::ProgressBar(_)
-                    | NodeKind::TextArea(_)
-                    | NodeKind::Frame(_)
-                    | NodeKind::List(_)
-                    | NodeKind::ScrollView(_)
-                    | NodeKind::Table(_)
-                    | NodeKind::DocumentView(_)
-                    | NodeKind::Scrollbar(_)
-            )
-        {
+        if node.portal_suppressed {
+            continue;
+        }
+        let bar = match &node.kind {
+            NodeKind::HStack(stack) => Some((stack.props.rounded_bar, stack.props.inset_bar_ends)),
+            NodeKind::StatusBarLayout(bar) => Some((bar.rounded, bar.inset_ends)),
+            NodeKind::Button(_)
+            | NodeKind::Checkbox(_)
+            | NodeKind::Input(_)
+            | NodeKind::Slider(_)
+            | NodeKind::ProgressBar(_)
+            | NodeKind::TextArea(_)
+            | NodeKind::Frame(_)
+            | NodeKind::List(_)
+            | NodeKind::ScrollView(_)
+            | NodeKind::Table(_)
+            | NodeKind::DocumentView(_)
+            | NodeKind::Scrollbar(_) => None,
+            _ => continue,
+        };
+        if bar == Some((false, false)) {
             continue;
         }
         let Some(bounds) = chrome_rect(tree, node.id, frame) else {
             continue;
         };
-        let mut paint = Control::new(node, tree.visible_focus(focused), frame, output, bounds);
+        let mut paint = Control::new(tree, node, focused, frame, output, bounds);
+        if let Some((rounded, inset_ends)) = bar {
+            frames::status_bar(&mut paint, tree, node, frame, rounded, inset_ends);
+            continue;
+        }
         match &node.kind {
-            NodeKind::Button(button) => paint.button(button),
+            NodeKind::Button(button) if native_text => paint.button(button),
+            NodeKind::Button(button) if button.variant == ButtonVariant::Outlined => {
+                paint.border(paint.rect);
+            }
             NodeKind::Checkbox(check) => paint.checkbox(check),
             NodeKind::Slider(slider) => paint.slider(slider, node.rect),
             NodeKind::ProgressBar(progress) => paint.progress(progress, node.rect),
@@ -63,7 +75,13 @@ pub(crate) fn collect(
                 }
             }
             NodeKind::TextArea(input) if input.border => paint.border(paint.rect),
-            NodeKind::Frame(panel) => frames::paint(&mut paint, tree, node, panel, frame, bounds.0),
+            NodeKind::Frame(panel) => {
+                if let Some(insets) = frames::paint(&mut paint, tree, node, panel, frame, bounds.0)
+                {
+                    output[bounds.0].pane_insets = Some(insets);
+                }
+                continue;
+            }
             _ => {}
         }
         if matches!(
@@ -127,6 +145,7 @@ fn center(rect: NativeRect, width: f32, height: f32) -> NativeRect {
 
 impl<'a, 'b> Control<'a, 'b> {
     fn new(
+        tree: &NodeTree,
         node: &'a Node,
         focused: Option<NodeId>,
         frame: &PresentationFrame<'a>,
@@ -139,7 +158,12 @@ impl<'a, 'b> Control<'a, 'b> {
             clip,
             theme,
             grid: frame.surfaces[index].cells,
-            focused: focused == Some(node.id) && theme.focus_decoration,
+            focused: if matches!(node.kind, NodeKind::Frame(_)) {
+                // A frame also adopts its focus border for a focused child.
+                focused.is_some_and(|id| tree.is_descendant(node.id, id))
+            } else {
+                tree.visible_focus(focused) == Some(node.id) && theme.focus_decoration
+            },
             backdrop: Color::Transparent,
             cw: frame.cell_size.width.max(1) as f32,
             ch: frame.cell_size.height.max(1) as f32,
@@ -841,7 +865,7 @@ mod tests {
             .count();
         assert_eq!(masked, 6);
         let mut output = vec![super::super::NativeDrawing::default(); frame.surfaces.len()];
-        collect(&layout.runner.core.tree, None, &frame, &mut output);
+        collect(&layout.runner.core.tree, None, &frame, &mut output, false);
         let mut masks = Vec::new();
         for primitive in &output[0].primitives {
             match primitive {
@@ -937,6 +961,7 @@ mod tests {
             layout.focused(),
             &frame,
             &mut output,
+            true,
         );
         let ops = &output[0].primitives;
         assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text {text, rect, ..} if text == "esc" && rect.width == 30.0)));
@@ -1013,6 +1038,7 @@ mod tests {
             &layout.runner.core.tree,
             layout.focused(),
             &frame,
+            true,
             false,
         )[0]
         .primitives;
@@ -1085,9 +1111,10 @@ mod tests {
         let mut host = HostedApp::new(App::new(), Controls, (), profile, ()).unwrap();
         let frame = host.frame().unwrap().unwrap();
         let grid = frame.surfaces[0].cells;
-        let ops = &super::super::native_display_list(&layout.runner.core.tree, None, &frame, false)
-            [0]
-        .primitives;
+        let ops =
+            &super::super::native_display_list(&layout.runner.core.tree, None, &frame, true, false)
+                [0]
+            .primitives;
         assert_eq!(grid.cell(19, 0).unwrap().symbol(), "]");
         assert!(ops.iter().any(|op| matches!(op, NativePrimitive::Text{rect, text, align:NativeAlign::Right, ..} if text == "Back" && rect.x + rect.width == 160.)));
         assert!(
@@ -1155,7 +1182,7 @@ mod tests {
         let frame = host.frame().unwrap().unwrap();
         assert_eq!(frame.surfaces.len(), 2);
         let output =
-            super::super::native_display_list(&layout.runner.core.tree, None, &frame, false);
+            super::super::native_display_list(&layout.runner.core.tree, None, &frame, true, false);
         assert!(output[0].primitives.iter().any(|op| matches!(op, NativePrimitive::Box { replace: Some(r), .. } if r.width == 10.0 && r.y == 0.0 && r.height > 0.0 && r.height < 160.0)));
         assert!(output[1].primitives.iter().any(|op| matches!(op, NativePrimitive::Text { text, rect, clip, .. } if text.contains("Entry 8") && rect.y == 160.0 && clip.height == 180.0)));
     }

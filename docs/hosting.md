@@ -18,9 +18,22 @@ each generation. No application changes are required.
 Enable the `native-render` feature and set `profile.native_rendering = true`
 on the `HostProfile` you pass to `HostedApp::new`. The app uses the same
 widgets, theme, layout and hit regions as in a terminal. Each surface borrows
-a list of `NativePrimitive` operations for controls and shaped text alongside
-its complete cell grid. Standalone hosts need no pane connection or serializer.
+a list of `NativePrimitive` operations for controls and frames alongside its
+complete cell grid. Labels, buttons and documents keep their cell spacing.
 Leave the setting off (the default) for a grid-only host.
+
+With native rendering enabled, choose which text the window shapes.
+Both options default to `false`.
+
+| `native_text` | `native_paragraphs` | Eligible labels and buttons | Eligible document lines |
+| --- | --- | --- | --- |
+| `false` | `false` | Grid | Grid |
+| `false` | `true` | Grid | Shaped with optional reflow |
+| `true` | `false` | Shaped | Shaped within each row |
+| `true` | `true` | Shaped | Shaped with optional reflow |
+
+Enable either option only if the host can map shaped text hits back to cells.
+Discard old hit maps whenever the host replaces a surface's drawing list.
 
 Coordinates are physical pixels relative to the surface. Apply its origin,
 clip and opacity. Interpret the operations together with the original cells.
@@ -32,8 +45,8 @@ clip and opacity. Interpret the operations together with the original cells.
   `glyphs` is true. Keep all other cell backgrounds.
 - Draw boxes and text in order above the cells and below foreground images.
   For `Label`, lift the glyphs from the source `rect` once, apply `offset_x`,
-  then clip to the label gap. A noninteractive title can move one cell away
-  from a corner. Interactive labels and toast actions keep their hit regions.
+  then clip to the label gap. Frame headers and footers interrupt the border
+  only across their original cells, including spaces in the label.
   Map shaped text hits back to the original cells. Badge labels and lines
   containing private-use icons keep their grid spacing on native hosts.
 - Let labels and `Accent` marks extend past the contour within their
@@ -53,13 +66,19 @@ A changed or removed list gives the surface `Damage::Full`, even when cells
 are identical. Acknowledge the frame as usual so skipped updates can be retried.
 
 [Native application panes](#native-application-panes) use the same drawing
-path. An embedded app supplies its own operations independently of the
-outer window's setting.
+path with grid text. Each embedded app supplies its own operations.
+
+An app can switch to its cell drawing at runtime by calling
+`ctx.set_native_rendering(false)` in its root view. This also suppresses
+rounded clips, shadows and embedded panes' native operations on that paint.
+Passing `true` restores the host's configured capabilities. The choice
+persists until changed and leaves terminal output alone.
 
 ### Reflowing document prose
 
-A standalone window can set both `profile.native_rendering` and
-`profile.native_paragraphs` to `true`. Each `Surface::paragraphs` entry covers
+A window that previously enabled both text options can now set
+`profile.native_text = false` and keep `profile.native_paragraphs = true`
+to shape only `DocumentView` prose. Each `Surface::paragraphs` entry covers
 the visible portion of a soft-wrapped `DocumentView` paragraph. The grid,
 scroll range, layout and original `Surface::primitives` stay intact.
 

@@ -42,7 +42,7 @@ payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 | `HStack` | Horizontal stack container |
 | `ZStack` | Overlay container (children stacked) |
 | `Canvas` | Absolute-positioned child container with local `Rect` placement |
-| `Frame` | Container with borders, joined or detached headings, header/footer labels and tabs |
+| `Frame` | Container with optional centered borders, [heading modes](../enums.md#headingmode), header/footer labels and tabs |
 | `Grid` | Explicit tracks or auto-fit columns by minimum cell width |
 | `Flow` | Wrapping rows with optional row limit and hidden count |
 | `ScrollView` | Scrollable container with [on-demand rows and indexed key lookup](layout.md#building-rows-on-demand) or retained offscreen controls for forms |
@@ -135,7 +135,7 @@ For layout reorders, wrap the moving subtree in `Animated::new(...)`, enable `.p
 |--------|-------------|
 | `ProgressBar` | Progress indicator with zones, gradients, drag and configurable percentage precision |
 | `Spinner` | Loading indicator with preset or custom frames and a static label under reduced motion |
-| `StatusBar` | Left, center and right slots with optional item priorities |
+| `StatusBar` | Left, center and right slots with optional item priorities, rounded ends and end insets |
 | `PaginationBar` | Styled page controls with optional compact layout and page jump |
 | `Breadcrumb` | Navigation trail with a keyboard-accessible ancestor menu |
 | `Badge` | Status indicator overlaid on an element, with optional powerline caps |

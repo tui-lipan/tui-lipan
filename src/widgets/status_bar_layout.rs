@@ -13,6 +13,8 @@ use crate::widgets::StatusBar;
 #[derive(Clone)]
 pub(crate) struct StatusBarLayout {
     pub(crate) priorities: Option<Box<[Vec<u8>; 3]>>,
+    pub(crate) rounded: bool,
+    pub(crate) inset_ends: bool,
     pub(crate) reserve_center_space: bool,
     pub(crate) left: Box<Element>,
     pub(crate) center: Box<Element>,
@@ -26,6 +28,10 @@ pub(crate) struct StatusBarLayout {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StatusBarLayoutNode {
+    #[cfg_attr(not(feature = "native-render"), allow(dead_code))]
+    pub(crate) rounded: bool,
+    #[cfg_attr(not(feature = "native-render"), allow(dead_code))]
+    pub(crate) inset_ends: bool,
     pub(crate) style: Style,
     pub(crate) padding: Padding,
 }
@@ -183,6 +189,8 @@ pub(crate) fn reconcile_status_bar_layout(
         let node = ctx.tree.node_mut(id);
         node.rect = rect;
         node.kind = NodeKind::StatusBarLayout(StatusBarLayoutNode {
+            rounded: layout.rounded,
+            inset_ends: layout.inset_ends,
             style: layout.style,
             padding: layout.padding,
         });

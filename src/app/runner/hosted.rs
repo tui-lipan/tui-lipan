@@ -200,8 +200,9 @@ impl<C: Component> HostedApp<C> {
         };
         #[cfg(feature = "native-render")]
         {
-            hosted.screen.native_rendering = profile.native_rendering;
-            hosted.screen.native_paragraphs = profile.native_paragraphs;
+            hosted.screen.native = profile
+                .native_rendering
+                .then_some((profile.native_text, profile.native_paragraphs));
         }
         hosted.sync_render_palette();
         Ok(hosted)

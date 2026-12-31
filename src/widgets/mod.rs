@@ -242,7 +242,7 @@ pub use flowchart::{
 pub use form::{Field, Form, FormState, ValidationTicket};
 pub use frame::{
     BorderLabels, BorderMergeMode, DecorationGlyph, DecorationPlacement, EdgeDecoration, Frame,
-    FrameLabel, TabEdge,
+    FrameLabel, HeadingMode, TabEdge,
 };
 pub use gantt_diagram::{
     GanttDate, GanttDate as DiagramGanttDate, GanttDiagram, GanttDiagramTheme, GanttDuration,

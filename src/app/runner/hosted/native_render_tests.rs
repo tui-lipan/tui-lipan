@@ -100,6 +100,7 @@ fn badges_and_private_use_icons_keep_their_cells_beside_shaped_text() {
     }
     let mut options = profile();
     options.native_rendering = true;
+    options.native_text = true;
     let mut app = HostedApp::new(App::new(), Labels, (), options, ()).unwrap();
     let frame = app.frame().unwrap().unwrap();
     let surface = &frame.surfaces[0];
@@ -125,6 +126,155 @@ fn badges_and_private_use_icons_keep_their_cells_beside_shaped_text() {
         })
         .collect();
     assert_eq!(shaped, ["Plain label"]);
+}
+
+#[test]
+fn status_bar_rounding_and_insets_keep_distinct_end_colors_and_original_cells() {
+    const LEFT: Color = Color::Rgb(180, 90, 75);
+    const RIGHT: Color = Color::Rgb(65, 110, 180);
+    struct Bars;
+    impl Component for Bars {
+        type Properties = ();
+        type State = (bool, bool);
+        type Message = (bool, bool);
+        fn create_state(&self, _: &()) -> Self::State {
+            (false, false)
+        }
+        fn update(&mut self, ends: Self::Message, ctx: &mut Context<Self>) -> Update {
+            ctx.state = ends;
+            Update::render()
+        }
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let bar = || {
+                StatusBar::new()
+                    .rounded(ctx.state.0)
+                    .inset_ends(ctx.state.1)
+                    .padding(0)
+                    .left(Text::new(" A ").style(Style::new().bg(LEFT)))
+                    .right(Text::new(" B ").style(Style::new().bg(RIGHT)))
+            };
+            VStack::new()
+                .child(bar())
+                .child(bar().center(Text::new("center")))
+                .child(bar().right(Text::new("▌").style(Style::new().bg(RIGHT))))
+                .into()
+        }
+    }
+
+    let mut options = profile();
+    options.native_rendering = true;
+    options.columns = 20;
+    let mut app = HostedApp::new(App::new(), Bars, (), options, ()).unwrap();
+    for (rounded, inset_ends, inset, radius) in [
+        (false, false, 0., 0.),
+        (true, false, 0., 10.),
+        (true, true, 4.5, 5.5),
+        (false, true, 4.5, 0.),
+        (false, false, 0., 0.),
+    ] {
+        app.runner.core.ctx.link().send((rounded, inset_ends));
+        app.advance().unwrap();
+        let frame = app.frame().unwrap().expect("changed bar paint");
+        let surface = &frame.surfaces[0];
+        assert_eq!(surface.damage, Damage::Full);
+        assert_eq!(surface.cells.cell(19, 2).unwrap().symbol(), "▌");
+        for row in [0, 1] {
+            assert_eq!(surface.cells.cell(1, row).unwrap().symbol(), "A");
+            assert_eq!(surface.cells.cell(18, row).unwrap().symbol(), "B");
+            let y = f32::from(row) * 20.;
+            for (x, color) in [(0., LEFT), (190., RIGHT)] {
+                assert_eq!(
+                    surface.primitives.iter().any(|op| matches!(op,
+                        NativePrimitive::Box { rect, clip, fill, radius: r, .. }
+                        if *fill == color && *r == radius
+                            && *rect == NativeRect::new(inset, y, 200. - 2. * inset, 20.)
+                            && *clip == NativeRect::new(x, y, 10., 20.)
+                    )),
+                    rounded || inset_ends
+                );
+            }
+        }
+        let masks = surface
+            .primitives
+            .iter()
+            .filter(|op| matches!(op, NativePrimitive::Mask { .. }))
+            .count();
+        assert_eq!(masks, if rounded || inset_ends { 4 } else { 0 });
+        let generation = frame.generation;
+        app.presented(generation, PresentOutcome::Presented);
+    }
+}
+
+#[test]
+fn native_text_and_controls_follow_the_host_and_the_current_view() {
+    struct Reader;
+
+    impl Component for Reader {
+        type Properties = ();
+        type State = bool;
+        type Message = ();
+        fn create_state(&self, _: &()) -> bool {
+            true
+        }
+        fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
+            ctx.state = !ctx.state;
+            Update::render()
+        }
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            ctx.set_native_rendering(ctx.state);
+            VStack::new()
+                .child(Text::new("Label"))
+                .child(Button::filled("Open").padding(0))
+                .child(Slider::new(0.0).show_value(false))
+                .child(DocumentView::new("office אבג 界abc").scrollbar(false))
+                .into()
+        }
+    }
+
+    let mut options = profile();
+    options.columns = 10;
+    options.native_paragraphs = true;
+    let host = |opts| HostedApp::new(App::new(), Reader, (), opts, ()).unwrap();
+    options.native_text = true;
+    let mut grid = host(options);
+    let frame = grid.frame().unwrap().unwrap();
+    assert!(frame.surfaces[0].primitives.is_empty());
+    assert!(frame.surfaces[0].paragraphs.is_empty());
+
+    options.native_rendering = true;
+    for (native_text, paragraphs) in [(false, false), (true, false), (false, true), (true, true)] {
+        options.native_text = native_text;
+        options.native_paragraphs = paragraphs;
+        let mut app = host(options);
+        for enabled in [true, false, true] {
+            app.advance().unwrap();
+            let frame = app.frame().unwrap().expect("native drawing changed");
+            let surface = &frame.surfaces[0];
+            assert_eq!(surface.damage, Damage::Full);
+            assert_eq!(
+                surface
+                    .primitives
+                    .iter()
+                    .any(|op| matches!(op, NativePrimitive::Box { .. })),
+                enabled
+            );
+            let shaped = |prefix: &str| {
+                surface.primitives.iter().any(|op| {
+                    matches!(op, NativePrimitive::Text { text, .. } if text.starts_with(prefix))
+                })
+            };
+            assert_eq!(shaped("Label"), enabled && native_text);
+            assert_eq!(shaped("Open"), enabled && native_text);
+            assert_eq!(shaped("office"), enabled && (native_text || paragraphs));
+            assert_eq!(!surface.paragraphs.is_empty(), enabled && paragraphs);
+            if !enabled {
+                assert!(surface.primitives.is_empty());
+            }
+            let generation = frame.generation;
+            app.presented(generation, PresentOutcome::Presented);
+            app.runner.core.ctx.link().send(());
+        }
+    }
 }
 
 #[test]
@@ -254,7 +404,13 @@ fn assert_outer_border(surface: &Surface<'_>, cell: PixelSize) -> NativeRect {
     };
     assert!(masked(NativeRect::new(0.0, 0.0, cw, ch)));
     assert!(!masked(title), "native border erased the embedded title");
-    assert!(surface.primitives.iter().any(|op|matches!(op,NativePrimitive::Label {rect,clip,overlay:true,footer:false,offset_x,..} if *rect==title && clip.x<=rect.x+offset_x && clip.x+clip.width>=rect.x+offset_x+rect.width )), "the title must be visible across the stroke");
+    assert!(
+        surface.primitives.iter().any(|op| matches!(op,
+            NativePrimitive::Label { rect, clip, overlay: true, footer: false, offset_x: 0., .. }
+            if *rect == title && *clip == title
+        )),
+        "the title must be visible at its original cell position"
+    );
     body
 }
 
@@ -276,16 +432,12 @@ fn standalone_and_native_pane_share_the_same_overlay_paint() {
     let frame = app.frame().unwrap().unwrap();
     assert_eq!(frame.surfaces.len(), 2);
     assert_outer_border(&frame.surfaces[1], frame.cell_size);
-    for (surface, label) in frame
-        .surfaces
-        .iter()
-        .zip(["Playback speed", "Save settings?"])
-    {
+    for surface in &frame.surfaces {
         assert!(
-            surface.primitives.iter().any(|op| matches!(op,
-                NativePrimitive::Text { text, .. } if text == label
-            )),
-            "missing shaped label {label} on its own surface"
+            !surface
+                .primitives
+                .iter()
+                .any(|op| matches!(op, NativePrimitive::Text { .. }))
         );
     }
 
@@ -465,7 +617,7 @@ fn footer_and_header_move_independently_without_reflowing_content() {
             let style = Style::new().fg(Color::Red).bg(Color::Blue);
             let mut frame = Frame::new().style(style).padding((0, 1));
             if self.0 {
-                frame = frame.title("Keybindings");
+                frame = frame.title(" Keybindings ");
             }
             if self.1 {
                 frame = frame.footer_right("Options");
@@ -504,13 +656,21 @@ fn footer_and_header_move_independently_without_reflowing_content() {
                 NativePrimitive::Label {
                     footer: true,
                     overlay: true,
+                    offset_x: 0.,
+                    rect, clip,
                     ..
-                }
+                } if rect.x == 160. && rect == clip
             )),
             footer
         );
         if header {
-            assert!(overlay.primitives.iter().any(|op|matches!(op,NativePrimitive::Label{footer:false,rect,offset_x,..} if rect.x+offset_x==20.)), "the title aligns with the field");
+            assert!(
+                overlay.primitives.iter().any(|op| matches!(op,
+                    NativePrimitive::Label { footer: false, rect, clip, offset_x: 0., .. }
+                    if rect.x == 10. && rect.width == 130. && rect == clip
+                )),
+                "only the title cells, including the authored spaces, interrupt the rule"
+            );
         }
     }
 }
@@ -537,11 +697,13 @@ fn native_paragraphs_reflow_whole_visible_prose_and_map_mixed_direction_hits() {
     let mut options = profile();
     options.columns = 10;
     options.native_rendering = true;
+    options.native_text = true;
     let host = |opts| HostedApp::new(App::new(), Prose, (), opts, ()).unwrap();
     let mut ordinary = host(options);
     let fallback = ordinary.frame().unwrap().unwrap();
     let cells = fallback.surfaces[0].cells;
     assert!(fallback.surfaces[0].paragraphs.is_empty());
+    options.native_text = false;
     options.native_paragraphs = true;
     let mut app = host(options);
     let frame = app.frame().unwrap().unwrap();
@@ -662,6 +824,7 @@ fn scrolling_reflows_only_the_visible_interior_of_a_long_paragraph() {
     options.columns = 8;
     options.rows = 4;
     options.native_rendering = true;
+    options.native_text = true;
     options.native_paragraphs = true;
     for (delta, interior) in [
         (-6., "ddddddd eeeeeee fffffff"),
@@ -747,6 +910,7 @@ fn selecting_reflowed_markdown_moves_highlights_with_the_original_cells() {
     let mut options = profile();
     options.columns = 14;
     options.native_rendering = true;
+    options.native_text = true;
     options.native_paragraphs = true;
     let mut app = HostedApp::new(App::new(), Rich, (), options, ()).unwrap();
     app.advance().unwrap();
@@ -854,6 +1018,7 @@ fn shaped_drag_uses_the_visual_row_and_the_nearest_grapheme_boundary() {
     options.columns = 8;
     options.rows = 3;
     options.native_rendering = true;
+    options.native_text = true;
     options.native_paragraphs = true;
     let selected = Rc::new(RefCell::new(String::new()));
     let mut app = HostedApp::new(App::new(), Prose(selected.clone()), (), options, ()).unwrap();

@@ -3468,6 +3468,8 @@ pub(crate) struct NativeDrawing {
     pub(crate) paragraphs: Vec<crate::host::NativeParagraph>,
     // A validated sharp border also determines the panel clip and shadow.
     pub(crate) square_contour: bool,
+    // Side insets of a promoted pane with square half-block caps, in pixels.
+    pub(crate) pane_insets: Option<(u32, u32)>,
 }
 
 #[cfg(feature = "native-render")]
@@ -3475,6 +3477,7 @@ pub(crate) fn native_display_list(
     tree: &NodeTree,
     focused: Option<NodeId>,
     frame: &crate::host::PresentationFrame<'_>,
+    native_text: bool,
     paragraphs: bool,
 ) -> Vec<NativeDrawing> {
     let mut output = vec![NativeDrawing::default(); frame.surfaces.len()];
@@ -3482,8 +3485,10 @@ pub(crate) fn native_display_list(
     if frame.cell_size.width == 0 || frame.cell_size.height == 0 {
         return output;
     }
-    native_widgets::collect(tree, focused, frame, &mut output);
-    native_text::collect(tree, frame, &mut output, paragraphs);
+    native_widgets::collect(tree, focused, frame, &mut output, native_text);
+    if native_text || paragraphs {
+        native_text::collect(tree, frame, &mut output, native_text, paragraphs);
+    }
     output
 }
 mod offset;

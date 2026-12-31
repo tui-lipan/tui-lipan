@@ -421,6 +421,8 @@ pub(crate) struct RuntimeEnv {
     /// The host's cell size, when it has told.
     pub host_cell: Rc<Cell<Option<PixelSize>>>,
     pub host_surface_limit: Rc<Cell<usize>>,
+    #[cfg(feature = "native-render")]
+    pub native_disabled: Rc<Cell<bool>>,
     pub host_drag_and_drop: Rc<crate::dnd::host::HostChannel>,
     /// Set while the app runs in a native terminal, the only host that writes OSC 7577 reports.
     /// Elsewhere [`crate::Context::set_program_resume`] does nothing.

@@ -337,7 +337,7 @@ pub(super) fn overlay_key(overlay: &OverlayRoot) -> OverlaySurfaceKey {
 
 /// An overlay at zero opacity with no custom effect paints nothing (both backdrop and content
 /// restore what was beneath them), so it neither needs a surface nor blocks overlays below it.
-fn overlay_is_invisible_noop(tree: &NodeTree, overlay: &OverlayRoot) -> bool {
+pub(super) fn overlay_is_invisible_noop(tree: &NodeTree, overlay: &OverlayRoot) -> bool {
     if !tree.is_valid(overlay.id) {
         return true;
     }

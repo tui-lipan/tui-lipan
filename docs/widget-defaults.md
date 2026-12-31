@@ -470,6 +470,8 @@ Note: Applies to the shared props backing stack container defaults.
 | `border` | `false` |
 | `border_style` | `BorderStyle::Plain` |
 | `even_flex` | `false` |
+| `rounded_bar` | `false` |
+| `inset_bar_ends` | `false` |
 
 ## Frame/FrameNode
 
@@ -496,7 +498,8 @@ Note: `Frame` is the public builder; these defaults come from its `FrameNode` ba
 | `border_merge_mode` | `BorderMergeMode::Exact` |
 | `border_gradient` | `None` |
 | `join_frame` | `false` |
-| `detached_heading` | `false` |
+| `centered_border` | `false` |
+| `heading_mode` | `HeadingMode::Independent` |
 | `style` | `Style::default()` |
 | `width` | `Length::Flex(1)` |
 | `height` | `Length::Flex(1)` |

@@ -133,12 +133,15 @@ pub(super) fn chrome_rect(
             clip = clip.intersection(&render_offset_for_node(tree, parent).apply_to_rect(bounds));
         }
     }
+    // A fully faded dialog can lack a surface without painting into the base.
+    // Keep the underlying controls native until something actually covers them.
     if index == 0
         && tree.overlay_roots().iter().any(|o| {
             !frame
                 .surfaces
                 .iter()
                 .any(|s| s.native_owner == Some(super::surfaces::overlay_key(o)))
+                && !super::surfaces::overlay_is_invisible_noop(tree, o)
         })
     {
         return None;
@@ -157,4 +160,106 @@ pub(super) fn chrome_rect(
         f32::from(s.cells.height()) * cell.height as f32,
     ));
     (clip.width > 0.0 && clip.height > 0.0).then_some((index, cells(rect, cell), clip))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ClockMode;
+    use crate::host::{HostProfile, HostedApp, NativePrimitive, PixelSize, PresentOutcome};
+    use crate::prelude::*;
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    struct Dialogs(Rc<Cell<usize>>);
+
+    impl Component for Dialogs {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let mut root = ZStack::new().child(
+                Frame::new()
+                    .border(true)
+                    .style(Style::new().fg(Color::Blue))
+                    .child(Text::new("Stationary pane")),
+            );
+            for i in 0..self.0.get() {
+                let modal: Element = Modal::new()
+                    .width(Length::Px(24))
+                    .frame_style(Style::new().bg(Color::Blue))
+                    .backdrop_style(Style::new().dim_by(0.35))
+                    .animation(VisibilityAnimation::new().handoff())
+                    .child(Text::new("Picker"))
+                    .into();
+                root = root.child(modal.key(i.to_string()));
+            }
+            root.into()
+        }
+    }
+
+    #[test]
+    fn only_a_visible_flattened_dialog_suppresses_the_native_base_outline() {
+        for limit in [3, 1] {
+            let mut profile = HostProfile::new(
+                48,
+                12,
+                PixelSize {
+                    width: 12,
+                    height: 25,
+                },
+            );
+            profile.clock = ClockMode::Controlled;
+            profile.max_surfaces = limit;
+            profile.native_rendering = true;
+            let depth = Rc::new(Cell::new(0));
+            let mut app =
+                HostedApp::new(App::new(), Dialogs(depth.clone()), (), profile, ()).unwrap();
+            let mut check = |elapsed, visible: usize| {
+                app.advance_clock(Duration::from_millis(elapsed));
+                app.advance().unwrap();
+                // Inspect the first frame even if the host would skip an unchanged scene.
+                app.request_redraw();
+                let frame = app.frame().unwrap().unwrap();
+                assert_eq!(
+                    frame.surfaces.len(),
+                    limit.min(1 + visible),
+                    "limit={limit}, depth={depth:?}, visible={visible}, elapsed={elapsed}"
+                );
+                let base = &frame.surfaces[0];
+                let outline = base.primitives.iter().any(|op| {
+                    matches!(
+                        op,
+                        NativePrimitive::Box {
+                            stroke: Some(_),
+                            ..
+                        }
+                    )
+                });
+                assert_eq!(
+                    outline,
+                    visible < limit,
+                    "limit={limit}, visible={visible}, depth={depth:?}, elapsed={elapsed}"
+                );
+                let generation = frame.generation;
+                app.presented(generation, PresentOutcome::Presented);
+            };
+            check(0, 0);
+            for count in [1, 2] {
+                depth.set(count);
+                check(0, count - 1);
+                for _ in 0..3 {
+                    check(50, count);
+                }
+            }
+            for count in [1, 0] {
+                depth.set(count);
+                check(0, count + 1);
+                check(50, count + 1);
+                check(50, count);
+            }
+        }
+    }
 }

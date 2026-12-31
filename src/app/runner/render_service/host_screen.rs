@@ -34,10 +34,9 @@ pub(crate) struct HostScreen {
     cell: PixelSize,
     images: ImageTarget,
     max_surfaces: usize,
+    /// When the host requests native controls, whether it also wants text and paragraphs.
     #[cfg(feature = "native-render")]
-    pub(in crate::app::runner) native_rendering: bool,
-    #[cfg(feature = "native-render")]
-    pub(in crate::app::runner) native_paragraphs: bool,
+    pub(in crate::app::runner) native: Option<(bool, bool)>,
     #[cfg(test)]
     pub(crate) surface_motion_draws: u64,
 }
@@ -50,9 +49,7 @@ impl HostScreen {
             images: ImageTarget::host(cell),
             max_surfaces: max_surfaces.max(1),
             #[cfg(feature = "native-render")]
-            native_rendering: false,
-            #[cfg(feature = "native-render")]
-            native_paragraphs: false,
+            native: None,
             #[cfg(test)]
             surface_motion_draws: 0,
         }
@@ -225,14 +222,13 @@ impl<C: Component> AppRunner<C> {
         });
         presentation.take_images(&self.images);
         #[cfg(feature = "native-render")]
-        if screen.native_rendering {
-            presentation.update_native(
-                &self.core.tree,
-                self.focus.focused,
-                screen.cell,
-                screen.native_paragraphs,
-            );
-        }
+        presentation.update_native(
+            &self.core.tree,
+            self.focus.focused,
+            screen.cell,
+            self.core.ctx.env().native_disabled.get(),
+            screen.native,
+        );
         self.presentation = presentation;
 
         if let Some((key, local, screen_pos)) = overlay_cursor
@@ -325,7 +321,14 @@ impl<C: Component> AppRunner<C> {
         });
         presentation.take_images(&screen.images);
         presentation.set_cursor(cursor);
-        presentation.update_native(&self.core.tree, self.focus.focused, screen.cell, false);
+        // An embedded app has no shaped-text hit mapping. Preserve its cell layout.
+        presentation.update_native(
+            &self.core.tree,
+            self.focus.focused,
+            screen.cell,
+            self.core.ctx.env().native_disabled.get(),
+            Some((false, false)),
+        );
         let background = self
             .resolved_screen_background()
             .and_then(|style| style.bg)
@@ -363,14 +366,13 @@ impl<C: Component> AppRunner<C> {
         self.presentation.frame = Some(retained);
         self.presentation.take_images(&self.images);
         #[cfg(feature = "native-render")]
-        if screen.native_rendering {
-            self.presentation.update_native(
-                &self.core.tree,
-                self.focus.focused,
-                screen.cell,
-                screen.native_paragraphs,
-            );
-        }
+        self.presentation.update_native(
+            &self.core.tree,
+            self.focus.focused,
+            screen.cell,
+            self.core.ctx.env().native_disabled.get(),
+            screen.native,
+        );
 
         if plan.keeps_caret && cursor_position.get().is_none() {
             cursor_position.set(self.recorded_caret);

@@ -307,6 +307,7 @@ pub use crate::utils::SelectionEnd;
 pub use crate::utils::gradient::{ColorGradient, GradientDirection, GradientRange};
 pub use crate::validation::{StringValidator, ValidationError, Validator};
 pub use crate::watched_file::{FileChange, LoadTiming, WatchedFile, WatchedFileError};
+pub use crate::widgets::HeadingMode;
 #[cfg(feature = "syntax-lipan")]
 pub use crate::widgets::LipanSyntax;
 #[cfg(all(feature = "terminal", unix))]

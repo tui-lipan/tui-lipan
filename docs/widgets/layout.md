@@ -354,7 +354,7 @@ over clickable labels.
 | `titles` | `BorderLabels` | Grouped top border labels (`left` / `center` / `right`) |
 | `title_style` / `focus_title_style` | `Style` | Top border title group style (idle / focused) |
 | `title_padding` | `impl Into<Padding>` | Horizontal padding around top border title labels |
-| `title_content` | `impl Into<Element>` | Optional content row inside a borderless frame |
+| `title_content` | `impl Into<Element>` | Live header in the top border or the first row of a borderless frame |
 | `footer` / `footer_left` / `footer_center` / `footer_right` | `BorderLabels` / `impl Into<FrameLabel>` | Bottom border labels (`left` / `center` / `right`) |
 | `footer_style` / `focus_footer_style` | `Style` | Bottom border footer group style (idle / focused) |
 | `footer_padding` | `impl Into<Padding>` | Horizontal padding around bottom border footer labels |
@@ -368,7 +368,9 @@ over clickable labels.
 | `border_merge_mode` | `BorderMergeMode` | `Replace` \| `Exact` \| `Fuzzy` (default `Exact`) |
 | `border_gradient` | `Option<ColorGradient>` | Horizontal RGB gradient for border glyphs in `BorderMergeMode::Replace`. Labels and merged borders retain their solid style. |
 | `join_frame` | `bool` | Draw junction caps when adjacent to another bordered Frame |
-| `detached_heading` | `bool` | Leave a visual gap below a preceding heading on native hosts (default `false`) |
+| `centered_border` | `bool` | Center native strokes in the reserved border cells (default `false`) |
+| `heading_mode` | [`HeadingMode`](../enums.md#headingmode) | Draw the native frame independently (default), joined to a heading or detached from it |
+| `detached_heading` | `bool` | Shorthand for `Detached` when true or `Joined` when false |
 | `active_tab` | `usize` | Active border tab index |
 | `tab_titles` | `IntoIterator<Item = impl Into<RichText>>` | Border-embedded tab titles |
 | `on_tab_change` | `Callback<TabsEvent>` | Border tab click |
@@ -409,21 +411,33 @@ height. Top tabs on a bottom-anchored panel shift every time the content resizes
 frame has only one line and draws its tabs there whatever the edge says.
 
 **Native frames** keep the same layout, label actions and scrollbar targets as
-their terminal cells. Plain, thick and double borders keep square corners,
-including the background and shadow of a matching overlay. For curved edges
-use `BorderStyle::Rounded` and give overlays a nonzero chrome radius.
+their terminal cells. Plain, thick, double and dashed borders keep square
+corners, including the background and shadow of a matching overlay.
+Light and heavy dashed styles use the same spacing on horizontal and
+vertical edges. The rule directly beneath a joined heading stays solid.
+For curved edges use `BorderStyle::Rounded` and give overlays a nonzero
+chrome radius.
 Hosts can draw the outline around a pane or dialog and
-interrupt it for embedded header and footer labels. Each edge moves inward
-only when it carries a label. A padded, single-row heading marked with
-`Element::semantic_role(SemanticRole::Heading)` immediately above an unlabeled
-frame can share its rounded outline when the two siblings are flush and equally
-wide. Set `.detached_heading(true)` on the frame to give the bar its own
-corners and a small gap above the border. The bottom edge also leaves room for
-the next bar in a stack. Both gaps fit inside existing border rows, so terminal
-cells, content height and pointer targets stay put.
+interrupt it for embedded header and footer labels. To separate adjacent
+frames without spending a row or column on padding, use
+`.centered_border(true)`. The strokes and integrated thumbs sit in the
+middle of their cells. Outer overlay contours keep their usual placement.
+
+Frames draw independently by default. To share the outline with a padded,
+single-row heading directly above an unlabeled frame, set
+`.heading_mode(HeadingMode::Joined)` on the frame. The two siblings must
+be flush and equally wide. Use `HeadingMode::Detached` to give the heading
+its own corners and a small gap above the border. The bottom edge leaves
+room for the next bar in a stack. Both gaps fit inside existing border rows.
+Setting `SemanticRole::Heading` alone leaves the frame independent.
 
 A full-width `title_content` header keeps its own end caps between the frame
-corners. Half-block caps on a header decoration keep their half-cell width.
+corners. For caps that fill the inner half of each corner cell, set
+`.half_cell_caps(true)` on the top border's `EdgeDecoration`. This aligns
+the side borders with the caps even when `centered_border` is off.
+The default is `false` for all glyphs, including `▐` and `▌`.
+When updating an `EdgeDecoration` struct literal, add `half_cell_caps: false`
+or use `true` for a header with half-cell caps.
 Merged seams, gradients and clipped frames keep their cell paint when a
 native stroke would cover detail.
 

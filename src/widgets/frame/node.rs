@@ -5,8 +5,8 @@ use crate::style::{
     Theme, ThemeRole,
 };
 use crate::widgets::frame::{
-    DecorationPlacement, EdgeDecoration, FrameJoinOverlap, TabEdge, compute_frame_geometry,
-    frame_border_tab_at, frame_label_click_at, frame_label_hover_target_at,
+    DecorationPlacement, EdgeDecoration, FrameJoinOverlap, HeadingMode, TabEdge,
+    compute_frame_geometry, frame_border_tab_at, frame_label_click_at, frame_label_hover_target_at,
 };
 use crate::widgets::{BorderMergeMode, FocusScope, TabVariant, TabsEvent};
 
@@ -71,8 +71,10 @@ pub struct FrameNode {
     pub border_gradient: Option<crate::ColorGradient>,
     /// Join borders with neighboring frames when edges touch.
     pub join_frame: bool,
-    /// Visually separate a preceding heading from the top stroke.
-    pub detached_heading: bool,
+    /// Center native strokes in the reserved border cells.
+    pub centered_border: bool,
+    /// How the native outline meets a preceding heading.
+    pub heading_mode: HeadingMode,
     /// Base style (border + background).
     pub style: Style,
     /// Optional width override.
@@ -380,7 +382,8 @@ impl Default for FrameNode {
             border_merge_mode: BorderMergeMode::Exact,
             border_gradient: None,
             join_frame: false,
-            detached_heading: false,
+            centered_border: false,
+            heading_mode: HeadingMode::Independent,
             style: Style::default(),
             width: Length::Flex(1),
             height: Length::Flex(1),

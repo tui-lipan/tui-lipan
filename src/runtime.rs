@@ -391,6 +391,8 @@ where
             host: Default::default(),
             host_cell: Default::default(),
             host_surface_limit: Default::default(),
+            #[cfg(feature = "native-render")]
+            native_disabled: Default::default(),
             host_drag_and_drop: Rc::default(),
             program_resume_host: Default::default(),
             #[cfg(feature = "devtools")]
