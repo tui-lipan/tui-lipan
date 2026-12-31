@@ -74,6 +74,7 @@ pub(super) fn collect(
 pub(super) enum Heading {
     None,
     Joined,
+    GlyphCaps,
     Detached,
 }
 
@@ -350,7 +351,8 @@ impl Control<'_, '_> {
                 };
                 (pitch, top)
             }),
-            joined,
+            // Glyph caps keep their own geometry, even when they touch the rule.
+            joined: joined || (heading == Heading::GlyphCaps && dashes > 0.),
             overlay: layer.is_some(),
         };
         if layer.is_some() {
@@ -516,7 +518,11 @@ impl Control<'_, '_> {
             };
             // Distribute the remainder between gaps, with a solid run
             // at both ends and boundaries snapped to physical pixels.
-            let ink = (pitch * 0.6).round();
+            let ink = if outline.joined && !vertical && edge.y == self.rect.y {
+                length
+            } else {
+                (pitch * 0.6).round()
+            };
             let gaps = ((length - ink) / pitch).round() as u32;
             let step = (length - ink) / gaps.max(1) as f32;
             let first = ((start - origin) / step.max(1.)).floor() as u32;

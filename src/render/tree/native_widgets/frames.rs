@@ -84,7 +84,8 @@ pub(super) fn paint(
         let heading = match bar {
             Some(_) if panel.detached_heading => Heading::Detached,
             Some((_, Some(_))) => Heading::Joined,
-            _ => Heading::None,
+            Some((_, None)) => Heading::GlyphCaps,
+            None => Heading::None,
         };
         paint.outline(panel, radius, None, heading)
     } else {
@@ -974,6 +975,84 @@ mod tests {
                     "the thumb spans both rails"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn only_a_flush_heading_gets_a_solid_seam_on_a_dashed_frame() {
+        struct Seam(Option<&'static str>, bool, bool);
+        impl Component for Seam {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                let mut root = VStack::new();
+                if let Some(title) = self.0 {
+                    let bar: Element = HStack::new()
+                        .height(Length::Px(1))
+                        .style(Style::new().bg(INK))
+                        .child(Text::new(title))
+                        .into();
+                    root = root.child(bar.semantic_role(SemanticRole::Heading));
+                }
+                root.child(
+                    Frame::new()
+                        .border_style(BorderStyle::HeavyTripleDashed)
+                        .style(Style::new().fg(Color::White))
+                        .centered_border(self.1)
+                        .detached_heading(self.2)
+                        .child(Text::new("log")),
+                )
+                .into()
+            }
+        }
+        let mut profile = HostProfile::new(
+            10,
+            6,
+            PixelSize {
+                width: 10,
+                height: 21,
+            },
+        );
+        profile.native_rendering = true;
+        let padded = Some(" Build    ");
+        let capped = Some("<Build   >");
+        for (pane, joined) in [
+            (Seam(padded, true, false), true),
+            (Seam(capped, false, false), true),
+            (Seam(capped, true, false), false),
+            (Seam(padded, false, true), false),
+            (Seam(None, false, false), false),
+        ] {
+            let mut app = HostedApp::new(App::new(), pane, (), profile, ()).unwrap();
+            let frame = app.frame().unwrap().unwrap();
+            let mut top = 0;
+            let mut bottom = 0;
+            for op in frame.surfaces[0].primitives {
+                if let NativePrimitive::Box {
+                    rect,
+                    clip,
+                    stroke: Some(_),
+                    ..
+                } = op
+                    && clip.width > 2.
+                {
+                    if clip.y == rect.y {
+                        top += 1;
+                        if joined {
+                            assert_eq!(clip.width, rect.width);
+                        }
+                    } else {
+                        bottom += 1;
+                    }
+                }
+            }
+            assert!(top > 0 && bottom > 1);
+            assert_eq!(top == 1, joined);
         }
     }
 

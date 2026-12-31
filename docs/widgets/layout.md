@@ -412,7 +412,8 @@ frame has only one line and draws its tabs there whatever the edge says.
 **Native frames** keep the same layout, label actions and scrollbar targets as
 their terminal cells. Plain, thick, double and dashed borders keep square
 corners, including the background and shadow of a matching overlay.
-Light and heavy dashed styles use the same dash spacing on all four sides.
+Light and heavy dashed styles use the same spacing on horizontal and
+vertical edges. The rule directly beneath a flush heading stays solid.
 For curved edges use `BorderStyle::Rounded` and give overlays a nonzero
 chrome radius.
 Hosts can draw the outline around a pane or dialog and
