@@ -253,15 +253,21 @@ impl Control<'_, '_> {
         // Reserve half a thumb on either side while keeping the stroke
         // center and thumb center identical, including fractional scaling.
         let overhang = (self.cw * 0.2).round().min((self.cw - weight).max(0.));
-        let side = if centered {
-            ((self.cw - depth) * 0.5).max(0.)
+        let spare = (self.cw - depth).max(0.);
+        let (left, right) = if half_caps {
+            // Both block glyphs split at the same pixel, rounding up for
+            // odd widths. Align the outer rail to the painted half.
+            let split = (self.cw * 0.5).round();
+            (split.min(spare), (self.cw - split).min(spare))
+        } else if centered {
+            (spare * 0.5, spare * 0.5)
         } else if thumbs
             .iter()
             .any(|t| matches!(t.edge, Edge::Left | Edge::Right))
         {
-            overhang
+            (overhang, overhang)
         } else {
-            0.
+            (0., 0.)
         };
         let inset = |edge, i: usize| {
             if centered && (edge == Edge::Bottom || !joined) {
@@ -283,16 +289,20 @@ impl Control<'_, '_> {
         } else {
             0.
         };
-        let top = if content || half_caps {
+        let top = if half_caps {
+            // The whole header row is clipped away. Keep even the inner
+            // rail of a double border straight below a short header.
+            0.
+        } else if content {
             (self.ch * 0.5).floor()
         } else {
             inset(Edge::Top, 0).max(gap)
         };
         let bottom = inset(Edge::Bottom, 1).max(gap);
         let body = NativeRect::new(
-            r.x + side,
+            r.x + left,
             r.y + top,
-            r.width - 2. * side,
+            r.width - left - right,
             r.height - top - bottom,
         );
         // A decoration replaces the entire rule. On a square edge, push
@@ -331,15 +341,10 @@ impl Control<'_, '_> {
         }
         for (i, labels) in rows.iter().enumerate() {
             if i == 0 && panel.has_header {
-                // A centered rail meets a half-block cap directly from below.
-                // Only an outer rail needs a turn beside the cap.
-                if content || (half_caps && !centered) {
-                    let end = if half_caps { self.cw * 0.5 } else { self.cw };
-                    for x in [r.x, r.x + r.width - end] {
-                        let corner = NativeRect::new(x, r.y, end, self.ch);
-                        if !half_caps {
-                            self.mask(corner, true);
-                        }
+                if content {
+                    for x in [r.x, r.x + r.width - self.cw] {
+                        let corner = NativeRect::new(x, r.y, self.cw, self.ch);
+                        self.mask(corner, true);
                         self.band(&outline, corner, true);
                     }
                 }
@@ -353,7 +358,16 @@ impl Control<'_, '_> {
             self.band(&outline, strip, true);
         }
         for thumb in thumbs {
-            let rail = if centered { depth } else { weight };
+            let (rail, overhang) = if half_caps && matches!(thumb.edge, Edge::Left | Edge::Right) {
+                let inset = if thumb.edge == Edge::Left {
+                    left
+                } else {
+                    right
+                };
+                (depth, overhang.min(inset).min(spare - inset))
+            } else {
+                (if centered { depth } else { weight }, overhang)
+            };
             let thickness = 2. * overhang + rail;
             let length = thumb.range.end - thumb.range.start;
             let rect = match thumb.edge {

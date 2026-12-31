@@ -791,10 +791,12 @@ mod tests {
     #[test]
     fn integrated_header_keeps_its_caps_and_native_side_strokes() {
         use crate::widgets::DecorationGlyph::Custom;
+        use BorderStyle::{Double, Plain, Rounded, Thick};
         struct Header {
             half: bool,
             modal: bool,
             centered: bool,
+            style: BorderStyle,
         }
         impl Component for Header {
             type Properties = ();
@@ -807,7 +809,7 @@ mod tests {
             fn view(&self, _: &Context<Self>) -> Element {
                 let mut frame = Frame::new()
                     .centered_border(self.centered)
-                    .border_style(BorderStyle::Rounded)
+                    .border_style(self.style)
                     .style(Style::new().fg(Color::White).bg(PANEL))
                     .title_content(
                         Text::new(if self.half { "Build" } else { "<Build>" })
@@ -822,7 +824,22 @@ mod tests {
                             .style(Style::new().fg(INK).bg(PANEL)),
                     );
                 }
-                let frame = frame.child(Text::new("log"));
+                let frame = if self.style == Double {
+                    frame.child(
+                        List::new()
+                            .border(false)
+                            .scrollbar(true)
+                            .scrollbar_config(
+                                ScrollbarConfig::new()
+                                    .variant(ScrollbarVariant::Integrated)
+                                    .thumb('▐')
+                                    .thumb_style(Style::new().fg(Color::Cyan)),
+                            )
+                            .items((0..10).map(|i| ListItem::new(format!("log {i}")))),
+                    )
+                } else {
+                    frame.child(Text::new("log"))
+                };
                 if self.modal {
                     Modal::new()
                         .chrome(crate::style::OverlayChrome::soft())
@@ -837,28 +854,27 @@ mod tests {
                 }
             }
         }
-        let mut profile = HostProfile::new(
-            9,
-            5,
-            PixelSize {
-                width: 10,
-                height: 20,
-            },
-        );
-        profile.native_rendering = true;
-        profile.max_surfaces = 4;
-        for (half, modal, centered) in [
-            (false, false, false),
-            (true, false, false),
-            (true, true, false),
-            (true, false, true),
+        for (half, modal, centered, style, width, height) in [
+            (false, false, false, Rounded, 10, 20),
+            (true, true, false, Rounded, 10, 20),
+            (true, false, true, Rounded, 10, 20),
+            (true, false, false, Rounded, 10, 20),
+            (true, false, false, Plain, 10, 20),
+            (true, false, false, Thick, 10, 20),
+            (true, false, false, Double, 10, 20),
+            (true, false, false, Double, 9, 4),
+            (true, false, false, Double, 5, 20),
         ] {
+            let mut profile = HostProfile::new(9, 5, PixelSize { width, height });
+            profile.native_rendering = true;
+            profile.max_surfaces = 4;
             let mut app = HostedApp::new(
                 App::new(),
                 Header {
                     half,
                     modal,
                     centered,
+                    style,
                 },
                 (),
                 profile,
@@ -879,10 +895,11 @@ mod tests {
                 ),
                 cap
             );
+            let cw = width as f32;
             for x in [left, right] {
-                let x = f32::from(x) * 10.;
+                let x = f32::from(x) * cw;
                 assert!(!surface.primitives.iter().any(|op| matches!(op,
-                    NativePrimitive::Mask { rect, .. } if rect.y == 0. && rect.x < x+10. && rect.x+rect.width > x
+                    NativePrimitive::Mask { rect, .. } if rect.y == 0. && rect.x < x+cw && rect.x+rect.width > x
                 )));
             }
             if modal {
@@ -894,25 +911,58 @@ mod tests {
                 );
                 continue;
             }
-            if centered {
+            if !half {
+                assert!(surface.primitives.iter().any(|op| matches!(op,
+                    NativePrimitive::Box { rect, clip, stroke: Some((Color::White, 1.)), .. }
+                    if rect.y == 10. && clip.x == 0. && clip.y == 20.
+                )));
+                continue;
+            }
+            let ch = height as f32;
+            let ops = surface.primitives;
+            assert!(
+                !ops.iter().any(|op| matches!(op,
+                    NativePrimitive::Box { clip, stroke: Some(_), .. } if clip.y < ch
+                )),
+                "rails must not protrude beside the half-block caps"
+            );
+            let (left, right) = match width {
+                5 => (2., 43.), // Leave room for both strokes inside each cell.
+                9 => (5., 77.), // Both block glyphs split after pixel five.
+                _ => (5., 85.),
+            };
+            let weight = if style == Thick { 2. } else { 1. };
+            let offsets: &[f32] = if style == Double { &[0., 2.] } else { &[0.] };
+            for &offset in offsets {
+                for x in [left + offset, right - offset - weight] {
+                    assert!(ops.iter().any(|op| matches!(op,
+                        NativePrimitive::Box { rect, clip, radius, stroke: Some((Color::White, w)), .. }
+                        if rect.x == left + offset && rect.x + rect.width == right - offset && *w == weight
+                            && clip.y == ch && clip.x <= x && clip.x + clip.width >= x + weight
+                            && rect.y + radius.max(weight) <= ch
+                    )), "{style:?} rail at {x} must meet the {width}×{height} header");
+                }
+            }
+            if style == Rounded {
+                let bottom = if centered { 90.5 } else { 100. };
                 assert!(
-                    !surface.primitives.iter().any(|op| matches!(op,
-                        NativePrimitive::Box { clip, stroke: Some(_), .. } if clip.y < 20.
-                    )),
-                    "centered rails must not protrude beside the half-block caps"
-                );
-                assert!(
-                    surface.primitives.iter().any(|op| matches!(op,
+                    ops.iter().any(|op| matches!(op,
                         NativePrimitive::Box { rect, clip, radius: 8., stroke: Some(_), .. }
-                        if rect.x == 4.5 && rect.width == 81. && clip.y == 80.
+                        if rect.y+rect.height == bottom && clip.y == 80.
                     )),
                     "the bottom corners stay rounded"
                 );
             }
-            assert!(surface.primitives.iter().any(|op| matches!(op,
-                NativePrimitive::Box { rect, clip, stroke: Some((Color::White, 1.)), .. }
-                if rect.y == 10. && clip.x == 0. && clip.y == 20.
-            )));
+            if style == Double {
+                let thumb_width = if width == 5 { 3. } else { 7. };
+                assert!(
+                    ops.iter().any(|op| matches!(op,
+                        NativePrimitive::Accent { rect, .. }
+                        if rect.x + rect.width * 0.5 == right - 1.5 && rect.width == thumb_width
+                    )),
+                    "the thumb spans both rails"
+                );
+            }
         }
     }
 
