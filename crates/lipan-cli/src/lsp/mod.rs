@@ -316,10 +316,8 @@ impl Server {
                     return vec![publish_diagnostics(uri, version, items)];
                 }
             }
-            "textDocument/didClose" => {
-                if self.documents.remove(uri).is_some() {
-                    return vec![publish_diagnostics(uri, None, Vec::new())];
-                }
+            "textDocument/didClose" if self.documents.remove(uri).is_some() => {
+                return vec![publish_diagnostics(uri, None, Vec::new())];
             }
             _ => {}
         }
