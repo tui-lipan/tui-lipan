@@ -13,7 +13,7 @@ To host extensions in your own app, run `cargo add lipan-bridge` and read
 extensions need nothing else.
 
 To build whole components in Python or Node, `lipan-bridge` ships as three
-matching artifacts that share tui-lipan's version (currently `0.64.1`):
+matching artifacts that share tui-lipan's version (currently `0.65.0`):
 
 1. **Standalone binary (`lipan-bridge`)**: native Rust executable on `PATH`, or
    pointed to by `LIPAN_BRIDGE`. Install it with `cargo install lipan-bridge`
@@ -36,7 +36,7 @@ To install a locally built release archive offline with SHA-256 verification:
 
 ```sh
 sh crates/lipan-bridge/scripts/install-binary.sh \
-  --from-archive dist/lipan-bridge-v0.64.1-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
+  --from-archive dist/lipan-bridge-v0.65.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
   --checksums dist/SHA256SUMS.txt \
   --dir "$HOME/.local/bin"
 ```
@@ -60,8 +60,8 @@ python3 crates/lipan-bridge/scripts/build-artifacts.py --all --out-dir /tmp/lipa
 Install the locally built packages into any external project:
 
 ```sh
-pip install --no-deps /tmp/lipan-dist/lipan_bridge-0.64.1-py3-none-any.whl
-npm install /tmp/lipan-dist/tui-lipan-bridge-0.64.1.tgz
+pip install --no-deps /tmp/lipan-dist/lipan_bridge-0.65.0-py3-none-any.whl
+npm install /tmp/lipan-dist/tui-lipan-bridge-0.65.0.tgz
 ```
 
 Then import `from lipan import ...` in Python or `import { ... } from "@tui-lipan/bridge"`
@@ -340,10 +340,10 @@ no publish runs in CI or from these scripts without explicit maintainer action.
    publishing anything:
    ```sh
    python3 crates/lipan-bridge/scripts/smoke-install.py \
-     --archive dist/lipan-bridge-v0.64.1-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
+     --archive dist/lipan-bridge-v0.65.0-$(rustc -vV | sed -n 's/^host: //p').tar.gz \
      --checksums dist/SHA256SUMS.txt \
-     --wheel dist/lipan_bridge-0.64.1-py3-none-any.whl \
-     --tarball dist/tui-lipan-bridge-0.64.1.tgz
+     --wheel dist/lipan_bridge-0.65.0-py3-none-any.whl \
+     --tarball dist/tui-lipan-bridge-0.65.0.tgz
    ```
 5. Publish in dependency order so installers always find the matching binary:
    1. Tag `lipan-bridge-v<version>` and upload platform binary archives + `SHA256SUMS.txt` to the GitHub Release.

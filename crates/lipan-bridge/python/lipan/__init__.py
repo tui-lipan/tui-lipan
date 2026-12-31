@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import IO, Any, Literal, TypeAlias, final
 
-__version__ = "0.64.1"
+__version__ = "0.65.0"
 _PROTOCOL_VERSION = 1
 
 __all__ = [
