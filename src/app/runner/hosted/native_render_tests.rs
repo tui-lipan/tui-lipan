@@ -129,6 +129,75 @@ fn badges_and_private_use_icons_keep_their_cells_beside_shaped_text() {
 }
 
 #[test]
+fn rounded_status_bar_keeps_distinct_end_colors_and_original_cells() {
+    const LEFT: Color = Color::Rgb(180, 90, 75);
+    const RIGHT: Color = Color::Rgb(65, 110, 180);
+    struct Bars;
+    impl Component for Bars {
+        type Properties = ();
+        type State = bool;
+        type Message = ();
+        fn create_state(&self, _: &()) -> bool {
+            false
+        }
+        fn update(&mut self, _: (), ctx: &mut Context<Self>) -> Update {
+            ctx.state = !ctx.state;
+            Update::render()
+        }
+        fn view(&self, ctx: &Context<Self>) -> Element {
+            let bar = || {
+                StatusBar::new()
+                    .rounded(ctx.state)
+                    .padding(0)
+                    .left(Text::new(" A ").style(Style::new().bg(LEFT)))
+                    .right(Text::new(" B ").style(Style::new().bg(RIGHT)))
+            };
+            VStack::new()
+                .child(bar())
+                .child(bar().center(Text::new("center")))
+                .child(bar().right(Text::new("▌").style(Style::new().bg(RIGHT))))
+                .into()
+        }
+    }
+
+    let mut options = profile();
+    options.native_rendering = true;
+    options.columns = 20;
+    let mut app = HostedApp::new(App::new(), Bars, (), options, ()).unwrap();
+    for rounded in [false, true, false] {
+        app.advance().unwrap();
+        let frame = app.frame().unwrap().expect("changed bar paint");
+        let surface = &frame.surfaces[0];
+        assert_eq!(surface.damage, Damage::Full);
+        assert_eq!(surface.cells.cell(19, 2).unwrap().symbol(), "▌");
+        for row in [0, 1] {
+            assert_eq!(surface.cells.cell(1, row).unwrap().symbol(), "A");
+            assert_eq!(surface.cells.cell(18, row).unwrap().symbol(), "B");
+            let y = f32::from(row) * 20.;
+            for (x, color) in [(0., LEFT), (190., RIGHT)] {
+                assert_eq!(
+                    surface.primitives.iter().any(|op| matches!(op,
+                        NativePrimitive::Box { rect, clip, fill, radius: 5.5, .. }
+                        if *fill == color && *rect == NativeRect::new(4.5, y, 191., 20.)
+                            && *clip == NativeRect::new(x, y, 10., 20.)
+                    )),
+                    rounded
+                );
+            }
+        }
+        let masks = surface
+            .primitives
+            .iter()
+            .filter(|op| matches!(op, NativePrimitive::Mask { .. }))
+            .count();
+        assert_eq!(masks, if rounded { 4 } else { 0 });
+        let generation = frame.generation;
+        app.presented(generation, PresentOutcome::Presented);
+        app.runner.core.ctx.link().send(());
+    }
+}
+
+#[test]
 fn native_text_and_controls_follow_the_host_and_the_current_view() {
     struct Reader;
 

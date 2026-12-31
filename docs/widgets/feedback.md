@@ -126,6 +126,7 @@ Application status line with left/center/right slots.
 | `StatusBar::allocate_items(&[StatusBarItemSize], available, gap)` | static method | Allocate widths in retention-priority order; zero-width items should be omitted |
 | `StatusBar::side_widths(width, center_width, gap)` | static method | Left/right budgets around the centered section, excluding horizontal padding |
 | `style` | `Style` | Bar container style (default for all slots) |
+| `rounded` | `bool` | Round the padded ends of a single-row bar on native hosts (default `false`) |
 | `left_style` | `Style` | Left slot style patch |
 | `center_style` | `Style` | Center slot style patch |
 | `right_style` | `Style` | Right slot style patch |
@@ -156,6 +157,10 @@ to target either one.
 
 Setting only a background on the bar or a slot preserves the surrounding theme
 for child widgets.
+
+With `rounded(true)`, each end keeps its own background. Both outer cells
+must be blank with solid backgrounds. Text and custom cap glyphs keep the
+original cell rendering. Rounding leaves layout and pointer targets unchanged.
 
 For automatic overflow, give each optional or essential item a priority. The first
 priority call opts the whole bar in. Ordinary items and the loading indicator

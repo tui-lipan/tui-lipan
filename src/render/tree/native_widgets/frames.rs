@@ -13,6 +13,37 @@ use crate::style::{BorderEdges, Color, Edge, Padding, Rect};
 use crate::widgets::internal::{FrameNode, compute_frame_geometry};
 use crate::widgets::{DecorationGlyph, DecorationPlacement, EdgeDecoration};
 
+fn parent_background(tree: &NodeTree, node: &Node, frame: &PresentationFrame<'_>) -> Color {
+    node.parent.map_or(Color::Reset, |parent| {
+        from_cell_color(inherited_surface_bg(
+            tree,
+            parent,
+            frame.background.map(to_cell_color),
+        ))
+    })
+}
+
+pub(super) fn status_bar(
+    paint: &mut Control<'_, '_>,
+    tree: &NodeTree,
+    node: &Node,
+    frame: &PresentationFrame<'_>,
+) {
+    let bar = paint.rect;
+    if node.rect.h != 1 || node.rect.w < 2 || bar != paint.clip {
+        return;
+    }
+    let Some(fills) = cap_colors(paint, bar, false) else {
+        return;
+    };
+    // Match detached headings on frames with centered borders. The curve
+    // stays in the blank part of the end cell on each side.
+    let inset = (paint.cw - paint.rule_width()) * 0.5;
+    let radius = (paint.cw - inset).min(bar.height * 0.5);
+    paint.backdrop = parent_background(tree, node, frame);
+    bar_corners(paint, bar, bar.inset(inset, 0.), radius, fills, true);
+}
+
 pub(super) fn paint(
     paint: &mut Control<'_, '_>,
     tree: &NodeTree,
@@ -69,13 +100,7 @@ pub(super) fn paint(
         // A pane is composited over its terminal fallback. A transparent
         // hole would expose the square cell underneath. Reset resolves to
         // the child application's own background before host effects.
-        paint.backdrop = node.parent.map_or(Color::Reset, |parent| {
-            from_cell_color(inherited_surface_bg(
-                tree,
-                parent,
-                frame.background.map(to_cell_color),
-            ))
-        });
+        paint.backdrop = parent_background(tree, node, frame);
     }
     let start = paint.output.len();
     let outer = paint.rect;
@@ -96,7 +121,7 @@ pub(super) fn paint(
         if let Some((area, Some(fill))) = bar {
             // Keep the entire turn inside the padded cap after insetting the sides.
             let cap = radius.min(paint.cw - (body.x - area.x));
-            bar_corners(paint, area, body, cap, fill, panel.detached_heading);
+            bar_corners(paint, area, body, cap, [fill; 2], panel.detached_heading);
         }
         decorations(paint, panel, body, radius, start).is_some()
     }) else {
@@ -144,6 +169,11 @@ fn preceding_bar(
 }
 
 fn cap_fill(paint: &Control<'_, '_>, bar: NativeRect, integrated: bool) -> Option<Color> {
+    let [a, b] = cap_colors(paint, bar, integrated)?;
+    (a == b).then_some(a)
+}
+
+fn cap_colors(paint: &Control<'_, '_>, bar: NativeRect, integrated: bool) -> Option<[Color; 2]> {
     let left = paint.at(bar.x, bar.y)?;
     let right = paint.at(bar.x + bar.width - paint.cw, bar.y)?;
     let (a, b) = match (left.symbol(), right.symbol()) {
@@ -151,7 +181,7 @@ fn cap_fill(paint: &Control<'_, '_>, bar: NativeRect, integrated: bool) -> Optio
         ("▐", "▌") if integrated => (colors(left).0, colors(right).0),
         _ => return None,
     };
-    (a == b && a.to_rgb().is_some()).then_some(a)
+    (a.to_rgb().is_some() && b.to_rgb().is_some()).then_some([a, b])
 }
 
 // Only replace the padded end cells. The center retains all glyphs,
@@ -161,12 +191,12 @@ fn bar_corners(
     bar: NativeRect,
     body: NativeRect,
     radius: f32,
-    fill: Color,
+    fills: [Color; 2],
     detached: bool,
 ) {
     let extension = if detached { 0. } else { radius };
     let rect = NativeRect::new(body.x, bar.y, body.width, bar.height + extension);
-    for x in [bar.x, bar.x + bar.width - paint.cw] {
+    for (x, fill) in [bar.x, bar.x + bar.width - paint.cw].into_iter().zip(fills) {
         let clip = NativeRect::new(x, bar.y, paint.cw, bar.height);
         paint.mask(clip, true);
         paint.output.push(NativePrimitive::Box {
@@ -246,7 +276,7 @@ pub(super) fn decorations(
         {
             let fill = cap_fill(paint, area, true)?;
             if paint.at(area.x, area.y)?.symbol() == " " {
-                bar_corners(paint, area, body, radius, fill, false);
+                bar_corners(paint, area, body, radius, [fill; 2], false);
             }
             continue;
         }

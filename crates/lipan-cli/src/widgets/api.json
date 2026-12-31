@@ -3404,6 +3404,7 @@
     {"name": "left_priority", "description": "Add a left item and opt into whole-item overflow across the bar. Higher priorities fit first. Ordinary items have priority zero.", "parameters": [{"name": "priority", "type": "u8"}, {"name": "item", "type": "impl IntoElement"}]},
     {"name": "center_priority", "description": "Add a center item and opt into whole-item overflow across the bar. Higher priorities fit first. Ordinary items have priority zero.", "parameters": [{"name": "priority", "type": "u8"}, {"name": "item", "type": "impl IntoElement"}]},
     {"name": "right_priority", "description": "Add a right item and opt into whole-item overflow across the bar. Higher priorities fit first. Ordinary items have priority zero.", "parameters": [{"name": "priority", "type": "u8"}, {"name": "item", "type": "impl IntoElement"}]},
+    {"name": "rounded", "description": "Round the padded ends of a single-row bar on native hosts.", "parameters": [{"name": "rounded", "type": "bool"}], "default": "false"},
     {"name": "style", "description": "Set base style.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
     {"name": "left_style", "description": "Set style for the left section.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},
     {"name": "center_style", "description": "Set style for the center section.", "parameters": [{"name": "style", "type": "Style"}], "default": "Style::default()"},

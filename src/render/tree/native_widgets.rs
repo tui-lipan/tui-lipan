@@ -29,30 +29,35 @@ pub(crate) fn collect(
 ) {
     overlay::collect(tree, focused, frame, output);
     for node in tree.iter() {
-        if node.portal_suppressed
-            || !matches!(
-                node.kind,
-                NodeKind::Button(_)
-                    | NodeKind::Checkbox(_)
-                    | NodeKind::Input(_)
-                    | NodeKind::Slider(_)
-                    | NodeKind::ProgressBar(_)
-                    | NodeKind::TextArea(_)
-                    | NodeKind::Frame(_)
-                    | NodeKind::List(_)
-                    | NodeKind::ScrollView(_)
-                    | NodeKind::Table(_)
-                    | NodeKind::DocumentView(_)
-                    | NodeKind::Scrollbar(_)
-            )
-        {
+        if node.portal_suppressed {
             continue;
+        }
+        match &node.kind {
+            NodeKind::HStack(stack) if stack.props.rounded_bar => {}
+            NodeKind::StatusBarLayout(bar) if bar.rounded => {}
+            NodeKind::Button(_)
+            | NodeKind::Checkbox(_)
+            | NodeKind::Input(_)
+            | NodeKind::Slider(_)
+            | NodeKind::ProgressBar(_)
+            | NodeKind::TextArea(_)
+            | NodeKind::Frame(_)
+            | NodeKind::List(_)
+            | NodeKind::ScrollView(_)
+            | NodeKind::Table(_)
+            | NodeKind::DocumentView(_)
+            | NodeKind::Scrollbar(_) => {}
+            _ => continue,
         }
         let Some(bounds) = chrome_rect(tree, node.id, frame) else {
             continue;
         };
         let mut paint = Control::new(tree, node, focused, frame, output, bounds);
         match &node.kind {
+            NodeKind::HStack(_) | NodeKind::StatusBarLayout(_) => {
+                frames::status_bar(&mut paint, tree, node, frame);
+                continue;
+            }
             NodeKind::Button(button) if native_text => paint.button(button),
             NodeKind::Button(button) if button.variant == ButtonVariant::Outlined => {
                 paint.border(paint.rect);

@@ -26,6 +26,7 @@ pub struct StatusBar {
     gap: u16,
     width: Length,
     height: Length,
+    rounded: bool,
     reserve_center_space: bool,
     loading: bool,
     loading_label: Arc<str>,
@@ -49,6 +50,7 @@ impl Default for StatusBar {
             gap: 1,
             width: Length::Flex(1),
             height: Length::Px(1),
+            rounded: false,
             reserve_center_space: false,
             loading: false,
             loading_label: "Loading".into(),
@@ -137,6 +139,15 @@ impl StatusBar {
         priorities.resize(self.right.len(), 0);
         priorities.push(priority);
         self.right(item)
+    }
+
+    /// Round the padded ends of a single-row bar on native hosts.
+    ///
+    /// Both end cells must be blank with a solid background. Text, custom
+    /// end caps and hit targets keep their original cell positions.
+    pub fn rounded(mut self, rounded: bool) -> Self {
+        self.rounded = rounded;
+        self
     }
 
     /// Set base style.
@@ -255,6 +266,7 @@ impl From<StatusBar> for Element {
         let content: Element = if use_layout {
             StatusBarLayout {
                 priorities: bar.priorities,
+                rounded: bar.rounded,
                 reserve_center_space: bar.reserve_center_space,
                 left: Box::new(build_section(
                     left_items,
@@ -287,11 +299,12 @@ impl From<StatusBar> for Element {
             let right_section =
                 build_section(right_items, bar.gap, Justify::End, right_theme_style);
 
-            let base = HStack::new()
+            let mut base = HStack::new()
                 .height(bar.height)
                 .width(bar.width)
                 .style(bar.style)
                 .padding(bar.padding);
+            base.props.rounded_bar = bar.rounded;
 
             match (left_has_content, right_has_content) {
                 (true, true) => base

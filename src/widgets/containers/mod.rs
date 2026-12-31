@@ -203,6 +203,9 @@ pub(crate) struct StackProps {
     pub border_style: BorderStyle,
     /// Distribute flex items evenly, ignoring remainders.
     pub even_flex: bool,
+    /// Native end caps when this stack is a two-lane StatusBar.
+    #[cfg_attr(not(feature = "native-render"), allow(dead_code))]
+    pub rounded_bar: bool,
 }
 
 impl Default for StackProps {
@@ -221,6 +224,7 @@ impl Default for StackProps {
             border: false,
             border_style: BorderStyle::Plain,
             even_flex: false,
+            rounded_bar: false,
         }
     }
 }
