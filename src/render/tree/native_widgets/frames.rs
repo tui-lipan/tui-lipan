@@ -794,6 +794,7 @@ mod tests {
         struct Header {
             half: bool,
             modal: bool,
+            centered: bool,
         }
         impl Component for Header {
             type Properties = ();
@@ -805,6 +806,7 @@ mod tests {
             }
             fn view(&self, _: &Context<Self>) -> Element {
                 let mut frame = Frame::new()
+                    .centered_border(self.centered)
                     .border_style(BorderStyle::Rounded)
                     .style(Style::new().fg(Color::White).bg(PANEL))
                     .title_content(
@@ -845,9 +847,24 @@ mod tests {
         );
         profile.native_rendering = true;
         profile.max_surfaces = 4;
-        for (half, modal) in [(false, false), (true, false), (true, true)] {
-            let mut app =
-                HostedApp::new(App::new(), Header { half, modal }, (), profile, ()).unwrap();
+        for (half, modal, centered) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let mut app = HostedApp::new(
+                App::new(),
+                Header {
+                    half,
+                    modal,
+                    centered,
+                },
+                (),
+                profile,
+                (),
+            )
+            .unwrap();
             let frame = app.frame().unwrap().unwrap();
             let surface = &frame.surfaces[usize::from(modal)];
             let (left, right, cap) = if half {
@@ -876,6 +893,21 @@ mod tests {
                     "the overlay clip must include the full live title"
                 );
                 continue;
+            }
+            if centered {
+                assert!(
+                    !surface.primitives.iter().any(|op| matches!(op,
+                        NativePrimitive::Box { clip, stroke: Some(_), .. } if clip.y < 20.
+                    )),
+                    "centered rails must not protrude beside the half-block caps"
+                );
+                assert!(
+                    surface.primitives.iter().any(|op| matches!(op,
+                        NativePrimitive::Box { rect, clip, radius: 8., stroke: Some(_), .. }
+                        if rect.x == 4.5 && rect.width == 81. && clip.y == 80.
+                    )),
+                    "the bottom corners stay rounded"
+                );
             }
             assert!(surface.primitives.iter().any(|op| matches!(op,
                 NativePrimitive::Box { rect, clip, stroke: Some((Color::White, 1.)), .. }

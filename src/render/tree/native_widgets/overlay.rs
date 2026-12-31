@@ -331,9 +331,9 @@ impl Control<'_, '_> {
         }
         for (i, labels) in rows.iter().enumerate() {
             if i == 0 && panel.has_header {
-                if content || half_caps {
-                    // Preserve the live header, including the shaped caps.
-                    // Half blocks occupy the inner half of each corner cell.
+                // A centered rail meets a half-block cap directly from below.
+                // Only an outer rail needs a turn beside the cap.
+                if content || (half_caps && !centered) {
                     let end = if half_caps { self.cw * 0.5 } else { self.cw };
                     for x in [r.x, r.x + r.width - end] {
                         let corner = NativeRect::new(x, r.y, end, self.ch);
