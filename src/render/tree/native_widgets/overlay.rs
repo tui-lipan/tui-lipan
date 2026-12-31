@@ -58,7 +58,7 @@ pub(super) fn collect(
         );
         let body = paint.outline(panel, radius, Some(overlay.layer), Heading::None);
         paint.rect = rect;
-        if let Some((_, radius)) = body.filter(|&(r, radius)| {
+        if let Some((_, radius, _)) = body.filter(|&(r, radius, _)| {
             frames::decorations(&mut paint, panel, r, radius, start).is_some()
         }) {
             output[index].square_contour = radius == 0.;
@@ -108,7 +108,7 @@ impl Control<'_, '_> {
         radius: f32,
         layer: Option<OverlayLayer>,
         heading: Heading,
-    ) -> Option<(NativeRect, f32)> {
+    ) -> Option<(NativeRect, f32, bool)> {
         let r = self.rect;
         let w = (r.width / self.cw).round() as u16;
         let h = (r.height / self.ch).round() as u16;
@@ -395,7 +395,7 @@ impl Control<'_, '_> {
                 radius: rect.width.min(rect.height) * 0.5,
             });
         }
-        Some((body, radius))
+        Some((body, radius, half_caps))
     }
 
     pub(super) fn mask(&mut self, rect: NativeRect, glyphs: bool) {

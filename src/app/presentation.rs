@@ -956,6 +956,27 @@ impl Presentation {
         }
         self.begin_presentation()?;
         let frame = self.local_frame(cell_size, background, self.in_flight.as_ref()?)?;
+        #[cfg(feature = "native-render")]
+        let frame = {
+            let mut frame = frame;
+            for (surface, overlay) in frame.surfaces.iter_mut().skip(1).zip(&self.overlays) {
+                let drawing = &overlay.frame.drawing;
+                if drawing.square_contour {
+                    surface.corner_radius = 0.;
+                }
+                // Follow the live box during motion and keep the original
+                // clip so integrated thumbs can extend beyond the rails.
+                if let Some((left, right)) = drawing.pane_insets
+                    && let Some(chrome) = &mut surface.chrome_box
+                    && chrome.width > left.saturating_add(right)
+                {
+                    chrome.x = chrome.x.saturating_add_unsigned(left);
+                    chrome.width -= left + right;
+                    surface.corner_radius = 0.;
+                }
+            }
+            frame
+        };
         #[cfg(all(feature = "native-pane", feature = "terminal"))]
         let frame = {
             let mut frame = frame;
@@ -973,12 +994,6 @@ impl Presentation {
                     surface.corner_radius = 0.0;
                     surface.shadow = None;
                     surface.chrome_box = None;
-                }
-            } else {
-                for (surface, overlay) in frame.surfaces.iter_mut().skip(1).zip(&self.overlays) {
-                    if overlay.frame.drawing.square_contour {
-                        surface.corner_radius = 0.0;
-                    }
                 }
             }
             frame

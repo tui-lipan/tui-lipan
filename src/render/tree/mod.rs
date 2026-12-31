@@ -3468,6 +3468,8 @@ pub(crate) struct NativeDrawing {
     pub(crate) paragraphs: Vec<crate::host::NativeParagraph>,
     // A validated sharp border also determines the panel clip and shadow.
     pub(crate) square_contour: bool,
+    // Side insets of a promoted pane with square half-block caps, in pixels.
+    pub(crate) pane_insets: Option<(u32, u32)>,
 }
 
 #[cfg(feature = "native-render")]

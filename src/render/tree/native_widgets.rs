@@ -67,7 +67,13 @@ pub(crate) fn collect(
                 }
             }
             NodeKind::TextArea(input) if input.border => paint.border(paint.rect),
-            NodeKind::Frame(panel) => frames::paint(&mut paint, tree, node, panel, frame, bounds.0),
+            NodeKind::Frame(panel) => {
+                if let Some(insets) = frames::paint(&mut paint, tree, node, panel, frame, bounds.0)
+                {
+                    output[bounds.0].pane_insets = Some(insets);
+                }
+                continue;
+            }
             _ => {}
         }
         if matches!(

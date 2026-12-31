@@ -20,7 +20,7 @@ pub(super) fn paint(
     panel: &FrameNode,
     frame: &PresentationFrame<'_>,
     index: usize,
-) {
+) -> Option<(u32, u32)> {
     if (!panel.border && panel.decorations.is_empty())
         || panel.compact
         || panel.border_gradient.is_some()
@@ -30,23 +30,25 @@ pub(super) fn paint(
         || panel.join_overlap.left
         || paint.rect != paint.clip
     {
-        return;
+        return None;
     }
     let surface = &frame.surfaces[index];
-    let outer_overlay = matches!(
-        surface.native_owner,
-        Some(OverlaySurfaceKey::Managed(_) | OverlaySurfaceKey::Node(_))
-    ) && node.rect.w == surface.cells.width()
-        && node.rect.h == surface.cells.height();
+    let full_surface =
+        node.rect.w == surface.cells.width() && node.rect.h == surface.cells.height();
+    let outer_overlay = full_surface
+        && matches!(
+            surface.native_owner,
+            Some(OverlaySurfaceKey::Managed(_) | OverlaySurfaceKey::Node(_))
+        );
     // Outer borders own the overlay's clip and shadow, so overlay.rs
     // collects those atomically, including their decorations.
     if outer_overlay && panel.border {
-        return;
+        return None;
     }
 
     let inner = node.rect.inset(panel.decoration_outside_padding());
     if inner.w < 3 || inner.h < 2 || (panel.border && inner.h < 3) {
-        return;
+        return None;
     }
     let radius = if outer_overlay {
         surface.corner_radius
@@ -86,22 +88,31 @@ pub(super) fn paint(
         };
         paint.outline(panel, radius, None, heading)
     } else {
-        Some((paint.rect, radius))
+        Some((paint.rect, radius, false))
     };
     paint.rect = outer;
-    if body
-        .and_then(|(body, radius)| {
-            if let Some((area, Some(fill))) = bar {
-                // Keep the entire turn inside the padded cap after insetting the sides.
-                let cap = radius.min(paint.cw - (body.x - area.x));
-                bar_corners(paint, area, body, cap, fill, panel.detached_heading);
-            }
-            decorations(paint, panel, body, radius, start)
-        })
-        .is_none()
-    {
+    let Some((body, _, half_caps)) = body.filter(|&(body, radius, _)| {
+        if let Some((area, Some(fill))) = bar {
+            // Keep the entire turn inside the padded cap after insetting the sides.
+            let cap = radius.min(paint.cw - (body.x - area.x));
+            bar_corners(paint, area, body, cap, fill, panel.detached_heading);
+        }
+        decorations(paint, panel, body, radius, start).is_some()
+    }) else {
         paint.output.truncate(start);
+        return None;
+    };
+    // A nested frame cannot narrow its parent's shadow. A resizing pane
+    // shares its whole chrome box with separately moving edge surfaces.
+    if half_caps
+        && full_surface
+        && node.rect == inner
+        && matches!(surface.native_owner, Some(OverlaySurfaceKey::Pane(_)))
+        && surface.chrome_box == Some(surface.clip)
+    {
+        return Some((body.x as u32, (outer.width - body.x - body.width) as u32));
     }
+    None
 }
 
 /// Only a flush, single-row heading participates. A padded heading can
@@ -962,6 +973,74 @@ mod tests {
                     )),
                     "the thumb spans both rails"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_full_promoted_frame_insets_its_shadow_to_the_half_caps() {
+        use crate::widgets::DecorationGlyph::Custom;
+        struct Float {
+            padding: u16,
+            resize: f32,
+        }
+        impl Component for Float {
+            type Properties = ();
+            type State = ();
+            type Message = ();
+            fn create_state(&self, _: &()) {}
+            fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+                Update::none()
+            }
+            fn view(&self, _: &Context<Self>) -> Element {
+                let frame = Frame::new()
+                    .border_style(BorderStyle::Double)
+                    .style(Style::new().fg(Color::White).bg(PANEL))
+                    .title_content(Text::new("Build").style(Style::new().bg(INK)))
+                    .decoration(
+                        EdgeDecoration::new(Edge::Top)
+                            .glyph(Custom(' '))
+                            .cap_start(Custom('▐'))
+                            .cap_end(Custom('▌'))
+                            .style(Style::new().fg(INK).bg(PANEL)),
+                    )
+                    .child(Text::new("log"));
+                Animated::new(VStack::new().padding((0, self.padding)).child(frame))
+                    .promote_surface(true)
+                    .surface_chrome(Some(crate::style::OverlayChrome::soft()))
+                    .surface_size_delta(self.resize, 0.)
+                    .into()
+            }
+        }
+        let mut profile = HostProfile::new(
+            12,
+            5,
+            PixelSize {
+                width: 11,
+                height: 25,
+            },
+        );
+        profile.native_rendering = true;
+        profile.max_surfaces = 4;
+        for (padding, resize) in [(0, 0.), (1, 0.), (0, -0.5)] {
+            let mut app =
+                HostedApp::new(App::new(), Float { padding, resize }, (), profile, ()).unwrap();
+            let frame = app.frame().unwrap().unwrap();
+            let pane = &frame.surfaces[1];
+            let chrome = pane.chrome_box.unwrap();
+            assert!(pane.shadow.is_some());
+            if padding == 0 && resize == 0. {
+                assert_eq!((chrome.x, chrome.width, chrome.height), (6, 121, 125));
+                assert_eq!(pane.corner_radius, 0.);
+                assert_eq!(pane.clip.width, 132);
+                assert_eq!(pane.cells.cell(0, 0).unwrap().symbol(), "▐");
+            } else {
+                assert_eq!(chrome.x, 0);
+                assert!(pane.corner_radius > 0.);
+                if resize != 0. {
+                    assert_eq!(chrome.width, 127);
+                    assert_eq!(frame.surfaces[2].chrome_box, Some(chrome));
+                }
             }
         }
     }
