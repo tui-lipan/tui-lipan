@@ -418,7 +418,9 @@ interrupt it for embedded header and footer labels. To separate adjacent
 frames without spending a row or column on padding, use
 `.centered_border(true)`. The strokes and integrated thumbs sit in the
 middle of their cells. A joined heading stays flush and follows the inset
-sides. Outer overlay contours keep their usual placement.
+sides. For integrated headers with half-block caps (`▐` and `▌`), the outer
+edge of each side border aligns with its cap whether or not
+`centered_border` is enabled. Outer overlay contours keep their usual placement.
 
 A padded, single-row heading marked with
 `Element::semantic_role(SemanticRole::Heading)` immediately above an unlabeled
