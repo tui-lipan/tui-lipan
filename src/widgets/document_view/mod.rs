@@ -1130,11 +1130,19 @@ impl DocumentView {
         #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
         if self.code_syntax_strategy.is_none() {
             #[cfg(feature = "syntax-syntect")]
-            let strategy =
-                crate::widgets::SyntectStrategy::default().default_theme("One Dark (Atom)");
+            return self.code_syntax_strategy(
+                crate::widgets::SyntectStrategy::default().default_theme("One Dark (Atom)"),
+            );
             #[cfg(not(feature = "syntax-syntect"))]
-            let strategy = crate::widgets::LipanSyntax::default();
-            return self.code_syntax_strategy(strategy);
+            {
+                thread_local! {
+                    static DEFAULT: Rc<dyn crate::widgets::TextAreaColorStrategy> =
+                        Rc::new(crate::widgets::LipanSyntax::default());
+                }
+                let mut doc = self;
+                doc.code_syntax_strategy = Some(DEFAULT.with(Rc::clone));
+                return doc;
+            }
         }
         self
     }
