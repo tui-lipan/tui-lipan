@@ -25,7 +25,8 @@ renderer and key handler. The collections control must contain the `List` and
 and `Heatmap` renderers, and the tabs control must contain the
 `DraggableTabBar` renderer, reconciler, measurer and drag handler. Non-diagram
 builds must omit the specialized diagram renderers and document diagram
-rasterizer, and non-editor builds must omit the `TextArea` renderer,
+rasterizer. All eight probes must omit document measurement, reconciliation
+and theme resolution. Non-editor builds must omit the `TextArea` renderer,
 reconciler, key handler, clipboard context and Vim dispatcher. Builds without collections must
 omit `List` and `Table` measurement, reconciliation and rendering. Builds
 without charts must omit the same stages of the three chart widgets. Builds

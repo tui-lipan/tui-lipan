@@ -80,28 +80,7 @@ fn apply_document_theme_carve_out_in_place(
     el: &mut Element,
 ) {
     match &mut el.kind {
-        ElementKind::DocumentView(dv) => {
-            match &mut dv.doc_styles {
-                DocumentStyleSource::Theme => {
-                    // Scope sharing to this walk, and reuse the cached resolved
-                    // `Rc<DocumentStyles>` across frames when the theme's document
-                    // palettes have not changed.
-                    let styles = inherited.get_or_init(|| resolved_theme_document_styles(theme));
-                    dv.doc_styles = DocumentStyleSource::Resolved(Rc::clone(styles));
-                }
-                DocumentStyleSource::Overrides(styles) => {
-                    let mut styles = std::mem::take(styles);
-                    apply_document_styles(Rc::make_mut(&mut styles), theme);
-                    dv.doc_styles = DocumentStyleSource::Resolved(styles);
-                }
-                DocumentStyleSource::Exact(_) | DocumentStyleSource::Resolved(_) => {}
-            }
-            apply_document_content_formatter_theme(dv, theme);
-            #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
-            apply_document_syntax_theme(dv, theme);
-            #[cfg(feature = "diff-view")]
-            apply_diff_document_theme(dv, theme);
-        }
+        ElementKind::DocumentView(dv) => (dv.dispatch.apply_theme)(dv, theme, inherited),
         ElementKind::TextArea(_text_area) => {
             #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
             apply_text_area_syntax_theme(_text_area, theme);
@@ -117,6 +96,33 @@ fn apply_document_theme_carve_out_in_place(
             }
         }
     }
+}
+
+pub(crate) fn apply_document_theme(
+    dv: &mut crate::widgets::DocumentView,
+    theme: &Theme,
+    inherited: &OnceCell<Rc<DocumentStyles>>,
+) {
+    match &mut dv.doc_styles {
+        DocumentStyleSource::Theme => {
+            // Scope sharing to this walk, and reuse the cached resolved
+            // `Rc<DocumentStyles>` across frames when the theme's document
+            // palettes have not changed.
+            let styles = inherited.get_or_init(|| resolved_theme_document_styles(theme));
+            dv.doc_styles = DocumentStyleSource::Resolved(Rc::clone(styles));
+        }
+        DocumentStyleSource::Overrides(styles) => {
+            let mut styles = std::mem::take(styles);
+            apply_document_styles(Rc::make_mut(&mut styles), theme);
+            dv.doc_styles = DocumentStyleSource::Resolved(styles);
+        }
+        DocumentStyleSource::Exact(_) | DocumentStyleSource::Resolved(_) => {}
+    }
+    apply_document_content_formatter_theme(dv, theme);
+    #[cfg(any(feature = "syntax-syntect", feature = "syntax-lipan"))]
+    apply_document_syntax_theme(dv, theme);
+    #[cfg(feature = "diff-view")]
+    apply_diff_document_theme(dv, theme);
 }
 
 /// Patch widget-local style shortcuts over the theme's document styles.

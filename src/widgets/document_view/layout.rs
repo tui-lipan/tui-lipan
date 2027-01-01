@@ -12,6 +12,7 @@ use super::format::{
     DocumentStyles, FormatCacheKey, PlainFormatter, SharedFormatKey, shared_format,
 };
 use super::planner::{auto_height_for_visual_plan, build_document_visual_metrics};
+use crate::core::element::MeasureContext;
 use crate::style::{Padding, ScrollbarVariant};
 
 /// Cross-instance cache for the expensive wrap-aware measure path.
@@ -48,19 +49,24 @@ fn document_geometry_shared_store(key: u64, mw: u16, size: (u16, u16)) {
 /// Integrated-scrollbar chrome contributed by the first ancestor `Frame`.
 ///
 /// A borderless `DocumentView` draws its integrated scrollbars on that frame's
-/// edges, which costs no content column or row. Reconcile resolves this from the
-/// node tree; the element measure pass has no tree and passes
-/// [`ParentIntegrated::NONE`].
+/// edges, which costs no content column or row. Measurement uses its ancestor
+/// context and reconciliation resolves the same edges from the node tree.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct ParentIntegrated {
     pub v: bool,
     pub h: bool,
 }
 
-impl ParentIntegrated {
-    /// No ancestor frame edge is available (or none has been resolved yet).
-    pub(crate) const NONE: Self = Self { v: false, h: false };
+impl From<MeasureContext> for ParentIntegrated {
+    fn from(context: MeasureContext) -> Self {
+        Self {
+            v: context.ancestor_integrated_v,
+            h: context.ancestor_integrated_h,
+        }
+    }
+}
 
+impl ParentIntegrated {
     fn is_none(self) -> bool {
         !self.v && !self.h
     }
@@ -166,16 +172,6 @@ pub(crate) fn visual_height_with_chrome(
 }
 
 /// Measure the natural (unconstrained) size of a `DocumentView`.
-///
-/// The element measure pass has no node tree, so it cannot see an ancestor
-/// `Frame` that would host an integrated scrollbar. Reconcile does, and calls
-/// [`measure_document_view_with`] with the resolved edges.
-pub fn measure_document_view(dv: &DocumentView) -> (u16, u16) {
-    measure_document_view_with(dv, ParentIntegrated::NONE)
-}
-
-/// [`measure_document_view`], told which ancestor-frame edges host integrated
-/// scrollbars for this widget.
 pub(crate) fn measure_document_view_with(
     dv: &DocumentView,
     parent: ParentIntegrated,
@@ -216,17 +212,8 @@ pub(crate) fn measure_document_view_with(
 
 /// Measure with a width constraint, computing wrap-aware visual-line height.
 ///
-/// When `height = Length::Auto`, this calls [`flatten_blocks`] with the actual
-/// content width so the VStack measure pass allocates the correct number of
-/// rows instead of the raw source-line count. This also accounts for a visible
-/// standalone horizontal scrollbar when wrapping is disabled.
-pub fn measure_document_view_constrained(dv: &DocumentView, max_w: Option<u16>) -> (u16, u16) {
-    measure_document_view_constrained_with(dv, max_w, ParentIntegrated::NONE)
-}
-
-/// [`measure_document_view_constrained`], told which ancestor-frame edges host
-/// integrated scrollbars for this widget. `parent` participates in the measure
-/// cache key, so the tree-aware and tree-blind results never alias.
+/// The parent edges participate in the cache key so measurements with and
+/// without an ancestor scrollbar never alias.
 pub(crate) fn measure_document_view_constrained_with(
     dv: &DocumentView,
     max_w: Option<u16>,
@@ -574,6 +561,14 @@ mod tests {
         FormattedLine,
     };
 
+    fn measure_document_view(dv: &DocumentView) -> (u16, u16) {
+        (dv.dispatch.measure)(dv, ParentIntegrated::default())
+    }
+
+    fn measure_document_view_constrained(dv: &DocumentView, max_w: Option<u16>) -> (u16, u16) {
+        (dv.dispatch.measure_constrained)(dv, max_w, ParentIntegrated::default())
+    }
+
     fn integrated_doc(value: &str) -> DocumentView {
         DocumentView::new(value.to_string())
             .border(false)
@@ -589,7 +584,7 @@ mod tests {
     fn ancestor_frame_edge_drops_the_standalone_column_from_the_natural_width() {
         let dv = integrated_doc("a short line");
 
-        let (blind_w, _) = measure_document_view_with(&dv, ParentIntegrated::NONE);
+        let (blind_w, _) = measure_document_view_with(&dv, ParentIntegrated::default());
         let (framed_w, _) = measure_document_view_with(&dv, PARENT_V_EDGE);
 
         assert_eq!(
@@ -611,7 +606,8 @@ mod tests {
             .width(Length::Auto)
             .height(Length::Auto);
 
-        let blind = measure_document_view_constrained_with(&dv, Some(40), ParentIntegrated::NONE);
+        let blind =
+            measure_document_view_constrained_with(&dv, Some(40), ParentIntegrated::default());
         let framed = measure_document_view_constrained_with(&dv, Some(40), PARENT_V_EDGE);
         // The second call must not be served the first one's cache entry: the
         // frame-aware measure is exactly one column narrower.
@@ -626,7 +622,7 @@ mod tests {
             framed
         );
         assert_eq!(
-            measure_document_view_constrained_with(&dv, Some(40), ParentIntegrated::NONE),
+            measure_document_view_constrained_with(&dv, Some(40), ParentIntegrated::default()),
             blind
         );
     }

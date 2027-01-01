@@ -148,6 +148,15 @@ class SymbolControlTests(unittest.TestCase):
         self.assertEqual(summary["failures"][0]["probe"], "minimal")
         self.assertIn("DraggableTabBar", summary["failures"][0]["control"])
 
+    def test_flowchart_does_not_exempt_document_layout(self):
+        syms = healthy_symbols()
+        syms["flowchart"].append(
+            "0000000000002000 t tui_lipan::widgets::document_view::reconcile::reconcile_document_view"
+        )
+        summary = gate.evaluate_symbols(syms)
+        self.assertEqual(len(summary["failures"]), 1)
+        self.assertIn("DocumentView", summary["failures"][0]["control"])
+
     def test_leaked_hex_area_symbol_in_minimal_fails(self):
         leaked = (
             "0000000000002000 t tui_lipan::render::renderers::hex_area::render_hex_area_node",

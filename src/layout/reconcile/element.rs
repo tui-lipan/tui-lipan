@@ -16,11 +16,11 @@ use crate::widgets::internal::{
     ScrollViewReconcile, SplitterReconcile, StatusBarLayoutReconcile, VStackReconcile,
     measure_input, reconcile_animated, reconcile_ascii_canvas, reconcile_button, reconcile_canvas,
     reconcile_center, reconcile_center_pin, reconcile_checkbox, reconcile_divider,
-    reconcile_document_view, reconcile_drag_source, reconcile_drop_target, reconcile_effect_scope,
-    reconcile_flow, reconcile_frame, reconcile_grid, reconcile_hstack, reconcile_mouse_region,
-    reconcile_pan_view, reconcile_progress_bar, reconcile_scrollbar, reconcile_slider,
-    reconcile_spacer, reconcile_spinner, reconcile_status_bar_layout, reconcile_tabs,
-    reconcile_text, reconcile_vstack, reconcile_zstack,
+    reconcile_drag_source, reconcile_drop_target, reconcile_effect_scope, reconcile_flow,
+    reconcile_frame, reconcile_grid, reconcile_hstack, reconcile_mouse_region, reconcile_pan_view,
+    reconcile_progress_bar, reconcile_scrollbar, reconcile_slider, reconcile_spacer,
+    reconcile_spinner, reconcile_status_bar_layout, reconcile_tabs, reconcile_text,
+    reconcile_vstack, reconcile_zstack,
 };
 
 pub(crate) struct ElementReconcile<'a> {
@@ -678,7 +678,7 @@ pub(crate) fn reconcile_element(ctx: &mut ReconcileCtx<'_>, args: ElementReconci
         }
         ElementKind::Heatmap(heatmap) => heatmap.reconcile(ctx.tree, id, rect, &resolved_layout),
         ElementKind::DocumentView(dv) => {
-            reconcile_document_view(ctx.tree, id, parent, dv, rect, &resolved_layout)
+            (dv.dispatch.reconcile)(ctx.tree, id, parent, dv, rect, &resolved_layout)
         }
         ElementKind::ThemeProvider(_) => {
             // Handled by early return above; unreachable.

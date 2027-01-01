@@ -44,7 +44,7 @@ pub use ansi::{
     write_text_modifiers_sgr, write_underline_color_sgr,
 };
 pub use color::*;
-pub(crate) use document_baking::apply_document_theme_carve_out;
+pub(crate) use document_baking::{apply_document_theme, apply_document_theme_carve_out};
 pub use edge_fade::{EdgeFade, Edges, FadeTarget};
 pub use effect_amount::{EffectAmount, EffectPulse};
 pub use effects::*;

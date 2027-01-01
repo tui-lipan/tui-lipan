@@ -6,10 +6,12 @@ use std::sync::Arc;
 use crate::callback::{Callback, KeyHandler};
 use crate::core::node::SecondaryPress;
 use crate::core::node::{
-    NodeKind, ScrollbarZone, ScrollbarZonesParams, WidgetNode, compute_scrollbar_zones,
+    NodeId, NodeKind, NodeTree, ScrollbarZone, ScrollbarZonesParams, WidgetNode,
+    compute_scrollbar_zones,
 };
 use crate::style::{
-    BorderStyle, Length, Padding, Rect, ScrollbarVariant, Span, Style, StyleSlot, Theme, ThemeRole,
+    BorderStyle, LayoutConstraints, Length, Padding, Rect, ScrollbarVariant, Span, Style,
+    StyleSlot, Theme, ThemeRole,
 };
 use crate::widgets::context_menu::ContextMenuHit;
 
@@ -36,6 +38,7 @@ use crate::widgets::table::{
 };
 
 use super::format::FormatCache;
+use super::layout::ParentIntegrated;
 use super::{
     CodeBlockHeader, CodeBlockPadding, DocumentClickEvent, DocumentLineNumberMode,
     DocumentSelectEvent, DocumentStyles, DocumentTableWidthMode, DocumentView, FormattedDocument,
@@ -931,6 +934,17 @@ impl DocumentViewNode {
 // Shared layout and paint dispatch must not link the rich document planner
 // (including its diagram rasterizer) into apps that never construct a document.
 pub(crate) struct DocumentDispatch {
+    pub(crate) apply_theme: fn(&mut DocumentView, &Theme, &std::cell::OnceCell<Rc<DocumentStyles>>),
+    pub(crate) measure: fn(&DocumentView, ParentIntegrated) -> (u16, u16),
+    pub(crate) measure_constrained: fn(&DocumentView, Option<u16>, ParentIntegrated) -> (u16, u16),
+    pub(crate) reconcile: fn(
+        &mut NodeTree,
+        NodeId,
+        Option<NodeId>,
+        &DocumentView,
+        Rect,
+        &LayoutConstraints,
+    ) -> NodeId,
     pub(super) plan:
         fn(&DocumentViewNode, &FormattedDocument, u16, u16) -> super::planner::DocumentVisualPlan,
     pub(crate) paint: fn(
@@ -941,6 +955,10 @@ pub(crate) struct DocumentDispatch {
 }
 
 pub(super) static DOCUMENT_DISPATCH: DocumentDispatch = DocumentDispatch {
+    apply_theme: crate::style::apply_document_theme,
+    measure: super::layout::measure_document_view_with,
+    measure_constrained: super::layout::measure_document_view_constrained_with,
+    reconcile: super::reconcile::reconcile_document_view,
     plan: super::planner::build_document_visual_plan,
     paint: crate::render::renderers::document_view::render_document_view,
 };
