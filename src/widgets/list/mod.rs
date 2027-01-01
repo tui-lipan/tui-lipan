@@ -1451,6 +1451,13 @@ impl ListItem {
         self
     }
 
+    fn choice_event(&self, index: usize) -> super::ChoiceEvent {
+        super::ChoiceEvent {
+            id: self.id.clone(),
+            index,
+        }
+    }
+
     /// Tell this row from the others by what the widget that builds it knows, such as the
     /// position of an option before filtering. An ID or key from the application comes first.
     pub(crate) fn identified_by(mut self, source: impl std::hash::Hash) -> Self {
@@ -1877,6 +1884,8 @@ pub struct List {
     pub(crate) exact_selection: bool,
     on_select_id: Option<Callback<super::ChoiceEvent>>,
     on_activate_id: Option<Callback<super::ChoiceEvent>>,
+    on_ctrl_activate_id: Option<Callback<super::ChoiceEvent>>,
+    on_context_menu_id: Option<Callback<(super::ChoiceEvent, MouseEvent)>>,
     pub(crate) items: ListItems,
     pub(crate) selected: Option<usize>,
     pub(crate) scroll_keys: ScrollKeymap,
@@ -1950,6 +1959,8 @@ impl Default for List {
             exact_selection: false,
             on_select_id: None,
             on_activate_id: None,
+            on_ctrl_activate_id: None,
+            on_context_menu_id: None,
             selected: Some(0),
             scroll_keys: ScrollKeymap::default(),
             scroll_wheel: true,
@@ -2462,11 +2473,25 @@ impl List {
         self
     }
 
+    /// Report the ID and current index for Ctrl+click or Ctrl+Enter alongside
+    /// any `on_ctrl_activate` callback. Replaces ordinary activation.
+    pub fn on_ctrl_activate_id(mut self, cb: Callback<super::ChoiceEvent>) -> Self {
+        self.on_ctrl_activate_id = Some(cb);
+        self
+    }
+
     /// Handle a right-button press on a selectable row without selecting or activating it.
     /// The event includes the item index and pointer coordinates in terminal content space.
     /// Borders, scroll indicators, blank rows and scrollbar tracks do not emit a row event.
     pub fn on_context_menu(mut self, cb: Callback<(ListEvent, MouseEvent)>) -> Self {
         self.on_context_menu = Some(cb);
+        self
+    }
+
+    /// Report the right-clicked row's ID, index and pointer event without changing selection.
+    /// Runs alongside any `on_context_menu` callback.
+    pub fn on_context_menu_id(mut self, cb: Callback<(super::ChoiceEvent, MouseEvent)>) -> Self {
+        self.on_context_menu_id = Some(cb);
         self
     }
 
@@ -2872,7 +2897,7 @@ impl List {
         Self::selection_for_action(selected, items, action, wrap)
     }
     /// Resolve ID-controlled selection, disable ambiguous or unidentified rows under ID control,
-    /// and wire `on_select_id` / `on_activate_id` onto the underlying list callbacks.
+    /// and wire ID callbacks onto the underlying list callbacks.
     fn prepare_for_element(&mut self) {
         if (self.items.facts().ids && !self.ids_checked) || self.identity.by_id.is_some() {
             let ids =
@@ -2897,6 +2922,7 @@ impl List {
         for (callback, identity) in [
             (&mut self.on_select, self.on_select_id.take()),
             (&mut self.on_activate, self.on_activate_id.take()),
+            (&mut self.on_ctrl_activate, self.on_ctrl_activate_id.take()),
         ] {
             if let Some(identity) = identity {
                 let items = self.items.clone();
@@ -2906,13 +2932,24 @@ impl List {
                         cb.emit(event);
                     }
                     if let Some(item) = items.get(event.index) {
-                        identity.emit(super::ChoiceEvent {
-                            id: item.id.clone(),
-                            index: event.index,
-                        });
+                        identity.emit(item.choice_event(event.index));
                     }
                 }));
             }
+        }
+        if let Some(identity) = self.on_context_menu_id.take() {
+            let items = self.items.clone();
+            let legacy = self.on_context_menu.take();
+            self.on_context_menu = Some(Callback::new(
+                move |(event, mouse): (ListEvent, MouseEvent)| {
+                    if let Some(cb) = &legacy {
+                        cb.emit((event, mouse));
+                    }
+                    if let Some(item) = items.get(event.index) {
+                        identity.emit((item.choice_event(event.index), mouse));
+                    }
+                },
+            ));
         }
     }
 }

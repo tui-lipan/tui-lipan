@@ -66,10 +66,12 @@ State-style setters use [StyleSlot semantics](../styling.md#state-style-slots):
 | `height` | `Length` | Height |
 | `on_select` | `Callback<ListEvent>` | Selection changed |
 | `on_context_menu` | `Callback<(ListEvent, MouseEvent)>` | Right-button press on a data row; preserves selection and reports the clicked row with popup coordinates |
+| `on_context_menu_id` | `Callback<(ChoiceEvent, MouseEvent)>` | Right-clicked row with its current index, optional ID and popup coordinates |
 | `on_item_click` | `Callback<ListEvent>` | Row clicked with mouse |
 | `on_hover` | `Callback<ListHoverEvent>` | Pointer entered or left a row, headers and spacers included |
 | `on_activate` | `Callback<ListEvent>` | Item activated by Enter, a single click by default, or a double-click when `activate_on_click` is false |
 | `on_ctrl_activate` | `Callback<ListEvent>` | Ctrl+click or Ctrl+Enter, independently of normal activation and `activate_on_click` |
+| `on_ctrl_activate_id` | `Callback<ChoiceEvent>` | Ctrl+click or Ctrl+Enter with the current index and optional ID. Replaces ordinary activation and runs alongside `on_ctrl_activate` |
 | `host_drag` | `HostDragItems` | What a selectable item offers when dragged out of the app, by its index; see [Drag and drop](../drag-and-drop.md#drag-out-of-the-app) |
 | `activate_on_click` | `bool` | Activate on a single row click (default: `true`); when false, double-click still activates |
 | `on_scroll_to` | `Callback<usize>` | Scroll position changed |
@@ -411,6 +413,7 @@ Structured data with rows, columns, and optional scrollbar.
 | `height` | `Length` | Height |
 | `on_select` | `Callback<TableEvent>` | Row selection changed |
 | `on_context_menu` | `Callback<(TableEvent, MouseEvent)>` | Right-button press on a data row; preserves selection and reports the clicked row with popup coordinates |
+| `on_context_menu_id` | `Callback<(TableRowEvent, MouseEvent)>` | Right-clicked data row with its absolute index, optional ID and popup coordinates. Loading placeholders are skipped |
 | `on_activate` | `Callback<TableEvent>` | Row activated by Enter or double-click |
 | `on_scroll_to` | `Callback<usize>` | Scroll position |
 

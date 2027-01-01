@@ -126,6 +126,59 @@ fn actions_and_disabled_documents_never_become_navigation_targets() {
 }
 
 #[test]
+fn id_only_context_menus_distinguish_actions_blank_space_and_unidentified_rows() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let tabs = events.clone();
+    let bar = rsx! {
+        DraggableTabBar {
+            tab: DraggableTab::action("new").id("create"),
+            on_context_menu_id: Callback::new(move |(tab, mouse): (Option<TabIdEvent>, MouseEvent)| {
+                tabs.borrow_mut().push((tab.map(|tab| tab.id), mouse.x))
+            }),
+        }
+    };
+    let rows = events.clone();
+    let view = ui! {
+        VStack::new() => {
+            bar,
+            Table::new()
+                .rows([TableRow::new(["one"]), TableRow::new(["two"]).id("two")])
+                .on_context_menu_id(
+                    Callback::new(move |(row, mouse): (tui_lipan::TableRowEvent, MouseEvent)| {
+                        rows.borrow_mut().push((row.id, mouse.x))
+                    }),
+                ),
+        }
+    };
+    let mut backend = TestBackend::new(View(view));
+    backend.render();
+    for (x, y) in [(1, 0), (25, 0), (2, 1), (3, 2)] {
+        for kind in [
+            MouseKind::Down(MouseButton::Right),
+            MouseKind::Up(MouseButton::Right),
+        ] {
+            backend
+                .send_mouse(MouseEvent {
+                    kind,
+                    x,
+                    y,
+                    mods: KeyMods::NONE,
+                })
+                .unwrap();
+        }
+    }
+    assert_eq!(
+        &*events.borrow(),
+        &[
+            (Some("create".into()), 1),
+            (None, 25),
+            (None, 2),
+            (Some("two".into()), 3)
+        ]
+    );
+}
+
+#[test]
 fn action_only_strip_has_no_implicit_selection() {
     let mut s = session(rsx! {
         DraggableTabBar {

@@ -9,6 +9,7 @@ use crate::render::tree::RenderState;
 use crate::style::{
     BorderStyle, FileIconPalette, Padding, Rect, Style, StyleSlot, Theme, ThemeRole,
 };
+use crate::widgets::item_ids::ItemIds;
 use crate::widgets::label::{FullPaint, LabelClock, LabelSpec, LabelWindow};
 use crate::widgets::{LabelPresentation, TabsEvent};
 use std::collections::HashMap;
@@ -98,8 +99,7 @@ pub(crate) struct DraggableTabBarDispatch {
         crate::render::layout::Rect,
         Option<Rect>,
     ),
-    pub(crate) hit_test_refinement: fn(&DraggableTabBarNode, i16, i16, Rect) -> Option<bool>,
-    pub(crate) dispatch_context_menu: fn(&DraggableTabBarNode, SecondaryPress) -> bool,
+    pub(crate) tab_at: fn(&DraggableTabBarNode, i16, i16, Rect) -> Option<usize>,
     pub(crate) interactive_pointer_shape_at:
         fn(&DraggableTabBarNode, i16, i16, Rect) -> Option<crate::PointerShape>,
     pub(crate) handle_key: fn(&NodeTree, NodeId, crate::core::event::KeyEvent) -> bool,
@@ -144,8 +144,7 @@ pub(super) static DRAGGABLE_TAB_BAR_DISPATCH: DraggableTabBarDispatch = Draggabl
     measure: super::layout::measure_draggable_tab_bar,
     reconcile: super::reconcile::reconcile_draggable_tab_bar,
     paint: crate::render::renderers::draggable_tab_bar::render_draggable_tab_bar_node,
-    hit_test_refinement: draggable_tab_bar_hit_test_refinement,
-    dispatch_context_menu: draggable_tab_bar_dispatch_context_menu,
+    tab_at: draggable_tab_at,
     interactive_pointer_shape_at: draggable_tab_bar_interactive_pointer_shape_at,
     handle_key: crate::app::input::handlers::tabs::handle_draggable_tab_bar_key,
     can_scroll: crate::app::input::handlers::tabs::can_scroll_tab_bar,
@@ -235,6 +234,7 @@ pub struct DraggableTabBarNode {
     pub on_drag_end: Option<Callback<DraggableTabDragEndEvent>>,
     pub on_drag_outside: Option<Callback<DraggableTabDragOutsideEvent>>,
     pub on_click: Option<Callback<MouseEvent>>,
+    menu_ids: Option<ItemIds>,
     pub on_context_menu: Option<Callback<(Option<usize>, MouseEvent)>>,
     pub on_key: Option<KeyHandler>,
     pub disabled: bool,
@@ -246,6 +246,21 @@ pub struct DraggableTabBarNode {
 }
 
 impl DraggableTabBarNode {
+    fn menu_target(&self, press: SecondaryPress) -> Option<Option<usize>> {
+        let index =
+            (self.dispatch.tab_at)(self, press.mouse.x as i16, press.mouse.y as i16, press.rect);
+        if let Some(i) = index
+            && (self.tabs[i].disabled
+                || self
+                    .menu_ids
+                    .as_ref()
+                    .is_some_and(|ids| ids.get(i).is_none()))
+        {
+            return None;
+        }
+        Some(index)
+    }
+
     // At transfer time the destination still contains the *previous* occupant of this slot.
     pub(crate) fn incoming_selection(
         &self,
@@ -394,14 +409,9 @@ impl DraggableTabBarNode {
     }
 }
 
-fn draggable_tab_bar_hit_test_refinement(
-    bar: &DraggableTabBarNode,
-    x: i16,
-    y: i16,
-    rect: crate::Rect,
-) -> Option<bool> {
+fn draggable_tab_at(bar: &DraggableTabBarNode, x: i16, y: i16, rect: crate::Rect) -> Option<usize> {
     let inner = rect.inner(bar.border, bar.padding);
-    if y != inner.y || !inner.contains(x, y) || !bar.tabs.iter().any(|tab| tab.disabled) {
+    if y != inner.y || !inner.contains(x, y) {
         return None;
     }
     let super::DraggableTabHitTarget::Tab(hit) = DraggableTabBar::hit_target_at_view_col(
@@ -413,38 +423,7 @@ fn draggable_tab_bar_hit_test_refinement(
     else {
         return None;
     };
-    bar.tabs[hit.index].disabled.then_some(false)
-}
-
-fn draggable_tab_bar_dispatch_context_menu(
-    bar: &DraggableTabBarNode,
-    press: SecondaryPress,
-) -> bool {
-    let SecondaryPress {
-        mouse,
-        rect,
-        parent_border_x: _parent_border_x,
-    } = press;
-    crate::widgets::context_menu::emit_context_menu(bar.on_context_menu.as_ref(), mouse, || {
-        let inner = rect.inner(bar.border, bar.padding);
-        let index = if inner.contains(mouse.x as i16, mouse.y as i16) && mouse.y as i16 == inner.y {
-            let col = (mouse.x as i16).saturating_sub(inner.x) as usize;
-            match crate::widgets::DraggableTabBar::hit_target_at_view_col(
-                &bar.tabs,
-                &bar.display_options(),
-                &bar.viewport_options(inner.w as usize),
-                col,
-            ) {
-                Some(crate::widgets::draggable_tab_bar::DraggableTabHitTarget::Tab(tab)) => {
-                    Some(tab.index)
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-        Some(index)
-    })
+    Some(hit.index)
 }
 
 fn draggable_tab_bar_interactive_pointer_shape_at(
@@ -604,7 +583,11 @@ fn hover_target_for_node(
 
 impl WidgetNode for DraggableTabBarNode {
     fn hit_test_refinement(&self, x: i16, y: i16, rect: crate::Rect) -> Option<bool> {
-        (self.dispatch.hit_test_refinement)(self, x, y, rect)
+        if !self.tabs.iter().any(|tab| tab.disabled) {
+            return None;
+        }
+        let index = (self.dispatch.tab_at)(self, x, y, rect)?;
+        self.tabs[index].disabled.then_some(false)
     }
 
     fn has_secondary_click(
@@ -617,8 +600,16 @@ impl WidgetNode for DraggableTabBarNode {
             && self.on_context_menu.is_some()
     }
 
+    fn secondary_hit_test_refinement(&self, press: SecondaryPress) -> Option<bool> {
+        Some(self.menu_target(press).is_some())
+    }
+
     fn dispatch_context_menu(&self, press: SecondaryPress) -> bool {
-        (self.dispatch.dispatch_context_menu)(self, press)
+        crate::widgets::context_menu::emit_context_menu(
+            self.on_context_menu.as_ref(),
+            press.mouse,
+            || self.menu_target(press),
+        )
     }
 
     fn interactive_pointer_shape_at(
@@ -750,6 +741,7 @@ impl From<DraggableTabBar> for DraggableTabBarNode {
             on_drag_end: value.on_drag_end,
             on_drag_outside: value.on_drag_outside,
             on_click: value.on_click,
+            menu_ids: value.selection.menu_ids,
             on_context_menu: value.on_context_menu,
             on_key: value.on_key,
             disabled: value.disabled,

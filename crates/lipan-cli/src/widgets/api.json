@@ -2855,6 +2855,7 @@
     {"name": "on_column_resize", "description": "Request a width on header handle drag or Ctrl+Left/Right.", "parameters": [{"name": "cb", "type": "Callback<TableResizeEvent>"}], "default": "None", "payload": "TableResizeEvent"},
     {"name": "on_select_id", "description": "Report a selection with row identity.", "parameters": [{"name": "cb", "type": "Callback<TableRowEvent>"}], "default": "None", "payload": "TableRowEvent"},
     {"name": "on_activate_id", "description": "Report an activation with row identity.", "parameters": [{"name": "cb", "type": "Callback<TableRowEvent>"}], "default": "None", "payload": "TableRowEvent"},
+    {"name": "on_context_menu_id", "description": "Report the right-clicked row's ID, index and pointer event without changing selection. Runs alongside any `on_context_menu` callback.", "parameters": [{"name": "cb", "type": "Callback<(TableRowEvent, MouseEvent)>"}], "default": "None", "payload": "(TableRowEvent, MouseEvent)"},
     {"name": "on_cell_select", "description": "Request a new cursor cell on arrow navigation or click.", "parameters": [{"name": "cb", "type": "Callback<TableCellEvent>"}], "default": "None", "payload": "TableCellEvent"},
     {"name": "on_cell_activate", "description": "Activate a cell on Enter or double click.", "parameters": [{"name": "cb", "type": "Callback<TableCellEvent>"}], "default": "None", "payload": "TableCellEvent"}
    ],
@@ -2946,7 +2947,9 @@
     {"name": "on_select", "description": "Callback fired when selection changes (keyboard or mouse).", "parameters": [{"name": "cb", "type": "Callback<ListEvent>"}], "default": "None", "payload": "ListEvent"},
     {"name": "on_item_click", "description": "Callback fired when a row is clicked with the mouse.", "parameters": [{"name": "cb", "type": "Callback<ListEvent>"}], "default": "None", "payload": "ListEvent"},
     {"name": "on_ctrl_activate", "description": "Activate an entry with Ctrl+click or Ctrl+Enter, separately from normal activation.", "parameters": [{"name": "cb", "type": "Callback<ListEvent>"}], "default": "None", "payload": "ListEvent"},
+    {"name": "on_ctrl_activate_id", "description": "Report the ID and current index for Ctrl+click or Ctrl+Enter alongside any `on_ctrl_activate` callback. Replaces ordinary activation.", "parameters": [{"name": "cb", "type": "Callback<ChoiceEvent>"}], "default": "None", "payload": "ChoiceEvent"},
     {"name": "on_context_menu", "description": "Handle a right-button press on a selectable row without selecting or activating it. The event includes the item index and pointer coordinates in terminal content space. Borders, scroll indicators, blank rows and scrollbar tracks do not emit a row event.", "parameters": [{"name": "cb", "type": "Callback<(ListEvent, MouseEvent)>"}], "default": "None", "payload": "(ListEvent, MouseEvent)"},
+    {"name": "on_context_menu_id", "description": "Report the right-clicked row's ID, index and pointer event without changing selection. Runs alongside any `on_context_menu` callback.", "parameters": [{"name": "cb", "type": "Callback<(ChoiceEvent, MouseEvent)>"}], "default": "None", "payload": "(ChoiceEvent, MouseEvent)"},
     {"name": "on_activate", "description": "Callback fired on activation (Enter).", "parameters": [{"name": "cb", "type": "Callback<ListEvent>"}], "default": "None", "payload": "ListEvent"},
     {"name": "on_click", "description": "Set on-click handler.", "parameters": [{"name": "cb", "type": "Callback<MouseEvent>"}], "default": "None", "payload": "MouseEvent"},
     {"name": "on_scroll_to", "description": "Set on-scroll-to handler.", "parameters": [{"name": "cb", "type": "Callback<usize>"}], "default": "None", "payload": "usize"},
@@ -4096,6 +4099,7 @@
     {"name": "on_select_id", "description": "Report a selection request with the item's unique ID and current index.", "parameters": [{"name": "cb", "type": "Callback<TabIdEvent>"}], "default": "None", "payload": "TabIdEvent"},
     {"name": "on_select", "description": "Callback fired when the selected tab changes.", "parameters": [{"name": "cb", "type": "Callback<TabsEvent>"}], "default": "None", "payload": "TabsEvent"},
     {"name": "on_context_menu", "description": "Handle a right-button press without changing selection or focus. The handler owns the full gesture. Mouse coordinates anchor an application-owned popup.", "parameters": [{"name": "cb", "type": "Callback<(Option<usize>, MouseEvent)>"}], "default": "None", "payload": "(Option<usize>, MouseEvent)"},
+    {"name": "on_context_menu_id", "description": "Report the hit tab's unique ID and index, or `None` on empty strip space or chrome. Tabs without a unique ID only trigger the original `on_context_menu` callback.", "parameters": [{"name": "cb", "type": "Callback<(Option<TabIdEvent>, MouseEvent)>"}], "default": "None", "payload": "(Option<TabIdEvent>, MouseEvent)"},
     {"name": "on_click", "description": "Set on-click handler.", "parameters": [{"name": "cb", "type": "Callback<MouseEvent>"}], "default": "None", "payload": "MouseEvent"},
     {"name": "on_key", "description": "Set on-key handler.", "parameters": [{"name": "handler", "type": "KeyHandler"}], "default": "None", "payload": "KeyEvent", "returns": "bool"},
     {"name": "on_focus", "description": "Set the callback fired when the tabs receive focus.", "parameters": [{"name": "cb", "type": "Callback<()>"}], "default": "None", "payload": "()"},
@@ -4202,6 +4206,7 @@
     {"name": "on_drag_outside", "description": "Callback fired on each move of a tab drag while the pointer is outside the window, where a host with windows can carry the tab on. See `DraggableTabDragOutsideEvent`.", "parameters": [{"name": "cb", "type": "Callback<DraggableTabDragOutsideEvent>"}], "default": "None", "payload": "DraggableTabDragOutsideEvent"},
     {"name": "on_click", "description": "Set on-click handler.", "parameters": [{"name": "cb", "type": "Callback<MouseEvent>"}], "default": "None", "payload": "MouseEvent"},
     {"name": "on_context_menu", "description": "Handle right-button presses with the hit tab index and content coordinates. Empty space and overflow controls report `None`. Does not select the tab.", "parameters": [{"name": "cb", "type": "Callback<(Option<usize>, MouseEvent)>"}], "default": "None", "payload": "(Option<usize>, MouseEvent)"},
+    {"name": "on_context_menu_id", "description": "Report the hit tab's unique ID and index, or `None` on empty strip space or chrome. Tabs without a unique ID only trigger the original `on_context_menu` callback.", "parameters": [{"name": "cb", "type": "Callback<(Option<TabIdEvent>, MouseEvent)>"}], "default": "None", "payload": "(Option<TabIdEvent>, MouseEvent)"},
     {"name": "on_key", "description": "Set on-key handler.", "parameters": [{"name": "handler", "type": "KeyHandler"}], "default": "None", "payload": "KeyEvent", "returns": "bool"},
     {"name": "on_focus", "description": "Set the callback fired when the node gains focus.", "parameters": [{"name": "cb", "type": "Callback<()>"}], "default": "None", "payload": "()"},
     {"name": "on_blur", "description": "Set the callback fired when the node loses focus.", "parameters": [{"name": "cb", "type": "Callback<()>"}], "default": "None", "payload": "()"}
@@ -9816,7 +9821,7 @@
    "import": "tui_lipan::TabIdEvent",
    "kind": "struct",
    "source": "src/widgets/tabs/mod.rs",
-   "description": "A selection, action or close request for an identified tab.",
+   "description": "A selection, action, close or context-menu request for an identified tab.",
    "fields": [
     {"name": "id", "type": "ItemId", "description": "Unique item identity in the strip."},
     {"name": "index", "type": "usize", "description": "Position when the interaction occurred."}

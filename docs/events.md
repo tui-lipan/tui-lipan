@@ -153,6 +153,14 @@ the popup anchor in terminal content coordinates, modifiers, and button press.
 | `Input`, `TextArea`, `Terminal`, `ManagedTerminal` | `MouseEvent` |
 | `MouseRegion` | `MouseRegionEvent` |
 
+Use `on_context_menu_id` to capture a stable target when a menu action may run
+after a sort or refresh. It receives the same `MouseEvent` paired with a
+`ChoiceEvent` on `List`, a `TableRowEvent` on `Table` or an `Option<TabIdEvent>`
+on either tab strip. Row IDs are optional. A strip reports `None` for blank
+space or chrome. On a tab without a unique ID, the positional callback still
+runs if present. Otherwise the press can reach a parent menu. Both menu callbacks can
+coexist. Look up the captured ID again before acting in case the item was removed.
+
 Right-clicking preserves focus, selection, expansion, checked items, and editor
 carets. The nearest accepting handler owns the full gesture, including drag and
 release, even if it opens a popup or removes the clicked widget. This prevents
@@ -1248,6 +1256,7 @@ Quick lookup - which callbacks does each widget support?
 | `on_select` | `ListEvent` | Selection changes (keyboard or mouse) |
 | `on_activate` | `ListEvent` | Enter key (or click if `activate_on_click` is true) |
 | `on_ctrl_activate` | `ListEvent` | Ctrl+Enter or Ctrl+click; replaces ordinary activation when configured |
+| `on_ctrl_activate_id` | `ChoiceEvent` | Ctrl+Enter or Ctrl+click with row identity, alongside any `on_ctrl_activate` callback |
 | `on_item_click` | `ListEvent` | Row clicked with mouse |
 | `on_hover` | `ListHoverEvent` | Pointer entered or left a row |
 | `on_click` | `MouseEvent` | Raw mouse click on list area |

@@ -36,7 +36,7 @@ pub struct TabsEvent {
     pub index: usize,
 }
 
-/// A selection, action or close request for an identified tab.
+/// A selection, action, close or context-menu request for an identified tab.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct TabIdEvent {
@@ -51,9 +51,44 @@ pub(super) struct TabSelection {
     pub by_index: bool,
     pub by_id: Option<Option<ItemId>>,
     pub callback: Option<Callback<TabIdEvent>>,
+    pub on_context_menu: Option<Callback<(Option<TabIdEvent>, MouseEvent)>>,
+    // An ID-only menu accepts blank space and uniquely identified tabs.
+    pub menu_ids: Option<ItemIds>,
 }
 
 impl TabSelection {
+    // Keep an empty-strip hit distinct from a tab lacking a unique ID.
+    pub fn bind_context_menu(
+        &mut self,
+        callback: &mut Option<Callback<(Option<usize>, MouseEvent)>>,
+        ids: &ItemIds,
+    ) {
+        let Some(identified) = self.on_context_menu.take() else {
+            return;
+        };
+        let legacy = callback.take();
+        if legacy.is_none() {
+            self.menu_ids = Some(ids.clone());
+        }
+        let ids = ids.clone();
+        *callback = Some(Callback::new(move |(target, mouse)| {
+            if let Some(cb) = &legacy {
+                cb.emit((target, mouse));
+            }
+            let tab = match target {
+                Some(index) => {
+                    let Some(id) = ids.get(index) else { return };
+                    Some(TabIdEvent {
+                        index,
+                        id: id.clone(),
+                    })
+                }
+                None => None,
+            };
+            identified.emit((tab, mouse));
+        }));
+    }
+
     pub fn resolve(&self, index: Option<usize>, ids: &ItemIds, len: usize) -> Option<usize> {
         if let Some(id) = &self.by_id {
             if self.by_index {
@@ -498,6 +533,13 @@ impl Tabs {
         self
     }
 
+    /// Report the hit tab's unique ID and index, or `None` on empty strip space or chrome.
+    /// Tabs without a unique ID only trigger the original `on_context_menu` callback.
+    pub fn on_context_menu_id(mut self, cb: Callback<(Option<TabIdEvent>, MouseEvent)>) -> Self {
+        self.selection.on_context_menu = Some(cb);
+        self
+    }
+
     /// Set on-click handler.
     pub fn on_click(mut self, cb: Callback<MouseEvent>) -> Self {
         self.on_click = Some(cb);
@@ -644,6 +686,9 @@ impl From<Tabs> for Element {
                 }
             }
         }
+        value
+            .selection
+            .bind_context_menu(&mut value.on_context_menu, &ids);
         value.on_select = with_identity(
             value.on_select,
             value.selection.callback.take(),

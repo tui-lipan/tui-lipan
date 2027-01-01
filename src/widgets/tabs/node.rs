@@ -5,6 +5,7 @@ use crate::core::event::MouseEvent;
 use crate::core::node::SecondaryPress;
 use crate::core::node::WidgetNode;
 use crate::style::{BorderStyle, Padding, Style, StyleSlot, Theme, ThemeRole};
+use crate::widgets::item_ids::ItemIds;
 
 use super::{Tab, Tabs, TabsEvent, TabsOverflow};
 
@@ -27,6 +28,7 @@ pub struct TabsNode {
     pub disabled_style: Style,
     pub on_select: Option<Callback<TabsEvent>>,
     pub on_click: Option<Callback<MouseEvent>>,
+    menu_ids: Option<ItemIds>,
     pub on_context_menu: Option<Callback<(Option<usize>, crate::core::event::MouseEvent)>>,
     pub on_key: Option<KeyHandler>,
     pub focusable: bool,
@@ -42,22 +44,47 @@ impl TabsNode {
             self.tabs.iter().flat_map(|tab| tab.effects.iter()),
         )
     }
-}
 
-impl WidgetNode for TabsNode {
-    fn hit_test_refinement(&self, x: i16, y: i16, rect: crate::Rect) -> Option<bool> {
+    fn tab_at(&self, x: i16, y: i16, rect: crate::Rect) -> Option<usize> {
         let inner = rect.inner(self.border, self.padding);
-        if y != inner.y || !inner.contains(x, y) || !self.tabs.iter().any(|tab| tab.disabled) {
+        if y != inner.y || !inner.contains(x, y) {
             return None;
         }
-        let index = Tabs::index_at_col(
+        Tabs::index_at_col(
             &self.tabs,
             self.divider,
             self.overflow,
             inner.w as usize,
             (x - inner.x) as usize,
-        )?;
+        )
+    }
+
+    fn menu_target(&self, press: SecondaryPress) -> Option<Option<usize>> {
+        let index = self.tab_at(press.mouse.x as i16, press.mouse.y as i16, press.rect);
+        if let Some(i) = index
+            && (!self.tabs[i].selectable()
+                || self
+                    .menu_ids
+                    .as_ref()
+                    .is_some_and(|ids| ids.get(i).is_none()))
+        {
+            return None;
+        }
+        Some(index)
+    }
+}
+
+impl WidgetNode for TabsNode {
+    fn hit_test_refinement(&self, x: i16, y: i16, rect: crate::Rect) -> Option<bool> {
+        if !self.tabs.iter().any(|tab| tab.disabled) {
+            return None;
+        }
+        let index = self.tab_at(x, y, rect)?;
         (!self.tabs[index].selectable()).then_some(false)
+    }
+
+    fn secondary_hit_test_refinement(&self, press: SecondaryPress) -> Option<bool> {
+        Some(self.menu_target(press).is_some())
     }
 
     fn has_secondary_click(
@@ -71,31 +98,10 @@ impl WidgetNode for TabsNode {
     }
 
     fn dispatch_context_menu(&self, press: SecondaryPress) -> bool {
-        let SecondaryPress {
-            mouse,
-            rect,
-            parent_border_x: _parent_border_x,
-        } = press;
         crate::widgets::context_menu::emit_context_menu(
             self.on_context_menu.as_ref(),
-            mouse,
-            || {
-                let inner = rect.inner(self.border, self.padding);
-                let index = if inner.contains(mouse.x as i16, mouse.y as i16)
-                    && mouse.y as i16 == inner.y
-                {
-                    Tabs::index_at_col(
-                        &self.tabs,
-                        self.divider,
-                        self.overflow,
-                        inner.w as usize,
-                        (mouse.x as i16 - inner.x) as usize,
-                    )
-                } else {
-                    None
-                };
-                Some(index)
-            },
+            press.mouse,
+            || self.menu_target(press),
         )
     }
 
@@ -108,19 +114,9 @@ impl WidgetNode for TabsNode {
         if self.disabled || self.on_select.is_none() {
             return None;
         }
-        let inner = rect.inner(self.border, self.padding);
-        if y != inner.y || !inner.contains(x, y) {
-            return None;
-        }
-        Tabs::index_at_col(
-            &self.tabs,
-            self.divider,
-            self.overflow,
-            inner.w as usize,
-            (x - inner.x) as usize,
-        )
-        .filter(|&i| self.tabs[i].selectable())
-        .map(|_| crate::PointerShape::Pointer)
+        self.tab_at(x, y, rect)
+            .filter(|&i| self.tabs[i].selectable())
+            .map(|_| crate::PointerShape::Pointer)
     }
 
     fn has_pointer_shape(&self) -> bool {
@@ -204,6 +200,7 @@ impl From<Tabs> for TabsNode {
             disabled_style: value.disabled_style,
             on_select: value.on_select,
             on_click: value.on_click,
+            menu_ids: value.selection.menu_ids,
             on_context_menu: value.on_context_menu,
             on_key: value.on_key,
             focusable: value.focusable,

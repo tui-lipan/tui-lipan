@@ -1450,6 +1450,13 @@ impl DraggableTabBar {
         self
     }
 
+    /// Report the hit tab's unique ID and index, or `None` on empty strip space or chrome.
+    /// Tabs without a unique ID only trigger the original `on_context_menu` callback.
+    pub fn on_context_menu_id(mut self, cb: Callback<(Option<TabIdEvent>, MouseEvent)>) -> Self {
+        self.selection.on_context_menu = Some(cb);
+        self
+    }
+
     /// Set on-key handler.
     pub fn on_key(mut self, handler: KeyHandler) -> Self {
         self.on_key = Some(handler);
@@ -2594,6 +2601,9 @@ impl From<DraggableTabBar> for Element {
             .selected
             .filter(|&i| value.tabs[i].kind == DraggableTabKind::Tab);
         value.transfer_select = value.on_select.clone();
+        value
+            .selection
+            .bind_context_menu(&mut value.on_context_menu, &ids);
         value.on_select = with_identity(
             value.on_select,
             value.selection.callback.clone(),
