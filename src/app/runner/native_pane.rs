@@ -33,6 +33,7 @@ struct Paint {
     presentation: Presentation,
     scroll: Option<super::scroll_input::ActivePixelScroll>,
     direct_drops: bool,
+    outline_generation: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -202,7 +203,13 @@ impl NativePane {
             presentation: Presentation::default(),
             scroll: None,
             direct_drops: false,
+            outline_generation: None,
         });
+        // A new commit can change the action behind an unchanged label.
+        if flags & 1 != 0 && paint.outline_generation != Some(runner.core.generation()) {
+            paint.outline_generation = Some(runner.core.generation());
+            paint.presentation.invalidate();
+        }
         let scroll = runner.active_pixel_scroll();
         if !runner.frame_rendered && paint.presentation.frame.is_some() && paint.scroll == scroll {
             return;

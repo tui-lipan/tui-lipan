@@ -2138,6 +2138,16 @@ mod tests {
                         (flags == 13 && requested == generation).then_some(action)
                     );
                 }
+                if flags == 13 {
+                    // A commit with identical pixels must still renew the action targets.
+                    runner
+                        .core
+                        .commit_checked(runner.core.ctx.viewport())
+                        .unwrap();
+                    pane.publish(&runner);
+                    let renewed = PaneFrame::read_from(&peer).unwrap();
+                    assert_eq!(renewed.action_generation(), Some(runner.core.generation()));
+                }
                 let position = DragPosition {
                     cell_x: 3,
                     cell_y: 1,

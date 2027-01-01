@@ -1031,7 +1031,7 @@ fn connected_terminal_forwards_only_presented_public_actions() {
                 .child(Button::new("Previous"))
                 .child(
                     Button::new("Save")
-                        .disabled(!ctx.state.is_empty())
+                        .disabled(ctx.state == "disable")
                         .on_click(log_to(&log, |_| "save".into())),
                 )
                 .child(Element::from(Input::new("pass").mask(Some('*'))).semantic_name("Locked"))
@@ -1106,11 +1106,22 @@ fn connected_terminal_forwards_only_presented_public_actions() {
             .nodes()
             .any(|n| n.name.as_deref() == Some("Save") && n.focused)
     );
+    assert!(snapshot.set_outline(&child.semantics(), true));
+    handle.set(snapshot.into());
+    parent.request_redraw();
+    settle(&mut parent);
     parent.dispatch(request(Kind::Activate));
     settle(&mut parent);
     let activate = received.borrow_mut().pop().unwrap();
     child.dispatch(activate.clone());
     settle(&mut child);
+    // A prefetched activation cannot act on a control reused by a new commit,
+    // even if its label, enabled state and semantic ID are unchanged.
+    child.runner.core.ctx.link().send("refresh".into());
+    settle(&mut child);
+    child.dispatch(activate.clone());
+    settle(&mut child);
+    assert_eq!(*log.borrow(), ["save"]);
     child.runner.core.ctx.link().send("disable".into());
     settle(&mut child);
     child.dispatch(activate);

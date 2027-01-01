@@ -321,7 +321,6 @@ impl PreparedPane {
                     cell,
                 );
                 s.primitives = &layer.primitives;
-                s.paragraphs = &layer.paragraphs;
                 s.id = id(namespace, i as u8);
                 let place = |p: PixelPoint| PixelPoint {
                     x: origin.x.saturating_add(p.x),
@@ -329,7 +328,13 @@ impl PreparedPane {
                 };
                 s.origin = place(g.origin);
                 s.pane_input_origin = g.input_origin.map(place);
-                s.clip = intersection(clip, translate(g.clip));
+                let child_clip = translate(g.clip);
+                s.clip = intersection(clip, child_clip);
+                // Reflow must never bring a hidden row into view. Its hit
+                // would land outside the pane when mapped to the source cell.
+                if s.clip == child_clip {
+                    s.paragraphs = &layer.paragraphs;
+                }
                 s.opacity = g.opacity;
                 s.corner_radius = g.corner_radius;
                 s.shadow = g.shadow;

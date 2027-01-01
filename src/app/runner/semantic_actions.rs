@@ -31,9 +31,11 @@ impl<C: Component> AppRunner<C> {
         let from_pane = false;
         let tree = self.core.table_projection(self.focus.focused, from_pane);
         #[cfg(all(feature = "native-pane", unix))]
-        if from_pane
-            && !crate::automation::PaneNode::outline(&tree, true)
-                .is_some_and(|nodes| crate::automation::PaneNode::allows(&nodes, &action))
+        // The input queue can read ahead across a commit which reuses the control.
+        if let Some(generation) = action.pane_generation
+            && (generation != tree.generation
+                || !crate::automation::PaneNode::outline(&tree, true)
+                    .is_some_and(|nodes| crate::automation::PaneNode::allows(&nodes, &action)))
         {
             return Ok(());
         }

@@ -797,6 +797,17 @@ fn native_paragraphs_reflow_whole_visible_prose_and_map_mixed_direction_hits() {
         assert_eq!(rebuilt.rect.width, 150.0);
         let shaped = rebuilt.reflow(|s| s.chars().count() as f32 * 5.0).unwrap();
         assert_eq!(shaped[0].hit_test(56.0, 10.0, &clusters), Some(hit(56.0)));
+        let clipped = prepared.surfaces(
+            layers[0].origin,
+            PixelRect {
+                height: 30,
+                ..layers[0].clip
+            },
+            zoom,
+            1,
+        );
+        assert!(clipped[0].paragraphs.is_empty());
+        assert_eq!(clipped[0].primitives, layers[0].primitives);
     }
 
     // A narrow font could collapse both source rows into the clipped
