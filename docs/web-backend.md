@@ -9,8 +9,8 @@ is available on wasm32. Leave the native `image` feature off. Markdown image
 labels stay clickable and the document skips the preview lookup.
 
 The browser terminal keeps cell wrapping and hit regions. Optional
-[proportional reflow](hosting.md#reflowing-document-prose) runs in standalone
-native hosts after the common cell layout.
+[proportional reflow](hosting.md#reflowing-document-prose) runs after the
+common cell layout in native windows and opted-in application panes.
 
 ## How it works
 

@@ -425,10 +425,16 @@ or unmount disconnects the resize observer and releases both resources.
 An opt-in native host can [reflow prose](hosting.md#reflowing-document-prose)
 inside a document's existing row allocation while keeping controls and labels
 on the cell grid. Paragraphs travel with each retained surface. The framework
-derives style runs and selection from the painted cells. It pins rows crossing
-a moving clip to their source rows.
+derives style runs and selection from the painted cells. A code paragraph
+keeps one source line and all its spaces. Hosts can opt in to link hit
+testing and read underline styles from the source grid. Rows crossing a moving
+clip stay tied to their source rows.
 Hosts can retain each line's glyph-to-cell map until the next presentation.
 Changes to the paragraph invalidate damage alongside the drawing list.
+When a desktop requests reflow, the pane sends the line range, column count
+and wrap spaces. The desktop rebuilds each paragraph from the composed
+cells and text operations, including any selection and host color transforms.
+The pointer report retains the displayed row as well as the source position.
 
 Several `HostedApp` instances can share a UI thread. The runner owns input, focus, IME state,
 keymap state, clocks, animation registries, clipboard replies, host services, window and drag
@@ -470,10 +476,14 @@ The [optional local connection](hosting.md#native-application-panes) keeps a
 second presentation of the foreground app on its UI thread. The terminal
 paint remains authoritative for PTY output and presentation acknowledgments.
 A worker sends bounded snapshots and receives pointer, scrolling, explicit file
-drop and input method events. A host that opts in can attach a read-only
-accessibility outline from the composed snapshot to the terminal node.
-The host supplies the namespace, translates bounds and limits focus to the
-active pane. Hidden panes revert to terminal semantics. The app maps visible widget state to clipped pixel primitives
+drop and input method events. A host that opts in can attach an accessibility
+outline from the composed snapshot to the terminal node. The host supplies
+the namespace, translates bounds and limits focus to the active pane. The
+outline is read-only unless both sides enable
+[focus and activation](hosting.md#routing-accessibility-actions). The app
+checks the snapshot generation and the current visible actions on its UI thread.
+Hidden panes revert to terminal semantics. The app maps visible widget state
+to clipped pixel primitives
 alongside the cells. The desktop can shape and measure the text, then map
 glyph positions back to the original cell targets. The desktop owns the
 surface identifiers, placement, clipping and damage for each connected pane.

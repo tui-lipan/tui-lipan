@@ -2072,12 +2072,12 @@ mod tests {
         let listener = UnixListener::bind(&path).unwrap();
         let (send, peers) = mpsc::channel();
         let desktop = std::thread::spawn(move || {
-            for attempt in 0..3 {
+            for attempt in 0..4 {
                 let (mut peer, _) = listener.accept().unwrap();
                 peer.set_read_timeout(Some(LIMIT)).unwrap();
-                if attempt < 2 {
+                if attempt < 3 {
                     let mut hello = *b"LIPN\x02\0\0\0\x08\0\x10\0";
-                    hello[5] = attempt;
+                    hello[5] = [0, 1, 13][attempt];
                     peer.write_all(&hello).unwrap();
                 }
                 send.send(peer).unwrap();
@@ -2085,7 +2085,8 @@ mod tests {
         });
         let (wake, wakes) = mpsc::channel();
         let mut pane = NativePane::start(path, || true, move || wake.send(()).is_ok()).unwrap();
-        for accessibility in [false, true] {
+        for flags in [0, 1, 13] {
+            let accessibility = flags != 0;
             let mut peer = peers.recv_timeout(LIMIT).unwrap();
             wakes.recv_timeout(LIMIT).unwrap();
             pane.publish(&runner);
@@ -2093,6 +2094,7 @@ mod tests {
             assert_eq!(frame.size(), (40, 10));
             assert!(frame.accepts_direct_drops());
             assert_eq!(!frame.outline().is_empty(), accessibility);
+            assert_eq!(frame.action_generation().is_some(), flags == 13);
             assert_eq!(terminal.previous().as_slice(), cells.as_slice());
             #[cfg(feature = "terminal")]
             {
@@ -2110,7 +2112,7 @@ mod tests {
                 let mut dirty = crate::app::interaction_state::DirtyTracker::default();
                 pane.sync_profile(&mut runner, &mut dirty);
                 use crate::dnd::{DirectDrop, DragPosition};
-                if accessibility {
+                if flags == 1 {
                     // The previous writer vanished while a preview was showing.
                     // Its leave precedes this connection's first report.
                     assert_eq!(
@@ -2119,6 +2121,23 @@ mod tests {
                     );
                 }
                 assert_eq!(pane.control.next_input(), Some(event));
+                let generation = runner.core.generation();
+                for requested in [generation.wrapping_add(1), generation] {
+                    let action = HostEvent::SemanticAction(crate::host::HostSemanticAction {
+                        target: crate::automation::SemanticNodeId::ROOT,
+                        kind: crate::host::HostSemanticActionKind::Focus,
+                        pane_generation: Some(requested),
+                    });
+                    PaneInput::from_event(action.clone())
+                        .unwrap()
+                        .write_to(&peer)
+                        .unwrap();
+                    wakes.recv_timeout(LIMIT).unwrap();
+                    assert_eq!(
+                        pane.control.next_input(),
+                        (flags == 13 && requested == generation).then_some(action)
+                    );
+                }
                 let position = DragPosition {
                     cell_x: 3,
                     cell_y: 1,

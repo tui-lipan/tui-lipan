@@ -1,7 +1,10 @@
-//! A read-only outline. Never forward a runtime ID, a text buffer or an action.
+//! Only public, visible controls can opt into focus and activation.
 use super::*;
 use serde::{Deserialize, Serialize};
 
+const FOCUS: u8 = 1;
+const CLICK: u8 = 2;
+const TOGGLE: u8 = 4;
 const MAX_DEPTH: usize = 20;
 const MAX_NODES: usize = 256;
 const MAX_TEXT: usize = 24 * 1024;
@@ -15,6 +18,8 @@ pub(crate) struct PaneNode {
     rect: (i16, i16, u16, u16),
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     masked: bool,
+    #[serde(default, skip_serializing_if = "no_actions")]
+    actions: u8,
     focused: bool,
     enabled: bool,
     selected: Option<bool>,
@@ -23,11 +28,16 @@ pub(crate) struct PaneNode {
     children: Vec<Self>,
 }
 
+fn no_actions(actions: &u8) -> bool {
+    *actions == 0
+}
+
 impl PaneNode {
-    pub(crate) fn outline(tree: &SemanticTree) -> Option<Vec<Self>> {
+    pub(crate) fn outline(tree: &SemanticTree, interactive: bool) -> Option<Vec<Self>> {
         fn collect(
             nodes: &[SemanticNode],
             depth: usize,
+            interactive: bool,
             left: &mut usize,
             bytes: &mut usize,
         ) -> Option<Vec<PaneNode>> {
@@ -64,6 +74,17 @@ impl PaneNode {
                 *bytes = bytes
                     .checked_sub(name.map_or(0, str::len))?
                     .checked_sub(value.map_or(0, str::len))?;
+                let mut actions = 0;
+                if interactive && !private && node.actionable {
+                    for action in &node.actions {
+                        actions |= match action {
+                            SemanticAction::Focus => FOCUS,
+                            SemanticAction::Click => CLICK,
+                            SemanticAction::Toggle => TOGGLE,
+                            _ => 0,
+                        };
+                    }
+                }
                 let r = node.clipped_bounds;
                 out.push(PaneNode {
                     id: node.id.raw(),
@@ -72,6 +93,7 @@ impl PaneNode {
                     value: value.map(str::to_owned),
                     rect: (r.x, r.y, r.w, r.h),
                     masked,
+                    actions,
                     focused: node.focused,
                     enabled: node.enabled,
                     selected: node.selected,
@@ -80,7 +102,7 @@ impl PaneNode {
                     children: if private {
                         Vec::new()
                     } else {
-                        collect(&node.children, depth + 1, left, bytes)?
+                        collect(&node.children, depth + 1, interactive, left, bytes)?
                     },
                 });
             }
@@ -88,7 +110,23 @@ impl PaneNode {
         }
         let mut left = MAX_NODES;
         let mut bytes = MAX_TEXT;
-        collect(&tree.root.children, 0, &mut left, &mut bytes)
+        collect(&tree.root.children, 0, interactive, &mut left, &mut bytes)
+    }
+
+    #[cfg(any(unix, feature = "terminal"))]
+    pub(crate) fn allows(nodes: &[Self], action: &crate::host::HostSemanticAction) -> bool {
+        use crate::host::HostSemanticActionKind;
+        nodes.iter().any(|node| {
+            if node.id == action.target.raw() {
+                match action.kind {
+                    HostSemanticActionKind::Focus => node.actions & FOCUS != 0,
+                    HostSemanticActionKind::Activate => node.actions & (CLICK | TOGGLE) != 0,
+                    _ => false,
+                }
+            } else {
+                Self::allows(&node.children, action)
+            }
+        })
     }
 
     pub(crate) fn valid(nodes: &[Self]) -> bool {
@@ -102,6 +140,8 @@ impl PaneNode {
                 depth < MAX_DEPTH
                     && seen.len() < MAX_NODES
                     && (!n.masked || (n.value.is_none() && n.children.is_empty()))
+                    && (n.actions == 0
+                        || n.enabled && !n.masked && n.actions & !(FOCUS | CLICK | TOGGLE) == 0)
                     && seen.insert(n.id)
                     && (!n.focused || !std::mem::replace(focus, true))
                     && check(&n.children, depth + 1, seen, focus)
@@ -120,6 +160,7 @@ impl SemanticTree {
         origin: Rect,
         clip: Rect,
         nodes: &[PaneNode],
+        on_actionable: Option<&mut dyn FnMut(SemanticNodeId, SemanticNodeId)>,
     ) {
         fn find(node: &mut SemanticNode, id: NodeId) -> Option<&mut SemanticNode> {
             if node.runtime_node == Some(id) && node.role == SemanticRole::Terminal {
@@ -148,6 +189,7 @@ impl SemanticTree {
             overlay: parent.overlay_order,
             focused: parent.focused,
             enabled: parent.enabled,
+            on_actionable,
         };
         let children = projection.children(nodes, clip.intersection(&parent.clipped_bounds));
         if !children.is_empty() {
@@ -161,7 +203,8 @@ impl SemanticTree {
 }
 
 #[cfg(feature = "terminal")]
-struct Projection<'a> {
+struct Projection<'a, 'b> {
+    on_actionable: Option<&'b mut dyn FnMut(SemanticNodeId, SemanticNodeId)>,
     used: &'a mut HashSet<u64>,
     origin: Rect,
     namespace: u64,
@@ -172,7 +215,7 @@ struct Projection<'a> {
 }
 
 #[cfg(feature = "terminal")]
-impl Projection<'_> {
+impl Projection<'_, '_> {
     fn children(&mut self, nodes: &[PaneNode], clip: Rect) -> Vec<SemanticNode> {
         static HASH: OnceLock<RandomState> = OnceLock::new();
         nodes
@@ -193,6 +236,22 @@ impl Projection<'_> {
                     .get_or_init(RandomState::new)
                     .hash_one((self.namespace, n.id));
                 let id = alloc_unique_id(key | SemanticNodeId::ITEM, self.used);
+                let mut actions = Vec::new();
+                if self.enabled
+                    && n.actions != 0
+                    && let Some(record) = &mut self.on_actionable
+                {
+                    for (flag, action) in [
+                        (FOCUS, SemanticAction::Focus),
+                        (CLICK, SemanticAction::Click),
+                        (TOGGLE, SemanticAction::Toggle),
+                    ] {
+                        if n.actions & flag != 0 {
+                            actions.push(action);
+                        }
+                    }
+                    record(id, SemanticNodeId(n.id));
+                }
                 let mut node = synthetic_node(
                     id,
                     n.role,
@@ -202,7 +261,7 @@ impl Projection<'_> {
                     clip,
                     clip,
                     self.enabled && n.enabled,
-                    vec![],
+                    actions,
                     self.terminal,
                     self.overlay,
                     vec![],

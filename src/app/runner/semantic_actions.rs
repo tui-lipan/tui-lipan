@@ -25,8 +25,27 @@ impl<C: Component> AppRunner<C> {
         input: &mut InputQueue<S>,
         dirty: &mut DirtyTracker,
     ) -> Result<()> {
-        let tree = self.core.semantic_tree(self.focus.focused);
+        #[cfg(feature = "native-pane")]
+        let from_pane = action.pane_generation.is_some();
+        #[cfg(not(feature = "native-pane"))]
+        let from_pane = false;
+        let tree = self.core.table_projection(self.focus.focused, from_pane);
+        #[cfg(all(feature = "native-pane", unix))]
+        if from_pane
+            && !crate::automation::PaneNode::outline(&tree, true)
+                .is_some_and(|nodes| crate::automation::PaneNode::allows(&nodes, &action))
+        {
+            return Ok(());
+        }
         let Some(node) = tree.node(action.target) else {
+            #[cfg(all(feature = "terminal", feature = "native-pane"))]
+            if !from_pane
+                && let Some(id) = self
+                    .presentation
+                    .send_pane_action(&self.core.tree, tree, action)
+            {
+                self.focus_semantic_node(id, dirty);
+            }
             return Ok(());
         };
         if !node.enabled {

@@ -675,6 +675,20 @@ fn footer_and_header_move_independently_without_reflowing_content() {
     }
 }
 
+#[cfg(all(feature = "native-pane", feature = "terminal"))]
+fn roundtrip_pane(
+    frame: &crate::host::PresentationFrame<'_>,
+    cell: PixelSize,
+) -> crate::host::PreparedPane {
+    use crate::host::PaneFrame;
+    let mut bytes = Vec::new();
+    PaneFrame::capture(frame)
+        .unwrap()
+        .write_to(&mut bytes)
+        .unwrap();
+    PaneFrame::read_from(&bytes[..]).unwrap().prepare(cell, &[])
+}
+
 #[test]
 fn native_paragraphs_reflow_whole_visible_prose_and_map_mixed_direction_hits() {
     use crate::host::NativeCluster;
@@ -758,6 +772,32 @@ fn native_paragraphs_reflow_whole_visible_prose_and_map_mixed_direction_hits() {
     assert!(line.hit_test(20.0, 10.0, &[]).is_none());
     assert!(line.hit_test(-1.0, 0.0, &clusters).is_none());
     assert!(line.hit_test(1.0, 20.0, &clusters).is_none());
+
+    #[cfg(all(feature = "native-pane", feature = "terminal"))]
+    {
+        use crate::host::{PixelPoint, PixelRect};
+        let zoom = PixelSize {
+            width: 15,
+            height: 30,
+        };
+        let prepared = roundtrip_pane(&frame, zoom);
+        let layers = prepared.surfaces(
+            PixelPoint { x: 30, y: 0 },
+            PixelRect {
+                x: 30,
+                y: 0,
+                width: 150,
+                height: 300,
+            },
+            zoom,
+            1,
+        );
+        let rebuilt = &layers[0].paragraphs[0];
+        assert_eq!(rebuilt.text(), paragraph.text());
+        assert_eq!(rebuilt.rect.width, 150.0);
+        let shaped = rebuilt.reflow(|s| s.chars().count() as f32 * 5.0).unwrap();
+        assert_eq!(shaped[0].hit_test(56.0, 10.0, &clusters), Some(hit(56.0)));
+    }
 
     // A narrow font could collapse both source rows into the clipped
     // top row. Preserve each line and its own hit targets during motion.
@@ -871,6 +911,15 @@ fn scrolling_reflows_only_the_visible_interior_of_a_long_paragraph() {
                 .unwrap();
             let input_y = surface.input_origin(frame.cell_size).y + i32::from(hit.row) * 20;
             assert_eq!(input_y, if delta < 0. { 60 } else { 40 });
+            #[cfg(all(feature = "native-pane", feature = "terminal"))]
+            {
+                let cell = frame.cell_size;
+                let pane = roundtrip_pane(&frame, cell);
+                let layers =
+                    pane.surfaces(crate::host::PixelPoint::default(), surface.clip, cell, 1);
+                assert_eq!(layers[1].paragraphs[0].text(), paragraph.text());
+                assert_eq!(layers[1].input_origin(cell), surface.input_origin(cell));
+            }
             assert_eq!(paragraph.rect, NativeRect::new(0., 20., 80., 60.));
             assert!(surface.origin.y + paragraph.rect.y as i32 >= surface.clip.y);
             assert!(
@@ -1063,4 +1112,129 @@ fn shaped_drag_uses_the_visual_row_and_the_nearest_grapheme_boundary() {
     app.advance().unwrap();
     assert_eq!(selected.borrow().as_str(), "👩‍💻wxyz ABCDEFGH");
     assert!(!app.runner.stationary_drag_autoscroll_pending());
+}
+
+#[cfg(feature = "markdown")]
+#[test]
+fn reflow_keeps_link_targets_and_preformatted_code_in_their_source_lines() {
+    use crate::core::event::MouseButton::Left;
+    use crate::host::{HostEvent, HostPointer, HostPointerKind, NativeCluster, NativeFont};
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Clone, Default)]
+    struct Page(Rc<RefCell<Option<std::sync::Arc<str>>>>);
+    impl Component for Page {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let clicked = self.0.clone();
+            DocumentView::new(
+                "See these [döcs](https://example.org)\n\n```rust\n    let    n = 1;\n}\n```",
+            )
+            .markdown()
+            .scrollbar(false)
+            .on_click(Callback::new(move |event: crate::DocumentClickEvent| {
+                *clicked.borrow_mut() = event.link;
+            }))
+            .into()
+        }
+    }
+
+    let mut options = profile();
+    options.columns = 10;
+    options.native_rendering = true;
+    options.native_paragraphs = true;
+    let page = Page::default();
+    let host = |opts| HostedApp::new(App::new(), page.clone(), (), opts, ()).unwrap();
+    let mut ordinary = host(options);
+    let fallback = ordinary.frame().unwrap().unwrap();
+    assert!(
+        !fallback.surfaces[0]
+            .primitives
+            .iter()
+            .any(|op| matches!(op, NativePrimitive::Text{ text, .. } if text.contains("döcs")))
+    );
+
+    options.native_links = true;
+    let mut app = host(options);
+    app.advance().unwrap();
+    let frame = app.frame().unwrap().unwrap();
+    let surface = &frame.surfaces[0];
+    let [prose, code, brace] = surface.paragraphs else {
+        panic!(
+            "expected a linked paragraph and two code lines, got {:?}",
+            surface.paragraphs
+        );
+    };
+    #[cfg(all(feature = "native-pane", feature = "terminal"))]
+    {
+        use crate::host::PixelPoint;
+        let prepared = roundtrip_pane(&frame, options.cell_size);
+        let layers = prepared.surfaces(PixelPoint::default(), surface.clip, options.cell_size, 1);
+        let rebuilt = &layers[0];
+        assert_eq!(rebuilt.paragraphs[1].text(), code.text());
+        let shaped = rebuilt.paragraphs[0]
+            .reflow_styled(|s, _| s.chars().count() as f32 * 5.)
+            .unwrap();
+        assert_eq!(
+            shaped[0]
+                .underlines(rebuilt.cells)
+                .map(|(range, _, _)| &shaped[0].text[range])
+                .collect::<String>(),
+            "döcs"
+        );
+    }
+    assert_eq!(code.text(), "    let    n = 1;");
+    assert_eq!(brace.text(), "}");
+    assert_eq!(code.rect.x, 10.);
+    assert_eq!(code.rect.width, 90.);
+    assert!(code.reflow_styled(|_, _| 91.).is_none());
+    for width in [5., 10.] {
+        let lines = code
+            .reflow_styled(|s, runs| {
+                assert!(runs.iter().all(|span| span.font == NativeFont::Mono));
+                s.len() as f32 * width
+            })
+            .unwrap();
+        assert_eq!(
+            lines.iter().map(|line| line.text).collect::<String>(),
+            code.text()
+        );
+        assert_eq!(lines.len(), if width == 5. { 1 } else { 2 });
+    }
+
+    let lines = prose
+        .reflow_styled(|s, _| s.chars().count() as f32 * 5.)
+        .unwrap();
+    let line = &lines[0];
+    assert_eq!(line.text, "See these döcs");
+    assert_eq!(
+        line.underlines(surface.cells)
+            .map(|(range, _, _)| &line.text[range])
+            .collect::<String>(),
+        "döcs"
+    );
+    let cluster = NativeCluster {
+        bytes: 11..13,
+        advance: 55.0..60.0,
+        rtl: false,
+    };
+    let hit = line.hit_test(56., 10., &[cluster]).unwrap();
+    assert_eq!(hit.row, 1);
+    let generation = frame.generation;
+    app.presented(generation, PresentOutcome::Presented);
+    for kind in [HostPointerKind::Down(Left), HostPointerKind::Up(Left)] {
+        let mut pointer = HostPointer::new(kind, 5, 0);
+        pointer.set_text_hit(false);
+        pointer.column = hit.column;
+        pointer.row = hit.row;
+        app.dispatch(HostEvent::Pointer(pointer));
+    }
+    app.advance().unwrap();
+    assert_eq!(page.0.borrow().as_deref(), Some("https://example.org"));
 }

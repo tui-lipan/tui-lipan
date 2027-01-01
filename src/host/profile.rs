@@ -38,6 +38,11 @@ pub struct HostProfile {
     /// host that maps pointer positions through shaped text.
     #[cfg(feature = "native-render")]
     pub native_paragraphs: bool,
+    /// Include document links in [paragraphs](Self::native_paragraphs). Enable only
+    /// when the host draws [underlines](super::NativeLine::underlines) and maps
+    /// clicks and hover to the original cells. Off by default.
+    #[cfg(feature = "native-render")]
+    pub native_links: bool,
 }
 
 impl HostProfile {
@@ -57,6 +62,8 @@ impl HostProfile {
             native_text: false,
             #[cfg(feature = "native-render")]
             native_paragraphs: false,
+            #[cfg(feature = "native-render")]
+            native_links: false,
         }
     }
 }

@@ -200,9 +200,11 @@ impl<C: Component> HostedApp<C> {
         };
         #[cfg(feature = "native-render")]
         {
-            hosted.screen.native = profile
-                .native_rendering
-                .then_some((profile.native_text, profile.native_paragraphs));
+            hosted.screen.native = profile.native_rendering.then_some((
+                profile.native_text,
+                profile.native_paragraphs,
+                profile.native_links,
+            ));
         }
         hosted.sync_render_palette();
         Ok(hosted)
@@ -384,6 +386,7 @@ impl<C: Component> HostedApp<C> {
                 cell,
                 self.runner.max_surfaces,
                 self.runner.focused_preedit().is_some(),
+                matches!(self.screen.native, Some((_, true, true))),
             );
         }
         Ok(self.runner.presentation_frame())

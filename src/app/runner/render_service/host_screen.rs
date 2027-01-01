@@ -34,9 +34,9 @@ pub(crate) struct HostScreen {
     cell: PixelSize,
     images: ImageTarget,
     max_surfaces: usize,
-    /// When the host requests native controls, whether it also wants text and paragraphs.
+    /// When the host requests native controls, whether it also wants text, paragraphs and links.
     #[cfg(feature = "native-render")]
-    pub(in crate::app::runner) native: Option<(bool, bool)>,
+    pub(in crate::app::runner) native: Option<(bool, bool, bool)>,
     #[cfg(test)]
     pub(crate) surface_motion_draws: u64,
 }
@@ -321,13 +321,12 @@ impl<C: Component> AppRunner<C> {
         });
         presentation.take_images(&screen.images);
         presentation.set_cursor(cursor);
-        // An embedded app has no shaped-text hit mapping. Preserve its cell layout.
         presentation.update_native(
             &self.core.tree,
             self.focus.focused,
             screen.cell,
             self.core.ctx.env().native_disabled.get(),
-            Some((false, false)),
+            Some(screen.native.unwrap_or((false, false, false))),
         );
         let background = self
             .resolved_screen_background()

@@ -24,6 +24,7 @@ pub(crate) struct PreparedPane {
 #[derive(Clone, Debug)]
 struct PreparedLayer {
     primitives: Vec<crate::host::NativePrimitive>,
+    paragraphs: Vec<crate::host::NativeParagraph>,
     info: Geometry,
     cells: Arc<Buffer>,
     images: SceneData,
@@ -79,6 +80,7 @@ impl Scale {
     }
     fn geometry(&self, mut g: Geometry) -> Geometry {
         g.origin = self.point(g.origin);
+        g.input_origin = g.input_origin.map(|point| self.point(point));
         g.clip = self.rect(g.clip);
         g.shadow_clip = g.shadow_clip.map(|r| self.rect(r));
         g.chrome_box = g.chrome_box.map(|r| self.rect(r));
@@ -232,7 +234,39 @@ impl PaneFrame {
                     glass.color = transform.apply(glass.color);
                 }
             }
+            let paragraphs = layer
+                .paragraphs
+                .iter()
+                .filter_map(|p| {
+                    let start = usize::from(p.first);
+                    let range = start..start + p.breaks.len();
+                    let lines = primitives.get(range.clone())?;
+                    let crate::host::NativePrimitive::Text { rect, .. } = lines.first()? else {
+                        return None;
+                    };
+                    let area = crate::host::NativeRect::new(
+                        rect.x,
+                        rect.y,
+                        f32::from(p.columns) * cell.width as f32,
+                        p.breaks.len() as f32 * cell.height as f32,
+                    );
+                    let spaces = " ".repeat(usize::from(p.breaks.iter().map(|b| b.0).max()?));
+                    let gaps = p
+                        .breaks
+                        .iter()
+                        .map(|&(gap, tail)| Some((&spaces[..usize::from(gap)], usize::from(tail))));
+                    crate::host::NativeParagraph::from_rows(
+                        range,
+                        lines,
+                        gaps,
+                        area,
+                        CellGrid::new(&cells),
+                        cell,
+                    )
+                })
+                .collect();
             layers.push(PreparedLayer {
+                paragraphs,
                 primitives,
                 info,
                 cells,
@@ -287,11 +321,14 @@ impl PreparedPane {
                     cell,
                 );
                 s.primitives = &layer.primitives;
+                s.paragraphs = &layer.paragraphs;
                 s.id = id(namespace, i as u8);
-                s.origin = PixelPoint {
-                    x: origin.x.saturating_add(g.origin.x),
-                    y: origin.y.saturating_add(g.origin.y),
+                let place = |p: PixelPoint| PixelPoint {
+                    x: origin.x.saturating_add(p.x),
+                    y: origin.y.saturating_add(p.y),
                 };
+                s.origin = place(g.origin);
+                s.pane_input_origin = g.input_origin.map(place);
                 s.clip = intersection(clip, translate(g.clip));
                 s.opacity = g.opacity;
                 s.corner_radius = g.corner_radius;

@@ -3479,6 +3479,7 @@ pub(crate) fn native_display_list(
     frame: &crate::host::PresentationFrame<'_>,
     native_text: bool,
     paragraphs: bool,
+    links: bool,
 ) -> Vec<NativeDrawing> {
     let mut output = vec![NativeDrawing::default(); frame.surfaces.len()];
     // A window can temporarily have no drawable area during resize.
@@ -3487,7 +3488,7 @@ pub(crate) fn native_display_list(
     }
     native_widgets::collect(tree, focused, frame, &mut output, native_text);
     if native_text || paragraphs {
-        native_text::collect(tree, frame, &mut output, native_text, paragraphs);
+        native_text::collect(tree, frame, &mut output, native_text, paragraphs, links);
     }
     output
 }

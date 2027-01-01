@@ -62,6 +62,9 @@ pub(super) fn write(frame: &PaneFrame, mut writer: impl Write) -> io::Result<()>
                 return Err(invalid());
             }
         }
+        for paragraph in &layer.paragraphs {
+            record(&mut data, paragraph)?;
+        }
         let mut previous = None;
         for cell in layer
             .cells
@@ -228,6 +231,20 @@ pub(super) fn read(mut reader: impl Read) -> io::Result<PaneFrame> {
             }
             primitives.push(item);
         }
+        let mut paragraphs = Vec::new();
+        let mut previous_end = 0;
+        let mut remaining = 2 * usize::from(info.size.0) * usize::from(info.size.1);
+        for _ in 0..info.paragraphs {
+            let p: super::Paragraph = decode(data)?;
+            let first = usize::from(p.first);
+            let end = first + p.breaks.len();
+            if first < previous_end || end > primitives.len() || !p.fits(info.size, &mut remaining)
+            {
+                return Err(invalid());
+            }
+            previous_end = end;
+            paragraphs.push(p);
+        }
         let cells = Arc::new(cells(data, &info)?);
         let mut tables = Vec::new();
         for _ in 0..info.tables {
@@ -259,6 +276,7 @@ pub(super) fn read(mut reader: impl Read) -> io::Result<PaneFrame> {
             });
         }
         layers.push(Layer {
+            paragraphs,
             primitives,
             info,
             cells,

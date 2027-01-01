@@ -1,5 +1,4 @@
-//! Reverse half of the local pane connection. Only pointer reports, scroll
-//! gestures, drops and input-method composition cross this channel. The PTY keeps
+//! Reverse half of the local pane connection. The PTY keeps
 //! keyboard shortcuts, terminal focus, paste and session ownership.
 use std::io::{self, Write};
 
@@ -39,6 +38,8 @@ enum Packet {
     Commit(String),
     Files(Vec<std::path::PathBuf>),
     Direct(DirectDrop),
+    Focus(u64, u64),
+    Activate(u64, u64),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -51,6 +52,8 @@ enum Action {
 
 #[derive(Serialize, Deserialize)]
 struct Location {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_hit: Option<super::TextHit>,
     col: u16,
     row: u16,
     sub: Option<(u16, u16)>,
@@ -64,6 +67,7 @@ impl Location {
             col,
             row,
             sub,
+            text_hit: None,
             mods: [
                 mods.ctrl,
                 mods.alt,
@@ -152,11 +156,18 @@ impl PaneInput {
                     HostPointerKind::Moved => Action::Move,
                     _ => return None,
                 };
-                Packet::Pointer(
-                    Location::new(p.column, p.row, p.sub_cell, p.modifiers),
-                    action,
-                    p.outside,
-                )
+                let mut location = Location::new(p.column, p.row, p.sub_cell, p.modifiers);
+                location.text_hit = p.text_hit;
+                Packet::Pointer(location, action, p.outside)
+            }
+            HostEvent::SemanticAction(action) => {
+                let generation = action.pane_generation?;
+                let target = action.target.raw();
+                match action.kind {
+                    super::HostSemanticActionKind::Focus => Packet::Focus(generation, target),
+                    super::HostSemanticActionKind::Activate => Packet::Activate(generation, target),
+                    _ => return None,
+                }
             }
             HostEvent::FilesDropped(paths) if valid_files(&paths) => Packet::Files(paths),
             HostEvent::DirectDrop(drop) if valid_drop(&drop) => Packet::Direct(drop),
@@ -203,13 +214,21 @@ impl PaneInput {
         }
     }
 
-    /// Whether this report answers a pane's attention mark: a press, scroll
-    /// committed text or completed drop. Motion, release and composition alone do not.
+    /// Accessibility requests must go only to the connection whose frame
+    /// provided the target, even when typing goes to multiple panes.
+    pub fn is_accessibility_action(&self) -> bool {
+        matches!(self.0, Packet::Focus(..) | Packet::Activate(..))
+    }
+
+    /// A press, scroll, accessibility action, committed text or completed
+    /// drop answers the pane's attention mark. Motion, release and
+    /// composition alone do not.
     pub fn is_activation(&self) -> bool {
         matches!(
             self.0,
             Packet::Pointer(_, Action::Down(_), _) | Packet::Scroll(..) | Packet::Commit(_)
         ) || self.is_drop()
+            || self.is_accessibility_action()
     }
 
     /// Whether this packet delivers a completed drop to exactly one recipient.
@@ -260,6 +279,7 @@ impl PaneInput {
                 let mut p = HostPointer::new(kind, l.col, l.row);
                 p.modifiers = l.modifiers();
                 p.sub_cell = l.sub;
+                p.text_hit = l.text_hit;
                 p.outside = outside;
                 HostEvent::Pointer(p)
             }
@@ -273,6 +293,17 @@ impl PaneInput {
                 s.modifiers = l.modifiers();
                 s.sub_cell = l.sub;
                 HostEvent::Scroll(s)
+            }
+            packet @ (Packet::Focus(generation, id) | Packet::Activate(generation, id)) => {
+                HostEvent::SemanticAction(super::HostSemanticAction {
+                    target: crate::automation::SemanticNodeId::from_pane(id),
+                    kind: if matches!(packet, Packet::Focus(..)) {
+                        super::HostSemanticActionKind::Focus
+                    } else {
+                        super::HostSemanticActionKind::Activate
+                    },
+                    pane_generation: Some(generation),
+                })
             }
             Packet::Leave => HostEvent::PointerLeft,
             Packet::Direct(drop) if valid_drop(&drop) => HostEvent::DirectDrop(drop),
