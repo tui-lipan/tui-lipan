@@ -220,7 +220,7 @@ fn apply_strategy_theme(
         (strategy.as_ref() as &dyn std::any::Any).downcast_ref::<crate::widgets::LipanSyntax>()
     {
         if native.inherits_theme() {
-            *strategy = Rc::new(native.clone().palette(theme.syntax));
+            *strategy = native.themed(theme.syntax);
         }
         return;
     }

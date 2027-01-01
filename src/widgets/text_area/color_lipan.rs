@@ -59,6 +59,25 @@ impl LipanSyntax {
         self.palette.is_none()
     }
 
+    // A feed can have hundreds of documents using the same immutable strategy.
+    // Keep only the last combination, comparing every field that affects coloring.
+    pub(crate) fn themed(&self, palette: SyntaxPalette) -> Rc<Self> {
+        thread_local! {
+            static LAST: std::cell::RefCell<Option<Rc<LipanSyntax>>> = const { std::cell::RefCell::new(None) };
+        }
+        LAST.with_borrow_mut(|last| {
+            if let Some(cached) = last
+                && cached.language == self.language
+                && cached.palette.as_deref() == Some(&palette)
+            {
+                return Rc::clone(cached);
+            }
+            let strategy = Rc::new(self.clone().palette(palette));
+            *last = Some(Rc::clone(&strategy));
+            strategy
+        })
+    }
+
     fn language(&self, input: TextAreaColorInput<'_>) -> Language {
         self.language
             .or_else(|| input.language.and_then(Language::from_name))
@@ -321,6 +340,16 @@ mod tests {
             keyword: Style::new().bold(),
             ..Default::default()
         };
+        let rust = LipanSyntax::new("rust");
+        let first = rust.themed(SyntaxPalette::default());
+        assert!(Rc::ptr_eq(&first, &rust.themed(SyntaxPalette::default())));
+        let second = rust.themed(custom);
+        assert_eq!(second.palette.as_deref(), Some(&custom));
+        assert_eq!(first.palette.as_deref(), Some(&SyntaxPalette::default()));
+        assert_ne!(
+            LipanSyntax::default().themed(custom).language,
+            second.language
+        );
         for palette in [SyntaxPalette::default(), custom] {
             let strategy: Rc<dyn TextAreaColorStrategy> =
                 Rc::new(LipanSyntax::default().palette(palette));

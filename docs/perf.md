@@ -867,7 +867,16 @@ answers fails with the workload and step.
 | `wheel_transcript` | Scroll 160 Markdown messages |
 | `stream_reply` | Append to the last message while following the end |
 | `resize_transcript` | Alternate between two widths |
+| `navigate_lazy_transcript` | Jump to a distant search hit, move Down one message, prepend 256 older messages, then resize |
+| `stream_lazy_code` | Follow the end of a lazy transcript while adding one Rust statement per frame |
 | `terminal_log_line` | Feed one of four terminal panes two lines, 3 ms apart, then rest |
+
+The lazy workloads start with 100,000 variable-height Markdown messages in
+[`lazy_children_indexed`](widgets/layout.md#building-rows-on-demand). The app supplies
+precomputed search hits so the gate measures navigation and rendering. The first
+visible row must show the expected message after a jump, Down and a history load.
+The gate enables `syntax-lipan` and checks that the new statement in the open
+Rust fence appears with distinct token colors.
 
 **`check`** counts 32 interactions after a warm-up. CI's Performance job runs it on Linux.
 

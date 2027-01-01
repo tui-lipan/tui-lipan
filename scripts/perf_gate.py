@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BENCH = Path("benches/perf_gate.rs")
 BASELINE = ROOT / "benches/perf_gate.json"
 COMMAND = "python3 scripts/perf_gate.py"
-FEATURES = "markdown,terminal"
+FEATURES = "markdown,terminal,syntax-lipan"
 PASS, REGRESSION, BROKEN, INCONCLUSIVE = 0, 1, 2, 3
 
 # Counts repeat exactly on one toolchain. The slack on allocations absorbs changes in std and in

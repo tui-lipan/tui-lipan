@@ -44,6 +44,53 @@
         ]
       }
     },
+    "navigate_lazy_transcript": {
+      "metrics": {
+        "allocated_bytes": 21073880,
+        "allocations": 49992,
+        "damaged_cells": 43658,
+        "frames": 32,
+        "wait_us": 0
+      },
+      "phases": {
+        "apply_document_theme_carve_out": [
+          32,
+          32768
+        ],
+        "events and update": [
+          112,
+          1455616
+        ],
+        "expand_children/component": [
+          96,
+          58880
+        ],
+        "expand_children/out_vec": [
+          96,
+          102400
+        ],
+        "expand_children/reuse_plan": [
+          128,
+          4768
+        ],
+        "expand_element": [
+          160,
+          55808
+        ],
+        "paint and rest of frame": [
+          1034,
+          1572496
+        ],
+        "reconcile (layout)": [
+          9302,
+          2527720
+        ],
+        "view": [
+          39032,
+          15263424
+        ]
+      }
+    },
     "resize_transcript": {
       "metrics": {
         "allocated_bytes": 48399744,
@@ -72,6 +119,53 @@
         "view": [
           35904,
           31618560
+        ]
+      }
+    },
+    "stream_lazy_code": {
+      "metrics": {
+        "allocated_bytes": 14337916,
+        "allocations": 44243,
+        "damaged_cells": 10280,
+        "frames": 32,
+        "wait_us": 0
+      },
+      "phases": {
+        "apply_document_theme_carve_out": [
+          32,
+          16384
+        ],
+        "events and update": [
+          192,
+          104704
+        ],
+        "expand_children/component": [
+          96,
+          42496
+        ],
+        "expand_children/out_vec": [
+          64,
+          51200
+        ],
+        "expand_children/reuse_plan": [
+          128,
+          4768
+        ],
+        "expand_element": [
+          160,
+          55808
+        ],
+        "paint and rest of frame": [
+          591,
+          77608
+        ],
+        "reconcile (layout)": [
+          29732,
+          8769972
+        ],
+        "view": [
+          13248,
+          5214976
         ]
       }
     },
