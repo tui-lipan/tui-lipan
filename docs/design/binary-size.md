@@ -288,6 +288,25 @@ transient `HexAreaDrag` record. `NodeKind::HexArea` is now boxed
 widget or interaction outside row and byte loops. These measurements cover file
 size only.
 
+## Dropping unused `DocumentView` layout and theme code
+
+The minimal label still linked document measurement, reconciliation and style
+resolution through shared layout and theme passes. Binding these functions
+in the existing `DocumentDispatch` table saved 74,736 bytes (1.69%). The
+table gains four function pointers shared by all documents. Each widget
+and node keeps its existing pointer and needs no additional allocation.
+Shared input code still includes document selection and scrolling.
+
+Both builds used the same lockfile, release settings and Rust 1.96.1 on
+Linux x86-64 GNU, starting at `36a5bed7c` (0.65.0). Both disabled default
+features. To reproduce the control, replace `Text::new("Hello")` in the
+minimal probe with `DocumentView::new("Hello")`.
+
+| Probe | Before (bytes) | After (bytes) |
+| --- | ---: | ---: |
+| Label | 4,433,696 | 4,358,960 |
+| One document | 4,919,656 | 4,919,800 |
+
 ## Rozi case study
 
 A separate Linux x86-64 comparison used Rozi 0.4.0 with tui-lipan 0.56.2 and
