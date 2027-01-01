@@ -12,24 +12,12 @@ across terminals, web, embedded hosts and headless tests.
 - **Reliable interaction.** Preserve focus, selection and edits as data changes.
   Keep the active item consistent across keyboard, pointer and screen reader use.
 - **Performance.** Keep allocations, redraws and input latency within the
-  [regression limits](docs/perf.md#regression-gate) as workloads grow. Exercise
-  [long transcripts](docs/widgets/layout.md#building-rows-on-demand) with
-  search, keyboard navigation and streaming highlighted code.
+  [regression limits](docs/perf.md#regression-gate) as workloads grow.
 
 ## Next
 
 - **[Binary size](docs/design/binary-size.md).** Track stripped release sizes and
   reduce how much code applications keep for widgets they never construct.
-
-## Experimental
-
-- **[Native windows](docs/hosting.md#reflowing-document-prose).** Reflow
-  visible document text within its original rows. Keep selection and link
-  targets aligned, and preserve indentation and hard breaks in code.
-- **[Native application panes](docs/hosting.md#native-application-panes).**
-  Trusted local hosts can opt into paragraph reflow and request focus or
-  activation on visible controls. Keep read-only accessibility and terminal
-  fallback available independently.
 
 ## Contribute
 
