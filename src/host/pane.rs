@@ -47,6 +47,7 @@ pub struct PaneFrameHandle {
     frame: std::rc::Rc<std::cell::RefCell<Arc<PaneFrame>>>,
     input: Option<std::rc::Rc<dyn Fn(super::PaneInput) -> bool>>,
     pub(crate) accessibility: bool,
+    accessibility_actions: bool,
     pub(crate) drag_and_drop: bool,
     route: std::rc::Rc<super::pane_input::Route>,
 }
@@ -67,6 +68,7 @@ impl PaneFrameHandle {
         Self {
             frame: std::rc::Rc::new(std::cell::RefCell::new(frame)),
             accessibility: false,
+            accessibility_actions: false,
             drag_and_drop: false,
             input: None,
             route: Default::default(),
@@ -78,6 +80,18 @@ impl PaneFrameHandle {
     pub fn accessibility(mut self, enabled: bool) -> Self {
         self.accessibility = enabled;
         self
+    }
+
+    /// Allow a trusted local app to receive focus and activation requests for
+    /// its visible public controls. Off by default. Requires [accessibility](Self::accessibility),
+    /// [direct input](Self::on_input) and a frame offering these actions.
+    pub fn accessibility_actions(mut self, enabled: bool) -> Self {
+        self.accessibility_actions = enabled;
+        self
+    }
+
+    pub(crate) fn can_send_actions(&self) -> bool {
+        self.accessibility && self.accessibility_actions && self.input.is_some()
     }
 
     /// Let this trusted local app take positioned copies of text and files.
@@ -250,16 +264,26 @@ impl PaneFrame {
     /// Returns false and leaves plain terminal semantics if the outline exceeds
     /// the frame metadata budget or the tree has a different viewport.
     pub fn include_semantics(&mut self, tree: &crate::automation::SemanticTree) -> bool {
+        self.set_outline(tree, false)
+    }
+
+    pub(crate) fn set_outline(
+        &mut self,
+        tree: &crate::automation::SemanticTree,
+        interactive: bool,
+    ) -> bool {
         self.header.outline.clear();
+        self.header.action_generation = None;
         if self.size() != (tree.viewport.w, tree.viewport.h) {
             return false;
         }
-        let Some(nodes) = crate::automation::PaneNode::outline(tree) else {
+        let Some(nodes) = crate::automation::PaneNode::outline(tree, interactive) else {
             return false;
         };
         if nodes.is_empty() || !crate::automation::PaneNode::valid(&nodes) {
             return false;
         }
+        self.header.action_generation = interactive.then_some(tree.generation);
         self.header.outline = nodes;
         self.check_outline_budget()
     }
@@ -269,7 +293,13 @@ impl PaneFrame {
             return true;
         }
         self.header.outline.clear();
+        self.header.action_generation = None;
         false
+    }
+
+    #[cfg(any(feature = "terminal", unix))]
+    pub(crate) fn action_generation(&self) -> Option<u64> {
+        self.header.action_generation
     }
 
     #[cfg(any(feature = "terminal", all(test, unix)))]
@@ -293,6 +323,8 @@ struct Header {
     direct_drops: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outline: Vec<crate::automation::PaneNode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action_generation: Option<u64>,
     cell: PixelSize,
     background: Option<Color>,
     cursor: Option<Caret>,
@@ -309,7 +341,42 @@ struct Caret {
     blinking: bool,
 }
 
+// Only reference text operations in this layer. Rebuild the hit map from
+// the final cells on the desktop, never from wire byte offsets.
+#[derive(Serialize, Deserialize)]
+struct Paragraph {
+    first: u16,
+    columns: u16,
+    breaks: Vec<(u16, u16)>,
+}
+
+impl Paragraph {
+    // Limit reconstructed text and source mappings as well as wire bytes.
+    // Even 4096 rows of two four-digit counts fit a u16 record.
+    fn fits(&self, size: (u16, u16), remaining: &mut usize) -> bool {
+        if self.breaks.is_empty()
+            || self.breaks.len() > usize::from(size.1)
+            || self.columns == 0
+            || self.columns > size.0
+            || self
+                .breaks
+                .iter()
+                .any(|&(gap, tail)| gap > 4096 || tail > self.columns)
+        {
+            return false;
+        }
+        let spaces: usize = self.breaks.iter().map(|b| usize::from(b.0)).sum();
+        let cost = usize::from(self.columns) * self.breaks.len() + spaces;
+        if cost > *remaining {
+            return false;
+        }
+        *remaining -= cost;
+        true
+    }
+}
+
 struct Layer {
+    paragraphs: Vec<Paragraph>,
     primitives: Vec<super::NativePrimitive>,
     info: Geometry,
     cells: Arc<Buffer>,
@@ -321,6 +388,8 @@ struct Layer {
 struct Geometry {
     size: (u16, u16),
     origin: PixelPoint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input_origin: Option<PixelPoint>,
     clip: PixelRect,
     opacity: f32,
     backdrop: Option<BackdropTransform>,
@@ -333,6 +402,8 @@ struct Geometry {
     images: u8,
     tables: u16,
     primitives: u16,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    paragraphs: u16,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -380,6 +451,10 @@ fn unit(x: f32) -> bool {
     (0.0..=1.0).contains(&x)
 }
 
+fn is_zero(value: &u16) -> bool {
+    *value == 0
+}
+
 impl Budget {
     fn layer(&mut self, g: &Geometry) -> bool {
         let (w, h) = g.size;
@@ -389,11 +464,13 @@ impl Budget {
         self.cells += usize::from(w) * usize::from(h);
         self.images += usize::from(g.images);
         self.primitives += usize::from(g.primitives);
-        self.primitives <= 16384
+        g.paragraphs <= g.primitives
+            && self.primitives <= 16384
             && self.cells <= PaneFrame::MAX_CELLS
             && self.images <= MAX_IMAGES
             && usize::from(g.tables) <= MAX_REGIONS
             && point_ok(g.origin)
+            && g.input_origin.is_none_or(point_ok)
             && rect_ok(g.clip)
             && unit(g.opacity)
             && (0.0..=4096.0).contains(&g.corner_radius)
@@ -477,6 +554,7 @@ impl PaneFrame {
         let header = Header {
             direct_drops: false,
             outline: Vec::new(),
+            action_generation: None,
             cell: frame.cell_size,
             background: frame.background,
             cursor,
@@ -497,9 +575,27 @@ impl PaneFrame {
             } else {
                 &[]
             };
+            let size = (s.cells.width(), s.cells.height());
+            let mut remaining = 2 * usize::from(size.0) * usize::from(size.1);
+            let paragraphs: Vec<_> = s
+                .paragraphs
+                .iter()
+                .filter_map(|p| {
+                    let lines = primitives.get(p.primitives.clone())?;
+                    let hint = Paragraph {
+                        first: u16::try_from(p.primitives.start).ok()?,
+                        columns: (p.rect.width / frame.cell_size.width as f32) as u16,
+                        breaks: p.pane_breaks(lines)?,
+                    };
+                    hint.fits(size, &mut remaining).then_some(hint)
+                })
+                .collect();
+            let input_origin = s.input_origin(frame.cell_size);
             let mut info = Geometry {
-                size: (s.cells.width(), s.cells.height()),
+                paragraphs: u16::try_from(paragraphs.len()).ok()?,
+                size,
                 origin: s.origin,
+                input_origin: (input_origin != s.origin).then_some(input_origin),
                 clip: s.clip,
                 opacity: s.opacity,
                 backdrop: s.backdrop,
@@ -560,6 +656,7 @@ impl PaneFrame {
             info.images = images.len() as u8;
             info.tables = u16::try_from(colors.tables.len()).ok()?;
             layers.push(Layer {
+                paragraphs,
                 info,
                 cells: Arc::new(s.cells.buffer().clone()),
                 images,

@@ -66,7 +66,7 @@ A changed or removed list gives the surface `Damage::Full`, even when cells
 are identical. Acknowledge the frame as usual so skipped updates can be retried.
 
 [Native application panes](#native-application-panes) use the same drawing
-path with grid text. Each embedded app supplies its own operations.
+path with grid text by default. Each embedded app supplies its own operations.
 
 An app can switch to its cell drawing at runtime by calling
 `ctx.set_native_rendering(false)` in its root view. This also suppresses
@@ -78,9 +78,14 @@ persists until changed and leaves terminal output alone.
 
 A window that previously enabled both text options can now set
 `profile.native_text = false` and keep `profile.native_paragraphs = true`
-to shape only `DocumentView` prose. Each `Surface::paragraphs` entry covers
-the visible portion of a soft-wrapped `DocumentView` paragraph. The grid,
-scroll range, layout and original `Surface::primitives` stay intact.
+to shape only `DocumentView` content. Each `Surface::paragraphs` entry covers
+visible rows from a single source line. Fenced code uses `NativeFont::Mono`
+and preserves indentation, repeated spaces and trailing spaces. Measure the
+full advance including whitespace. The grid, scroll range and layout stay intact.
+
+Set `profile.native_links = true` together with `native_paragraphs` to include
+links. Leave it off to keep linked rows on the grid. A host that opts in
+must draw link underlines and map clicks and hover to the original cells.
 
 1. Call `paragraph.reflow_styled(|text, spans| ...)` to measure uncompressed
    pixel widths at `paragraph.size`. The first span starts at byte zero. Each
@@ -93,15 +98,19 @@ scroll range, layout and original `Surface::primitives` stay intact.
    color to clear old highlights, including unused rows. Apply the paragraph
    and surface clips. Draw each `line.text` in `line.rect`, clipped to
    `line.clip`. Draw the backgrounds from `line.spans` under the corresponding
-   shaped clusters so selected text keeps its highlight.
+   shaped clusters so selected text keeps its highlight. For links, draw
+   each `(bytes, style, color)` from `line.underlines(surface.cells)` beneath
+   the corresponding clusters. `Color::Reset` follows the text color.
 3. Save `line.hit_map()` and the final visual clusters with the presented
    surface. Each `NativeCluster` holds a UTF-8 byte range in that line, its
    horizontal advance from the left edge of the line box in pixels, and the
    shaping run's `rtl` flag. Include alignment offsets in advances and use
    one range per cluster, including ligatures.
 4. Check the surface clip and subtract `surface.origin` from the pointer.
-   Call `map.hit_test(x, y, &clusters)`. For unused rows below the final line,
-   use that line's `map.end_hit()` to reach its logical end.
+   Call `map.hit_test(x, y, &clusters)`. Only forward a link click or hover
+   over an actual cluster. Hits in blank space snap to the nearest edge for
+   selection. For a drag over unused rows below the final line, use that
+   line's `map.end_hit()` to reach its logical end.
 5. Call `pointer.set_text_hit(hit.fraction >= 0.5)` **before** changing the
    pointer coordinates. This preserves the displayed row for drag autoscroll
    and lets selection reach either end of a grapheme. Convert
@@ -111,12 +120,12 @@ scroll range, layout and original `Surface::primitives` stay intact.
    and sub-cell position. An overscan row can fall outside the logical
    viewport. Keep such events inside the viewport to avoid hitting a neighbor.
 
-If measuring fails or more rows would be needed, use the original operations.
-The framework restores skipped wrap spaces between visible rows. It keeps
-the edge rows of a moving scroll surface in place so text never reflows into
-the clipped part of the buffer. Links, code blocks, unsupported decorations
-and rows with obscured text retain their original paint. Embedded panes use
-the single-line protocol.
+If measuring fails or more rows would be needed, use the original operations
+or draw the original cells to retain link underlines. The framework restores
+skipped wrap spaces between visible rows. It keeps the edge rows of a moving
+scroll surface in place so text never reflows into the clipped part of the
+buffer. Code headers, unsupported decorations and obscured rows retain their
+original paint.
 
 ## Native application panes
 
@@ -128,19 +137,19 @@ configuration. Inline and headless runs do not connect.
 
 The app keeps one widget tree and one terminal layout. The desktop can draw
 rounded controls, fractional progress and slider positions, image pixels,
-scrolling layers and overlay shadows. It shapes labels and document prose
-within the original line bounds. A borderless search field keeps its blank
-padding on focus. A list item's description stays aligned to the right edge
-of its column, including on rows with a gutter or extra padding. Code,
-custom glyphs and captions that no longer match their visible cells keep
-their cell paint. [Overlay chrome](#frames) applies to the
-same widgets in a standalone desktop window.
+scrolling layers and overlay shadows. By default, text stays on its original
+rows. A borderless search field keeps its blank padding on focus. A list
+item's description stays aligned to the right edge of its column, including
+on rows with a gutter or extra padding. Custom glyphs and captions that no
+longer match their visible cells keep their cell paint. [Overlay chrome](#frames)
+applies to the same widgets in a standalone desktop window.
 
 Shortcuts, focus and paste still travel through the terminal. The desktop can
 forward pointer positions within a cell, two-axis scrolling including trackpad
 momentum, and input method composition and commits over the local connection.
 The app processes these through its existing event loop. A trusted host can
-also request a read-only accessibility outline and forward text and file drops.
+also request an accessibility outline, forward focus or activation requests
+and send text and file drops.
 The pane cannot issue commands to the host.
 
 ### Embedding a local app
@@ -167,6 +176,15 @@ The pane cannot issue commands to the host.
    whether it was accepted. Call `PaneInput::write_to` on a worker in order.
    Leave the callback unset to use terminal input only.
 
+A desktop that implements [paragraph shaping and hit mapping](#reflowing-document-prose)
+can request document reflow by setting bit `0x08` in the flags byte immediately
+after the version, for example `LIPN\x02\x08\x00\x00`. Combine it with other
+flags using bitwise OR. Enable native rendering, paragraphs and links on the
+host profile and forward pointer events through `on_input`. Keep the displayed
+row when calling `set_text_hit`. The framework translates both the displayed
+row and the source cell into pane coordinates for selection and dragging.
+Use the original drawing operations whenever reflow cannot fit.
+
 For a trusted local app, a host with accessibility active can send
 `LIPN\x02\x01\x00\x00` instead of the usual prefix and set
 `PaneFrameHandle::accessibility(true)`. Both sides must support this option.
@@ -174,13 +192,30 @@ After composing a frame, read `HostedApp::semantics()` or
 `semantics_with_windowed_tables()`. Visible controls appear under their terminal
 with host-relative bounds and distinct IDs. Only the focused pane passes focus
 to its child. Names, public values and control states are available for reading.
-Actions, automation IDs, editor buffers and masked values stay in the app.
+The outline is read-only by default. Automation IDs, editor buffers and
+masked values stay in the app.
 A password field retains its `ValueSensitivity::Masked` marker without its
 contents or length.
 A host that captures its own `PaneFrame` can call `include_semantics` with
 the tree for that frame. Trees over 256 visible nodes, 20 levels, 24 KiB of
 labels and values or the 65,535-byte header budget leave the usual terminal
 semantics intact. The same applies during cell fallback.
+
+### Routing accessibility actions
+
+To let assistive technology operate a trusted app, send
+`LIPN\x02\x05\x00\x00` and set both `accessibility(true)` and
+`accessibility_actions(true)` on its handle. Install `on_input` before sharing
+the handle. Send packets marked by `PaneInput::is_accessibility_action()` only
+to that connection, even if typing normally goes to several panes.
+
+Use the node ID from the composed host tree with `HostEvent::SemanticAction`.
+Send `HostSemanticActionKind::Focus` for `SemanticAction::Focus` and
+`HostSemanticActionKind::Activate` for `Click` or `Toggle`. Accepting the
+request focuses the terminal. The app checks the requested control again
+before dispatch. It ignores stale generations and targets that have become
+hidden, covered, disabled or private. Text edits and selection stay local.
+If the queue refuses an action, nothing goes to the PTY.
 
 ### Routing drops between panes
 

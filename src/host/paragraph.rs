@@ -4,7 +4,7 @@ use std::{ops::Range, sync::Arc};
 
 use crate::style::Color;
 
-use super::{CellGrid, NativePrimitive, NativeRect, NativeSpan, PixelSize};
+use super::{CellGrid, NativeFont, NativePrimitive, NativeRect, NativeSpan, PixelSize};
 
 /// A visible part of a soft-wrapped paragraph in a [`Surface`](super::Surface).
 /// Draw either the reflowed lines or the original primitives, suppressing the
@@ -231,6 +231,27 @@ impl NativeParagraph {
         })
     }
 
+    // A pane already sends the text, styles and cells. Only the spaces
+    // suppressed by wrapping and trimming are missing from the line paint.
+    #[cfg(feature = "native-pane")]
+    pub(super) fn pane_breaks(&self, lines: &[NativePrimitive]) -> Option<Vec<(u16, u16)>> {
+        let mut end = 0;
+        let mut breaks = Vec::with_capacity(lines.len());
+        for (row, line) in self.source.cells.chunk_by(|a, b| a.row == b.row).zip(lines) {
+            let NativePrimitive::Text { text, .. } = line else {
+                return None;
+            };
+            let start = row.first()?.byte;
+            let gap = start.checked_sub(end)?;
+            let ink_end = start.checked_add(text.len())?;
+            // Trailing spaces are ASCII cells. The final glyph of the ink
+            // itself may span several bytes, so use its known text length.
+            end = ink_end.max(row.last()?.byte + 1);
+            breaks.push((u16::try_from(gap).ok()?, u16::try_from(end - ink_end).ok()?));
+        }
+        (breaks.len() == lines.len()).then_some(breaks)
+    }
+
     /// The visible source text with suppressed wrap spaces restored.
     pub fn text(&self) -> &str {
         &self.source.text
@@ -263,7 +284,8 @@ impl NativeParagraph {
 
     /// Measure natural, uncompressed widths in physical pixels at [`Self::size`].
     /// Each probe receives the line's UTF-8 text and complete runs starting at
-    /// byte zero. Wrap at spaces and split long words at source glyph boundaries.
+    /// byte zero. Prose wraps at spaces. Monospaced code preserves every space
+    /// and breaks only at source glyph boundaries.
     /// On invalid measurements or overflow use the original primitives.
     pub fn reflow_styled(
         &self,
@@ -273,6 +295,15 @@ impl NativeParagraph {
             text: source,
             cells,
         } = &*self.source;
+        let preformatted = self.spans.iter().all(|span| span.font == NativeFont::Mono);
+        let slice = |start, end| {
+            let text = &source[start..end];
+            if preformatted {
+                text
+            } else {
+                text.trim_end_matches(' ')
+            }
+        };
         let mut spans = Vec::new();
         let mut lines = Vec::new();
         let mut start = 0;
@@ -288,7 +319,7 @@ impl NativeParagraph {
             let mut probe = first + 1;
             let end_at = |index: usize| cells.get(index).map_or(source.len(), |c| c.byte);
             while lo + 1 < hi {
-                let part = source.get(start..end_at(probe))?.trim_end_matches(' ');
+                let part = slice(start, end_at(probe));
                 self.line_spans(start, part.len(), &mut spans);
                 let width = measure(part, &spans);
                 if !width.is_finite() || width <= 0.0 {
@@ -309,13 +340,14 @@ impl NativeParagraph {
                 return None;
             }
             let mut end = end_at(lo);
-            if end < source.len()
+            if !preformatted
+                && end < source.len()
                 && !source[end..].starts_with(' ')
                 && let Some(space) = source[start..end].rfind(' ')
             {
                 end = start + space;
             }
-            let text = source[start..end].trim_end_matches(' ');
+            let text = slice(start, end);
             if text.is_empty() {
                 return None;
             }
@@ -343,13 +375,40 @@ impl NativeParagraph {
                     bytes: start..start + text.len(),
                 },
             });
-            start = source.len() - source[end..].trim_start_matches(' ').len();
+            start = if preformatted {
+                end
+            } else {
+                source.len() - source[end..].trim_start_matches(' ').len()
+            };
         }
         Some(lines)
     }
 }
 
 impl NativeLine<'_> {
+    /// Underlined glyphs as UTF-8 byte ranges, underline styles and colors.
+    /// Pass the cells of the surface that produced the line. A reset color
+    /// follows the current text color.
+    pub fn underlines<'a>(
+        &'a self,
+        grid: CellGrid<'a>,
+    ) -> impl Iterator<Item = (Range<usize>, crate::UnderlineStyle, Color)> + 'a {
+        let start = self.map.bytes.start;
+        let cells = &self.map.source.cells;
+        cells[cells.partition_point(|c| c.byte < start)..]
+            .iter()
+            .take_while(|c| c.byte < self.map.bytes.end)
+            .filter_map(move |c| {
+                let cell = grid.cell(c.column, c.row)?;
+                let byte = c.byte - start;
+                Some((
+                    byte..byte + cell.symbol().len(),
+                    cell.modifiers().underline?,
+                    cell.underline_color(),
+                ))
+            })
+    }
+
     /// Resolve a surface-local pixel through the host's visual clusters.
     /// Clusters can arrive in visual or logical order. Unpainted alignment
     /// space inside the line snaps to the nearest visual edge for dragging.

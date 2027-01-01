@@ -809,6 +809,10 @@ fn connected_terminal_routes_pointer_scroll_and_ime_once_then_falls_back() {
     assert!(pty.borrow().is_empty());
     let point = |kind, col| {
         let mut p = HostPointer::new(kind, col, 1);
+        if matches!(kind, HostPointerKind::Down(_) | HostPointerKind::Drag(_)) {
+            p.set_text_hit(col == 3);
+            p.row = 2;
+        }
         p.sub_cell = Some((4, 9));
         HostEvent::Pointer(p)
     };
@@ -1008,4 +1012,124 @@ fn connected_terminal_shares_only_the_presented_accessibility_outline() {
     parent.advance().unwrap();
     let _frame = parent.frame().unwrap().unwrap();
     assert!(parent.semantics().node(input.id).is_none());
+}
+
+#[cfg(all(unix, feature = "native-pane", feature = "terminal"))]
+#[test]
+fn connected_terminal_forwards_only_presented_public_actions() {
+    use crate::automation::SemanticAction;
+    use crate::host::{
+        HostSemanticAction, HostSemanticActionKind as Kind, PaneFrame, PaneFrameHandle, PaneInput,
+    };
+    use crate::widgets::{TerminalInputEvent, TerminalScreen};
+
+    let log = Log::default();
+    let mut child = pane_host(Rc::new({
+        let log = log.clone();
+        move |ctx, _| {
+            VStack::new()
+                .child(Button::new("Previous"))
+                .child(
+                    Button::new("Save")
+                        .disabled(ctx.state == "disable")
+                        .on_click(log_to(&log, |_| "save".into())),
+                )
+                .child(Element::from(Input::new("pass").mask(Some('*'))).semantic_name("Locked"))
+                .into()
+        }
+    }));
+    child.advance().unwrap();
+    let mut snapshot = PaneFrame::capture(&child.frame().unwrap().unwrap()).unwrap();
+    assert!(snapshot.set_outline(&child.semantics(), true));
+    let mut wire = Vec::new();
+    snapshot.write_to(&mut wire).unwrap();
+    let received = Rc::new(RefCell::new(Vec::new()));
+    let handle = PaneFrameHandle::new(PaneFrame::read_from(wire.as_slice()).unwrap().into())
+        .accessibility(true)
+        .on_input({
+            let received = received.clone();
+            move |input: PaneInput| {
+                assert!(input.is_accessibility_action());
+                let mut wire = Vec::new();
+                input.write_to(&mut wire).unwrap();
+                received
+                    .borrow_mut()
+                    .push(PaneInput::read_from(wire.as_slice()).unwrap());
+                true
+            }
+        });
+    let screen = Rc::new(RefCell::new(TerminalScreen::new(4, 20, 100)));
+    let mut parent = pane_host(Rc::new({
+        let handle = handle.clone();
+        move |ctx, log| {
+            Terminal::new()
+                .screen(crate::widgets::TerminalScreenHandle::new(screen.clone()))
+                .scrollbar(false)
+                .h_scrollbar(false)
+                .pane_frame(handle.clone().accessibility_actions(!ctx.state.is_empty()))
+                .on_input(log_to(log, |_: TerminalInputEvent| String::new()))
+                .into()
+        }
+    }));
+    settle(&mut parent);
+    let read_only = parent.semantics();
+    let save = read_only
+        .nodes()
+        .find(|n| n.name.as_deref() == Some("Save"))
+        .unwrap();
+    assert!(save.actions.is_empty());
+    let request = |kind| HostEvent::SemanticAction(HostSemanticAction::new(save.id, kind));
+    parent.dispatch(request(Kind::Activate));
+    settle(&mut parent);
+    assert!(received.borrow().is_empty());
+
+    parent.runner.core.ctx.link().send("enable actions".into());
+    settle(&mut parent);
+    let tree = parent.semantics();
+    let actions = &tree.node(save.id).unwrap().actions;
+    assert!(actions.contains(&SemanticAction::Click) && actions.contains(&SemanticAction::Focus));
+    assert!(
+        tree.nodes()
+            .find(|n| n.name.as_deref() == Some("Locked"))
+            .unwrap()
+            .actions
+            .is_empty()
+    );
+    parent.dispatch(request(Kind::SetTextValue("no".into())));
+    parent.dispatch(request(Kind::Focus));
+    settle(&mut parent);
+    child.dispatch(received.borrow_mut().pop().unwrap());
+    settle(&mut child);
+    assert!(
+        child
+            .semantics()
+            .nodes()
+            .any(|n| n.name.as_deref() == Some("Save") && n.focused)
+    );
+    assert!(snapshot.set_outline(&child.semantics(), true));
+    handle.set(snapshot.into());
+    parent.request_redraw();
+    settle(&mut parent);
+    parent.dispatch(request(Kind::Activate));
+    settle(&mut parent);
+    let activate = received.borrow_mut().pop().unwrap();
+    child.dispatch(activate.clone());
+    settle(&mut child);
+    // A prefetched activation cannot act on a control reused by a new commit,
+    // even if its label, enabled state and semantic ID are unchanged.
+    child.runner.core.ctx.link().send("refresh".into());
+    settle(&mut child);
+    child.dispatch(activate.clone());
+    settle(&mut child);
+    assert_eq!(*log.borrow(), ["save"]);
+    child.runner.core.ctx.link().send("disable".into());
+    settle(&mut child);
+    child.dispatch(activate);
+    settle(&mut child);
+    assert_eq!(*log.borrow(), ["save"]);
+
+    handle.set(child_frame());
+    parent.dispatch(request(Kind::Activate));
+    settle(&mut parent);
+    assert!(received.borrow().is_empty());
 }

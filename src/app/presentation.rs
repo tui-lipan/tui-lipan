@@ -533,15 +533,22 @@ impl Presentation {
         focused: Option<NodeId>,
         cell_size: PixelSize,
         disabled: bool,
-        native: Option<(bool, bool)>,
+        native: Option<(bool, bool, bool)>,
     ) {
         let changed = self.native_disabled != disabled;
         self.native_disabled = disabled;
-        let lists = if let Some((native_text, paragraphs)) = native.filter(|_| !disabled) {
+        let lists = if let Some((native_text, paragraphs, links)) = native.filter(|_| !disabled) {
             let Some(frame) = self.local_frame(cell_size, None, &self.pending) else {
                 return;
             };
-            crate::render::tree::native_display_list(tree, focused, &frame, native_text, paragraphs)
+            crate::render::tree::native_display_list(
+                tree,
+                focused,
+                &frame,
+                native_text,
+                paragraphs,
+                links,
+            )
         } else if changed {
             Vec::new()
         } else {
@@ -1038,6 +1045,8 @@ impl Presentation {
                 paragraphs: &overlay.frame.drawing.paragraphs,
                 #[cfg(feature = "native-render")]
                 native_scroll: overlay.scroll_meta,
+                #[cfg(feature = "native-pane")]
+                pane_input_origin: None,
                 #[cfg(feature = "native-render")]
                 native_owner: Some(overlay.key),
                 id: overlay.id,

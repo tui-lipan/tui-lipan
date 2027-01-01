@@ -182,6 +182,11 @@ impl SemanticNodeId {
         self.0
     }
 
+    #[cfg(all(unix, feature = "native-pane"))]
+    pub(crate) const fn from_pane(raw: u64) -> Self {
+        Self(raw)
+    }
+
     #[cfg(test)]
     pub(crate) const fn from_raw_for_test(raw: u64) -> Self {
         Self(raw)

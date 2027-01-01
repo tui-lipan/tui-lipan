@@ -639,6 +639,7 @@ impl<C: Component> AppRunner<C> {
                 mouse,
                 self.mouse.sub_cell.get(),
                 self.mouse.pointer_outside.get(),
+                self.mouse.text_hit,
             ) {
                 // Capture skips shared dispatch. Preserve host release semantics
                 // without forwarding the event to the underlying terminal again.
@@ -784,6 +785,14 @@ impl<C: Component> AppRunner<C> {
             mouse_dispatch::emit_bubbling_mouse_down(&self.core.tree, plan.hit, mouse);
             return true;
         }
+        #[cfg(feature = "native-pane")]
+        let plan = TerminalMouseForward {
+            text_hit: self
+                .mouse
+                .text_hit
+                .map(|hit| hit.in_pane(mouse.y, plan.event.cell.1)),
+            ..plan
+        };
         plan.emit(ticks);
         true
     }
@@ -1341,6 +1350,8 @@ pub(crate) struct TerminalMouseForward {
     #[cfg(feature = "native-pane")]
     pub(crate) native: Option<crate::host::PaneFrameHandle>,
     #[cfg(feature = "native-pane")]
+    text_hit: Option<crate::host::TextHit>,
+    #[cfg(feature = "native-pane")]
     sub_cell: Option<(u16, u16)>,
     pub(crate) callback: crate::widgets::internal::TerminalMouseCallback,
     /// Clicks, drags, and scrolls focus the terminal they act on; plain motion must not, or
@@ -1366,6 +1377,7 @@ impl TerminalMouseForward {
                 let mut pointer = HostPointer::new(kind, col, row);
                 pointer.modifiers = self.event.mods;
                 pointer.sub_cell = self.sub_cell;
+                pointer.text_hit = self.text_hit;
                 HostEvent::Pointer(pointer)
             } else {
                 let dy = f64::from(ticks.max(1));
@@ -1499,6 +1511,8 @@ pub(crate) fn terminal_mouse_forward_plan_at(
     Some(TerminalMouseForward {
         #[cfg(feature = "native-pane")]
         native: term.pane_frame.clone(),
+        #[cfg(feature = "native-pane")]
+        text_hit: None,
         #[cfg(feature = "native-pane")]
         sub_cell,
         hit,

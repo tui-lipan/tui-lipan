@@ -33,6 +33,7 @@ struct Paint {
     presentation: Presentation,
     scroll: Option<super::scroll_input::ActivePixelScroll>,
     direct_drops: bool,
+    outline_generation: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -55,7 +56,8 @@ struct Connection {
     stream: Arc<UnixStream>,
     /// None while reading the desktop's hello. Handoff must release even a stalled handshake.
     cell: Option<PixelSize>,
-    accessibility: bool,
+    flags: u8,
+    action_generation: Option<u64>,
     latest: Option<PaneFrame>,
     input: VecDeque<HostEvent>,
     previewing: bool,
@@ -78,7 +80,16 @@ impl PaneControl {
             return Some(HostEvent::DirectDrop(DirectDrop::Leave));
         }
         let active = state.active.as_mut()?;
-        let event = active.input.pop_front()?;
+        let event = loop {
+            let event = active.input.pop_front()?;
+            if let HostEvent::SemanticAction(action) = &event
+                && (active.action_generation.is_none()
+                    || active.action_generation != action.pane_generation)
+            {
+                continue;
+            }
+            break event;
+        };
         if let HostEvent::DirectDrop(drop) = &event {
             active.previewing = matches!(drop, DirectDrop::Over { .. });
         }
@@ -164,11 +175,11 @@ impl NativePane {
 
     pub(super) fn publish<C: Component>(&mut self, runner: &AppRunner<C>) {
         let shared = &self.control.state;
-        let (connection, cell, accessibility) = {
+        let (connection, cell, flags) = {
             let state = shared.lock().unwrap_or_else(|e| e.into_inner());
             let Some(Connection {
                 stream,
-                accessibility,
+                flags,
                 cell: Some(cell),
                 ..
             }) = &state.active
@@ -176,7 +187,7 @@ impl NativePane {
                 self.paint = None;
                 return;
             };
-            (Arc::clone(stream), *cell, *accessibility)
+            (Arc::clone(stream), *cell, *flags)
         };
         // A newly attached desktop gets a complete repaint even if the TTY is idle.
         if self
@@ -192,7 +203,13 @@ impl NativePane {
             presentation: Presentation::default(),
             scroll: None,
             direct_drops: false,
+            outline_generation: None,
         });
+        // A new commit can change the action behind an unchanged label.
+        if flags & 1 != 0 && paint.outline_generation != Some(runner.core.generation()) {
+            paint.outline_generation = Some(runner.core.generation());
+            paint.presentation.invalidate();
+        }
         let scroll = runner.active_pixel_scroll();
         if !runner.frame_rendered && paint.presentation.frame.is_some() && paint.scroll == scroll {
             return;
@@ -204,11 +221,16 @@ impl NativePane {
             paint.direct_drops = direct_drops;
             paint.presentation.invalidate();
         }
+        let paragraphs = flags & 8 != 0;
+        paint.screen.native = Some((false, paragraphs, paragraphs));
         let mut capture = runner.capture_native_pane(&mut paint.screen, &mut paint.presentation);
         if let Ok(Some(frame)) = &mut capture {
             frame.accept_direct_drops(direct_drops);
-            if accessibility {
-                frame.include_semantics(&runner.core.table_projection(runner.focus.focused, true));
+            if flags & 1 != 0 {
+                frame.set_outline(
+                    &runner.core.table_projection(runner.focus.focused, true),
+                    flags & 4 != 0,
+                );
             }
         }
         let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -216,7 +238,10 @@ impl NativePane {
             && Arc::ptr_eq(&active.stream, &connection)
         {
             match capture {
-                Ok(Some(frame)) => active.latest = Some(frame),
+                Ok(Some(frame)) => {
+                    active.action_generation = frame.action_generation();
+                    active.latest = Some(frame);
+                }
                 Ok(None) => return,
                 // Fall back to the terminal instead of leaving an obsolete frame on screen.
                 Err(_) => state.disconnect(),
@@ -254,18 +279,20 @@ fn connect(path: &Path) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
-fn handshake(mut stream: &UnixStream) -> io::Result<(PixelSize, bool)> {
+fn handshake(mut stream: &UnixStream) -> io::Result<(PixelSize, u8)> {
     let mut hello = [0; 12];
     stream.read_exact(&mut hello)?;
     let width = u32::from(u16::from_le_bytes([hello[8], hello[9]]));
     let height = u32::from(u16::from_le_bytes([hello[10], hello[11]]));
-    if &hello[..8] != b"LIPN\x02\0\0\0" && &hello[..8] != b"LIPN\x02\x01\0\0"
+    if &hello[..5] != b"LIPN\x02"
+        || !matches!(hello[5] & !8, 0 | 1 | 5)
+        || hello[6..8] != [0, 0]
         || !(1..=PaneFrame::MAX_CELL).contains(&width)
         || !(1..=PaneFrame::MAX_CELL).contains(&height)
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok((PixelSize { width, height }, hello[5] == 1))
+    Ok((PixelSize { width, height }, hello[5]))
 }
 
 fn run(
@@ -298,19 +325,20 @@ fn run(
                 state.active = Some(Connection {
                     stream: Arc::clone(&stream),
                     cell: None,
-                    accessibility: false,
+                    flags: 0,
+                    action_generation: None,
                     latest: None,
                     input: VecDeque::new(),
                     previewing: false,
                 });
             }
-            let ready = if let Ok((cell, accessibility)) = handshake(&stream) {
+            let ready = if let Ok((cell, flags)) = handshake(&stream) {
                 let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(active) = &mut state.active else {
                     continue;
                 };
                 active.cell = Some(cell);
-                active.accessibility = accessibility;
+                active.flags = flags;
                 true
             } else {
                 false

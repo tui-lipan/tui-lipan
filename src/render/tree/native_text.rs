@@ -24,6 +24,7 @@ pub(super) fn collect(
     output: &mut [super::NativeDrawing],
     native_text: bool,
     paragraphs: bool,
+    native_links: bool,
 ) {
     let cw = frame.cell_size.width as f32;
     let ch = frame.cell_size.height as f32;
@@ -156,31 +157,65 @@ pub(super) fn collect(
                     .take(visible)
                     .enumerate()
                 {
-                    let VisualLineKind::Text {
-                        spans,
-                        indent_cols,
-                        links,
-                        continuation,
-                        ..
-                    } = &row.kind
-                    else {
-                        paragraph_start = None;
-                        continue;
+                    let top = y + (skip + i) as f32 * ch;
+                    let allow_links = native_links && can_reflow(top);
+                    let (spans, indent, width, column) = match &row.kind {
+                        VisualLineKind::Text {
+                            spans,
+                            indent_cols,
+                            links,
+                            ..
+                        } if links.is_empty() || allow_links => (
+                            spans,
+                            *indent_cols,
+                            layout.content_width.saturating_sub(*indent_cols),
+                            if links.is_empty() {
+                                Column::Text
+                            } else {
+                                Column::Link
+                            },
+                        ),
+                        VisualLineKind::CodeLine {
+                            spans,
+                            indent_cols,
+                            left_inset,
+                            rect_width,
+                            number: None,
+                            ..
+                        } if can_reflow(top) => {
+                            // Decorated fences mirror their inset on the right.
+                            let right = if doc.code_block_padding
+                                == crate::widgets::CodeBlockPadding::None
+                                && doc.code_block_header == crate::widgets::CodeBlockHeader::None
+                                && matches!(doc.code_block_width, crate::Length::Flex(_))
+                            {
+                                0
+                            } else {
+                                *left_inset
+                            };
+                            (
+                                spans,
+                                indent_cols.saturating_add(*left_inset),
+                                rect_width.saturating_sub(*left_inset).saturating_sub(right),
+                                Column::Code,
+                            )
+                        }
+                        _ => {
+                            paragraph_start = None;
+                            continue;
+                        }
                     };
-                    if !links.is_empty() || *indent_cols > layout.content_width {
-                        paragraph_start = None;
-                        continue;
-                    }
                     let row_index = first + skip + i;
                     let rect = NativeRect::new(
-                        x + f32::from(*indent_cols) * cw,
-                        y + (skip + i) as f32 * ch,
-                        f32::from(layout.content_width - *indent_cols) * cw,
+                        x + f32::from(indent) * cw,
+                        top,
+                        f32::from(width.min(layout.content_width.saturating_sub(indent))) * cw,
                         ch,
                     );
-                    if can_reflow(rect.y) && (!continuation || paragraph_start.is_none()) {
+                    if can_reflow(top) && paragraph_start.is_none() {
                         paragraph_start = Some((row_index, line.output.len()));
                     }
+                    let code = matches!(column, Column::Code);
                     let heading = spans.first().and_then(|s| {
                         doc.doc_styles
                             .heading_styles
@@ -196,8 +231,8 @@ pub(super) fn collect(
                         rect,
                         spans,
                         Some(doc.doc_styles.code_inline_style),
-                        size,
-                        Column::Text,
+                        if code { 0.78 } else { size },
+                        column,
                     );
                     let Some((start, op)) = paragraph_start else {
                         continue;
@@ -209,23 +244,42 @@ pub(super) fn collect(
                         && can_reflow(rect.y + ch)
                         && rows.get(row_index + 1).is_some_and(|next| {
                             next.source_line == row.source_line
-                                && matches!(
-                                    &next.kind,
+                                && match &next.kind {
                                     VisualLineKind::Text {
-                                        continuation: true, links, indent_cols: indent, ..
-                                    } if links.is_empty() && indent == indent_cols
-                                )
+                                        continuation: true,
+                                        links,
+                                        indent_cols,
+                                        ..
+                                    } => {
+                                        !code
+                                            && (links.is_empty() || native_links)
+                                            && *indent_cols == indent
+                                    }
+                                    VisualLineKind::CodeLine { number: None, .. } => code,
+                                    _ => false,
+                                }
                         })
                     {
                         continue;
                     }
                     paragraph_start = None;
-                    let count = row_index - start + 1;
-                    if count < 2 || line.output.len() - op != count {
+                    let source = &rows[start..=row_index];
+                    let linked = native_links && source.iter().any(|r| matches!(&r.kind, VisualLineKind::Text { links, .. } if !links.is_empty()));
+                    // Keep the cell underline if any part of a link can't be promoted.
+                    if line.output.len() - op != source.len() {
+                        if linked {
+                            line.output.truncate(op);
+                        }
                         continue;
                     }
-                    let source = &rows[start..=row_index];
+                    let count = source.len();
+                    if count < 2 && !linked && !code {
+                        continue;
+                    }
                     let gaps = source.iter().map(|r| {
+                        if code {
+                            return Some(("", 0));
+                        }
                         let VisualLineKind::Text {
                             spans, wrap_gap, ..
                         } = &r.kind
@@ -265,6 +319,8 @@ pub(super) fn collect(
                         frame.cell_size,
                     ) {
                         drawing.paragraphs.push(paragraph);
+                    } else if linked {
+                        line.output.truncate(op);
                     }
                 }
             }
@@ -285,6 +341,8 @@ pub(super) fn collect(
 
 enum Column {
     Text,
+    Link,
+    Code,
     ListLabel,
     ListDescription,
 }
@@ -351,16 +409,21 @@ impl Line<'_, '_> {
             return;
         }
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
-        let label = text.trim();
+        let preformatted = matches!(column, Column::Code);
+        let label = if preformatted {
+            text.as_str()
+        } else {
+            text.trim()
+        };
         if label.is_empty()
             || label.len() > 16384
-            || !label.chars().any(char::is_alphabetic)
+            || (!preformatted && !label.chars().any(char::is_alphabetic))
             || label.chars().any(|c| {
                 c.is_control()
                     || matches!(c, '\u{2500}'..='\u{259f}')
                     || crate::utils::text::is_private_use(c)
             })
-            || label.contains("   ")
+            || (!preformatted && label.contains("   "))
         {
             return;
         }
@@ -372,7 +435,8 @@ impl Line<'_, '_> {
         // Look past list markers, but never shape a truncated or covered caption.
         // Match every glyph below before replacing anything in the grid.
         let left = match column {
-            Column::Text => columns.find(|&x| {
+            Column::Code => Some(start),
+            Column::Text | Column::Link => columns.find(|&x| {
                 self.grid
                     .cell(x, row)
                     .is_some_and(|c| !c.symbol().trim().is_empty())
@@ -403,7 +467,11 @@ impl Line<'_, '_> {
         let mut styles = spans.iter();
         let mut style_end = 0;
         let mut mono = false;
-        let leading = text.len() - text.trim_start().len();
+        let leading = if preformatted {
+            0
+        } else {
+            text.len() - text.trim_start().len()
+        };
         while pos < end && offset < label.len() {
             let Some(cell) = self.grid.cell(pos, row) else {
                 return;
@@ -414,7 +482,7 @@ impl Line<'_, '_> {
                 || cell.width() == 0
                 || cell.is_transparent()
                 || mods.reverse
-                || mods.underline.is_some()
+                || (mods.underline.is_some() && !matches!(column, Column::Link))
                 || mods.strikethrough
                 || mods.hidden
                 || cell.hyperlink().is_some()
@@ -440,7 +508,7 @@ impl Line<'_, '_> {
                 background: Some(cell.bg()),
                 bold: mods.bold,
                 italic: mods.italic,
-                font: if mono {
+                font: if preformatted || mono {
                     NativeFont::Mono
                 } else {
                     NativeFont::Sans
@@ -466,7 +534,7 @@ impl Line<'_, '_> {
         let Some(first) = runs.first().copied() else {
             return;
         };
-        if runs.len() == 1 && first.font == NativeFont::Mono {
+        if !preformatted && runs.len() == 1 && first.font == NativeFont::Mono {
             return;
         }
         let rect = NativeRect::new(

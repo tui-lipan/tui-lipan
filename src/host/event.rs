@@ -65,12 +65,19 @@ pub struct HostSemanticAction {
     pub target: SemanticNodeId,
     /// Operation requested on `target`.
     pub kind: HostSemanticActionKind,
+    #[cfg(feature = "native-pane")]
+    pub(crate) pane_generation: Option<u64>,
 }
 
 impl HostSemanticAction {
     /// Build a semantic action targeting `target`.
     pub const fn new(target: SemanticNodeId, kind: HostSemanticActionKind) -> Self {
-        Self { target, kind }
+        Self {
+            target,
+            kind,
+            #[cfg(feature = "native-pane")]
+            pane_generation: None,
+        }
     }
 }
 
@@ -173,9 +180,21 @@ impl HostSize {
 
 /// Keep the physical row for edge scrolling and the logical half of the source cell for selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "native-pane", derive(serde::Serialize, serde::Deserialize))]
 pub(crate) struct TextHit {
     pub visual_row: u16,
     pub trailing: bool,
+}
+
+#[cfg(all(feature = "terminal", feature = "native-pane"))]
+impl TextHit {
+    pub(crate) fn in_pane(self, host_row: u16, pane_row: u16) -> Self {
+        Self {
+            visual_row: (i32::from(self.visual_row) + i32::from(pane_row) - i32::from(host_row))
+                .clamp(0, i32::from(u16::MAX)) as u16,
+            ..self
+        }
+    }
 }
 
 /// A pointer event, at a cell.

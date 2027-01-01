@@ -347,6 +347,18 @@ fn reject_oversized_truncated_and_inconsistent_frames() {
     if let NativePrimitive::Text { spans, .. } = &mut frame.layers[0].primitives[0] {
         spans[0].start = 3;
     }
+    // A paragraph must refer only to text operations in its own layer.
+    frame.layers[0].info.paragraphs = 1;
+    frame.layers[0].paragraphs.push(Paragraph {
+        first: 1,
+        columns: 4,
+        breaks: vec![(0, 0)],
+    });
+    bytes.clear();
+    frame.write_to(&mut bytes).unwrap();
+    assert!(PaneFrame::read_from(bytes.as_slice()).is_err());
+    frame.layers[0].paragraphs.clear();
+    frame.layers[0].info.paragraphs = 0;
     frame.layers[0].info.size = (1, 2); // A wide glyph must never wrap into the next row.
     bytes.clear();
     frame.write_to(&mut bytes).unwrap();

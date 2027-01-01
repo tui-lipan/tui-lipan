@@ -23,13 +23,13 @@ across terminals, web, embedded hosts and headless tests.
 
 ## Experimental
 
-- **[Native windows](docs/hosting.md#reflowing-document-prose).** Standalone
-  hosts can reflow visible `DocumentView` prose, including styles and selection,
-  within the original row allocation. Links and code blocks keep their cells.
+- **[Native windows](docs/hosting.md#reflowing-document-prose).** Reflow
+  visible document text within its original rows. Keep selection and link
+  targets aligned, and preserve indentation and hard breaks in code.
 - **[Native application panes](docs/hosting.md#native-application-panes).**
-  Trusted local hosts can include visible pane controls in a read-only
-  accessibility tree. Embedded apps keep per-line text layout and terminal
-  fallback.
+  Trusted local hosts can opt into paragraph reflow and request focus or
+  activation on visible controls. Keep read-only accessibility and terminal
+  fallback available independently.
 
 ## Contribute
 

@@ -127,6 +127,8 @@ pub struct Surface<'a> {
     pub paragraphs: &'a [super::NativeParagraph],
     #[cfg(feature = "native-render")]
     pub(crate) native_scroll: Option<crate::app::presentation::ScrollSurfaceMeta>,
+    #[cfg(feature = "native-pane")]
+    pub(crate) pane_input_origin: Option<PixelPoint>,
     #[cfg(feature = "native-render")]
     pub(crate) native_owner: Option<crate::app::presentation::OverlaySurfaceKey>,
     /// Stable while the surface lives, and never reused for another.
@@ -177,6 +179,10 @@ impl<'a> Surface<'a> {
     /// them to a neighboring widget.
     #[cfg(feature = "native-render")]
     pub fn input_origin(&self, cell_size: PixelSize) -> PixelPoint {
+        #[cfg(feature = "native-pane")]
+        if let Some(origin) = self.pane_input_origin {
+            return origin;
+        }
         let Some(plan) = self.native_scroll else {
             return self.origin;
         };
@@ -210,6 +216,8 @@ impl<'a> Surface<'a> {
             paragraphs: &[],
             #[cfg(feature = "native-render")]
             native_scroll: None,
+            #[cfg(feature = "native-pane")]
+            pane_input_origin: None,
             #[cfg(feature = "native-render")]
             native_owner: None,
             id: SurfaceId::FRAME,
