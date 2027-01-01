@@ -4,13 +4,17 @@
   "workloads": {
     "hold_arrow_in_list": {
       "metrics": {
-        "allocated_bytes": 1023792,
-        "allocations": 4676,
+        "allocated_bytes": 1062192,
+        "allocations": 4772,
         "damaged_cells": 6164,
         "frames": 32,
         "wait_us": 0
       },
       "phases": {
+        "apply_document_theme_carve_out": [
+          64,
+          34816
+        ],
         "events and update": [
           128,
           2560
@@ -24,8 +28,8 @@
           39488
         ],
         "view": [
-          640,
-          414464
+          672,
+          418048
         ]
       }
     },
@@ -44,18 +48,65 @@
         ]
       }
     },
+    "navigate_lazy_transcript": {
+      "metrics": {
+        "allocated_bytes": 25374680,
+        "allocations": 61512,
+        "damaged_cells": 43658,
+        "frames": 32,
+        "wait_us": 0
+      },
+      "phases": {
+        "apply_document_theme_carve_out": [
+          7712,
+          4210688
+        ],
+        "events and update": [
+          112,
+          1455616
+        ],
+        "expand_children/component": [
+          96,
+          58880
+        ],
+        "expand_children/out_vec": [
+          96,
+          102400
+        ],
+        "expand_children/reuse_plan": [
+          128,
+          4768
+        ],
+        "expand_element": [
+          160,
+          55808
+        ],
+        "paint and rest of frame": [
+          1034,
+          1572496
+        ],
+        "reconcile (layout)": [
+          9302,
+          2527720
+        ],
+        "view": [
+          42872,
+          15386304
+        ]
+      }
+    },
     "resize_transcript": {
       "metrics": {
-        "allocated_bytes": 48399744,
-        "allocations": 38912,
+        "allocated_bytes": 54297984,
+        "allocations": 54272,
         "damaged_cells": 140800,
         "frames": 32,
         "wait_us": 0
       },
       "phases": {
         "apply_document_theme_carve_out": [
-          32,
-          65536
+          10272,
+          5636096
         ],
         "events and update": [
           96,
@@ -70,23 +121,70 @@
           2305024
         ],
         "view": [
-          35904,
-          31618560
+          41024,
+          31946240
+        ]
+      }
+    },
+    "stream_lazy_code": {
+      "metrics": {
+        "allocated_bytes": 15807356,
+        "allocations": 48179,
+        "damaged_cells": 10280,
+        "frames": 32,
+        "wait_us": 0
+      },
+      "phases": {
+        "apply_document_theme_carve_out": [
+          2656,
+          1443840
+        ],
+        "events and update": [
+          192,
+          104704
+        ],
+        "expand_children/component": [
+          96,
+          42496
+        ],
+        "expand_children/out_vec": [
+          64,
+          51200
+        ],
+        "expand_children/reuse_plan": [
+          128,
+          4768
+        ],
+        "expand_element": [
+          160,
+          55808
+        ],
+        "paint and rest of frame": [
+          591,
+          77608
+        ],
+        "reconcile (layout)": [
+          29732,
+          8769972
+        ],
+        "view": [
+          14560,
+          5256960
         ]
       }
     },
     "stream_reply": {
       "metrics": {
-        "allocated_bytes": 43552992,
-        "allocations": 48991,
+        "allocated_bytes": 48278016,
+        "allocations": 63423,
         "damaged_cells": 24016,
         "frames": 32,
         "wait_us": 0
       },
       "phases": {
         "apply_document_theme_carve_out": [
-          32,
-          65536
+          10272,
+          5636096
         ],
         "events and update": [
           160,
@@ -97,12 +195,12 @@
           439648
         ],
         "reconcile (layout)": [
-          11927,
-          11275888
+          10999,
+          10102672
         ],
         "view": [
-          35904,
-          31618560
+          41024,
+          31946240
         ]
       }
     },
@@ -123,13 +221,17 @@
     },
     "type_in_prompt": {
       "metrics": {
-        "allocated_bytes": 1032656,
-        "allocations": 4932,
+        "allocated_bytes": 1071056,
+        "allocations": 5028,
         "damaged_cells": 67,
         "frames": 32,
         "wait_us": 0
       },
       "phases": {
+        "apply_document_theme_carve_out": [
+          64,
+          34816
+        ],
         "events and update": [
           228,
           6256
@@ -143,15 +245,15 @@
           39488
         ],
         "view": [
-          640,
-          414464
+          672,
+          418048
         ]
       }
     },
     "wheel_transcript": {
       "metrics": {
-        "allocated_bytes": 1826335,
-        "allocations": 3716,
+        "allocated_bytes": 1834288,
+        "allocations": 3750,
         "damaged_cells": 83106,
         "frames": 32,
         "wait_us": 0
@@ -166,8 +268,8 @@
           523208
         ],
         "reconcile (layout)": [
-          1531,
-          1257943
+          1565,
+          1265896
         ]
       }
     }

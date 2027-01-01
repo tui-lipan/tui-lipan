@@ -558,12 +558,20 @@ pub(crate) fn global_cursor_from_pointer(
 
 #[test]
 fn lazy_shared_copy_tracks_selected_keys_beyond_the_built_window() {
+    for indexed in [false, true] {
+        check_lazy_shared_copy(indexed);
+    }
+}
+
+#[cfg(test)]
+fn check_lazy_shared_copy(indexed: bool) {
     use crate::{
         Component, Context, DocumentView, Element, Length, ScrollView, TestBackend, Update,
     };
     struct Feed {
         first: usize,
         target: usize,
+        indexed: bool,
     }
     impl Component for Feed {
         type Properties = ();
@@ -575,27 +583,38 @@ fn lazy_shared_copy_tracks_selected_keys_beyond_the_built_window() {
         }
         fn view(&self, _: &Context<Self>) -> Element {
             let first = self.first;
-            ScrollView::new()
-                .estimated_child_height(3)
-                .lazy_children(
-                    200,
-                    move |i| format!("item-{}", i + first).into(),
-                    move |i| {
-                        DocumentView::new(format!("row {} alpha beta gamma", first + i))
-                            .wrap(true)
-                            .height(Length::Px(3))
-                            .shared_selection_id("thread")
-                            .into()
+            let view = ScrollView::new();
+            let key = move |i| format!("item-{}", i + first).into();
+            let row = move |i| {
+                DocumentView::new(format!("row {} alpha beta gamma", first + i))
+                    .height(Length::Px(3))
+                    .shared_selection_id("thread")
+                    .into()
+            };
+            let view = if self.indexed {
+                view.lazy_children_indexed(
+                    100_000,
+                    key,
+                    move |key| {
+                        key.as_ref()
+                            .strip_prefix("item-")?
+                            .parse::<usize>()
+                            .ok()?
+                            .checked_sub(first)
                     },
+                    row,
                 )
-                .scroll_to_key(format!("item-{}", self.target))
-                .into()
+            } else {
+                view.lazy_children(200, key, row)
+            };
+            view.scroll_to_key(format!("item-{}", self.target)).into()
         }
     }
     let mut backend = TestBackend::new_with_viewport(
         Feed {
             first: 0,
             target: 0,
+            indexed,
         },
         Rect {
             x: 0,
@@ -627,7 +646,7 @@ fn lazy_shared_copy_tracks_selected_keys_beyond_the_built_window() {
         before.as_ref(),
         "row 0 alpha beta gamma\n\nrow 1 alpha beta gamma"
     );
-    backend.component_mut().target = 150;
+    backend.component_mut().target = if indexed { 92_000 } else { 150 };
     backend.render();
     let copy = |backend: &TestBackend<Feed>| {
         scroll_view_offscreen_document_selection_text(
@@ -643,6 +662,17 @@ fn lazy_shared_copy_tracks_selected_keys_beyond_the_built_window() {
     };
     assert_eq!(scroll.offscreen_doc_selections.len(), 2);
     backend.component_mut().first = 1;
+    backend.render();
+    assert_eq!(copy(&backend).as_deref(), Some("row 1 alpha beta gamma"));
+    // Reloading the older page and rewrapping must move the remaining
+    // selection by key without resurrecting the dropped selection.
+    backend.component_mut().first = 0;
+    backend.set_viewport(Rect {
+        x: 0,
+        y: 0,
+        w: 26,
+        h: 8,
+    });
     backend.render();
     assert_eq!(copy(&backend).as_deref(), Some("row 1 alpha beta gamma"));
     let items = shared_linear_items_for_scroll_view_full(&backend.runner.core.tree, sv, "thread");

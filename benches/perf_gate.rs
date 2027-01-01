@@ -3,7 +3,12 @@
 //! Built with `alloc-probe` it counts allocations, damage and waits on a controlled clock.
 //! Without the feature it leaves the allocator alone and samples elapsed time instead.
 //! Keep the fixture compatible with older revisions: `perf_gate.py time` copies it into the base.
-#![cfg(all(test, feature = "markdown", feature = "terminal"))]
+#![cfg(all(
+    test,
+    feature = "markdown",
+    feature = "terminal",
+    feature = "syntax-lipan"
+))]
 
 use std::cell::RefCell;
 use std::fmt::Display;
@@ -368,6 +373,117 @@ impl Component for Transcript {
     }
 }
 
+/// The search index lives in the app. Each hit lies outside the previous lazy window.
+const HITS: [usize; 4] = [95_000, 22_301, 80_002, 40_003];
+
+struct LongTranscript {
+    origin: Origin,
+    first: usize,
+    target: Option<usize>,
+    reply: Option<Arc<str>>,
+}
+
+impl LongTranscript {
+    const FIRST: usize = 16_384;
+    const END: usize = Self::FIRST + 100_000;
+
+    fn new(origin: &Origin, follow: bool) -> Self {
+        Self {
+            origin: origin.clone(),
+            first: Self::FIRST,
+            target: None,
+            reply: follow.then(|| "Implementation\n\n```rust\nfn steps() {\n".into()),
+        }
+    }
+}
+
+impl Component for LongTranscript {
+    type Properties = ();
+    type State = usize;
+    type Message = ();
+
+    fn create_state(&self, _: &()) -> usize {
+        0
+    }
+
+    fn init(&mut self, ctx: &mut Context<Self>) -> Update {
+        self.origin.observe(ctx);
+        Update::none()
+    }
+
+    fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+        Update::none()
+    }
+
+    fn on_key(&mut self, key: KeyEvent, ctx: &mut Context<Self>) -> KeyUpdate {
+        match key.code {
+            KeyCode::F(3) => {
+                self.target = Some(HITS[ctx.state % HITS.len()]);
+                ctx.state += 1;
+            }
+            KeyCode::Down => self.target = self.target.map(|id| id + 1),
+            KeyCode::F(7) => {
+                // Older history arrives. No scroll command should be needed to keep our place.
+                self.first -= 256;
+                self.target = None;
+            }
+            KeyCode::F(8) => {
+                ctx.state += 1;
+                let reply = self.reply.as_mut().unwrap();
+                *reply = format!("{reply}    let chunk{} = true;\n", ctx.state).into();
+            }
+            _ => return KeyUpdate::unhandled(Update::none()),
+        }
+        KeyUpdate::handled(Update::render())
+    }
+
+    fn view(&self, _: &Context<Self>) -> Element {
+        let first = self.first;
+        let reply = self.reply.clone();
+        let scroll = ScrollView::new()
+            .estimated_child_height(6)
+            .scrollbar(true)
+            .lazy_children_indexed(
+                Self::END - first,
+                move |i| format!("msg-{}", i + first).into(),
+                move |key| {
+                    key.as_ref()
+                        .strip_prefix("msg-")?
+                        .parse::<usize>()
+                        .ok()?
+                        .checked_sub(first)
+                },
+                move |i| {
+                    let id = first + i;
+                    let body = if id == Self::END - 1 {
+                        reply.clone().unwrap_or_else(|| message(id).into())
+                    } else {
+                        message(id).into()
+                    };
+                    DocumentView::new(body)
+                        .markdown()
+                        .scrollbar(false)
+                        .focusable(false)
+                        .shared_selection_id("thread")
+                        .into()
+                },
+            );
+        if self.reply.is_some() {
+            return scroll.scroll_to_bottom().into();
+        }
+        let scroll = match self.target {
+            Some(id) => scroll.scroll_to_key(format!("msg-{id}")),
+            None => scroll,
+        };
+        // Loading older history leaves the viewport unchanged. Present a count
+        // so the host can tell that the load has completed.
+        VStack::new()
+            .child(scroll)
+            .child(Text::new(format!("{} messages", Self::END - first)))
+            .into()
+    }
+}
+
 /// Four terminals that other programs write to.
 struct Panes {
     screens: [TerminalScreenHandle; 4],
@@ -410,6 +526,8 @@ impl Component for Panes {
 #[derive(Debug)]
 enum Expect {
     Text(String),
+    FirstRow(String),
+    Code(String),
     AnyChange,
     /// The interaction changes nothing, so painting at all is the regression.
     Nothing,
@@ -535,6 +653,39 @@ fn workloads(fault: Fault) -> Vec<Workload> {
                 (Some(HostEvent::Resize(size)), Expect::AnyChange)
             },
         ),
+        Workload::new(
+            "navigate_lazy_transcript",
+            |_| 100,
+            |origin| LongTranscript::new(origin, false),
+            |i| {
+                let cycle = (i - 1) / 4;
+                let hit = HITS[cycle % HITS.len()];
+                let top = |id| Expect::FirstRow(format!("Message {id} "));
+                match (i - 1) % 4 {
+                    0 => (key(KeyCode::F(3)), top(hit)),
+                    1 => (key(KeyCode::Down), top(hit + 1)),
+                    2 => (key(KeyCode::F(7)), top(hit + 1)),
+                    _ => {
+                        let width = if cycle.is_multiple_of(2) { 64 } else { WIDTH };
+                        (
+                            Some(HostEvent::Resize(HostSize::new(width, HEIGHT))),
+                            Expect::AnyChange,
+                        )
+                    }
+                }
+            },
+        ),
+        Workload::new(
+            "stream_lazy_code",
+            |_| 100,
+            |origin| LongTranscript::new(origin, true),
+            |i| {
+                (
+                    key(KeyCode::F(8)),
+                    Expect::Code(format!("let chunk{i} = true;")),
+                )
+            },
+        ),
         // Lines come in pairs. The first shows at once, the second waits for the frame clock.
         Workload::new(
             "terminal_log_line",
@@ -622,6 +773,33 @@ impl Workload {
         sample.cells += cells;
         let answered = match expect {
             Expect::Text(text) => uncounted(|| shows(&frame, text)),
+            Expect::FirstRow(text) => uncounted(|| {
+                frame.surfaces.iter().any(|s| {
+                    s.cells
+                        .row(0)
+                        .map(|c| c.symbol())
+                        .collect::<String>()
+                        .contains(text)
+                })
+            }),
+            Expect::Code(text) => uncounted(|| {
+                frame.surfaces.iter().any(|s| {
+                    s.cells.rows().any(|row| {
+                        let line = row.clone().map(|c| c.symbol()).collect::<String>();
+                        let Some(start) = line.find(text) else {
+                            return false;
+                        };
+                        // ASCII fixture. Ignore scrollbar and indentation when checking tokens.
+                        let mut colors = row
+                            .skip(start)
+                            .take(text.len())
+                            .filter(|c| !c.symbol().trim().is_empty())
+                            .map(|c| c.fg());
+                        let first = colors.next();
+                        colors.any(|color| Some(color) != first)
+                    })
+                })
+            }),
             Expect::AnyChange => cells > 0,
             Expect::Nothing => false,
         };
