@@ -3,7 +3,7 @@ import { Console } from "node:console";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 
-export const VERSION = "0.65.0";
+export const VERSION = "0.65.1";
 const PROTOCOL_VERSION = 1;
 
 function assertFinite(name, values) {
