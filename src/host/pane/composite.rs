@@ -303,6 +303,10 @@ impl PreparedPane {
         {
             return Vec::new();
         }
+        let place = |p: PixelPoint| PixelPoint {
+            x: origin.x.saturating_add(p.x),
+            y: origin.y.saturating_add(p.y),
+        };
         let translate = |rect: PixelRect| PixelRect {
             x: rect.x.saturating_add(origin.x),
             y: rect.y.saturating_add(origin.y),
@@ -322,10 +326,6 @@ impl PreparedPane {
                 );
                 s.primitives = &layer.primitives;
                 s.id = id(namespace, i as u8);
-                let place = |p: PixelPoint| PixelPoint {
-                    x: origin.x.saturating_add(p.x),
-                    y: origin.y.saturating_add(p.y),
-                };
                 s.origin = place(g.origin);
                 s.pane_input_origin = g.input_origin.map(place);
                 let child_clip = translate(g.clip);
