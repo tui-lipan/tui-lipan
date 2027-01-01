@@ -296,6 +296,43 @@ fn context_menu_tabs_reports_hit_tab_without_switching() {
 }
 
 #[test]
+fn context_menu_id_only_tabs_leave_unidentified_and_ambiguous_hits_to_parent() {
+    for draggable in [false, true] {
+        for duplicate in [false, true] {
+            let (menus, on_menu) = capture();
+            let (parent, on_parent) = capture();
+            let strip: Element = if draggable {
+                let mut tab = DraggableTab::new("one");
+                if duplicate {
+                    tab = tab.id("dup");
+                }
+                DraggableTabBar::new()
+                    .tabs([tab, DraggableTab::new("two").id("dup")])
+                    .on_context_menu_id(on_menu)
+                    .into()
+            } else {
+                let mut tab = Tab::new("one");
+                if duplicate {
+                    tab = tab.id("dup");
+                }
+                Tabs::new()
+                    .tabs([tab, Tab::new("two").id("dup")])
+                    .on_context_menu_id(on_menu)
+                    .into()
+            };
+            let mut backend = mount(MouseRegion::new().child(strip).on_context_menu(on_parent));
+            right_click(&mut backend, 1, 0);
+            right_click(&mut backend, 30, 0);
+            assert_eq!(parent.borrow().len(), 1);
+            assert_eq!(parent.borrow()[0].x, 1);
+            assert_eq!(menus.borrow().len(), 1);
+            assert!(menus.borrow()[0].0.is_none());
+            assert_eq!(menus.borrow()[0].1.x, 30);
+        }
+    }
+}
+
+#[test]
 fn context_menu_multiselect_preserves_checked_and_active_items() {
     let (menus, callback) = capture();
     let (toggles, on_toggle) = capture();

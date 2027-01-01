@@ -52,6 +52,8 @@ pub(super) struct TabSelection {
     pub by_id: Option<Option<ItemId>>,
     pub callback: Option<Callback<TabIdEvent>>,
     pub on_context_menu: Option<Callback<(Option<TabIdEvent>, MouseEvent)>>,
+    // An ID-only menu accepts blank space and uniquely identified tabs.
+    pub menu_ids: Option<ItemIds>,
 }
 
 impl TabSelection {
@@ -65,6 +67,9 @@ impl TabSelection {
             return;
         };
         let legacy = callback.take();
+        if legacy.is_none() {
+            self.menu_ids = Some(ids.clone());
+        }
         let ids = ids.clone();
         *callback = Some(Callback::new(move |(target, mouse)| {
             if let Some(cb) = &legacy {

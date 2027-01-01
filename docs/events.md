@@ -157,7 +157,8 @@ Use `on_context_menu_id` to capture a stable target when a menu action may run
 after a sort or refresh. It receives the same `MouseEvent` paired with a
 `ChoiceEvent` on `List`, a `TableRowEvent` on `Table` or an `Option<TabIdEvent>`
 on either tab strip. Row IDs are optional. A strip reports `None` for blank
-space or chrome and skips tabs without a unique ID. Both menu callbacks can
+space or chrome. On a tab without a unique ID, the positional callback still
+runs if present. Otherwise the press can reach a parent menu. Both menu callbacks can
 coexist. Look up the captured ID again before acting in case the item was removed.
 
 Right-clicking preserves focus, selection, expansion, checked items, and editor
