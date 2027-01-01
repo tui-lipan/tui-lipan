@@ -70,6 +70,12 @@ NEGATIVE_CONTROLS = (
         r"gantt_diagram|state_diagram|document_view)|rasterize_diagram)$",
     ),
     (
+        "DocumentView layout or theme code",
+        PROBE_NAMES,
+        r"::(measure_document_view(_constrained)?(_with)?|reconcile_document_view|"
+        r"document_baking::apply_document_(theme|styles))$",
+    ),
+    (
         "TextArea code",
         ("minimal", "flowchart", "collections", "charts", "tabs", "default", "terminal"),
         f"({TEXT_AREA_RENDER_RE}|{TEXT_AREA_KEY_RE}"

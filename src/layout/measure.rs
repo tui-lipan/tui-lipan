@@ -12,18 +12,14 @@ use crate::widgets::internal::measure_terminal;
 use crate::widgets::internal::{
     drag_source_is_snapshot_collapsed, measure_animated_within, measure_ascii_canvas,
     measure_button, measure_canvas, measure_center, measure_center_pin, measure_checkbox,
-    measure_divider, measure_document_view, measure_document_view_constrained,
-    measure_drag_source_within, measure_drop_target, measure_effect_scope, measure_flow,
-    measure_frame, measure_frame_within, measure_grid, measure_input, measure_mouse_region,
-    measure_pan_view, measure_progress_bar, measure_scroll_view, measure_scrollbar, measure_slider,
-    measure_spacer, measure_spinner, measure_splitter, measure_stack, measure_status_bar_layout,
-    measure_tabs,
+    measure_divider, measure_drag_source_within, measure_drop_target, measure_effect_scope,
+    measure_flow, measure_frame, measure_frame_within, measure_grid, measure_input,
+    measure_mouse_region, measure_pan_view, measure_progress_bar, measure_scroll_view,
+    measure_scrollbar, measure_slider, measure_spacer, measure_spinner, measure_splitter,
+    measure_stack, measure_status_bar_layout, measure_tabs,
 };
 
 use crate::style::{Edge, Length};
-use crate::widgets::document_view::layout::{
-    ParentIntegrated, measure_document_view_constrained_with, measure_document_view_with,
-};
 use crate::widgets::{DecorationPlacement, Frame};
 
 use super::axis::{Axis, requested_main_axis};
@@ -468,18 +464,7 @@ fn measure_uncached_with_constraints(
     let (w, h) = if let ElementKind::TextArea(t) = &target.kind {
         (t.dispatch.measure_constrained)(t, effective_max_w)
     } else if let ElementKind::DocumentView(dv) = &target.kind {
-        if measure_context == MeasureContext::NONE {
-            measure_document_view_constrained(dv, effective_max_w)
-        } else {
-            measure_document_view_constrained_with(
-                dv,
-                effective_max_w,
-                ParentIntegrated {
-                    v: measure_context.ancestor_integrated_v,
-                    h: measure_context.ancestor_integrated_h,
-                },
-            )
-        }
+        (dv.dispatch.measure_constrained)(dv, effective_max_w, measure_context.into())
     } else if let ElementKind::Frame(frame) = &target.kind {
         // The effective bound already holds the frame's own percentage size; the frame resolves
         // that percentage against the parent's offered size and stays within the bound.
@@ -641,18 +626,8 @@ fn min_size_unconstrained_constrained(
         ElementKind::Slider(s) => measure_slider(s),
         ElementKind::Spinner(sp) => measure_spinner(sp),
         ElementKind::Splitter(splitter) => measure_splitter(splitter, max_w, max_h),
-        ElementKind::DocumentView(dv) if current_measure_context() == MeasureContext::NONE => {
-            measure_document_view(dv)
-        }
         ElementKind::DocumentView(dv) => {
-            let context = current_measure_context();
-            measure_document_view_with(
-                dv,
-                ParentIntegrated {
-                    v: context.ancestor_integrated_v,
-                    h: context.ancestor_integrated_h,
-                },
-            )
+            (dv.dispatch.measure)(dv, current_measure_context().into())
         }
         ElementKind::ThemeProvider(tp) => min_size_constrained(&tp.child, max_w, max_h),
         ElementKind::ContextProvider(cp) => min_size_constrained(&cp.child, max_w, max_h),

@@ -34,10 +34,6 @@ pub use format::{
 };
 #[cfg(feature = "markdown")]
 pub use format_markdown::{MarkdownFormatter, MarkdownSpacing, SourceSpacing};
-pub use layout::measure_document_view;
-pub(crate) use layout::measure_document_view_constrained;
-pub use reconcile::reconcile_document_view;
-
 use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -163,7 +159,7 @@ pub enum CodeBlockHeader {
 /// ```
 #[derive(Clone)]
 pub struct DocumentView {
-    dispatch: &'static node::DocumentDispatch,
+    pub(crate) dispatch: &'static node::DocumentDispatch,
     // ── Content ──────────────────────────────────────────────────────────
     /// The raw source text.
     pub value: Arc<str>,

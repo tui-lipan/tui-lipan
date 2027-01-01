@@ -25,7 +25,8 @@ renderer and key handler. The collections control must contain the `List` and
 and `Heatmap` renderers, and the tabs control must contain the
 `DraggableTabBar` renderer, reconciler, measurer and drag handler. Non-diagram
 builds must omit the specialized diagram renderers and document diagram
-rasterizer, and non-editor builds must omit the `TextArea` renderer,
+rasterizer. All eight probes must omit document measurement, reconciliation
+and theme resolution. Non-editor builds must omit the `TextArea` renderer,
 reconciler, key handler, clipboard context and Vim dispatcher. Builds without collections must
 omit `List` and `Table` measurement, reconciliation and rendering. Builds
 without charts must omit the same stages of the three chart widgets. Builds
@@ -286,6 +287,25 @@ transient `HexAreaDrag` record. `NodeKind::HexArea` is now boxed
 `HexArea` adds one heap allocation, reused across updates). Dispatch occurs per
 widget or interaction outside row and byte loops. These measurements cover file
 size only.
+
+## Dropping unused `DocumentView` layout and theme code
+
+The minimal label still linked document measurement, reconciliation and style
+resolution through shared layout and theme passes. Binding these functions
+in the existing `DocumentDispatch` table saved 74,736 bytes (1.69%). The
+table gains four function pointers shared by all documents. Each widget
+and node keeps its existing pointer and needs no additional allocation.
+Shared input code still includes document selection and scrolling.
+
+Both builds used the same lockfile, release settings and Rust 1.96.1 on
+Linux x86-64 GNU, starting at `36a5bed7c` (0.65.0). Both disabled default
+features. To reproduce the control, replace `Text::new("Hello")` in the
+minimal probe with `DocumentView::new("Hello")`.
+
+| Probe | Before (bytes) | After (bytes) |
+| --- | ---: | ---: |
+| Label | 4,433,696 | 4,358,960 |
+| One document | 4,919,656 | 4,919,800 |
 
 ## Rozi case study
 
