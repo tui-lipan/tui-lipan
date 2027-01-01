@@ -262,18 +262,21 @@ impl WidgetNode for TableNode {
     ) -> bool {
         button == crate::core::event::MouseButton::Right
             && !self.disabled
-            && self.on_context_menu.is_some()
+            && (self.on_context_menu.is_some() || self.grid.on_context_menu.is_some())
     }
 
     fn dispatch_context_menu(&self, press: SecondaryPress) -> bool {
-        crate::widgets::context_menu::emit_context_menu(
-            self.on_context_menu.as_ref(),
-            press.mouse,
-            || {
-                self.context_menu_item_at(press)
-                    .map(|index| TableEvent { index })
-            },
-        )
+        let Some(index) = self.context_menu_item_at(press) else {
+            return false;
+        };
+        if let Some(cb) = &self.on_context_menu {
+            cb.emit((TableEvent { index }, press.mouse));
+        }
+        if let Some(cb) = &self.grid.on_context_menu {
+            let id = self.rows.at(index).id.clone();
+            cb.emit((super::TableRowEvent { index, id }, press.mouse));
+        }
+        self.on_context_menu.is_some() || self.grid.on_context_menu.is_some()
     }
 
     fn interactive_pointer_shape_at(

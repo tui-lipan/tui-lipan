@@ -319,6 +319,8 @@ Source: `src/widgets/list/mod.rs` (`List`).
 | `exact_selection` | `false` |
 | `on_select_id` | `None` |
 | `on_activate_id` | `None` |
+| `on_ctrl_activate_id` | `None` |
+| `on_context_menu_id` | `None` |
 | `selected` | `Some(0)` |
 | `scroll_keys` | `ScrollKeymap::default()` |
 | `scroll_wheel` | `true` |

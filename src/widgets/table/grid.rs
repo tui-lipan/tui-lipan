@@ -2,7 +2,7 @@
 use super::{ColumnWidth, Table, TableEvent, TableNode, TableRow, TableRows};
 use crate::style::StyleSlot;
 use crate::widgets::item_ids::IdIndex;
-use crate::{Callback, ItemId, Rect, Style};
+use crate::{Callback, ItemId, MouseEvent, Rect, Style};
 use std::sync::Arc;
 
 /// A named column. The ID stays with the column when the application changes its order.
@@ -161,6 +161,7 @@ pub(crate) struct Grid {
     pub on_resize: Option<Callback<TableResizeEvent>>,
     pub on_select: Option<Callback<TableRowEvent>>,
     pub on_activate: Option<Callback<TableRowEvent>>,
+    pub on_context_menu: Option<Callback<(TableRowEvent, MouseEvent)>>,
     pub on_cell_select: Option<Callback<TableCellEvent>>,
     pub on_cell_activate: Option<Callback<TableCellEvent>>,
 }
@@ -260,6 +261,12 @@ impl Table {
     /// Report an activation with row identity.
     pub fn on_activate_id(mut self, cb: Callback<TableRowEvent>) -> Self {
         self.grid.on_activate = Some(cb);
+        self
+    }
+    /// Report the right-clicked row's ID, index and pointer event without changing selection.
+    /// Runs alongside any `on_context_menu` callback.
+    pub fn on_context_menu_id(mut self, cb: Callback<(TableRowEvent, MouseEvent)>) -> Self {
+        self.grid.on_context_menu = Some(cb);
         self
     }
     /// Request a new cursor cell on arrow navigation or click.

@@ -30,7 +30,8 @@ List-like and choice widgets share one vocabulary:
 Item context menus are available on List, Tree, FileTree, Table, LogView,
 MultiSelect, both tab bars, DocumentView, DiffView, Graph, Flowchart, and
 SequenceDiagram. Input, TextArea, Terminal, and ManagedTerminal expose mouse-only
-menu requests. See [context-menu events](../events.md#context-menu-requests) for
+menu requests. Use `on_context_menu_id` on List, Table or either tab bar to keep
+the menu attached to the same record across reordering. See [context-menu events](../events.md#context-menu-requests) for
 payloads and gesture behavior. Use MouseRegion for a whole-widget menu.
 
 

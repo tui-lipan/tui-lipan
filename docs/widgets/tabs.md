@@ -40,6 +40,7 @@ inherit scoped theme roles.
 | `on_select` | `Callback<TabsEvent>` | Selected tab changed |
 | `on_click` | `Callback<MouseEvent>` | Raw tab-bar click |
 | `on_context_menu` | `Callback<(Option<usize>, MouseEvent)>` | Right-button press without switching tabs; unused strip space, border and padding report `None` |
+| `on_context_menu_id` | `Callback<(Option<TabIdEvent>, MouseEvent)>` | Hit tab with a unique ID and current index, or `None` on unused space and chrome. Skips tabs without unique IDs |
 | `on_key` | `KeyHandler` | Key handler |
 
 ```rust
@@ -212,6 +213,7 @@ symbol still appears when nothing else about the bar reacts to the pointer.
 | `on_select` | `Callback<TabsEvent>` | Selected tab changed |
 | `on_close` | `Callback<DraggableTabCloseEvent>` | Closeable tab closed by pointer or keyboard |
 | `on_context_menu` | `Callback<(Option<usize>, MouseEvent)>` | Right-button press with hit tab index and content coordinates; empty space, border/padding and overflow report `None`. Does not change the active tab |
+| `on_context_menu_id` | `Callback<(Option<TabIdEvent>, MouseEvent)>` | Hit tab with a unique ID and current index, or `None` on unused space and chrome. Skips tabs without unique IDs |
 | `on_reorder` | `Callback<DraggableTabReorderEvent>` | Move requested by drag or keyboard |
 | `on_transfer` | `Callback<DraggableTabTransferEvent>` | Tab transferred to another bar |
 | `on_drag_start` | `Callback<DraggableTabDragStartEvent>` | Tab drag crossed its threshold and began. This bar keeps the lifecycle for the whole gesture |

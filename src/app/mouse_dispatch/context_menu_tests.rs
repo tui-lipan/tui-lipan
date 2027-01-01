@@ -63,14 +63,20 @@ fn right_click(backend: &mut TestBackend<View>, x: u16, y: u16) {
 fn context_menu_list_gap_is_excluded_from_primary_and_secondary_clicks() {
     let (menus, on_menu) = capture();
     let (selected, on_select) = capture();
+    let (menu_ids, on_menu_id) = capture();
+    let (ctrl_ids, on_ctrl_id) = capture();
+    let (ctrl, on_ctrl) = capture();
     let mut backend = mount(
         List::new()
-            .items((0..10).map(|i| ListItem::new(format!("item {i}"))))
+            .items((0..10usize).map(|i| ListItem::new(format!("item {i}")).id(99 - i)))
             .width(Length::Px(12))
             .height(Length::Px(3))
             .scrollbar(true)
             .scrollbar_config(ScrollbarConfig::new().gap(2))
             .on_select(on_select)
+            .on_ctrl_activate_id(on_ctrl_id)
+            .on_ctrl_activate(on_ctrl)
+            .on_context_menu_id(on_menu_id)
             .on_context_menu(on_menu),
     );
     for x in [9, 10, 11] {
@@ -85,6 +91,13 @@ fn context_menu_list_gap_is_excluded_from_primary_and_secondary_clicks() {
     assert_eq!(menus.borrow()[0].0.index, 1);
     gesture(&mut backend, 8, 1, MouseButton::Left);
     assert_eq!(selected.borrow()[0].index, 1);
+    let menu_ids = menu_ids.borrow();
+    assert_eq!(menu_ids.len(), 1);
+    assert_eq!(menu_ids[0].0.id, Some(98usize.into()));
+    assert_eq!(menu_ids[0].0.index, 1);
+    assert_eq!(menu_ids[0].1, menus.borrow()[0].1);
+    assert_eq!(ctrl.borrow()[0].index, 1);
+    assert_eq!(&*ctrl_ids.borrow(), &[menu_ids[0].0.clone()]);
 }
 
 #[test]
@@ -137,12 +150,14 @@ fn context_menu_only_list_does_not_request_a_hand_pointer() {
 fn context_menu_table_resolves_scrolled_multiline_rows_and_excludes_chrome() {
     let (menus, callback) = capture();
     let (selections, on_select) = capture();
+    let (identified, on_menu_id) = capture();
     let mut backend = mount(
         Table::new()
+            .on_context_menu_id(on_menu_id)
             .header(TableRow::new(["header"]))
             .rows([
                 TableRow::new(["first\ncontinuation"]),
-                TableRow::new(["second"]),
+                TableRow::new(["second"]).id("second-id"),
                 TableRow::new(["third"]),
             ])
             .row_gap(1)
@@ -176,6 +191,11 @@ fn context_menu_table_resolves_scrolled_multiline_rows_and_excludes_chrome() {
     }
     assert_eq!(menus.borrow().len(), 1);
     assert!(selections.borrow().is_empty());
+    let identified = identified.borrow();
+    assert_eq!(identified.len(), 1);
+    assert_eq!(identified[0].0.id, Some("second-id".into()));
+    assert_eq!(identified[0].0.index, 1);
+    assert_eq!(identified[0].1, menus.borrow()[0].1);
     let NodeKind::Table(table) = &backend.runner.core.tree.node(id).kind else {
         unreachable!()
     };
@@ -220,9 +240,11 @@ fn context_menu_table_excludes_scrollbar_gap_and_section_rows() {
 fn context_menu_tabs_reports_hit_tab_without_switching() {
     let (menus, callback) = capture();
     let (changes, on_change) = capture();
+    let (identified, on_menu_id) = capture();
     let mut backend = mount(
         Tabs::new()
-            .tabs([Tab::new("one"), Tab::new("two")])
+            .tabs([Tab::new("one"), Tab::new("two").id("doc")])
+            .on_context_menu_id(on_menu_id)
             .width(Length::Px(30))
             .selected(0)
             .on_select(on_change)
@@ -254,13 +276,21 @@ fn context_menu_tabs_reports_hit_tab_without_switching() {
         .unwrap();
     right_click(&mut backend, x, y);
     right_click(&mut backend, 29, y);
+    // A tab without an ID still has a positional menu. It is not empty strip space.
+    right_click(&mut backend, 1, y);
+    let identified = identified.borrow();
+    assert_eq!(identified.len(), 2);
+    let tab = identified[0].0.as_ref().unwrap();
+    assert_eq!((tab.id.clone(), tab.index), ("doc".into(), 1));
+    assert_eq!(identified[0].1, menus.borrow()[0].1);
+    assert!(identified[1].0.is_none());
     assert_eq!(
         menus
             .borrow()
             .iter()
             .map(|event| event.0)
             .collect::<Vec<_>>(),
-        [Some(1), None]
+        [Some(1), None, Some(0)]
     );
     assert!(changes.borrow().is_empty());
 }

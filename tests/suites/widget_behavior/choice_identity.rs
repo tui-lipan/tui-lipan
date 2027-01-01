@@ -573,6 +573,8 @@ fn combo_home_end_and_arrows_skip_disabled_external_results_from_empty_cursor() 
 enum RenderedListMsg {
     Select(ChoiceEvent),
     Activate(ChoiceEvent),
+    Ctrl(ChoiceEvent),
+    Menu((ChoiceEvent, MouseEvent)),
 }
 
 struct RenderedListState {
@@ -580,6 +582,8 @@ struct RenderedListState {
     selected: Option<ItemId>,
     selects: Vec<ChoiceEvent>,
     activations: Vec<ChoiceEvent>,
+    ctrl: Vec<ChoiceEvent>,
+    menus: Vec<(ChoiceEvent, MouseEvent)>,
 }
 
 struct RenderedListApp;
@@ -599,6 +603,8 @@ impl Component for RenderedListApp {
             selected: Some("b".into()),
             selects: Vec::new(),
             activations: Vec::new(),
+            ctrl: Vec::new(),
+            menus: Vec::new(),
         }
     }
 
@@ -609,6 +615,8 @@ impl Component for RenderedListApp {
                 ctx.state.selects.push(event);
             }
             RenderedListMsg::Activate(event) => ctx.state.activations.push(event),
+            RenderedListMsg::Ctrl(event) => ctx.state.ctrl.push(event),
+            RenderedListMsg::Menu(event) => ctx.state.menus.push(event),
         }
         Update::full()
     }
@@ -640,6 +648,8 @@ impl Component for RenderedListApp {
             .selected_id(ctx.state.selected.clone())
             .on_select_id(ctx.link().callback(RenderedListMsg::Select))
             .on_activate_id(ctx.link().callback(RenderedListMsg::Activate))
+            .on_ctrl_activate_id(ctx.link().callback(RenderedListMsg::Ctrl))
+            .on_context_menu_id(ctx.link().callback(RenderedListMsg::Menu))
             .render_rows(|row| {
                 let prefix = if row.selected {
                     "> "
@@ -683,6 +693,13 @@ fn render_rows_tracks_selection_focus_and_callbacks_across_data_updates() {
     assert!(text.contains("> Beta"), "{text}");
     assert!(!text.contains("> Zero"), "{text}");
 
+    app.send_key(KeyEvent::new(KeyCode::Enter, KeyMods::CTRL))
+        .unwrap();
+    app.pump().unwrap();
+    assert!(app.state().activations.is_empty());
+    let ctrl = &app.state().ctrl[0];
+    assert_eq!((ctrl.id.clone(), ctrl.index), (Some("b".into()), 2));
+
     // Keyboard routing moves from "b" (index 2) to "a" (index 3) and activates "a".
     press(&mut app, KeyCode::Down);
     let last_select = app.state().selects.last().expect("select event");
@@ -706,6 +723,25 @@ fn render_rows_tracks_selection_focus_and_callbacks_across_data_updates() {
         (Some("z".into()), 0)
     );
 
+    let menu = |app: &mut TestBackend<RenderedListApp>, y| {
+        for kind in [
+            MouseKind::Down(MouseButton::Right),
+            MouseKind::Up(MouseButton::Right),
+        ] {
+            app.send_mouse(MouseEvent {
+                kind,
+                x: 2,
+                y,
+                mods: KeyMods::NONE,
+            })
+            .unwrap();
+            app.pump().unwrap();
+            app.render();
+        }
+    };
+    menu(&mut app, 3);
+    assert_eq!(app.state().selected, Some("z".into()));
+
     // Removing the selected item while introducing duplicate and unidentified rows
     // clears selection instead of falling back, and disables ambiguous/unidentified rows.
     let activations_before = app.state().activations.len();
@@ -717,6 +753,18 @@ fn render_rows_tracks_selection_focus_and_callbacks_across_data_updates() {
     assert!(text.contains("x Dup A"), "{text}");
     assert!(text.contains("x Dup B"), "{text}");
     assert!(text.contains("x No ID"), "{text}");
+
+    menu(&mut app, 0);
+    menu(&mut app, 3);
+    let menus = &app.state().menus;
+    assert_eq!(menus.len(), 2);
+    assert_eq!(menus[0].0.id, Some("a".into()));
+    assert_eq!(menus[1].0.id, Some("b".into()));
+    assert!(
+        menus
+            .iter()
+            .all(|(event, mouse)| event.index == 3 && mouse.y == 3)
+    );
 
     // Enter with missing selected ID and clicks on disabled/ambiguous rows do nothing.
     press(&mut app, KeyCode::Enter);
