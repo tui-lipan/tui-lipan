@@ -6,6 +6,10 @@ fn main() {}
 fn main() {
     if std::env::args().any(|arg| arg == "--worker") {
         unix::worker();
+    } else if let Some(count) =
+        std::env::args().find_map(|arg| arg.strip_prefix("--sessions=").map(|s| s.parse().unwrap()))
+    {
+        unix::sessions(count);
     } else if std::env::args().any(|arg| arg == "--bench") {
         unix::measure();
     }
@@ -65,18 +69,98 @@ mod unix {
         )
     }
 
-    pub(super) fn measure() {
-        let (tx, rx) = channel();
-        let pty = TerminalPty::spawn(
+    fn spawn(on_event: impl Fn(TerminalPtyEvent) + Send + Sync + 'static) -> TerminalPty {
+        TerminalPty::spawn(
             TerminalPtyConfig::new("/bin/sh")
                 .arg("-c")
                 .arg("stty raw -echo opost onlcr && exec \"$0\" --worker")
                 .arg(std::env::current_exe().unwrap().to_str().unwrap()),
-            move |event| {
-                let _ = tx.send((Instant::now(), event));
-            },
+            on_event,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    pub(super) fn sessions(count: usize) {
+        assert!(count > 0, "pass a positive session count");
+        let (tx, rx) = channel();
+        let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let start = Instant::now();
+        let mut ptys = Vec::new();
+        for id in 0..count {
+            let tx = tx.clone();
+            ptys.push(spawn(move |event| {
+                let _ = tx.send((id, Instant::now(), event));
+            }));
+            assert!(
+                matches!(next(), (i, _, TerminalPtyEvent::Output(data)) if i == id && &*data == b"!")
+            );
+        }
+        let startup = start.elapsed().as_micros();
+        #[cfg(target_os = "linux")]
+        {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let field = |key| {
+                status
+                    .lines()
+                    .find_map(|line| line.strip_prefix(key))
+                    .unwrap()
+                    .trim()
+            };
+            println!(
+                "sessions={count} threads={} fds={} rss={} virtual={}",
+                field("Threads:"),
+                std::fs::read_dir("/proc/self/fd").unwrap().count() - 1,
+                field("VmRSS:"),
+                field("VmSize:")
+            );
+        }
+        let (cpu, switches) = usage();
+        std::thread::sleep(Duration::from_millis(250));
+        let (idle, after_switches) = usage();
+        let mut samples = Vec::new();
+        for i in 0..2048 {
+            let id = i % count;
+            let sent = Instant::now();
+            ptys[id].write(b"x").unwrap();
+            let mut pending = ECHO;
+            while !pending.is_empty() {
+                let (from, time, TerminalPtyEvent::Output(bytes)) = next() else {
+                    panic!("expected echo")
+                };
+                assert_eq!(id, from);
+                pending = pending.strip_prefix(&*bytes).expect("corrupt echo");
+                if pending.is_empty() {
+                    samples.push(time.duration_since(sent).as_nanos());
+                }
+            }
+        }
+        let stop = Instant::now();
+        for pty in &ptys {
+            pty.write(b"q").unwrap();
+        }
+        let mut exited = vec![false; count];
+        for _ in 0..count {
+            let (id, _, TerminalPtyEvent::Exited(0)) = next() else {
+                panic!("expected exit")
+            };
+            assert!(!std::mem::replace(&mut exited[id], true));
+        }
+        let exit = stop.elapsed().as_micros();
+        samples.sort_unstable();
+        println!(
+            "sessions={count} startup_us={startup} exit_us={exit} idle_cpu_us={} idle_voluntary={} p50_ns={} p99_ns={}",
+            idle - cpu,
+            after_switches - switches,
+            samples[samples.len() / 2 - 1],
+            samples[samples.len() * 99 / 100]
+        );
+    }
+
+    pub(super) fn measure() {
+        let (tx, rx) = channel();
+        let pty = spawn(move |event| {
+            let _ = tx.send((Instant::now(), event));
+        });
         let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(matches!(next().1, TerminalPtyEvent::Output(data) if &*data == b"!"));
         for (case, input, expected, rounds, write_size) in [

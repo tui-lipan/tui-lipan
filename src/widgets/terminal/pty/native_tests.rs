@@ -145,3 +145,96 @@ fn line_input_follows_the_program_on_the_terminal() {
 
 #[cfg(feature = "terminal-images")]
 mod reconnect;
+
+#[cfg(unix)]
+fn blocked_input() -> (
+    TerminalPty,
+    mpsc::Receiver<TerminalPtyEvent>,
+    mpsc::Sender<()>,
+) {
+    // Keep the child writing until we let the reader advance. It cannot
+    // drain the paste until its own output is drained, on any scheduler.
+    let (release, pause) = mpsc::channel::<()>();
+    let pause = std::sync::Mutex::new(pause);
+    let (tx, rx) = mpsc::channel();
+    let pty = TerminalPty::spawn(
+        TerminalPtyConfig::new("/bin/sh").arg("-c").arg(
+            "stty raw -echo; printf R; dd if=/dev/zero bs=65536 count=16 2>/dev/null; exec cat",
+        ),
+        move |event| {
+            let _ = tx.send(event);
+            let _ = pause.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        },
+    )
+    .unwrap();
+    assert!(
+        matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), TerminalPtyEvent::Output(b) if b[0] == b'R')
+    );
+    (pty, rx, release)
+}
+
+#[cfg(unix)]
+#[test]
+fn queued_paste_survives_backpressure_in_order() {
+    let (pty, output, release) = blocked_input();
+    let (tx, rx) = mpsc::channel();
+    let mut paste = vec![b'x'; 256 * 1024];
+    assert!(
+        !pty.queue_write_with(&paste, move |result| tx.send(result).unwrap())
+            .unwrap()
+    );
+    assert!(rx.try_recv().is_err());
+    assert!(matches!(pty.handoff(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+    assert_eq!(
+        pty.queue_write(&vec![0; 16 * 1024 * 1024])
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    // A user callback cannot poison subsequent writes.
+    assert!(
+        !pty.queue_write_with(b"e", |_| panic!("application callback"))
+            .unwrap()
+    );
+    pty.queue_write(b"nd").unwrap();
+    drop(release);
+    pty.write(b"!").unwrap();
+    rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    paste.extend_from_slice(b"end!");
+    let mut echoed = vec![];
+    while echoed.len() < paste.len() {
+        let TerminalPtyEvent::Output(bytes) = output.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("missing echo")
+        };
+        let start = if echoed.is_empty() {
+            bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len())
+        } else {
+            0
+        };
+        echoed.extend_from_slice(&bytes[start..]);
+    }
+    assert!(echoed == paste);
+}
+
+#[cfg(unix)]
+#[test]
+fn killing_a_stalled_writer_completes_every_request() {
+    let (pty, _output, _release) = blocked_input();
+    let (tx, rx) = mpsc::channel();
+    for i in 0..2 {
+        let tx = tx.clone();
+        assert!(
+            !pty.queue_write_with(&vec![b'x'; 256 * 1024], move |result| tx
+                .send((i, result))
+                .unwrap())
+                .unwrap()
+        );
+    }
+    pty.kill().unwrap();
+    for i in 0..2 {
+        let (seen, result) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(seen, i);
+        assert!(result.is_err());
+    }
+}

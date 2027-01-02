@@ -153,7 +153,9 @@ windows-sys = { version = "0.101", features = ["Win32_System_Console"], optional
 syntect = { version = "5.3", optional = true, default-features = false, features = ["default-syntaxes", "default-themes", "plist-load", "regex-onig"] }
 two-face = { version = "0.5.3", optional = true, default-features = false, features = ["syntect-onig"] }
 libc = "0.2"
-lipan-pty = { version = "0.2.2", optional = true }
+# Temporary until the cancellable I/O API in tui-lipan/lipan-pty#3 is published.
+# Replace with the released crate before shipping tui-lipan.
+lipan-pty = { git = "https://github.com/tui-lipan/lipan-pty", rev = "43ee54f830c76f99f571f6be03cb1e831d3cceb7", optional = true }
 
 [target.'cfg(all(not(unix), not(target_arch = "wasm32")))'.dependencies]
 crossterm = { version = "0.29", default-features = false, features = ["windows", "events", "bracketed-paste"] }

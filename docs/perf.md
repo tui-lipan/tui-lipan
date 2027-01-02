@@ -1139,6 +1139,17 @@ Compare throughput, output events, parent process CPU and voluntary context
 switches alongside latency. A context switch may reflect other waits in the
 process. Repeat runs on the same cores before drawing conclusions.
 
+To measure a host with many idle PTYs and one active input at a time,
+run `cargo bench --bench terminal_pty --features terminal -- --sessions=64`.
+Try 16, 64 and 256 sessions in separate processes. Check descriptor and
+process limits first. Startup includes spawning the shell, setting raw mode
+and waiting for each child's ready byte. The host samples its CPU time and
+voluntary context switches over 250 ms of idle time, then times 2,048
+single-key echoes in rotation. Exit time runs from the first quit command
+until every child has reported status zero. On Linux the first line also
+reports host threads, open descriptors, resident memory and virtual address
+space before the idle interval. These counts exclude the children.
+
 ### Standalone terminal throughput
 
 Run the [four-engine benchmark](https://github.com/tui-lipan/lipan-vt/tree/main/benches/standalone-vt)

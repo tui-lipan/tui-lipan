@@ -4373,12 +4373,14 @@
     {"name": "pid", "signature": "pub fn pid(&self) -> Option<u32>", "description": "OS process id of the spawned child process, if the platform reports one."},
     {"name": "foreground_process_group_id", "signature": "pub fn foreground_process_group_id(&self) -> Option<i32>", "description": "Foreground process-group id currently attached to this PTY (`tcgetpgrp(3)`).", "cfg": "all(feature = \"terminal\", unix)"},
     {"name": "line_input", "signature": "pub fn line_input(&self) -> Option<bool>", "description": "Whether the foreground program reads whole lines, the mode a shell gives every command it starts (`ICANON` in `tcgetattr(3)`).", "cfg": "all(feature = \"terminal\", unix)"},
-    {"name": "write", "signature": "pub fn write(&self, bytes: &[u8]) -> std::io::Result<()>", "description": "Send raw bytes to child stdin."},
     {"name": "read_gate", "signature": "pub fn read_gate(&self) -> TerminalReadGate", "description": "Per-instance reader credits. Other PTYs and the UI event pump remain independent."},
     {"name": "send_key", "signature": "pub fn send_key(&self, key: KeyEvent, modes: TerminalKeyModes) -> std::io::Result<bool>", "description": "Encode key and send it to child stdin."},
     {"name": "resize", "signature": "pub fn resize(&self, cols: u16, rows: u16) -> std::io::Result<()>", "description": "Resize PTY dimensions, keeping the cell size the child was last told."},
     {"name": "resize_with_cell_size", "signature": "pub fn resize_with_cell_size(&self, cols: u16, rows: u16, cell: TerminalCellSize) -> std::io::Result<()>", "description": "Resize PTY dimensions and report the host's cell size in pixels."},
-    {"name": "kill", "signature": "pub fn kill(&self) -> std::io::Result<()>", "description": "Request a hangup on Unix or terminate the session job on Windows."}
+    {"name": "kill", "signature": "pub fn kill(&self) -> std::io::Result<()>", "description": "Request a hangup on Unix or terminate the session job on Windows."},
+    {"name": "write", "signature": "pub fn write(&self, bytes: &[u8]) -> io::Result<()>", "description": "Write all bytes to the child, waiting for previously queued writes and the child to make room. Use [Self::queue_write] on a shared event loop."},
+    {"name": "queue_write", "signature": "pub fn queue_write(&self, bytes: &[u8]) -> io::Result<()>", "description": "Accept input in order without waiting for the child to read. A full queue returns [ErrorKind::WouldBlock] without writing any of the input. This does not report later failures. For delivery use [Self::queue_write_with]."},
+    {"name": "queue_write_with", "signature": "pub fn queue_write_with(&self, bytes: &[u8], complete: impl FnOnce(io::Result<()>) + Send + 'static) -> io::Result<bool>", "description": "Accept input and report when the PTY has received every byte."}
    ],
    "guide": "widgets/terminal.md#terminalpty",
    "examples": [],

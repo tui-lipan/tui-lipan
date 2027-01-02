@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::sync::{
     Arc, Condvar, Mutex,
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
@@ -8,12 +8,21 @@ use std::sync::{
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use lipan_pty::{Child as PtyChild, ChildKiller, Command as CommandBuilder, Master, PtySize};
+#[cfg(windows)]
+use lipan_pty::{CancellableMaster as Master, open_cancellable as open};
+use lipan_pty::{Child as PtyChild, ChildKiller, Command as CommandBuilder, PtySize};
+#[cfg(unix)]
+use lipan_pty::{Master, open};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use writer::Writer;
+
+mod writer;
 
 #[cfg(all(test, any(unix, windows)))]
 mod native_tests;
+#[cfg(target_os = "linux")]
+mod reaper;
 #[cfg(all(windows, test))]
 mod windows_tests;
 
@@ -338,7 +347,7 @@ pub struct TerminalPty {
 impl Clone for TerminalPty {
     fn clone(&self) -> Self {
         // Track *logical* handles separately from `Arc::strong_count`: the reader thread and the
-        // exit-wait thread each hold their own internal clone of `inner` for as long as they run,
+        // exit waiter each hold their own internal clone of `inner` for as long as they run,
         // so `Arc::strong_count` alone can never reach 1 while the PTY is still connected and
         // would make `Drop` unable to ever kill a live child. `handle_count` counts only
         // `TerminalPty` values a caller can see (this one, `TerminalPtyHandoff`'s keepalive,
@@ -350,7 +359,7 @@ impl Clone for TerminalPty {
     }
 }
 
-/// How long the exit-wait thread lets the reader thread finish draining before it delivers
+/// How long the exit waiter lets the reader thread finish draining before it delivers
 /// [`TerminalPtyEvent::Exited`] itself.
 ///
 /// Only a backstop: on every platform the reader delivers the exit itself as soon as the stream is
@@ -380,6 +389,8 @@ struct ExitSync {
 struct ExitState {
     /// Set once `child.wait()` has returned.
     code: Option<i32>,
+    /// The reader reached EOF and is waiting to claim the status.
+    drained: bool,
     /// Set once `Exited` has been handed to the callback, so only one thread ever emits it.
     emitted: bool,
     /// The reader is handing over output, for which the callback may wait for its consumer.
@@ -392,12 +403,12 @@ struct ExitState {
 }
 
 impl ExitSync {
-    /// Publish the child's status and wake whoever is waiting on it.
-    fn publish(&self, code: i32) {
-        if let Ok(mut state) = self.state.lock() {
-            state.code = Some(code);
-        }
+    /// Publish the child's status. A reader already waiting at EOF will deliver it.
+    fn publish(&self, code: i32) -> bool {
+        let mut state = self.state.lock().unwrap();
+        state.code = Some(code);
         self.signal.notify_all();
+        state.drained
     }
 
     /// Release both waits: the PTY is being torn down, so no drain is coming.
@@ -419,12 +430,24 @@ impl ExitSync {
             return None;
         }
         state.emitted = true;
+        self.signal.notify_all();
         Some(code)
     }
 
     /// Reader side: the stream is drained, so wait (briefly) for the status and claim it.
     fn claim_when_known(&self, timeout: Duration) -> Option<i32> {
-        self.claim_when(timeout, |state| state.code.is_none())
+        let mut state = self.state.lock().ok()?;
+        state.drained = true;
+        let (mut state, _) = self
+            .signal
+            .wait_timeout_while(state, timeout, |state| {
+                !state.stopped && state.code.is_none()
+            })
+            .ok()?;
+        // Never leave the waiter expecting this reader to deliver a later exit.
+        state.drained = false;
+        drop(state);
+        self.claim()
     }
 
     /// Wait side: give the reader a chance to claim the exit once it has drained, then step in. A
@@ -460,27 +483,49 @@ impl ExitSync {
             }
         }
     }
+}
 
-    fn claim_when(
-        &self,
-        timeout: Duration,
-        mut keep_waiting: impl FnMut(&mut ExitState) -> bool,
-    ) -> Option<i32> {
-        let state = self.state.lock().ok()?;
-        let (state, _) = self
-            .signal
-            .wait_timeout_while(state, timeout, |state| {
-                !state.stopped && keep_waiting(state)
-            })
-            .ok()?;
-        drop(state);
-        self.claim()
+struct ChildWaiter {
+    child: PtyChild,
+    inner: Arc<TerminalPtyInner>,
+    on_event: Arc<dyn Fn(TerminalPtyEvent) + Send + Sync>,
+}
+
+impl ChildWaiter {
+    fn start_thread(self) {
+        std::thread::spawn(move || self.wait(false));
+    }
+
+    fn wait(mut self, shared: bool) {
+        let code = wait_for_exit_code(&mut self.child);
+        // Descendants can hold the slave open after the direct child exits.
+        let _ = self.inner.writer.stop();
+        self.inner.read_gate.finish();
+        // In the usual case the slave has closed, so the reader is already
+        // waiting for this status and will deliver it after all the output.
+        if self.inner.exit.publish(code) {
+            return;
+        }
+        self.inner.reader_wake.wake();
+        // Killing the PTY, a descendant holding the slave open, or output
+        // still in flight can require a separate drain wait and callback.
+        // Neither may block another child's reaping.
+        let drain = move || {
+            if let Some(code) = self.inner.exit.claim_after_drain(EXIT_DRAIN_GRACE) {
+                (self.on_event)(TerminalPtyEvent::Exited(code));
+            }
+        };
+        // If the OS cannot create another thread, keep delivering exits
+        // synchronously rather than leave every other PTY without a reaper.
+        if !shared || std::thread::Builder::new().spawn(drain.clone()).is_err() {
+            drain();
+        }
     }
 }
 
 struct TerminalPtyInner {
     backend: Mutex<Master>,
-    writer: Mutex<Option<Master>>,
+    writer: Writer,
     killer: ChildKiller,
     reader_thread: Mutex<Option<JoinHandle<()>>>,
     /// Orders `Exited` behind the child's final output; see [`ExitSync`].
@@ -552,8 +597,7 @@ impl TerminalPty {
         on_event: impl Fn(TerminalPtyEvent) + Send + Sync + 'static,
     ) -> Result<Self, TerminalPtyError> {
         let size = pty_size(config.cols, config.rows, config.cell);
-        let (master, slave) =
-            lipan_pty::open(size).map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
+        let (master, slave) = open(size).map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
         #[cfg(unix)]
         if !config.flow_control {
             slave
@@ -563,9 +607,8 @@ impl TerminalPty {
         let reader = master
             .try_clone()
             .map_err(|err| TerminalPtyError::Reader(err.to_string()))?;
-        let writer = master
-            .try_clone()
-            .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
+        let writer =
+            Writer::new(&master).map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
 
         let mut builder = CommandBuilder::new(config.command.as_ref());
         for arg in config.args {
@@ -580,13 +623,13 @@ impl TerminalPty {
         if let Some(cwd) = config.cwd {
             builder.current_dir(cwd.as_ref());
         }
-        let mut child = slave
+        let child = slave
             .spawn(builder)
             .map_err(|err| TerminalPtyError::Spawn(err.to_string()))?;
         let (pid, killer) = (Some(child.id()), child.killer());
         let inner = Arc::new(TerminalPtyInner {
             backend: Mutex::new(master),
-            writer: Mutex::new(Some(writer)),
+            writer,
             killer,
             reader_thread: Mutex::new(None),
             exit: ExitSync::default(),
@@ -683,7 +726,14 @@ impl TerminalPty {
                                 on_event(TerminalPtyEvent::Output(output));
                             });
                         }
-                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
+                            ) =>
+                        {
+                            continue;
+                        }
                         Err(err) => {
                             stream_ended = true;
                             on_event(TerminalPtyEvent::Error(err.to_string().into()));
@@ -706,32 +756,26 @@ impl TerminalPty {
             }
         }
 
-        {
-            let on_event = on_event.clone();
-            let thread_inner = inner.clone();
-            std::thread::spawn(move || {
-                let exit_code = wait_for_exit_code(&mut child);
-                // Publish rather than emit: `wait` returns the instant the child dies, which is
-                // usually before the reader has picked up the bytes it left behind. The reader
-                // emits the exit once it has drained them; this thread only steps in when the
-                // reader cannot get there (see `EXIT_DRAIN_GRACE`) or when the PTY was killed.
-                thread_inner.read_gate.finish();
-                thread_inner.exit.publish(exit_code);
-                // An idle reader claims the exit at once instead of leaving it to the grace below.
-                thread_inner.reader_wake.wake();
-                if let Some(code) = thread_inner.exit.claim_after_drain(EXIT_DRAIN_GRACE) {
-                    on_event(TerminalPtyEvent::Exited(code));
-                }
-            });
-        }
+        let waiter = ChildWaiter {
+            child,
+            inner: inner.clone(),
+            on_event,
+        };
+        #[cfg(target_os = "linux")]
+        reaper::watch(waiter);
+        #[cfg(not(target_os = "linux"))]
+        waiter.start_thread();
 
         Ok(Self { inner })
     }
 
     #[cfg(unix)]
     /// Prepare this PTY for transfer to another process.
+    ///
+    /// Returns [std::io::ErrorKind::WouldBlock] without stopping the PTY if
+    /// accepted input is still waiting to be written.
     pub fn handoff(&self) -> std::io::Result<TerminalPtyHandoff> {
-        self.inner.active.store(false, Ordering::Release);
+        self.inner.writer.handoff(&self.inner.active)?;
         self.inner.reader_wake.wake();
         self.inner.read_gate.finish();
         // The reader is about to stop without reaching end of stream, so nothing will ever report
@@ -747,19 +791,13 @@ impl TerminalPty {
         {
             let _ = handle.join();
         }
-        let mut writer = self
-            .inner
-            .writer
-            .lock()
-            .map_err(|_| std::io::Error::other("pty writer lock poisoned"))?;
-        writer.take();
-        drop(writer);
-
         let backend = self
             .inner
             .backend
             .lock()
             .map_err(|_| std::io::Error::other("pty master lock poisoned"))?;
+        // The writer shared its nonblocking file status with both clones.
+        backend.set_nonblocking(false)?;
         let fd = backend.as_raw_fd();
         Ok(TerminalPtyHandoff {
             master_fd: fd,
@@ -801,33 +839,7 @@ impl TerminalPty {
             return None;
         }
         let backend = self.inner.backend.lock().ok()?;
-        // SAFETY: zero is a valid initial value for the termios out-parameter.
-        let mut mode = unsafe { std::mem::zeroed::<libc::termios>() };
-        // SAFETY: the backend lock keeps the master descriptor open for the call, and `mode` is
-        // valid writable storage. The master reports the mode of the terminal it controls.
-        if unsafe { libc::tcgetattr(backend.as_raw_fd(), &mut mode) } != 0 {
-            return None;
-        }
-        Some(mode.c_lflag & libc::ICANON != 0)
-    }
-
-    /// Send raw bytes to child stdin.
-    pub fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
-        if !self.inner.active.load(Ordering::Acquire) {
-            return Err(std::io::Error::other("pty has been handed off"));
-        }
-        let mut writer = self
-            .inner
-            .writer
-            .lock()
-            .map_err(|_| std::io::Error::other("pty writer lock poisoned"))?;
-        let writer = writer
-            .as_mut()
-            .ok_or_else(|| std::io::Error::other("pty writer unavailable"))?;
-        #[cfg(unix)]
-        self.inner.pending_input.before_write(bytes);
-        writer.write_all(bytes)?;
-        writer.flush()
+        Some(backend.input_mode().ok()?.canonical)
     }
 
     /// Per-instance reader credits. Other PTYs and the UI event pump remain independent.
@@ -888,6 +900,7 @@ impl TerminalPty {
             return Ok(());
         }
         self.inner.active.store(false, Ordering::Release);
+        let cancelled = self.inner.writer.stop();
         self.inner.reader_wake.wake();
         self.inner.read_gate.finish();
         // An explicit kill stops the reader mid-stream, so the exit must not wait for a drain that
@@ -895,11 +908,11 @@ impl TerminalPty {
         self.inner.exit.stop();
         #[cfg(unix)]
         {
-            self.inner.killer.hangup()
+            self.inner.killer.hangup().and(cancelled)
         }
         #[cfg(windows)]
         {
-            self.inner.killer.kill_group()
+            self.inner.killer.kill_group().and(cancelled)
         }
     }
 }
@@ -1005,16 +1018,26 @@ fn unix_wait_readable(fd: RawFd, wake: &ReaderWake, active: &AtomicBool) -> PtyR
     PtyReadiness::Stop
 }
 
-/// A self-pipe the reader waits on beside the master, so it can sleep until output arrives and
+/// A wake descriptor the reader waits on beside the master, so it can sleep until output arrives and
 /// still notice at once that the PTY was stopped or its child's exit is ready to claim.
 struct ReaderWake {
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
+    event: Option<OwnedFd>,
+    #[cfg(all(unix, not(target_os = "linux")))]
     pipe: Option<(OwnedFd, OwnedFd)>,
 }
 
 impl ReaderWake {
     fn new() -> Self {
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: eventfd returns a new descriptor on success.
+            let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+            // SAFETY: a successful eventfd call transfers ownership to this process.
+            let event = (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) });
+            Self { event }
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
         {
             let mut fds = [0; 2];
             let created = unix_pipe(&mut fds) == 0;
@@ -1029,36 +1052,34 @@ impl ReaderWake {
 
     #[cfg(unix)]
     fn fd(&self) -> Option<RawFd> {
+        #[cfg(target_os = "linux")]
+        return self.event.as_ref().map(AsRawFd::as_raw_fd);
+        #[cfg(not(target_os = "linux"))]
         self.pipe.as_ref().map(|(read, _)| read.as_raw_fd())
     }
 
     /// Interrupt the reader's wait. A full pipe already holds a pending wake.
     fn wake(&self) {
+        #[cfg(target_os = "linux")]
+        let fd = self.fd();
+        #[cfg(all(unix, not(target_os = "linux")))]
+        let fd = self.pipe.as_ref().map(|(_, write)| write.as_raw_fd());
         #[cfg(unix)]
-        if let Some((_, write)) = &self.pipe {
-            let byte = 1u8;
-            // SAFETY: writes one byte from a live local to a descriptor this struct owns.
-            unsafe { libc::write(write.as_raw_fd(), (&raw const byte).cast(), 1) };
+        if let Some(fd) = fd {
+            let value = 1u64;
+            // SAFETY: write a single eventfd counter or a pipe wake from a live local.
+            unsafe { libc::write(fd, (&raw const value).cast(), 8) };
         }
     }
 
     #[cfg(unix)]
     fn drain(&self) {
-        if let Some((read, _)) = &self.pipe {
+        if let Some(fd) = self.fd() {
             let mut buffer = [0u8; 64];
             // SAFETY: reads into a live local buffer of the length passed, from an owned descriptor.
-            while unsafe { libc::read(read.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) }
-                > 0
-            {}
+            while unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) } > 0 {}
         }
     }
-}
-
-/// A non-blocking pipe that children do not inherit.
-#[cfg(target_os = "linux")]
-fn unix_pipe(fds: &mut [libc::c_int; 2]) -> libc::c_int {
-    // SAFETY: `fds` has room for the two descriptors `pipe2` writes.
-    unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) }
 }
 
 /// A non-blocking pipe that children do not inherit. Without `pipe2` the flags follow creation;
@@ -1478,7 +1499,41 @@ mod tests {
         assert_eq!(receiver.recv_timeout(EXIT_DRAIN_GRACE / 2), Ok(7));
     }
 
-    /// The same, when the shell's last output and its exit reach the reader together.
+    #[test]
+    fn one_blocked_exit_callback_does_not_hold_up_another_pty() {
+        let (entered, blocked) = mpsc::channel();
+        let (wait, release) = mpsc::sync_channel(0);
+        let slow = TerminalPty::spawn(
+            TerminalPtyConfig::new("/bin/sh").arg("-c").arg("read line"),
+            move |event| {
+                if let TerminalPtyEvent::Exited(_) = event {
+                    let _ = entered.send(());
+                    let _ = wait.send(());
+                }
+            },
+        )
+        .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let fast = TerminalPty::spawn(
+            TerminalPtyConfig::new("/bin/sh")
+                .arg("-c")
+                .arg("read line; exit 9"),
+            move |event| {
+                if let TerminalPtyEvent::Exited(code) = event {
+                    let _ = tx.send(code);
+                }
+            },
+        )
+        .unwrap();
+        // The slow PTY's reader stops. Its exit callback must run elsewhere.
+        slow.kill().unwrap();
+        blocked.recv_timeout(EXIT_DRAIN_GRACE).unwrap();
+        fast.write(b"\n").unwrap();
+        assert_eq!(rx.recv_timeout(EXIT_DRAIN_GRACE), Ok(9));
+        release.recv_timeout(EXIT_DRAIN_GRACE).unwrap();
+    }
+
+    /// The shell's last output and its exit reach the reader together.
     #[test]
     fn an_exit_right_after_output_is_reported_promptly_while_a_background_job_holds_the_pty() {
         let (sender, receiver) = std::sync::mpsc::channel();
