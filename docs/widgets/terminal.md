@@ -616,6 +616,27 @@ native foreground-process fallback when no shell integration/OSC 133 metadata is
 `Some(true)` for a command a shell has just started, such as a build or a server, and `Some(false)`
 once a program reads single keys: an editor, a pager, a REPL, `ssh`, or the shell at its own prompt.
 
+### Sending input without waiting for the program
+
+`pty.write(bytes)` waits for the PTY to accept every byte. A program that
+stops reading can keep that call blocked. On an event loop use
+`pty.queue_write(bytes)` to submit input in order and return as soon as it
+is accepted for delivery. `ManagedTerminal` uses this path for keyboard
+input, mouse input and replies to terminal queries.
+
+Use `pty.queue_write_with(bytes, complete)` when the result matters.
+`Ok(true)` means the PTY accepted all bytes immediately. `Ok(false)` means
+`complete` receives the result once, possibly before the method returns.
+Send that result to the event loop and return promptly from the callback.
+An immediate error has no callback. A successful write says nothing about
+whether the program has read or acted on the input.
+
+Queued submissions share a 16 MiB budget per PTY, including a minimum
+charge per request. A submission that would exceed it returns
+`WouldBlock` without sending any part of that request. Only retry after
+earlier writes complete. On Unix a handoff also returns `WouldBlock`
+while input is pending. Killing the PTY cancels outstanding writes.
+
 ### Shutdown
 
 `TerminalPty` clones share a child. Dropping the last handle requests

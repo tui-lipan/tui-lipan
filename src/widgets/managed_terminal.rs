@@ -450,7 +450,9 @@ impl From<ManagedTerminal> for Element {
 #[derive(Clone)]
 pub enum ManagedTerminalMsg {
     /// PTY is ready and connected
-    PtyReady(u64, TerminalPty),
+    PtyReady(u64, TerminalPty, Arc<CommandLink<ManagedTerminalMsg>>),
+    /// A deferred write failed after admission.
+    WriteFailed(u64, &'static str, Arc<std::io::Error>),
     /// PTY event received (output, exited, error)
     PtyEvent(u64, TerminalPtyEvent),
     /// The program wrote something, which waits to be taken
@@ -482,7 +484,7 @@ pub struct ManagedTerminalState {
     output: Taker,
     /// Room for what is taken next.
     taken: Vec<u8>,
-    pty: Option<TerminalPty>,
+    pty: Option<(TerminalPty, Arc<CommandLink<ManagedTerminalMsg>>)>,
     cols: u16,
     rows: u16,
     pending_resize: Option<(u16, u16)>,
@@ -565,9 +567,11 @@ impl Component for ManagedTerminal {
                 ctx.state.screen.borrow_mut().set_cell_size(cell_size(ctx));
                 Self::launch(ctx)
             }
-            PtyReady(id, pty) if id == current && matches!(ctx.state.status, Some(Starting)) => {
+            PtyReady(id, pty, link)
+                if id == current && matches!(ctx.state.status, Some(Starting)) =>
+            {
                 let resized = pty.resize(ctx.state.cols, ctx.state.rows);
-                ctx.state.pty = Some(pty);
+                ctx.state.pty = Some((pty, link));
                 ctx.state.ran = true;
                 let update = Self::notify(ctx, Ready);
                 match resized {
@@ -593,8 +597,8 @@ impl Component for ManagedTerminal {
                 Self::finish(ctx, status)
             }
             TerminalInput(id, input) if id == current => {
-                if let Some(pty) = &ctx.state.pty {
-                    if let Err(err) = pty.write(&input.bytes) {
+                if ctx.state.pty.is_some() {
+                    if let Err(err) = Self::write(ctx, &input.bytes, "stdin write") {
                         return Self::io_failed(ctx, "stdin write", &err);
                     }
                     // Snap to live view when user types
@@ -606,9 +610,7 @@ impl Component for ManagedTerminal {
                 Update::none()
             }
             TerminalMouse(id, bytes) if id == current => {
-                if let Some(pty) = &ctx.state.pty
-                    && let Err(err) = pty.write(&bytes)
-                {
+                if let Err(err) = Self::write(ctx, &bytes, "mouse write") {
                     return Self::io_failed(ctx, "mouse write", &err);
                 }
                 Update::none()
@@ -656,6 +658,11 @@ impl Component for ManagedTerminal {
                     return Update::none();
                 };
                 Self::apply_resize(ctx, cols, rows)
+            }
+            WriteFailed(id, what, err)
+                if id == current && matches!(ctx.state.status, Some(Ready)) =>
+            {
+                Self::io_failed(ctx, what, &err)
             }
             IoFailed(id) if id == current && matches!(ctx.state.status, Some(Ready)) => {
                 match ctx.state.io_error.take() {
@@ -808,6 +815,20 @@ impl ManagedTerminal {
         Self::notify(ctx, status)
     }
 
+    fn write(ctx: &Context<Self>, bytes: &[u8], what: &'static str) -> std::io::Result<()> {
+        let Some((pty, link)) = &ctx.state.pty else {
+            return Ok(());
+        };
+        let link = Arc::clone(link);
+        let id = ctx.state.launch;
+        pty.queue_write_with(bytes, move |result| {
+            if let Err(err) = result {
+                link.send(ManagedTerminalMsg::WriteFailed(id, what, Arc::new(err)));
+            }
+        })
+        .map(|_| ())
+    }
+
     /// Record a failed write or resize without ending the session yet. A program that has
     /// just exited fails writes before the reader reports its exit, so the exit gets a grace
     /// period to arrive first. Only a program still running after it has a broken PTY.
@@ -846,11 +867,8 @@ impl ManagedTerminal {
         }
         drop(screen);
         let update = Self::mutation_update(&mutation);
-        let Some(pty) = &ctx.state.pty else {
-            return update;
-        };
         for response in responses {
-            if let Err(err) = pty.write(&response) {
+            if let Err(err) = Self::write(ctx, &response, "pty response write") {
                 return update.merge(Self::io_failed(ctx, "pty response write", &err));
             }
         }
@@ -881,7 +899,7 @@ impl ManagedTerminal {
 
         // Resize PTY first so the child process learns the new dimensions.
         let resized = match &ctx.state.pty {
-            Some(pty) => pty.resize(cols, rows),
+            Some((pty, _)) => pty.resize(cols, rows),
             None => Ok(()),
         };
         ctx.state.screen.borrow_mut().resize(rows, cols);
@@ -945,7 +963,7 @@ impl ManagedTerminal {
         });
         if !consumer.is_closed() {
             link.send(match result {
-                Ok(pty) => ManagedTerminalMsg::PtyReady(id, pty),
+                Ok(pty) => ManagedTerminalMsg::PtyReady(id, pty, Arc::new(link.clone())),
                 Err(err) => ManagedTerminalMsg::PtyEvent(
                     id,
                     TerminalPtyEvent::Error(err.to_string().into()),
@@ -1146,7 +1164,7 @@ mod tests {
             state.screen.borrow_mut().snapshot().contains("old")
         });
         let old_id = backend.state().launch;
-        let old_pty = backend.state().pty.clone().unwrap();
+        let (old_pty, old_link) = backend.state().pty.clone().unwrap();
         backend.dispatch(Start).unwrap();
         assert_eq!(*statuses.borrow(), [Starting, Ready]);
 
@@ -1166,7 +1184,7 @@ mod tests {
             .arg(r#"stty size; read line; printf 'got %s' "$line""#);
         backend.enqueue(Restart);
         backend.enqueue(Restart);
-        backend.enqueue(PtyReady(old_id, old_pty));
+        backend.enqueue(PtyReady(old_id, old_pty, old_link));
         backend.enqueue(PtyEvent(old_id, TerminalPtyEvent::Error("late".into())));
         backend.enqueue(PtyEvent(old_id, TerminalPtyEvent::Exited(3)));
         wait_until(&mut backend, |state| {
@@ -1231,7 +1249,7 @@ mod tests {
                 state.screen.borrow_mut().snapshot().contains("kept")
             });
             let id = backend.state().launch;
-            let handoff = backend.state().pty.as_ref().unwrap().handoff().unwrap();
+            let handoff = backend.state().pty.as_ref().unwrap().0.handoff().unwrap();
             backend.dispatch(TerminalInput(id, input())).unwrap();
             (id, handoff)
         };

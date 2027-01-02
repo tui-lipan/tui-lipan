@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::sync::{
     Arc, Condvar, Mutex,
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
@@ -8,9 +8,16 @@ use std::sync::{
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use lipan_pty::{Child as PtyChild, ChildKiller, Command as CommandBuilder, Master, PtySize};
+#[cfg(windows)]
+use lipan_pty::{CancellableMaster as Master, open_cancellable as open};
+use lipan_pty::{Child as PtyChild, ChildKiller, Command as CommandBuilder, PtySize};
+#[cfg(unix)]
+use lipan_pty::{Master, open};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use writer::Writer;
+
+mod writer;
 
 #[cfg(all(test, any(unix, windows)))]
 mod native_tests;
@@ -491,6 +498,8 @@ impl ChildWaiter {
 
     fn wait(mut self, shared: bool) {
         let code = wait_for_exit_code(&mut self.child);
+        // Descendants can hold the slave open after the direct child exits.
+        let _ = self.inner.writer.stop();
         self.inner.read_gate.finish();
         // In the usual case the slave has closed, so the reader is already
         // waiting for this status and will deliver it after all the output.
@@ -516,7 +525,7 @@ impl ChildWaiter {
 
 struct TerminalPtyInner {
     backend: Mutex<Master>,
-    writer: Mutex<Option<Master>>,
+    writer: Writer,
     killer: ChildKiller,
     reader_thread: Mutex<Option<JoinHandle<()>>>,
     /// Orders `Exited` behind the child's final output; see [`ExitSync`].
@@ -588,8 +597,7 @@ impl TerminalPty {
         on_event: impl Fn(TerminalPtyEvent) + Send + Sync + 'static,
     ) -> Result<Self, TerminalPtyError> {
         let size = pty_size(config.cols, config.rows, config.cell);
-        let (master, slave) =
-            lipan_pty::open(size).map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
+        let (master, slave) = open(size).map_err(|err| TerminalPtyError::Setup(err.to_string()))?;
         #[cfg(unix)]
         if !config.flow_control {
             slave
@@ -599,9 +607,8 @@ impl TerminalPty {
         let reader = master
             .try_clone()
             .map_err(|err| TerminalPtyError::Reader(err.to_string()))?;
-        let writer = master
-            .try_clone()
-            .map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
+        let writer =
+            Writer::new(&master).map_err(|err| TerminalPtyError::Writer(err.to_string()))?;
 
         let mut builder = CommandBuilder::new(config.command.as_ref());
         for arg in config.args {
@@ -622,7 +629,7 @@ impl TerminalPty {
         let (pid, killer) = (Some(child.id()), child.killer());
         let inner = Arc::new(TerminalPtyInner {
             backend: Mutex::new(master),
-            writer: Mutex::new(Some(writer)),
+            writer,
             killer,
             reader_thread: Mutex::new(None),
             exit: ExitSync::default(),
@@ -719,7 +726,14 @@ impl TerminalPty {
                                 on_event(TerminalPtyEvent::Output(output));
                             });
                         }
-                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
+                            ) =>
+                        {
+                            continue;
+                        }
                         Err(err) => {
                             stream_ended = true;
                             on_event(TerminalPtyEvent::Error(err.to_string().into()));
@@ -757,8 +771,11 @@ impl TerminalPty {
 
     #[cfg(unix)]
     /// Prepare this PTY for transfer to another process.
+    ///
+    /// Returns [std::io::ErrorKind::WouldBlock] without stopping the PTY if
+    /// accepted input is still waiting to be written.
     pub fn handoff(&self) -> std::io::Result<TerminalPtyHandoff> {
-        self.inner.active.store(false, Ordering::Release);
+        self.inner.writer.handoff(&self.inner.active)?;
         self.inner.reader_wake.wake();
         self.inner.read_gate.finish();
         // The reader is about to stop without reaching end of stream, so nothing will ever report
@@ -774,19 +791,13 @@ impl TerminalPty {
         {
             let _ = handle.join();
         }
-        let mut writer = self
-            .inner
-            .writer
-            .lock()
-            .map_err(|_| std::io::Error::other("pty writer lock poisoned"))?;
-        writer.take();
-        drop(writer);
-
         let backend = self
             .inner
             .backend
             .lock()
             .map_err(|_| std::io::Error::other("pty master lock poisoned"))?;
+        // The writer shared its nonblocking file status with both clones.
+        backend.set_nonblocking(false)?;
         let fd = backend.as_raw_fd();
         Ok(TerminalPtyHandoff {
             master_fd: fd,
@@ -829,25 +840,6 @@ impl TerminalPty {
         }
         let backend = self.inner.backend.lock().ok()?;
         Some(backend.input_mode().ok()?.canonical)
-    }
-
-    /// Send raw bytes to child stdin.
-    pub fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
-        if !self.inner.active.load(Ordering::Acquire) {
-            return Err(std::io::Error::other("pty has been handed off"));
-        }
-        let mut writer = self
-            .inner
-            .writer
-            .lock()
-            .map_err(|_| std::io::Error::other("pty writer lock poisoned"))?;
-        let writer = writer
-            .as_mut()
-            .ok_or_else(|| std::io::Error::other("pty writer unavailable"))?;
-        #[cfg(unix)]
-        self.inner.pending_input.before_write(bytes);
-        writer.write_all(bytes)?;
-        writer.flush()
     }
 
     /// Per-instance reader credits. Other PTYs and the UI event pump remain independent.
@@ -908,6 +900,7 @@ impl TerminalPty {
             return Ok(());
         }
         self.inner.active.store(false, Ordering::Release);
+        let cancelled = self.inner.writer.stop();
         self.inner.reader_wake.wake();
         self.inner.read_gate.finish();
         // An explicit kill stops the reader mid-stream, so the exit must not wait for a drain that
@@ -915,11 +908,11 @@ impl TerminalPty {
         self.inner.exit.stop();
         #[cfg(unix)]
         {
-            self.inner.killer.hangup()
+            self.inner.killer.hangup().and(cancelled)
         }
         #[cfg(windows)]
         {
-            self.inner.killer.kill_group()
+            self.inner.killer.kill_group().and(cancelled)
         }
     }
 }
