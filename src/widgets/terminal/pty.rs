@@ -828,14 +828,7 @@ impl TerminalPty {
             return None;
         }
         let backend = self.inner.backend.lock().ok()?;
-        // SAFETY: zero is a valid initial value for the termios out-parameter.
-        let mut mode = unsafe { std::mem::zeroed::<libc::termios>() };
-        // SAFETY: the backend lock keeps the master descriptor open for the call, and `mode` is
-        // valid writable storage. The master reports the mode of the terminal it controls.
-        if unsafe { libc::tcgetattr(backend.as_raw_fd(), &mut mode) } != 0 {
-            return None;
-        }
-        Some(mode.c_lflag & libc::ICANON != 0)
+        Some(backend.input_mode().ok()?.canonical)
     }
 
     /// Send raw bytes to child stdin.
