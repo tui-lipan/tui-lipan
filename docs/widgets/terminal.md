@@ -1712,6 +1712,12 @@ is held back until the app has taken what was read. Panes take turns.
 holds the program back the same way; one that sends to an unbounded channel does not, and what is
 queued grows as long as the program is faster than the app. `Exited` still comes after the output.
 
+On Linux with pidfd support, the host shares one child waiter across live PTYs.
+Each PTY retains its own reader so a blocked callback or a held read credit
+does not stall other terminals. If the reader cannot deliver the exit, a
+separate thread handles the drain and callback. Systems without pidfds keep
+one waiter per child.
+
 ### Per-PTY read credits
 
 `TerminalPty::read_gate()` returns a cloneable `TerminalReadGate`. Reads start unrestricted. A session
