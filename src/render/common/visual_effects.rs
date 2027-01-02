@@ -1373,7 +1373,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
     clip_rect: Option<Rect>,
     terminal_bg: Option<RColor>,
     backdrop: Option<&BufferSnapshot>,
-) {
+) -> Option<Box<dyn crate::PreparedCellEffect>> {
     apply_visual_effects(
         f,
         rect,
@@ -1382,7 +1382,7 @@ pub(crate) fn apply_visual_effects_over_backdrop(
         clip_rect,
         terminal_bg,
         (backdrop, None),
-    );
+    )
 }
 
 pub(crate) fn apply_label_effect(
@@ -1431,9 +1431,9 @@ fn apply_visual_effects(
     clip_rect: Option<Rect>,
     terminal_bg: Option<RColor>,
     (backdrop, label_overflow): (Option<&BufferSnapshot>, Option<crate::style::LabelOverflow>),
-) {
+) -> Option<Box<dyn crate::PreparedCellEffect>> {
     if effects.is_empty() {
-        return;
+        return None;
     }
 
     let mut draw_rect = rect;
@@ -1441,7 +1441,7 @@ fn apply_visual_effects(
         draw_rect = draw_rect.intersection(&clip);
     }
     if draw_rect.is_empty() {
-        return;
+        return None;
     }
 
     // `clip_rect` limits which cells this pass paints; it never moves the effect. A partial
@@ -1449,11 +1449,12 @@ fn apply_visual_effects(
     // mask, ripple, or gradient relative to those rows instead of the scope.
     let intersection = f.area().intersection(to_buffer_rect(draw_rect));
     if intersection.width == 0 || intersection.height == 0 {
-        return;
+        return None;
     }
 
     let buf = f.buffer_mut();
     let elapsed = crate::animation::registry::render_elapsed();
+    let mut prepared = None;
     let mut composited_backdrop = false;
     for effect in effects {
         // Late-bound transform strengths resolve once for the pass, not once per cell.
@@ -1606,6 +1607,11 @@ fn apply_visual_effects(
                 }
             }
         }
+        // Native corners expose a second background within a cell. Keep
+        // the same prepared pass for those pixels, including its clock.
+        if effects.len() == 1 && reads_backdrop {
+            prepared = prepared_custom;
+        }
         for (index, position) in intersection.positions().enumerate() {
             if let Some(cell) = buf.cell_mut(position) {
                 if let Some(foregrounds) = &original_foregrounds {
@@ -1628,6 +1634,7 @@ fn apply_visual_effects(
     if composited_backdrop {
         normalize_wide_grapheme_rows(buf, intersection);
     }
+    prepared
 }
 
 fn normalize_wide_grapheme_rows(buf: &mut Buffer, affected: RRect) {

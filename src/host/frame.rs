@@ -453,6 +453,11 @@ pub struct CellRef<'a> {
 }
 
 impl<'a> CellRef<'a> {
+    #[cfg(feature = "native-render")]
+    pub(crate) fn from_cell(cell: &'a Cell) -> Self {
+        Self { cell }
+    }
+
     /// The grapheme drawn in this cell, a space where there is none. Empty in a cell covered by a
     /// wide glyph to its left.
     #[inline]

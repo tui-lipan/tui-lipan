@@ -24,8 +24,9 @@ use crate::style::{ColorTransform, Rect, Style, VisualEffect};
 pub(crate) fn image_mask_holes(
     effects: &[VisualEffect],
     ctx: crate::style::EffectPrepareContext,
-) -> Vec<crate::render::layout::Rect> {
+) -> (Vec<crate::render::layout::Rect>, Option<crate::CellMask>) {
     use crate::render::common::strip_effect_wrappers;
+    let mut single = None;
     let mut holes = Vec::new();
     for effect in effects {
         let VisualEffect::Custom(custom) = strip_effect_wrappers(effect) else {
@@ -35,8 +36,11 @@ pub(crate) fn image_mask_holes(
             continue;
         };
         append_mask_holes(&mut holes, effect, &mask, ctx.bounds);
+        if effects.len() == 1 {
+            single = Some(mask);
+        }
     }
-    holes
+    (holes, single)
 }
 
 #[cfg(feature = "terminal-images")]
@@ -200,15 +204,17 @@ impl ReplayedEffect {
                 CellPass::Effect(style) => {
                     apply_effect_style_clipped(&mut frame, rect, *style, None, terminal_bg);
                 }
-                CellPass::Visual(effect) => apply_visual_effects_over_backdrop(
-                    &mut frame,
-                    rect,
-                    std::slice::from_ref(effect),
-                    0,
-                    None,
-                    terminal_bg,
-                    None,
-                ),
+                CellPass::Visual(effect) => {
+                    apply_visual_effects_over_backdrop(
+                        &mut frame,
+                        rect,
+                        std::slice::from_ref(effect),
+                        0,
+                        None,
+                        terminal_bg,
+                        None,
+                    );
+                }
             }
             let bg = match frame.buffer_mut()[(0, 0)].bg {
                 RColor::Reset => terminal_bg.unwrap_or(RColor::Rgb(rgb.0, rgb.1, rgb.2)),
@@ -352,7 +358,7 @@ mod tests {
             w: 5,
             h: 3,
         };
-        let holes = image_mask_holes(
+        let (holes, _) = image_mask_holes(
             &[VisualEffect::Custom(Arc::new(HideAll))],
             crate::style::EffectPrepareContext::new(bounds),
         );

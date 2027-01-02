@@ -8,7 +8,7 @@ mod overlay;
 
 use unicode_width::UnicodeWidthStr;
 
-use super::native_geometry::chrome_rect;
+use super::native_geometry::chrome_bounds;
 use crate::core::node::{Node, NodeId, NodeKind, NodeTree, ScrollbarAxis, WidgetNode};
 use crate::host::{
     CellGrid, CellRef, NativeAlign, NativeFont, NativePrimitive, NativeRect, NativeSpan,
@@ -28,6 +28,7 @@ pub(crate) fn collect(
     native_text: bool,
 ) {
     overlay::collect(tree, focused, frame, output);
+    let layers = super::native_layers::take();
     for node in tree.iter() {
         if node.portal_suppressed {
             continue;
@@ -52,12 +53,21 @@ pub(crate) fn collect(
         if bar == Some((false, false)) {
             continue;
         }
-        let Some(bounds) = chrome_rect(tree, node.id, frame) else {
+        let frame_layers =
+            (bar.is_some() || matches!(node.kind, NodeKind::Frame(_))).then_some(&layers);
+        let Some(bounds) = chrome_bounds(tree, node.id, frame, frame_layers) else {
             continue;
         };
         let mut paint = Control::new(tree, node, focused, frame, output, bounds);
+        let start = paint.output.len();
+        if bounds.0 == 0
+            && let Some(layers) = frame_layers
+        {
+            paint.source = Some(layers.source(tree, node.id));
+        }
         if let Some((rounded, inset_ends)) = bar {
             frames::status_bar(&mut paint, tree, node, frame, rounded, inset_ends);
+            paint.composite(start);
             continue;
         }
         match &node.kind {
@@ -76,8 +86,9 @@ pub(crate) fn collect(
             }
             NodeKind::TextArea(input) if input.border => paint.border(paint.rect),
             NodeKind::Frame(panel) => {
-                if let Some(insets) = frames::paint(&mut paint, tree, node, panel, frame, bounds.0)
-                {
+                let insets = frames::paint(&mut paint, tree, node, panel, frame, bounds.0);
+                paint.composite(start);
+                if let Some(insets) = insets {
                     output[bounds.0].pane_insets = Some(insets);
                 }
                 continue;
@@ -103,6 +114,7 @@ struct Control<'a, 'b> {
     clip: NativeRect,
     theme: &'a Theme,
     grid: CellGrid<'a>,
+    source: Option<super::native_layers::Source<'a>>,
     cw: f32,
     ch: f32,
     focused: bool,
@@ -119,7 +131,7 @@ fn concrete(color: Color, fallback: Color) -> Color {
     }
 }
 
-fn colors(cell: CellRef<'_>) -> (Color, Color) {
+pub(super) fn colors(cell: CellRef<'_>) -> (Color, Color) {
     let mods = cell.modifiers();
     let (fg, bg) = if mods.reverse {
         (cell.bg(), cell.fg())
@@ -158,6 +170,7 @@ impl<'a, 'b> Control<'a, 'b> {
             clip,
             theme,
             grid: frame.surfaces[index].cells,
+            source: None,
             focused: if matches!(node.kind, NodeKind::Frame(_)) {
                 // A frame also adopts its focus border for a focused child.
                 focused.is_some_and(|id| tree.is_descendant(node.id, id))
@@ -176,12 +189,23 @@ impl<'a, 'b> Control<'a, 'b> {
         (self.cw / 10.).round().max(1.)
     }
 
+    fn composite(&mut self, start: usize) {
+        if let Some(source) = &self.source {
+            source.composite(self.grid, self.cw, self.ch, self.output, start);
+        }
+    }
+
     fn at(&self, x: f32, y: f32) -> Option<CellRef<'a>> {
         if x < 0.0 || y < 0.0 {
             return None;
         }
-        self.grid
-            .cell((x / self.cw).floor() as u16, (y / self.ch).floor() as u16)
+        let (x, y) = ((x / self.cw).floor() as u16, (y / self.ch).floor() as u16);
+        self.source
+            .as_ref()
+            .map_or_else(
+                || self.grid.cell(x, y),
+                |source| source.cell(self.grid, x, y),
+            )
             .filter(|cell| !cell.is_transparent() && !cell.modifiers().hidden)
     }
 

@@ -410,6 +410,10 @@ fn paint_with_overlay_limit_and_skips(
             h: overlay_rect.h,
         };
         let clear_rect = clip_overlay_clear_rect(content_rect, overlay_rect);
+        #[cfg(feature = "native-render")]
+        if !surfaces::overlay_is_invisible_noop(tree, overlay) {
+            native_layers::overlay(state.f, content_rect, absolute_overlay_rect);
+        }
         let effect_backdrop = custom_effect
             .as_ref()
             .and_then(|_| snapshot_buffer_rect(state.f, absolute_overlay_rect, Some(content_rect)));
@@ -1170,10 +1174,10 @@ fn render_subtree_skipping(
                 image_mask,
             ) => {
                 #[cfg(feature = "terminal-images")]
-                if let Some(mark) = image_mask {
+                if let Some(mark) = image_mask.mark {
                     state.images.truncate_occlusions(mark);
                 }
-                #[cfg(not(feature = "terminal-images"))]
+                #[cfg(not(any(feature = "terminal-images", feature = "native-render")))]
                 let _ = image_mask;
                 #[cfg(feature = "image")]
                 state.images.image_effects_applied(id);
@@ -1184,12 +1188,15 @@ fn render_subtree_skipping(
                 let NodeKind::EffectScope(scope) = &node.kind else {
                     continue;
                 };
-                let mut rect = node_offset.apply_to_rect(node.rect);
-                rect.x = rect.x.saturating_add(state.content.x as i16);
-                rect.y = rect.y.saturating_add(state.content.y as i16);
+                let rect = state.placed_rect(node.rect, node_offset);
                 let terminal_bg = state.ctx.terminal_bg;
+                #[cfg(feature = "native-render")]
+                let source = image_mask
+                    .native
+                    .as_ref()
+                    .and_then(|_| snapshot_buffer_rect(state.f, rect, current_clip));
                 let placeholders_painted = state.placeholders_painted();
-                keeping_kitty_placeholders(
+                let _prepared = keeping_kitty_placeholders(
                     state.f,
                     rect,
                     current_clip,
@@ -1203,9 +1210,13 @@ fn render_subtree_skipping(
                             current_clip,
                             terminal_bg,
                             backdrop.as_ref(),
-                        );
+                        )
                     },
                 );
+                #[cfg(feature = "native-render")]
+                if let (Some(reveal), Some(content)) = (image_mask.native, source) {
+                    reveal.finish(state.f, id, content, backdrop, _prepared);
+                }
             }
             RenderStackItem::AnimatedPost(id, current_clip, node_offset, restore_snapshot) => {
                 #[cfg(feature = "image")]
@@ -1223,6 +1234,18 @@ fn render_subtree_skipping(
                 }
                 rect.x = rect.x.saturating_add(state.content.x as i16);
                 rect.y = rect.y.saturating_add(state.content.y as i16);
+                #[cfg(feature = "native-render")]
+                let incoming = if state.native_panes
+                    && restore_snapshot.is_some()
+                    && animated.effective_opacity() > f32::EPSILON
+                    && !animated.opacity_fg_only
+                    && animated_crossfade_preserves_underlay(animated)
+                    && native_layers::recording()
+                {
+                    snapshot_buffer_rect(state.f, rect, current_clip)
+                } else {
+                    None
+                };
                 let terminal_bg = state.ctx.terminal_bg;
                 let placeholders_painted = state.placeholders_painted();
                 keeping_kitty_placeholders(
@@ -1256,10 +1279,24 @@ fn render_subtree_skipping(
                         restore_snapshot.as_ref(),
                     );
                 }
-                if animated.effective_opacity() <= f32::EPSILON
-                    && let Some(snapshot) = restore_snapshot
-                {
-                    restore_fully_transparent_animated(state.f, snapshot, animated.opacity_fg_only);
+                if let Some(snapshot) = restore_snapshot {
+                    if animated.effective_opacity() <= f32::EPSILON {
+                        restore_fully_transparent_animated(
+                            state.f,
+                            snapshot,
+                            animated.opacity_fg_only,
+                        );
+                        continue;
+                    }
+                    #[cfg(feature = "native-render")]
+                    if let Some(content) = incoming {
+                        native_layers::crossfade(
+                            id,
+                            animated.effective_opacity(),
+                            content,
+                            snapshot,
+                        );
+                    }
                 }
             }
             RenderStackItem::SplitterPost(id, current_clip, node_offset) => {
@@ -1359,45 +1396,61 @@ fn render_subtree_skipping(
     }
 }
 
-#[cfg(feature = "terminal-images")]
-type EffectImageScope = Option<usize>;
-/// Without terminal images an effect scope never has image holes: the mask is always `None`.
-#[cfg(not(feature = "terminal-images"))]
-type EffectImageScope = Option<std::convert::Infallible>;
-
-#[cfg(not(feature = "terminal-images"))]
-fn effect_scope_image_mask(
-    _state: &mut RenderState<'_, '_, '_>,
-    _node: &crate::core::node::Node,
-    _offset: RenderOffset,
-) -> EffectImageScope {
-    None
+#[derive(Default)]
+struct EffectImageScope {
+    #[cfg(feature = "terminal-images")]
+    mark: Option<usize>,
+    #[cfg(feature = "native-render")]
+    native: Option<native_layers::Reveal>,
 }
 
-/// The scope's image holes, over its whole rect: the same bounds its cell effects get. Not cut to
-/// the clip, which on a partial paint is only the damaged region: an image elsewhere in the scope
-/// keeps its own committed plan, and that plan still has to leave the effect's holes.
-#[cfg(feature = "terminal-images")]
+/// Sample the mask once, before the children paint. Images and native frames
+/// must switch layers at exactly the same cell. As with the effects themselves,
+/// the mask is relative to the whole scope, even on a partial paint.
 fn effect_scope_image_mask(
     state: &mut RenderState<'_, '_, '_>,
     node: &crate::core::node::Node,
     offset: RenderOffset,
 ) -> EffectImageScope {
-    let NodeKind::EffectScope(scope) = &node.kind else {
-        return None;
-    };
-    if scope.cells_only {
-        return None;
+    #[cfg(not(any(feature = "terminal-images", feature = "native-render")))]
+    let _ = (state, node, offset);
+    #[cfg_attr(
+        not(any(feature = "terminal-images", feature = "native-render")),
+        allow(unused_mut)
+    )]
+    let mut result = EffectImageScope::default();
+    #[cfg(any(feature = "terminal-images", feature = "native-render"))]
+    if let NodeKind::EffectScope(scope) = &node.kind
+        && !scope.cells_only
+    {
+        let rect = state.placed_rect(node.rect, offset);
+        let ctx = crate::style::EffectPrepareContext::new(rect)
+            .with_phase(state.ctx.effect_phase)
+            .with_elapsed(crate::animation::registry::render_elapsed())
+            .with_terminal_bg(state.ctx.terminal_bg);
+        #[cfg(feature = "terminal-images")]
+        let (holes, mask) =
+            crate::render::renderers::image_effects::image_mask_holes(&scope.effects, ctx);
+        #[cfg(feature = "terminal-images")]
+        {
+            result.mark = Some(state.images.push_occlusions(holes));
+            #[cfg(not(feature = "native-render"))]
+            let _ = mask;
+        }
+        #[cfg(feature = "native-render")]
+        if state.native_panes
+            && matches!(scope.effects.as_slice(), [VisualEffect::Custom(_)])
+            && native_layers::recording()
+        {
+            #[cfg(not(feature = "terminal-images"))]
+            let mask = match &scope.effects[0] {
+                VisualEffect::Custom(effect) => effect.image_mask(&ctx),
+                _ => None,
+            };
+            result.native = Some(native_layers::Reveal { mask, ctx });
+        }
     }
-    let mut rect = offset.apply_to_rect(node.rect);
-    rect.x = rect.x.saturating_add(state.content.x as i16);
-    rect.y = rect.y.saturating_add(state.content.y as i16);
-    let ctx = crate::style::EffectPrepareContext::new(rect)
-        .with_phase(state.ctx.effect_phase)
-        .with_elapsed(crate::animation::registry::render_elapsed())
-        .with_terminal_bg(state.ctx.terminal_bg);
-    let holes = crate::render::renderers::image_effects::image_mask_holes(&scope.effects, ctx);
-    Some(state.images.push_occlusions(holes))
+    result
 }
 
 #[cfg(feature = "diff-view")]
@@ -2493,7 +2546,7 @@ fn animated_crossfade_misses_content(
     true
 }
 
-#[cfg(feature = "terminal-images")]
+#[cfg(any(feature = "terminal-images", feature = "native-render"))]
 fn animated_crossfade_preserves_underlay(
     animated: &crate::widgets::internal::AnimatedNode,
 ) -> bool {
@@ -3125,23 +3178,23 @@ fn local_modal_occlusion(
 
 /// Run a pass over `rect` that recolors what is drawn, keeping the foregrounds of the Kitty
 /// placeholders under it: a placeholder's foreground is the image id the host reads, not a color.
-fn keeping_kitty_placeholders(
+fn keeping_kitty_placeholders<T>(
     f: &mut crate::render::Frame<'_>,
     rect: Rect,
     clip: Option<Rect>,
     placeholders_painted: bool,
-    pass: impl FnOnce(&mut crate::render::Frame<'_>),
-) {
+    pass: impl FnOnce(&mut crate::render::Frame<'_>) -> T,
+) -> T {
     #[cfg(feature = "image")]
     if placeholders_painted {
         let area = clip.map_or(rect, |clip| rect.intersection(&clip));
         let placeholders = kitty_placeholder_foregrounds(f, area);
-        pass(f);
+        let result = pass(f);
         restore_kitty_placeholder_foregrounds(f, placeholders);
-        return;
+        return result;
     }
     let _ = (rect, clip, placeholders_painted);
-    pass(f);
+    pass(f)
 }
 
 /// A `Canvas` or `Center` surface as a pass over what it covers, when its style recolors cell
@@ -3457,6 +3510,10 @@ mod frame_integration;
 mod line_bar;
 #[cfg(feature = "native-render")]
 mod native_geometry;
+#[cfg(feature = "native-render")]
+mod native_layers;
+#[cfg(feature = "native-render")]
+pub(crate) use native_layers::NativePaint;
 #[cfg(feature = "native-render")]
 mod native_text;
 #[cfg(feature = "native-render")]

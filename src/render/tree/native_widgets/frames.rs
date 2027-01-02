@@ -7,7 +7,7 @@ use crate::core::node::{Node, NodeTree};
 use crate::host::{NativePrimitive, NativeRect, PresentationFrame};
 use crate::render::common::{from_cell_color, paint_to_cell_bg, to_cell_color};
 use crate::render::renderers::frame::render::decoration_band;
-use crate::render::tree::{native_geometry::chrome_rect, surfaces::inherited_surface_bg};
+use crate::render::tree::{native_geometry::chrome_bounds, surfaces::inherited_surface_bg};
 use crate::style::{BorderEdges, Color, Edge, Padding, Rect};
 use crate::widgets::internal::{FrameNode, compute_frame_geometry};
 use crate::widgets::{DecorationGlyph, DecorationPlacement, EdgeDecoration, HeadingMode};
@@ -170,7 +170,12 @@ fn preceding_bar(
     if heading.rect.h != 1 {
         return None;
     }
-    let (owner, area, clip) = chrome_rect(tree, heading.id, frame)?;
+    let (owner, area, clip) = chrome_bounds(
+        tree,
+        heading.id,
+        frame,
+        paint.source.as_ref().map(|s| s.layers),
+    )?;
     if index != owner
         || area != clip
         || area.x != paint.rect.x
