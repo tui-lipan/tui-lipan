@@ -195,6 +195,16 @@ mod tests {
                 bits: vec![u64::MAX; 2].into(),
             })
         }
+        fn prepare(
+            &self,
+            _: &crate::EffectPrepareContext,
+        ) -> Option<Box<dyn crate::PreparedCellEffect>> {
+            Some(Box::new(Wipe))
+        }
+    }
+
+    impl crate::PreparedCellEffect for Wipe {
+        fn apply(&self, _: &mut crate::EffectCell, _: &crate::EffectContext) {}
         fn apply_with_backdrop(
             &self,
             cell: &mut crate::EffectCell,
@@ -206,6 +216,9 @@ mod tests {
             }
             if ctx.x >= 8 {
                 *cell = under.clone();
+            }
+            if cell.bg() == crate::TerminalColor::Black {
+                cell.set_bg(crate::TerminalColor::Rgb(ctx.x as u8, ctx.y as u8, 90));
             }
             if ctx.x == 7 || (ctx.x == 0 && ctx.y == 0) {
                 cell.set_fg(crate::TerminalColor::Rgb(255, 120, 10));
@@ -322,14 +335,33 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(at(5., 10.), [(111., Color::Green)]);
-        let leaks_ink = base.primitives.iter().any(|op| {
-            matches!(op, NativePrimitive::Box { clip, fill: Color::Rgb(255, 120, 10), .. }
-                if clip.x == 0. && clip.y == 0.)
-        });
-        assert!(
-            !leaks_ink,
-            "the blank cap's foreground leaked into the parent"
-        );
+        // A cap has its own colored background and an unused foreground.
+        // The parent visible around it and outside the inset stroke needs
+        // the wipe at that exact position on either side of the front.
+        for (x, y) in [(0, 0), (23, 0), (7, 1), (8, 1), (0, 3), (23, 3), (7, 7)] {
+            let pixel = (f32::from(x) * 10. + 1., f32::from(y) * 20. + 1.);
+            let background = base.primitives.iter().find_map(|op| match op {
+                NativePrimitive::Box {
+                    clip,
+                    fill,
+                    radius: 0.,
+                    stroke: None,
+                    ..
+                } if pixel.0 >= clip.x
+                    && pixel.0 < clip.x + clip.width
+                    && pixel.1 >= clip.y
+                    && pixel.1 < clip.y + clip.height =>
+                {
+                    Some(*fill)
+                }
+                _ => None,
+            });
+            assert_eq!(
+                background,
+                Some(Color::Rgb(x, y, 90)),
+                "background at {x},{y}"
+            );
+        }
         assert_eq!(at(235., 10.), [(231., Color::Blue)]);
         assert_eq!(at(75., 30.), [(111., Color::Rgb(255, 120, 10))]);
         assert_eq!(at(85., 30.), [(231., Color::Blue)]);

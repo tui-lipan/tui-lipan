@@ -204,15 +204,17 @@ impl ReplayedEffect {
                 CellPass::Effect(style) => {
                     apply_effect_style_clipped(&mut frame, rect, *style, None, terminal_bg);
                 }
-                CellPass::Visual(effect) => apply_visual_effects_over_backdrop(
-                    &mut frame,
-                    rect,
-                    std::slice::from_ref(effect),
-                    0,
-                    None,
-                    terminal_bg,
-                    None,
-                ),
+                CellPass::Visual(effect) => {
+                    apply_visual_effects_over_backdrop(
+                        &mut frame,
+                        rect,
+                        std::slice::from_ref(effect),
+                        0,
+                        None,
+                        terminal_bg,
+                        None,
+                    );
+                }
             }
             let bg = match frame.buffer_mut()[(0, 0)].bg {
                 RColor::Reset => terminal_bg.unwrap_or(RColor::Rgb(rgb.0, rgb.1, rgb.2)),

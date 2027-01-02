@@ -1196,7 +1196,7 @@ fn render_subtree_skipping(
                     .as_ref()
                     .and_then(|_| snapshot_buffer_rect(state.f, rect, current_clip));
                 let placeholders_painted = state.placeholders_painted();
-                keeping_kitty_placeholders(
+                let _prepared = keeping_kitty_placeholders(
                     state.f,
                     rect,
                     current_clip,
@@ -1210,12 +1210,12 @@ fn render_subtree_skipping(
                             current_clip,
                             terminal_bg,
                             backdrop.as_ref(),
-                        );
+                        )
                     },
                 );
                 #[cfg(feature = "native-render")]
                 if let (Some(reveal), Some(content)) = (image_mask.native, source) {
-                    reveal.finish(state.f, id, rect, content, backdrop);
+                    reveal.finish(state.f, id, content, backdrop, _prepared);
                 }
             }
             RenderStackItem::AnimatedPost(id, current_clip, node_offset, restore_snapshot) => {
@@ -1447,7 +1447,7 @@ fn effect_scope_image_mask(
                 VisualEffect::Custom(effect) => effect.image_mask(&ctx),
                 _ => None,
             };
-            result.native = Some(native_layers::Reveal { mask });
+            result.native = Some(native_layers::Reveal { mask, ctx });
         }
     }
     result
@@ -3178,23 +3178,23 @@ fn local_modal_occlusion(
 
 /// Run a pass over `rect` that recolors what is drawn, keeping the foregrounds of the Kitty
 /// placeholders under it: a placeholder's foreground is the image id the host reads, not a color.
-fn keeping_kitty_placeholders(
+fn keeping_kitty_placeholders<T>(
     f: &mut crate::render::Frame<'_>,
     rect: Rect,
     clip: Option<Rect>,
     placeholders_painted: bool,
-    pass: impl FnOnce(&mut crate::render::Frame<'_>),
-) {
+    pass: impl FnOnce(&mut crate::render::Frame<'_>) -> T,
+) -> T {
     #[cfg(feature = "image")]
     if placeholders_painted {
         let area = clip.map_or(rect, |clip| rect.intersection(&clip));
         let placeholders = kitty_placeholder_foregrounds(f, area);
-        pass(f);
+        let result = pass(f);
         restore_kitty_placeholder_foregrounds(f, placeholders);
-        return;
+        return result;
     }
     let _ = (rect, clip, placeholders_painted);
-    pass(f);
+    pass(f)
 }
 
 /// A `Canvas` or `Center` surface as a pass over what it covers, when its style recolors cell

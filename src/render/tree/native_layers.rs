@@ -3,11 +3,11 @@
 //! the cells that survived composition and use their final colors.
 use std::cell::RefCell;
 
-use crate::CellMask;
 use crate::core::node::{NodeId, NodeTree};
 use crate::host::{CellGrid, CellRef, NativePrimitive, NativeRect};
-use crate::render::common::{BufferSnapshot, snapshot_buffer_rect};
-use crate::style::Rect;
+use crate::render::common::{BufferSnapshot, snapshot_buffer_rect, to_cell_color};
+use crate::style::{Color, Rect};
+use crate::{CellMask, EffectCell, EffectContext, EffectPrepareContext, PreparedCellEffect};
 
 #[derive(Default)]
 pub(super) struct Layers {
@@ -25,8 +25,14 @@ struct Blend {
 }
 
 enum Selection {
-    Mask(Rect, CellMask),
-    Crossfade { incoming: bool },
+    Mask {
+        ctx: EffectPrepareContext,
+        mask: CellMask,
+        prepared: Option<Box<dyn PreparedCellEffect>>,
+    },
+    Crossfade {
+        incoming: bool,
+    },
 }
 
 pub(super) fn crossfade(
@@ -88,6 +94,7 @@ pub(super) fn overlay(f: &mut crate::render::Frame<'_>, viewport: Rect, area: Re
 }
 
 pub(super) struct Reveal {
+    pub(super) ctx: EffectPrepareContext,
     pub(super) mask: Option<CellMask>,
 }
 
@@ -96,16 +103,20 @@ impl Reveal {
         self,
         f: &mut crate::render::Frame<'_>,
         id: NodeId,
-        bounds: Rect,
         content: BufferSnapshot,
         backdrop: Option<BufferSnapshot>,
+        prepared: Option<Box<dyn PreparedCellEffect>>,
     ) {
         PAINT.with_borrow_mut(|layers| {
             let Some(layers) = layers else { return };
             if let (Some(mask), Some(backdrop)) = (self.mask, backdrop) {
                 layers.blends.push(Blend {
                     id,
-                    selection: Selection::Mask(bounds, mask),
+                    selection: Selection::Mask {
+                        ctx: self.ctx,
+                        mask,
+                        prepared,
+                    },
                     content,
                     backdrop,
                 });
@@ -181,7 +192,8 @@ impl<'a> Source<'a> {
                     return true;
                 }
                 match &blend.selection {
-                    Selection::Mask(r, mask) => {
+                    Selection::Mask { ctx, mask, .. } => {
+                        let r = ctx.bounds;
                         mask.test_scope_local(x.saturating_sub(r.x), y.saturating_sub(r.y))
                             == *inside
                     }
@@ -195,6 +207,36 @@ impl<'a> Source<'a> {
                     }
                 }
             })
+    }
+
+    // A native inset or rounded corner shows the parent where the grid
+    // has only the pane or title cell. Apply the same wipe to that exposed
+    // background on either side of the mask, never to the label's ink.
+    fn background(&self, x: u16, y: u16, fill: Color, paper: Color, bg: Color) -> Color {
+        let mut color = fill;
+        for (blend, _) in &self.masks {
+            let Selection::Mask { ctx, prepared, .. } = &blend.selection else {
+                continue;
+            };
+            if !blend.content.rect().contains((x, y).into()) {
+                continue;
+            }
+            if fill == paper {
+                return bg;
+            }
+            if let Some(effect) = prepared {
+                let at = EffectContext::new(x as i16, y as i16, ctx.bounds)
+                    .with_elapsed(ctx.elapsed)
+                    .with_phase(ctx.phase)
+                    .with_terminal_bg(ctx.terminal_bg);
+                let mut cell = EffectCell::default();
+                cell.set_bg(to_cell_color(color));
+                let under = cell.clone();
+                effect.apply_with_backdrop(&mut cell, &under, &at);
+                color = cell.bg().into();
+            }
+        }
+        color
     }
 
     pub(super) fn composite(
@@ -240,7 +282,9 @@ impl<'a> Source<'a> {
                     }
                     let cell = NativeRect::new(f32::from(x) * cw, f32::from(y) * ch, cw, ch);
                     let mut part = op.clone();
-                    recolor(&mut part, before, after);
+                    recolor(&mut part, before, after, |fill, paper, bg| {
+                        self.background(x, y, fill, paper, bg)
+                    });
                     let next = area.intersection(cell);
                     if let Some(previous) = ops[first..].last_mut()
                         && extend(previous, &mut part, next)
@@ -255,7 +299,12 @@ impl<'a> Source<'a> {
     }
 }
 
-fn recolor(part: &mut NativePrimitive, before: CellRef<'_>, after: CellRef<'_>) {
+fn recolor(
+    part: &mut NativePrimitive,
+    before: CellRef<'_>,
+    after: CellRef<'_>,
+    background: impl FnOnce(Color, Color, Color) -> Color,
+) {
     let (ink, paper) = super::native_widgets::colors(before);
     let (fg, bg) = super::native_widgets::colors(after);
     match part {
@@ -267,8 +316,8 @@ fn recolor(part: &mut NativePrimitive, before: CellRef<'_>, after: CellRef<'_>) 
             radius: 0.,
             stroke: None,
             replace: None,
-            ..
-        } if rect == clip => {}
+            fill,
+        } if rect == clip => *fill = background(*fill, paper, bg),
         NativePrimitive::Box { fill, stroke, .. } => {
             if *fill == paper {
                 *fill = bg;
