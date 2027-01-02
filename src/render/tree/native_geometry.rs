@@ -65,6 +65,15 @@ pub(super) fn chrome_rect(
     id: NodeId,
     frame: &PresentationFrame<'_>,
 ) -> Option<(usize, NativeRect, NativeRect)> {
+    chrome_bounds(tree, id, frame, None)
+}
+
+pub(super) fn chrome_bounds(
+    tree: &NodeTree,
+    id: NodeId,
+    frame: &PresentationFrame<'_>,
+    layers: Option<&super::native_layers::Layers>,
+) -> Option<(usize, NativeRect, NativeRect)> {
     let cell = frame.cell_size;
     let node = tree.node(id);
     if node.portal_suppressed || node.rect.w == 0 || node.rect.h == 0 {
@@ -80,6 +89,7 @@ pub(super) fn chrome_rect(
         // A flat control sampled from one cell would erase a spatial
         // effect such as a gradient or shimmer. Keep the affected grid.
         if let NodeKind::EffectScope(scope) = &n.kind
+            && !layers.is_some_and(|l| l.supports(parent))
             && scope.effects.iter().any(|effect| {
                 !matches!(
                     effect,
@@ -136,6 +146,7 @@ pub(super) fn chrome_rect(
     // A fully faded dialog can lack a surface without painting into the base.
     // Keep the underlying controls native until something actually covers them.
     if index == 0
+        && !layers.is_some_and(|l| l.flattened())
         && tree.overlay_roots().iter().any(|o| {
             !frame
                 .surfaces
@@ -169,6 +180,176 @@ mod tests {
     use crate::prelude::*;
     use std::{cell::Cell, rc::Rc, time::Duration};
 
+    #[derive(Debug)]
+    struct Wipe;
+    impl crate::CellEffect for Wipe {
+        fn apply(&self, _: &mut crate::EffectCell, _: &crate::EffectContext) {}
+        fn uses_backdrop(&self) -> bool {
+            true
+        }
+        fn image_mask(&self, ctx: &crate::EffectPrepareContext) -> Option<crate::CellMask> {
+            ctx.elapsed.is_zero().then(|| crate::CellMask {
+                origin: (0, 0),
+                w: 8,
+                h: ctx.bounds.h,
+                bits: vec![u64::MAX; 2].into(),
+            })
+        }
+        fn apply_with_backdrop(
+            &self,
+            cell: &mut crate::EffectCell,
+            under: &crate::EffectCell,
+            ctx: &crate::EffectContext,
+        ) {
+            if !ctx.elapsed.is_zero() {
+                return;
+            }
+            if ctx.x >= 8 {
+                *cell = under.clone();
+            }
+            if ctx.x == 7 || (ctx.x == 0 && ctx.y == 0) {
+                cell.set_fg(crate::TerminalColor::Rgb(255, 120, 10));
+            }
+        }
+    }
+
+    struct Switch(Option<f32>);
+    impl Component for Switch {
+        type Properties = ();
+        type State = ();
+        type Message = ();
+        fn create_state(&self, _: &()) {}
+        fn update(&mut self, _: (), _: &mut Context<Self>) -> Update {
+            Update::none()
+        }
+        fn view(&self, _: &Context<Self>) -> Element {
+            let pane = |ink| {
+                VStack::new()
+                    .style(Style::new().bg(Color::Black))
+                    .child(
+                        HStack::new()
+                            .height(Length::Px(1))
+                            .style(Style::new().bg(ink).fg(Color::Black))
+                            .child(Text::new(" Pane")),
+                    )
+                    .child(
+                        Frame::new()
+                            .border(true)
+                            .border_style(BorderStyle::Rounded)
+                            .detached_heading(true)
+                            .centered_border(true)
+                            .style(Style::new().fg(ink).bg(Color::Black))
+                            .child(Text::new("Content")),
+                    )
+            };
+            let split = HStack::new()
+                .child(pane(Color::Green).width(Length::Px(12)))
+                .child(pane(Color::Red));
+            let incoming: Element = match self.0 {
+                Some(opacity) => Animated::new(split).opacity(opacity).into(),
+                None => EffectScope::new().custom_effect(Wipe).child(split).into(),
+            };
+            ZStack::new()
+                .child(pane(Color::Blue))
+                .child(incoming)
+                .into()
+        }
+    }
+
+    fn switch_profile() -> HostProfile {
+        let mut profile = HostProfile::new(
+            24,
+            8,
+            PixelSize {
+                width: 10,
+                height: 20,
+            },
+        );
+        profile.native_rendering = true;
+        profile.max_surfaces = 4;
+        profile.clock = ClockMode::Controlled;
+        profile
+    }
+
+    #[test]
+    fn crossfade_keeps_one_rounded_cap_at_each_outer_edge() {
+        for opacity in [0.25, 0.75] {
+            let mut app =
+                HostedApp::new(App::new(), Switch(Some(opacity)), (), switch_profile(), ())
+                    .unwrap();
+            let frame = app.frame().unwrap().unwrap();
+            for x in [5., 235.] {
+                let caps = frame.surfaces[0]
+                    .primitives
+                    .iter()
+                    .filter(|op| {
+                        matches!(op, NativePrimitive::Box { clip, radius, stroke: None, .. }
+                        if *radius > 0. && clip.y == 0. && x >= clip.x && x < clip.x + clip.width)
+                    })
+                    .count();
+                assert_eq!(caps, 1, "x={x}, opacity={opacity}");
+            }
+        }
+    }
+
+    #[test]
+    fn wipe_keeps_both_headings_and_lights_only_the_visible_stroke() {
+        let mut app = HostedApp::new(App::new(), Switch(None), (), switch_profile(), ()).unwrap();
+        let frame = app.frame().unwrap().unwrap();
+        let base = &frame.surfaces[0];
+        let at = |x, y| {
+            base.primitives
+                .iter()
+                .filter_map(move |op| {
+                    let NativePrimitive::Box {
+                        rect,
+                        clip,
+                        fill,
+                        stroke,
+                        radius,
+                        ..
+                    } = op
+                    else {
+                        return None;
+                    };
+                    (*radius > 0.
+                        && x >= clip.x
+                        && x < clip.x + clip.width
+                        && y >= clip.y
+                        && y < clip.y + clip.height)
+                        .then_some((rect.width, stroke.map_or(*fill, |s| s.0)))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(at(5., 10.), [(111., Color::Green)]);
+        let leaks_ink = base.primitives.iter().any(|op| {
+            matches!(op, NativePrimitive::Box { clip, fill: Color::Rgb(255, 120, 10), .. }
+                if clip.x == 0. && clip.y == 0.)
+        });
+        assert!(
+            !leaks_ink,
+            "the blank cap's foreground leaked into the parent"
+        );
+        assert_eq!(at(235., 10.), [(231., Color::Blue)]);
+        assert_eq!(at(75., 30.), [(111., Color::Rgb(255, 120, 10))]);
+        assert_eq!(at(85., 30.), [(231., Color::Blue)]);
+        assert!(
+            at(115., 70.).is_empty(),
+            "hidden divider painted over the old pane"
+        );
+
+        // At the last paint the effect returns no mask, but remains mounted.
+        let generation = frame.generation;
+        app.presented(generation, PresentOutcome::Presented);
+        app.advance_clock(Duration::from_millis(50));
+        app.request_redraw();
+        let settled = app.frame().unwrap().unwrap();
+        assert!(settled.surfaces[0].primitives.iter().any(|op| matches!(op,
+            NativePrimitive::Box { rect, stroke: Some((Color::Red, _)), radius, .. }
+            if *radius > 0. && rect.x > 120.
+        )));
+    }
+
     struct Dialogs(Rc<Cell<usize>>);
 
     impl Component for Dialogs {
@@ -181,10 +362,15 @@ mod tests {
         }
         fn view(&self, _: &Context<Self>) -> Element {
             let mut root = ZStack::new().child(
-                Frame::new()
-                    .border(true)
-                    .style(Style::new().fg(Color::Blue))
-                    .child(Text::new("Stationary pane")),
+                HStack::new()
+                    .child(
+                        Frame::new()
+                            .border(true)
+                            .width(Length::Px(24))
+                            .style(Style::new().fg(Color::Blue))
+                            .child(Text::new("Stationary pane")),
+                    )
+                    .child(Text::new("Other")),
             );
             for i in 0..self.0.get() {
                 let modal: Element = Modal::new()
@@ -201,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_visible_flattened_dialog_suppresses_the_native_base_outline() {
+    fn dialog_keeps_the_exposed_outline_even_when_flattened() {
         for limit in [3, 1] {
             let mut profile = HostProfile::new(
                 48,
@@ -229,19 +415,21 @@ mod tests {
                     "limit={limit}, depth={depth:?}, visible={visible}, elapsed={elapsed}"
                 );
                 let base = &frame.surfaces[0];
-                let outline = base.primitives.iter().any(|op| {
-                    matches!(
-                        op,
-                        NativePrimitive::Box {
-                            stroke: Some(_),
-                            ..
-                        }
-                    )
-                });
+                // The right side crosses the middle of the dialog. Only
+                // the segment inside a merged dialog belongs to the grid.
+                let stroke_at = |y: f32| {
+                    base.primitives.iter().any(|op| {
+                        matches!(op, NativePrimitive::Box { clip, stroke: Some(_), .. }
+                        if clip.x <= 282. && clip.x + clip.width > 282.
+                        && clip.y <= y && clip.y + clip.height > y)
+                    })
+                };
+                assert!(stroke_at(12.), "exposed corner disappeared at {elapsed}ms");
                 assert_eq!(
-                    outline,
+                    stroke_at(150.),
                     visible < limit,
-                    "limit={limit}, visible={visible}, depth={depth:?}, elapsed={elapsed}"
+                    "limit={limit}, visible={visible}, depth={depth:?}, elapsed={elapsed}, ops={:?}",
+                    base.primitives
                 );
                 let generation = frame.generation;
                 app.presented(generation, PresentOutcome::Presented);

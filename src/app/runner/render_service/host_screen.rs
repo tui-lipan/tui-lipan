@@ -179,6 +179,10 @@ impl<C: Component> AppRunner<C> {
         self.seed_dnd_snapshot_cells_from_last_frame_if_needed();
         let mut presentation = std::mem::take(&mut self.presentation);
         let mut trail = self.begin_trail_pass();
+        #[cfg(feature = "native-render")]
+        let _native = crate::render::tree::NativePaint::begin(
+            screen.native.is_some() && !self.core.ctx.env().native_disabled.get(),
+        );
         let mut frame = crate::render::Frame::fresh(&mut screen.scratch);
         let area = frame.area();
         let split_surfaces = screen.max_surfaces > 1;
@@ -283,6 +287,10 @@ impl<C: Component> AppRunner<C> {
             std::rc::Rc::clone(&self.core.ctx.env().animations),
             self.core.ctx.env().clock.elapsed(),
             crate::animation::registry::PaintExtent::Partial,
+        );
+        #[cfg(feature = "native-render")]
+        let _native = crate::render::tree::NativePaint::begin(
+            screen.native.is_some() && !self.core.ctx.env().native_disabled.get(),
         );
         let mut frame = crate::render::Frame::fresh(&mut screen.scratch);
         let mut cursor = self.presentation.cursor();
