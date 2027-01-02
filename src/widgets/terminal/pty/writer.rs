@@ -126,8 +126,11 @@ impl TerminalPty {
         #[cfg(windows)]
         let rest = bytes;
         if state.pending == 0 {
+            // Try interactive input inline. A bulk paste typically needs
+            // several PTY transfers, so leave the first one to the worker
+            // too and avoid a partial write on the event loop.
             #[cfg(unix)]
-            {
+            if bytes.len() <= super::INITIAL_READ_BUFFER_SIZE {
                 self.inner.pending_input.before_write(bytes);
                 let master = state.master.as_mut().unwrap();
                 loop {
